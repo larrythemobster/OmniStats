@@ -41,12 +41,7 @@ bool SessionState::startNewSessionLocked(int64_t endedAtUnix, stores::HistoryDat
 
 void SessionState::syncSessionMmrChangeLocked(stores::HistoryData& data) {
     if (!liveMatch) return;
-    std::map<std::string, int> changes;
-    for (const auto& [playlist, projection] : data.playlistHistoryY) {
-        const auto initialIt = data.playlistInitialMmr.find(playlist);
-        if (projection.empty() || initialIt == data.playlistInitialMmr.end() || initialIt->second <= 0) continue;
-        changes[playlist] = static_cast<int>(std::lround(projection.back())) - initialIt->second;
-    }
+    auto changes = data.CalculateSessionChanges();
     const float total = static_cast<float>(CalculateTrackedSessionMmrChange(changes));
     liveMatch->SyncSessionMmrChange(changes, total);
 }
@@ -62,12 +57,7 @@ void SessionState::selectMmrOwnerLocked(const std::string& primaryId, stores::Hi
         match.myTeam = -1;
         const auto it = match.roster.find(primaryId);
         if (!primaryId.empty() && it != match.roster.end()) match.myTeam = it->second.team;
-        std::map<std::string, int> changes;
-        for (const auto& [playlist, projection] : data.playlistHistoryY) {
-            const auto initialIt = data.playlistInitialMmr.find(playlist);
-            if (projection.empty() || initialIt == data.playlistInitialMmr.end() || initialIt->second <= 0) continue;
-            changes[playlist] = static_cast<int>(std::lround(projection.back())) - initialIt->second;
-        }
+        auto changes = data.CalculateSessionChanges();
         match.sessionTotals.mmrChangeByPlaylist = std::move(changes);
         match.sessionTotals.totalMmrChange =
             static_cast<float>(CalculateTrackedSessionMmrChange(match.sessionTotals.mmrChangeByPlaylist));

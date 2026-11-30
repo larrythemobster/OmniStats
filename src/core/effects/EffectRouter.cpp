@@ -54,23 +54,7 @@ void EffectRouter::Route(SideEffects&& effects,
     }
 
     if (effects.pendingMatchHistory && sessionState) {
-        sessionState->history.Mutate([&](auto& data) {
-            const auto duplicate = std::find_if(
-                data.pendingRecentMatches.begin(),
-                data.pendingRecentMatches.end(),
-                [&](const SessionMatchSummary& summary) {
-                    return summary.matchGuid == effects.pendingMatchHistory->matchGuid;
-                });
-            if (duplicate == data.pendingRecentMatches.end()) {
-                data.pendingRecentMatches.insert(
-                    data.pendingRecentMatches.begin(),
-                    std::move(*effects.pendingMatchHistory));
-                if (data.pendingRecentMatches.size() >
-                    static_cast<size_t>(kPreviousGamesMaxLimit)) {
-                    data.pendingRecentMatches.resize(kPreviousGamesMaxLimit);
-                }
-            }
-        });
+        sessionState->history.AddPendingRecentMatch(std::move(*effects.pendingMatchHistory));
     }
 
     if (effects.confirmedLocalAccount && accountManager) {

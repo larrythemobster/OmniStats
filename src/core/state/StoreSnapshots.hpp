@@ -14,12 +14,7 @@
 
 namespace stores {
 
-    struct HistorySnapshot {
-        std::vector<float> mmrHistoryY;
-        std::vector<float> mmrHistoryX;
-        std::map<std::string, std::vector<float>> playlistHistoryY;
-        std::map<std::string, std::vector<SessionMmrPoint>> playlistMatchPoints;
-        std::map<std::string, int> playlistInitialMmr;
+    struct HistorySnapshot : AccountMmrHistory {
         std::string mmrOwnerPrimaryId;
         std::map<std::string, AccountMmrHistory> inactiveMmrHistories;
         std::vector<float> lifetimeMmrY;
@@ -28,7 +23,6 @@ namespace stores {
         std::vector<SessionMatchSummary> recentSavedMatches;
         std::vector<SessionMatchSummary> pendingRecentMatches;
         bool recentSavedMatchesLoaded = false;
-        int initialMmr = -1;
         uint64_t version = 0;
     };
 

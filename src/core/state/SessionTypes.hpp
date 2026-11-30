@@ -85,6 +85,8 @@ struct AccountMmrHistory {
     std::map<std::string, std::vector<SessionMmrPoint>> playlistMatchPoints;
     std::map<std::string, int> playlistInitialMmr;
     int initialMmr = -1;
+
+    std::map<std::string, int> CalculateSessionChanges() const;
 };
 
 inline constexpr int kPreviousGamesDefaultLimit = 20;

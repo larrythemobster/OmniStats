@@ -28,12 +28,7 @@ namespace MmrPublisher {
         };
 
         void SyncSessionMmrChange(const stores::HistoryData& data, MatchState& match) {
-            std::map<std::string, int> changes;
-            for (const auto& [playlist, projection] : data.playlistHistoryY) {
-                const auto initialIt = data.playlistInitialMmr.find(playlist);
-                if (projection.empty() || initialIt == data.playlistInitialMmr.end() || initialIt->second <= 0) continue;
-                changes[playlist] = static_cast<int>(std::lround(projection.back())) - initialIt->second;
-            }
+            auto changes = data.CalculateSessionChanges();
             match.sessionTotals.mmrChangeByPlaylist = std::move(changes);
             match.sessionTotals.totalMmrChange = static_cast<float>(
                 CalculateTrackedSessionMmrChange(match.sessionTotals.mmrChangeByPlaylist));

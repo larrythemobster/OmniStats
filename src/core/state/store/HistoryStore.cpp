@@ -1,5 +1,17 @@
 #include "HistoryStore.hpp"
 #include <algorithm>
+#include <cmath>
+
+std::map<std::string, int> AccountMmrHistory::CalculateSessionChanges() const {
+    std::map<std::string, int> changes;
+    for (const auto& [playlist, projection] : playlistHistoryY) {
+        const auto initial = playlistInitialMmr.find(playlist);
+        if (!projection.empty() && initial != playlistInitialMmr.end() && initial->second > 0) {
+            changes[playlist] = static_cast<int>(std::lround(projection.back())) - initial->second;
+        }
+    }
+    return changes;
+}
 
 namespace stores {
 
@@ -15,43 +27,22 @@ namespace stores {
     void HistoryData::SelectMmrOwner(const std::string& primaryId) {
         if (mmrOwnerPrimaryId == primaryId) return;
 
+        auto& active = static_cast<AccountMmrHistory&>(*this);
         if (!mmrOwnerPrimaryId.empty()) {
-            auto& saved = inactiveMmrHistories[mmrOwnerPrimaryId];
-            saved.mmrHistoryY = std::move(mmrHistoryY);
-            saved.mmrHistoryX = std::move(mmrHistoryX);
-            saved.playlistHistoryY = std::move(playlistHistoryY);
-            saved.playlistMatchPoints = std::move(playlistMatchPoints);
-            saved.playlistInitialMmr = std::move(playlistInitialMmr);
-            saved.initialMmr = initialMmr;
+            inactiveMmrHistories[mmrOwnerPrimaryId] = std::move(active);
         }
-
         mmrOwnerPrimaryId = primaryId;
         const auto previous = inactiveMmrHistories.find(primaryId);
         if (previous != inactiveMmrHistories.end()) {
-            mmrHistoryY = std::move(previous->second.mmrHistoryY);
-            mmrHistoryX = std::move(previous->second.mmrHistoryX);
-            playlistHistoryY = std::move(previous->second.playlistHistoryY);
-            playlistMatchPoints = std::move(previous->second.playlistMatchPoints);
-            playlistInitialMmr = std::move(previous->second.playlistInitialMmr);
-            initialMmr = previous->second.initialMmr;
+            active = std::move(previous->second);
             inactiveMmrHistories.erase(previous);
         } else {
-            mmrHistoryY.clear();
-            mmrHistoryX.clear();
-            playlistHistoryY.clear();
-            playlistMatchPoints.clear();
-            playlistInitialMmr.clear();
-            initialMmr = -1;
+            active = {};
         }
     }
 
     void HistoryData::ResetSessionMmr() {
-        mmrHistoryY.clear();
-        mmrHistoryX.clear();
-        playlistHistoryY.clear();
-        playlistMatchPoints.clear();
-        playlistInitialMmr.clear();
-        initialMmr = -1;
+        static_cast<AccountMmrHistory&>(*this) = {};
         inactiveMmrHistories.clear();
     }
 
@@ -89,16 +80,15 @@ namespace stores {
     }
 
     void HistoryStore::AddPendingRecentMatch(SessionMatchSummary match) {
-        Mutate([&](HistoryData& data) { data.pendingRecentMatches.push_back(std::move(match)); });
-    }
-
-    void HistoryStore::ResolvePendingRecentMatch(const std::string& matchGuid) {
         Mutate([&](HistoryData& data) {
-            auto& pendingMatches = data.pendingRecentMatches;
-            pendingMatches.erase(
-                std::remove_if(pendingMatches.begin(), pendingMatches.end(),
-                               [&](const SessionMatchSummary& m) { return m.matchGuid == matchGuid; }),
-                pendingMatches.end());
+            auto& pending = data.pendingRecentMatches;
+            if (std::any_of(pending.begin(), pending.end(), [&](const auto& saved) {
+                    return saved.matchGuid == match.matchGuid;
+                })) return;
+            pending.insert(pending.begin(), std::move(match));
+            if (pending.size() > static_cast<size_t>(kPreviousGamesMaxLimit)) {
+                pending.resize(kPreviousGamesMaxLimit);
+            }
         });
     }
 

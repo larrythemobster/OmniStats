@@ -46,7 +46,6 @@ namespace stores {
         void SetLifetimeMmr(std::vector<int64_t> x, std::vector<float> y);
         void SetRecentSavedMatches(std::vector<SessionMatchSummary> matches);
         void AddPendingRecentMatch(SessionMatchSummary match);
-        void ResolvePendingRecentMatch(const std::string& matchGuid);
         void SetShowLifetimeGraph(bool show);
         void SetPlaylistInitialMmr(const std::string& playlist, int mmr);
         void UpdatePlaylistMmrPoint(const std::string& playlist, size_t index, int mmr, bool estimated);
