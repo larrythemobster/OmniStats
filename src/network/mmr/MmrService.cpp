@@ -135,46 +135,48 @@ void MmrService::EnqueuePostMatch(const std::string& primaryId,
     req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
     req.sessionGeneration = sessionGen;
 
-    if (provisionalImmediately && m_state) {
-        std::optional<MmrReconciler::DbUpdate> dbUpdate;
-        m_state->history.Mutate([&](stores::HistoryData& data) {
-            if (!m_state->liveMatch) return;
-            m_state->liveMatch->Update([&](MatchState& match) {
-                std::vector<float> historyY;
-                int sessionInitialMmr = 0;
-                const auto copyHistory = [&](const auto& histories, const auto& initialMmrs) {
-                    const auto it = histories.find(playlist);
-                    if (it != histories.end()) historyY = it->second;
-                    const auto initIt = initialMmrs.find(playlist);
-                    if (initIt != initialMmrs.end()) sessionInitialMmr = initIt->second;
-                };
-                if (data.mmrOwnerPrimaryId.empty() || data.mmrOwnerPrimaryId == primaryId) {
-                    copyHistory(data.playlistHistoryY, data.playlistInitialMmr);
-                } else {
-                    const auto ownerIt = data.inactiveMmrHistories.find(primaryId);
-                    if (ownerIt != data.inactiveMmrHistories.end()) {
-                        copyHistory(ownerIt->second.playlistHistoryY, ownerIt->second.playlistInitialMmr);
-                    }
-                }
-                if (sessionGen == match.sessionGeneration) {
-                    auto provResult = m_reconciler.EnsureProvisionalPoint(
-                        req, previousMmr, previousMmr, previousMatches, historyY, sessionInitialMmr);
-                    if (provResult.applied) {
-                        MmrPublisher::PublishProvisionalPointLocked(data, provResult.publication, match);
-                        dbUpdate = provResult.dbUpdate;
-                    }
-                }
-            });
-        });
-        if (dbUpdate) {
-            if (auto db = m_dbManager.lock()) {
-                db->AsyncUpdateMatchPlayerMmr(dbUpdate->matchGuid, dbUpdate->primaryId, dbUpdate->mmr, true);
-            }
-        }
-    }
+    if (provisionalImmediately) ApplyProvisionalMatch(req);
 
     if (m_queue.EnqueuePostMatch(std::move(req))) {
         m_cv.notify_one();
+    }
+}
+
+void MmrService::ApplyProvisionalMatch(const MMRRequest& req) {
+    if (!m_state) return;
+    std::optional<MmrReconciler::DbUpdate> dbUpdate;
+    m_state->history.Mutate([&](stores::HistoryData& data) {
+        if (!m_state->liveMatch) return;
+        m_state->liveMatch->Update([&](MatchState& match) {
+            std::vector<float> historyY;
+            int sessionInitialMmr = 0;
+            const auto copyHistory = [&](const auto& histories, const auto& initialMmrs) {
+                const auto it = histories.find(req.playlist);
+                if (it != histories.end()) historyY = it->second;
+                const auto initIt = initialMmrs.find(req.playlist);
+                if (initIt != initialMmrs.end()) sessionInitialMmr = initIt->second;
+            };
+            if (data.mmrOwnerPrimaryId.empty() || data.mmrOwnerPrimaryId == req.primaryId) {
+                copyHistory(data.playlistHistoryY, data.playlistInitialMmr);
+            } else {
+                const auto ownerIt = data.inactiveMmrHistories.find(req.primaryId);
+                if (ownerIt != data.inactiveMmrHistories.end()) {
+                    copyHistory(ownerIt->second.playlistHistoryY, ownerIt->second.playlistInitialMmr);
+                }
+            }
+            if (req.sessionGeneration != match.sessionGeneration) return;
+            auto provResult = m_reconciler.EnsureProvisionalPoint(
+                req, req.previousMmr, req.previousMmr, req.previousMatches, historyY, sessionInitialMmr);
+            if (provResult.applied) {
+                MmrPublisher::PublishProvisionalPointLocked(data, provResult.publication, match);
+                dbUpdate = provResult.dbUpdate;
+            }
+        });
+    });
+    if (dbUpdate) {
+        if (auto db = m_dbManager.lock()) {
+            db->AsyncUpdateMatchPlayerMmr(dbUpdate->matchGuid, dbUpdate->primaryId, dbUpdate->mmr, true);
+        }
     }
 }
 
@@ -205,43 +207,7 @@ void MmrService::EnqueuePendingDestroyedMatch(const PendingDestroyedMatchMmrRefr
     req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
     req.sessionGeneration = sessionGen;
 
-    if (m_state) {
-        std::optional<MmrReconciler::DbUpdate> dbUpdate;
-        m_state->history.Mutate([&](stores::HistoryData& data) {
-            if (!m_state->liveMatch) return;
-            m_state->liveMatch->Update([&](MatchState& match) {
-                std::vector<float> historyY;
-                int sessionInitialMmr = 0;
-                const auto copyHistory = [&](const auto& histories, const auto& initialMmrs) {
-                    const auto it = histories.find(req.playlist);
-                    if (it != histories.end()) historyY = it->second;
-                    const auto initIt = initialMmrs.find(req.playlist);
-                    if (initIt != initialMmrs.end()) sessionInitialMmr = initIt->second;
-                };
-                if (data.mmrOwnerPrimaryId.empty() || data.mmrOwnerPrimaryId == req.primaryId) {
-                    copyHistory(data.playlistHistoryY, data.playlistInitialMmr);
-                } else {
-                    const auto ownerIt = data.inactiveMmrHistories.find(req.primaryId);
-                    if (ownerIt != data.inactiveMmrHistories.end()) {
-                        copyHistory(ownerIt->second.playlistHistoryY, ownerIt->second.playlistInitialMmr);
-                    }
-                }
-                if (sessionGen == match.sessionGeneration) {
-                    auto provResult = m_reconciler.EnsureProvisionalPoint(
-                        req, req.previousMmr, req.previousMmr, req.previousMatches, historyY, sessionInitialMmr);
-                    if (provResult.applied) {
-                        MmrPublisher::PublishProvisionalPointLocked(data, provResult.publication, match);
-                        dbUpdate = provResult.dbUpdate;
-                    }
-                }
-            });
-        });
-        if (dbUpdate) {
-            if (auto db = m_dbManager.lock()) {
-                db->AsyncUpdateMatchPlayerMmr(dbUpdate->matchGuid, dbUpdate->primaryId, dbUpdate->mmr, true);
-            }
-        }
-    }
+    ApplyProvisionalMatch(req);
 
     if (m_queue.EnqueuePostMatch(std::move(req))) {
         m_cv.notify_one();

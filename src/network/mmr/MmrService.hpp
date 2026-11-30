@@ -114,6 +114,7 @@ class MmrService {
         uint64_t sessionGeneration = 0;
     };
 
+    void ApplyProvisionalMatch(const MMRRequest& req);
     void WorkerLoop();
     void DispatchBatch(RankProvider provider);
     void DispatchSingle(RankProvider provider);
