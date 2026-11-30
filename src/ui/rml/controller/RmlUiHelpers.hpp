@@ -73,7 +73,7 @@ namespace RmlUiDetail {
 
     Rml::Span<const Rml::byte> EmbeddedResource(const char* name);
     std::vector<Rml::byte> ReadFontFile(const char* fileName);
-    std::string TrackerUrlForPlayer(const PlayerData& player);
+    std::string TrackerUrlForPlayer(std::string_view primaryId, std::string_view name);
     std::string Attribute(Rml::Element* element, const char* name);
     const char* GamepadButtonName(int button);
     std::string GamepadBindName(int mappedButton, bool raw, int rawButton);

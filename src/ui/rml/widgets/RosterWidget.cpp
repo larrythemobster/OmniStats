@@ -213,7 +213,7 @@ std::string RmlUiController::RenderPlayerRoster(int team, const char* label) {
             out << "</span></div>";
         }
 
-        const std::string trackerUrl = TrackerUrlForPlayer(*p);
+        const std::string trackerUrl = TrackerUrlForPlayer(p->primaryId, p->name);
         out << "<div class='player-identity'><div class='player-headline'><span class='value player-name-text"
             << (trackerUrl.empty() ? "" : " player-link") << "'";
         if (!trackerUrl.empty()) out << " data-action='open-player-tracker' data-url='" << Escape(trackerUrl) << "'";

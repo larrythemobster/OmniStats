@@ -5,7 +5,7 @@
 
 namespace Format {
 
-    std::string SimpleUrlEncode(const std::string& str) {
+    std::string SimpleUrlEncode(std::string_view str) {
         std::string encoded;
         for (char c : str) {
             if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~') {

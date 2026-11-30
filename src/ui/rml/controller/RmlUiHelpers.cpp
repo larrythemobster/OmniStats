@@ -243,11 +243,11 @@ namespace RmlUiDetail {
         return bytes;
     }
 
-    std::string TrackerUrlForPlayer(const PlayerData& player) {
-        const size_t delimiter = player.primaryId.find('|');
-        if (delimiter == std::string::npos) return {};
+    std::string TrackerUrlForPlayer(std::string_view primaryId, std::string_view name) {
+        const size_t delimiter = primaryId.find('|');
+        if (delimiter == std::string_view::npos) return {};
 
-        const std::string rawPlatform = ToLower(player.primaryId.substr(0, delimiter));
+        const std::string rawPlatform = ToLower(std::string(primaryId.substr(0, delimiter)));
         std::string trackerPlatform;
         if (rawPlatform == "epic" || rawPlatform == "epicgames")
             trackerPlatform = "epic";
@@ -262,11 +262,11 @@ namespace RmlUiDetail {
         else
             return {};
 
-        std::string identifier = player.name;
+        std::string_view identifier = name;
         if (trackerPlatform == "steam") {
             const size_t idStart = delimiter + 1;
-            const size_t secondDelimiter = player.primaryId.find('|', idStart);
-            identifier = player.primaryId.substr(idStart, secondDelimiter == std::string::npos ? std::string::npos : secondDelimiter - idStart);
+            const size_t secondDelimiter = primaryId.find('|', idStart);
+            identifier = primaryId.substr(idStart, secondDelimiter == std::string_view::npos ? secondDelimiter : secondDelimiter - idStart);
         }
         if (identifier.empty()) return {};
 

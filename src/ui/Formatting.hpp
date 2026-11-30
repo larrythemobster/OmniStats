@@ -1,10 +1,11 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include "core/config/Config.hpp"
 
 namespace Format {
 
-    std::string SimpleUrlEncode(const std::string& str);
+    std::string SimpleUrlEncode(std::string_view str);
 
     std::string PairCount(int scope_v, int self_v, bool always_pair = true);
 

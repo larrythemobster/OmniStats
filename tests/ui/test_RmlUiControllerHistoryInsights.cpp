@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include <sqlite3.h>
 
 // Closing Rocket League hides the overlay, and the host stops calling Update()
 // while hidden. The pending recap must keep the window drawn, or the recap
@@ -423,7 +424,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     auto db = std::make_shared<DatabaseManager>(state);
     ASSERT_TRUE(db->Initialize(":memory:"));
 
-    const std::string me = "Steam|hist_ui_user";
+    const std::string me = "Steam|76561198000000001|0";
     state->liveMatch->Update([&](MatchState& ms) {
         ms.myPrimaryId = me;
     });
@@ -444,9 +445,12 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
         snap.roster[me] = PlayerData{.primaryId = me, .name = "Me", .team = 0, .mmr = 1200 + i * 9, .goals = 2, .saves = 1, .shots = 4};
         snap.roster["Epic|zylo"] = PlayerData{.primaryId = "Epic|zylo", .name = "Zylo", .team = 0, .mmr = 1190, .goals = 1, .assists = 1};
         snap.roster["PS4|opp1"] = PlayerData{.primaryId = "PS4|opp1", .name = "Opp1", .team = 1, .mmr = 1205, .goals = 1};
-        snap.roster["XboxOne|opp2"] = PlayerData{.primaryId = "XboxOne|opp2", .name = "Opp2", .team = 1, .mmr = 1195, .saves = 2};
+        snap.roster["XboxOne|opp2"] = PlayerData{.primaryId = "XboxOne|opp2", .name = "Opp Two+X", .team = 1, .mmr = 1195, .saves = 2};
+        snap.roster["Unknown|bot"] = PlayerData{.primaryId = "Unknown|bot", .name = "Bot", .team = 1};
+        snap.roster["Epic|nameless"] = PlayerData{.primaryId = "Epic|nameless", .team = 1};
         db->SaveMatch(snap);
     }
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "DELETE FROM MatchPlayerStats;", nullptr, nullptr, nullptr), SQLITE_OK);
 
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
@@ -516,6 +520,29 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     EXPECT_NE(summaryText.find("Zylo"), std::string::npos);
     EXPECT_NE(summaryText.find("With 1-0"), std::string::npos);
     EXPECT_NE(summaryText.find("Vs 1-0"), std::string::npos);
+
+    auto* scoreboard = HistoryDocument(controller)->QuerySelector("[data-tab='scoreboard']");
+    ASSERT_NE(scoreboard, nullptr);
+    Click(controller, scoreboard);
+    controller.Render();
+    Rml::ElementList playerNames;
+    HistoryDocument(controller)->QuerySelectorAll(playerNames, ".history-sb-name");
+    const auto expectProfile = [&](const char* name, const char* url) {
+        SCOPED_TRACE(name);
+        const auto it = std::find_if(playerNames.begin(), playerNames.end(), [=](auto* element) {
+            return element->GetInnerRML() == name;
+        });
+        ASSERT_NE(it, playerNames.end());
+        EXPECT_NE((*it)->GetComputedValues().display(), Rml::Style::Display::None);
+        EXPECT_EQ((*it)->IsClassSet("player-link"), *url != '\0');
+        EXPECT_EQ((*it)->GetAttribute<Rml::String>("data-action", ""), *url ? "open-player-tracker" : "");
+        EXPECT_EQ((*it)->GetAttribute<Rml::String>("data-url", ""), url);
+    };
+    expectProfile("Me", "https://rocketleague.tracker.network/rocket-league/profile/steam/76561198000000001/overview");
+    expectProfile("Zylo", "https://rocketleague.tracker.network/rocket-league/profile/epic/Zylo/overview");
+    expectProfile("Opp Two+X", "https://rocketleague.tracker.network/rocket-league/profile/xbl/Opp%20Two%2BX/overview");
+    expectProfile("Bot", "");
+    expectProfile("Epic|nameless", "");
 
     // 4. First Escape closes detail modal; a later filter query must not reopen it; second Escape closes History view
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));

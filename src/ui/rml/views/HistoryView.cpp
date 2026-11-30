@@ -244,6 +244,7 @@ bool HistoryView::Create(Rml::Context* context) {
 
     if (auto player = constructor.RegisterStruct<HistoryDetailPlayerRow>()) {
         player.RegisterMember("name", &HistoryDetailPlayerRow::name);
+        player.RegisterMember("tracker_url", &HistoryDetailPlayerRow::tracker_url);
         player.RegisterMember("platform", &HistoryDetailPlayerRow::platform);
         player.RegisterMember("platform_class", &HistoryDetailPlayerRow::platform_class);
         player.RegisterMember("is_me", &HistoryDetailPlayerRow::is_me);
@@ -909,12 +910,16 @@ void HistoryView::RebuildDetail() {
         const int theirTeam = (ourTeam == 0) ? 1 : 0;
 
         // 2. Scoreboard players
-        for (const auto& p : d.ourTeam) {
-            m_detailOurTeam.push_back(FormatDetailPlayer(p, d.analytics ? &*d.analytics : nullptr, &m_notedKeys, m_notesLoaded, imperial));
-        }
-        for (const auto& p : d.theirTeam) {
-            m_detailTheirTeam.push_back(FormatDetailPlayer(p, d.analytics ? &*d.analytics : nullptr, &m_notedKeys, m_notesLoaded, imperial));
-        }
+        const auto addTeam = [&](const std::vector<MatchDetailPlayer>& players, std::vector<HistoryDetailPlayerRow>& rows) {
+            rows.reserve(players.size());
+            for (const auto& p : players) {
+                auto row = FormatDetailPlayer(p, d.analytics ? &*d.analytics : nullptr, &m_notedKeys, m_notesLoaded, imperial);
+                row.tracker_url = TrackerUrlForPlayer(p.primaryId, p.name);
+                rows.push_back(std::move(row));
+            }
+        };
+        addTeam(d.ourTeam, m_detailOurTeam);
+        addTeam(d.theirTeam, m_detailTheirTeam);
 
         // 3. Team comparison table
         int ourShots = 0, theirShots = 0;

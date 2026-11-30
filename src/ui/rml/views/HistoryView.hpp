@@ -44,6 +44,7 @@ struct HistoryMatchRow {
 
 struct HistoryDetailPlayerRow {
     Rml::String name;
+    Rml::String tracker_url;
     Rml::String platform;
     Rml::String platform_class;
     bool is_me = false;

@@ -204,7 +204,9 @@
                                     </div>
                                     <div class="history-scoreboard-row" data-for="p : detail_our_team" data-class-self="p.is_me">
                                         <div class="history-sb-player">
-                                            <div class="value history-sb-name">{{p.name}}</div>
+                                            <div class="value history-sb-name" data-class-player-link="p.tracker_url != ''"
+                                                 data-attr-data-action="p.tracker_url != '' ? 'open-player-tracker' : ''"
+                                                 data-attr-data-url="p.tracker_url">{{p.name}}</div>
                                             <div class="row gap-xs" style="align-items:center;margin-top:2dp;">
                                                 <span class="badge" data-attr-class="p.platform_class" data-if="p.platform != ''">{{p.platform}}</span>
                                                 <span class="note-badge" data-if="p.has_note" data-action="player-note-open" data-attr-data-pid="p.primary_id" data-attr-data-name="p.name" data-attr-data-context="p.encounter">SCOUT</span>
@@ -250,7 +252,9 @@
                                     </div>
                                     <div class="history-scoreboard-row" data-for="p : detail_their_team">
                                         <div class="history-sb-player">
-                                            <div class="value history-sb-name">{{p.name}}</div>
+                                            <div class="value history-sb-name" data-class-player-link="p.tracker_url != ''"
+                                                 data-attr-data-action="p.tracker_url != '' ? 'open-player-tracker' : ''"
+                                                 data-attr-data-url="p.tracker_url">{{p.name}}</div>
                                             <div class="row gap-xs" style="align-items:center;margin-top:2dp;">
                                                 <span class="badge" data-attr-class="p.platform_class" data-if="p.platform != ''">{{p.platform}}</span>
                                                 <span class="note-badge" data-if="p.has_note" data-action="player-note-open" data-attr-data-pid="p.primary_id" data-attr-data-name="p.name" data-attr-data-context="p.encounter">SCOUT</span>
