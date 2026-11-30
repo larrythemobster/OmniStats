@@ -47,9 +47,6 @@ namespace stores {
         void SetRecentSavedMatches(std::vector<SessionMatchSummary> matches);
         void AddPendingRecentMatch(SessionMatchSummary match);
         void SetShowLifetimeGraph(bool show);
-        void SetPlaylistInitialMmr(const std::string& playlist, int mmr);
-        void UpdatePlaylistMmrPoint(const std::string& playlist, size_t index, int mmr, bool estimated);
-        void AppendPlaylistMmrPoint(const std::string& playlist, const SessionMmrPoint& point, float mmr);
 
       private:
         std::mutex m_mutex;

@@ -166,44 +166,12 @@ namespace MmrPublisher {
         const uint64_t currentSessionGeneration = match.sessionGeneration;
         const std::string& myPrimaryId = match.myPrimaryId;
         ScopedMmrHistoryOwner owner(data, pub.primaryId, myPrimaryId);
-        auto& points = data.playlistMatchPoints[pub.playlist];
+        data.playlistMatchPoints.try_emplace(pub.playlist);
         auto& projection = data.playlistHistoryY[pub.playlist];
 
         for (const auto& update : pub.updates) {
             if (update.sessionGeneration != currentSessionGeneration) continue;
-
-            auto pointIt = std::find_if(points.begin(), points.end(), [&](const SessionMmrPoint& pt) {
-                return pt.matchGuid == update.matchGuid;
-            });
-
-            if (pointIt == points.end()) {
-                const size_t historyIndex = projection.size();
-                projection.push_back(static_cast<float>(update.mmr));
-                points.push_back(SessionMmrPoint{
-                    .matchGuid = update.matchGuid,
-                    .historyIndex = historyIndex,
-                    .mmr = update.mmr,
-                    .trackerMatchesPlayed = update.matchesPlayed,
-                    .trackerCovered = true,
-                    .valueEstimated = update.valueEstimated});
-                pointIt = std::prev(points.end());
-                if (historyIndex == 0 && update.sessionStartMmr > 0 &&
-                    data.playlistInitialMmr.count(pub.playlist) == 0) {
-                    data.playlistInitialMmr[pub.playlist] = update.sessionStartMmr;
-                }
-            } else {
-                pointIt->mmr = update.mmr;
-                pointIt->trackerMatchesPlayed = update.matchesPlayed;
-                pointIt->trackerCovered = true;
-                pointIt->valueEstimated = update.valueEstimated;
-                if (pointIt->historyIndex < projection.size()) {
-                    projection[pointIt->historyIndex] = static_cast<float>(update.mmr);
-                }
-            }
-            if (pointIt != points.end() && pointIt->historyIndex == 0 &&
-                update.sessionStartMmr > 0 && data.playlistInitialMmr.count(pub.playlist) == 0) {
-                data.playlistInitialMmr[pub.playlist] = update.sessionStartMmr;
-            }
+            data.RecordMatchPoint(pub.playlist, SessionMmrPoint{.matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated}, update.sessionStartMmr);
         }
 
         int seedMmr = pub.currentSessionSeedMmr;
@@ -282,31 +250,7 @@ namespace MmrPublisher {
         if (pub.sessionGeneration != match.sessionGeneration) return;
         ScopedMmrHistoryOwner owner(data, pub.primaryId, match.myPrimaryId);
 
-        auto& points = data.playlistMatchPoints[pub.playlist];
-        auto& projection = data.playlistHistoryY[pub.playlist];
-
-        auto pointIt = std::find_if(points.begin(), points.end(), [&](const SessionMmrPoint& point) {
-            return point.matchGuid == pub.matchGuid;
-        });
-
-        if (pointIt == points.end()) {
-            const size_t historyIndex = projection.size();
-            projection.push_back(static_cast<float>(pub.provisionalMmr));
-            points.push_back(SessionMmrPoint{
-                .matchGuid = pub.matchGuid,
-                .historyIndex = historyIndex,
-                .mmr = pub.provisionalMmr,
-                .trackerMatchesPlayed = pub.matchesPlayed,
-                .trackerCovered = false,
-                .valueEstimated = true});
-
-            if (historyIndex == 0 && pub.sessionStartMmr > 0 &&
-                data.playlistInitialMmr.count(pub.playlist) == 0) {
-                data.playlistInitialMmr[pub.playlist] = pub.sessionStartMmr;
-            }
-        } else {
-            return;
-        }
+        if (!data.RecordMatchPoint(pub.playlist, SessionMmrPoint{.matchGuid = pub.matchGuid, .mmr = pub.provisionalMmr, .trackerMatchesPlayed = pub.matchesPlayed, .trackerCovered = false, .valueEstimated = true}, pub.sessionStartMmr)) return;
 
         if (pub.primaryId == match.myPrimaryId) SyncSessionMmrChange(data, match);
     }

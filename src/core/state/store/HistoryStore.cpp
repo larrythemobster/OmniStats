@@ -13,6 +13,31 @@ std::map<std::string, int> AccountMmrHistory::CalculateSessionChanges() const {
     return changes;
 }
 
+bool AccountMmrHistory::RecordMatchPoint(const std::string& playlist, SessionMmrPoint point, int sessionStartMmr) {
+    auto& points = playlistMatchPoints[playlist];
+    auto& samples = playlistHistoryY[playlist];
+    auto existing = std::find_if(points.begin(), points.end(), [&](const auto& saved) {
+        return saved.matchGuid == point.matchGuid;
+    });
+    if (existing == points.end()) {
+        point.historyIndex = samples.size();
+        samples.push_back(static_cast<float>(point.mmr));
+        points.push_back(std::move(point));
+        existing = std::prev(points.end());
+    } else {
+        if (!point.trackerCovered) return false;
+        point.historyIndex = existing->historyIndex;
+        *existing = std::move(point);
+        if (existing->historyIndex < samples.size()) {
+            samples[existing->historyIndex] = static_cast<float>(existing->mmr);
+        }
+    }
+    if (existing->historyIndex == 0 && sessionStartMmr > 0) {
+        playlistInitialMmr.try_emplace(playlist, sessionStartMmr);
+    }
+    return true;
+}
+
 namespace stores {
 
     HistoryStore::HistoryStore() {
@@ -94,31 +119,6 @@ namespace stores {
 
     void HistoryStore::SetShowLifetimeGraph(bool show) {
         Mutate([&](HistoryData& data) { data.showLifetimeGraph = show; });
-    }
-
-    void HistoryStore::SetPlaylistInitialMmr(const std::string& playlist, int mmr) {
-        Mutate([&](HistoryData& data) { data.playlistInitialMmr[playlist] = mmr; });
-    }
-
-    void HistoryStore::UpdatePlaylistMmrPoint(const std::string& playlist, size_t index, int mmr, bool estimated) {
-        Mutate([&](HistoryData& data) {
-            auto& points = data.playlistMatchPoints[playlist];
-            if (index < points.size()) {
-                points[index].mmr = mmr;
-                points[index].valueEstimated = estimated;
-            }
-            auto& proj = data.playlistHistoryY[playlist];
-            if (index < proj.size()) {
-                proj[index] = static_cast<float>(mmr);
-            }
-        });
-    }
-
-    void HistoryStore::AppendPlaylistMmrPoint(const std::string& playlist, const SessionMmrPoint& point, float mmr) {
-        Mutate([&](HistoryData& data) {
-            data.playlistMatchPoints[playlist].push_back(point);
-            data.playlistHistoryY[playlist].push_back(mmr);
-        });
     }
 
 } // namespace stores
