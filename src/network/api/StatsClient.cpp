@@ -14,9 +14,9 @@
 #include "network/mmr/MmrService.hpp"
 #include "network/telemetry/TelemetryRecorder.hpp"
 
-static void ConfigureFromSavedIdentity(std::shared_ptr<SessionState> state,
-                                       std::shared_ptr<DatabaseManager> dbManager) {
-    ConfigData conf = Config::Read();
+static void ConfigureFromSavedIdentity(const std::shared_ptr<SessionState>& state,
+                                       const std::shared_ptr<DatabaseManager>& dbManager,
+                                       const ConfigData& conf) {
     if (state && !conf.last_primary_id.empty()) {
         if (state->liveMatch) {
             state->liveMatch->SetLocalPrimaryId(conf.last_primary_id);
@@ -36,11 +36,15 @@ StatsClient::StatsClient(std::shared_ptr<SessionState> state,
                          std::shared_ptr<MmrService> mmrFetcher,
                          std::shared_ptr<DatabaseManager> dbManager)
     : m_state(state), m_mmrFetcher(mmrFetcher), m_dbManager(dbManager) {
-    ConfigureFromSavedIdentity(state, dbManager);
+    const uint64_t revision = Config::Revision();
+    const ConfigData config = Config::Read();
+    m_reducerSettings = ReducerSettings(config);
+    m_configRevision = revision;
     if (m_state) {
-        m_configRevision = Config::Revision();
-        m_state->ui.ApplyRankProgressConfig(Config::Read(), true);
+        m_state->ui.ApplyRankProgressConfig(config, true);
+        m_uiConfigRevision = revision;
     }
+    ConfigureFromSavedIdentity(state, dbManager, config);
     m_confirmationCallbackGuard = std::make_shared<ConfirmationCallbackGuard>();
     m_confirmationCallbackGuard->owner = this;
     if (m_mmrFetcher) {
