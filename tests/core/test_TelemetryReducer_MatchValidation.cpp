@@ -28,7 +28,7 @@ namespace {
             ctx = MakeReducerContext(ui);
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
-            SideEffects effects = ::TelemetryReducer::ReduceInPlace(game, *ev, ctx);
+            SideEffects effects = ::TelemetryReducer::ReduceInPlace(game, *ev, ctx).effects;
             EffectRouter::Route(SideEffects(effects), nullptr, nullptr, nullptr, nullptr, shared_from_this());
             return effects;
         }

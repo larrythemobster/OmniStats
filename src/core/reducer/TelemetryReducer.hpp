@@ -67,6 +67,11 @@ struct ReducerResult {
     SideEffects effects;
 };
 
+struct InPlaceReduction {
+    SideEffects effects;
+    bool snapshotChanged = true;
+};
+
 class TelemetryReducer {
   public:
     TelemetryReducer() = default;
@@ -76,9 +81,9 @@ class TelemetryReducer {
                                 const TelemetryEvents::TelemetryEvent& event,
                                 const ReducerContext& context);
 
-    static SideEffects ReduceInPlace(MatchState& state,
-                                     const TelemetryEvents::TelemetryEvent& event,
-                                     const ReducerContext& context);
+    static InPlaceReduction ReduceInPlace(MatchState& state,
+                                          const TelemetryEvents::TelemetryEvent& event,
+                                          const ReducerContext& context);
 
     static SideEffects ConfirmPendingDestroyedMatch(MatchState& state,
                                                     const std::string& matchGuid,
@@ -88,7 +93,7 @@ class TelemetryReducer {
     static void OnTelemetryDisconnected(MatchState& state);
 
     SideEffects Reduce(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context) {
-        return ReduceInPlace(m_state, event, context);
+        return ReduceInPlace(m_state, event, context).effects;
     }
     const MatchState& State() const {
         return m_state;

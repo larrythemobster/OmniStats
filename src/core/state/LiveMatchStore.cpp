@@ -28,9 +28,9 @@ void LiveMatchStore::PublishSnapshotLocked() {
 
 SideEffects LiveMatchStore::ApplyEvent(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context) {
     std::lock_guard lock(m_stateMutex);
-    SideEffects effects = TelemetryReducer::ReduceInPlace(m_state, event, context);
-    PublishSnapshotLocked();
-    return effects;
+    auto result = TelemetryReducer::ReduceInPlace(m_state, event, context);
+    if (result.snapshotChanged) PublishSnapshotLocked();
+    return std::move(result.effects);
 }
 
 SideEffects LiveMatchStore::ConfirmDestroyedMatch(const std::string& matchGuid, bool won, const ReducerContext& context) {

@@ -16,7 +16,7 @@ TEST(TelemetryReducerDiscord, PresenceCarriesScoreFromTheSameUpdate) {
     update.teamScores = {2, 1};
     update.hasTeamScores = true;
 
-    const SideEffects effects = TelemetryReducer::ReduceInPlace(state, update, ctx);
+    const SideEffects effects = TelemetryReducer::ReduceInPlace(state, update, ctx).effects;
 
     ASSERT_TRUE(effects.pushDiscord);
     EXPECT_TRUE(effects.discordSnapshot.inMatch);

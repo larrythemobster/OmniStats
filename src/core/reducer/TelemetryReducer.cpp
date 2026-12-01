@@ -136,14 +136,15 @@ DiscordPresenceSnapshot TelemetryReducer::BuildDiscordSnapshot(const MatchState&
 ReducerResult TelemetryReducer::Reduce(MatchState state,
                                        const TelemetryEvents::TelemetryEvent& event,
                                        const ReducerContext& context) {
-    SideEffects effects = ReduceInPlace(state, event, context);
+    SideEffects effects = ReduceInPlace(state, event, context).effects;
     return {std::move(state), std::move(effects)};
 }
 
-SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
-                                            const TelemetryEvents::TelemetryEvent& event,
-                                            const ReducerContext& context) {
-    SideEffects effects;
+InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
+                                                 const TelemetryEvents::TelemetryEvent& event,
+                                                 const ReducerContext& context) {
+    InPlaceReduction result;
+    auto& effects = result.effects;
     state.currentReducerNowMs = context.nowMs;
     state.currentReducerNowUnixMs =
         context.nowUnixMs != 0 && (context.nowUnix == 0 || context.nowUnixMs / 1000 == context.nowUnix)
@@ -298,11 +299,13 @@ SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
             state.roundEverStarted = true;
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnRoundStarted(context.nowSeconds);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::MatchPausedEvent>) {
+            result.snapshotChanged = false;
             if (!state.currentPauseStartMs.has_value()) {
                 state.currentPauseStartMs = context.nowMs;
             }
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnPaused(context.nowSeconds);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::MatchUnpausedEvent>) {
+            result.snapshotChanged = false;
             const int64_t nowMs = context.nowMs;
             if (state.currentPauseStartMs.has_value()) {
                 state.pauseIntervals.push_back({*state.currentPauseStartMs, nowMs});
@@ -312,6 +315,7 @@ SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
         } else if constexpr (std::is_same_v<T, TelemetryEvents::GoalReplayStartEvent>) {
             if (TargetsCurrentActiveMatchUi(state, ev.matchGuid)) state.inGoalReplay = true;
         } else if constexpr (std::is_same_v<T, TelemetryEvents::GoalReplayWillEndEvent>) {
+            result.snapshotChanged = false;
             // Fires when the ball explodes while the replay is still on screen; inGoalReplay stays set.
         } else if constexpr (std::is_same_v<T, TelemetryEvents::GoalReplayEndEvent>) {
             const std::string& incomingGuid = ev.matchGuid;
@@ -359,8 +363,10 @@ SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
             }
             HandleBallHit(state, ev, context);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::BoostPickupEvent>) {
+            result.snapshotChanged = false;
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnBoostPickup(ev);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::PlayerLeftEvent>) {
+            result.snapshotChanged = false;
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnPlayerLeft(ev);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::CrossbarHitEvent>) {
             HandleCrossbarHit(state, ev, context);
@@ -370,10 +376,12 @@ SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
         } else if constexpr (std::is_same_v<T, TelemetryEvents::MatchDestroyedEvent>) {
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnMatchEnded();
             HandleMatchDestroyed(state, ev, context, effects);
+        } else if constexpr (std::is_same_v<T, TelemetryEvents::ClockUpdatedSecondsEvent>) {
+            result.snapshotChanged = false;
         }
     },
                event);
 
     TelemetryReducerDetail::PublishUiTimestamps(state, effects);
-    return effects;
+    return result;
 }

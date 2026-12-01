@@ -161,3 +161,60 @@ TEST(ConcurrencyTest, SessionStateConcurrentRoster) {
         r.join();
     }
 }
+
+TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndPreserveEffects) {
+    LiveMatchStore store;
+    store.Update([](MatchState& match) {
+        match.inMatch = true;
+        match.matchGuid = "active";
+        match.playlistId = 11;
+        match.lastMatchStartMs = 50;
+        match.inGoalReplay = true;
+        match.roster["Steam|A"] = PlayerData{.primaryId = "Steam|A", .team = 0};
+        match.hideOverlayRequested = true;
+    });
+    const auto before = store.GetSnapshot();
+    ReducerContext context;
+    context.nowMs = 1000;
+    context.nowSeconds = 1.0;
+    const auto paused = store.ApplyEvent(TelemetryEvents::MatchPausedEvent{"active"}, context);
+    ASSERT_TRUE(paused.uiUpdate);
+    EXPECT_TRUE(paused.uiUpdate->matchReset);
+    EXPECT_EQ(paused.uiUpdate->lastMatchStartMs, 50);
+    EXPECT_EQ(store.GetSnapshot(), before);
+
+    context.nowMs = 2000;
+    context.nowSeconds = 2.0;
+    const auto unpaused = store.ApplyEvent(TelemetryEvents::MatchUnpausedEvent{"active"}, context);
+    ASSERT_TRUE(unpaused.uiUpdate);
+    EXPECT_FALSE(unpaused.uiUpdate->matchReset);
+    store.ApplyEvent(TelemetryEvents::BoostPickupEvent{
+                         .player = {.primaryId = "Steam|A", .team = 0},
+                         .boostType = "BoostType_Pill",
+                         .matchGuid = "active"},
+                     context);
+    store.ApplyEvent(TelemetryEvents::PlayerLeftEvent{"Steam|A", "Player", "active"}, context);
+    store.ApplyEvent(TelemetryEvents::GoalReplayWillEndEvent{}, context);
+    store.ApplyEvent(TelemetryEvents::ClockUpdatedSecondsEvent{42.0f}, context);
+    EXPECT_EQ(store.GetSnapshot(), before);
+
+    const auto analytics = store.Update([](MatchState& match) {
+        EXPECT_EQ(match.currentReducerNowMs, 2000);
+        EXPECT_EQ(match.pauseIntervals.size(), 1u);
+        EXPECT_FALSE(match.currentPauseStartMs);
+        return match.analytics.Snapshot();
+    });
+    EXPECT_EQ(analytics.pauses, 1);
+    EXPECT_EQ(analytics.departures.size(), 1u);
+    const auto* player = analytics.FindPlayer("Steam|A");
+    ASSERT_NE(player, nullptr);
+    ASSERT_TRUE(player->car);
+    EXPECT_EQ(player->car->bigPads, 1);
+
+    const auto prior = store.GetSnapshot();
+    store.ApplyEvent(TelemetryEvents::GoalReplayEndEvent{"active"}, context);
+    const auto after = store.GetSnapshot();
+    EXPECT_NE(after, prior);
+    EXPECT_FALSE(after->inGoalReplay);
+    EXPECT_TRUE(before->inGoalReplay);
+}
