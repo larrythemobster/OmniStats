@@ -47,8 +47,10 @@ namespace DashboardLayout {
     void Sanitize(LayoutConfig& layout);
 
     const char* ToConfigString(WidgetId id);
+    const char* ToDomString(WidgetId id);
     const char* ToConfigString(Zone zone);
     WidgetId WidgetIdFromConfigString(const std::string& value);
+    WidgetId WidgetIdFromDomString(const std::string& value);
     Zone ZoneFromConfigString(const std::string& value);
 
     const char* GetWidgetDisplayName(WidgetId id);

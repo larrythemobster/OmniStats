@@ -157,31 +157,7 @@ namespace RmlUiDetail {
     }
 
     inline std::string WidgetDomId(DashboardLayout::WidgetId id) {
-        switch (id) {
-        case DashboardLayout::WidgetId::LiveRoster:
-            return "live-roster";
-        case DashboardLayout::WidgetId::LiveMatchStats:
-            return "live-match";
-        case DashboardLayout::WidgetId::SessionStats:
-            return "session";
-        case DashboardLayout::WidgetId::MmrGraph:
-            return "mmr-graph";
-        case DashboardLayout::WidgetId::StreaksStats:
-            return "streaks";
-        case DashboardLayout::WidgetId::GamemodeBreakdown:
-            return "gamemodes";
-        case DashboardLayout::WidgetId::LobbyRanks:
-            return "lobby-ranks";
-        case DashboardLayout::WidgetId::DemoTracker:
-            return "demos";
-        case DashboardLayout::WidgetId::PreviousGames:
-            return "previous-games";
-        case DashboardLayout::WidgetId::RankProgress:
-            return "rank-progress";
-        case DashboardLayout::WidgetId::Tournaments:
-            return "tournaments";
-        }
-        return "live-roster";
+        return DashboardLayout::ToDomString(id);
     }
 
     int EnabledLobbyRankColumns(const ConfigData& config);

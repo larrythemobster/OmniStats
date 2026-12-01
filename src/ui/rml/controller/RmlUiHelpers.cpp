@@ -342,26 +342,11 @@ namespace RmlUiDetail {
     }
 
     DashboardLayout::WidgetId WidgetFromDom(const std::string& value) {
-        if (value == "live-roster") return DashboardLayout::WidgetId::LiveRoster;
-        if (value == "live-match") return DashboardLayout::WidgetId::LiveMatchStats;
-        if (value == "session") return DashboardLayout::WidgetId::SessionStats;
-        if (value == "mmr-graph") return DashboardLayout::WidgetId::MmrGraph;
-        if (value == "streaks") return DashboardLayout::WidgetId::StreaksStats;
-        if (value == "gamemodes") return DashboardLayout::WidgetId::GamemodeBreakdown;
-        if (value == "lobby-ranks") return DashboardLayout::WidgetId::LobbyRanks;
-        if (value == "demos") return DashboardLayout::WidgetId::DemoTracker;
-        if (value == "previous-games") return DashboardLayout::WidgetId::PreviousGames;
-        if (value == "rank-progress") return DashboardLayout::WidgetId::RankProgress;
-        if (value == "tournaments") return DashboardLayout::WidgetId::Tournaments;
-        return DashboardLayout::WidgetId::LiveRoster;
+        return DashboardLayout::WidgetIdFromDomString(value);
     }
 
     DashboardLayout::Zone ZoneFromDom(const std::string& value) {
-        if (value == "right") return DashboardLayout::Zone::Right;
-        if (value == "bottom") return DashboardLayout::Zone::Bottom;
-        if (value == "hidden") return DashboardLayout::Zone::Hidden;
-        if (value == "top") return DashboardLayout::Zone::Top;
-        return DashboardLayout::Zone::Left;
+        return DashboardLayout::ZoneFromConfigString(value);
     }
 
     std::string MmrLabel(MmrCategory category) {

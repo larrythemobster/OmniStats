@@ -1,5 +1,8 @@
 #include "ui/config/DashboardLayoutConfig.hpp"
 #include <algorithm>
+#include <array>
+#include <string_view>
+#include <utility>
 #include <map>
 
 namespace DashboardLayout {
@@ -75,100 +78,81 @@ namespace DashboardLayout {
         }
     }
 
+    namespace {
+        struct WidgetNames {
+            WidgetId id;
+            const char* config;
+            const char* dom;
+            const char* label;
+        };
+
+        constexpr std::array kWidgetNames{
+            WidgetNames{WidgetId::LiveRoster, "live_roster", "live-roster", "Live Match & Roster"},
+            WidgetNames{WidgetId::LiveMatchStats, "live_match_stats", "live-match", "Live Match Stats"},
+            WidgetNames{WidgetId::SessionStats, "session_stats", "session", "Session Stats"},
+            WidgetNames{WidgetId::MmrGraph, "mmr_graph", "mmr-graph", "MMR Graph"},
+            WidgetNames{WidgetId::StreaksStats, "streaks_stats", "streaks", "Streaks & Stats"},
+            WidgetNames{WidgetId::GamemodeBreakdown, "gamemode_breakdown", "gamemodes", "Gamemode Breakdown"},
+            WidgetNames{WidgetId::LobbyRanks, "lobby_ranks", "lobby-ranks", "Lobby Ranks"},
+            WidgetNames{WidgetId::DemoTracker, "demo_tracker", "demos", "Demolition Tracker"},
+            WidgetNames{WidgetId::PreviousGames, "previous_games", "previous-games", "Previous Games"},
+            WidgetNames{WidgetId::RankProgress, "rank_progress", "rank-progress", "Rank Progress"},
+            WidgetNames{WidgetId::Tournaments, "tournaments", "tournaments", "Tournaments"},
+        };
+
+        constexpr std::array kZoneNames{
+            std::pair{Zone::Left, "left"},
+            std::pair{Zone::Right, "right"},
+            std::pair{Zone::Bottom, "bottom"},
+            std::pair{Zone::Hidden, "hidden"},
+            std::pair{Zone::Top, "top"},
+        };
+
+        const WidgetNames* FindWidget(WidgetId id) {
+            const auto it = std::find_if(kWidgetNames.begin(), kWidgetNames.end(), [id](const auto& names) { return names.id == id; });
+            return it == kWidgetNames.end() ? nullptr : &*it;
+        }
+
+        WidgetId FindWidget(std::string_view value, const char* WidgetNames::* member) {
+            for (const auto& names : kWidgetNames)
+                if (value == names.*member) return names.id;
+            return WidgetId::LiveRoster;
+        }
+    }
+
     const char* ToConfigString(WidgetId id) {
-        switch (id) {
-        case WidgetId::LiveRoster:
-            return "live_roster";
-        case WidgetId::LiveMatchStats:
-            return "live_match_stats";
-        case WidgetId::SessionStats:
-            return "session_stats";
-        case WidgetId::MmrGraph:
-            return "mmr_graph";
-        case WidgetId::StreaksStats:
-            return "streaks_stats";
-        case WidgetId::GamemodeBreakdown:
-            return "gamemode_breakdown";
-        case WidgetId::LobbyRanks:
-            return "lobby_ranks";
-        case WidgetId::DemoTracker:
-            return "demo_tracker";
-        case WidgetId::PreviousGames:
-            return "previous_games";
-        case WidgetId::RankProgress:
-            return "rank_progress";
-        case WidgetId::Tournaments:
-            return "tournaments";
-        }
+        if (const auto* names = FindWidget(id)) return names->config;
         return "unknown";
     }
 
-    const char* ToConfigString(Zone zone) {
-        switch (zone) {
-        case Zone::Left:
-            return "left";
-        case Zone::Right:
-            return "right";
-        case Zone::Bottom:
-            return "bottom";
-        case Zone::Hidden:
-            return "hidden";
-        case Zone::Top:
-            return "top";
-        }
-        return "unknown";
-    }
-
-    WidgetId WidgetIdFromConfigString(const std::string& value) {
-        if (value == "live_roster") return WidgetId::LiveRoster;
-        if (value == "live_match_stats") return WidgetId::LiveMatchStats;
-        if (value == "session_stats") return WidgetId::SessionStats;
-        if (value == "mmr_graph") return WidgetId::MmrGraph;
-        if (value == "streaks_stats") return WidgetId::StreaksStats;
-        if (value == "gamemode_breakdown") return WidgetId::GamemodeBreakdown;
-        if (value == "lobby_ranks") return WidgetId::LobbyRanks;
-        if (value == "demo_tracker") return WidgetId::DemoTracker;
-        if (value == "previous_games") return WidgetId::PreviousGames;
-        if (value == "rank_progress") return WidgetId::RankProgress;
-        if (value == "tournaments") return WidgetId::Tournaments;
-        return WidgetId::LiveRoster;
-    }
-
-    Zone ZoneFromConfigString(const std::string& value) {
-        if (value == "left") return Zone::Left;
-        if (value == "right") return Zone::Right;
-        if (value == "bottom") return Zone::Bottom;
-        if (value == "hidden") return Zone::Hidden;
-        if (value == "top") return Zone::Top;
-        return Zone::Left;
+    const char* ToDomString(WidgetId id) {
+        if (const auto* names = FindWidget(id)) return names->dom;
+        return "live-roster";
     }
 
     const char* GetWidgetDisplayName(WidgetId id) {
-        switch (id) {
-        case WidgetId::LiveRoster:
-            return "Live Match & Roster";
-        case WidgetId::LiveMatchStats:
-            return "Live Match Stats";
-        case WidgetId::SessionStats:
-            return "Session Stats";
-        case WidgetId::MmrGraph:
-            return "MMR Graph";
-        case WidgetId::StreaksStats:
-            return "Streaks & Stats";
-        case WidgetId::GamemodeBreakdown:
-            return "Gamemode Breakdown";
-        case WidgetId::LobbyRanks:
-            return "Lobby Ranks";
-        case WidgetId::DemoTracker:
-            return "Demolition Tracker";
-        case WidgetId::PreviousGames:
-            return "Previous Games";
-        case WidgetId::RankProgress:
-            return "Rank Progress";
-        case WidgetId::Tournaments:
-            return "Tournaments";
-        }
+        if (const auto* names = FindWidget(id)) return names->label;
         return "Unknown Widget";
+    }
+
+    WidgetId WidgetIdFromConfigString(const std::string& value) {
+        return FindWidget(value, &WidgetNames::config);
+    }
+
+    WidgetId WidgetIdFromDomString(const std::string& value) {
+        return FindWidget(value, &WidgetNames::dom);
+    }
+
+    const char* ToConfigString(Zone zone) {
+        for (const auto& [id, name] : kZoneNames)
+            if (id == zone) return name;
+        return "unknown";
+    }
+
+    Zone ZoneFromConfigString(const std::string& value) {
+        for (const auto& [id, name] : kZoneNames)
+            if (value == name) return id;
+        return Zone::Left;
     }
 
 } // namespace DashboardLayout
