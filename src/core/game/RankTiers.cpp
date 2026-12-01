@@ -4,6 +4,26 @@
 #include "core/game/PlaylistRankThresholds.inl"
 
 namespace {
+    using RankThreshold = RankProgress::Threshold;
+
+    constexpr std::array<RankThreshold, 85> MakeRankThresholds(const std::array<int, 85>& mmrs) {
+        std::array<RankThreshold, 85> result{};
+        for (size_t i = 0; i < mmrs.size(); ++i) {
+            result[i] = {mmrs[i], kRankTierNames[1 + i / 4], i == 84 ? "" : kRankDivisionNames[i % 4]};
+        }
+        return result;
+    }
+
+    constexpr auto DoublesRankThresholds = MakeRankThresholds(DoublesMmrFloors);
+    constexpr auto StandardRankThresholds = MakeRankThresholds(StandardMmrFloors);
+    constexpr auto SoloDuelRankThresholds = MakeRankThresholds(SoloDuelMmrFloors);
+    constexpr auto TournamentRankThresholds = MakeRankThresholds(TournamentMmrFloors);
+    constexpr auto HoopsRankThresholds = MakeRankThresholds(HoopsMmrFloors);
+    constexpr auto RumbleRankThresholds = MakeRankThresholds(RumbleMmrFloors);
+    constexpr auto DropshotRankThresholds = MakeRankThresholds(DropshotMmrFloors);
+    constexpr auto SnowdayRankThresholds = MakeRankThresholds(SnowdayMmrFloors);
+    constexpr auto HeatseekerRankThresholds = MakeRankThresholds(HeatseekerMmrFloors);
+
     std::string LookupTierFromThresholds(std::span<const RankThreshold> table, int mmr) {
         if (mmr <= 0) return "Unranked";
         const RankThreshold* threshold = nullptr;
