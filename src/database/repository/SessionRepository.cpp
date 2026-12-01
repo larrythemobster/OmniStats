@@ -857,6 +857,25 @@ namespace database::repository {
         }
     }
 
+    namespace {
+        void ReadSessionRecap(sqlite::Statement& stmt, SessionRecap& recap) {
+            recap.valid = true;
+            recap.id = stmt.Get<int64_t>(0);
+            recap.account = stmt.Get<std::string>(1);
+            recap.mmrOwnerPrimaryId = recap.account;
+            recap.startedAtUnix = stmt.Get<int64_t>(2);
+            recap.endedAtUnix = stmt.Get<int64_t>(3);
+            const int wins = stmt.Get<int>(4);
+            const int losses = stmt.Get<int>(5);
+            const std::string mmrJsonStr = stmt.Get<std::string>(6);
+            const std::string totalsJsonStr = stmt.Get<std::string>(7);
+            recap.source = stmt.Get<std::string>(8);
+            ParseSessionRecapJson(mmrJsonStr, totalsJsonStr, recap);
+            recap.totals.wins = wins;
+            recap.totals.losses = losses;
+        }
+    } // namespace
+
     std::vector<SessionRecap> SessionRepository::ListSessions(sqlite::Connection& db, const std::string& account, int offset, int limit) {
         std::vector<SessionRecap> out;
         if (account.empty() || !db.IsOpen() || !HasSessionsTable(db)) return out;
@@ -883,20 +902,7 @@ namespace database::repository {
 
             while (stmt.Step()) {
                 SessionRecap recap;
-                recap.valid = true;
-                recap.id = stmt.Get<int64_t>(0);
-                recap.account = stmt.Get<std::string>(1);
-                recap.mmrOwnerPrimaryId = recap.account;
-                recap.startedAtUnix = stmt.Get<int64_t>(2);
-                recap.endedAtUnix = stmt.Get<int64_t>(3);
-                const int wins = stmt.Get<int>(4);
-                const int losses = stmt.Get<int>(5);
-                const std::string mmrJsonStr = stmt.Get<std::string>(6);
-                const std::string totalsJsonStr = stmt.Get<std::string>(7);
-                recap.source = stmt.Get<std::string>(8);
-                ParseSessionRecapJson(mmrJsonStr, totalsJsonStr, recap);
-                recap.totals.wins = wins;
-                recap.totals.losses = losses;
+                ReadSessionRecap(stmt, recap);
                 out.push_back(std::move(recap));
             }
         } catch (const std::exception& e) {
@@ -923,20 +929,7 @@ namespace database::repository {
             sqlite::Statement stmt(db, sql);
             stmt.Bind(1, id);
             if (stmt.Step()) {
-                recap.valid = true;
-                recap.id = stmt.Get<int64_t>(0);
-                recap.account = stmt.Get<std::string>(1);
-                recap.mmrOwnerPrimaryId = recap.account;
-                recap.startedAtUnix = stmt.Get<int64_t>(2);
-                recap.endedAtUnix = stmt.Get<int64_t>(3);
-                const int wins = stmt.Get<int>(4);
-                const int losses = stmt.Get<int>(5);
-                const std::string mmrJsonStr = stmt.Get<std::string>(6);
-                const std::string totalsJsonStr = stmt.Get<std::string>(7);
-                recap.source = stmt.Get<std::string>(8);
-                ParseSessionRecapJson(mmrJsonStr, totalsJsonStr, recap);
-                recap.totals.wins = wins;
-                recap.totals.losses = losses;
+                ReadSessionRecap(stmt, recap);
             }
         } catch (const std::exception& e) {
             std::cerr << "[Database] GetSession failed: " << e.what() << "\n";

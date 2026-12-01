@@ -15,6 +15,24 @@ namespace database::repository {
                 .count();
         }
 
+        ReplayUploadRecord ReadReplayRecord(sqlite::Statement& stmt) {
+            ReplayUploadRecord r;
+            r.id = stmt.Get<int64_t>(0);
+            r.filePath = stmt.Get<std::string>(1);
+            r.fileName = stmt.Get<std::string>(2);
+            r.matchGuid = stmt.Get<std::string>(3);
+            r.state = stmt.Get<std::string>(4);
+            r.attempts = stmt.Get<int>(5);
+            r.nextAttemptAt = stmt.Get<int64_t>(6);
+            r.lastHttpStatus = stmt.Get<int>(7);
+            r.lastError = stmt.Get<std::string>(8);
+            r.ballchasingId = stmt.Get<std::string>(9);
+            r.ballchasingUrl = stmt.Get<std::string>(10);
+            r.createdAt = stmt.Get<int64_t>(11);
+            r.updatedAt = stmt.Get<int64_t>(12);
+            return r;
+        }
+
     } // namespace
 
     bool ReplayRepository::RecordDiscoveredReplay(sqlite::Connection& db, const std::string& filePath, const std::string& fileName,
@@ -116,21 +134,7 @@ namespace database::repository {
             stmt.Bind(2, limit > 0 ? limit : 10);
 
             while (stmt.Step()) {
-                ReplayUploadRecord r;
-                r.id = stmt.Get<int64_t>(0);
-                r.filePath = stmt.Get<std::string>(1);
-                r.fileName = stmt.Get<std::string>(2);
-                r.matchGuid = stmt.Get<std::string>(3);
-                r.state = stmt.Get<std::string>(4);
-                r.attempts = stmt.Get<int>(5);
-                r.nextAttemptAt = stmt.Get<int64_t>(6);
-                r.lastHttpStatus = stmt.Get<int>(7);
-                r.lastError = stmt.Get<std::string>(8);
-                r.ballchasingId = stmt.Get<std::string>(9);
-                r.ballchasingUrl = stmt.Get<std::string>(10);
-                r.createdAt = stmt.Get<int64_t>(11);
-                r.updatedAt = stmt.Get<int64_t>(12);
-                records.push_back(std::move(r));
+                records.push_back(ReadReplayRecord(stmt));
             }
         } catch (...) {
         }
@@ -149,21 +153,7 @@ namespace database::repository {
             sqlite::Statement stmt(db, sql);
             stmt.Bind(1, filePath);
             if (stmt.Step()) {
-                ReplayUploadRecord r;
-                r.id = stmt.Get<int64_t>(0);
-                r.filePath = stmt.Get<std::string>(1);
-                r.fileName = stmt.Get<std::string>(2);
-                r.matchGuid = stmt.Get<std::string>(3);
-                r.state = stmt.Get<std::string>(4);
-                r.attempts = stmt.Get<int>(5);
-                r.nextAttemptAt = stmt.Get<int64_t>(6);
-                r.lastHttpStatus = stmt.Get<int>(7);
-                r.lastError = stmt.Get<std::string>(8);
-                r.ballchasingId = stmt.Get<std::string>(9);
-                r.ballchasingUrl = stmt.Get<std::string>(10);
-                r.createdAt = stmt.Get<int64_t>(11);
-                r.updatedAt = stmt.Get<int64_t>(12);
-                return r;
+                return ReadReplayRecord(stmt);
             }
         } catch (...) {
         }

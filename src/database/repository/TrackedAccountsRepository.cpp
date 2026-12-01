@@ -150,6 +150,35 @@ namespace database::repository {
         }
     }
 
+    namespace {
+        TrackedAccounts::AccountRecord ReadAccountRecord(sqlite::Statement& stmt) {
+            TrackedAccounts::AccountRecord rec;
+            rec.primaryId = stmt.Get<std::string>(0);
+            rec.platform = TrackedAccounts::ParsePlatform(stmt.Get<std::string>(1)).value_or(TrackedAccounts::Platform::Epic);
+            rec.platformAccountId = stmt.Get<std::string>(2);
+            if (!stmt.IsNull(3)) rec.nickname = stmt.Get<std::string>(3);
+            if (!stmt.IsNull(4)) rec.lastKnownName = stmt.Get<std::string>(4);
+            rec.createdAtUnix = stmt.Get<int64_t>(5);
+            if (!stmt.IsNull(6)) rec.lastSeenAtUnix = stmt.Get<int64_t>(6);
+            if (!stmt.IsNull(7)) rec.lastRefreshAttemptAtUnix = stmt.Get<int64_t>(7);
+            if (!stmt.IsNull(8)) rec.lastSuccessfulRefreshAtUnix = stmt.Get<int64_t>(8);
+            rec.sortOrder = stmt.Get<int64_t>(9);
+            rec.discoverySource = TrackedAccounts::ParseDiscoverySource(stmt.Get<std::string>(10));
+            return rec;
+        }
+
+        TrackedAccounts::PlaylistRank ReadPlaylistRank(sqlite::Statement& stmt, int offset) {
+            TrackedAccounts::PlaylistRank rank;
+            rank.playlistKey = stmt.Get<std::string>(offset);
+            if (!stmt.IsNull(offset + 1)) rank.mmr = stmt.Get<int>(offset + 1);
+            if (!stmt.IsNull(offset + 2)) rank.rankTier = stmt.Get<std::string>(offset + 2);
+            if (!stmt.IsNull(offset + 3)) rank.matchesPlayed = stmt.Get<int>(offset + 3);
+            if (!stmt.IsNull(offset + 4)) rank.source = stmt.Get<std::string>(offset + 4);
+            if (!stmt.IsNull(offset + 5)) rank.fetchedAtUnix = stmt.Get<int64_t>(offset + 5);
+            return rank;
+        }
+    } // namespace
+
     std::vector<TrackedAccounts::AccountRecord> TrackedAccountsRepository::ListTrackedAccounts(sqlite::Connection& db) {
         std::vector<TrackedAccounts::AccountRecord> records;
         if (!db.IsOpen() || !db.TableExists("TrackedAccounts")) return records;
@@ -164,19 +193,7 @@ namespace database::repository {
         try {
             sqlite::Statement stmt(db, sql);
             while (stmt.Step()) {
-                TrackedAccounts::AccountRecord rec;
-                rec.primaryId = stmt.Get<std::string>(0);
-                rec.platform = TrackedAccounts::ParsePlatform(stmt.Get<std::string>(1)).value_or(TrackedAccounts::Platform::Epic);
-                rec.platformAccountId = stmt.Get<std::string>(2);
-                if (!stmt.IsNull(3)) rec.nickname = stmt.Get<std::string>(3);
-                if (!stmt.IsNull(4)) rec.lastKnownName = stmt.Get<std::string>(4);
-                rec.createdAtUnix = stmt.Get<int64_t>(5);
-                if (!stmt.IsNull(6)) rec.lastSeenAtUnix = stmt.Get<int64_t>(6);
-                if (!stmt.IsNull(7)) rec.lastRefreshAttemptAtUnix = stmt.Get<int64_t>(7);
-                if (!stmt.IsNull(8)) rec.lastSuccessfulRefreshAtUnix = stmt.Get<int64_t>(8);
-                rec.sortOrder = stmt.Get<int64_t>(9);
-                rec.discoverySource = TrackedAccounts::ParseDiscoverySource(stmt.Get<std::string>(10));
-                records.push_back(std::move(rec));
+                records.push_back(ReadAccountRecord(stmt));
             }
 
             if (!records.empty() && db.TableExists("TrackedAccountRanks")) {
@@ -188,13 +205,7 @@ namespace database::repository {
                 std::unordered_map<std::string, std::map<std::string, TrackedAccounts::PlaylistRank>> rankMap;
                 while (rankStmt.Step()) {
                     std::string pid = rankStmt.Get<std::string>(0);
-                    TrackedAccounts::PlaylistRank rank;
-                    rank.playlistKey = rankStmt.Get<std::string>(1);
-                    if (!rankStmt.IsNull(2)) rank.mmr = rankStmt.Get<int>(2);
-                    if (!rankStmt.IsNull(3)) rank.rankTier = rankStmt.Get<std::string>(3);
-                    if (!rankStmt.IsNull(4)) rank.matchesPlayed = rankStmt.Get<int>(4);
-                    if (!rankStmt.IsNull(5)) rank.source = rankStmt.Get<std::string>(5);
-                    if (!rankStmt.IsNull(6)) rank.fetchedAtUnix = rankStmt.Get<int64_t>(6);
+                    auto rank = ReadPlaylistRank(rankStmt, 1);
                     rankMap[pid][rank.playlistKey] = std::move(rank);
                 }
                 for (auto& rec : records) {
@@ -225,18 +236,7 @@ namespace database::repository {
             stmt.Bind(1, primaryId);
             if (!stmt.Step()) return std::nullopt;
 
-            TrackedAccounts::AccountRecord rec;
-            rec.primaryId = stmt.Get<std::string>(0);
-            rec.platform = TrackedAccounts::ParsePlatform(stmt.Get<std::string>(1)).value_or(TrackedAccounts::Platform::Epic);
-            rec.platformAccountId = stmt.Get<std::string>(2);
-            if (!stmt.IsNull(3)) rec.nickname = stmt.Get<std::string>(3);
-            if (!stmt.IsNull(4)) rec.lastKnownName = stmt.Get<std::string>(4);
-            rec.createdAtUnix = stmt.Get<int64_t>(5);
-            if (!stmt.IsNull(6)) rec.lastSeenAtUnix = stmt.Get<int64_t>(6);
-            if (!stmt.IsNull(7)) rec.lastRefreshAttemptAtUnix = stmt.Get<int64_t>(7);
-            if (!stmt.IsNull(8)) rec.lastSuccessfulRefreshAtUnix = stmt.Get<int64_t>(8);
-            rec.sortOrder = stmt.Get<int64_t>(9);
-            rec.discoverySource = TrackedAccounts::ParseDiscoverySource(stmt.Get<std::string>(10));
+            auto rec = ReadAccountRecord(stmt);
             if (db.TableExists("TrackedAccountRanks")) {
                 rec.ranks = GetTrackedAccountRanks(db, primaryId);
             }
@@ -454,13 +454,7 @@ namespace database::repository {
             sqlite::Statement stmt(db, sql);
             stmt.Bind(1, primaryId);
             while (stmt.Step()) {
-                TrackedAccounts::PlaylistRank rank;
-                rank.playlistKey = stmt.Get<std::string>(0);
-                if (!stmt.IsNull(1)) rank.mmr = stmt.Get<int>(1);
-                if (!stmt.IsNull(2)) rank.rankTier = stmt.Get<std::string>(2);
-                if (!stmt.IsNull(3)) rank.matchesPlayed = stmt.Get<int>(3);
-                if (!stmt.IsNull(4)) rank.source = stmt.Get<std::string>(4);
-                if (!stmt.IsNull(5)) rank.fetchedAtUnix = stmt.Get<int64_t>(5);
+                auto rank = ReadPlaylistRank(stmt, 0);
                 ranks[rank.playlistKey] = std::move(rank);
             }
         } catch (...) {
