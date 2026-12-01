@@ -102,6 +102,7 @@ class DeviceAuthFlow {
     int64_t NowUnix() const;
 
   private:
+    void SetPollError(const std::string& message, bool clearPublicCode);
     bool SleepInterruptible(int seconds);
     void OpenUrl(const std::string& url);
 

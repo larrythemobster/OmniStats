@@ -143,10 +143,7 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
     if (!identity.EnsureDeviceKey(&keyPair)) {
         result.errorCode = "key_error";
         result.errorMessage = "Unable to initialize the local device key.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = AccountAuthState::Error;
-        m_errorMessage = result.errorMessage;
-        ++m_statusVersion;
+        SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
 
@@ -166,19 +163,13 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
     if (resp.updateRequired) {
         result.errorCode = "update_required";
         result.errorMessage = "This version of OmniStats is out of date. Update to sign in.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = AccountAuthState::Error;
-        m_errorMessage = result.errorMessage;
-        ++m_statusVersion;
+        SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
     if (resp.transportError != 0) {
         result.errorCode = "network_error";
         result.errorMessage = "Unable to reach OmniStats to start sign-in.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = AccountAuthState::Error;
-        m_errorMessage = result.errorMessage;
-        ++m_statusVersion;
+        SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
 
@@ -188,10 +179,7 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
         result.errorMessage = apiErr.message.empty()
                                   ? "Unable to start sign-in (HTTP " + std::to_string(resp.status) + ")."
                                   : apiErr.message;
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = AccountAuthState::Error;
-        m_errorMessage = result.errorMessage;
-        ++m_statusVersion;
+        SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
 
@@ -205,20 +193,14 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
     } catch (...) {
         result.errorCode = "invalid_response";
         result.errorMessage = "Received an invalid sign-in response from OmniStats.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = AccountAuthState::Error;
-        m_errorMessage = result.errorMessage;
-        ++m_statusVersion;
+        SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
 
     if (result.deviceCode.empty() || result.userCode.empty()) {
         result.errorCode = "invalid_response";
         result.errorMessage = "Received an incomplete sign-in response from OmniStats.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_state = AccountAuthState::Error;
-        m_errorMessage = result.errorMessage;
-        ++m_statusVersion;
+        SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
 
@@ -275,13 +257,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
         result.outcome = PollOutcome::Expired;
         result.errorCode = "expired";
         result.errorMessage = "The sign-in code expired. Start a new sign-in request.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_deviceCode.clear();
-        m_userCode.clear();
-        m_verificationUri.clear();
-        m_errorMessage = result.errorMessage;
-        m_state = AccountAuthState::Error;
-        ++m_statusVersion;
+        SetPollError(result.errorMessage, true);
         return result;
     }
 
@@ -290,11 +266,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
         result.outcome = PollOutcome::Error;
         result.errorCode = "key_error";
         result.errorMessage = "Unable to read the local device key.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_deviceCode.clear();
-        m_errorMessage = result.errorMessage;
-        m_state = AccountAuthState::Error;
-        ++m_statusVersion;
+        SetPollError(result.errorMessage, false);
         return result;
     }
 
@@ -323,11 +295,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
         result.outcome = PollOutcome::Error;
         result.errorCode = "update_required";
         result.errorMessage = "This version of OmniStats is out of date. Update to sign in.";
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_deviceCode.clear();
-        m_errorMessage = result.errorMessage;
-        m_state = AccountAuthState::Error;
-        ++m_statusVersion;
+        SetPollError(result.errorMessage, false);
         return result;
     }
 
@@ -367,11 +335,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
             result.outcome = PollOutcome::Error;
             result.errorCode = "invalid_response";
             result.errorMessage = "Received an invalid token response from OmniStats.";
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_deviceCode.clear();
-            m_errorMessage = result.errorMessage;
-            m_state = AccountAuthState::Error;
-            ++m_statusVersion;
+            SetPollError(result.errorMessage, false);
             return result;
         }
     }
@@ -407,13 +371,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
         if (result.errorMessage.empty()) {
             result.errorMessage = "The device sign-in request was denied.";
         }
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_deviceCode.clear();
-        m_userCode.clear();
-        m_verificationUri.clear();
-        m_errorMessage = result.errorMessage;
-        m_state = AccountAuthState::Error;
-        ++m_statusVersion;
+        SetPollError(result.errorMessage, true);
         return result;
     }
 
@@ -422,13 +380,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
         if (result.errorMessage.empty()) {
             result.errorMessage = "The sign-in code expired. Start a new sign-in request.";
         }
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_deviceCode.clear();
-        m_userCode.clear();
-        m_verificationUri.clear();
-        m_errorMessage = result.errorMessage;
-        m_state = AccountAuthState::Error;
-        ++m_statusVersion;
+        SetPollError(result.errorMessage, true);
         return result;
     }
 
@@ -436,15 +388,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
     if (result.errorMessage.empty()) {
         result.errorMessage = "Device sign-in failed (HTTP " + std::to_string(resp.status) + ").";
     }
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_deviceCode.clear();
-        m_userCode.clear();
-        m_verificationUri.clear();
-        m_errorMessage = result.errorMessage;
-        m_state = AccountAuthState::Error;
-        ++m_statusVersion;
-    }
+    SetPollError(result.errorMessage, true);
     return result;
 }
 
@@ -473,6 +417,18 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollToken(DeviceIdentity& identity,
             return step;
         }
     }
+}
+
+void DeviceAuthFlow::SetPollError(const std::string& message, bool clearPublicCode) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_deviceCode.clear();
+    if (clearPublicCode) {
+        m_userCode.clear();
+        m_verificationUri.clear();
+    }
+    m_errorMessage = message;
+    m_state = AccountAuthState::Error;
+    ++m_statusVersion;
 }
 
 void DeviceAuthFlow::CancelAuthorization() {
