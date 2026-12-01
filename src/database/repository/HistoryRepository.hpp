@@ -22,6 +22,7 @@ namespace database::repository {
         static void GetPeopleRecords(sqlite::Connection& db, const std::string& primaryId, std::vector<PersonRecord>& outPeople);
         static void GetMatchOutcomes(sqlite::Connection& db, const std::string& primaryId, std::vector<MatchOutcome>& outMatches);
         static void GetMatchMmrContext(sqlite::Connection& db, const std::string& primaryId, std::vector<MatchMmrContext>& out);
+        static CachedDbStats LoadAccountStats(sqlite::Connection& db, const std::string& primaryId);
         static void GetGamemodeStats(sqlite::Connection& db, const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed);
         static void GetStreakStats(sqlite::Connection& db, const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss);
         static std::vector<PlayerStatRow> GetPlayerStatSeries(sqlite::Connection& db, const std::string& primaryId, const std::string& playlistFilter = "", int limit = 100);

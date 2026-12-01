@@ -490,14 +490,13 @@ void DatabaseManager::GetStreakStats(const std::string& primaryId, int& outCurWi
 void DatabaseManager::RefreshDbStatsSync(const std::string& primaryId) {
     if (primaryId.empty()) return;
     CachedDbStats newStats;
-    GetStreakStats(primaryId, newStats.currentWins, newStats.currentLosses, newStats.longestWins, newStats.longestLosses);
-    for (const auto& gm : {"1v1", "2v2", "3v3", "hoops", "rumble", "dropshot", "snowday", "heatseeker", "casual", "t"}) {
-        GetGamemodeStats(primaryId, gm, newStats.gamemodes[gm].wins, newStats.gamemodes[gm].losses, newStats.gamemodes[gm].total);
+    {
+        auto read = ReadConnection();
+        newStats = repository::HistoryRepository::LoadAccountStats(read.Get(), primaryId);
     }
-    GetDetailedStatsSummary(newStats.detailedStatsMatchCount, newStats.detailedStatsSinceDate);
     if (m_state) {
         std::lock_guard lock(m_state->ui.dbStatsMutex);
-        m_state->ui.cachedDbStats = newStats;
+        m_state->ui.cachedDbStats = std::move(newStats);
         m_state->ui.dbStatsDirty.store(false);
         m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
     }

@@ -92,6 +92,51 @@ TEST_F(DatabaseManagerTest, PendingResultsDoNotAffectFullHistoryRecordsOrInsight
     EXPECT_FALSE(context.back().win);
 }
 
+TEST_F(DatabaseManagerTest, AccountStatsRefreshMatchesIndividualQueries) {
+    const char* seed = R"(
+        INSERT INTO Matches (id, timestamp, win, match_guid, gamemode, result_pending) VALUES
+            (1, '2026-01-01 00:00:01', 1, 'summary-1', '2v2', 0),
+            (2, '2026-01-01 00:00:02', 0, 'summary-2', '2v2', 0),
+            (3, '2026-01-01 00:00:03', 1, 'summary-3', 'hoops', 0),
+            (4, '2026-01-01 00:00:04', 0, 'summary-4', 'casual', 1),
+            (5, '2026-01-01 00:00:05', 1, 'summary-5', 't', 0),
+            (6, '2026-01-01 00:00:06', 0, 'summary-6', '3v3', 0),
+            (7, '2026-01-01 00:00:07', 1, 'summary-7', 'custom', 0);
+        INSERT INTO MatchPlayers (match_id, primary_id, is_opponent) VALUES
+            (1, 'Steam|summary', 0), (2, 'Steam|summary', 0),
+            (3, 'Steam|summary', 0), (4, 'Steam|summary', 0),
+            (5, 'Steam|summary', 0), (6, 'Steam|other', 0),
+            (7, 'Steam|summary', 0);
+    )";
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    dbManager->RefreshDbStatsSync("Steam|summary");
+    const auto stats = [&] {
+        std::lock_guard lock(sessionState->ui.dbStatsMutex);
+        return sessionState->ui.cachedDbStats;
+    }();
+    ASSERT_EQ(stats.gamemodes.size(), 10u);
+    EXPECT_EQ(stats.gamemodes.at("2v2").wins, 1);
+    EXPECT_EQ(stats.gamemodes.at("2v2").losses, 1);
+    EXPECT_EQ(stats.gamemodes.at("hoops").total, 1);
+    EXPECT_EQ(stats.gamemodes.at("casual").total, 0);
+    EXPECT_EQ(stats.gamemodes.at("3v3").total, 0);
+    EXPECT_EQ(stats.gamemodes.at("t").total, 1);
+    EXPECT_EQ(stats.currentWins, 3);
+    EXPECT_EQ(stats.longestWins, 3);
+    EXPECT_EQ(stats.longestLosses, 1);
+    for (const auto& [mode, record] : stats.gamemodes) {
+        int wins, losses, total;
+        dbManager->GetGamemodeStats("Steam|summary", mode, wins, losses, total);
+        EXPECT_EQ(record.wins, wins) << mode;
+        EXPECT_EQ(record.losses, losses) << mode;
+        EXPECT_EQ(record.total, total) << mode;
+    }
+    dbManager->RefreshDbStatsSync("Steam|missing");
+    std::lock_guard lock(sessionState->ui.dbStatsMutex);
+    for (const auto& [mode, record] : sessionState->ui.cachedDbStats.gamemodes)
+        EXPECT_EQ(record.total, 0) << mode;
+}
+
 TEST_F(DatabaseManagerTest, MergeKeepsProvisionalResultHiddenUntilConfirmation) {
     const auto directory = std::filesystem::temp_directory_path() /
                            ("omnistats_pending_merge_" + std::to_string(

@@ -413,35 +413,63 @@ namespace database::repository {
         }
     }
 
-    void HistoryRepository::GetGamemodeStats(sqlite::Connection& db, const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed) {
-        wins = 0;
-        losses = 0;
-        gamesPlayed = 0;
-        if (!db.IsOpen() || primaryId.empty()) return;
+    namespace {
+        std::map<std::string, GamemodeStat> QueryGamemodeStats(sqlite::Connection& db, const std::string& primaryId,
+                                                               std::optional<std::string_view> gamemode = std::nullopt) {
+            std::map<std::string, GamemodeStat> stats;
+            if (!db.IsOpen() || primaryId.empty()) return stats;
 
-        const char* sql = R"(
-        SELECT
-            SUM(CASE WHEN Matches.win = 1 THEN 1 ELSE 0 END),
-            SUM(CASE WHEN Matches.win = 0 THEN 1 ELSE 0 END),
-            COUNT(*)
-        FROM MatchPlayers
-        JOIN Matches ON MatchPlayers.match_id = Matches.id
-        WHERE MatchPlayers.primary_id = ?1 AND Matches.gamemode = ?2
-          AND COALESCE(Matches.result_pending, 0) = 0;
-    )";
+            std::string sql = R"(
+                SELECT Matches.gamemode,
+                       SUM(CASE WHEN Matches.win = 1 THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN Matches.win = 0 THEN 1 ELSE 0 END),
+                       COUNT(*)
+                FROM MatchPlayers
+                JOIN Matches ON MatchPlayers.match_id = Matches.id
+                WHERE MatchPlayers.primary_id = ?1
+                  AND COALESCE(Matches.result_pending, 0) = 0
+                  AND Matches.gamemode IS NOT NULL
+            )";
+            if (gamemode) sql += " AND Matches.gamemode = ?2";
+            sql += " GROUP BY Matches.gamemode;";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
-            stmt.Bind(2, gamemode);
-            if (stmt.Step()) {
-                wins = stmt.IsNull(0) ? 0 : stmt.Get<int>(0);
-                losses = stmt.IsNull(1) ? 0 : stmt.Get<int>(1);
-                gamesPlayed = stmt.IsNull(2) ? 0 : stmt.Get<int>(2);
+            try {
+                sqlite::Statement stmt(db, sql);
+                stmt.Bind(1, primaryId);
+                if (gamemode) stmt.Bind(2, *gamemode);
+                while (stmt.Step()) {
+                    stats.emplace(stmt.Get<std::string>(0), GamemodeStat{
+                                                                .wins = stmt.Get<int>(1),
+                                                                .losses = stmt.Get<int>(2),
+                                                                .total = stmt.Get<int>(3)});
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "[Database] GetGamemodeStats failed: " << e.what() << "\n";
+                stats.clear();
             }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetGamemodeStats failed: " << e.what() << "\n";
+            return stats;
         }
+    }
+
+    void HistoryRepository::GetGamemodeStats(sqlite::Connection& db, const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed) {
+        const auto stats = QueryGamemodeStats(db, primaryId, gamemode);
+        GamemodeStat result;
+        if (!stats.empty()) result = stats.begin()->second;
+        wins = result.wins;
+        losses = result.losses;
+        gamesPlayed = result.total;
+    }
+
+    CachedDbStats HistoryRepository::LoadAccountStats(sqlite::Connection& db, const std::string& primaryId) {
+        CachedDbStats stats;
+        GetStreakStats(db, primaryId, stats.currentWins, stats.currentLosses, stats.longestWins, stats.longestLosses);
+        const auto grouped = QueryGamemodeStats(db, primaryId);
+        for (const auto* mode : {"1v1", "2v2", "3v3", "hoops", "rumble", "dropshot", "snowday", "heatseeker", "casual", "t"}) {
+            const auto found = grouped.find(mode);
+            stats.gamemodes.emplace(mode, found != grouped.end() ? found->second : GamemodeStat{});
+        }
+        GetDetailedStatsSummary(db, stats.detailedStatsMatchCount, stats.detailedStatsSinceDate);
+        return stats;
     }
 
     void HistoryRepository::GetStreakStats(sqlite::Connection& db, const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss) {
