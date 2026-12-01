@@ -143,7 +143,7 @@ int App::Run() {
 
     const auto startConsentedServices = [this](bool syncAccount) {
         if (syncAccount) m_accountClient->SyncFromConfig();
-        if (!Config::Read().enable_auto_updates) {
+        if (!Config::ReadFlag(&ConfigData::enable_auto_updates)) {
             ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
                 m_state, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
         }
@@ -175,7 +175,7 @@ int App::Run() {
     m_statsClient->SetAccountManager(m_accountManager);
     m_statsClient->SetTelemetryManager(m_telemetryManager);
 
-    if (Config::Read().discord_rpc_enabled) {
+    if (Config::ReadFlag(&ConfigData::discord_rpc_enabled)) {
         m_discordManager = std::make_shared<DiscordManager>(m_state, m_telemetryManager);
         m_discordManager->Initialize();
         m_statsClient->SetDiscordManager(m_discordManager);

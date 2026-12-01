@@ -227,7 +227,7 @@ RECT OverlayWindow::GetSecondaryMonitorRect() const {
     data.rect.right = GetSystemMetrics(SM_CXSCREEN);
     data.rect.bottom = GetSystemMetrics(SM_CYSCREEN);
 
-    if (Config::Read().second_monitor_mode) {
+    if (Config::ReadFlag(&ConfigData::second_monitor_mode)) {
         EnumDisplayMonitors(nullptr, nullptr, MonitorEnumProc, reinterpret_cast<LPARAM>(&data));
     }
     return data.rect;

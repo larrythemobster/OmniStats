@@ -29,8 +29,7 @@ TokenStore::TokenStore() {
 }
 
 bool TokenStore::IsSignedIn() const {
-    const ConfigData conf = Config::Read();
-    return IsSignedIn(conf);
+    return Config::HasAccountRefreshToken();
 }
 
 bool TokenStore::IsSignedIn(const ConfigData& conf) const {

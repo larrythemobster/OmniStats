@@ -152,6 +152,8 @@ namespace Config {
 
     // Safely reads a point-in-time snapshot of the configuration under a shared lock
     ConfigData Read();
+    bool ReadFlag(bool ConfigData::* flag);
+    bool HasAccountRefreshToken();
 
     // Monotonic in-process revision. Readers can cheaply avoid copying the full
     // ConfigData object every render frame when nothing has changed.

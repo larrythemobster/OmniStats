@@ -487,6 +487,11 @@ void DeviceAuthFlow::OpenManageDevicesBrowser() {
     OpenUrl(ManageDevicesUrl());
 }
 
+bool DeviceAuthFlow::IsAwaitingApproval() const {
+    std::lock_guard lock(m_mutex);
+    return m_state == AccountAuthState::AwaitingApproval;
+}
+
 AccountStatusSnapshot DeviceAuthFlow::GetStatus(const TokenStore& tokenStore) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     AccountStatusSnapshot snap;

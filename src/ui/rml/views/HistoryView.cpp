@@ -896,7 +896,7 @@ void HistoryView::RebuildDetail() {
             m_detailStoryLines.push_back(line);
         }
 
-        const bool imperial = Config::Read().imperial_units;
+        const bool imperial = Config::ReadFlag(&ConfigData::imperial_units);
         int ourTeam = 0;
         if (!d.ourTeam.empty()) {
             ourTeam = d.ourTeam.front().team == 1 ? 1 : 0;
@@ -1463,7 +1463,7 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
     }
 
     if (detail.analytics.has_value() && !detail.analytics->Empty()) {
-        const bool imperial = Config::Read().imperial_units;
+        const bool imperial = Config::ReadFlag(&ConfigData::imperial_units);
         const auto& a = *detail.analytics;
         const int ourTeam = detail.ourTeam.empty() ? 0 : detail.ourTeam.front().team;
         const int theirTeam = (ourTeam == 0) ? 1 : 0;
@@ -1488,7 +1488,7 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
             << " | Crossbars " << ls.crossbars << "\n";
     }
 
-    const bool summaryImperial = Config::Read().imperial_units;
+    const bool summaryImperial = Config::ReadFlag(&ConfigData::imperial_units);
     auto writeTeam = [&](const char* heading, const std::vector<MatchDetailPlayer>& team) {
         out << "\n"
             << heading << " (Name | Tier | MMR | Score | G | A | Sv | Sh | Dem | Touches | Met)\n";

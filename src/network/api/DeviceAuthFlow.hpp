@@ -93,6 +93,7 @@ class DeviceAuthFlow {
     void OpenVerificationBrowser();
     void OpenManageDevicesBrowser();
 
+    bool IsAwaitingApproval() const;
     AccountStatusSnapshot GetStatus(const TokenStore& tokenStore) const;
 
     void SetClockForTests(ClockFn clockFn);

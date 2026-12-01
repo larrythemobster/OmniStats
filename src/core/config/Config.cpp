@@ -47,6 +47,16 @@ namespace Config {
         return Current;
     }
 
+    bool ReadFlag(bool ConfigData::* flag) {
+        std::shared_lock lock(Mutex);
+        return Current.*flag;
+    }
+
+    bool HasAccountRefreshToken() {
+        std::shared_lock lock(Mutex);
+        return !Current.account_refresh_token.empty();
+    }
+
     uint64_t Revision() {
         return s_revision.load(std::memory_order_acquire);
     }

@@ -190,12 +190,11 @@ bool AccountClient::ConsumeSignedOutNotification(std::string& outReason) {
 }
 
 bool AccountClient::IsSignedIn() const {
-    return IsSignedIn(Config::Read());
+    return m_tokenStore.IsSignedIn() && !m_authFlow.IsAwaitingApproval();
 }
 
 bool AccountClient::IsSignedIn(const ConfigData& conf) const {
-    return m_tokenStore.IsSignedIn(conf) &&
-           m_authFlow.GetStatus(m_tokenStore).state != AccountAuthState::AwaitingApproval;
+    return m_tokenStore.IsSignedIn(conf) && !m_authFlow.IsAwaitingApproval();
 }
 
 AccountStatusSnapshot AccountClient::GetStatus() const {

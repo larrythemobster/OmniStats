@@ -436,7 +436,7 @@ void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db) {
                 SendTelemetryAsync();
                 FlushPendingUpdaterEvents();
                 FlushPendingMilestones();
-                if (Config::Read().crash_reports_enabled) CheckAndReportCrashes();
+                if (Config::ReadFlag(&ConfigData::crash_reports_enabled)) CheckAndReportCrashes();
 
                 while (!stopToken.stop_requested() && m_isRunning.load()) {
                     std::unique_lock<std::mutex> lock(m_workerMutex);
@@ -480,7 +480,7 @@ void TelemetryManager::Shutdown() {
 void TelemetryManager::CheckAndReportCrashes() {
     std::string crashFile = Storage::GetDataDirectory() + "crash_pending.dmp";
     if (fs::exists(crashFile)) {
-        if (!Config::Read().crash_reports_enabled) {
+        if (!Config::ReadFlag(&ConfigData::crash_reports_enabled)) {
             std::cout << "[Telemetry] Pending crash file detected, but crash reports are disabled. Leaving local dump in place.\n";
             return;
         }

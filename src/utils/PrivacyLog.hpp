@@ -6,7 +6,7 @@
 
 namespace PrivacyLog {
     inline bool DebugEnabled() {
-        return Config::Read().debug_logging;
+        return Config::ReadFlag(&ConfigData::debug_logging);
     }
 
     inline std::string Sensitive(const std::string& value, const char* label) {

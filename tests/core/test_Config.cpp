@@ -1030,3 +1030,27 @@ TEST(ConfigSchemaTest, NestedLayoutFieldsKeepCanonicalKeysAndLegacyVisibility) {
     ConfigSchema::Decode(encoded, reloaded, secrets, needsSave, needsLegacyMigration);
     EXPECT_EQ(ConfigSchema::Encode(reloaded, secrets), encoded);
 }
+
+TEST_F(ConfigTest, ScalarReadsObserveUpdatesWithoutCopyingCredentials) {
+    Config::Update([](ConfigData& c) {
+        c.debug_logging = false;
+        c.account_refresh_token.clear();
+    },
+                   false);
+    EXPECT_FALSE(Config::ReadFlag(&ConfigData::debug_logging));
+    EXPECT_FALSE(Config::HasAccountRefreshToken());
+    Config::Update([](ConfigData& c) {
+        c.debug_logging = true;
+        c.account_refresh_token = "synthetic-test-token";
+    },
+                   false);
+    EXPECT_TRUE(Config::ReadFlag(&ConfigData::debug_logging));
+    EXPECT_TRUE(Config::HasAccountRefreshToken());
+    Config::Update([](ConfigData& c) {
+        c.debug_logging = false;
+        c.account_refresh_token.clear();
+    },
+                   false);
+    EXPECT_FALSE(Config::ReadFlag(&ConfigData::debug_logging));
+    EXPECT_FALSE(Config::HasAccountRefreshToken());
+}

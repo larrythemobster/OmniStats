@@ -29,7 +29,7 @@ CustomApiBatchResult OmniNetRankProvider::FetchBatch(const AssembledBatch& batch
         return result;
     }
 
-    if (!OmniNet::Available() || !Config::Read().custom_api_enabled) {
+    if (!OmniNet::Available() || !Config::ReadFlag(&ConfigData::custom_api_enabled)) {
         result.httpResult = CustomApiFetchResult::DisabledOrNotReady;
         return result;
     }

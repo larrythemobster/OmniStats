@@ -107,7 +107,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_NCCALCSIZE:
         if (wParam && ((overlay && overlay->m_frameConfig.second_monitor_mode) ||
-                       (!overlay && Config::Read().second_monitor_mode))) return 0;
+                       (!overlay && Config::ReadFlag(&ConfigData::second_monitor_mode)))) return 0;
         break;
 
     case WM_NCHITTEST:
@@ -179,7 +179,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_GETMINMAXINFO:
         if ((overlay && overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow) ||
-            (!overlay && Config::Read().second_monitor_mode)) {
+            (!overlay && Config::ReadFlag(&ConfigData::second_monitor_mode))) {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             float dpiScale = overlay ? overlay->m_dpiScale : 1.0f;
             if (!overlay) {
