@@ -459,6 +459,17 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         }
     }
 
+    // Match counts can be published before the corresponding rating. A flat
+    // result cannot confirm a sequence consisting entirely of ranked wins or
+    // entirely of ranked losses. Do not consume the publication counter: a
+    // later response with the same counter may contain the updated rating.
+    if (req.playlist != "casual" && pathBaselineMmr > 0 && fetchedMmr == pathBaselineMmr &&
+        oldestRecord.preMatchMmrIsPlaylistSpecific &&
+        std::all_of(coveredResults.begin(), coveredResults.end(),
+                    [&](bool won) { return won == coveredResults.front(); })) {
+        return result;
+    }
+
     const std::vector<int> reconciledPath =
         MmrServiceDetail::ReconcileEstimatedPath(pathBaselineMmr, fetchedMmr, estimatedPath, coveredResults);
     const bool reconciledPathAvailable = reconciledPath.size() == coveredCount;

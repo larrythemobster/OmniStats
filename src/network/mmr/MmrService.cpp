@@ -430,7 +430,7 @@ bool MmrService::PublishProfileResult(const MMRRequest& req, const NormalizedPro
         if (!postMatchConfirmed) {
             if (req.retriesRemaining > 0 &&
                 m_queue.ScheduleRetry(req, m_timings.stalePostMatchRetryDelay,
-                                      "post-match match count not advanced")) return true;
+                                      "post-match rating not confirmed")) return true;
             ProcessPostMatchResponse(req.matchGuid, fetchedMmr, fetchedMatches);
         }
     } else if (req.primaryId == myPrimaryId) {

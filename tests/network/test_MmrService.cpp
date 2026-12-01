@@ -975,17 +975,40 @@ TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedFallsBackToRating) {
     EXPECT_FALSE(points[0].valueEstimated);
 }
 
-TEST_F(MmrServiceTest, UnchangedRatingWithMatchAdvanceConsumesExactlyOneMatch) {
+TEST_F(MmrServiceTest, UnchangedRankedRatingWithMatchAdvanceWaitsForUpdatedRating) {
     EnqueuePostMatch("unchanged", true);
 
     fetcher->ProcessPostMatchResponse("unchanged", 1200, 51);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    auto points = fetcher->PlaylistMatchPoints("2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "unchanged");
-    EXPECT_EQ(points[0].mmr, 1200);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
+
+    fetcher->ProcessPostMatchResponse("unchanged", 1209, 51);
+    points = fetcher->PlaylistMatchPoints("2v2");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points[0].mmr, 1209);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
+}
+
+TEST_F(MmrServiceTest, DelayedRatingAcrossWinAndLossPreservesBothMatches) {
+    EnqueuePostMatch("early-win", true, 1200, 50);
+    fetcher->ProcessPostMatchResponse("early-win", 1200, 51);
+    EnqueuePostMatch("quick-loss", false, 1200, 51);
+
+    fetcher->ProcessPostMatchResponse("quick-loss", 1200, 52);
+    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_EQ(points[0].matchGuid, "early-win");
+    EXPECT_GT(points[0].mmr, 1200);
+    EXPECT_TRUE(points[0].valueEstimated);
+    EXPECT_EQ(points[1].matchGuid, "quick-loss");
+    EXPECT_EQ(points[1].mmr, 1200);
+    EXPECT_TRUE(points[1].trackerCovered);
+    EXPECT_FALSE(points[1].valueEstimated);
 }
 
 TEST_F(MmrServiceTest, KnownPreMatchMmrWithUnknownCountUsesFirstRatingChange) {
@@ -2411,4 +2434,41 @@ TEST_F(MmrServiceTest, UpdateRequiredOnRanksWithoutTrackerFailsWithUpdateMessage
     fetcher->FetchRosterProfile("Epic|test_epic_id|0", "TestPlayer");
 
     EXPECT_TRUE(account.IsSignedIn());
+}
+
+TEST_F(MmrServiceTest, UnchangedRankedLossWaitsForRatingWithSameMatchCounter) {
+    EnqueuePostMatch("unchanged-loss", false);
+    fetcher->ProcessPostMatchResponse("unchanged-loss", 1200, 51);
+    auto points = fetcher->PlaylistMatchPoints("2v2");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_TRUE(points[0].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    fetcher->ProcessPostMatchResponse("unchanged-loss", 1191, 51);
+    points = fetcher->PlaylistMatchPoints("2v2");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points[0].mmr, 1191);
+    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_TRUE(points[0].trackerCovered);
+}
+
+TEST_F(MmrServiceTest, FlatRankedResponseAcrossTwoWinsKeepsBothPending) {
+    EnqueuePostMatch("flat-win-a", true, 1200, 50);
+    fetcher->ProcessPostMatchResponse("flat-win-a", 1200, 51);
+    EnqueuePostMatch("flat-win-b", true, 1200, 51);
+    fetcher->ProcessPostMatchResponse("flat-win-b", 1200, 52);
+    auto points = fetcher->PlaylistMatchPoints("2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_TRUE(points[0].valueEstimated);
+    EXPECT_TRUE(points[1].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_FALSE(points[1].trackerCovered);
+    fetcher->ProcessPostMatchResponse("flat-win-b", 1218, 52);
+    points = fetcher->PlaylistMatchPoints("2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_EQ(points[0].mmr, 1209);
+    EXPECT_EQ(points[1].mmr, 1218);
+    EXPECT_TRUE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
+    EXPECT_TRUE(points[1].trackerCovered);
+    EXPECT_FALSE(points[1].valueEstimated);
 }
