@@ -78,12 +78,12 @@ namespace {
     }
 
     template <typename Bucket>
-    TrendRow MakeTrendRow(const Bucket& bucket, float overallRate, int minimumGames = 1) {
+    TrendRow MakeTrendRow(const Bucket& bucket, float overallRate, int minimumGames = 1, const char* insufficientDataLabel = "-") {
         TrendRow row;
         row.label = bucket.label;
         row.games = std::to_string(bucket.games) + (bucket.games == 1 ? " game" : " games");
         if (bucket.games < minimumGames) {
-            row.rate = minimumGames == 1 ? "-" : "Not enough games";
+            row.rate = insufficientDataLabel;
             row.width = "0%";
             return row;
         }
@@ -603,9 +603,9 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
         lobbySection.rows.push_back({"Not enough ranked data", "-", "0 games", "0%", 0});
     } else {
         for (const auto& bucket : gap.buckets)
-            lobbySection.rows.push_back(MakeTrendRow(bucket, gapOverall, Insights::kGapMinimumBucketGames));
+            lobbySection.rows.push_back(MakeTrendRow(bucket, gapOverall, Insights::kGapMinimumBucketGames, "Not enough games"));
         if (gap.carryGames > 0)
-            lobbySection.rows.push_back(MakeTrendRow(gap.carryHigher, gapOverall, Insights::kGapMinimumBucketGames));
+            lobbySection.rows.push_back(MakeTrendRow(gap.carryHigher, gapOverall, Insights::kGapMinimumBucketGames, "Not enough games"));
     }
     sections.push_back(std::move(lobbySection));
 
