@@ -3,7 +3,8 @@
 #include <unordered_map>
 #include <array>
 #include <cstdint>
-#include "core/state/SessionState.hpp"
+#include "core/state/MatchTypes.hpp"
+#include "core/game/MmrCategories.hpp"
 #include "core/state/MatchEvent.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include <optional>

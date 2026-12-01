@@ -1,6 +1,6 @@
 #pragma once
 #include <string>
-#include "core/state/SessionState.hpp"
+#include "core/game/MmrCategories.hpp"
 
 namespace GamemodeUtils {
     std::string InferFromPlayerCount(int playerCount);
