@@ -134,6 +134,35 @@ TEST_F(DatabaseManagerTest, MatchRepositoryReportsCommittedPersistenceOutcome) {
     EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
 }
 
+TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {
+    const std::string account = "Steam|insights-snapshot";
+    const char* seed = R"(
+        INSERT INTO Matches (id, timestamp, win, match_guid, gamemode, result_pending) VALUES
+            (1, '2026-01-01 12:00:00', 1, 'insights-1', '2v2', 0),
+            (2, '2026-01-01 12:05:00', 0, 'insights-2', '2v2', 0);
+        INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr, is_opponent) VALUES
+            (1, 'Steam|insights-snapshot', 'Player', 0, 1200, 0),
+            (1, 'Steam|insights-opponent', 'Opponent', 1, 1200, 1),
+            (2, 'Steam|insights-snapshot', 'Player', 0, 1190, 0),
+            (2, 'Steam|insights-opponent', 'Opponent', 1, 1200, 1);
+    )";
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    dbManager->AsyncLoadInsights(account);
+    dbManager.reset();
+    const auto snapshot = sessionState->insights.GetSnapshot();
+    ASSERT_TRUE(snapshot->loaded);
+    EXPECT_EQ(snapshot->primaryId, account);
+    ASSERT_EQ(snapshot->outcomes.size(), 2u);
+    EXPECT_TRUE(snapshot->outcomes.front().win);
+    EXPECT_FALSE(snapshot->outcomes.back().win);
+    EXPECT_EQ(snapshot->mmrContext.size(), 2u);
+    ASSERT_EQ(snapshot->people.size(), 1u);
+    EXPECT_EQ(snapshot->people.front().winsAgainst, 1);
+    EXPECT_EQ(snapshot->people.front().lossesAgainst, 1);
+    ASSERT_EQ(snapshot->sessions.size(), 1u);
+    EXPECT_EQ(snapshot->sessions.front().Games(), 2);
+}
+
 TEST_F(DatabaseManagerTest, AccountStatsRefreshMatchesIndividualQueries) {
     const char* seed = R"(
         INSERT INTO Matches (id, timestamp, win, match_guid, gamemode, result_pending) VALUES

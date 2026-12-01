@@ -249,11 +249,11 @@ int DatabaseManager::BackfillSessions(int chunkSize) {
     return totalCreated;
 }
 
-std::vector<SessionRecap> DatabaseManager::ListSessions(const std::string& account, int offset, int limit) {
+void DatabaseManager::PrepareSessionsForRead(const std::string& account) {
     if (m_backfillPending.load(std::memory_order_acquire)) {
         BackfillSessions(500);
     }
-    if (account.empty()) return {};
+    if (account.empty()) return;
 
     bool shouldBackfillAccount = false;
     bool liveOrEndedInMemory = false;
@@ -275,6 +275,11 @@ std::vector<SessionRecap> DatabaseManager::ListSessions(const std::string& accou
     if (shouldBackfillAccount) {
         BackfillSessions(500);
     }
+}
+
+std::vector<SessionRecap> DatabaseManager::ListSessions(const std::string& account, int offset, int limit) {
+    PrepareSessionsForRead(account);
+    if (account.empty()) return {};
 
     auto read = ReadConnection();
     return repository::SessionRepository::ListSessions(read.Get(), account, offset, limit);
@@ -396,11 +401,16 @@ void DatabaseManager::AsyncLoadInsights(const std::string& primaryId) {
         std::vector<MatchMmrContext> mmrContext;
         std::vector<SessionRecap> sessions;
         std::vector<AnalyticsMatchRow> analyticsMatches;
-        GetPeopleRecords(pid, people);
-        GetMatchOutcomes(pid, outcomes);
-        GetMatchMmrContext(pid, mmrContext);
-        sessions = ListSessions(pid, 0, 200);
-        analyticsMatches = GetAnalyticsMatches(pid, 300);
+        PrepareSessionsForRead(pid);
+        {
+            auto read = ReadConnection();
+            auto& db = read.Get();
+            repository::HistoryRepository::GetPeopleRecords(db, pid, people);
+            repository::HistoryRepository::GetMatchOutcomes(db, pid, outcomes);
+            repository::HistoryRepository::GetMatchMmrContext(db, pid, mmrContext);
+            sessions = repository::SessionRepository::ListSessions(db, pid, 0, 200);
+            analyticsMatches = repository::HistoryRepository::GetAnalyticsMatches(db, pid, 300);
+        }
         if (m_state) {
             m_state->insights.PublishInsights(
                 pid, std::move(people), std::move(outcomes), std::move(mmrContext), std::move(sessions), std::move(analyticsMatches));

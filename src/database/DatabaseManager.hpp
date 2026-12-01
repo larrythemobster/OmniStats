@@ -204,6 +204,7 @@ class DatabaseManager {
     void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
     void RefreshDetailedStatsSummary();
     void RefreshInsightSessions();
+    void PrepareSessionsForRead(const std::string& account);
     std::string LiveAccount() const;
     void QueueMatchDetail(uint64_t requestId, std::function<bool(MatchDetail&)> query);
 
