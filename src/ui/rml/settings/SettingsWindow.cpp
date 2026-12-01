@@ -129,7 +129,7 @@ void RmlUiController::RebuildSettings() {
         content << SettingsPages::RenderShortcuts(m_config, m_state, m_inputCaptureService.ActiveTarget());
         break;
     case SettingsPage::Accounts: {
-        const std::string activeId = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+        const std::string activeId = EffectivePrimaryId();
         std::string activeName = "Auto-detect";
         for (const auto& option : IdentityOptions())
             if (option.value == activeId) activeName = option.label;

@@ -20,7 +20,7 @@ void RmlUiController::OpenHistory() {
 
 void RmlUiController::ShowHistory(int64_t detailMatchId, const std::string& detailMatchGuid) {
     if (!m_history.Document()) return;
-    const std::string effectivePrimary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string effectivePrimary = EffectivePrimaryId();
     m_history.model.SetAccount(effectivePrimary);
     if (m_dbManager) m_dbManager->AsyncGetSeasonSummaries(effectivePrimary, ++m_seasonSummaryRequestId);
     m_history.Show();
@@ -41,7 +41,7 @@ void RmlUiController::HideHistory() {
 
 void RmlUiController::TriggerHistoryQuery(bool append) {
     if (append && m_history.model.IsLoading()) return;
-    const std::string effectivePrimary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string effectivePrimary = EffectivePrimaryId();
     m_history.model.SetAccount(effectivePrimary);
     const int offset = append ? m_history.model.LoadedRowCount() : 0;
     const uint64_t reqId = m_history.model.BeginQuery(append);
@@ -54,7 +54,7 @@ void RmlUiController::TriggerHistoryQuery(bool append) {
 
 void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matchGuid) {
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MatchHistoryDetail);
-    const std::string effectivePrimary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string effectivePrimary = EffectivePrimaryId();
     const uint64_t reqId = m_history.model.BeginDetail(matchId);
     if (m_dbManager) {
         if (matchId > 0) {
@@ -68,7 +68,7 @@ void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matc
 
 void RmlUiController::RefreshHistory(bool force) {
     if (!m_state) return;
-    const std::string effectivePrimary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string effectivePrimary = EffectivePrimaryId();
     const auto seasonSnap = m_state->seasonSummaries.load();
     if (seasonSnap && seasonSnap->loaded && seasonSnap->primaryId == effectivePrimary &&
         (force || seasonSnap->requestId != m_lastHistorySeasonRequestId)) {

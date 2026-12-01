@@ -70,7 +70,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
     m_playerNote.model.SetScoutLoading(currentRank, rankColor);
     ++m_nextScoutRequestId;
     if (m_dbManager && identity) {
-        const std::string ownId = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+        const std::string ownId = EffectivePrimaryId();
         m_dbManager->AsyncGetPlayerScout(ownId, primaryId, m_nextScoutRequestId);
     } else {
         m_playerNote.model.SetScoutResult(std::nullopt);

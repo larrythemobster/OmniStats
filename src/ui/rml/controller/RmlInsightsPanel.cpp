@@ -55,7 +55,7 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_onboarding.Raise();
     if (m_dbManager && !m_snap.myPrimaryId.empty()) m_dbManager->AsyncLoadInsights(m_snap.myPrimaryId);
     if (m_dbManager) {
-        const std::string account = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+        const std::string account = EffectivePrimaryId();
         m_dbManager->AsyncGetSeasonSummaries(account, ++m_seasonSummaryRequestId);
     }
     m_renderDirty = true;
@@ -72,7 +72,7 @@ void RmlUiController::HideInsights() {
 
 void RmlUiController::RefreshInsights(bool force) {
     if (!m_state) return;
-    const std::string account = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string account = EffectivePrimaryId();
     const auto seasonSnap = m_state->seasonSummaries.load();
     if (seasonSnap && seasonSnap->loaded && seasonSnap->primaryId == account &&
         (force || seasonSnap->requestId != m_lastSeasonSummaryRequestId)) {

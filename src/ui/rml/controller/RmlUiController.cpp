@@ -497,7 +497,7 @@ void RmlUiController::RefreshAsyncData() {
         m_dbManager->AsyncLoadPlayerNotes();
         m_playerNotesRequested = true;
     }
-    const std::string effectivePrimary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string effectivePrimary = EffectivePrimaryId();
     if (!effectivePrimary.empty()) {
         const auto category = m_state->ui.graphMmrCategory.load();
         if (effectivePrimary != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
@@ -1201,7 +1201,7 @@ void RmlUiController::RefreshTournaments(bool force) {
         }
     }
     if (m_dbManager && m_tournamentMinute != now / 60) {
-        const std::string primary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+        const std::string primary = EffectivePrimaryId();
         m_dbManager->AsyncGetSeasonSummaries(primary, ++m_seasonSummaryRequestId);
     }
     if (m_currentSeason && !m_onboarding.IsVisible()) {
@@ -1228,7 +1228,7 @@ void RmlUiController::RefreshTournaments(bool force) {
                                              date, m_config.season_reminder_last_day)) {
             int rewardLevel = -1;
             int rewardWins = -1;
-            const std::string primary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+            const std::string primary = EffectivePrimaryId();
             if (m_accountsService && m_config.season_reward_reminders && !primary.empty()) {
                 const auto accounts = m_accountsService->GetSnapshot();
                 for (const auto& account : accounts.accounts) {
@@ -1353,6 +1353,32 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
     return event.GetParameter<bool>("checked", target && target->HasAttribute("checked"));
 }
 
+void RmlUiController::InvalidateHistoryRequests() {
+    m_lastDbFetchPrimaryId.clear();
+    m_lastLifetimeHistoryPrimaryId.clear();
+    m_lastRecentMatchHistoryPrimaryId.clear();
+}
+
+void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
+    if (m_state) {
+        m_state->history.Mutate([historyLoaded](auto& data) {
+            data.lifetimeMmrX.clear();
+            data.lifetimeMmrY.clear();
+            data.recentSavedMatches.clear();
+            data.pendingRecentMatches.clear();
+            data.recentSavedMatchesLoaded = historyLoaded;
+        });
+        {
+            std::lock_guard lock(m_state->ui.dbStatsMutex);
+            m_state->ui.cachedDbStats = {};
+            m_state->ui.dbStatsDirty.store(true);
+            m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    InvalidateHistoryRequests();
+    m_detailedStatsSummaryRequested = false;
+}
+
 void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     if (!result.success) {
         ShowToast("Couldn't merge the database: " + (result.error.empty() ? std::string("unknown error.") : result.error), true);
@@ -1367,25 +1393,7 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     } else {
         ShowToast("No new matches to merge." + alreadyThere);
     }
-    if (m_state) {
-        m_state->history.Mutate([](auto& data) {
-            data.lifetimeMmrX.clear();
-            data.lifetimeMmrY.clear();
-            data.recentSavedMatches.clear();
-            data.pendingRecentMatches.clear();
-            data.recentSavedMatchesLoaded = false;
-        });
-        {
-            std::lock_guard lock(m_state->ui.dbStatsMutex);
-            m_state->ui.cachedDbStats = {};
-            m_state->ui.dbStatsDirty.store(true);
-            m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-        }
-    }
-    m_lastDbFetchPrimaryId.clear();
-    m_lastLifetimeHistoryPrimaryId.clear();
-    m_lastRecentMatchHistoryPrimaryId.clear();
-    m_detailedStatsSummaryRequested = false;
+    ResetHistoryCaches(false);
     RefreshAsyncData();
     RebuildSettings();
     RebuildVisibleUi(true);
@@ -1405,27 +1413,9 @@ void RmlUiController::DeleteLocalHistory() {
                 RebuildSettings();
                 return;
             }
-            if (m_state) {
-                if (m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
-                m_state->history.Mutate([](auto& data) {
-                    data.lifetimeMmrX.clear();
-                    data.lifetimeMmrY.clear();
-                    data.recentSavedMatches.clear();
-                    data.pendingRecentMatches.clear();
-                    data.recentSavedMatchesLoaded = true;
-                });
-                {
-                    std::lock_guard lock(m_state->ui.dbStatsMutex);
-                    m_state->ui.cachedDbStats = {};
-                    m_state->ui.dbStatsDirty.store(true);
-                    m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
+            if (m_state && m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
+            ResetHistoryCaches(true);
             Config::Update([](ConfigData& c) { c.last_primary_id.clear(); c.known_primary_ids.clear(); });
-            m_lastDbFetchPrimaryId.clear();
-            m_lastLifetimeHistoryPrimaryId.clear();
-            m_lastRecentMatchHistoryPrimaryId.clear();
-            m_detailedStatsSummaryRequested = false;
             SnapshotState();
             RefreshAsyncData();
             RebuildSettings();

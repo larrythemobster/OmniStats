@@ -211,6 +211,11 @@ class RmlUiController final : public Rml::EventListener {
 
     void SnapshotState();
     void RefreshAsyncData();
+    void InvalidateHistoryRequests();
+    void ResetHistoryCaches(bool historyLoaded);
+    std::string EffectivePrimaryId() const {
+        return m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    }
     void UpdateInputCapture();
     void UpdateThemeProperties();
     void CaptureBaseStyleSheet();

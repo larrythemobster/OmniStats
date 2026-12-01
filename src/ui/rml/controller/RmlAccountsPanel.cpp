@@ -44,7 +44,7 @@ void RmlUiController::RefreshAccounts(bool force) {
     const uint64_t v = m_accountsService->Version();
     const auto nowSteady = std::chrono::steady_clock::now();
     const bool timeToReRender = (nowSteady - m_lastAccountsRelativeRender) >= std::chrono::seconds(30);
-    const std::string effectivePrimary = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+    const std::string effectivePrimary = EffectivePrimaryId();
     std::string canonicalActive = TrackedAccounts::CanonicalPrimaryId(effectivePrimary);
     if (!force && v == m_lastAccountsVersion && !timeToReRender && canonicalActive == m_lastAccountsActive) {
         return;

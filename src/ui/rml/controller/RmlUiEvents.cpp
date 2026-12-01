@@ -457,9 +457,7 @@ void RmlUiController::SelectIdentity(const std::string& primaryId) {
             m_state->selectMmrOwnerLocked(primaryId, data);
         });
     }
-    m_lastDbFetchPrimaryId.clear();
-    m_lastLifetimeHistoryPrimaryId.clear();
-    m_lastRecentMatchHistoryPrimaryId.clear();
+    InvalidateHistoryRequests();
     m_config = Config::Read();
     m_deferredSelectRebuild = true;
 }
