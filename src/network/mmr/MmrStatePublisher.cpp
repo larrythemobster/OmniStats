@@ -116,14 +116,6 @@ namespace MmrPublisher {
                 }
                 if (isLocalPlayer && fetchedThisSession) {
                     data.SelectMmrOwner(req.primaryId);
-                    if (data.initialMmr == -1 && profile.bestMmr > 0) {
-                        data.initialMmr = profile.bestMmr;
-                    }
-                    if (req.reason == MMRRequestReason::Roster && profile.bestMmr > 0) {
-                        data.mmrHistoryY.push_back(static_cast<float>(profile.bestMmr));
-                        data.mmrHistoryX.push_back(static_cast<float>(data.mmrHistoryY.size()));
-                    }
-
                     for (const auto& [playlistName, fetchedMmr] : profile.playlistMMRs) {
                         if (fetchedMmr <= 0 || playlistName == "best" || playlistName == "t" ||
                             playlistName == "casual" ||

@@ -87,10 +87,7 @@ struct PlaylistMmrHistory {
 };
 
 struct AccountMmrHistory {
-    std::vector<float> mmrHistoryY;
-    std::vector<float> mmrHistoryX;
     std::map<std::string, PlaylistMmrHistory> playlists;
-    int initialMmr = -1;
 
     std::map<std::string, int> CalculateSessionChanges() const;
     const PlaylistMmrHistory* FindPlaylist(const std::string& playlist) const;

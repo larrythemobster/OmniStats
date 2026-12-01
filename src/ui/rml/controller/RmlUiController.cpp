@@ -463,7 +463,6 @@ void RmlUiController::SnapshotState() {
             const auto version = snap->version;
             if (version != m_lastHistoryVersion) {
                 m_lastHistoryVersion = version;
-                m_snap.initialMmr = static_cast<float>(snap->initialMmr);
                 m_snap.playlistGraphs.clear();
                 for (const auto& [playlist, history] : snap->playlists) {
                     auto& graph = m_snap.playlistGraphs[playlist];

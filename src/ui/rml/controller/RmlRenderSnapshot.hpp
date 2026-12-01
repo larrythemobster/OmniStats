@@ -31,7 +31,6 @@ struct RmlRenderSnapshot {
     int matchSummaryWinnerTeam = -1;
     float matchSummaryOvertimeSeconds = 0.0f;
 
-    float initialMmr = -1.0f;
     struct PlaylistGraph {
         std::vector<float> samples;
         std::vector<bool> estimated;

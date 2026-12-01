@@ -1702,10 +1702,7 @@ TEST_F(MmrServiceTest, CustomApiUpdatesLocalPlayerHistoryAndCache) {
 
     {
         const auto history = sessionState->history.GetSnapshot();
-        EXPECT_EQ(history->initialMmr, 1250);
         EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1250);
-        ASSERT_FALSE(history->mmrHistoryY.empty());
-        EXPECT_EQ(static_cast<int>(history->mmrHistoryY.back()), 1250);
         ASSERT_FALSE(history->playlists.at("2v2").samples.empty());
         EXPECT_EQ(static_cast<int>(history->playlists.at("2v2").samples.back()), 1250);
     }

@@ -812,7 +812,6 @@ TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
     });
     state->history.Mutate([&](auto& history) {
         history.SelectMmrOwner(liveId);
-        history.mmrHistoryY = {1190.0f, 1200.0f};
         history.playlists["2v2"].samples = {1190.0f, 1200.0f};
         history.playlists["2v2"].initialMmr = 1190;
     });
@@ -841,7 +840,6 @@ TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
     EXPECT_FALSE(snap->roster.at(liveId).fetchFailed);
     EXPECT_TRUE(snap->preMatchMmrByGuid.empty());
     EXPECT_EQ(history->mmrOwnerPrimaryId, liveId);
-    EXPECT_EQ(history->mmrHistoryY, (std::vector<float>{1190.0f, 1200.0f}));
     EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1190.0f, 1200.0f}));
     EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1190);
     EXPECT_TRUE(history->playlists.at("2v2").matches.empty());

@@ -157,8 +157,6 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     {
         const auto history = state->history.GetSnapshot();
         EXPECT_TRUE(history->playlists.empty());
-        EXPECT_TRUE(history->mmrHistoryY.empty());
-        EXPECT_EQ(history->initialMmr, -1);
     }
     EXPECT_GT(state->history.GetSnapshot()->version, historyVersion);
     EXPECT_EQ(state->ui.graphOffset.load(), 0);
