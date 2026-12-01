@@ -95,11 +95,47 @@ namespace stores {
         Mutate([](HistoryData& data) { data.ResetSessionMmr(); });
     }
 
-    void HistoryStore::SetLifetimeMmr(std::vector<int64_t> x, std::vector<float> y) {
-        Mutate([&](HistoryData& data) {
-            data.lifetimeMmrX = std::move(x);
-            data.lifetimeMmrY = std::move(y);
-        });
+    void HistoryData::InvalidateLifetimeMmr() {
+        ++lifetimeRequestId;
+        lifetimeAccount.clear();
+        lifetimePlaylist.clear();
+        lifetimeMmrX.clear();
+        lifetimeMmrY.clear();
+    }
+
+    void HistoryStore::PublishCurrentLocked() {
+        ++m_data.version;
+        m_snapshot.store(std::make_shared<const HistorySnapshot>(m_data), std::memory_order_release);
+    }
+
+    uint64_t HistoryStore::RequestLifetimeMmrLocked(const std::string& account, const std::string& playlist) {
+        if (m_data.lifetimeAccount != account || m_data.lifetimePlaylist != playlist) {
+            m_data.InvalidateLifetimeMmr();
+            m_data.lifetimeAccount = account;
+            m_data.lifetimePlaylist = playlist;
+            PublishCurrentLocked();
+        }
+        return m_data.lifetimeRequestId;
+    }
+
+    uint64_t HistoryStore::RequestLifetimeMmr(const std::string& account, const std::string& playlist) {
+        std::lock_guard lock(m_mutex);
+        return RequestLifetimeMmrLocked(account, playlist);
+    }
+
+    std::optional<uint64_t> HistoryStore::LifetimeMmrRefreshRequest(const std::string& account, const std::string& playlist) {
+        std::lock_guard lock(m_mutex);
+        if (!m_data.lifetimeAccount.empty() &&
+            (m_data.lifetimeAccount != account || m_data.lifetimePlaylist != playlist)) return std::nullopt;
+        return RequestLifetimeMmrLocked(account, playlist);
+    }
+
+    void HistoryStore::PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y) {
+        std::lock_guard lock(m_mutex);
+        if (requestId != m_data.lifetimeRequestId) return;
+        m_data.lifetimeMmrX = std::move(x);
+        m_data.lifetimeMmrY = std::move(y);
+        PublishCurrentLocked();
     }
 
     void HistoryStore::SetRecentSavedMatches(std::vector<SessionMatchSummary> matches) {

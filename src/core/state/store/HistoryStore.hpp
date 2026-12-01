@@ -12,6 +12,11 @@ namespace stores {
     struct HistoryData : HistorySnapshot {
         void SelectMmrOwner(const std::string& primaryId);
         void ResetSessionMmr();
+        void InvalidateLifetimeMmr();
+
+        uint64_t lifetimeRequestId = 0;
+        std::string lifetimeAccount;
+        std::string lifetimePlaylist;
     };
 
     class HistoryStore {
@@ -31,24 +36,26 @@ namespace stores {
             std::lock_guard lock(m_mutex);
             if constexpr (std::is_void_v<Result>) {
                 std::forward<F>(f)(m_data);
-                ++m_data.version;
-                m_snapshot.store(std::make_shared<const HistorySnapshot>(m_data), std::memory_order_release);
+                PublishCurrentLocked();
             } else {
                 Result result = std::forward<F>(f)(m_data);
-                ++m_data.version;
-                m_snapshot.store(std::make_shared<const HistorySnapshot>(m_data), std::memory_order_release);
+                PublishCurrentLocked();
                 return result;
             }
         }
 
         void SelectMmrOwner(const std::string& primaryId);
         void ResetSessionMmr();
-        void SetLifetimeMmr(std::vector<int64_t> x, std::vector<float> y);
+        uint64_t RequestLifetimeMmr(const std::string& account, const std::string& playlist);
+        std::optional<uint64_t> LifetimeMmrRefreshRequest(const std::string& account, const std::string& playlist);
+        void PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y);
         void SetRecentSavedMatches(std::vector<SessionMatchSummary> matches);
         void AddPendingRecentMatch(SessionMatchSummary match);
         void SetShowLifetimeGraph(bool show);
 
       private:
+        void PublishCurrentLocked();
+        uint64_t RequestLifetimeMmrLocked(const std::string& account, const std::string& playlist);
         std::mutex m_mutex;
         HistoryData m_data;
         std::atomic<std::shared_ptr<const HistorySnapshot>> m_snapshot;

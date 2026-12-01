@@ -10,6 +10,7 @@
 #include <chrono>
 #include <thread>
 #include <fstream>
+#include <future>
 #include <nlohmann/json.hpp>
 #include "utils/Storage.hpp"
 
@@ -132,6 +133,55 @@ TEST_F(DatabaseManagerTest, MatchRepositoryReportsCommittedPersistenceOutcome) {
     EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Failed);
     ASSERT_EQ(sqlite3_exec(connection.Handle(), "DROP TRIGGER reject_outcome;", nullptr, nullptr, nullptr), SQLITE_OK);
     EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
+}
+
+TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndInsights) {
+    const char* seed = R"(
+        INSERT INTO Matches (id, timestamp, win, match_guid, gamemode, result_pending) VALUES
+            (1, '2026-01-01 12:00:00', 1, 'selection-a', '2v2', 0),
+            (2, '2026-01-01 12:05:00', 0, 'selection-b', '1v1', 0);
+        INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr, is_opponent) VALUES
+            (1, 'Steam|A', 'A', 0, 1200, 0),
+            (2, 'Steam|B', 'B', 0, 900, 0);
+    )";
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    struct Gate {
+        std::promise<void> entered;
+        std::shared_future<void> release;
+    };
+    std::promise<void> release;
+    Gate gate{.release = release.get_future().share()};
+    auto entered = gate.entered.get_future();
+    ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "block_selection", 0, SQLITE_UTF8, &gate, [](sqlite3_context* context, int, sqlite3_value**) {
+            auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
+            gate.entered.set_value();
+            gate.release.wait();
+            sqlite3_result_int(context, 1); }, nullptr, nullptr, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
+                           "CREATE TEMP TRIGGER block_selection_trigger BEFORE INSERT ON Settings "
+                           "WHEN NEW.key = 'selection_gate' BEGIN SELECT block_selection(); END;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    dbManager->AsyncSetSetting("selection_gate", "ready");
+    const bool blocked = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    if (blocked) {
+        dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2");
+        dbManager->AsyncGetLifetimeMmrHistory("Steam|B", "1v1");
+        dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2");
+        dbManager->AsyncLoadInsights("Steam|A");
+        dbManager->AsyncLoadInsights("Steam|B");
+        dbManager->AsyncLoadInsights("Steam|A");
+    }
+    release.set_value();
+    dbManager.reset();
+    ASSERT_TRUE(blocked);
+    EXPECT_EQ(sessionState->history.GetSnapshot()->lifetimeMmrY, std::vector<float>{1200.0f});
+    const auto insights = sessionState->insights.GetSnapshot();
+    ASSERT_TRUE(insights->loaded);
+    EXPECT_EQ(insights->primaryId, "Steam|A");
+    ASSERT_EQ(insights->outcomes.size(), 1u);
+    EXPECT_TRUE(insights->outcomes.front().win);
 }
 
 TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {

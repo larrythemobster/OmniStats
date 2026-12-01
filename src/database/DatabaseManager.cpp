@@ -309,10 +309,14 @@ void DatabaseManager::RefreshLifetimeMmrSync(const std::string& primaryId) {
         return;
     }
 
+    const auto playlist = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
+    const auto requestId = m_state->history.LifetimeMmrRefreshRequest(primaryId, playlist);
+    if (!requestId) return;
+
     std::vector<int64_t> x;
     std::vector<float> y;
-    GetLifetimeMmrHistory(primaryId, MmrCategoryToString(m_state->ui.graphMmrCategory.load()), x, y);
-    m_state->history.SetLifetimeMmr(std::move(x), std::move(y));
+    GetLifetimeMmrHistory(primaryId, playlist, x, y);
+    m_state->history.PublishLifetimeMmr(*requestId, std::move(x), std::move(y));
 }
 
 void DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist) {
@@ -324,15 +328,15 @@ void DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, c
         m_hooks.onAsyncGetLifetimeMmr(pid, pl);
     }
 
-    (void)m_jobQueue.Enqueue([this, pid, pl]() {
+    if (!m_state) return;
+    const auto requestId = m_state->history.RequestLifetimeMmr(pid, pl);
+    (void)m_jobQueue.Enqueue([this, pid, pl, requestId]() {
         std::vector<int64_t> tempX;
         std::vector<float> tempY;
         GetLifetimeMmrHistory(pid, pl, tempX, tempY);
-        if (m_state) {
-            m_state->history.SetLifetimeMmr(std::move(tempX), std::move(tempY));
-        }
+        m_state->history.PublishLifetimeMmr(requestId, std::move(tempX), std::move(tempY));
     },
-                             DbJobPriority::Coalescable, "lifetime:" + pid + "|" + pl);
+                             DbJobPriority::Coalescable, "lifetime:" + std::to_string(requestId));
 }
 
 void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit) {
@@ -394,8 +398,10 @@ void DatabaseManager::GetMatchMmrContext(const std::string& primaryId, std::vect
 }
 
 void DatabaseManager::AsyncLoadInsights(const std::string& primaryId) {
+    if (!m_state) return;
     std::string pid = primaryId;
-    (void)m_jobQueue.Enqueue([this, pid]() {
+    const auto requestId = m_state->insights.RequestInsights(pid);
+    (void)m_jobQueue.Enqueue([this, pid, requestId]() {
         std::vector<PersonRecord> people;
         std::vector<MatchOutcome> outcomes;
         std::vector<MatchMmrContext> mmrContext;
@@ -411,12 +417,10 @@ void DatabaseManager::AsyncLoadInsights(const std::string& primaryId) {
             sessions = repository::SessionRepository::ListSessions(db, pid, 0, 200);
             analyticsMatches = repository::HistoryRepository::GetAnalyticsMatches(db, pid, 300);
         }
-        if (m_state) {
-            m_state->insights.PublishInsights(
-                pid, std::move(people), std::move(outcomes), std::move(mmrContext), std::move(sessions), std::move(analyticsMatches));
-        }
+        m_state->insights.PublishInsights(
+            requestId, pid, std::move(people), std::move(outcomes), std::move(mmrContext), std::move(sessions), std::move(analyticsMatches));
     },
-                             DbJobPriority::Coalescable, "insights:" + pid);
+                             DbJobPriority::Coalescable, "insights:" + std::to_string(requestId));
 }
 
 void DatabaseManager::GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed) {

@@ -15,7 +15,8 @@ namespace stores {
         InsightsStore(const InsightsStore&) = delete;
         InsightsStore& operator=(const InsightsStore&) = delete;
 
-        void PublishInsights(std::string pid,
+        uint64_t RequestInsights(const std::string& pid);
+        void PublishInsights(uint64_t requestId, std::string pid,
                              std::vector<PersonRecord> inPeople,
                              std::vector<MatchOutcome> inOutcomes,
                              std::vector<MatchMmrContext> inMmrContext,
@@ -23,6 +24,10 @@ namespace stores {
                              std::vector<AnalyticsMatchRow> inAnalyticsMatches);
 
         void UpdateSessions(const std::string& pid, std::vector<SessionRecap> inSessions);
+
+      private:
+        uint64_t m_requestId = 0;
+        std::string m_requestedAccount;
     };
 
 } // namespace stores

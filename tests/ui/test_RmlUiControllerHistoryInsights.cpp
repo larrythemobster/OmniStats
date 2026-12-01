@@ -340,7 +340,7 @@ TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComp
         ms.sessionTotals.losses = 0;
         ms.sessionTotals.mmrChangeByPlaylist["2v2"] = 10;
     });
-    state->insights.PublishInsights(pid, {}, {}, {}, db->ListSessions(pid, 0, 50), {});
+    state->insights.PublishInsights(state->insights.RequestInsights(pid), pid, {}, {}, {}, db->ListSessions(pid, 0, 50), {});
 
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));

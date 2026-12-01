@@ -500,10 +500,6 @@ void RmlUiController::RefreshAsyncData() {
     if (!effectivePrimary.empty()) {
         const auto category = m_state->ui.graphMmrCategory.load();
         if (effectivePrimary != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
-            m_state->history.Mutate([](auto& data) {
-                data.lifetimeMmrX.clear();
-                data.lifetimeMmrY.clear();
-            });
             m_snap.lifetimeMmrX.clear();
             m_snap.lifetimeMmrY.clear();
             m_dbManager->AsyncGetLifetimeMmrHistory(effectivePrimary, MmrCategoryToString(category));
@@ -1361,8 +1357,7 @@ void RmlUiController::InvalidateHistoryRequests() {
 void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
     if (m_state) {
         m_state->history.Mutate([historyLoaded](auto& data) {
-            data.lifetimeMmrX.clear();
-            data.lifetimeMmrY.clear();
+            data.InvalidateLifetimeMmr();
             data.recentSavedMatches.clear();
             data.pendingRecentMatches.clear();
             data.recentSavedMatchesLoaded = historyLoaded;
