@@ -792,3 +792,70 @@ TEST_F(RmlUiControllerStateTest, PageResetPreservesIdentityAndOtherPreferences) 
     EXPECT_EQ(saved.ballchasing_token, "test-token");
     EXPECT_EQ(saved.previous_games_limit, 50);
 }
+
+TEST_F(RmlUiControllerStateTest, FixedHeightButtonsHaveCenteredLineBoxes) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    Config::Update([](ConfigData& c) { c.ui_scale = 1.0f; }, false);
+    auto state = std::make_shared<SessionState>();
+    state->ui.showMenu.store(true);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+
+    auto* root = SettingsRoot(controller);
+    ASSERT_NE(root, nullptr);
+    auto check = [](Rml::Element* button) {
+        ASSERT_NE(button, nullptr);
+        const auto& box = button->GetBox();
+        const auto contentHeight = box.GetSize(Rml::BoxArea::Content).y;
+        EXPECT_NEAR(contentHeight, button->GetComputedValues().line_height().value, 1.0f)
+            << button->GetInnerRML();
+        EXPECT_NEAR(box.GetPosition(Rml::BoxArea::Content).y,
+                    box.GetSize(Rml::BoxArea::Border).y - contentHeight -
+                        box.GetPosition(Rml::BoxArea::Content).y,
+                    1.0f)
+            << button->GetInnerRML();
+    };
+    auto* clear = root->QuerySelector("[data-action='settings-search-clear']");
+    auto* search = root->QuerySelector("[data-setting='settings_search']");
+    ASSERT_NE(clear, nullptr);
+    ASSERT_NE(search, nullptr);
+    EXPECT_NEAR(clear->GetOffsetHeight(), search->GetOffsetHeight(), 1.0f);
+    check(clear);
+    check(root->QuerySelector(".settings-nav button"));
+    check(root->QuerySelector(".settings-footer button"));
+
+    // Exercise the same shared styles used by Accounts, history filters and graphs.
+    auto samples = root->GetOwnerDocument()->CreateElement("div");
+    samples->SetInnerRML(
+        "<div class='row gap-sm'><button class='ghost'>Normal</button>"
+        "<button class='ghost compact accounts-action-btn'>Refresh</button>"
+        "<button class='tab-button pill'>Competitive</button>"
+        "<div class='graph-zoom'><button class='ghost zoom-step'>&#8592;</button></div>"
+        "<div class='session-view-head'><div class='graph-zoom'><button class='ghost zoom-step'>&#8594;</button></div></div>"
+        "<div class='widget-controls'><div class='graph-zoom'><button class='ghost zoom-step'>&#8592;</button></div></div></div>");
+    auto* sampleRoot = root->QuerySelector(".settings-page")->AppendChild(std::move(samples));
+    RmlContext(controller)->Update();
+    Rml::ElementList buttons;
+    sampleRoot->QuerySelectorAll(buttons, "button");
+    ASSERT_EQ(buttons.size(), 6u);
+    for (auto* button : buttons)
+        check(button);
+
+    if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
+        std::filesystem::create_directories(dir);
+        const float background[4] = {0, 0, 0, 1};
+        warp.context->ClearRenderTargetView(warp.target.Get(), background);
+        controller.Render();
+        auto* row = root->QuerySelector(".settings-search-row");
+        ASSERT_NE(row, nullptr);
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(),
+                                                            static_cast<int>(row->GetAbsoluteLeft()), static_cast<int>(row->GetAbsoluteTop()),
+                                                            static_cast<int>(row->GetOffsetWidth()), static_cast<int>(row->GetOffsetHeight()), 0.0f,
+                                                            (std::filesystem::path(dir) / "centered-search-button.png").wstring(), error))
+            << error;
+    }
+}
