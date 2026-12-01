@@ -142,8 +142,14 @@ void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
     if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot)]() {
             SaveMatch(snap);
-            RefreshDbStatsSync(snap.myPrimaryId);
-            if (snap.myPrimaryId.empty()) RefreshDetailedStatsSummary();
+            if (m_state && !snap.myPrimaryId.empty()) {
+                if (const auto requestId = m_state->ui.DbStatsRefreshRequest(snap.myPrimaryId))
+                    RefreshDbStatsSync(snap.myPrimaryId, *requestId);
+                else
+                    RefreshDetailedStatsSummary();
+            } else {
+                RefreshDetailedStatsSummary();
+            }
             ConfigData conf = Config::Read();
             std::string primaryId = snap.myPrimaryId.empty() ? conf.last_primary_id : snap.myPrimaryId;
             RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
@@ -435,18 +441,17 @@ void DatabaseManager::GetStreakStats(const std::string& primaryId, int& outCurWi
 }
 
 void DatabaseManager::RefreshDbStatsSync(const std::string& primaryId) {
-    if (primaryId.empty()) return;
+    if (!m_state || primaryId.empty()) return;
+    RefreshDbStatsSync(primaryId, m_state->ui.RequestDbStats(primaryId));
+}
+
+void DatabaseManager::RefreshDbStatsSync(const std::string& primaryId, uint64_t requestId) {
     CachedDbStats newStats;
     {
         auto read = ReadConnection();
         newStats = repository::HistoryRepository::LoadAccountStats(read.Get(), primaryId);
     }
-    if (m_state) {
-        std::lock_guard lock(m_state->ui.dbStatsMutex);
-        m_state->ui.cachedDbStats = std::move(newStats);
-        m_state->ui.dbStatsDirty.store(false);
-        m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-    }
+    m_state->ui.PublishDbStats(requestId, std::move(newStats));
 }
 
 void DatabaseManager::AsyncRefreshDbStats(const std::string& primaryId) {
@@ -456,11 +461,12 @@ void DatabaseManager::AsyncRefreshDbStats(const std::string& primaryId) {
     if (m_hooks.onAsyncRefreshDbStats) {
         m_hooks.onAsyncRefreshDbStats(pid);
     }
-
-    (void)m_jobQueue.Enqueue([this, pid]() {
-        RefreshDbStatsSync(pid);
+    if (!m_state) return;
+    const auto requestId = m_state->ui.RequestDbStats(pid);
+    (void)m_jobQueue.Enqueue([this, pid, requestId]() {
+        RefreshDbStatsSync(pid, requestId);
     },
-                             DbJobPriority::Coalescable, "refresh:" + pid);
+                             DbJobPriority::Coalescable, "refresh:" + std::to_string(requestId));
 }
 
 bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {

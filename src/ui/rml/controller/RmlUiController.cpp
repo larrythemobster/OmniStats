@@ -1367,12 +1367,7 @@ void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
             data.InvalidateRecentMatches(historyLoaded);
             data.pendingRecentMatches.clear();
         });
-        {
-            std::lock_guard lock(m_state->ui.dbStatsMutex);
-            m_state->ui.cachedDbStats = {};
-            m_state->ui.dbStatsDirty.store(true);
-            m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-        }
+        m_state->ui.InvalidateDbStats();
     }
     InvalidateHistoryRequests();
     m_detailedStatsSummaryRequested = false;

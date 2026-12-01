@@ -17,6 +17,49 @@ void UIState::ApplyRankProgressConfig(const ConfigData& config, bool initial) {
     }
 }
 
+uint64_t UIState::RequestDbStats(const std::string& account) {
+    std::lock_guard lock(dbStatsMutex);
+    if (dbStatsAccount != account) {
+        ++dbStatsRequestId;
+        dbStatsAccount = account;
+        cachedDbStats.currentWins = 0;
+        cachedDbStats.currentLosses = 0;
+        cachedDbStats.longestWins = 0;
+        cachedDbStats.longestLosses = 0;
+        cachedDbStats.gamemodes.clear();
+        dbStatsDirty.store(true);
+        dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
+    }
+    return dbStatsRequestId;
+}
+
+std::optional<uint64_t> UIState::DbStatsRefreshRequest(const std::string& account) {
+    std::lock_guard lock(dbStatsMutex);
+    if (!dbStatsAccount.empty() && dbStatsAccount != account) return std::nullopt;
+    if (dbStatsAccount.empty()) {
+        dbStatsAccount = account;
+        ++dbStatsRequestId;
+    }
+    return dbStatsRequestId;
+}
+
+void UIState::PublishDbStats(uint64_t requestId, CachedDbStats stats) {
+    std::lock_guard lock(dbStatsMutex);
+    if (requestId != dbStatsRequestId) return;
+    cachedDbStats = std::move(stats);
+    dbStatsDirty.store(false);
+    dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
+}
+
+void UIState::InvalidateDbStats() {
+    std::lock_guard lock(dbStatsMutex);
+    ++dbStatsRequestId;
+    dbStatsAccount.clear();
+    cachedDbStats = {};
+    dbStatsDirty.store(true);
+    dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
+}
+
 SessionState::SessionState()
     : liveMatch(std::make_shared<LiveMatchStore>()) {}
 

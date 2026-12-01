@@ -169,6 +169,12 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
         dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2");
         dbManager->AsyncGetLifetimeMmrHistory("Steam|B", "1v1");
         dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2");
+        dbManager->AsyncGetRecentMatchHistory("Steam|A", 20);
+        dbManager->AsyncGetRecentMatchHistory("Steam|B", 20);
+        dbManager->AsyncGetRecentMatchHistory("Steam|A", 20);
+        dbManager->AsyncRefreshDbStats("Steam|A");
+        dbManager->AsyncRefreshDbStats("Steam|B");
+        dbManager->AsyncRefreshDbStats("Steam|A");
         dbManager->AsyncLoadInsights("Steam|A");
         dbManager->AsyncLoadInsights("Steam|B");
         dbManager->AsyncLoadInsights("Steam|A");
@@ -177,6 +183,11 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
     dbManager.reset();
     ASSERT_TRUE(blocked);
     EXPECT_EQ(sessionState->history.GetSnapshot()->lifetimeMmrY, std::vector<float>{1200.0f});
+    const auto history = sessionState->history.GetSnapshot();
+    ASSERT_EQ(history->recentSavedMatches.size(), 1u);
+    EXPECT_EQ(history->recentSavedMatches.front().matchGuid, "selection-a");
+    EXPECT_EQ(sessionState->ui.cachedDbStats.currentWins, 1);
+    EXPECT_EQ(sessionState->ui.cachedDbStats.currentLosses, 0);
     const auto insights = sessionState->insights.GetSnapshot();
     ASSERT_TRUE(insights->loaded);
     EXPECT_EQ(insights->primaryId, "Steam|A");

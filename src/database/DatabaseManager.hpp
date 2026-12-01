@@ -200,6 +200,7 @@ class DatabaseManager {
 
     using DbJobPriority = database::DatabaseJobQueue::Priority;
 
+    void RefreshDbStatsSync(const std::string& primaryId, uint64_t requestId);
     void RefreshLifetimeMmrSync(const std::string& primaryId);
     void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
     void RefreshDetailedStatsSummary();
