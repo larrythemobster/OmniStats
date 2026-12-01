@@ -327,8 +327,8 @@ void DatabaseManager::RefreshLifetimeMmrSync(const std::string& primaryId) {
     m_state->history.PublishLifetimeMmr(*requestId, std::move(x), std::move(y));
 }
 
-void DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist) {
-    if (primaryId.empty()) return;
+bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist) {
+    if (primaryId.empty()) return false;
     std::string pid = primaryId;
     std::string pl = playlist;
 
@@ -336,15 +336,15 @@ void DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, c
         m_hooks.onAsyncGetLifetimeMmr(pid, pl);
     }
 
-    if (!m_state) return;
+    if (!m_state) return false;
     const auto requestId = m_state->history.RequestLifetimeMmr(pid, pl);
-    (void)m_jobQueue.Enqueue([this, pid, pl, requestId]() {
+    return m_jobQueue.Enqueue([this, pid, pl, requestId]() {
         std::vector<int64_t> tempX;
         std::vector<float> tempY;
         GetLifetimeMmrHistory(pid, pl, tempX, tempY);
         m_state->history.PublishLifetimeMmr(requestId, std::move(tempX), std::move(tempY));
     },
-                             DbJobPriority::Coalescable, "lifetime:" + std::to_string(requestId));
+                              DbJobPriority::Coalescable, "lifetime:" + std::to_string(requestId));
 }
 
 void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit) {
@@ -352,16 +352,16 @@ void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::v
     repository::HistoryRepository::GetRecentMatchHistory(read.Get(), primaryId, outMatches, limit);
 }
 
-void DatabaseManager::AsyncGetRecentMatchHistory(const std::string& primaryId, int limit) {
-    if (!m_state) return;
+bool DatabaseManager::AsyncGetRecentMatchHistory(const std::string& primaryId, int limit) {
+    if (!m_state) return false;
     const int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
     const auto requestId = m_state->history.RequestRecentMatches(primaryId, rowLimit);
-    (void)m_jobQueue.Enqueue([this, pid = primaryId, rowLimit, requestId]() {
+    return m_jobQueue.Enqueue([this, pid = primaryId, rowLimit, requestId]() {
         std::vector<SessionMatchSummary> matches;
         GetRecentMatchHistory(pid, matches, rowLimit);
         m_state->history.PublishRecentMatches(requestId, std::move(matches));
     },
-                             DbJobPriority::Coalescable, "recent_matches:" + std::to_string(requestId));
+                              DbJobPriority::Coalescable, "recent_matches:" + std::to_string(requestId));
 }
 
 Tournaments::BracketResult DatabaseManager::GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,
@@ -454,19 +454,19 @@ void DatabaseManager::RefreshDbStatsSync(const std::string& primaryId, uint64_t 
     m_state->ui.PublishDbStats(requestId, std::move(newStats));
 }
 
-void DatabaseManager::AsyncRefreshDbStats(const std::string& primaryId) {
-    if (primaryId.empty()) return;
+bool DatabaseManager::AsyncRefreshDbStats(const std::string& primaryId) {
+    if (primaryId.empty()) return false;
     std::string pid = primaryId;
 
     if (m_hooks.onAsyncRefreshDbStats) {
         m_hooks.onAsyncRefreshDbStats(pid);
     }
-    if (!m_state) return;
+    if (!m_state) return false;
     const auto requestId = m_state->ui.RequestDbStats(pid);
-    (void)m_jobQueue.Enqueue([this, pid, requestId]() {
+    return m_jobQueue.Enqueue([this, pid, requestId]() {
         RefreshDbStatsSync(pid, requestId);
     },
-                             DbJobPriority::Coalescable, "refresh:" + std::to_string(requestId));
+                              DbJobPriority::Coalescable, "refresh:" + std::to_string(requestId));
 }
 
 bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {
@@ -594,8 +594,8 @@ void DatabaseManager::RefreshDetailedStatsSummary() {
     }
 }
 
-void DatabaseManager::AsyncRefreshDetailedStatsSummary() {
-    (void)m_jobQueue.Enqueue([this]() { RefreshDetailedStatsSummary(); }, DbJobPriority::Coalescable, "detailed_stats_summary");
+bool DatabaseManager::AsyncRefreshDetailedStatsSummary() {
+    return m_jobQueue.Enqueue([this]() { RefreshDetailedStatsSummary(); }, DbJobPriority::Coalescable, "detailed_stats_summary");
 }
 
 int DatabaseManager::GetSchemaVersion() {

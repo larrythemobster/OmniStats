@@ -427,6 +427,7 @@ class RmlUiController final : public Rml::EventListener {
     int m_lastRecentMatchHistoryLimit = 0;
 
     bool m_detailedStatsSummaryRequested = false;
+    int64_t m_nextAsyncDataRetryMs = 0;
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_showBallchasingToken = false;
     bool m_showCardDetails = false;

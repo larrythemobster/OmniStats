@@ -195,6 +195,49 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
     EXPECT_TRUE(insights->outcomes.front().win);
 }
 
+TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry) {
+    struct Gate {
+        std::promise<void> entered;
+        std::shared_future<void> release;
+    };
+    std::promise<void> release;
+    Gate gate{.release = release.get_future().share()};
+    auto entered = gate.entered.get_future();
+    ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "block_overload", 0, SQLITE_UTF8, &gate, [](sqlite3_context* context, int, sqlite3_value**) {
+            auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
+            gate.entered.set_value();
+            gate.release.wait();
+            sqlite3_result_int(context, 1); }, nullptr, nullptr, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
+                           "CREATE TEMP TRIGGER block_overload_trigger BEFORE INSERT ON Settings "
+                           "WHEN NEW.key = 'overload_gate' BEGIN SELECT block_overload(); END;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    dbManager->AsyncSetSetting("overload_gate", "ready");
+    const bool blocked = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    if (blocked) {
+        for (int i = 0; i < 101; ++i)
+            dbManager->AsyncSetSetting("overload-fill", std::to_string(i));
+        EXPECT_FALSE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
+        EXPECT_FALSE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
+        EXPECT_FALSE(dbManager->AsyncRefreshDbStats("Steam|A"));
+        EXPECT_FALSE(dbManager->AsyncRefreshDetailedStatsSummary());
+        dbManager->AsyncSetSetting("overload-barrier", "done");
+    }
+    release.set_value();
+    ASSERT_TRUE(blocked);
+    for (int i = 0; i < 300 && dbManager->GetSetting("overload-barrier") != "done"; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_EQ(dbManager->GetSetting("overload-barrier"), "done");
+    EXPECT_TRUE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
+    EXPECT_TRUE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
+    EXPECT_TRUE(dbManager->AsyncRefreshDbStats("Steam|A"));
+    EXPECT_TRUE(dbManager->AsyncRefreshDetailedStatsSummary());
+    dbManager.reset();
+    EXPECT_TRUE(sessionState->history.GetSnapshot()->recentSavedMatchesLoaded);
+    EXPECT_FALSE(sessionState->ui.dbStatsDirty.load());
+}
+
 TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {
     const std::string account = "Steam|insights-snapshot";
     const char* seed = R"(

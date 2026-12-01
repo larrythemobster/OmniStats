@@ -341,7 +341,8 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     const uint64_t previousHistoryVersion = m_lastHistoryVersion;
     SnapshotState();
     const bool stateChanged = previousGameVersion != m_lastGameVersion || previousHistoryVersion != m_lastHistoryVersion;
-    if (configChanged || stateChanged) RefreshAsyncData();
+    if (configChanged || stateChanged || (m_nextAsyncDataRetryMs && SteadyNowMs() >= m_nextAsyncDataRetryMs))
+        RefreshAsyncData();
 
     const bool settingsOpen = m_state && m_state->ui.showMenu.load();
     if (!m_lastShowMenu && settingsOpen) {
@@ -498,6 +499,9 @@ void RmlUiController::SnapshotState() {
 
 void RmlUiController::RefreshAsyncData() {
     if (!m_dbManager || !m_state) return;
+    const int64_t now = SteadyNowMs();
+    if (m_nextAsyncDataRetryMs && now < m_nextAsyncDataRetryMs) return;
+    bool retry = false;
     if (!m_playerNotesRequested) {
         m_dbManager->AsyncLoadPlayerNotes();
         m_playerNotesRequested = true;
@@ -508,25 +512,40 @@ void RmlUiController::RefreshAsyncData() {
         if (effectivePrimary != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
             m_snap.lifetimeMmrX.clear();
             m_snap.lifetimeMmrY.clear();
-            m_dbManager->AsyncGetLifetimeMmrHistory(effectivePrimary, MmrCategoryToString(category));
-            m_lastLifetimeHistoryPrimaryId = effectivePrimary;
-            m_lastLifetimeHistoryCategory = category;
+            if (m_dbManager->AsyncGetLifetimeMmrHistory(effectivePrimary, MmrCategoryToString(category))) {
+                m_lastLifetimeHistoryPrimaryId = effectivePrimary;
+                m_lastLifetimeHistoryCategory = category;
+            } else {
+                m_lastLifetimeHistoryPrimaryId.clear();
+                retry = true;
+            }
         }
         if (effectivePrimary != m_lastDbFetchPrimaryId) {
-            m_dbManager->AsyncRefreshDbStats(effectivePrimary);
-            m_lastDbFetchPrimaryId = effectivePrimary;
+            if (m_dbManager->AsyncRefreshDbStats(effectivePrimary))
+                m_lastDbFetchPrimaryId = effectivePrimary;
+            else {
+                m_lastDbFetchPrimaryId.clear();
+                retry = true;
+            }
         }
     }
     const int recentLimit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
     if (effectivePrimary != m_lastRecentMatchHistoryPrimaryId || recentLimit != m_lastRecentMatchHistoryLimit) {
-        m_dbManager->AsyncGetRecentMatchHistory(effectivePrimary, recentLimit);
-        m_lastRecentMatchHistoryPrimaryId = effectivePrimary;
-        m_lastRecentMatchHistoryLimit = recentLimit;
+        if (m_dbManager->AsyncGetRecentMatchHistory(effectivePrimary, recentLimit)) {
+            m_lastRecentMatchHistoryPrimaryId = effectivePrimary;
+            m_lastRecentMatchHistoryLimit = recentLimit;
+        } else {
+            m_lastRecentMatchHistoryLimit = 0;
+            retry = true;
+        }
     }
     if (!m_detailedStatsSummaryRequested || m_state->ui.dbStatsDirty.load(std::memory_order_relaxed)) {
-        m_dbManager->AsyncRefreshDetailedStatsSummary();
-        m_detailedStatsSummaryRequested = true;
+        if (m_dbManager->AsyncRefreshDetailedStatsSummary())
+            m_detailedStatsSummaryRequested = true;
+        else
+            retry = true;
     }
+    m_nextAsyncDataRetryMs = retry ? now + 250 : 0;
 }
 
 void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
@@ -1355,6 +1374,7 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
 }
 
 void RmlUiController::InvalidateHistoryRequests() {
+    m_nextAsyncDataRetryMs = 0;
     m_lastDbFetchPrimaryId.clear();
     m_lastLifetimeHistoryPrimaryId.clear();
     m_lastRecentMatchHistoryPrimaryId.clear();

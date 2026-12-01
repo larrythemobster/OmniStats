@@ -62,9 +62,9 @@ class DatabaseManager {
     SessionRecap GetSession(int64_t id);
 
     void GetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY);
-    void AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist);
+    bool AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist);
     void GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit = kPreviousGamesDefaultLimit);
-    void AsyncGetRecentMatchHistory(const std::string& primaryId, int limit = kPreviousGamesDefaultLimit);
+    bool AsyncGetRecentMatchHistory(const std::string& primaryId, int limit = kPreviousGamesDefaultLimit);
     Tournaments::BracketResult GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,
                                                           int64_t secondChanceUnix, std::string_view observedMatchGuid);
     std::optional<PersonRecord> GetPlayerEncounterRecord(const std::string& account, const std::string& primaryId);
@@ -76,7 +76,7 @@ class DatabaseManager {
     void GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed);
     void GetStreakStats(const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss);
     void RefreshDbStatsSync(const std::string& primaryId);
-    void AsyncRefreshDbStats(const std::string& primaryId);
+    bool AsyncRefreshDbStats(const std::string& primaryId);
 
     bool ExportLocalData(std::string& exportPath, std::string& error);
     bool DeleteLocalMatchHistory(std::string& error);
@@ -94,7 +94,7 @@ class DatabaseManager {
                                                    int limit = 100);
     std::vector<AnalyticsMatchRow> GetAnalyticsMatches(const std::string& primaryId, int limit = 100);
     void GetDetailedStatsSummary(int& outMatchCount, std::string& outSinceDate);
-    void AsyncRefreshDetailedStatsSummary();
+    bool AsyncRefreshDetailedStatsSummary();
     int GetSchemaVersion();
     void QueryMatches(const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount);
     void AsyncQueryMatches(MatchQuery query, uint64_t requestId, bool append = false);
