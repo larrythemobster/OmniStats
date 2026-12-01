@@ -77,46 +77,13 @@ namespace {
         return PlatformDisplayName(PlatformKindFor(platform), platform);
     }
 
-    TrendRow MakeTrendRow(const TrendBucket& bucket, float overallRate) {
+    template <typename Bucket>
+    TrendRow MakeTrendRow(const Bucket& bucket, float overallRate, int minimumGames = 1) {
         TrendRow row;
         row.label = bucket.label;
         row.games = std::to_string(bucket.games) + (bucket.games == 1 ? " game" : " games");
-        if (bucket.games == 0) {
-            row.rate = "-";
-            row.width = "0%";
-            return row;
-        }
-        const float rate = bucket.WinRate();
-        row.rate = Percent(rate);
-        row.width = Percent(rate);
-        row.tone = rate > overallRate + kTrendToneMargin ? 1 : rate < overallRate - kTrendToneMargin ? -1
-                                                                                                     : 0;
-        return row;
-    }
-
-    TrendRow MakeGapWinRow(const GapBucket& bucket, float overallRate) {
-        TrendRow row;
-        row.label = bucket.label;
-        row.games = std::to_string(bucket.games) + (bucket.games == 1 ? " game" : " games");
-        if (bucket.games < Insights::kGapMinimumBucketGames) {
-            row.rate = "Not enough games";
-            row.width = "0%";
-            return row;
-        }
-        const float rate = bucket.WinRate();
-        row.rate = Percent(rate);
-        row.width = Percent(rate);
-        row.tone = rate > overallRate + kTrendToneMargin ? 1 : rate < overallRate - kTrendToneMargin ? -1
-                                                                                                     : 0;
-        return row;
-    }
-
-    TrendRow MakeCarryWinRow(const TrendBucket& bucket, float overallRate) {
-        TrendRow row;
-        row.label = bucket.label;
-        row.games = std::to_string(bucket.games) + (bucket.games == 1 ? " game" : " games");
-        if (bucket.games < Insights::kGapMinimumBucketGames) {
-            row.rate = "Not enough games";
+        if (bucket.games < minimumGames) {
+            row.rate = minimumGames == 1 ? "-" : "Not enough games";
             row.width = "0%";
             return row;
         }
@@ -636,9 +603,9 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
         lobbySection.rows.push_back({"Not enough ranked data", "-", "0 games", "0%", 0});
     } else {
         for (const auto& bucket : gap.buckets)
-            lobbySection.rows.push_back(MakeGapWinRow(bucket, gapOverall));
+            lobbySection.rows.push_back(MakeTrendRow(bucket, gapOverall, Insights::kGapMinimumBucketGames));
         if (gap.carryGames > 0)
-            lobbySection.rows.push_back(MakeCarryWinRow(gap.carryHigher, gapOverall));
+            lobbySection.rows.push_back(MakeTrendRow(gap.carryHigher, gapOverall, Insights::kGapMinimumBucketGames));
     }
     sections.push_back(std::move(lobbySection));
 

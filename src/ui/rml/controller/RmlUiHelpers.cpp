@@ -584,11 +584,17 @@ namespace RmlUiDetail {
         return out;
     }
 
-    std::string ToggleControl(std::string_view key, std::string_view label, std::string_view help, bool checked, bool disabled) {
+    static std::string SettingRow(std::string_view label, std::string_view help, std::string_view control) {
         std::string out = "<div class='setting-row'><div class='setting-info'><div class='setting-name'>" + Escape(label) + "</div>";
         if (!help.empty()) out += "<div class='setting-help'>" + Escape(help) + "</div>";
-        out += "</div>" + ToggleSwitch(key, checked, disabled) + "</div>";
+        out += "</div>";
+        out += control;
+        out += "</div>";
         return out;
+    }
+
+    std::string ToggleControl(std::string_view key, std::string_view label, std::string_view help, bool checked, bool disabled) {
+        return SettingRow(label, help, ToggleSwitch(key, checked, disabled));
     }
 
     std::string SelectControl(std::string_view key, const std::vector<SelectOption>& options, std::string_view current, const char* klass, bool disabled) {
@@ -611,19 +617,11 @@ namespace RmlUiDetail {
     }
 
     std::string SelectRow(std::string_view key, std::string_view label, std::string_view help, const std::vector<SelectOption>& options, std::string_view current, bool disabled) {
-        std::string out = "<div class='setting-row'><div class='setting-info'><div class='setting-name'>" + Escape(label) + "</div>";
-        if (!help.empty()) out += "<div class='setting-help'>" + Escape(help) + "</div>";
-        out += "</div>" + SelectControl(key, options, current, "", disabled) + "</div>";
-        return out;
+        return SettingRow(label, help, SelectControl(key, options, current, "", disabled));
     }
 
     std::string ActionRow(std::string_view label, std::string_view help, std::string_view actions) {
-        std::string out = "<div class='setting-row'><div class='setting-info'><div class='setting-name'>" + Escape(label) + "</div>";
-        if (!help.empty()) out += "<div class='setting-help'>" + Escape(help) + "</div>";
-        out += "</div><div class='row gap-sm setting-actions'>";
-        out += actions;
-        out += "</div></div>";
-        return out;
+        return SettingRow(label, help, "<div class='row gap-sm setting-actions'>" + std::string(actions) + "</div>");
     }
 
     std::vector<SelectOption> MmrCategoryOptions(bool includeBest, bool extras) {
