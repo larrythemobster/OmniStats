@@ -129,12 +129,14 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
 }
 
 void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int limit) {
-    std::vector<SessionMatchSummary> matches;
-    GetRecentMatchHistory(primaryId, matches, limit);
-    if (m_state) {
-        m_state->history.SetRecentSavedMatches(std::move(matches));
-        RefreshLifetimeMmrSync(primaryId);
+    if (!m_state) return;
+    const int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
+    if (const auto requestId = m_state->history.RecentMatchesRefreshRequest(primaryId, rowLimit)) {
+        std::vector<SessionMatchSummary> matches;
+        GetRecentMatchHistory(primaryId, matches, rowLimit);
+        m_state->history.PublishRecentMatches(*requestId, std::move(matches));
     }
+    RefreshLifetimeMmrSync(primaryId);
 }
 
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
@@ -345,16 +347,15 @@ void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::v
 }
 
 void DatabaseManager::AsyncGetRecentMatchHistory(const std::string& primaryId, int limit) {
-    std::string pid = primaryId;
-    int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
-    (void)m_jobQueue.Enqueue([this, pid, rowLimit]() {
+    if (!m_state) return;
+    const int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
+    const auto requestId = m_state->history.RequestRecentMatches(primaryId, rowLimit);
+    (void)m_jobQueue.Enqueue([this, pid = primaryId, rowLimit, requestId]() {
         std::vector<SessionMatchSummary> matches;
         GetRecentMatchHistory(pid, matches, rowLimit);
-        if (m_state) {
-            m_state->history.SetRecentSavedMatches(std::move(matches));
-        }
+        m_state->history.PublishRecentMatches(requestId, std::move(matches));
     },
-                             DbJobPriority::Coalescable, "recent_matches:" + pid + "|" + std::to_string(rowLimit));
+                             DbJobPriority::Coalescable, "recent_matches:" + std::to_string(requestId));
 }
 
 Tournaments::BracketResult DatabaseManager::GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,

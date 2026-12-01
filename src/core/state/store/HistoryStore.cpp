@@ -138,22 +138,51 @@ namespace stores {
         PublishCurrentLocked();
     }
 
-    void HistoryStore::SetRecentSavedMatches(std::vector<SessionMatchSummary> matches) {
-        Mutate([&](HistoryData& data) {
-            auto& pendingMatches = data.pendingRecentMatches;
-            pendingMatches.erase(
-                std::remove_if(pendingMatches.begin(), pendingMatches.end(),
-                               [&](const SessionMatchSummary& pending) {
-                                   return !pending.matchGuid.empty() &&
-                                          std::any_of(matches.begin(), matches.end(),
-                                                      [&](const SessionMatchSummary& saved) {
-                                                          return saved.matchGuid == pending.matchGuid;
-                                                      });
-                               }),
-                pendingMatches.end());
-            data.recentSavedMatches = std::move(matches);
-            data.recentSavedMatchesLoaded = true;
+    void HistoryData::InvalidateRecentMatches(bool loaded) {
+        ++recentRequestId;
+        recentSelectionSet = false;
+        recentAccount.clear();
+        recentLimit = 0;
+        recentSavedMatches.clear();
+        recentSavedMatchesLoaded = loaded;
+    }
+
+    uint64_t HistoryStore::RequestRecentMatchesLocked(const std::string& account, int limit) {
+        if (!m_data.recentSelectionSet || m_data.recentAccount != account || m_data.recentLimit != limit) {
+            m_data.InvalidateRecentMatches();
+            m_data.recentSelectionSet = true;
+            m_data.recentAccount = account;
+            m_data.recentLimit = limit;
+            PublishCurrentLocked();
+        }
+        return m_data.recentRequestId;
+    }
+
+    uint64_t HistoryStore::RequestRecentMatches(const std::string& account, int limit) {
+        std::lock_guard lock(m_mutex);
+        return RequestRecentMatchesLocked(account, limit);
+    }
+
+    std::optional<uint64_t> HistoryStore::RecentMatchesRefreshRequest(const std::string& account, int limit) {
+        std::lock_guard lock(m_mutex);
+        if (m_data.recentSelectionSet && (m_data.recentAccount != account || m_data.recentLimit != limit)) return std::nullopt;
+        return RequestRecentMatchesLocked(account, limit);
+    }
+
+    void HistoryStore::PublishRecentMatches(uint64_t requestId, std::vector<SessionMatchSummary> matches) {
+        std::lock_guard lock(m_mutex);
+        if (requestId != m_data.recentRequestId) return;
+        auto& pending = m_data.pendingRecentMatches;
+        std::erase_if(pending, [&](const SessionMatchSummary& placeholder) {
+            return (placeholder.account.empty() || placeholder.account == m_data.recentAccount) &&
+                   !placeholder.matchGuid.empty() &&
+                   std::any_of(matches.begin(), matches.end(), [&](const auto& saved) {
+                       return saved.matchGuid == placeholder.matchGuid;
+                   });
         });
+        m_data.recentSavedMatches = std::move(matches);
+        m_data.recentSavedMatchesLoaded = true;
+        PublishCurrentLocked();
     }
 
     void HistoryStore::AddPendingRecentMatch(SessionMatchSummary match) {

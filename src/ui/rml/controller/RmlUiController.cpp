@@ -474,15 +474,21 @@ void RmlUiController::SnapshotState() {
                 }
                 m_snap.lifetimeMmrX = snap->lifetimeMmrX;
                 m_snap.lifetimeMmrY = snap->lifetimeMmrY;
-                m_snap.recentSavedMatches = snap->pendingRecentMatches;
+                m_snap.recentSavedMatches.clear();
+                const auto account = EffectivePrimaryId();
+                for (const auto& pending : snap->pendingRecentMatches) {
+                    if (pending.account.empty() || pending.account == account)
+                        m_snap.recentSavedMatches.push_back(pending);
+                }
+                const bool hasPending = !m_snap.recentSavedMatches.empty();
                 for (const auto& saved : snap->recentSavedMatches) {
-                    const bool shadowed = !saved.matchGuid.empty() && std::any_of(snap->pendingRecentMatches.begin(), snap->pendingRecentMatches.end(), [&](const SessionMatchSummary& pending) {
+                    const bool shadowed = !saved.matchGuid.empty() && std::any_of(m_snap.recentSavedMatches.begin(), m_snap.recentSavedMatches.end(), [&](const SessionMatchSummary& pending) {
                         return pending.matchGuid == saved.matchGuid;
                     });
                     if (!shadowed) m_snap.recentSavedMatches.push_back(saved);
                 }
                 std::stable_sort(m_snap.recentSavedMatches.begin(), m_snap.recentSavedMatches.end(), [](const auto& a, const auto& b) { return a.endedAtUnix > b.endedAtUnix; });
-                m_snap.recentSavedMatchesLoaded = snap->recentSavedMatchesLoaded || !snap->pendingRecentMatches.empty();
+                m_snap.recentSavedMatchesLoaded = snap->recentSavedMatchesLoaded || hasPending;
             }
         }
     }
@@ -1358,9 +1364,8 @@ void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
     if (m_state) {
         m_state->history.Mutate([historyLoaded](auto& data) {
             data.InvalidateLifetimeMmr();
-            data.recentSavedMatches.clear();
+            data.InvalidateRecentMatches(historyLoaded);
             data.pendingRecentMatches.clear();
-            data.recentSavedMatchesLoaded = historyLoaded;
         });
         {
             std::lock_guard lock(m_state->ui.dbStatsMutex);

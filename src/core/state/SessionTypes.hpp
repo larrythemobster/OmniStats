@@ -76,6 +76,7 @@ struct SessionMatchSummary {
     bool win = false;
     bool pendingTrackerConfirmation = false;
     int64_t endedAtUnix = 0;
+    std::string account;
 };
 
 struct PlaylistMmrHistory {

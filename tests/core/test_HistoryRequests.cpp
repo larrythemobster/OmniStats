@@ -57,3 +57,28 @@ TEST(InsightsRequestsTest, AccountReselectionRejectsEarlierResults) {
     insights.PublishInsights(aAgain, "Steam|A", {}, {}, {}, {}, {});
     EXPECT_EQ(insights.GetSnapshot()->version, version);
 }
+
+TEST(HistoryRecentRequestsTest, AccountAndLimitReselectionRejectsStaleHistory) {
+    stores::HistoryStore history;
+    SessionMatchSummary pending;
+    pending.account = "Steam|A";
+    pending.matchGuid = "pending-a";
+    history.AddPendingRecentMatch(pending);
+    const auto a = history.RequestRecentMatches("Steam|A", 20);
+    const auto b = history.RequestRecentMatches("Steam|B", 20);
+    const auto aAgain = history.RequestRecentMatches("Steam|A", 10);
+    EXPECT_NE(a, aAgain);
+    EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|B", 20));
+    EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|A", 20));
+    history.PublishRecentMatches(a, {pending});
+    history.PublishRecentMatches(b, {});
+    EXPECT_FALSE(history.GetSnapshot()->recentSavedMatchesLoaded);
+    EXPECT_EQ(history.GetSnapshot()->pendingRecentMatches.size(), 1u);
+    history.PublishRecentMatches(aAgain, {pending});
+    ASSERT_TRUE(history.GetSnapshot()->recentSavedMatchesLoaded);
+    EXPECT_EQ(history.GetSnapshot()->pendingRecentMatches.size(), 0u);
+    EXPECT_EQ(history.GetSnapshot()->recentSavedMatches.size(), 1u);
+    history.Mutate([](auto& data) { data.InvalidateRecentMatches(); });
+    history.PublishRecentMatches(aAgain, {pending});
+    EXPECT_TRUE(history.GetSnapshot()->recentSavedMatches.empty());
+}

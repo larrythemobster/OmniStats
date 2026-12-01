@@ -13,6 +13,12 @@ namespace stores {
         void SelectMmrOwner(const std::string& primaryId);
         void ResetSessionMmr();
         void InvalidateLifetimeMmr();
+        void InvalidateRecentMatches(bool loaded = false);
+
+        uint64_t recentRequestId = 0;
+        std::string recentAccount;
+        int recentLimit = 0;
+        bool recentSelectionSet = false;
 
         uint64_t lifetimeRequestId = 0;
         std::string lifetimeAccount;
@@ -49,12 +55,15 @@ namespace stores {
         uint64_t RequestLifetimeMmr(const std::string& account, const std::string& playlist);
         std::optional<uint64_t> LifetimeMmrRefreshRequest(const std::string& account, const std::string& playlist);
         void PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y);
-        void SetRecentSavedMatches(std::vector<SessionMatchSummary> matches);
+        uint64_t RequestRecentMatches(const std::string& account, int limit);
+        std::optional<uint64_t> RecentMatchesRefreshRequest(const std::string& account, int limit);
+        void PublishRecentMatches(uint64_t requestId, std::vector<SessionMatchSummary> matches);
         void AddPendingRecentMatch(SessionMatchSummary match);
         void SetShowLifetimeGraph(bool show);
 
       private:
         void PublishCurrentLocked();
+        uint64_t RequestRecentMatchesLocked(const std::string& account, int limit);
         uint64_t RequestLifetimeMmrLocked(const std::string& account, const std::string& playlist);
         std::mutex m_mutex;
         HistoryData m_data;

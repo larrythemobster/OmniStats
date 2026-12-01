@@ -378,6 +378,7 @@ namespace TelemetryReducerDetail {
                         .validCompetitiveMatch = true};
 
                     SessionMatchSummary pendingSummary;
+                    pendingSummary.account = refresh.primaryId;
                     pendingSummary.ranked = true;
                     pendingSummary.mode = FormatPendingMatchHistoryMode(pendingMatch.mode);
                     pendingSummary.matchGuid = pendingMatch.matchGuid;
