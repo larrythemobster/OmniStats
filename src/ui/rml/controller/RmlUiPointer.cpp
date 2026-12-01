@@ -486,24 +486,54 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             Config::RequestSave();
         }
         m_owner.RebuildDashboard();
-    } else if (m_drag.kind == DragKind::OverlayToolboxWidget) {
+    } else if (m_drag.kind == DragKind::OverlayToolboxWidget || m_drag.kind == DragKind::OverlayWidget) {
+        const bool fromToolbox = m_drag.kind == DragKind::OverlayToolboxWidget;
+        const std::string sourceId = m_drag.sourceContainerId;
         std::string targetId;
         bool insertAtTop = false;
+        bool overSource = false;
         for (const auto& container : m_owner.m_config.overlay_layout.containers) {
             const auto [width, height] = OverlayContainerSize(container, m_owner.m_dpiScale, &m_owner.m_config);
-            if (mouseX >= container.x && mouseX <= container.x + width && mouseY >= container.y && mouseY <= container.y + height) {
-                targetId = container.id;
-                insertAtTop = mouseY < container.y + height * 0.5f;
-                break;
+            const bool inside = mouseX >= container.x && mouseX <= container.x + width && mouseY >= container.y && mouseY <= container.y + height;
+            if (!inside) continue;
+            if (!fromToolbox && container.id == sourceId) {
+                overSource = true;
+                continue;
             }
+            targetId = container.id;
+            insertAtTop = mouseY < container.y + height * (fromToolbox ? 0.5f : 0.25f);
+            break;
         }
+        if (targetId.empty() && overSource) {
+            m_drag = {};
+            m_owner.m_pointerPressed = false;
+            return;
+        }
+
         const auto widget = m_drag.widget;
         Config::Update([=](ConfigData& c) {
-            for (const auto& container : c.overlay_layout.containers) {
-                if (std::find(container.widgets.begin(), container.widgets.end(), widget) != container.widgets.end()) return;
+            auto& containers = c.overlay_layout.containers;
+            if (fromToolbox) {
+                for (const auto& container : containers) {
+                    if (std::find(container.widgets.begin(), container.widgets.end(), widget) != container.widgets.end()) return;
+                }
+            } else {
+                bool removed = false;
+                for (auto it = containers.begin(); it != containers.end(); ++it) {
+                    if (it->id != sourceId) continue;
+                    const auto widgetIt = std::find(it->widgets.begin(), it->widgets.end(), widget);
+                    if (widgetIt != it->widgets.end()) {
+                        it->widgets.erase(widgetIt);
+                        removed = true;
+                    }
+                    if (it->widgets.empty()) containers.erase(it);
+                    break;
+                }
+                if (!removed) return;
             }
+
             if (!targetId.empty()) {
-                for (auto& target : c.overlay_layout.containers) {
+                for (auto& target : containers) {
                     if (target.id != targetId) continue;
                     if (insertAtTop)
                         target.widgets.insert(target.widgets.begin(), widget);
@@ -523,74 +553,7 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             detached.w = width;
             detached.h = height;
             detached.widgets = {widget};
-            c.overlay_layout.containers.push_back(std::move(detached));
-            OverlayLayout::Sanitize(c.overlay_layout);
-        });
-        m_owner.m_config = Config::Read();
-        m_owner.RebuildOverlay();
-    } else if (m_drag.kind == DragKind::OverlayWidget) {
-        std::string targetId;
-        bool insertAtTop = false;
-        bool overSource = false;
-        for (const auto& container : m_owner.m_config.overlay_layout.containers) {
-            const auto [width, height] = OverlayContainerSize(container, m_owner.m_dpiScale, &m_owner.m_config);
-            const bool inside = mouseX >= container.x && mouseX <= container.x + width && mouseY >= container.y && mouseY <= container.y + height;
-            if (!inside) continue;
-            if (container.id == m_drag.sourceContainerId) {
-                overSource = true;
-                continue;
-            }
-            targetId = container.id;
-            insertAtTop = mouseY < container.y + height * 0.25f;
-            break;
-        }
-        if (targetId.empty() && overSource) {
-            m_drag = {};
-            m_owner.m_pointerPressed = false;
-            return;
-        }
-
-        const auto widget = m_drag.widget;
-        const std::string sourceId = m_drag.sourceContainerId;
-        Config::Update([=](ConfigData& c) {
-            bool removed = false;
-            for (auto it = c.overlay_layout.containers.begin(); it != c.overlay_layout.containers.end(); ++it) {
-                if (it->id != sourceId) continue;
-                const auto widgetIt = std::find(it->widgets.begin(), it->widgets.end(), widget);
-                if (widgetIt != it->widgets.end()) {
-                    it->widgets.erase(widgetIt);
-                    removed = true;
-                }
-                if (it->widgets.empty()) c.overlay_layout.containers.erase(it);
-                break;
-            }
-            if (!removed) return;
-
-            bool inserted = false;
-            if (!targetId.empty()) {
-                for (auto& target : c.overlay_layout.containers) {
-                    if (target.id != targetId) continue;
-                    if (insertAtTop)
-                        target.widgets.insert(target.widgets.begin(), widget);
-                    else
-                        target.widgets.push_back(widget);
-                    target.w = 0.0f;
-                    target.h = 0.0f;
-                    inserted = true;
-                    break;
-                }
-            }
-            if (!inserted) {
-                OverlayLayout::ContainerConfig detached;
-                detached.id = "container_" + std::to_string(GetTickCount64()) + "_" + std::to_string(static_cast<int>(widget));
-                detached.x = std::max(0.0f, mouseX - 24.0f * SanitizedScale(m_owner.m_dpiScale));
-                detached.y = std::max(0.0f, mouseY - 24.0f * SanitizedScale(m_owner.m_dpiScale));
-                const auto [width, height] = OverlayWidgetDefaultSize(widget, m_owner.m_dpiScale);
-                detached.w = width;
-                detached.h = height;
-                detached.widgets = {widget};
-                c.overlay_layout.containers.push_back(std::move(detached));
-            }
+            containers.push_back(std::move(detached));
             OverlayLayout::Sanitize(c.overlay_layout);
         });
         m_owner.m_config = Config::Read();
