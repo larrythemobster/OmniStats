@@ -214,6 +214,11 @@ class DatabaseManager {
 
     [[nodiscard]] bool EnqueueDbJob(std::function<void()> job, DbJobPriority priority = DbJobPriority::Normal, std::string coalesceKey = "");
     void RefreshLifetimeMmrSync(const std::string& primaryId);
+    void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
+    void RefreshDetailedStatsSummary();
+    void RefreshInsightSessions();
+    std::string LiveAccount() const;
+    void QueueMatchDetail(uint64_t requestId, std::function<bool(MatchDetail&)> query);
 
     std::shared_ptr<SessionState> m_state;
     DatabaseHooks m_hooks;

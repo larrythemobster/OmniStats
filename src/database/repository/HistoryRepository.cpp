@@ -10,6 +10,7 @@
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <utility>
+#include <variant>
 
 namespace database::repository {
 
@@ -112,31 +113,13 @@ namespace database::repository {
             return db.TableExists("MatchPlayerStats") && db.TableExists("MatchLocalStats");
         }
 
-        struct BoundSqlParam {
-            enum class Kind { Text,
-                              Int,
-                              Int64 };
-            Kind kind = Kind::Text;
-            std::string text;
-            int intVal = 0;
-            int64_t int64Val = 0;
-        };
+        using BoundSqlParam = std::variant<std::string, int, int64_t>;
 
         void BindParams(sqlite::Statement& stmt, const std::vector<BoundSqlParam>& params) {
-            for (size_t i = 0; i < params.size(); ++i) {
-                const int idx = static_cast<int>(i + 1);
-                const auto& p = params[i];
-                switch (p.kind) {
-                case BoundSqlParam::Kind::Text:
-                    stmt.Bind(idx, p.text);
-                    break;
-                case BoundSqlParam::Kind::Int:
-                    stmt.Bind(idx, p.intVal);
-                    break;
-                case BoundSqlParam::Kind::Int64:
-                    stmt.Bind(idx, p.int64Val);
-                    break;
-                }
+            int index = 1;
+            for (const auto& param : params) {
+                std::visit([&](const auto& value) { stmt.Bind(index, value); }, param);
+                ++index;
             }
         }
 
@@ -156,23 +139,15 @@ namespace database::repository {
                          playlist == "hoops" || playlist == "rumble" || playlist == "dropshot" || playlist == "snowday" ||
                          playlist == "heatseeker");
 
-        const char* sql = filtered ? R"(
+        std::string sql = R"(
         SELECT strftime('%s', Matches.timestamp) as epoch, MatchPlayers.mmr
         FROM MatchPlayers
         JOIN Matches ON MatchPlayers.match_id = Matches.id
         WHERE MatchPlayers.primary_id = ?1 AND MatchPlayers.mmr > 0
           AND COALESCE(MatchPlayers.mmr_estimated, 0) = 0
-          AND Matches.gamemode = ?2
-        ORDER BY Matches.timestamp ASC;
-    )"
-                                   : R"(
-        SELECT strftime('%s', Matches.timestamp) as epoch, MatchPlayers.mmr
-        FROM MatchPlayers
-        JOIN Matches ON MatchPlayers.match_id = Matches.id
-        WHERE MatchPlayers.primary_id = ?1 AND MatchPlayers.mmr > 0
-          AND COALESCE(MatchPlayers.mmr_estimated, 0) = 0
-        ORDER BY Matches.timestamp ASC;
     )";
+        if (filtered) sql += " AND Matches.gamemode = ?2";
+        sql += " ORDER BY Matches.timestamp ASC;";
 
         try {
             sqlite::Statement stmt(db, sql);
@@ -542,11 +517,9 @@ namespace database::repository {
         LEFT JOIN MatchLocalStats ON MatchLocalStats.match_id = Matches.id
         WHERE MatchPlayerStats.primary_id = ?1
     )";
-        if (filtered) {
-            sql += " AND Matches.gamemode = ?2 ORDER BY Matches.timestamp DESC, Matches.id DESC LIMIT ?3;";
-        } else {
-            sql += " ORDER BY Matches.timestamp DESC, Matches.id DESC LIMIT ?2;";
-        }
+        if (filtered) sql += " AND Matches.gamemode = ?2";
+        sql += filtered ? " ORDER BY Matches.timestamp DESC, Matches.id DESC LIMIT ?3;"
+                        : " ORDER BY Matches.timestamp DESC, Matches.id DESC LIMIT ?2;";
 
         try {
             sqlite::Statement stmt(db, sql);
@@ -630,20 +603,12 @@ namespace database::repository {
         if (query.account.empty() || !db.IsOpen()) return;
 
         std::vector<BoundSqlParam> params;
-        auto addText = [&](std::string val) -> int {
-            params.push_back({BoundSqlParam::Kind::Text, std::move(val), 0, 0});
-            return static_cast<int>(params.size());
-        };
-        auto addInt = [&](int val) -> int {
-            params.push_back({BoundSqlParam::Kind::Int, {}, val, 0});
-            return static_cast<int>(params.size());
-        };
-        auto addInt64 = [&](int64_t val) -> int {
-            params.push_back({BoundSqlParam::Kind::Int64, {}, 0, val});
+        auto addParam = [&](auto value) -> int {
+            params.emplace_back(std::move(value));
             return static_cast<int>(params.size());
         };
 
-        (void)addText(query.account); // ?1
+        (void)addParam(query.account); // ?1
 
         std::string whereSql;
         if (query.playlistLabel.has_value() && !query.playlistLabel->empty()) {
@@ -675,7 +640,7 @@ namespace database::repository {
                         mapped = "heatseeker";
                     else if (lower == "tournament" || lower == "tournament match" || lower == "t" || lower == "tourny")
                         mapped = "t";
-                    const int pMode = addText(std::move(mapped));
+                    const int pMode = addParam(std::move(mapped));
                     whereSql += " AND m.gamemode = ?" + std::to_string(pMode);
                 }
             }
@@ -690,30 +655,30 @@ namespace database::repository {
         }
 
         if (query.win.has_value()) {
-            const int pWin = addInt(*query.win ? 1 : 0);
+            const int pWin = addParam(*query.win ? 1 : 0);
             whereSql += " AND m.win = ?" + std::to_string(pWin);
         }
 
         if (query.fromUnix > 0) {
-            const int pFrom = addInt64(query.fromUnix);
+            const int pFrom = addParam(query.fromUnix);
             whereSql += " AND CAST(strftime('%s', m.timestamp) AS INTEGER) >= ?" + std::to_string(pFrom);
         }
 
         if (query.toUnix > 0) {
-            const int pTo = addInt64(query.toUnix);
+            const int pTo = addParam(query.toUnix);
             whereSql += " AND CAST(strftime('%s', m.timestamp) AS INTEGER) <= ?" + std::to_string(pTo);
         }
 
         if (!query.arena.empty() && ToLowerAscii(query.arena) != "all") {
-            const int pExact = addText(query.arena);
-            const int pLike = addText(EscapeLikePattern(query.arena));
+            const int pExact = addParam(query.arena);
+            const int pLike = addParam(EscapeLikePattern(query.arena));
             whereSql += " AND (LOWER(m.arena) = LOWER(?" + std::to_string(pExact) +
                         ") OR m.arena LIKE ?" + std::to_string(pLike) + " ESCAPE '\\')";
         }
 
         if (!query.withPlayer.empty()) {
-            const int pId = addText(query.withPlayer);
-            const int pLike = addText(EscapeLikePattern(query.withPlayer));
+            const int pId = addParam(query.withPlayer);
+            const int pLike = addParam(EscapeLikePattern(query.withPlayer));
             whereSql += " AND EXISTS (SELECT 1 FROM MatchPlayers wp WHERE wp.match_id = m.id"
                         " AND COALESCE(wp.is_opponent, 0) = 0 AND wp.primary_id != ?1"
                         " AND (wp.primary_id = ?" +
@@ -722,8 +687,8 @@ namespace database::repository {
         }
 
         if (!query.againstPlayer.empty()) {
-            const int pId = addText(query.againstPlayer);
-            const int pLike = addText(EscapeLikePattern(query.againstPlayer));
+            const int pId = addParam(query.againstPlayer);
+            const int pLike = addParam(EscapeLikePattern(query.againstPlayer));
             whereSql += " AND EXISTS (SELECT 1 FROM MatchPlayers ap WHERE ap.match_id = m.id"
                         " AND COALESCE(ap.is_opponent, 0) = 1"
                         " AND (ap.primary_id = ?" +
@@ -732,7 +697,7 @@ namespace database::repository {
         }
 
         if (!query.nameSearch.empty()) {
-            const int pLike = addText(EscapeLikePattern(query.nameSearch));
+            const int pLike = addParam(EscapeLikePattern(query.nameSearch));
             whereSql += " AND EXISTS (SELECT 1 FROM MatchPlayers np WHERE np.match_id = m.id"
                         " AND np.name LIKE ?" +
                         std::to_string(pLike) + " ESCAPE '\\')";
@@ -761,8 +726,8 @@ namespace database::repository {
         const std::vector<BoundSqlParam> filterParams = params;
         const int limit = query.limit > 0 ? query.limit : 100;
         const int offset = (std::max)(0, query.offset);
-        const int pLimit = addInt(limit);
-        const int pOffset = addInt(offset);
+        const int pLimit = addParam(limit);
+        const int pOffset = addParam(offset);
 
         const bool hasStats = HasStatsTables(db);
         const bool hasReplays = db.TableExists("ReplayUploads");

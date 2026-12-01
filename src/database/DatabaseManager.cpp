@@ -196,29 +196,23 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
     repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables, m_telemetry.get());
 }
 
+void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int limit) {
+    std::vector<SessionMatchSummary> matches;
+    GetRecentMatchHistory(primaryId, matches, limit);
+    if (m_state) {
+        m_state->history.SetRecentSavedMatches(std::move(matches));
+        RefreshLifetimeMmrSync(primaryId);
+    }
+}
+
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
     if (!EnqueueDbJob([this, snap = std::move(snapshot)]() {
             SaveMatch(snap);
             RefreshDbStatsSync(snap.myPrimaryId);
-            if (snap.myPrimaryId.empty()) {
-                int detailedCount = 0;
-                std::string detailedSince;
-                GetDetailedStatsSummary(detailedCount, detailedSince);
-                if (m_state) {
-                    std::lock_guard lock(m_state->ui.dbStatsMutex);
-                    m_state->ui.cachedDbStats.detailedStatsMatchCount = detailedCount;
-                    m_state->ui.cachedDbStats.detailedStatsSinceDate = std::move(detailedSince);
-                    m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
+            if (snap.myPrimaryId.empty()) RefreshDetailedStatsSummary();
             ConfigData conf = Config::Read();
             std::string primaryId = snap.myPrimaryId.empty() ? conf.last_primary_id : snap.myPrimaryId;
-            std::vector<SessionMatchSummary> matches;
-            GetRecentMatchHistory(primaryId, matches, conf.previous_games_limit);
-            if (m_state) {
-                m_state->history.SetRecentSavedMatches(std::move(matches));
-                RefreshLifetimeMmrSync(primaryId);
-            }
+            RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
         },
                       DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue match save during shutdown.\n";
@@ -245,38 +239,34 @@ void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::stri
         }
 
         ConfigData conf = Config::Read();
-        std::vector<SessionMatchSummary> matches;
-        GetRecentMatchHistory(primaryId, matches, conf.previous_games_limit);
-        if (m_state) {
-            m_state->history.SetRecentSavedMatches(std::move(matches));
-            RefreshLifetimeMmrSync(primaryId);
-        }
+        RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
     },
                        DbJobPriority::Critical);
+}
+
+std::string DatabaseManager::LiveAccount() const {
+    const auto live = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
+    return live ? live->myPrimaryId : std::string{};
+}
+
+void DatabaseManager::RefreshInsightSessions() {
+    if (!m_state) return;
+    const auto snap = m_state->insights.GetSnapshot();
+    if (snap && snap->loaded && !snap->primaryId.empty()) {
+        m_state->insights.UpdateSessions(snap->primaryId, ListSessions(snap->primaryId, 0, 200));
+    }
 }
 
 int64_t DatabaseManager::SaveSession(const SessionRecap& recap) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return 0;
-    std::string liveAccount;
-    if (m_state && m_state->liveMatch) {
-        auto liveSnap = m_state->liveMatch->GetSnapshot();
-        if (liveSnap) liveAccount = liveSnap->myPrimaryId;
-    }
-    return repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration, liveAccount);
+    return repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration, LiveAccount());
 }
 
 void DatabaseManager::AsyncSaveSession(SessionRecap recap) {
     (void)EnqueueDbJob([this, r = std::move(recap)]() {
         const int64_t id = SaveSession(r);
-        if (id > 0 && m_state) {
-            auto snap = m_state->insights.GetSnapshot();
-            std::string pid = (snap && snap->loaded) ? snap->primaryId : std::string{};
-            if (!pid.empty()) {
-                auto sessions = ListSessions(pid, 0, 200);
-                m_state->insights.UpdateSessions(pid, std::move(sessions));
-            }
-        }
+        if (id > 0) RefreshInsightSessions();
     },
                        DbJobPriority::Critical);
 }
@@ -284,24 +274,12 @@ void DatabaseManager::AsyncSaveSession(SessionRecap recap) {
 bool DatabaseManager::UpdateSession(const SessionRecap& recap) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    std::string liveAccount;
-    if (m_state && m_state->liveMatch) {
-        auto liveSnap = m_state->liveMatch->GetSnapshot();
-        if (liveSnap) liveAccount = liveSnap->myPrimaryId;
-    }
-    return repository::SessionRepository::UpdateSession(m_db, recap, &m_sessionIdByGeneration, liveAccount);
+    return repository::SessionRepository::UpdateSession(m_db, recap, &m_sessionIdByGeneration, LiveAccount());
 }
 
 void DatabaseManager::AsyncUpdateSession(SessionRecap recap) {
     (void)EnqueueDbJob([this, r = std::move(recap)]() {
-        if (UpdateSession(r) && m_state) {
-            auto snap = m_state->insights.GetSnapshot();
-            std::string pid = (snap && snap->loaded) ? snap->primaryId : std::string{};
-            if (!pid.empty()) {
-                auto sessions = ListSessions(pid, 0, 200);
-                m_state->insights.UpdateSessions(pid, std::move(sessions));
-            }
-        }
+        if (UpdateSession(r)) RefreshInsightSessions();
     },
                        DbJobPriority::Critical);
 }
@@ -652,19 +630,20 @@ void DatabaseManager::GetDetailedStatsSummary(int& outMatchCount, std::string& o
     repository::HistoryRepository::GetDetailedStatsSummary(read.Get(), outMatchCount, outSinceDate);
 }
 
+void DatabaseManager::RefreshDetailedStatsSummary() {
+    int count = 0;
+    std::string sinceDate;
+    GetDetailedStatsSummary(count, sinceDate);
+    if (m_state) {
+        std::lock_guard lock(m_state->ui.dbStatsMutex);
+        m_state->ui.cachedDbStats.detailedStatsMatchCount = count;
+        m_state->ui.cachedDbStats.detailedStatsSinceDate = std::move(sinceDate);
+        m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 void DatabaseManager::AsyncRefreshDetailedStatsSummary() {
-    (void)EnqueueDbJob([this]() {
-        int count = 0;
-        std::string sinceDate;
-        GetDetailedStatsSummary(count, sinceDate);
-        if (m_state) {
-            std::lock_guard lock(m_state->ui.dbStatsMutex);
-            m_state->ui.cachedDbStats.detailedStatsMatchCount = count;
-            m_state->ui.cachedDbStats.detailedStatsSinceDate = std::move(sinceDate);
-            m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-        }
-    },
-                       DbJobPriority::Coalescable, "detailed_stats_summary");
+    (void)EnqueueDbJob([this]() { RefreshDetailedStatsSummary(); }, DbJobPriority::Coalescable, "detailed_stats_summary");
 }
 
 int DatabaseManager::GetSchemaVersion() {
@@ -694,33 +673,24 @@ void DatabaseManager::AsyncQueryMatches(MatchQuery query, uint64_t requestId, bo
 }
 
 bool DatabaseManager::GetMatchDetail(int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId) {
-    std::string liveAccount;
-    if (m_state && m_state->liveMatch) {
-        auto liveSnap = m_state->liveMatch->GetSnapshot();
-        if (liveSnap) liveAccount = liveSnap->myPrimaryId;
-    }
+    const auto liveAccount = LiveAccount();
     auto read = ReadConnection();
     return repository::HistoryRepository::GetMatchDetail(read.Get(), matchId, outDetail, accountPrimaryId, liveAccount);
 }
 
 bool DatabaseManager::GetMatchDetailByGuid(const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId) {
-    std::string liveAccount;
-    if (m_state && m_state->liveMatch) {
-        auto liveSnap = m_state->liveMatch->GetSnapshot();
-        if (liveSnap) liveAccount = liveSnap->myPrimaryId;
-    }
+    const auto liveAccount = LiveAccount();
     auto read = ReadConnection();
     return repository::HistoryRepository::GetMatchDetailByGuid(read.Get(), matchGuid, outDetail, accountPrimaryId, liveAccount);
 }
 
-void DatabaseManager::AsyncGetMatchDetail(int64_t matchId, uint64_t requestId, std::string accountPrimaryId) {
+void DatabaseManager::QueueMatchDetail(uint64_t requestId, std::function<bool(MatchDetail&)> query) {
     if (m_state && requestId != 0) {
         m_state->historyView.RequestDetail(requestId);
     }
-
-    (void)EnqueueDbJob([this, matchId, requestId, account = std::move(accountPrimaryId)]() {
+    (void)EnqueueDbJob([this, requestId, query = std::move(query)]() {
         MatchDetail detail;
-        const bool ok = GetMatchDetail(matchId, detail, account);
+        const bool ok = query(detail);
         if (m_state) {
             m_state->historyView.PublishDetailResult(requestId, (ok && detail.found) ? std::optional{std::move(detail)} : std::nullopt);
         }
@@ -728,19 +698,16 @@ void DatabaseManager::AsyncGetMatchDetail(int64_t matchId, uint64_t requestId, s
                        DbJobPriority::Normal);
 }
 
-void DatabaseManager::AsyncGetMatchDetailByGuid(std::string matchGuid, uint64_t requestId, std::string accountPrimaryId) {
-    if (m_state && requestId != 0) {
-        m_state->historyView.RequestDetail(requestId);
-    }
+void DatabaseManager::AsyncGetMatchDetail(int64_t matchId, uint64_t requestId, std::string accountPrimaryId) {
+    QueueMatchDetail(requestId, [this, matchId, account = std::move(accountPrimaryId)](MatchDetail& detail) {
+        return GetMatchDetail(matchId, detail, account);
+    });
+}
 
-    (void)EnqueueDbJob([this, guid = std::move(matchGuid), requestId, account = std::move(accountPrimaryId)]() {
-        MatchDetail detail;
-        const bool ok = GetMatchDetailByGuid(guid, detail, account);
-        if (m_state) {
-            m_state->historyView.PublishDetailResult(requestId, (ok && detail.found) ? std::optional{std::move(detail)} : std::nullopt);
-        }
-    },
-                       DbJobPriority::Normal);
+void DatabaseManager::AsyncGetMatchDetailByGuid(std::string matchGuid, uint64_t requestId, std::string accountPrimaryId) {
+    QueueMatchDetail(requestId, [this, guid = std::move(matchGuid), account = std::move(accountPrimaryId)](MatchDetail& detail) {
+        return GetMatchDetailByGuid(guid, detail, account);
+    });
 }
 
 bool DatabaseManager::RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid,
