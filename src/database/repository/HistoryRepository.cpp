@@ -173,13 +173,13 @@ namespace database::repository {
         if (limit <= 0) limit = kPreviousGamesDefaultLimit;
         limit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
 
+        // Keep the timestamp-index scan outermost so LIMIT can stop after the newest matches.
         const char* sql = R"(
         SELECT Matches.our_score, Matches.their_score, Matches.win, Matches.gamemode, Matches.player_count,
                strftime('%s', Matches.timestamp), COALESCE(MatchPlayers.mmr, 0), Matches.match_guid, Matches.playlist_id,
                COALESCE(MatchPlayers.mmr_estimated, 0), Matches.id
         FROM Matches
-        LEFT JOIN MatchPlayers ON MatchPlayers.match_id = Matches.id AND MatchPlayers.primary_id = ?1
-        WHERE EXISTS (SELECT 1 FROM MatchPlayers p WHERE p.match_id = Matches.id AND p.primary_id = ?1)
+        CROSS JOIN MatchPlayers ON MatchPlayers.match_id = Matches.id AND MatchPlayers.primary_id = ?1
         ORDER BY Matches.timestamp DESC, Matches.id DESC
         LIMIT ?2;
     )";
