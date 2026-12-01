@@ -23,96 +23,15 @@
 
 // Holds all user preferences
 struct ConfigData {
-    std::string host = "127.0.0.1";
-    int port = 49123;
+#define CONFIG_FIELD(type, name, initial, ...) type name = initial;
+#define CONFIG_SECRET(name) std::string name;
+#include "core/config/ConfigFields.inl"
+#undef CONFIG_SECRET
+#undef CONFIG_FIELD
 
-    int key_overlay = VK_TAB;
-    int key_cycle = VK_F6;
-    int key_expand = VK_F7;
-    int key_session = VK_F8;
-    int key_menu = VK_F5;
-    int key_graph_pan_left = VK_LEFT;
-    int key_graph_pan_right = VK_RIGHT;
-    int key_lifetime_graph = VK_F9;
-    int gamepad_overlay = 4; // SDL_CONTROLLER_BUTTON_BACK
-    bool gamepad_overlay_raw = false;
-    int gamepad_overlay_raw_button = 4;
-    int gamepad_cycle = -1;
-    bool gamepad_cycle_raw = false;
-    int gamepad_cycle_raw_button = -1;
-    int gamepad_expand = -1;
-    bool gamepad_expand_raw = false;
-    int gamepad_expand_raw_button = -1;
-    int gamepad_session = -1;
-    bool gamepad_session_raw = false;
-    int gamepad_session_raw_button = -1;
-    int gamepad_menu = -1;
-    bool gamepad_menu_raw = false;
-    int gamepad_menu_raw_button = -1;
-    int gamepad_graph_pan_left = -1;
-    bool gamepad_graph_pan_left_raw = false;
-    int gamepad_graph_pan_left_raw_button = -1;
-    int gamepad_graph_pan_right = -1;
-    bool gamepad_graph_pan_right_raw = false;
-    int gamepad_graph_pan_right_raw_button = -1;
-    std::string mmr_category = "best";
-    std::string graph_mmr_category = "2v2";
-    bool graph_follow_current_playlist = true;
-    bool graph_default_lifetime = false;
-    std::string rank_progress_mmr_category = "2v2";
-    bool rank_progress_follow_current_playlist = true;
-    std::string last_primary_id = "";
     std::vector<std::string> known_primary_ids; // previously used/seen accounts for faster identity detection
 
-    bool require_rl_focus = true;
-    bool show_match_summary = true;
-    int match_summary_seconds = 20;
-    bool discord_rpc_enabled = false;
-    bool enable_mmr_tracking = false;
-    bool auto_switch_mmr_category = true;
-    bool enable_auto_updates = false;
-    bool crash_reports_enabled = false;
-    bool debug_logging = false;
-    bool imperial_units = false;
-    bool run_on_startup = false;
-    bool reset_session_on_close = true;
-    bool show_session_recap_on_close = true;
-    std::string client_uuid = "";
-    std::string privacy_policy_accepted_version = "";
-    std::string terms_accepted_version = "";
-    std::string privacy_accepted_at = "";
-    bool onboarding_completed = false;
-    bool account_link_prompt_shown = false;
-
-    std::string position = "top-right";
-    bool show_running_indicator = true;
-    bool use_roman_numerals = true;
-    bool use_rank_icons = false;
-    bool show_extra_playlists = true;
-
-    // Custom API rank lookup settings
-    bool custom_api_enabled = true;
-    std::string custom_api_key = "";
-
-    std::string account_signed_in_name = "";
-    std::string account_device_public_id = "";
-    std::string account_refresh_token = "";
-    std::string account_device_key = "";
-    std::string rocket_league_stats_api_config_path = "";
-    bool check_stats_api_config_on_startup = true;
     bool credentials_decryption_failed = false;
-
-    // Ballchasing uploader settings
-    std::string ballchasing_token = ""; // API token for ballchasing.com
-    bool auto_upload_replays = false;   // Toggle background auto-uploading of replays
-    bool ballchasing_upload_notice_accepted = false;
-    std::string ballchasing_visibility = "unlisted";
-    bool ballchasing_filter_ranked_only = false;
-    bool ballchasing_filter_wins_only = false;
-
-    // Replay auto-save settings
-    bool auto_save_replays = false; // Automatically trigger the "Save Replay" keybind mid-game
-    int key_save_replay = VK_BACK;  // Key code for saving replays in Rocket League
 
     // Theme colors
     ColorRGBA themeBg = {0.05254244804382324f, 0.05254244804382324f, 0.05254244804382324f, 0.9843137264251709f};
@@ -156,16 +75,6 @@ struct ConfigData {
     ColorRGBA themeButtonPressed = {28.0f / 255, 28.0f / 255, 28.0f / 255, 1};
     std::vector<Themes::SavedTheme> custom_themes;
     bool custom_themes_unreadable = false;
-    // Session Card Visibility Toggles
-    bool show_session_record = true;
-    bool show_session_goals = true;
-    bool show_session_saves = true;
-    bool show_session_demos = true;
-    bool show_session_assists = true;
-    bool show_session_goal_participation = true;
-    bool show_session_mmr_change = true;
-    bool show_session_boost = true;
-    bool show_lobby_ranks_overlay = false;
     std::array<bool, PlaylistMetadata::kRatingModes.size()> lobby_rank_columns = [] {
         std::array<bool, PlaylistMetadata::kRatingModes.size()> columns{};
         for (const auto& mode : PlaylistMetadata::kRatingModes) {
@@ -183,48 +92,7 @@ struct ConfigData {
     bool ShowsLobbyRankColumn(const PlaylistMetadata::RatingMode& mode) const {
         return *mode.lobbySetting && (!mode.extra || show_extra_playlists) && LobbyRankColumn(mode.category);
     }
-    bool show_account_wins_overlay = true;
-    bool show_demo_tracker_overlay = false;
-    bool show_rank_progress = true;
-    bool show_previous_games_summary = true;
-    int previous_games_limit = 20;
 
-    bool show_tournaments = true;
-    std::string tournament_region = "auto";
-    int tournament_reminder_minutes = 10;
-    bool tournament_reminder_standard_only = false;
-    bool tournament_sound_cue = false;
-
-    bool show_season_countdown = true;
-    int season_reminder_days = 7;
-    bool season_reward_reminders = true;
-    bool show_season_recap = true;
-    bool group_history_by_season = false;
-    std::string season_reminder_last_day;
-    int season_recap_last_seen = 0;
-
-    // Overlay Component Visibility Toggles
-    bool show_streaks_stats = true;
-    bool show_longest_loss_streak = false;
-    bool show_gamemode_breakdown = true;
-    bool show_gamemode_record_1v1 = true;
-    bool show_gamemode_record_2v2 = true;
-    bool show_gamemode_record_3v3 = true;
-    std::string gamemode_breakdown_scope = "current_session";
-
-    std::string crossbar_display_mode = "raw"; // "raw" or "speed"
-
-    bool second_monitor_mode = false;
-    bool second_monitor_show_roster = true;
-    bool second_monitor_show_session = true;
-    bool second_monitor_show_settings = true;
-    bool second_monitor_has_bounds = false;
-    int second_monitor_x = 0;
-    int second_monitor_y = 0;
-    int second_monitor_w = 1024;
-    int second_monitor_h = 768;
-
-    float ui_scale = 1.0f;
     static constexpr std::array CardTextPercentOptions{75, 85, 100, 110, 125, 150};
     using CardTextSizes = std::array<int, static_cast<size_t>(DashboardLayout::WidgetId::Tournaments) + 1>;
     CardTextSizes card_text_percent = [] {
@@ -242,21 +110,6 @@ struct ConfigData {
     int CardTextPercent(DashboardLayout::WidgetId widget) const {
         return NormalizeCardTextPercent(card_text_percent[static_cast<size_t>(widget)]);
     }
-    // Font family per text role; empty keeps the bundled default (Inter,
-    // JetBrains Mono, Russo One). Values are bundled or installed family names.
-    std::string font_ui;
-    std::string font_mono;
-    std::string font_display;
-
-    // Overlay cards that are not part of overlay_layout: the F8 session view and
-    // the post-match summary. -1 keeps the legacy centered placement.
-    float session_view_x = 439.0f;
-    float session_view_y = 2.2f;
-    float match_summary_x = 1496.0f;
-    float match_summary_y = 677.2f;
-
-    int overlay_fps_cap = 60;
-    bool vsync = false;
 
     DashboardLayout::LayoutConfig dashboard_layout = DashboardLayout::DefaultLayout();
     OverlayLayout::LayoutConfig overlay_layout = OverlayLayout::DefaultOverlayLayout();

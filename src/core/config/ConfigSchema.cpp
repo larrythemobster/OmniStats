@@ -271,46 +271,11 @@ namespace {
     static const std::vector<FieldDescriptor>& GetFieldDescriptors() {
         static const std::vector<FieldDescriptor> descriptors = [] {
             std::vector<FieldDescriptor> fields = {
-                MakeField<&ConfigData::host>("host"),
-                MakeField<&ConfigData::port>("port"),
-                MakeField<&ConfigData::key_overlay>("key_overlay"),
-                MakeField<&ConfigData::key_cycle>("key_cycle", Structure),
-                MakeField<&ConfigData::key_expand>("key_expand", Structure),
-                MakeField<&ConfigData::key_session>("key_session", Structure),
-                MakeField<&ConfigData::key_menu>("key_menu"),
-                MakeField<&ConfigData::key_graph_pan_left>("key_graph_pan_left"),
-                MakeField<&ConfigData::key_graph_pan_right>("key_graph_pan_right"),
-                MakeField<&ConfigData::key_lifetime_graph>("key_lifetime_graph"),
-
-                MakeField<&ConfigData::gamepad_overlay>("gamepad_overlay"),
-                MakeField<&ConfigData::gamepad_overlay_raw>("gamepad_overlay_raw"),
-                MakeField<&ConfigData::gamepad_overlay_raw_button>("gamepad_overlay_raw_button"),
-                MakeField<&ConfigData::gamepad_cycle>("gamepad_cycle"),
-                MakeField<&ConfigData::gamepad_cycle_raw>("gamepad_cycle_raw"),
-                MakeField<&ConfigData::gamepad_cycle_raw_button>("gamepad_cycle_raw_button"),
-                MakeField<&ConfigData::gamepad_expand>("gamepad_expand"),
-                MakeField<&ConfigData::gamepad_expand_raw>("gamepad_expand_raw"),
-                MakeField<&ConfigData::gamepad_expand_raw_button>("gamepad_expand_raw_button"),
-                MakeField<&ConfigData::gamepad_session>("gamepad_session"),
-                MakeField<&ConfigData::gamepad_session_raw>("gamepad_session_raw"),
-                MakeField<&ConfigData::gamepad_session_raw_button>("gamepad_session_raw_button"),
-                MakeField<&ConfigData::gamepad_menu>("gamepad_menu"),
-                MakeField<&ConfigData::gamepad_menu_raw>("gamepad_menu_raw"),
-                MakeField<&ConfigData::gamepad_menu_raw_button>("gamepad_menu_raw_button"),
-                MakeField<&ConfigData::gamepad_graph_pan_left>("gamepad_graph_pan_left"),
-                MakeField<&ConfigData::gamepad_graph_pan_left_raw>("gamepad_graph_pan_left_raw"),
-                MakeField<&ConfigData::gamepad_graph_pan_left_raw_button>("gamepad_graph_pan_left_raw_button"),
-                MakeField<&ConfigData::gamepad_graph_pan_right>("gamepad_graph_pan_right"),
-                MakeField<&ConfigData::gamepad_graph_pan_right_raw>("gamepad_graph_pan_right_raw"),
-                MakeField<&ConfigData::gamepad_graph_pan_right_raw_button>("gamepad_graph_pan_right_raw_button"),
-
-                MakeField<&ConfigData::mmr_category>("mmr_category", ControlAndStructure, {}, IsKnownMmrCategory),
-                MakeField<&ConfigData::graph_mmr_category>("graph_mmr_category", ControlAndStructure, {}, IsGraphMmrCategory),
-                MakeField<&ConfigData::graph_follow_current_playlist>("graph_follow_current_playlist", ControlAndStructure),
-                MakeField<&ConfigData::graph_default_lifetime>("graph_default_lifetime", ControlAndStructure),
-                MakeField<&ConfigData::rank_progress_mmr_category>("rank_progress_mmr_category", ControlAndStructure, {}, IsKnownMmrCategory),
-                MakeField<&ConfigData::rank_progress_follow_current_playlist>("rank_progress_follow_current_playlist", ControlAndStructure),
-                MakeField<&ConfigData::last_primary_id>("last_primary_id", Structure),
+#define CONFIG_FIELD(type, name, initial, ...) MakeField<&ConfigData::name>(#name, __VA_ARGS__),
+#define CONFIG_SECRET(name) MakeSecretField(#name, &ConfigData::name),
+#include "core/config/ConfigFields.inl"
+#undef CONFIG_SECRET
+#undef CONFIG_FIELD
 
                 {"known_primary_ids",
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
@@ -324,51 +289,6 @@ namespace {
                  [](nlohmann::json& j, const ConfigData& cfg, SecretStore&) {
                      j["known_primary_ids"] = cfg.known_primary_ids;
                  }},
-
-                MakeField<&ConfigData::require_rl_focus>("require_rl_focus", ControlAndStructure),
-                MakeField<&ConfigData::show_match_summary>("show_match_summary", ControlAndStructure),
-                MakeField<&ConfigData::match_summary_seconds>("match_summary_seconds", Structure, {5, 60, true}),
-                MakeField<&ConfigData::discord_rpc_enabled>("discord_rpc_enabled", Control),
-                MakeField<&ConfigData::enable_mmr_tracking>("enable_mmr_tracking", Control),
-                MakeField<&ConfigData::auto_switch_mmr_category>("auto_switch_mmr_category", ControlAndStructure),
-                MakeField<&ConfigData::enable_auto_updates>("enable_auto_updates", ControlAndStructure),
-                MakeField<&ConfigData::crash_reports_enabled>("crash_reports_enabled", Control),
-                MakeField<&ConfigData::debug_logging>("debug_logging", Control),
-                MakeField<&ConfigData::imperial_units>("imperial_units", Structure),
-                MakeField<&ConfigData::run_on_startup>("run_on_startup", Control),
-                MakeField<&ConfigData::reset_session_on_close>("reset_session_on_close", Control),
-                MakeField<&ConfigData::show_session_recap_on_close>("show_session_recap_on_close", Control),
-                MakeField<&ConfigData::client_uuid>("client_uuid"),
-                MakeField<&ConfigData::privacy_policy_accepted_version>("privacy_policy_accepted_version"),
-                MakeField<&ConfigData::terms_accepted_version>("terms_accepted_version"),
-                MakeField<&ConfigData::privacy_accepted_at>("privacy_accepted_at"),
-                MakeField<&ConfigData::onboarding_completed>("onboarding_completed"),
-                MakeField<&ConfigData::account_link_prompt_shown>("account_link_prompt_shown"),
-
-                MakeField<&ConfigData::position>("position"),
-                MakeField<&ConfigData::show_running_indicator>("show_running_indicator", ControlAndStructure),
-                MakeField<&ConfigData::use_roman_numerals>("use_roman_numerals", ControlAndStructure),
-                MakeField<&ConfigData::use_rank_icons>("use_rank_icons", ControlAndStructure),
-                MakeField<&ConfigData::show_extra_playlists>("show_extra_playlists", Structure),
-
-                MakeField<&ConfigData::custom_api_enabled>("custom_api_enabled", Control),
-                MakeSecretField("custom_api_key", &ConfigData::custom_api_key),
-
-                MakeField<&ConfigData::account_signed_in_name>("account_signed_in_name"),
-                MakeField<&ConfigData::account_device_public_id>("account_device_public_id"),
-                MakeSecretField("account_refresh_token", &ConfigData::account_refresh_token),
-                MakeSecretField("account_device_key", &ConfigData::account_device_key),
-                MakeField<&ConfigData::rocket_league_stats_api_config_path>("rocket_league_stats_api_config_path"),
-                MakeField<&ConfigData::check_stats_api_config_on_startup>("check_stats_api_config_on_startup", Control),
-
-                MakeSecretField("ballchasing_token", &ConfigData::ballchasing_token),
-                MakeField<&ConfigData::auto_upload_replays>("auto_upload_replays", Control),
-                MakeField<&ConfigData::ballchasing_upload_notice_accepted>("ballchasing_upload_notice_accepted"),
-                MakeField<&ConfigData::ballchasing_visibility>("ballchasing_visibility", Control, {}, IsValidBallchasingVisibility),
-                MakeField<&ConfigData::ballchasing_filter_ranked_only>("ballchasing_filter_ranked_only", Control),
-                MakeField<&ConfigData::ballchasing_filter_wins_only>("ballchasing_filter_wins_only", Control),
-                MakeField<&ConfigData::auto_save_replays>("auto_save_replays", Control),
-                MakeField<&ConfigData::key_save_replay>("key_save_replay"),
 
                 {"theme",
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
@@ -415,55 +335,6 @@ namespace {
                      }
                  }},
 
-                MakeField<&ConfigData::show_session_record>("show_session_record", ControlAndStructure),
-                MakeField<&ConfigData::show_session_goals>("show_session_goals", ControlAndStructure),
-                MakeField<&ConfigData::show_session_saves>("show_session_saves", ControlAndStructure),
-                MakeField<&ConfigData::show_session_demos>("show_session_demos", ControlAndStructure),
-                MakeField<&ConfigData::show_session_assists>("show_session_assists", ControlAndStructure),
-                MakeField<&ConfigData::show_session_goal_participation>("show_session_goal_participation", ControlAndStructure),
-                MakeField<&ConfigData::show_session_mmr_change>("show_session_mmr_change", ControlAndStructure),
-                MakeField<&ConfigData::show_session_boost>("show_session_boost", ControlAndStructure),
-                MakeField<&ConfigData::show_lobby_ranks_overlay>("show_lobby_ranks_overlay", Structure),
-                MakeField<&ConfigData::show_account_wins_overlay>("show_account_wins_overlay", ControlAndStructure),
-                MakeField<&ConfigData::show_demo_tracker_overlay>("show_demo_tracker_overlay", Structure),
-                MakeField<&ConfigData::show_rank_progress>("show_rank_progress", Structure),
-                MakeField<&ConfigData::show_previous_games_summary>("show_previous_games_summary", Structure),
-                MakeField<&ConfigData::previous_games_limit>("previous_games_limit", ControlAndStructure, {10, 50, true}),
-
-                MakeField<&ConfigData::show_tournaments>("show_tournaments", Structure),
-                MakeField<&ConfigData::tournament_region>("tournament_region", ControlAndStructure, {}, IsValidTournamentRegion),
-                MakeField<&ConfigData::tournament_reminder_minutes>("tournament_reminder_minutes", ControlAndStructure, {0, 15, false}),
-                MakeField<&ConfigData::tournament_reminder_standard_only>("tournament_reminder_standard_only", ControlAndStructure),
-                MakeField<&ConfigData::tournament_sound_cue>("tournament_sound_cue", Control),
-
-                MakeField<&ConfigData::show_season_countdown>("show_season_countdown", ControlAndStructure),
-                MakeField<&ConfigData::season_reminder_days>("season_reminder_days", Control, {0, 30, false}),
-                MakeField<&ConfigData::season_reward_reminders>("season_reward_reminders", Control),
-                MakeField<&ConfigData::show_season_recap>("show_season_recap", Control),
-                MakeField<&ConfigData::group_history_by_season>("group_history_by_season", Control),
-                MakeField<&ConfigData::season_reminder_last_day>("season_reminder_last_day"),
-                MakeField<&ConfigData::season_recap_last_seen>("season_recap_last_seen", Stored, {0, 1000, false}),
-
-                MakeField<&ConfigData::show_streaks_stats>("show_streaks_stats", Structure),
-                MakeField<&ConfigData::show_longest_loss_streak>("show_longest_loss_streak", ControlAndStructure),
-                MakeField<&ConfigData::show_gamemode_breakdown>("show_gamemode_breakdown", Structure),
-                MakeField<&ConfigData::show_gamemode_record_1v1>("show_gamemode_record_1v1", ControlAndStructure),
-                MakeField<&ConfigData::show_gamemode_record_2v2>("show_gamemode_record_2v2", ControlAndStructure),
-                MakeField<&ConfigData::show_gamemode_record_3v3>("show_gamemode_record_3v3", ControlAndStructure),
-                MakeField<&ConfigData::gamemode_breakdown_scope>("gamemode_breakdown_scope", ControlAndStructure),
-                MakeField<&ConfigData::crossbar_display_mode>("crossbar_display_mode", Structure),
-
-                MakeField<&ConfigData::second_monitor_mode>("second_monitor_mode", Structure),
-                MakeField<&ConfigData::second_monitor_show_roster>("second_monitor_show_roster", Structure),
-                MakeField<&ConfigData::second_monitor_show_session>("second_monitor_show_session", Structure),
-                MakeField<&ConfigData::second_monitor_show_settings>("second_monitor_show_settings"),
-                MakeField<&ConfigData::second_monitor_has_bounds>("second_monitor_has_bounds"),
-                MakeField<&ConfigData::second_monitor_x>("second_monitor_x"),
-                MakeField<&ConfigData::second_monitor_y>("second_monitor_y"),
-                MakeField<&ConfigData::second_monitor_w>("second_monitor_w"),
-                MakeField<&ConfigData::second_monitor_h>("second_monitor_h"),
-
-                MakeField<&ConfigData::ui_scale>("ui_scale", Structure),
                 {"card_text_percent",
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
                      const auto field = j.find("card_text_percent");
@@ -483,17 +354,6 @@ namespace {
                      }
                      j["card_text_percent"] = std::move(sizes);
                  }},
-                MakeField<&ConfigData::font_ui>("font_ui", Control),
-                MakeField<&ConfigData::font_mono>("font_mono", Control),
-                MakeField<&ConfigData::font_display>("font_display", Control),
-
-                MakeField<&ConfigData::session_view_x>("session_view_x"),
-                MakeField<&ConfigData::session_view_y>("session_view_y"),
-                MakeField<&ConfigData::match_summary_x>("match_summary_x"),
-                MakeField<&ConfigData::match_summary_y>("match_summary_y"),
-
-                MakeField<&ConfigData::overlay_fps_cap>("overlay_fps_cap"),
-                MakeField<&ConfigData::vsync>("vsync"),
 
                 {"dashboard_layout",
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {

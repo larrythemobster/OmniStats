@@ -305,10 +305,12 @@ namespace Config {
 
             if (needsLegacyMigration) {
                 const std::vector<std::pair<std::string, std::string>> secretsToMigrate = {
-                    {"custom_api_key", Current.custom_api_key},
-                    {"account_refresh_token", Current.account_refresh_token},
-                    {"account_device_key", Current.account_device_key},
-                    {"ballchasing_token", Current.ballchasing_token}};
+#define CONFIG_FIELD(type, name, initial, ...)
+#define CONFIG_SECRET(name) {#name, Current.name},
+#include "core/config/ConfigFields.inl"
+#undef CONFIG_SECRET
+#undef CONFIG_FIELD
+                };
                 if (secrets.MigrateLegacySecrets(secretsToMigrate)) {
                     SaveInternal(secrets);
                 } else {
