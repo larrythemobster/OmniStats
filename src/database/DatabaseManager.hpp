@@ -2,6 +2,7 @@
 class TelemetryManager;
 
 #include "DatabaseTypes.hpp"
+#include "DatabaseJobQueue.hpp"
 #include "ReaderPool.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/SeasonCalendar.hpp"
@@ -10,9 +11,7 @@ class TelemetryManager;
 #include "core/state/SessionState.hpp"
 #include "database/sqlite/Connection.hpp"
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -21,8 +20,6 @@ class TelemetryManager;
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -201,19 +198,8 @@ class DatabaseManager {
         return std::unique_lock<std::mutex>(m_writeMutex);
     }
 
-    enum class DbJobPriority {
-        Critical,
-        Normal,
-        Coalescable
-    };
+    using DbJobPriority = database::DatabaseJobQueue::Priority;
 
-    struct DbJob {
-        std::function<void()> run;
-        DbJobPriority priority = DbJobPriority::Normal;
-        std::string coalesceKey;
-    };
-
-    [[nodiscard]] bool EnqueueDbJob(std::function<void()> job, DbJobPriority priority = DbJobPriority::Normal, std::string coalesceKey = "");
     void RefreshLifetimeMmrSync(const std::string& primaryId);
     void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
     void RefreshDetailedStatsSummary();
@@ -235,11 +221,6 @@ class DatabaseManager {
     std::atomic<bool> m_backfillPending{false};
     std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>> m_sessionIdByGeneration;
 
-    std::deque<DbJob> m_jobs;
-    std::unordered_set<std::string> m_pendingCoalescedJobs;
-    std::mutex m_queueMutex;
-    std::condition_variable m_cv;
-    std::jthread m_worker;
-    bool m_stopWorker = false;
     std::shared_ptr<TelemetryManager> m_telemetry;
+    database::DatabaseJobQueue m_jobQueue;
 };

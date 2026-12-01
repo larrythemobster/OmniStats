@@ -1,0 +1,44 @@
+#pragma once
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_set>
+
+namespace database {
+
+    class DatabaseJobQueue {
+      public:
+        enum class Priority { Critical,
+                              Normal,
+                              Coalescable };
+
+        DatabaseJobQueue();
+        ~DatabaseJobQueue();
+        DatabaseJobQueue(const DatabaseJobQueue&) = delete;
+        DatabaseJobQueue& operator=(const DatabaseJobQueue&) = delete;
+
+        [[nodiscard]] bool Enqueue(std::function<void()> job, Priority priority = Priority::Normal, std::string coalesceKey = {});
+        void StopAndDrain();
+
+      private:
+        struct Job {
+            std::function<void()> run;
+            std::string coalesceKey;
+        };
+
+        void Run();
+
+        std::deque<Job> m_critical;
+        std::deque<Job> m_normal;
+        std::unordered_set<std::string> m_pendingKeys;
+        std::mutex m_mutex;
+        std::condition_variable m_cv;
+        bool m_stopping = false;
+        std::jthread m_worker;
+    };
+
+} // namespace database

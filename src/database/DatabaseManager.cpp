@@ -27,49 +27,10 @@ namespace repository = database::repository;
 namespace sqlite = database::sqlite;
 
 DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHooks hooks)
-    : m_state(std::move(state)), m_hooks(std::move(hooks)) {
-    m_worker = std::jthread([this]() {
-        while (true) {
-            DbJob job;
-            {
-                std::unique_lock lock(m_queueMutex);
-                m_cv.wait(lock, [this] {
-                    return m_stopWorker || !m_jobs.empty();
-                });
-
-                if (m_stopWorker && m_jobs.empty()) {
-                    break;
-                }
-
-                job = std::move(m_jobs.front());
-                m_jobs.pop_front();
-                // Release the key before running so a request made during this run queues a fresh job.
-                if (job.priority == DbJobPriority::Coalescable && !job.coalesceKey.empty()) {
-                    m_pendingCoalescedJobs.erase(job.coalesceKey);
-                }
-            }
-
-            try {
-                job.run();
-            } catch (const std::exception& e) {
-                std::cerr << "[DatabaseManager] Job Exception: " << e.what() << "\n";
-            } catch (...) {
-                std::cerr << "[DatabaseManager] Job Exception: Unknown\n";
-            }
-        }
-    });
-}
+    : m_state(std::move(state)), m_hooks(std::move(hooks)) {}
 
 DatabaseManager::~DatabaseManager() {
-    {
-        std::lock_guard lock(m_queueMutex);
-        m_stopWorker = true;
-    }
-    m_cv.notify_all();
-
-    if (m_worker.joinable()) {
-        m_worker.join();
-    }
+    m_jobQueue.StopAndDrain();
 
     m_readerPool.Shutdown();
 
@@ -136,58 +97,16 @@ bool DatabaseManager::Initialize(const std::string& dbPath) {
 
     if (repository::SessionRepository::HasUnlinkedMatches(m_db)) {
         m_backfillPending.store(true, std::memory_order_release);
-        (void)EnqueueDbJob([this]() {
+        (void)m_jobQueue.Enqueue([this]() {
             BackfillSessions(500);
         },
-                           DbJobPriority::Coalescable, "sessions_backfill");
+                                 DbJobPriority::Coalescable, "sessions_backfill");
     }
 
     if (!DatabaseDetail::IsInMemoryDbPath(dbPath)) {
         m_readerPool.Initialize(dbPath, 3);
     }
 
-    return true;
-}
-
-bool DatabaseManager::EnqueueDbJob(std::function<void()> job, DbJobPriority priority, std::string coalesceKey) {
-    {
-        std::lock_guard lock(m_queueMutex);
-        if (m_stopWorker) {
-            std::cerr << "[Database] Rejecting job during shutdown.\n";
-            return false;
-        }
-
-        if (priority == DbJobPriority::Coalescable && !coalesceKey.empty()) {
-            if (m_pendingCoalescedJobs.count(coalesceKey)) {
-                return true;
-            }
-            m_pendingCoalescedJobs.insert(coalesceKey);
-        }
-
-        if (m_jobs.size() > 100) {
-            if (priority != DbJobPriority::Critical) {
-                if (priority == DbJobPriority::Coalescable && !coalesceKey.empty()) {
-                    m_pendingCoalescedJobs.erase(coalesceKey);
-                }
-                std::cerr << "[Database] Queue full! Dropping non-critical job.\n";
-                return false;
-            }
-            std::cerr << "[Database] Queue full, preserving critical job.\n";
-        }
-
-        // Critical jobs are inserted in FIFO order before any non-critical jobs
-        if (priority == DbJobPriority::Critical) {
-            auto it = m_jobs.begin();
-            while (it != m_jobs.end() && it->priority == DbJobPriority::Critical) {
-                ++it;
-            }
-            m_jobs.insert(it, DbJob{std::move(job), priority, std::move(coalesceKey)});
-        } else {
-            m_jobs.push_back(DbJob{std::move(job), priority, std::move(coalesceKey)});
-        }
-    }
-
-    m_cv.notify_one();
     return true;
 }
 
@@ -219,7 +138,7 @@ void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int
 }
 
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
-    if (!EnqueueDbJob([this, snap = std::move(snapshot)]() {
+    if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot)]() {
             SaveMatch(snap);
             RefreshDbStatsSync(snap.myPrimaryId);
             if (snap.myPrimaryId.empty()) RefreshDetailedStatsSummary();
@@ -227,7 +146,7 @@ void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
             std::string primaryId = snap.myPrimaryId.empty() ? conf.last_primary_id : snap.myPrimaryId;
             RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
         },
-                      DbJobPriority::Critical)) {
+                            DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue match save during shutdown.\n";
     }
 }
@@ -241,11 +160,11 @@ bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const s
 void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::string primaryId, int mmr, bool estimated) {
     if (matchGuid.empty() || primaryId.empty() || mmr <= 0) return;
 
-    (void)EnqueueDbJob([this,
-                        matchGuid = std::move(matchGuid),
-                        primaryId = std::move(primaryId),
-                        mmr,
-                        estimated]() {
+    (void)m_jobQueue.Enqueue([this,
+                              matchGuid = std::move(matchGuid),
+                              primaryId = std::move(primaryId),
+                              mmr,
+                              estimated]() {
         if (!UpdateMatchPlayerMmr(matchGuid, primaryId, mmr, estimated)) {
             std::cout << "[Database] Post-match MMR update found no saved row for match GUID.\n";
             return;
@@ -254,7 +173,7 @@ void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::stri
         ConfigData conf = Config::Read();
         RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
     },
-                       DbJobPriority::Critical);
+                             DbJobPriority::Critical);
 }
 
 std::string DatabaseManager::LiveAccount() const {
@@ -277,11 +196,11 @@ int64_t DatabaseManager::SaveSession(const SessionRecap& recap) {
 }
 
 void DatabaseManager::AsyncSaveSession(SessionRecap recap) {
-    (void)EnqueueDbJob([this, r = std::move(recap)]() {
+    (void)m_jobQueue.Enqueue([this, r = std::move(recap)]() {
         const int64_t id = SaveSession(r);
         if (id > 0) RefreshInsightSessions();
     },
-                       DbJobPriority::Critical);
+                             DbJobPriority::Critical);
 }
 
 bool DatabaseManager::UpdateSession(const SessionRecap& recap) {
@@ -291,10 +210,10 @@ bool DatabaseManager::UpdateSession(const SessionRecap& recap) {
 }
 
 void DatabaseManager::AsyncUpdateSession(SessionRecap recap) {
-    (void)EnqueueDbJob([this, r = std::move(recap)]() {
+    (void)m_jobQueue.Enqueue([this, r = std::move(recap)]() {
         if (UpdateSession(r)) RefreshInsightSessions();
     },
-                       DbJobPriority::Critical);
+                             DbJobPriority::Critical);
 }
 
 int DatabaseManager::BackfillSessions(int chunkSize) {
@@ -400,7 +319,7 @@ void DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, c
         m_hooks.onAsyncGetLifetimeMmr(pid, pl);
     }
 
-    (void)EnqueueDbJob([this, pid, pl]() {
+    (void)m_jobQueue.Enqueue([this, pid, pl]() {
         std::vector<int64_t> tempX;
         std::vector<float> tempY;
         GetLifetimeMmrHistory(pid, pl, tempX, tempY);
@@ -408,7 +327,7 @@ void DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, c
             m_state->history.SetLifetimeMmr(std::move(tempX), std::move(tempY));
         }
     },
-                       DbJobPriority::Coalescable, "lifetime:" + pid + "|" + pl);
+                             DbJobPriority::Coalescable, "lifetime:" + pid + "|" + pl);
 }
 
 void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit) {
@@ -419,14 +338,14 @@ void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::v
 void DatabaseManager::AsyncGetRecentMatchHistory(const std::string& primaryId, int limit) {
     std::string pid = primaryId;
     int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
-    (void)EnqueueDbJob([this, pid, rowLimit]() {
+    (void)m_jobQueue.Enqueue([this, pid, rowLimit]() {
         std::vector<SessionMatchSummary> matches;
         GetRecentMatchHistory(pid, matches, rowLimit);
         if (m_state) {
             m_state->history.SetRecentSavedMatches(std::move(matches));
         }
     },
-                       DbJobPriority::Coalescable, "recent_matches:" + pid + "|" + std::to_string(rowLimit));
+                             DbJobPriority::Coalescable, "recent_matches:" + pid + "|" + std::to_string(rowLimit));
 }
 
 Tournaments::BracketResult DatabaseManager::GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,
@@ -443,7 +362,7 @@ std::optional<PersonRecord> DatabaseManager::GetPlayerEncounterRecord(const std:
 void DatabaseManager::AsyncGetPlayerEncounterRecord(const std::string& primaryId) {
     if (primaryId.empty() || !m_state) return;
     std::string pid = primaryId;
-    (void)EnqueueDbJob([this, pid]() {
+    (void)m_jobQueue.Enqueue([this, pid]() {
         if (!m_state || !m_state->liveMatch) return;
         auto liveSnap = m_state->liveMatch->GetSnapshot();
         const std::string account = liveSnap ? liveSnap->myPrimaryId : std::string{};
@@ -471,7 +390,7 @@ void DatabaseManager::GetMatchMmrContext(const std::string& primaryId, std::vect
 
 void DatabaseManager::AsyncLoadInsights(const std::string& primaryId) {
     std::string pid = primaryId;
-    (void)EnqueueDbJob([this, pid]() {
+    (void)m_jobQueue.Enqueue([this, pid]() {
         std::vector<PersonRecord> people;
         std::vector<MatchOutcome> outcomes;
         std::vector<MatchMmrContext> mmrContext;
@@ -487,7 +406,7 @@ void DatabaseManager::AsyncLoadInsights(const std::string& primaryId) {
                 pid, std::move(people), std::move(outcomes), std::move(mmrContext), std::move(sessions), std::move(analyticsMatches));
         }
     },
-                       DbJobPriority::Coalescable, "insights:" + pid);
+                             DbJobPriority::Coalescable, "insights:" + pid);
 }
 
 void DatabaseManager::GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed) {
@@ -523,10 +442,10 @@ void DatabaseManager::AsyncRefreshDbStats(const std::string& primaryId) {
         m_hooks.onAsyncRefreshDbStats(pid);
     }
 
-    (void)EnqueueDbJob([this, pid]() {
+    (void)m_jobQueue.Enqueue([this, pid]() {
         RefreshDbStatsSync(pid);
     },
-                       DbJobPriority::Coalescable, "refresh:" + pid);
+                             DbJobPriority::Coalescable, "refresh:" + pid);
 }
 
 bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {
@@ -578,7 +497,7 @@ int DatabaseManager::CountDejaVuOffer(const std::filesystem::path& playerCounter
 
 void DatabaseManager::AsyncOfferDejaVuImport(std::filesystem::path playerCounterPath, std::vector<std::string> localAccounts) {
     if (!m_state) return;
-    (void)EnqueueDbJob([this, path = std::move(playerCounterPath), ids = std::move(localAccounts)]() {
+    (void)m_jobQueue.Enqueue([this, path = std::move(playerCounterPath), ids = std::move(localAccounts)]() {
         const int players = CountDejaVuOffer(path);
         if (players <= 0 || !m_state) return;
         std::vector<std::pair<std::string, std::string>> accounts;
@@ -616,11 +535,11 @@ bool DatabaseManager::DeclineDejaVuImport(std::string& error) {
 }
 
 void DatabaseManager::AsyncDeclineDejaVuImport() {
-    if (!EnqueueDbJob([this]() {
+    if (!m_jobQueue.Enqueue([this]() {
             std::string error;
             if (!DeclineDejaVuImport(error)) std::cerr << "[Database] Failed to save DejaVu answer: " << error << "\n";
         },
-                      DbJobPriority::Critical)) {
+                            DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue DejaVu answer.\n";
     }
 }
@@ -655,7 +574,7 @@ void DatabaseManager::RefreshDetailedStatsSummary() {
 }
 
 void DatabaseManager::AsyncRefreshDetailedStatsSummary() {
-    (void)EnqueueDbJob([this]() { RefreshDetailedStatsSummary(); }, DbJobPriority::Coalescable, "detailed_stats_summary");
+    (void)m_jobQueue.Enqueue([this]() { RefreshDetailedStatsSummary(); }, DbJobPriority::Coalescable, "detailed_stats_summary");
 }
 
 int DatabaseManager::GetSchemaVersion() {
@@ -673,7 +592,7 @@ void DatabaseManager::AsyncQueryMatches(MatchQuery query, uint64_t requestId, bo
         m_state->historyView.RequestQuery(requestId);
     }
 
-    (void)EnqueueDbJob([this, q = std::move(query), requestId, append]() {
+    (void)m_jobQueue.Enqueue([this, q = std::move(query), requestId, append]() {
         std::vector<MatchRow> rows;
         int total = 0;
         QueryMatches(q, rows, total);
@@ -681,7 +600,7 @@ void DatabaseManager::AsyncQueryMatches(MatchQuery query, uint64_t requestId, bo
             m_state->historyView.PublishQueryResult(requestId, std::move(rows), total, append);
         }
     },
-                       DbJobPriority::Normal);
+                             DbJobPriority::Normal);
 }
 
 bool DatabaseManager::GetMatchDetail(int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId) {
@@ -700,14 +619,14 @@ void DatabaseManager::QueueMatchDetail(uint64_t requestId, std::function<bool(Ma
     if (m_state && requestId != 0) {
         m_state->historyView.RequestDetail(requestId);
     }
-    (void)EnqueueDbJob([this, requestId, query = std::move(query)]() {
+    (void)m_jobQueue.Enqueue([this, requestId, query = std::move(query)]() {
         MatchDetail detail;
         const bool ok = query(detail);
         if (m_state) {
             m_state->historyView.PublishDetailResult(requestId, (ok && detail.found) ? std::optional{std::move(detail)} : std::nullopt);
         }
     },
-                       DbJobPriority::Normal);
+                             DbJobPriority::Normal);
 }
 
 void DatabaseManager::AsyncGetMatchDetail(int64_t matchId, uint64_t requestId, std::string accountPrimaryId) {
@@ -876,7 +795,7 @@ bool DatabaseManager::SetPlayerTag(const PlayerNotes::Identity& identity, std::s
 }
 
 void DatabaseManager::AsyncSetPlayerTag(PlayerNotes::Identity identity, std::string tag, bool add, uint64_t requestId) {
-    (void)EnqueueDbJob([this, id = std::move(identity), t = std::move(tag), add, requestId]() {
+    (void)m_jobQueue.Enqueue([this, id = std::move(identity), t = std::move(tag), add, requestId]() {
         const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
                                 std::chrono::system_clock::now().time_since_epoch())
                                 .count();
@@ -887,7 +806,7 @@ void DatabaseManager::AsyncSetPlayerTag(PlayerNotes::Identity identity, std::str
             m_state->notes.PublishTagUpdated(requestId, ok, error, id, std::move(tags));
         }
     },
-                       DbJobPriority::Critical);
+                             DbJobPriority::Critical);
 }
 
 std::optional<PlayerScoutProfile> DatabaseManager::GetPlayerScoutProfile(const std::string& account, const std::string& playerId) {
@@ -896,13 +815,13 @@ std::optional<PlayerScoutProfile> DatabaseManager::GetPlayerScoutProfile(const s
 }
 
 void DatabaseManager::AsyncGetPlayerScout(std::string account, std::string playerId, uint64_t requestId) {
-    (void)EnqueueDbJob([this, acct = std::move(account), pid = std::move(playerId), requestId]() {
+    (void)m_jobQueue.Enqueue([this, acct = std::move(account), pid = std::move(playerId), requestId]() {
         auto profile = GetPlayerScoutProfile(acct, pid);
         if (m_state) {
             m_state->scout.PublishScout(requestId, pid, profile.has_value(), std::move(profile));
         }
     },
-                       DbJobPriority::Normal);
+                             DbJobPriority::Normal);
 }
 
 std::optional<PlayerNotes::Note> DatabaseManager::GetPlayerNote(const PlayerNotes::Identity& identity) {
@@ -930,7 +849,7 @@ bool DatabaseManager::DeletePlayerNote(const PlayerNotes::Identity& identity, st
 }
 
 void DatabaseManager::AsyncLoadPlayerNotes() {
-    (void)EnqueueDbJob([this]() {
+    (void)m_jobQueue.Enqueue([this]() {
         auto notes = ListPlayerNotes();
         auto tags = ListPlayerTags();
         if (!m_state) return;
@@ -948,11 +867,11 @@ void DatabaseManager::AsyncLoadPlayerNotes() {
 
         m_state->notes.PublishLoaded(!notes.has_value(), std::move(notesMap), std::move(tagsMap));
     },
-                       DbJobPriority::Normal);
+                             DbJobPriority::Normal);
 }
 
 void DatabaseManager::AsyncSavePlayerNote(PlayerNotes::Identity identity, std::string text, std::string lastKnownName, uint64_t requestId) {
-    (void)EnqueueDbJob([this, id = std::move(identity), text = std::move(text), name = std::move(lastKnownName), requestId]() {
+    (void)m_jobQueue.Enqueue([this, id = std::move(identity), text = std::move(text), name = std::move(lastKnownName), requestId]() {
         const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
                                 std::chrono::system_clock::now().time_since_epoch())
                                 .count();
@@ -964,18 +883,18 @@ void DatabaseManager::AsyncSavePlayerNote(PlayerNotes::Identity identity, std::s
             m_state->notes.PublishNoteSaved(requestId, ok, error, id, text, name, now);
         }
     },
-                       DbJobPriority::Critical);
+                             DbJobPriority::Critical);
 }
 
 void DatabaseManager::AsyncDeletePlayerNote(PlayerNotes::Identity identity, uint64_t requestId) {
-    (void)EnqueueDbJob([this, id = std::move(identity), requestId]() {
+    (void)m_jobQueue.Enqueue([this, id = std::move(identity), requestId]() {
         std::string error;
         const bool ok = DeletePlayerNote(id, &error);
         if (m_state) {
             m_state->notes.PublishNoteDeleted(requestId, ok, error, id);
         }
     },
-                       DbJobPriority::Critical);
+                             DbJobPriority::Critical);
 }
 
 // Settings
@@ -996,10 +915,10 @@ bool DatabaseManager::SetSetting(const std::string& key, const std::string& valu
 }
 
 void DatabaseManager::AsyncSetSetting(std::string key, std::string value) {
-    if (!EnqueueDbJob([this, k = std::move(key), v = std::move(value)]() {
+    if (!m_jobQueue.Enqueue([this, k = std::move(key), v = std::move(value)]() {
             (void)SetSetting(k, v);
         },
-                      DbJobPriority::Critical)) {
+                            DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue setting write for " << key << ".\n";
     }
 }
@@ -1059,7 +978,7 @@ void DatabaseManager::AsyncGetSeasonSummaries(std::string primaryId, uint64_t re
     do {
         if (current && current->requestId > requestId) return;
     } while (!m_state->seasonSummaries.compare_exchange_weak(current, desired));
-    (void)EnqueueDbJob([this, primaryId = std::move(primaryId), requestId, pending = std::move(desired)]() mutable {
+    (void)m_jobQueue.Enqueue([this, primaryId = std::move(primaryId), requestId, pending = std::move(desired)]() mutable {
         auto completed = std::make_shared<SeasonSummarySnapshot>();
         completed->loaded = true;
         completed->primaryId = primaryId;

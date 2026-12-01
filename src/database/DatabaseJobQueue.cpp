@@ -1,0 +1,74 @@
+#include "DatabaseJobQueue.hpp"
+
+#include <iostream>
+#include <utility>
+
+namespace database {
+
+    DatabaseJobQueue::DatabaseJobQueue() : m_worker([this] { Run(); }) {}
+
+    DatabaseJobQueue::~DatabaseJobQueue() {
+        StopAndDrain();
+    }
+
+    bool DatabaseJobQueue::Enqueue(std::function<void()> job, Priority priority, std::string coalesceKey) {
+        {
+            std::lock_guard lock(m_mutex);
+            if (m_stopping) {
+                std::cerr << "[Database] Rejecting job during shutdown.\n";
+                return false;
+            }
+
+            if (priority != Priority::Coalescable) coalesceKey.clear();
+            if (!coalesceKey.empty() && m_pendingKeys.contains(coalesceKey)) return true;
+
+            if (m_critical.size() + m_normal.size() > 100) {
+                if (priority != Priority::Critical) {
+                    std::cerr << "[Database] Queue full! Dropping non-critical job.\n";
+                    return false;
+                }
+                std::cerr << "[Database] Queue full, preserving critical job.\n";
+            }
+
+            if (!coalesceKey.empty()) m_pendingKeys.insert(coalesceKey);
+            auto& queue = priority == Priority::Critical ? m_critical : m_normal;
+            queue.push_back({std::move(job), std::move(coalesceKey)});
+        }
+        m_cv.notify_one();
+        return true;
+    }
+
+    void DatabaseJobQueue::Run() {
+        while (true) {
+            Job job;
+            {
+                std::unique_lock lock(m_mutex);
+                m_cv.wait(lock, [this] { return m_stopping || !m_critical.empty() || !m_normal.empty(); });
+                if (m_critical.empty() && m_normal.empty()) return;
+
+                auto& queue = m_critical.empty() ? m_normal : m_critical;
+                job = std::move(queue.front());
+                queue.pop_front();
+                // release before running so a request during execution can queue a fresh job
+                if (!job.coalesceKey.empty()) m_pendingKeys.erase(job.coalesceKey);
+            }
+            try {
+                job.run();
+            } catch (const std::exception& e) {
+                std::cerr << "[Database] Job exception: " << e.what() << "\n";
+            } catch (...) {
+                std::cerr << "[Database] Job exception: unknown\n";
+            }
+        }
+    }
+
+    void DatabaseJobQueue::StopAndDrain() {
+        {
+            std::lock_guard lock(m_mutex);
+            m_stopping = true;
+        }
+        m_cv.notify_all();
+        if (m_worker.joinable()) m_worker.join();
+    }
+
+} // namespace database

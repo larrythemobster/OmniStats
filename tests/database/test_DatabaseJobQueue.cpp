@@ -1,0 +1,62 @@
+#include <gtest/gtest.h>
+#include "database/DatabaseJobQueue.hpp"
+#include <atomic>
+#include <future>
+#include <stdexcept>
+#include <vector>
+
+using database::DatabaseJobQueue;
+using Priority = DatabaseJobQueue::Priority;
+
+TEST(DatabaseJobQueueTest, PreservesPriorityAndFifoWhileCoalescingPendingJobs) {
+    DatabaseJobQueue queue;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    std::vector<int> executed;
+    ASSERT_TRUE(queue.Enqueue([&] { entered.set_value(); gate.wait(); }));
+    entered.get_future().wait();
+    EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(1); }));
+    EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(2); }, Priority::Coalescable, "refresh"));
+    EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(99); }, Priority::Coalescable, "refresh"));
+    EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(3); }, Priority::Critical));
+    EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(4); }, Priority::Critical));
+    EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(5); }));
+    release.set_value();
+    queue.StopAndDrain();
+    EXPECT_EQ(executed, (std::vector<int>{3, 4, 1, 2, 5}));
+    EXPECT_FALSE(queue.Enqueue([] {}));
+}
+
+TEST(DatabaseJobQueueTest, RunningCoalescableJobCanBeQueuedAgain) {
+    DatabaseJobQueue queue;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    int runs = 0;
+    ASSERT_TRUE(queue.Enqueue([&] { ++runs; entered.set_value(); gate.wait(); }, Priority::Coalescable, "refresh"));
+    entered.get_future().wait();
+    EXPECT_TRUE(queue.Enqueue([&] { ++runs; }, Priority::Coalescable, "refresh"));
+    EXPECT_TRUE(queue.Enqueue([&] { runs += 100; }, Priority::Coalescable, "refresh"));
+    release.set_value();
+    queue.StopAndDrain();
+    EXPECT_EQ(runs, 2);
+}
+
+TEST(DatabaseJobQueueTest, OverloadPreservesCriticalWritesAndWorkerSurvivesExceptions) {
+    DatabaseJobQueue queue;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    int runs = 0;
+    ASSERT_TRUE(queue.Enqueue([&] { entered.set_value(); gate.wait(); }));
+    entered.get_future().wait();
+    for (int i = 0; i < 101; ++i)
+        EXPECT_TRUE(queue.Enqueue([&] { ++runs; }));
+    EXPECT_FALSE(queue.Enqueue([&] { runs += 1000; }, Priority::Coalescable, "overflow"));
+    EXPECT_TRUE(queue.Enqueue([] { throw std::runtime_error("test job"); }, Priority::Critical));
+    EXPECT_TRUE(queue.Enqueue([&] { ++runs; }, Priority::Critical));
+    release.set_value();
+    queue.StopAndDrain();
+    EXPECT_EQ(runs, 102);
+}
