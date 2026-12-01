@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "database/DatabaseManager.hpp"
+#include "core/state/SessionState.hpp"
 
 #include <chrono>
 #include <condition_variable>

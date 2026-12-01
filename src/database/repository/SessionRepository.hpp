@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/state/SessionState.hpp"
+#include "core/state/SessionTypes.hpp"
 #include "database/sqlite/Connection.hpp"
 #include <cstdint>
 #include <map>

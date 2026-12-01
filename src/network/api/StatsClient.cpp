@@ -9,6 +9,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
 #include "database/DatabaseManager.hpp"
+#include "core/state/SessionState.hpp"
 #include "network/DiscordManager.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "network/telemetry/TelemetryRecorder.hpp"

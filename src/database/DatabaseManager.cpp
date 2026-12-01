@@ -1,5 +1,6 @@
 #include "DatabaseManager.hpp"
 #include "core/state/LiveMatchStore.hpp"
+#include "core/state/SessionState.hpp"
 #include "DatabaseDetail.hpp"
 #include "core/config/Config.hpp"
 #include "database/repository/HistoryRepository.hpp"

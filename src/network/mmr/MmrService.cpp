@@ -5,6 +5,7 @@
 #include "network/http/CurlImpersonateHttpClient.hpp"
 #include "network/api/AccountClient.hpp"
 #include "database/DatabaseManager.hpp"
+#include "core/state/SessionState.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/game/PlaylistMetadata.hpp"

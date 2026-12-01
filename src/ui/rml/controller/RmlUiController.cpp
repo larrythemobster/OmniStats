@@ -12,6 +12,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "core/config/StatsApiIni.hpp"
 #include "database/DatabaseManager.hpp"
+#include "core/state/SessionState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "network/mmr/MmrService.hpp"

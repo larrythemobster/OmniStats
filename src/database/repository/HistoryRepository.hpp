@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/state/SessionState.hpp"
+#include "core/state/SessionTypes.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/sqlite/Connection.hpp"
 #include "database/DatabaseTypes.hpp"

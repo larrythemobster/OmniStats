@@ -1,5 +1,6 @@
 #pragma once
 class TelemetryManager;
+class SessionState;
 
 #include "DatabaseTypes.hpp"
 #include "DatabaseJobQueue.hpp"
@@ -8,7 +9,9 @@ class TelemetryManager;
 #include "core/game/SeasonCalendar.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
-#include "core/state/SessionState.hpp"
+#include "core/state/SessionTypes.hpp"
+#include "core/accounts/PlayerNotes.hpp"
+#include "core/accounts/PlayerScout.hpp"
 #include "database/sqlite/Connection.hpp"
 #include <atomic>
 #include <cstdint>
