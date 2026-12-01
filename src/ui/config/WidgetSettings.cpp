@@ -3,64 +3,41 @@
 
 namespace WidgetSettings {
     namespace {
-        bool Allowed(const ConfigData& c, DashboardLayout::WidgetId widget, bool dashboard) {
+        bool ConfigData::* LegacyFlag(DashboardLayout::WidgetId widget) {
             using Id = DashboardLayout::WidgetId;
             switch (widget) {
             case Id::LiveRoster:
-                return !dashboard || c.second_monitor_show_roster;
+                return &ConfigData::second_monitor_show_roster;
             case Id::SessionStats:
-                return !dashboard || c.second_monitor_show_session;
+                return &ConfigData::second_monitor_show_session;
             case Id::LobbyRanks:
-                return c.show_lobby_ranks_overlay;
+                return &ConfigData::show_lobby_ranks_overlay;
             case Id::DemoTracker:
-                return c.show_demo_tracker_overlay;
+                return &ConfigData::show_demo_tracker_overlay;
             case Id::RankProgress:
-                return c.show_rank_progress;
+                return &ConfigData::show_rank_progress;
             case Id::PreviousGames:
-                return c.show_previous_games_summary;
+                return &ConfigData::show_previous_games_summary;
             case Id::StreaksStats:
-                return c.show_streaks_stats;
+                return &ConfigData::show_streaks_stats;
             case Id::GamemodeBreakdown:
-                return c.show_gamemode_breakdown;
+                return &ConfigData::show_gamemode_breakdown;
             case Id::Tournaments:
-                return !dashboard && c.show_tournaments;
+                return &ConfigData::show_tournaments;
             default:
-                return true;
+                return nullptr;
             }
         }
-        void EnableLegacyFlag(ConfigData& c, DashboardLayout::WidgetId widget) {
+
+        bool Allowed(const ConfigData& c, DashboardLayout::WidgetId widget, bool dashboard) {
             using Id = DashboardLayout::WidgetId;
-            switch (widget) {
-            case Id::LiveRoster:
-                c.second_monitor_show_roster = true;
-                break;
-            case Id::SessionStats:
-                c.second_monitor_show_session = true;
-                break;
-            case Id::LobbyRanks:
-                c.show_lobby_ranks_overlay = true;
-                break;
-            case Id::DemoTracker:
-                c.show_demo_tracker_overlay = true;
-                break;
-            case Id::RankProgress:
-                c.show_rank_progress = true;
-                break;
-            case Id::PreviousGames:
-                c.show_previous_games_summary = true;
-                break;
-            case Id::StreaksStats:
-                c.show_streaks_stats = true;
-                break;
-            case Id::GamemodeBreakdown:
-                c.show_gamemode_breakdown = true;
-                break;
-            case Id::Tournaments:
-                c.show_tournaments = true;
-                break;
-            default:
-                break;
-            }
+            if (!dashboard && (widget == Id::LiveRoster || widget == Id::SessionStats)) return true;
+            if (dashboard && widget == Id::Tournaments) return false;
+            const auto flag = LegacyFlag(widget);
+            return !flag || c.*flag;
+        }
+        void EnableLegacyFlag(ConfigData& c, DashboardLayout::WidgetId widget) {
+            if (const auto flag = LegacyFlag(widget)) c.*flag = true;
         }
     }
     bool Enabled(const ConfigData& config, DashboardLayout::WidgetId widget, bool dashboard) {
