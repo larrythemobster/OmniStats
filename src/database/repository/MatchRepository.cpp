@@ -5,7 +5,6 @@
 #include "core/game/PlaylistMetadata.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
-#include "network/telemetry/TelemetryManager.hpp"
 #include <algorithm>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -210,7 +209,7 @@ namespace database::repository {
         }
     }
 
-    void MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot, bool hasStatsTables) {
+    MatchRepository::SaveOutcome MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot, bool hasStatsTables) {
         const bool validResult =
             snapshot.validResult &&
             (snapshot.myTeam == 0 || snapshot.myTeam == 1) &&
@@ -242,10 +241,11 @@ namespace database::repository {
                 tx.Commit();
                 std::cout << "[Database] Removed pending match voided on confirmation. ID: " << matchId
                           << (snapshot.voidReason.empty() ? "" : ", reason=" + snapshot.voidReason) << "\n";
+                return SaveOutcome::Removed;
             } catch (const std::exception& e) {
                 std::cerr << "[Database] Failed to remove voided pending match: " << e.what() << "\n";
             }
-            return;
+            return SaveOutcome::Failed;
         }
 
         const bool win = snapshot.winnerTeam == snapshot.myTeam;
@@ -268,6 +268,7 @@ namespace database::repository {
                 tx.Commit();
                 std::cout << "Pending match confirmed in database. ID: " << matchId
                           << " Result: " << (win ? "win" : "loss") << "\n";
+                return SaveOutcome::Confirmed;
             } else {
                 tx.Rollback();
                 std::cerr << "[Database] Failed to confirm pending match.\n";
@@ -275,10 +276,12 @@ namespace database::repository {
         } catch (const std::exception& e) {
             std::cerr << "[Database] Failed to confirm pending match: " << e.what() << "\n";
         }
+        return SaveOutcome::Failed;
     }
 
-    void MatchRepository::SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot, bool hasStatsTables, TelemetryManager* telemetry) {
-        if (!db.IsOpen() || snapshot.arenaName.empty()) return;
+    MatchRepository::SaveOutcome MatchRepository::SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot, bool hasStatsTables) {
+        if (!db.IsOpen()) return SaveOutcome::Failed;
+        if (snapshot.arenaName.empty()) return SaveOutcome::Skipped;
 
         int64_t pendingMatchId = 0;
         if (!snapshot.matchGuid.empty()) {
@@ -297,25 +300,24 @@ namespace database::repository {
                 }
                 if (alreadySaved && (pendingMatchId == 0 || snapshot.resultPending)) {
                     std::cout << "[Database] Skipping duplicate match GUID.\n";
-                    return;
+                    return SaveOutcome::Skipped;
                 }
             } catch (...) {
             }
         }
 
         if (pendingMatchId != 0) {
-            ResolvePendingMatch(db, pendingMatchId, snapshot, hasStatsTables);
-            return;
+            return ResolvePendingMatch(db, pendingMatchId, snapshot, hasStatsTables);
         }
 
         if (!snapshot.validResult) {
             std::cout << "[Database] Skipping void match"
                       << (snapshot.voidReason.empty() ? "" : ": " + snapshot.voidReason) << "\n";
-            return;
+            return SaveOutcome::Skipped;
         }
 
-        if (snapshot.myTeam != 0 && snapshot.myTeam != 1) return;
-        if (snapshot.winnerTeam != 0 && snapshot.winnerTeam != 1) return;
+        if (snapshot.myTeam != 0 && snapshot.myTeam != 1) return SaveOutcome::Skipped;
+        if (snapshot.winnerTeam != 0 && snapshot.winnerTeam != 1) return SaveOutcome::Skipped;
 
         const bool win = (snapshot.winnerTeam == snapshot.myTeam);
         const int ourScore = snapshot.myTeam == 1 ? snapshot.score[1] : snapshot.score[0];
@@ -406,14 +408,15 @@ namespace database::repository {
                 !InsertMatchEvents(db, matchId, snapshot) ||
                 !UpsertMatchAnalytics(db, matchId, snapshot)) {
                 tx.Rollback();
-                return;
+                return SaveOutcome::Failed;
             }
 
             tx.Commit();
             std::cout << "Match saved to database. ID: " << matchId << " Gamemode: " << gamemode << "\n";
-            if (telemetry) telemetry->RecordMatchTracked();
+            return SaveOutcome::Inserted;
         } catch (const std::exception& e) {
             std::cerr << "Failed to save match: " << e.what() << "\n";
+            return SaveOutcome::Failed;
         }
     }
 

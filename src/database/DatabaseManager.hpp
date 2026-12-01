@@ -37,6 +37,7 @@ class DatabaseManager {
     ~DatabaseManager();
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
+        auto lock = LockWriter();
         m_telemetry = std::move(tm);
     }
     DatabaseManager(const DatabaseManager&) = delete;

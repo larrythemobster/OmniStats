@@ -16,6 +16,7 @@
 #include "database/sqlite/Transaction.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "network/telemetry/TelemetryManager.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -191,9 +192,21 @@ bool DatabaseManager::EnqueueDbJob(std::function<void()> job, DbJobPriority prio
 }
 
 void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
-    auto lock = LockWriter();
-    if (!m_db.IsOpen()) return;
-    repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables, m_telemetry.get());
+    std::shared_ptr<TelemetryManager> telemetry;
+    {
+        auto lock = LockWriter();
+        if (repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables) ==
+            repository::MatchRepository::SaveOutcome::Inserted) {
+            telemetry = m_telemetry;
+        }
+    }
+    if (telemetry) {
+        try {
+            telemetry->RecordMatchTracked();
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Failed to record tracked match telemetry: " << e.what() << "\n";
+        }
+    }
 }
 
 void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int limit) {

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/repository/MatchRepository.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/game/MatchAnalytics.hpp"
@@ -90,6 +91,47 @@ TEST_F(DatabaseManagerTest, PendingResultsDoNotAffectFullHistoryRecordsOrInsight
     ASSERT_EQ(context.size(), 601u);
     EXPECT_TRUE(context.front().win);
     EXPECT_FALSE(context.back().win);
+}
+
+TEST_F(DatabaseManagerTest, MatchRepositoryReportsCommittedPersistenceOutcome) {
+    using Repository = database::repository::MatchRepository;
+    using Outcome = Repository::SaveOutcome;
+    database::sqlite::Connection connection(dbManager->GetRawDb(), false);
+
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.matchGuid = "outcome-confirm";
+    match.playlistId = 11;
+    match.myTeam = 0;
+    match.winnerTeam = 0;
+    match.validResult = true;
+    match.resultPending = true;
+    match.myPrimaryId = "Steam|outcome";
+    match.roster[match.myPrimaryId] = PlayerData{
+        .primaryId = match.myPrimaryId, .name = "Player", .team = 0};
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Skipped);
+    match.resultPending = false;
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Confirmed);
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Skipped);
+
+    match.matchGuid = "outcome-void";
+    match.resultPending = true;
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
+    match.resultPending = false;
+    match.validResult = false;
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Removed);
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Skipped);
+
+    match.validResult = true;
+    match.matchGuid = "outcome-failed";
+    ASSERT_EQ(sqlite3_exec(connection.Handle(),
+                           "CREATE TRIGGER reject_outcome BEFORE INSERT ON Matches BEGIN SELECT RAISE(ABORT, 'test'); END;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Failed);
+    ASSERT_EQ(sqlite3_exec(connection.Handle(), "DROP TRIGGER reject_outcome;", nullptr, nullptr, nullptr), SQLITE_OK);
+    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
 }
 
 TEST_F(DatabaseManagerTest, AccountStatsRefreshMatchesIndividualQueries) {
