@@ -218,3 +218,53 @@ TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndPreserveEffe
     EXPECT_FALSE(after->inGoalReplay);
     EXPECT_TRUE(before->inGoalReplay);
 }
+
+TEST(LiveMatchStoreTest, DepartedPlayersAreArchivedOnlyUntilTheyReturn) {
+    MatchState state;
+    state.inMatch = true;
+    state.matchGuid = "archive";
+    state.playlistId = 11;
+    state.myPrimaryId = "Steam|local";
+    ReducerContext ctx;
+    ctx.nowMs = 1000;
+    ctx.nowSeconds = 1.0;
+    TelemetryEvents::UpdateStateEvent update;
+    update.matchGuid = "archive";
+    update.players = {
+        {.primaryId = "Steam|local", .name = "Local", .team = 0, .score = 50},
+        {.primaryId = "Steam|opponent", .name = "Opponent", .team = 1, .score = 100}};
+    TelemetryReducer::ReduceInPlace(state, update, ctx);
+    ASSERT_EQ(state.roster.size(), 2u);
+    EXPECT_TRUE(state.departedRoster.empty());
+    state.roster.at("Steam|opponent").playlists["2v2"] = 1200;
+
+    update.players.pop_back();
+    ctx.nowMs = 6001;
+    ctx.nowSeconds = 6.001;
+    TelemetryReducer::ReduceInPlace(state, update, ctx);
+    EXPECT_EQ(state.roster.count("Steam|opponent"), 0u);
+    ASSERT_EQ(state.departedRoster.count("Steam|opponent"), 1u);
+    const auto captured = TelemetryReducer::CaptureMatch(state);
+    ASSERT_EQ(captured.roster.size(), 2u);
+    EXPECT_EQ(captured.roster.at("Steam|opponent").score, 100);
+    EXPECT_EQ(captured.roster.at("Steam|opponent").playlists.at("2v2"), 1200);
+
+    update.players.push_back({.primaryId = "Steam|opponent", .name = "Returned", .team = 1, .score = 200});
+    ctx.nowMs = 7000;
+    ctx.nowSeconds = 7.0;
+    TelemetryReducer::ReduceInPlace(state, update, ctx);
+    EXPECT_TRUE(state.departedRoster.empty());
+    const auto returned = TelemetryReducer::CaptureMatch(state);
+    ASSERT_EQ(returned.roster.size(), 2u);
+    EXPECT_EQ(returned.roster.at("Steam|opponent").score, 200);
+    EXPECT_EQ(returned.roster.at("Steam|opponent").name, "Returned");
+
+    update.players.pop_back();
+    ctx.nowMs = 13000;
+    ctx.nowSeconds = 13.0;
+    TelemetryReducer::ReduceInPlace(state, update, ctx);
+    ASSERT_EQ(state.departedRoster.size(), 1u);
+    state.ResetMatch("DFH Stadium");
+    EXPECT_TRUE(state.departedRoster.empty());
+    EXPECT_TRUE(state.roster.empty());
+}

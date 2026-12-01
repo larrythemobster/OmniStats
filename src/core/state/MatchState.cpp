@@ -7,6 +7,7 @@
 
 void MatchState::ResetMatch(const std::string& newArena, const std::string& newArenaAsset) {
     static_cast<ActiveMatchState&>(*this) = {};
+    departedRoster.clear();
     inMatch = true;
     arenaName = newArena;
     arenaAsset = newArenaAsset;
@@ -65,6 +66,7 @@ bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* histo
 
 void MatchState::ClearActiveMatchOnDisconnect() {
     static_cast<ActiveMatchState&>(*this) = {};
+    departedRoster.clear();
     matchGuid.clear();
     matchSummaryOvertimeSeconds = 0.0f;
     inGoalReplay = false;

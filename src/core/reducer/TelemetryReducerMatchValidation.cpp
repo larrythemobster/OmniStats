@@ -50,7 +50,7 @@ CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
 
     if (MatchAnalytics analytics = state.analytics.Snapshot(); !analytics.Empty()) match.analytics = std::move(analytics);
 
-    match.roster = state.matchRoster;
+    match.roster = state.departedRoster;
     for (const auto& [primaryId, player] : state.roster) {
         match.roster[primaryId] = player;
     }

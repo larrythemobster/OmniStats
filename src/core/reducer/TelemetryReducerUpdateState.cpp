@@ -316,6 +316,7 @@ namespace TelemetryReducerDetail {
                 auto rosterIt = state.roster.find(pid);
                 if (rosterIt == state.roster.end()) {
                     bool isBot = (pid.rfind("Unknown|", 0) == 0);
+                    state.departedRoster.erase(pid);
                     state.roster[pid] = PlayerData{
                         .primaryId = pid,
                         .name = p.name,
@@ -338,7 +339,6 @@ namespace TelemetryReducerDetail {
                 if (p.demos.has_value()) playerRef.demos = *p.demos;
                 if (p.touches.has_value()) playerRef.touches = *p.touches;
                 if (p.carTouches.has_value()) playerRef.carTouches = *p.carTouches;
-                state.matchRoster[pid] = playerRef;
             }
         }
 
@@ -549,7 +549,7 @@ namespace TelemetryReducerDetail {
                 if (nowMs - seenIt->second >= 5000) shouldPrune = true;
             }
             if (shouldPrune && pid != state.myPrimaryId) {
-                state.matchRoster[pid] = it->second;
+                state.departedRoster.insert_or_assign(pid, std::move(it->second));
                 state.lastPlayerBoost.erase(pid);
                 state.boostRespawnPending.erase(pid);
                 state.lastPlayerSeenMs.erase(pid);

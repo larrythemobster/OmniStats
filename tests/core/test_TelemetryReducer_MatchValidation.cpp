@@ -1591,7 +1591,7 @@ TEST(TelemetryReducerMatchValidation, OpponentLeavesMidMatchButRemainsInSavedSna
 
     EXPECT_EQ(state->game.roster.count("Steam|4"), 0);
     EXPECT_EQ(state->game.roster.size(), 3);
-    EXPECT_EQ(state->game.matchRoster.count("Steam|4"), 1);
+    EXPECT_EQ(state->game.departedRoster.count("Steam|4"), 1);
 
     nlohmann::json matchEndedData;
     matchEndedData["WinnerTeamNum"] = 0;

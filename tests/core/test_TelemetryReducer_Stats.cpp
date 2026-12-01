@@ -159,10 +159,11 @@ TEST(TelemetryReducerStats, CapturesScoreboardScoreFromUpdateStateAndLeavesUnsee
     update(412);
 
     std::shared_lock<std::shared_mutex> lock(state->game.mutex);
-    ASSERT_TRUE(state->game.matchRoster.count("Steam|1"));
-    EXPECT_EQ(state->game.matchRoster["Steam|1"].score, 412);
-    ASSERT_TRUE(state->game.matchRoster.count("Epic|2"));
-    EXPECT_EQ(state->game.matchRoster["Epic|2"].score, -1);
+    ASSERT_TRUE(state->game.roster.count("Steam|1"));
+    EXPECT_EQ(state->game.roster["Steam|1"].score, 412);
+    ASSERT_TRUE(state->game.roster.count("Epic|2"));
+    EXPECT_EQ(state->game.roster["Epic|2"].score, -1);
+    EXPECT_TRUE(state->game.departedRoster.empty());
 }
 
 TEST(TelemetryReducerStats, AddsDemoedSelfToSessionTotalsOnMatchEnd) {

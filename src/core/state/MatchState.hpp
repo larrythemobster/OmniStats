@@ -71,7 +71,6 @@ struct ActiveMatchState {
     bool bOvertime = false;
     MatchStats currentMatch;
     std::unordered_map<std::string, PlayerData> roster;
-    std::unordered_map<std::string, PlayerData> matchRoster;
     std::unordered_map<std::string, LocalPreMatchMmrSnapshot> preMatchMmrByGuid;
     bool matchFinalized = false;
 };
@@ -121,6 +120,8 @@ struct MatchLedger {
 };
 
 struct MatchState : MatchSnapshotData, MatchLedger {
+    // Players pruned from the live roster remain available for match persistence.
+    std::unordered_map<std::string, PlayerData> departedRoster;
     int64_t currentReducerNowUnixMs = 0;
 
     std::string lastSavedMatchGuid;
