@@ -996,22 +996,34 @@ std::vector<SeasonSummary> DatabaseManager::GetSeasonSummaries(const std::string
     return repository::SeasonRepository::GetSeasonSummaries(read.Get(), primaryId);
 }
 
-void DatabaseManager::AsyncGetSeasonSummaries(std::string primaryId, uint64_t requestId) {
-    if (!m_state) return;
+bool DatabaseManager::AsyncGetSeasonSummaries(std::string primaryId, uint64_t requestId) {
+    if (!m_state) return false;
     auto pending = std::make_shared<SeasonSummarySnapshot>();
     pending->primaryId = primaryId;
     pending->requestId = requestId;
     std::shared_ptr<const SeasonSummarySnapshot> desired = pending;
     auto current = m_state->seasonSummaries.load();
     do {
-        if (current && current->requestId > requestId) return;
+        if (current && current->requestId > requestId) return false;
     } while (!m_state->seasonSummaries.compare_exchange_weak(current, desired));
-    (void)m_jobQueue.Enqueue([this, primaryId = std::move(primaryId), requestId, pending = std::move(desired)]() mutable {
-        auto completed = std::make_shared<SeasonSummarySnapshot>();
-        completed->loaded = true;
-        completed->primaryId = primaryId;
-        completed->requestId = requestId;
-        completed->seasons = GetSeasonSummaries(primaryId);
-        m_state->seasonSummaries.compare_exchange_strong(pending, std::move(completed));
+
+    auto fail = [this, desired] {
+        auto failed = std::make_shared<SeasonSummarySnapshot>(*desired);
+        failed->failed = true;
+        auto expected = desired;
+        m_state->seasonSummaries.compare_exchange_strong(expected, std::move(failed));
+    };
+    const bool admitted = m_jobQueue.Enqueue([this, desired, fail]() mutable {
+        try {
+            auto completed = std::make_shared<SeasonSummarySnapshot>(*desired);
+            completed->seasons = GetSeasonSummaries(desired->primaryId);
+            completed->loaded = true;
+            m_state->seasonSummaries.compare_exchange_strong(desired, std::move(completed));
+        } catch (...) {
+            fail();
+            throw;
+        }
     });
+    if (!admitted) fail();
+    return admitted;
 }

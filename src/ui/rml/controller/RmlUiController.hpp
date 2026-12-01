@@ -287,6 +287,7 @@ class RmlUiController final : public Rml::EventListener {
     void PublishBackgroundTaskCompletion();
     void ShowToast(std::string message, bool error = false, bool compact = false);
     void RefreshTournaments(bool force = false);
+    void RefreshSeasonSummaries(bool force = false);
 
     static bool ValidateStatsApiPath(std::string input, std::string& normalized, std::string& error);
     static const char* SettingsPageName(SettingsPage page);
@@ -465,6 +466,8 @@ class RmlUiController final : public Rml::EventListener {
     int64_t m_lastTournamentWinAt = 0;
     int64_t m_tournamentAdvancedSlot = 0;
     uint64_t m_seasonSummaryRequestId = 0;
+    int64_t m_seasonRequestMinute = -1;
+    int64_t m_nextSeasonRetryMs = 0;
     uint64_t m_lastSeasonSummaryRequestId = 0;
     uint64_t m_lastHistorySeasonRequestId = 0;
     int m_seasonRecapSelection = 0;

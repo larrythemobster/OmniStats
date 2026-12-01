@@ -141,7 +141,7 @@ class DatabaseManager {
     bool SaveTrackedAccountRewards(const std::string& primaryId, int season, int level, int wins, int64_t observedAt);
     std::optional<TrackedAccountReward> GetTrackedAccountRewards(const std::string& primaryId, int season);
     std::vector<SeasonSummary> GetSeasonSummaries(const std::string& primaryId);
-    void AsyncGetSeasonSummaries(std::string primaryId, uint64_t requestId);
+    bool AsyncGetSeasonSummaries(std::string primaryId, uint64_t requestId);
 
     std::optional<std::vector<PlayerNotes::Note>> ListPlayerNotes();
     std::optional<std::vector<PlayerNotes::Tag>> ListPlayerTags();

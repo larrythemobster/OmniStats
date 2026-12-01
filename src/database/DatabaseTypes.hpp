@@ -54,6 +54,7 @@ struct SeasonSummary {
 
 struct SeasonSummarySnapshot {
     bool loaded = false;
+    bool failed = false;
     std::string primaryId;
     uint64_t requestId = 0;
     std::vector<SeasonSummary> seasons;

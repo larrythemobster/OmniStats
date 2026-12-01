@@ -22,7 +22,7 @@ void RmlUiController::ShowHistory(int64_t detailMatchId, const std::string& deta
     if (!m_history.Document()) return;
     const std::string effectivePrimary = EffectivePrimaryId();
     m_history.model.SetAccount(effectivePrimary);
-    if (m_dbManager) m_dbManager->AsyncGetSeasonSummaries(effectivePrimary, ++m_seasonSummaryRequestId);
+    RefreshSeasonSummaries(true);
     m_history.Show();
     m_history.Document()->PullToFront();
     m_onboarding.Raise();

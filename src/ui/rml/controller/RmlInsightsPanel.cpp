@@ -55,10 +55,7 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_insights.Show();
     // Onboarding stays on top if both are open.
     m_onboarding.Raise();
-    if (m_dbManager) {
-        const std::string account = EffectivePrimaryId();
-        m_dbManager->AsyncGetSeasonSummaries(account, ++m_seasonSummaryRequestId);
-    }
+    RefreshSeasonSummaries(true);
     m_renderDirty = true;
 }
 

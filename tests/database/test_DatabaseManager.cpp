@@ -223,6 +223,11 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
         EXPECT_FALSE(dbManager->AsyncRefreshDbStats("Steam|A"));
         EXPECT_FALSE(dbManager->AsyncRefreshDetailedStatsSummary());
         EXPECT_FALSE(dbManager->AsyncLoadInsights("Steam|A"));
+        EXPECT_FALSE(dbManager->AsyncGetSeasonSummaries("Steam|A", 1));
+        const auto seasonFailure = sessionState->seasonSummaries.load();
+        EXPECT_TRUE(seasonFailure && seasonFailure->failed && !seasonFailure->loaded);
+        EXPECT_FALSE(dbManager->AsyncGetSeasonSummaries("Steam|old", 0));
+        EXPECT_EQ(sessionState->seasonSummaries.load(), seasonFailure);
         MatchQuery query;
         query.account = "Steam|A";
         dbManager->AsyncQueryMatches(query, 1, false);
@@ -244,6 +249,8 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_TRUE(dbManager->AsyncRefreshDbStats("Steam|A"));
     EXPECT_TRUE(dbManager->AsyncRefreshDetailedStatsSummary());
     EXPECT_TRUE(dbManager->AsyncLoadInsights("Steam|A"));
+    EXPECT_TRUE(dbManager->AsyncGetSeasonSummaries("Steam|B", 2));
+    EXPECT_TRUE(dbManager->AsyncGetSeasonSummaries("Steam|A", 3));
     MatchQuery query;
     query.account = "Steam|A";
     dbManager->AsyncQueryMatches(query, 2, false);
@@ -258,6 +265,12 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_FALSE(completed->detailRejected);
     EXPECT_TRUE(sessionState->insights.GetSnapshot()->loaded);
     EXPECT_EQ(sessionState->insights.GetSnapshot()->primaryId, "Steam|A");
+    const auto season = sessionState->seasonSummaries.load();
+    ASSERT_TRUE(season);
+    EXPECT_TRUE(season->loaded);
+    EXPECT_FALSE(season->failed);
+    EXPECT_EQ(season->primaryId, "Steam|A");
+    EXPECT_EQ(season->requestId, 3u);
 }
 
 TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {

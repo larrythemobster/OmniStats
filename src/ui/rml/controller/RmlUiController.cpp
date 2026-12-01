@@ -1186,6 +1186,24 @@ std::string RmlUiController::PlaylistImageForName(const std::string& playlist) {
     return index >= 0 ? "res://images/Playlists/" + std::to_string(index) + ".png" : "";
 }
 
+void RmlUiController::RefreshSeasonSummaries(bool force) {
+    if (!m_state || !m_dbManager) return;
+    const auto account = EffectivePrimaryId();
+    const auto snapshot = m_state->seasonSummaries.load();
+    const bool sameAccount = snapshot && snapshot->primaryId == account;
+    const int64_t now = SteadyNowMs();
+    const int64_t minute = static_cast<int64_t>(std::time(nullptr)) / 60;
+    if (sameAccount && !force) {
+        if (!snapshot->loaded && !snapshot->failed) return;
+        if (m_nextSeasonRetryMs && now < m_nextSeasonRetryMs) return;
+        if (snapshot->loaded && m_seasonRequestMinute == minute) return;
+    }
+    if (snapshot) m_seasonSummaryRequestId = (std::max)(m_seasonSummaryRequestId, snapshot->requestId);
+    m_seasonRequestMinute = minute;
+    m_nextSeasonRetryMs = now + 1000;
+    m_dbManager->AsyncGetSeasonSummaries(account, ++m_seasonSummaryRequestId);
+}
+
 void RmlUiController::RefreshTournaments(bool force) {
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     const auto summaries = m_state ? m_state->seasonSummaries.load() : nullptr;
@@ -1196,9 +1214,12 @@ void RmlUiController::RefreshTournaments(bool force) {
             force = true;
         }
     }
-    if (m_dbManager && m_tournamentMinute != now / 60) {
-        const std::string primary = EffectivePrimaryId();
-        m_dbManager->AsyncGetSeasonSummaries(primary, ++m_seasonSummaryRequestId);
+    RefreshSeasonSummaries();
+    if (m_state && m_dbManager) {
+        const auto seasonRequest = m_state->seasonSummaries.load();
+        if (seasonRequest && seasonRequest->failed && m_nextSeasonRetryMs > 0 &&
+            (!m_nextVisibilityWakeMs || m_nextSeasonRetryMs < *m_nextVisibilityWakeMs))
+            m_nextVisibilityWakeMs = m_nextSeasonRetryMs;
     }
     if (m_currentSeason && !m_onboarding.IsVisible()) {
         const auto& season = *m_currentSeason;
