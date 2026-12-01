@@ -905,3 +905,67 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
         }
     }
 }
+
+TEST_F(RmlUiControllerStateTest, HistoryAccountSwitchClearsRowsAndRejectsOldResponses) {
+    HistoryView view;
+    view.SetAccount("Steam|first");
+    MatchRow first;
+    first.matchId = 10;
+    first.arena = "First account";
+    const auto query = view.BeginQuery();
+    ASSERT_TRUE(view.ApplyQueryResult(query, {first}, 1));
+    const auto detail = view.BeginDetail(10);
+    view.SetAccount("Steam|second");
+    EXPECT_TRUE(view.Rows().empty());
+    EXPECT_EQ(view.TotalCount(), 0);
+    EXPECT_FALSE(view.IsDetailOpen());
+    EXPECT_FALSE(view.Detail().has_value());
+    EXPECT_FALSE(view.ApplyQueryResult(query, {first}, 1));
+    EXPECT_FALSE(view.ApplyDetailResult(detail, MatchDetail{}));
+    const auto second = view.BeginQuery();
+    MatchRow row;
+    row.matchId = 20;
+    row.arena = "Second account";
+    ASSERT_TRUE(view.ApplyQueryResult(second, {row}, 1));
+    view.SetAccount("Steam|second");
+    ASSERT_EQ(view.Rows().size(), 1u);
+    EXPECT_EQ(view.Rows().front().match_id, "20");
+    view.SetAccount("");
+    EXPECT_TRUE(view.Rows().empty());
+    EXPECT_FALSE(view.ApplyQueryResult(second, {row}, 1));
+}
+
+TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChanges) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<SessionState>();
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    const char* seed = R"(
+        INSERT INTO Matches(id,timestamp,match_guid,gamemode,win,result_pending)
+        VALUES(1,'2026-01-01 12:00:00','account-one','2v2',1,0),
+              (2,'2026-01-01 13:00:00','account-two','2v2',0,0);
+        INSERT INTO MatchPlayers(match_id,primary_id,name,team,mmr,is_opponent)
+        VALUES(1,'Steam|first','First',0,1200,0),
+              (2,'Steam|second','Second',0,1300,0);
+    )";
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    state->liveMatch->SetLocalPrimaryId("Steam|first");
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto& model = HistoryModel(controller);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !model.IsLoading() && model.Rows().size() == 1; }));
+    EXPECT_EQ(model.Rows().front().match_id, "1");
+    const auto old = model.ActiveRequestId();
+    model.BeginDetail(1);
+    state->liveMatch->SetLocalPrimaryId("Steam|second");
+    controller.Update(Config::Read(), false);
+    EXPECT_EQ(model.Account(), "Steam|second");
+    EXPECT_FALSE(model.IsDetailOpen());
+    EXPECT_GT(model.ActiveRequestId(), old);
+    if (!model.Rows().empty()) EXPECT_EQ(model.Rows().front().match_id, "2");
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !model.IsLoading() && model.Rows().size() == 1; }));
+    EXPECT_EQ(model.Rows().front().match_id, "2");
+}

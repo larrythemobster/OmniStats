@@ -529,7 +529,14 @@ void HistoryView::Dirty(const char* name) {
 }
 
 void HistoryView::SetAccount(const std::string& account) {
+    if (m_account == account) return;
     m_account = account;
+    ++m_activeRequestId;
+    ++m_activeDetailRequestId;
+    m_loading = false;
+    m_sourceRows.clear();
+    m_totalCount = 0;
+    CloseDetail();
     RebuildRows();
 }
 

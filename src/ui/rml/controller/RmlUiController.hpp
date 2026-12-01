@@ -379,7 +379,7 @@ class RmlUiController final : public Rml::EventListener {
     // True while the recap tab shows a session captured when it ended rather
     // than the live one.
     bool m_insightsShowsEndedSession = false;
-    std::string m_insightsRequestedAccount;
+    std::optional<std::string> m_insightsRequestedAccount;
     int64_t m_nextInsightsRetryMs = 0;
     uint64_t m_lastInsightsVersion = std::numeric_limits<uint64_t>::max();
     uint64_t m_lastRecapGameVersion = std::numeric_limits<uint64_t>::max();

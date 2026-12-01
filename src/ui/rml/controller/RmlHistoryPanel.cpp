@@ -40,9 +40,12 @@ void RmlUiController::HideHistory() {
 }
 
 void RmlUiController::TriggerHistoryQuery(bool append) {
-    if (append && m_history.model.IsLoading()) return;
     const std::string effectivePrimary = EffectivePrimaryId();
-    m_history.model.SetAccount(effectivePrimary);
+    if (m_history.model.Account() != effectivePrimary) {
+        m_history.model.SetAccount(effectivePrimary);
+        append = false;
+    }
+    if (append && m_history.model.IsLoading()) return;
     const int offset = append ? m_history.model.LoadedRowCount() : 0;
     const uint64_t reqId = m_history.model.BeginQuery(append);
     if (m_dbManager && !effectivePrimary.empty()) {
@@ -75,6 +78,10 @@ void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matc
 void RmlUiController::RefreshHistory(bool force) {
     if (!m_state) return;
     const std::string effectivePrimary = EffectivePrimaryId();
+    if (m_history.model.Account() != effectivePrimary) {
+        TriggerHistoryQuery(false);
+        force = true;
+    }
     const auto seasonSnap = m_state->seasonSummaries.load();
     if (seasonSnap && seasonSnap->loaded && seasonSnap->primaryId == effectivePrimary &&
         (force || seasonSnap->requestId != m_lastHistorySeasonRequestId)) {
@@ -86,9 +93,6 @@ void RmlUiController::RefreshHistory(bool force) {
         const bool changed = m_history.model.SetSeasonOptions(m_config.group_history_by_season || seasonFiltered, std::move(seasons));
         if (changed || seasonFiltered) TriggerHistoryQuery(false);
         m_renderDirty = true;
-    }
-    if (m_history.model.Account() != effectivePrimary) {
-        m_history.model.SetAccount(effectivePrimary);
     }
     auto snap = m_state->historyView.GetSnapshot();
     if (!snap) return;

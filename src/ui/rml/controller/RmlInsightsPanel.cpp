@@ -49,8 +49,7 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_sessionRecapDismissAtMs = endedSession ? std::optional<int64_t>(SteadyNowMs() + kSessionRecapIdleTimeoutMs) : std::nullopt;
     m_insights.model.ClearArchivedSelection();
     m_insights.model.SetTab(tab);
-    m_insightsRequestedAccount.clear();
-    m_nextInsightsRetryMs = 0;
+    m_nextInsightsRetryMs = SteadyNowMs();
     RefreshInsights(true);
     m_insights.Show();
     // Onboarding stays on top if both are open.
@@ -72,6 +71,11 @@ void RmlUiController::RefreshInsights(bool force) {
     if (!m_state) return;
     const std::string account = EffectivePrimaryId();
     const bool accountChanged = m_insightsRequestedAccount != account;
+    if (accountChanged) {
+        m_insights.model.ClearArchivedSelection();
+        m_insights.model.SetSeason({}, std::nullopt, static_cast<int64_t>(std::time(nullptr)), 0);
+        if (m_insights.IsVisible()) m_seasonRecapSelection = 0;
+    }
     const int64_t now = SteadyNowMs();
     if (accountChanged || (m_nextInsightsRetryMs && now >= m_nextInsightsRetryMs)) {
         m_insightsRequestedAccount = account;
