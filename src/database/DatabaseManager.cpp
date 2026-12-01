@@ -613,15 +613,18 @@ void DatabaseManager::AsyncQueryMatches(MatchQuery query, uint64_t requestId, bo
         m_state->historyView.RequestQuery(requestId);
     }
 
-    (void)m_jobQueue.Enqueue([this, q = std::move(query), requestId, append]() {
-        std::vector<MatchRow> rows;
-        int total = 0;
-        QueryMatches(q, rows, total);
-        if (m_state) {
-            m_state->historyView.PublishQueryResult(requestId, std::move(rows), total, append);
-        }
-    },
-                             DbJobPriority::Normal);
+    if (!m_jobQueue.Enqueue([this, q = std::move(query), requestId, append]() {
+            std::vector<MatchRow> rows;
+            int total = 0;
+            QueryMatches(q, rows, total);
+            if (m_state) {
+                m_state->historyView.PublishQueryResult(requestId, std::move(rows), total, append);
+            }
+        },
+                            DbJobPriority::Normal) &&
+        m_state) {
+        m_state->historyView.RejectQuery(requestId, append);
+    }
 }
 
 bool DatabaseManager::GetMatchDetail(int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId) {
@@ -640,14 +643,17 @@ void DatabaseManager::QueueMatchDetail(uint64_t requestId, std::function<bool(Ma
     if (m_state && requestId != 0) {
         m_state->historyView.RequestDetail(requestId);
     }
-    (void)m_jobQueue.Enqueue([this, requestId, query = std::move(query)]() {
-        MatchDetail detail;
-        const bool ok = query(detail);
-        if (m_state) {
-            m_state->historyView.PublishDetailResult(requestId, (ok && detail.found) ? std::optional{std::move(detail)} : std::nullopt);
-        }
-    },
-                             DbJobPriority::Normal);
+    if (!m_jobQueue.Enqueue([this, requestId, query = std::move(query)]() {
+            MatchDetail detail;
+            const bool ok = query(detail);
+            if (m_state) {
+                m_state->historyView.PublishDetailResult(requestId, (ok && detail.found) ? std::optional{std::move(detail)} : std::nullopt);
+            }
+        },
+                            DbJobPriority::Normal) &&
+        m_state) {
+        m_state->historyView.RejectDetail(requestId);
+    }
 }
 
 void DatabaseManager::AsyncGetMatchDetail(int64_t matchId, uint64_t requestId, std::string accountPrimaryId) {

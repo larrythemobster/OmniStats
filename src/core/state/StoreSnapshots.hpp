@@ -44,6 +44,8 @@ namespace stores {
         uint64_t detailRequestId = 0;
         bool loading = false;
         bool detailLoading = false;
+        bool queryRejected = false;
+        bool detailRejected = false;
         std::vector<MatchRow> rows;
         int total = 0;
         std::optional<MatchDetail> detail;

@@ -17,9 +17,11 @@ namespace stores {
         HistoryViewStore& operator=(const HistoryViewStore&) = delete;
 
         void RequestQuery(uint64_t reqId);
+        void RejectQuery(uint64_t reqId, bool append);
         // Results older than the latest request are dropped; `append` adds to the loaded rows.
         void PublishQueryResult(uint64_t reqId, std::vector<MatchRow> inRows, int totalCount, bool append);
         void RequestDetail(uint64_t detailReqId);
+        void RejectDetail(uint64_t detailReqId);
         void PublishDetailResult(uint64_t detailReqId, std::optional<MatchDetail> detailResult);
     };
 

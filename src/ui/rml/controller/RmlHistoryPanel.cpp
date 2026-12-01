@@ -48,6 +48,8 @@ void RmlUiController::TriggerHistoryQuery(bool append) {
     if (m_dbManager && !effectivePrimary.empty()) {
         MatchQuery q = m_history.model.BuildQuery(offset, HistoryView::kPageSize);
         m_dbManager->AsyncQueryMatches(std::move(q), reqId, append);
+    } else {
+        m_history.model.ApplyQueryResult(reqId, {}, 0);
     }
     m_renderDirty = true;
 }
@@ -61,7 +63,11 @@ void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matc
             m_dbManager->AsyncGetMatchDetail(matchId, reqId, effectivePrimary);
         } else if (!matchGuid.empty()) {
             m_dbManager->AsyncGetMatchDetailByGuid(matchGuid, reqId, effectivePrimary);
+        } else {
+            m_history.model.ApplyDetailResult(reqId, std::nullopt);
         }
+    } else {
+        m_history.model.ApplyDetailResult(reqId, std::nullopt);
     }
     m_renderDirty = true;
 }
@@ -91,10 +97,12 @@ void RmlUiController::RefreshHistory(bool force) {
     m_lastHistoryViewVersion = version;
 
     if (!snap->loading && snap->requestId > 0) {
-        m_history.model.ApplyQueryResult(snap->requestId, snap->rows, snap->total);
+        if (m_history.model.ApplyQueryResult(snap->requestId, snap->rows, snap->total) && snap->queryRejected)
+            ShowToast("Database busy. Please retry the history query.", true);
     }
     if (!snap->detailLoading && (snap->detailRequestId > 0 || snap->detail.has_value())) {
-        m_history.model.ApplyDetailResult(snap->detailRequestId, snap->detail);
+        if (m_history.model.ApplyDetailResult(snap->detailRequestId, snap->detail) && snap->detailRejected)
+            ShowToast("Database busy. Please reopen the match details.", true);
     }
     m_renderDirty = true;
 }
