@@ -42,7 +42,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
 
     std::string contextLine = context;
     if (contextLine.empty()) {
-        if (auto it = m_snap.roster.find(primaryId); it != m_snap.roster.end()) {
+        if (auto it = m_snap.live->roster.find(primaryId); it != m_snap.live->roster.end()) {
             const PlayerData& p = it->second;
             if (!p.rankTier.empty() && p.rankTier != "Unranked") contextLine = Format::RankTier(p.rankTier, m_config.use_roman_numerals);
             if (p.hasLifetimeData) {
@@ -61,7 +61,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
     m_playerNote.model.SetTags(tags);
     std::string currentRank;
     std::string rankColor;
-    if (auto it = m_snap.roster.find(primaryId); it != m_snap.roster.end() && it->second.fetched) {
+    if (auto it = m_snap.live->roster.find(primaryId); it != m_snap.live->roster.end() && it->second.fetched) {
         if (const std::string tier = BestRankTier(it->second); !tier.empty()) {
             currentRank = Format::RankTier(tier, m_config.use_roman_numerals);
             rankColor = CssColor(Format::RankColor(tier));

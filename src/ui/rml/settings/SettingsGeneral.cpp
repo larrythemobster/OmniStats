@@ -53,7 +53,7 @@ std::vector<SelectOption> RmlUiController::IdentityOptions() const {
     };
     for (const auto& id : m_config.known_primary_ids)
         if (selectableIdentity(id)) seen.insert(id);
-    for (const auto& [id, p] : m_snap.roster)
+    for (const auto& [id, p] : m_snap.live->roster)
         if (selectableIdentity(id)) seen.insert(id);
     std::unordered_map<std::string, std::string> savedNames;
     if (m_accountsService) {
@@ -67,7 +67,7 @@ std::vector<SelectOption> RmlUiController::IdentityOptions() const {
     }
     for (const auto& id : seen) {
         std::string label = id;
-        if (auto it = m_snap.roster.find(id); it != m_snap.roster.end() && !it->second.name.empty()) {
+        if (auto it = m_snap.live->roster.find(id); it != m_snap.live->roster.end() && !it->second.name.empty()) {
             label = it->second.name;
         } else if (const auto identity = TrackedAccounts::FromPrimaryId(id)) {
             if (auto name = savedNames.find(identity->primaryId); name != savedNames.end())

@@ -22,7 +22,7 @@ using namespace RmlUiDetail;
 
 std::string RenderLobbyRanksImpl(const RmlRenderSnapshot& snap, const ConfigData& config) {
     std::vector<const PlayerData*> players;
-    for (const auto& [_, p] : snap.roster)
+    for (const auto& [_, p] : snap.live->roster)
         players.push_back(&p);
     std::sort(players.begin(), players.end(), [](const PlayerData* a, const PlayerData* b) {
         if (a->team != b->team) return a->team < b->team;

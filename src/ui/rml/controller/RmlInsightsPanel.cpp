@@ -39,7 +39,7 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     // After a reset the live session is empty; the session that just ended is
     // the useful recap.
     bool showEnded = endedSession;
-    if (!showEnded && m_state && m_snap.sessionTotals.wins + m_snap.sessionTotals.losses == 0) {
+    if (!showEnded && m_state && m_snap.live->sessionTotals.wins + m_snap.live->sessionTotals.losses == 0) {
         if (m_state->liveMatch) {
             auto liveSnap = m_state->liveMatch->GetSnapshot();
             showEnded = liveSnap ? liveSnap->lastSessionRecap.valid : false;
@@ -109,7 +109,7 @@ void RmlUiController::RefreshInsights(bool force) {
                 endedRecap = liveSnap->lastSessionRecap;
             }
         }
-        SessionRecap liveRecap{true, 0, m_snap.sessionTotals, m_snap.sessionGamemodes};
+        SessionRecap liveRecap{true, 0, m_snap.live->sessionTotals, m_snap.live->sessionGamemodes};
         m_insights.model.SetLiveAndEndedSession(liveRecap, endedRecap, m_insightsShowsEndedSession);
         m_renderDirty = true;
     }

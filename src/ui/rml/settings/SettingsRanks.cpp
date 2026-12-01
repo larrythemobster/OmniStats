@@ -45,7 +45,7 @@ std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRender
     const PlayerData* me = nullptr;
     std::string effectiveId = snap.myPrimaryId.empty() ? config.last_primary_id : snap.myPrimaryId;
     if (!effectiveId.empty()) {
-        if (auto it = snap.roster.find(effectiveId); it != snap.roster.end()) me = &it->second;
+        if (auto it = snap.live->roster.find(effectiveId); it != snap.live->roster.end()) me = &it->second;
     }
     if (me) {
         out << "<div class='rank-table'><div class='rank-table-row header'><div>Playlist</div><div>Rank</div><div>MMR</div><div>Matches</div></div>";

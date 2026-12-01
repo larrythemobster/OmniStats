@@ -138,7 +138,7 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
         case DashboardLayout::WidgetId::DemoTracker:
             if (!m_config.show_demo_tracker_overlay) return false;
             if (replayHidden || (vis.hideDuringReplay && visState.inReplay)) return false;
-            if (vis.mode == OverlayLayout::Visibility::KeyHeld || container.visibility.mode == OverlayLayout::Visibility::KeyHeld) return m_snap.inMatch;
+            if (vis.mode == OverlayLayout::Visibility::KeyHeld || container.visibility.mode == OverlayLayout::Visibility::KeyHeld) return m_snap.live->inMatch;
             return widgetVisible;
         case DashboardLayout::WidgetId::PreviousGames:
             return widgetVisible && m_config.show_previous_games_summary;

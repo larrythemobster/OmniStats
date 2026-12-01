@@ -12,7 +12,7 @@
 
 #include "core/config/Config.hpp"
 
-struct RmlRenderSnapshot;
+struct LiveMatchSnapshot;
 
 namespace Rml {
     class Context;
@@ -57,7 +57,7 @@ struct LiveValues {
     int demo_session_tone = 0;
 };
 
-LiveValues ComputeLiveValues(const RmlRenderSnapshot& snapshot, const ConfigData& config);
+LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config);
 
 class RmlLiveModel {
   public:

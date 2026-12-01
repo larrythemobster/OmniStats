@@ -53,8 +53,8 @@ std::string RenderPreviousGamesImpl(bool includeHeading, const RmlRenderSnapshot
         }
         out << "</div>";
     }
-    out << "<div class='previous-games-footer'><div>Current session: <span class='win'>W:" << snap.sessionTotals.wins
-        << "</span> <span class='loss'>L:" << snap.sessionTotals.losses << "</span></div>"
+    out << "<div class='previous-games-footer'><div>Current session: <span class='win'>W:" << snap.live->sessionTotals.wins
+        << "</span> <span class='loss'>L:" << snap.live->sessionTotals.losses << "</span></div>"
         << "<div class='dim'>Stored locally</div></div>";
     return out.str();
 }

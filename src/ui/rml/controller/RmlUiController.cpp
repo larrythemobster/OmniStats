@@ -433,28 +433,8 @@ void RmlUiController::SnapshotState() {
         auto liveSnap = m_state->liveMatch->GetSnapshot();
         if (liveSnap && liveSnap->version != m_lastGameVersion) {
             m_lastGameVersion = liveSnap->version;
-            m_snap.matchGuid = liveSnap->matchGuid;
-            m_snap.arenaName = liveSnap->arenaName;
-            m_snap.score[0] = liveSnap->score[0];
-            m_snap.score[1] = liveSnap->score[1];
-            m_snap.inMatch = liveSnap->inMatch;
-            m_snap.inReplay = liveSnap->inReplay;
-            m_snap.matchFinalized = liveSnap->matchFinalized;
             m_snap.myPrimaryId = liveSnap->myPrimaryId;
-            m_snap.myTeam = liveSnap->myTeam;
-            m_snap.currentMatch = liveSnap->currentMatch;
-            m_snap.lastGoalSpeed = liveSnap->lastGoalSpeed;
-            m_snap.lastGoalSpeedSelf = liveSnap->lastGoalSpeedSelf;
-            m_snap.sessionTotals = liveSnap->sessionTotals;
-            m_snap.roster = liveSnap->roster;
-            m_snap.sessionGamemodes = liveSnap->sessionGamemodes;
-            m_snap.lastMatchWasVoid = liveSnap->lastMatchWasVoid;
-            m_snap.lastMatchVoidReason = liveSnap->lastMatchVoidReason;
-            m_snap.matchSummaryScore[0] = liveSnap->matchSummaryScore[0];
-            m_snap.matchSummaryScore[1] = liveSnap->matchSummaryScore[1];
-            m_snap.matchSummaryMyTeam = liveSnap->matchSummaryMyTeam;
-            m_snap.matchSummaryWinnerTeam = liveSnap->matchSummaryWinnerTeam;
-            m_snap.matchSummaryOvertimeSeconds = liveSnap->matchSummaryOvertimeSeconds;
+            m_snap.live = std::move(liveSnap);
         }
     }
     {
@@ -649,7 +629,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(dashboardEdit));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showGraphView));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(h2hExpanded));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_snap.inMatch));
+    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_snap.live->inMatch));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_config.second_monitor_mode));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(RankSourceAvailable(m_config, m_accountClient && m_accountClient->IsSignedIn())));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_sessionExpired));
@@ -819,9 +799,9 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                 m_lastSettingsRosterPage != m_settingsPage) {
                 uint64_t rosterHash = kFnvOffset;
                 HashAppend(rosterHash, static_cast<uint64_t>(m_settingsPage));
-                HashAppend(rosterHash, static_cast<uint64_t>(m_snap.roster.size()));
+                HashAppend(rosterHash, static_cast<uint64_t>(m_snap.live->roster.size()));
                 uint64_t membersHash = 0;
-                for (const auto& [id, player] : m_snap.roster) {
+                for (const auto& [id, player] : m_snap.live->roster) {
                     uint64_t playerHash = kFnvOffset;
                     HashAppend(playerHash, id);
                     HashAppend(playerHash, player.name);
@@ -970,12 +950,12 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             uint64_t rosterHash = kFnvOffset;
             HashAppend(rosterHash, m_snap.myPrimaryId);
             HashAppend(rosterHash, static_cast<uint64_t>(rosterCategory));
-            HashAppend(rosterHash, static_cast<uint64_t>(m_snap.roster.size()));
+            HashAppend(rosterHash, static_cast<uint64_t>(m_snap.live->roster.size()));
             HashAppend(rosterHash, m_snap.notesVersion);
 
             const std::string category = MmrCategoryToString(rosterCategory);
             uint64_t membersHash = 0;
-            for (const auto& [id, p] : m_snap.roster) {
+            for (const auto& [id, p] : m_snap.live->roster) {
                 int selectedMmr = p.mmr;
                 const std::string* selectedTier = &p.rankTier;
                 int selectedMatches = 0;
@@ -1048,8 +1028,8 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         // Live Match Stats only changes structure when optional rows appear. All
         // ordinary counter/speed changes stay on the existing DOM nodes.
         if (gameChanged || m_liveDomNeedsPrime) {
-            const bool hasDemoed = m_snap.currentMatch.demoedSelf > 0;
-            const bool hasOwnGoals = m_snap.currentMatch.ownGoals > 0;
+            const bool hasDemoed = m_snap.live->currentMatch.demoedSelf > 0;
+            const bool hasOwnGoals = m_snap.live->currentMatch.ownGoals > 0;
             if (!m_liveDomNeedsPrime && (hasDemoed != m_lastLiveMatchHadDemoedRow || hasOwnGoals != m_lastLiveMatchHadOwnGoalsRow))
                 refreshWidget(DashboardLayout::WidgetId::LiveMatchStats);
             m_lastLiveMatchHadDemoedRow = hasDemoed;
@@ -1068,7 +1048,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             HashAppend(breakdownHash, dbStatsVersion);
             for (const char* mode : {"1v1", "2v2", "3v3"}) {
                 HashAppend(breakdownHash, mode);
-                if (auto it = m_snap.sessionGamemodes.find(mode); it != m_snap.sessionGamemodes.end()) {
+                if (auto it = m_snap.live->sessionGamemodes.find(mode); it != m_snap.live->sessionGamemodes.end()) {
                     HashAppend(breakdownHash, static_cast<uint64_t>(static_cast<int64_t>(it->second.wins)));
                     HashAppend(breakdownHash, static_cast<uint64_t>(static_cast<int64_t>(it->second.losses)));
                     HashAppend(breakdownHash, static_cast<uint64_t>(static_cast<int64_t>(it->second.total)));
@@ -1110,7 +1090,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
 
     if (leafGameChanged || primeStructure) {
         // Bound text views re-evaluate only for the variables marked dirty here.
-        bool changed = m_liveModel.SetValues(ComputeLiveValues(m_snap, m_config));
+        bool changed = m_liveModel.SetValues(ComputeLiveValues(*m_snap.live, m_config));
         if (changed) m_renderDirty = true;
     }
 
@@ -1229,7 +1209,7 @@ void RmlUiController::RefreshTournaments(bool force) {
             m_config.season_recap_last_seen = season.season;
             Config::Update([number = season.season](ConfigData& c) { c.season_recap_last_seen = number; }, false);
             Config::RequestSave();
-        } else if (TournamentUi::ShouldShowSeasonRecap(previous, season.season, m_config.show_season_recap, m_snap.inMatch) &&
+        } else if (TournamentUi::ShouldShowSeasonRecap(previous, season.season, m_config.show_season_recap, m_snap.live->inMatch) &&
                    !m_insights.IsVisible() && !m_history.IsVisible() && !m_accounts.IsVisible()) {
             m_seasonRecapSelection = previous;
             m_config.season_recap_last_seen = season.season;
@@ -1242,7 +1222,7 @@ void RmlUiController::RefreshTournaments(bool force) {
         char date[16]{};
         if (localtime_s(&local, &clock) == 0) std::strftime(date, sizeof(date), "%Y-%m-%d", &local);
         if (season.endsAt > season.startsAt &&
-            TournamentUi::ShouldRemindSeason(season.endsAt, now, m_config.season_reminder_days, m_snap.inMatch,
+            TournamentUi::ShouldRemindSeason(season.endsAt, now, m_config.season_reminder_days, m_snap.live->inMatch,
                                              date, m_config.season_reminder_last_day)) {
             int rewardLevel = -1;
             int rewardWins = -1;
@@ -1294,7 +1274,7 @@ void RmlUiController::RefreshTournaments(bool force) {
                 PlaySoundW(L"TOURNAMENT_NOTIFICATION", GetModuleHandleW(nullptr), SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
             if (event.secondChance || !m_config.second_monitor_mode) {
                 const auto title = event.secondChance ? event.slot->title + " Second Chance" : event.Title();
-                ShowToast(title + (m_snap.inMatch ? " in " : " starts in ") + TournamentUi::Countdown(event.Start() - now), false, m_snap.inMatch);
+                ShowToast(title + (m_snap.live->inMatch ? " in " : " starts in ") + TournamentUi::Countdown(event.Start() - now), false, m_snap.live->inMatch);
             }
         };
         const bool checkHistory = m_dbManager && !m_tournamentPlayer.empty() && !possibleTournament &&

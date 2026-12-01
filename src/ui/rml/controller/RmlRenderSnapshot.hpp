@@ -8,29 +8,12 @@
 #include <vector>
 
 #include "core/state/SessionState.hpp"
+#include "core/state/LiveMatchSnapshot.hpp"
 
 struct RmlRenderSnapshot {
-    std::string matchGuid;
-    std::string arenaName;
-    int score[2] = {0, 0};
-    bool inMatch = false;
-    bool inReplay = false;
+    std::shared_ptr<const LiveMatchSnapshot> live = std::make_shared<const LiveMatchSnapshot>();
     bool accountSignedIn = false;
-    bool matchFinalized = false;
     std::string myPrimaryId;
-    int myTeam = -1;
-    MatchStats currentMatch;
-    float lastGoalSpeed = 0.0f;
-    float lastGoalSpeedSelf = 0.0f;
-    SessionTotals sessionTotals;
-    std::unordered_map<std::string, PlayerData> roster;
-    std::map<std::string, GamemodeStat> sessionGamemodes;
-    bool lastMatchWasVoid = false;
-    std::string lastMatchVoidReason;
-    int matchSummaryScore[2] = {0, 0};
-    int matchSummaryMyTeam = -1;
-    int matchSummaryWinnerTeam = -1;
-    float matchSummaryOvertimeSeconds = 0.0f;
 
     struct PlaylistGraph {
         std::vector<float> samples;

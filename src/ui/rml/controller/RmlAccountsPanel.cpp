@@ -126,7 +126,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
                 selectedId = known;
                 break;
             }
-        for (const auto& [rosterId, player] : m_snap.roster)
+        for (const auto& [rosterId, player] : m_snap.live->roster)
             if (TrackedAccounts::CanonicalPrimaryId(rosterId) == id) {
                 selectedId = rosterId;
                 break;

@@ -141,7 +141,7 @@ std::string RmlUiController::RenderPlayerRoster(int team, const char* label) {
     const auto& state = m_state;
     std::vector<const PlayerData*> players;
     const std::string category = MmrCategoryToString(state ? state->ui.rosterMmrCategory.load() : MmrCategory::Best);
-    for (const auto& [_, player] : snap.roster)
+    for (const auto& [_, player] : snap.live->roster)
         if (player.team == team) players.push_back(&player);
     auto mmrFor = [&](const PlayerData& p) {
         if (category == "best") return p.mmr;
@@ -294,7 +294,7 @@ std::string RmlUiController::RenderSelfRankProgress(bool card) const {
     const auto& state = m_state;
     const PlayerData* self = nullptr;
     if (!snap.myPrimaryId.empty()) {
-        if (auto it = snap.roster.find(snap.myPrimaryId); it != snap.roster.end()) self = &it->second;
+        if (auto it = snap.live->roster.find(snap.myPrimaryId); it != snap.live->roster.end()) self = &it->second;
     }
     const std::string category = MmrCategoryToString(state ? state->ui.rankProgressMmrCategory.load() : MmrCategory::TwoVTwo);
     std::string playlist = category;

@@ -41,7 +41,7 @@ namespace {
 }
 
 std::string RmlUiController::RenderLiveMatchStats() {
-    const auto& s = m_snap.currentMatch;
+    const auto& s = m_snap.live->currentMatch;
     std::string play = "<div class='metric-list'>" + BoundMetricRow("Saves", "match_saves") + BoundMetricRow("Shots", "match_shots") +
                        BoundMetricRow("Assists", "match_assists") + BoundMetricRow("Demos", "match_demos");
     if (s.demoedSelf > 0) play += BoundMetricRow("Demoed", "match_demoed");
@@ -101,7 +101,7 @@ std::string RmlUiController::RenderGamemodeBreakdown(GamemodeBreakdownScope scop
         any = true;
         int wins = 0, losses = 0, total = 0;
         if (scope == GamemodeBreakdownScope::CurrentSession) {
-            if (auto it = snap.sessionGamemodes.find(mode); it != snap.sessionGamemodes.end()) {
+            if (auto it = snap.live->sessionGamemodes.find(mode); it != snap.live->sessionGamemodes.end()) {
                 wins = it->second.wins;
                 losses = it->second.losses;
                 total = it->second.total;
@@ -130,7 +130,7 @@ std::string RmlUiController::RenderGamemodeBreakdown(GamemodeBreakdownScope scop
 std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak) {
     const auto& snap = m_snap;
     const auto& config = m_config;
-    const auto& stats = snap.sessionTotals;
+    const auto& stats = snap.live->sessionTotals;
     const int mmr = static_cast<int>(std::lround(stats.totalMmrChange));
     const float gp = stats.teamGoals > 0 ? 100.0f * static_cast<float>(stats.goalParticipations) / static_cast<float>(stats.teamGoals) : 0.0f;
 
@@ -166,7 +166,7 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
 
     std::vector<std::pair<std::string, std::string>> fun = {
         {"Max goal speed", Format::PairSpeed(stats.maxGoalSpeed, stats.maxGoalSpeedSelf, true, " kph", config.imperial_units)},
-        {"Last goal speed", Format::PairSpeed(snap.lastGoalSpeed, snap.lastGoalSpeedSelf, true, " kph", config.imperial_units)},
+        {"Last goal speed", Format::PairSpeed(snap.live->lastGoalSpeed, snap.live->lastGoalSpeedSelf, true, " kph", config.imperial_units)},
         {"Max ball speed", Format::PairSpeed(stats.maxBallSpeed, stats.maxBallSpeedSelf, true, " kph", config.imperial_units)},
         {"Hardest crossbar hit", config.crossbar_display_mode == "speed"
                                      ? Format::PairSpeed(stats.maxImpactForce * 0.036f, stats.maxImpactForceSelf * 0.036f, true, " kph", config.imperial_units)

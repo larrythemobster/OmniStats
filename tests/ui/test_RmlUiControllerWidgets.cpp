@@ -32,7 +32,7 @@ TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {
 
     RmlUiController controller(state, nullptr);
     controller.Update(config);
-    const LiveValues live = ComputeLiveValues(Snapshot(controller), config);
+    const LiveValues live = ComputeLiveValues(*Snapshot(controller).live, config);
     EXPECT_EQ(live.session_mmr, "+0");
     EXPECT_EQ(live.session_mmr_tone, 0);
     EXPECT_NE(RenderCompactSession(controller).find("{{session_mmr}}"), std::string::npos);
@@ -51,7 +51,7 @@ TEST_F(RmlUiControllerStateTest, CompactSessionUsesFinalizedDemoTotalsOnly) {
     RmlUiController controller(state, nullptr);
     controller.Update(config);
 
-    const LiveValues live = ComputeLiveValues(Snapshot(controller), config);
+    const LiveValues live = ComputeLiveValues(*Snapshot(controller).live, config);
     EXPECT_EQ(live.session_demos, "3");
     EXPECT_EQ(live.demo_session_count, "5-0");
 }
@@ -122,7 +122,7 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
     controller.Update(config);
-    LiveValues live = ComputeLiveValues(Snapshot(controller), config);
+    LiveValues live = ComputeLiveValues(*Snapshot(controller).live, config);
     EXPECT_EQ(live.demo_game_count, "0-0");
     EXPECT_EQ(live.demo_game_tone, -1);
     EXPECT_NE(RenderDemoTracker(controller).find("style='margin-left:6dp'"), std::string::npos);
@@ -133,7 +133,7 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
         ms.currentMatch.demoedSelf = 4;
     });
     controller.Update(config);
-    live = ComputeLiveValues(Snapshot(controller), config);
+    live = ComputeLiveValues(*Snapshot(controller).live, config);
     EXPECT_EQ(live.demo_game_count, "13-4");
     EXPECT_EQ(live.demo_game_kd, "3.25");
     EXPECT_EQ(live.demo_game_tone, 1);
@@ -316,7 +316,7 @@ TEST_F(RmlUiControllerStateTest, LastGoalSpeedSitsBelowMaxAndFollowsUnitSetting)
     EXPECT_LT(maxRow, lastRow);
     EXPECT_NE(card.find("{{last_goal_speed}}"), std::string::npos);
 
-    RmlRenderSnapshot snap;
+    LiveMatchSnapshot snap;
     EXPECT_EQ(ComputeLiveValues(snap, config).last_goal_speed, "-");
     snap.lastGoalSpeed = 160.0f;
     snap.lastGoalSpeedSelf = 143.0f;
@@ -366,4 +366,32 @@ TEST_F(RmlUiControllerStateTest, CompactTournamentCountdownFitsBothSurfaces) {
         EXPECT_LE(name->GetAbsoluteOffset().x + name->GetOffsetWidth(), time->GetAbsoluteOffset().x);
         EXPECT_LE(time->GetAbsoluteOffset().x + time->GetOffsetWidth(), card->GetAbsoluteOffset().x + card->GetOffsetWidth());
     }
+}
+
+TEST_F(RmlUiControllerStateTest, RenderFrameRetainsPublishedLiveStateUntilNextUpdate) {
+    auto state = std::make_shared<SessionState>();
+    state->liveMatch->Update([](MatchState& match) {
+        match.myPrimaryId = "Steam|render";
+        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Player", .team = 0, .mmr = 1200};
+        match.sessionTotals.wins = 1;
+        match.sessionGamemodes["2v2"] = {1, 0, 1};
+    });
+    RmlUiController controller(state, nullptr);
+    controller.Update(Config::Read());
+    const auto frame = Snapshot(controller).live;
+    EXPECT_EQ(frame, state->liveMatch->GetSnapshot());
+    state->liveMatch->Update([](MatchState& match) {
+        match.roster.at(match.myPrimaryId).mmr = 1210;
+        match.sessionTotals.wins = 2;
+        match.sessionGamemodes["2v2"] = {2, 0, 2};
+    });
+    EXPECT_EQ(Snapshot(controller).live, frame);
+    EXPECT_EQ(frame->roster.at("Steam|render").mmr, 1200);
+    EXPECT_EQ(frame->sessionTotals.wins, 1);
+    controller.Update(Config::Read());
+    EXPECT_EQ(Snapshot(controller).live, state->liveMatch->GetSnapshot());
+    EXPECT_NE(Snapshot(controller).live, frame);
+    EXPECT_EQ(Snapshot(controller).live->roster.at("Steam|render").mmr, 1210);
+    EXPECT_EQ(Snapshot(controller).live->sessionGamemodes.at("2v2").wins, 2);
+    EXPECT_EQ(frame->sessionTotals.wins, 1);
 }

@@ -54,17 +54,17 @@ std::string RmlUiController::RenderMatchSummary() {
     const float dpiScale = m_dpiScale;
     const float viewportWidth = static_cast<float>(m_width);
     const float viewportHeight = static_cast<float>(m_height);
-    const int myTeam = snap.matchSummaryMyTeam;
-    const int score0 = snap.matchSummaryScore[0];
-    const int score1 = snap.matchSummaryScore[1];
-    int winner = snap.matchSummaryWinnerTeam;
+    const int myTeam = snap.live->matchSummaryMyTeam;
+    const int score0 = snap.live->matchSummaryScore[0];
+    const int score1 = snap.live->matchSummaryScore[1];
+    int winner = snap.live->matchSummaryWinnerTeam;
     if (winner != 0 && winner != 1) {
         winner = score0 > score1 ? 0 : score1 > score0 ? 1
                                                        : -1;
     }
     std::string result = "DRAW";
     std::string resultClass = "muted";
-    if (snap.lastMatchWasVoid) {
+    if (snap.live->lastMatchWasVoid) {
         result = "VOID";
     } else if ((myTeam == 0 || myTeam == 1) && winner != -1) {
         if (winner == myTeam) {
@@ -78,7 +78,7 @@ std::string RmlUiController::RenderMatchSummary() {
     const int myScore = myTeam == 1 ? score1 : score0;
     const int theirScore = myTeam == 1 ? score0 : score1;
 
-    const auto& s = snap.currentMatch;
+    const auto& s = snap.live->currentMatch;
     std::vector<std::pair<std::string, std::string>> play;
     if (s.saves > 0) play.push_back({"Saves", Format::PairCount(s.saves, s.savesSelf)});
     if (s.shots > 0) play.push_back({"Shots", Format::PairCount(s.shots, s.shotsSelf)});
@@ -100,8 +100,8 @@ std::string RmlUiController::RenderMatchSummary() {
     if (s.ownGoals > 0) fun.push_back({"Own goals", Format::PairCount(s.ownGoals, s.ownGoalsSelf)});
 
     std::string otTag;
-    if (snap.matchSummaryOvertimeSeconds > 0.0f) {
-        int total = static_cast<int>(std::round(snap.matchSummaryOvertimeSeconds));
+    if (snap.live->matchSummaryOvertimeSeconds > 0.0f) {
+        int total = static_cast<int>(std::round(snap.live->matchSummaryOvertimeSeconds));
         if (total < 0) total = 0;
         int m = total / 60;
         int sec = total % 60;
@@ -116,15 +116,15 @@ std::string RmlUiController::RenderMatchSummary() {
         << "><div class='row'><div class='grow value " << resultClass << "' style='font-size:20dp'>" << result << otTag << "</div>"
         << "<div class='value mono' style='font-size:20dp'>" << myScore << '-' << theirScore << "</div></div>";
     out << StatGrid("PLAY", play) << StatGrid("FUN", fun);
-    if (!snap.lastMatchWasVoid) {
+    if (!snap.live->lastMatchWasVoid) {
         out << "<div class='row match-summary-actions'><button class='ghost compact' data-action='history-open' data-source='match-summary'";
-        if (!snap.matchGuid.empty()) out << " data-match-guid='" << Escape(snap.matchGuid) << "'";
+        if (!snap.live->matchGuid.empty()) out << " data-match-guid='" << Escape(snap.live->matchGuid) << "'";
         out << ">Details</button>";
-        if (state && !snap.matchGuid.empty()) {
+        if (state && !snap.live->matchGuid.empty()) {
             std::string bcUrl;
             {
                 std::lock_guard lock(state->ui.replayUploadMutex);
-                if (state->ui.lastBallchasingMatchGuid == snap.matchGuid) bcUrl = state->ui.lastBallchasingUrl;
+                if (state->ui.lastBallchasingMatchGuid == snap.live->matchGuid) bcUrl = state->ui.lastBallchasingUrl;
             }
             if (bcUrl.rfind("https://ballchasing.com/", 0) == 0) {
                 out << "<button class='ghost compact' data-action='open-ballchasing-url' data-url='"

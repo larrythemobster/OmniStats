@@ -69,7 +69,7 @@ namespace {
     }
 }
 
-LiveValues ComputeLiveValues(const RmlRenderSnapshot& snapshot, const ConfigData& config) {
+LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config) {
     const auto& match = snapshot.currentMatch;
     const auto& session = snapshot.sessionTotals;
     const int sessionMmr = static_cast<int>(std::lround(session.totalMmrChange));

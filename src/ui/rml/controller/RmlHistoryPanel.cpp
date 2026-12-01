@@ -117,7 +117,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
             matchId = std::strtoll(idAttr.c_str(), nullptr, 10);
         }
         if (matchId <= 0 && sourceAttr == "match-summary") {
-            if (guidAttr.empty()) guidAttr = m_snap.matchGuid;
+            if (guidAttr.empty()) guidAttr = m_snap.live->matchGuid;
             if (!guidAttr.empty()) {
                 for (const auto& m : m_snap.recentSavedMatches) {
                     if (m.matchGuid == guidAttr && m.matchId > 0) {
