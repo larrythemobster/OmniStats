@@ -416,6 +416,22 @@ TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComp
     EXPECT_FALSE(prevBtns.front()->HasAttribute("disabled"));
 }
 
+namespace {
+    template <typename Predicate>
+    bool WaitForHistoryResponse(RmlUiController& controller, Predicate ready) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        do {
+            controller.Update(Config::Read(), false);
+            if (ready()) {
+                controller.Render();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
+    }
+} // namespace
+
 TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndOpensDetail) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
@@ -464,12 +480,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     EXPECT_TRUE(controller.WantsAttention());
     EXPECT_TRUE(controller.WantsInteraction());
 
-    db->AsyncSetSetting("ui_hist_barrier_1", "done");
-    for (int i = 0; i < 200 && db->GetSetting("ui_hist_barrier_1", "") != "done"; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    controller.Update(Config::Read(), false);
-    controller.Render();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !HistoryModel(controller).IsLoading(); }));
 
     EXPECT_EQ(HistoryModel(controller).TotalCount(), 2);
     ASSERT_EQ(HistoryModel(controller).Rows().size(), 2u);
@@ -502,12 +513,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     ASSERT_FALSE(rowElements.empty());
     Click(controller, rowElements.front());
 
-    db->AsyncSetSetting("ui_hist_barrier_2", "done");
-    for (int i = 0; i < 200 && db->GetSetting("ui_hist_barrier_2", "") != "done"; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    controller.Update(Config::Read(), false);
-    controller.Render();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return HistoryModel(controller).Detail().has_value(); }));
 
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
     ASSERT_TRUE(HistoryModel(controller).Detail().has_value());
@@ -552,12 +558,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     auto* lossFilter = HistoryDocument(controller)->QuerySelector("[data-action='history-filter'][data-result='loss']");
     ASSERT_NE(lossFilter, nullptr);
     Click(controller, lossFilter);
-    db->AsyncSetSetting("ui_hist_barrier_3", "done");
-    for (int i = 0; i < 200 && db->GetSetting("ui_hist_barrier_3", "") != "done"; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    controller.Update(Config::Read(), false);
-    controller.Render();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !HistoryModel(controller).IsLoading(); }));
     EXPECT_EQ(HistoryModel(controller).TotalCount(), 1);
     EXPECT_FALSE(HistoryModel(controller).IsDetailOpen());
 
@@ -601,11 +602,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     ASSERT_NE(detailsBtn, nullptr);
     Click(controller, detailsBtn);
 
-    db->AsyncSetSetting("ui_hist_barrier_4", "done");
-    for (int i = 0; i < 200 && db->GetSetting("ui_hist_barrier_4", "") != "done"; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    controller.Update(Config::Read(), false);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return HistoryModel(controller).Detail().has_value(); }));
     EXPECT_TRUE(IsHistoryVisible(controller));
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
     ASSERT_TRUE(HistoryModel(controller).Detail().has_value());
@@ -645,31 +642,23 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
-    const auto settle = [&](const char* barrier) {
-        db->AsyncSetSetting(barrier, "done");
-        for (int i = 0; i < 200 && db->GetSetting(barrier, "") != "done"; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        controller.Update(Config::Read(), false);
-        controller.Render();
-    };
 
     controller.OpenHistory();
-    settle("hist_more_barrier_1");
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !HistoryModel(controller).IsLoading(); }));
     ASSERT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(HistoryView::kPageSize));
 
     auto* more = HistoryDocument(controller)->QuerySelector("[data-action='history-more']");
     ASSERT_NE(more, nullptr);
     Click(controller, more);
     Click(controller, more);
-    settle("hist_more_barrier_2");
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !HistoryModel(controller).IsLoading(); }));
     EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(matchCount));
 
     Rml::ElementList rowElements;
     HistoryDocument(controller)->QuerySelectorAll(rowElements, ".history-row.item");
     ASSERT_FALSE(rowElements.empty());
     Click(controller, rowElements.front());
-    settle("hist_more_barrier_3");
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return HistoryModel(controller).Detail().has_value(); }));
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
     EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(matchCount));
 }
