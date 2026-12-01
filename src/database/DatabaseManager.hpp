@@ -72,7 +72,7 @@ class DatabaseManager {
     void GetPeopleRecords(const std::string& primaryId, std::vector<PersonRecord>& outPeople);
     void GetMatchOutcomes(const std::string& primaryId, std::vector<MatchOutcome>& outMatches);
     void GetMatchMmrContext(const std::string& primaryId, std::vector<MatchMmrContext>& out);
-    void AsyncLoadInsights(const std::string& primaryId);
+    bool AsyncLoadInsights(const std::string& primaryId);
     void GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed);
     void GetStreakStats(const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss);
     void RefreshDbStatsSync(const std::string& primaryId);

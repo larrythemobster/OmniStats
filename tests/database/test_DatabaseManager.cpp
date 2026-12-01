@@ -222,6 +222,7 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
         EXPECT_FALSE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
         EXPECT_FALSE(dbManager->AsyncRefreshDbStats("Steam|A"));
         EXPECT_FALSE(dbManager->AsyncRefreshDetailedStatsSummary());
+        EXPECT_FALSE(dbManager->AsyncLoadInsights("Steam|A"));
         MatchQuery query;
         query.account = "Steam|A";
         dbManager->AsyncQueryMatches(query, 1, false);
@@ -242,6 +243,7 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_TRUE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
     EXPECT_TRUE(dbManager->AsyncRefreshDbStats("Steam|A"));
     EXPECT_TRUE(dbManager->AsyncRefreshDetailedStatsSummary());
+    EXPECT_TRUE(dbManager->AsyncLoadInsights("Steam|A"));
     MatchQuery query;
     query.account = "Steam|A";
     dbManager->AsyncQueryMatches(query, 2, false);
@@ -254,6 +256,8 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_FALSE(completed->detailLoading);
     EXPECT_FALSE(completed->queryRejected);
     EXPECT_FALSE(completed->detailRejected);
+    EXPECT_TRUE(sessionState->insights.GetSnapshot()->loaded);
+    EXPECT_EQ(sessionState->insights.GetSnapshot()->primaryId, "Steam|A");
 }
 
 TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {

@@ -49,11 +49,12 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_sessionRecapDismissAtMs = endedSession ? std::optional<int64_t>(SteadyNowMs() + kSessionRecapIdleTimeoutMs) : std::nullopt;
     m_insights.model.ClearArchivedSelection();
     m_insights.model.SetTab(tab);
+    m_insightsRequestedAccount.clear();
+    m_nextInsightsRetryMs = 0;
     RefreshInsights(true);
     m_insights.Show();
     // Onboarding stays on top if both are open.
     m_onboarding.Raise();
-    if (m_dbManager && !m_snap.myPrimaryId.empty()) m_dbManager->AsyncLoadInsights(m_snap.myPrimaryId);
     if (m_dbManager) {
         const std::string account = EffectivePrimaryId();
         m_dbManager->AsyncGetSeasonSummaries(account, ++m_seasonSummaryRequestId);
@@ -73,6 +74,15 @@ void RmlUiController::HideInsights() {
 void RmlUiController::RefreshInsights(bool force) {
     if (!m_state) return;
     const std::string account = EffectivePrimaryId();
+    const bool accountChanged = m_insightsRequestedAccount != account;
+    const int64_t now = SteadyNowMs();
+    if (accountChanged || (m_nextInsightsRetryMs && now >= m_nextInsightsRetryMs)) {
+        m_insightsRequestedAccount = account;
+        m_nextInsightsRetryMs = 0;
+        if (m_dbManager && !account.empty() && !m_dbManager->AsyncLoadInsights(account))
+            m_nextInsightsRetryMs = now + 250;
+    }
+    force = force || accountChanged;
     const auto seasonSnap = m_state->seasonSummaries.load();
     if (seasonSnap && seasonSnap->loaded && seasonSnap->primaryId == account &&
         (force || seasonSnap->requestId != m_lastSeasonSummaryRequestId)) {
@@ -109,11 +119,11 @@ void RmlUiController::RefreshInsights(bool force) {
     const uint64_t version = snap->version;
     if (!force && version == m_lastInsightsVersion) return;
     m_lastInsightsVersion = version;
-    bool loaded = snap->loaded && snap->primaryId == m_snap.myPrimaryId;
+    bool loaded = snap->loaded && snap->primaryId == account;
     if (loaded) {
-        m_insights.model.SetHistory(m_snap.myPrimaryId, true, snap->people, snap->outcomes, snap->mmrContext, snap->sessions, snap->analyticsMatches);
+        m_insights.model.SetHistory(account, true, snap->people, snap->outcomes, snap->mmrContext, snap->sessions, snap->analyticsMatches);
     } else {
-        m_insights.model.SetHistory(m_snap.myPrimaryId, false, {}, {}, {}, {}, {});
+        m_insights.model.SetHistory(account, false, {}, {}, {}, {}, {});
     }
     m_renderDirty = true;
 }
