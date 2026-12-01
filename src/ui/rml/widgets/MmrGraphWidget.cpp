@@ -118,9 +118,13 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     constexpr float kBoundaryReach = 60.0f;
     if (!rankTable.empty()) RankProgress::ExpandRangeForBoundaries(rankTable, plotted.back(), kBoundaryReach, minV, maxV);
 
-    constexpr float xMin = 4.0f;
+    const bool ranked = !rankTable.empty();
+    // Reserve a label lane outside the plotted match points on ranked playlists.
+    constexpr float labelLeft = 3.0f;
+    constexpr float bandLeft = 4.0f;
+    const float xMin = ranked ? 39.0f : bandLeft;
     constexpr float xMax = 95.0f;
-    constexpr float yMin = 6.0f;
+    const float yMin = ranked ? 10.0f : 6.0f;
     constexpr float yMax = 86.0f;
     auto yPct = [&](float value) { return yMax - ((value - minV) / (maxV - minV)) * (yMax - yMin); };
     auto xPct = [&](size_t index) { return plotted.size() <= 1 ? xMax : xMin + static_cast<float>(index) / static_cast<float>(plotted.size() - 1) * (xMax - xMin); };
@@ -128,18 +132,14 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     std::ostringstream out;
     out << header.str() << "<div class='graph-wrap'>";
 
-    // Division bands are the y-axis when the playlist has a rank table; their
-    // boundary values replace generic gridlines.
+    // Division tints extend under the label lane; the line and match points
+    // occupy a separate horizontal range.
     const auto bands = RankProgress::LayoutGraphBands(rankTable, minV, maxV, yMin, yMax);
-    constexpr float kBandLabelMinPct = 8.0f;
     for (const auto& band : bands) {
         ColorRGBA tint = Format::RankColor(band.label);
         tint.a = band.index % 2 == 0 ? 0.10f : 0.17f;
-        out << "<div class='graph-band' style='left:" << xMin << "%;width:" << (xMax - xMin) << "%;top:" << band.topPct
+        out << "<div class='graph-band' style='left:" << bandLeft << "%;width:" << (xMax - bandLeft) << "%;top:" << band.topPct
             << "%;height:" << (band.bottomPct - band.topPct) << "%;background-color:" << CssColor(tint) << "'></div>";
-        if (band.bottomPct - band.topPct >= kBandLabelMinPct)
-            out << "<div class='graph-band-label' data-rank-color='" << CssColor(Format::RankColor(band.label)) << "' style='left:" << (xMin + 1.0f) << "%;top:" << (band.topPct + 1.0f) << "%'>"
-                << Escape(Format::RankTier(band.label, config.use_roman_numerals)) << "</div>";
     }
     if (bands.empty()) {
         const float midV = (minV + maxV) * 0.5f;
@@ -155,21 +155,35 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     RankProgress::GraphLayoutOptions boundaryLayout;
     boundaryLayout.plotTopPct = yMin;
     boundaryLayout.plotBottomPct = yMax;
-    const float currentTop = yPct(plotted.back());
-    const float currentReserveAbove = currentTop >= 45.0f ? 16.0f : 8.0f;
-    const float currentReserveBelow = currentTop < 45.0f ? 16.0f : 8.0f;
-    boundaryLayout.reserved = {
-        {0.0f, yMin},
-        {yMax, 100.0f},
-        {std::max(0.0f, currentTop - currentReserveAbove), std::min(100.0f, currentTop + currentReserveBelow)}};
+    boundaryLayout.labelAboveOnly = true;
+    boundaryLayout.maxLabels = 6;
+    boundaryLayout.labelHeightPct = 8.0f;
+    boundaryLayout.reserved = {{yMax, 100.0f}};
+    const bool showBottomBand = !bands.empty() && bands.back().bottomPct - bands.back().topPct >= boundaryLayout.labelHeightPct;
+    if (showBottomBand)
+        boundaryLayout.reserved.emplace_back(yMax - boundaryLayout.labelHeightPct, yMax);
     const auto boundaries = RankProgress::LayoutGraphBoundaries(rankTable, minV, maxV, plotted.back(), boundaryLayout);
     for (const auto& b : boundaries) {
+        // A drawn cutoff must identify the division reached by crossing upward.
+        // When labels would collide, keep the closest cutoffs and their tooltips.
+        if (!b.labeled) continue;
         const std::string color = CssColor(Format::RankColor(b.boundary.label));
-        out << "<div class='graph-rank-line tooltip-host" << (b.boundary.tierStart ? " tier-start" : "") << "' style='left:" << xMin
-            << "%;top:" << b.topPct << "%;width:" << (xMax - xMin) << "%'><div class='graph-rank-rule' style='background-color:" << color
+        out << "<div class='graph-rank-line tooltip-host" << (b.boundary.tierStart ? " tier-start" : "") << "' style='left:" << bandLeft
+            << "%;top:" << b.topPct << "%;width:" << (xMax - bandLeft) << "%'><div class='graph-rank-rule' style='background-color:" << color
             << "'></div><span class='tooltip-bubble" << (b.topPct < 25.0f ? " below" : "") << "'>"
             << Escape(Format::RankTier(b.boundary.label, config.use_roman_numerals) + " starts at " + std::to_string(b.boundary.mmr) + " MMR")
             << "</span></div>";
+        out << "<div class='graph-band-label' data-rank-color='" << color
+            << "' data-rank-floor='" << b.boundary.mmr << "' style='left:" << labelLeft << "%;top:" << b.labelTopPct << "%'>"
+            << Escape(Format::RankTier(b.boundary.label, config.use_roman_numerals)) << "</div>";
+    }
+    // The lowest visible band may begin below the viewport. Keep its name
+    // without inventing a cutoff at the graph's bottom edge.
+    if (showBottomBand) {
+        const auto& band = bands.back();
+        out << "<div class='graph-band-label' data-rank-color='" << CssColor(Format::RankColor(band.label))
+            << "' style='left:" << labelLeft << "%;top:" << (yMax - boundaryLayout.labelHeightPct) << "%'>"
+            << Escape(Format::RankTier(band.label, config.use_roman_numerals)) << "</div>";
     }
 
     if (hasBaseline && baseline >= minV && baseline <= maxV) {
@@ -244,6 +258,8 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     // Labels stop short of the plot's right edge so the current point stays clear.
     for (const auto& b : boundaries) {
         if (!b.labeled) continue;
+        const float currentY = yPct(plotted.back());
+        if (std::abs(currentY - b.labelTopPct - boundaryLayout.labelHeightPct * 0.5f) < 7.0f) continue;
         out << "<div class='graph-rank-label mono' data-rank-color='" << CssColor(Format::RankColor(b.boundary.label)) << "' style='right:" << (100.0f - xMax + 2.0f) << "%;top:" << b.labelTopPct << "%'>" << b.boundary.mmr << "</div>";
     }
 

@@ -58,6 +58,7 @@ namespace RankProgress {
         float labelHeightPct = 8.0f;
         size_t maxLines = 8;
         size_t maxLabels = 4;
+        bool labelAboveOnly = false;
         // Vertical spans (top%, bottom%) already occupied by other labels.
         std::vector<std::pair<float, float>> reserved;
     };

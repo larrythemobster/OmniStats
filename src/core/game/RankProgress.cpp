@@ -143,6 +143,7 @@ namespace RankProgress {
             if (labels >= options.maxLabels) break;
             GraphBoundary& g = out[i];
             for (const float top : {g.topPct - options.labelHeightPct - 0.5f, g.topPct + 0.5f}) {
+                if (options.labelAboveOnly && top >= g.topPct) continue;
                 const float bottom = top + options.labelHeightPct;
                 if (top < 0.0f || bottom > 100.0f) continue;
                 if (std::any_of(taken.begin(), taken.end(), [&](const auto& s) { return Overlaps(top, bottom, s); })) continue;

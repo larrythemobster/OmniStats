@@ -310,3 +310,63 @@ TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     EXPECT_NE(Snapshot(controller).lifetimeMmr, before);
     EXPECT_EQ(before->ratings, std::vector<float>{1200.0f});
 }
+
+TEST_F(RmlUiControllerStateTest, RankCutoffLabelsSitAboveEntryLineAndOutsideMatchPoints) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1100, 620));
+    auto state = std::make_shared<SessionState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1100, 620, 1.0f));
+    ConfigData config = Config::Read();
+    config.use_roman_numerals = true;
+    const std::vector<std::pair<std::string, std::vector<float>>> examples = {
+        {"one-game", {1205.0f}},
+        {"promotion", {1184.0f, 1198.0f, 1208.0f, 1199.0f, 1217.0f, 1230.0f, 1244.0f, 1257.0f}},
+        {"long-session", {1190.0f, 1200.0f, 1191.0f, 1204.0f, 1217.0f, 1205.0f, 1216.0f, 1225.0f, 1237.0f, 1228.0f, 1238.0f, 1250.0f, 1262.0f, 1251.0f, 1263.0f, 1275.0f, 1287.0f, 1277.0f, 1289.0f, 1301.0f, 1314.0f, 1303.0f, 1315.0f, 1326.0f, 1338.0f}}};
+    for (const auto& [name, ratings] : examples) {
+        SCOPED_TRACE(name);
+        SeedGraph(*state, "2v2", ratings, static_cast<int>(ratings.back()), "");
+        state->history.Mutate([&](auto& history) { history.playlists["2v2"].initialMmr = static_cast<int>(ratings.front()) - 10; });
+        controller.Update(config, true);
+        auto* root = OverlayRoot(controller);
+        root->SetInnerRML("<div id='rank-graph-preview' class='card' style='position:absolute;left:20dp;top:20dp;width:390dp;padding:12dp'>"
+                          "<div class='card-title'>MMR Graph</div>" +
+                          RenderGraph(controller) + "</div>"
+                                                    "<div id='rank-graph-wide' class='card' style='position:absolute;left:460dp;top:20dp;width:580dp;padding:12dp'>"
+                                                    "<div class='card-title'>MMR Graph</div>" +
+                          RenderGraph(controller) + "</div>");
+        RmlContext(controller)->Update();
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        Rml::ElementList cards;
+        root->QuerySelectorAll(cards, ".card");
+        ASSERT_EQ(cards.size(), 2u);
+        for (auto* card : cards) {
+            auto* plot = card->QuerySelector(".graph-wrap");
+            ASSERT_NE(plot, nullptr);
+            Rml::ElementList labels, lines, points;
+            plot->QuerySelectorAll(labels, "[data-rank-floor]");
+            plot->QuerySelectorAll(lines, ".graph-rank-line");
+            plot->QuerySelectorAll(points, ".graph-point");
+            ASSERT_FALSE(labels.empty());
+            ASSERT_EQ(labels.size(), lines.size());
+            ASSERT_FALSE(points.empty());
+            for (size_t i = 0; i < labels.size(); ++i) {
+                EXPECT_LT(labels[i]->GetAbsoluteTop(), lines[i]->GetAbsoluteTop() + 4.0f);
+                EXPECT_LE(labels[i]->GetAbsoluteLeft() + labels[i]->GetOffsetWidth(), points.front()->GetAbsoluteLeft());
+                for (size_t j = i + 1; j < labels.size(); ++j) {
+                    const float a = labels[i]->GetAbsoluteTop(), b = labels[j]->GetAbsoluteTop();
+                    EXPECT_TRUE(a + labels[i]->GetOffsetHeight() <= b || b + labels[j]->GetOffsetHeight() <= a);
+                }
+            }
+        }
+        if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
+            std::filesystem::create_directories(dir);
+            std::string error;
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1100, 325, 0.0f,
+                                                                (std::filesystem::path(dir) / ("rank-graph-" + name + ".png")).wstring(), error))
+                << error;
+        }
+    }
+}
