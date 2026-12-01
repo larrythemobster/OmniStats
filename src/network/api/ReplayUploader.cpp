@@ -40,29 +40,9 @@ ReplayUploadResponseDecision EvaluateUploadResponse(
     int jitterSeconds) {
     ReplayUploadResponseDecision decision;
 
-    if (httpStatus == 201) {
-        decision.newState = "done";
-        try {
-            auto j = nlohmann::json::parse(responseBody, nullptr, false);
-            if (!j.is_discarded()) {
-                if (j.contains("id") && j["id"].is_string()) {
-                    decision.ballchasingId = j["id"].get<std::string>();
-                }
-                if (j.contains("location") && j["location"].is_string()) {
-                    decision.ballchasingUrl = j["location"].get<std::string>();
-                }
-            }
-        } catch (...) {
-        }
-        if (decision.ballchasingUrl.empty() && !decision.ballchasingId.empty()) {
-            decision.ballchasingUrl = "https://ballchasing.com/replay/" + decision.ballchasingId;
-        }
-        return decision;
-    }
-
-    if (httpStatus == 409) {
-        decision.newState = "duplicate";
-        decision.errorMessage = "Duplicate replay";
+    if (httpStatus == 201 || httpStatus == 409) {
+        decision.newState = httpStatus == 201 ? "done" : "duplicate";
+        if (httpStatus == 409) decision.errorMessage = "Duplicate replay";
         try {
             auto j = nlohmann::json::parse(responseBody, nullptr, false);
             if (!j.is_discarded()) {
