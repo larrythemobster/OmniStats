@@ -26,6 +26,23 @@
 
 using namespace RmlUiDetail;
 
+namespace {
+    void ApplyVisibilityControl(OverlayLayout::ContainerConfig::Visibility& vis, std::string_view field, const std::string& value, bool checked) {
+        if (field == "mode") {
+            vis.mode = OverlayLayout::VisibilityModeFromConfigString(value);
+        } else if (field == "event") {
+            vis.event = OverlayLayout::VisibilityEventFromConfigString(value);
+        } else if (field == "seconds") {
+            vis.seconds = std::clamp(std::atoi(value.c_str()), OverlayLayout::kMinVisibilitySeconds, OverlayLayout::kMaxVisibilitySeconds);
+        } else if (field == "key_held") {
+            vis.alsoWhileKeyHeld = checked;
+        } else if (field == "hide_replay") {
+            vis.hideDuringReplay = checked;
+        }
+        OverlayLayout::Sanitize(vis);
+    }
+}
+
 void RmlUiController::ProcessEvent(Rml::Event& event) {
     if (m_rebuildingUi) return;
     Rml::Element* target = event.GetTargetElement();
@@ -534,55 +551,26 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
             if (m_state) m_state->ui.ballchasingTokenRejected.store(false);
         } else if (key == "statsapi_path")
             c.rocket_league_stats_api_config_path = value;
-        else if (key.rfind("widget_vis_", 0) == 0) {
+        else if (key.rfind("widget_vis_", 0) == 0 || key.rfind("overlay_vis_", 0) == 0) {
+            const bool perWidget = key.rfind("widget_vis_", 0) == 0;
+            const size_t prefixLength = perWidget ? std::string_view("widget_vis_").size() : std::string_view("overlay_vis_").size();
             const size_t colon = key.find(':');
-            if (colon != std::string::npos && colon + 1 < key.size()) {
-                const std::string_view field(key.data(), colon);
-                const std::string dom = key.substr(colon + 1);
-                const auto widget = WidgetFromDom(dom);
-                auto vis = OverlayLayout::GetWidgetVisibility(c.overlay_layout, widget);
-                if (field == "widget_vis_mode") {
-                    vis.mode = OverlayLayout::VisibilityModeFromConfigString(value);
-                } else if (field == "widget_vis_event") {
-                    vis.event = OverlayLayout::VisibilityEventFromConfigString(value);
-                } else if (field == "widget_vis_seconds") {
-                    vis.seconds = std::clamp(
-                        std::atoi(value.c_str()),
-                        OverlayLayout::kMinVisibilitySeconds,
-                        OverlayLayout::kMaxVisibilitySeconds);
-                } else if (field == "widget_vis_key_held") {
-                    vis.alsoWhileKeyHeld = checked;
-                } else if (field == "widget_vis_hide_replay") {
-                    vis.hideDuringReplay = checked;
-                }
-                OverlayLayout::Sanitize(vis);
-                c.overlay_layout.widgetVisibility[widget] = vis;
-            }
-        } else if (key.rfind("overlay_vis_", 0) == 0) {
-            const size_t colon = key.find(':');
-            if (colon != std::string::npos && colon + 1 < key.size()) {
-                const std::string_view field(key.data(), colon);
-                const std::string containerId = key.substr(colon + 1);
-                for (auto& container : c.overlay_layout.containers) {
-                    if (container.id != containerId) continue;
-                    if (field == "overlay_vis_mode") {
-                        container.visibility.mode = OverlayLayout::VisibilityModeFromConfigString(value);
-                    } else if (field == "overlay_vis_event") {
-                        container.visibility.event = OverlayLayout::VisibilityEventFromConfigString(value);
-                    } else if (field == "overlay_vis_seconds") {
-                        container.visibility.seconds = std::clamp(
-                            std::atoi(value.c_str()),
-                            OverlayLayout::kMinVisibilitySeconds,
-                            OverlayLayout::kMaxVisibilitySeconds);
-                    } else if (field == "overlay_vis_key_held") {
-                        container.visibility.alsoWhileKeyHeld = checked;
-                    } else if (field == "overlay_vis_hide_replay") {
-                        container.visibility.hideDuringReplay = checked;
+            if (colon != std::string::npos && colon >= prefixLength && colon + 1 < key.size()) {
+                const auto field = std::string_view(key).substr(prefixLength, colon - prefixLength);
+                const auto id = key.substr(colon + 1);
+                if (perWidget) {
+                    const auto widget = WidgetFromDom(id);
+                    auto vis = OverlayLayout::GetWidgetVisibility(c.overlay_layout, widget);
+                    ApplyVisibilityControl(vis, field, value, checked);
+                    c.overlay_layout.widgetVisibility[widget] = vis;
+                } else {
+                    for (auto& container : c.overlay_layout.containers) {
+                        if (container.id != id) continue;
+                        ApplyVisibilityControl(container.visibility, field, value, checked);
+                        break;
                     }
-                    OverlayLayout::Sanitize(container.visibility);
-                    break;
+                    OverlayLayout::Sanitize(c.overlay_layout);
                 }
-                OverlayLayout::Sanitize(c.overlay_layout);
             }
         } else {
             Config::ApplyControl(c, key, value, checked);
