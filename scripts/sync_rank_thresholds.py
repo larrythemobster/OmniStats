@@ -36,6 +36,8 @@ def load_data():
             type(value) is int for value in values
         ):
             raise ValueError(f"{key}: expected 85 integer thresholds")
+        if any(lower >= upper for lower, upper in zip(values, values[1:])):
+            raise ValueError(f"{key}: division floors must be strictly increasing")
     return data
 
 

@@ -6,6 +6,7 @@ on:
       - "src/core/game/rank-thresholds.json"
       - "src/core/game/PlaylistRankThresholds.inl"
       - "scripts/sync_rank_thresholds.py"
+      - "scripts/test_sync_rank_thresholds.py"
       - ".github/workflows/rank-data.yml"
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - "src/core/game/rank-thresholds.json"
       - "src/core/game/PlaylistRankThresholds.inl"
       - "scripts/sync_rank_thresholds.py"
+      - "scripts/test_sync_rank_thresholds.py"
       - ".github/workflows/rank-data.yml"
 
 permissions:
@@ -24,3 +26,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 scripts/sync_rank_thresholds.py --check
+      - run: python3 -m unittest discover -s scripts -p test_sync_rank_thresholds.py
