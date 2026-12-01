@@ -69,6 +69,11 @@ class MmrRequestQueue {
     void Clear();
 
   private:
+    MmrServiceDetail::AssembledBatch DrainBatchLocked(MMRRequestReason reason,
+                                                      const std::string& playlist,
+                                                      std::chrono::steady_clock::time_point now,
+                                                      uint64_t sessionGen,
+                                                      size_t maxBatch);
     MmrTimings m_timings;
     mutable std::mutex m_mutex;
     std::deque<MMRRequest> m_queue;

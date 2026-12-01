@@ -139,12 +139,11 @@ std::optional<MMRRequest> MmrRequestQueue::PopNext(std::chrono::steady_clock::ti
     return std::nullopt;
 }
 
-MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatch(MMRRequestReason reason,
-                                                             const std::string& playlist,
-                                                             std::chrono::steady_clock::time_point now,
-                                                             uint64_t sessionGen,
-                                                             size_t maxBatch) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatchLocked(MMRRequestReason reason,
+                                                                   const std::string& playlist,
+                                                                   std::chrono::steady_clock::time_point now,
+                                                                   uint64_t sessionGen,
+                                                                   size_t maxBatch) {
     MmrServiceDetail::AssembledBatch batch;
     batch.playlist = playlist;
     batch.playlistId = PlaylistMetadata::ApiPlaylistId(playlist);
@@ -162,6 +161,15 @@ MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatch(MMRRequestReason re
     return batch;
 }
 
+MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatch(MMRRequestReason reason,
+                                                             const std::string& playlist,
+                                                             std::chrono::steady_clock::time_point now,
+                                                             uint64_t sessionGen,
+                                                             size_t maxBatch) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return DrainBatchLocked(reason, playlist, now, sessionGen, maxBatch);
+}
+
 MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatchForReason(MMRRequestReason reason,
                                                                       std::chrono::steady_clock::time_point now,
                                                                       uint64_t sessionGen,
@@ -173,21 +181,7 @@ MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatchForReason(MMRRequest
     if (first == m_queue.end()) return {};
     const std::string playlist = first->playlist;
 
-    MmrServiceDetail::AssembledBatch batch;
-    batch.playlist = playlist;
-    batch.playlistId = PlaylistMetadata::ApiPlaylistId(playlist);
-
-    for (auto it = m_queue.begin(); it != m_queue.end() && batch.requests.size() < maxBatch;) {
-        if (it->reason == reason && it->playlist == playlist && it->notBefore <= now) {
-            MMRRequest item = std::move(*it);
-            item.sessionGeneration = sessionGen;
-            batch.requests.push_back(std::move(item));
-            it = m_queue.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    return batch;
+    return DrainBatchLocked(reason, playlist, now, sessionGen, maxBatch);
 }
 
 std::optional<MMRRequestReason> MmrRequestQueue::NextBatchReason(std::chrono::steady_clock::time_point now) const {
