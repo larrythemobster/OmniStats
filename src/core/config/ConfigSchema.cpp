@@ -52,14 +52,14 @@ namespace {
         return nlohmann::json::array({c.r, c.g, c.b, c.a});
     }
 
-    static ColorRGBA JsonToColor(const nlohmann::json& j, const ColorRGBA& fallback) {
-        if (!j.is_array() || j.size() < 4) return fallback;
+    static std::optional<ColorRGBA> ParseColor(const nlohmann::json& j) {
+        if (!j.is_array() || j.size() < 4) return std::nullopt;
         for (size_t i = 0; i < 4; ++i) {
-            if (!j[i].is_number()) return fallback;
+            if (!j[i].is_number()) return std::nullopt;
             const double component = j[i].get<double>();
-            if (!std::isfinite(component) || component < 0.0 || component > 1.0) return fallback;
+            if (!std::isfinite(component) || component < 0.0 || component > 1.0) return std::nullopt;
         }
-        return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>(), j[3].get<float>()};
+        return ColorRGBA{j[0].get<float>(), j[1].get<float>(), j[2].get<float>(), j[3].get<float>()};
     }
 
     static void ReadContainerVisibility(const nlohmann::json& jv, OverlayLayout::ContainerConfig::Visibility& vis) {
@@ -248,12 +248,9 @@ namespace {
             for (size_t i = 0; i < item["colors"].size(); ++i) {
                 const auto& color = item["colors"][i];
                 if (!color.is_array() || color.size() != 4) return false;
-                for (const auto& channel : color) {
-                    if (!channel.is_number()) return false;
-                    const double v = channel.get<double>();
-                    if (!std::isfinite(v) || v < 0 || v > 1) return false;
-                }
-                saved.colors[i] = {color[0].get<float>(), color[1].get<float>(), color[2].get<float>(), color[3].get<float>()};
+                const auto parsedColor = ParseColor(color);
+                if (!parsedColor) return false;
+                saved.colors[i] = *parsedColor;
             }
             if (item["colors"].size() == Themes::kLegacyPaletteSize) {
                 ConfigData config{};
@@ -294,17 +291,19 @@ namespace {
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
                      if (!j.contains("theme") || !j["theme"].is_object()) return;
                      const auto fields = Themes::Fields();
-                     for (size_t i = 0; i < Themes::kLegacyPaletteSize; ++i) {
-                         const auto& field = fields[i];
-                         const auto key = ThemeDiskKey(field.key);
-                         if (j["theme"].contains(key)) cfg.*field.member = JsonToColor(j["theme"][key], cfg.*field.member);
-                     }
+                     const auto& theme = j["theme"];
+                     const auto readColors = [&](size_t begin, size_t end) {
+                         for (size_t i = begin; i < end; ++i) {
+                             const auto& field = fields[i];
+                             const auto entry = theme.find(ThemeDiskKey(field.key));
+                             if (entry != theme.end()) {
+                                 if (const auto color = ParseColor(*entry)) cfg.*field.member = *color;
+                             }
+                         }
+                     };
+                     readColors(0, Themes::kLegacyPaletteSize);
                      Themes::CompleteLegacy(cfg);
-                     for (size_t i = Themes::kLegacyPaletteSize; i < fields.size(); ++i) {
-                         const auto& field = fields[i];
-                         const auto key = ThemeDiskKey(field.key);
-                         if (j["theme"].contains(key)) cfg.*field.member = JsonToColor(j["theme"][key], cfg.*field.member);
-                     }
+                     readColors(Themes::kLegacyPaletteSize, fields.size());
                  },
                  [](nlohmann::json& j, const ConfigData& cfg, SecretStore&) {
                      for (const auto& field : Themes::Fields())
