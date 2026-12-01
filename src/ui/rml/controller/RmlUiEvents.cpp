@@ -470,10 +470,9 @@ void RmlUiController::HandleInput(Rml::Element* target) {
     // Update their values without replacing the focused control.
     const std::string value = ControlValue(target);
     if (key == "settings_search") {
-        if (value != m_settingsSearch) {
-            m_settingsSearch = value;
-            m_deferredSelectRebuild = true;
-        }
+        // The settings hash already tracks the query. Do not request a
+        // structural overlay/dashboard rebuild on every keystroke.
+        m_settingsSearch = value;
         return;
     }
     if (key.rfind("theme_", 0) == 0) {

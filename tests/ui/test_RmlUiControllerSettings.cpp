@@ -730,10 +730,28 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     EXPECT_EQ(links.size(), 12u);
     auto* search = dynamic_cast<Rml::ElementFormControl*>(root->QuerySelector("[data-setting='settings_search']"));
     ASSERT_NE(search, nullptr);
-    search->SetValue("lifetime");
-    search->DispatchEvent("change", {});
+    const auto center = search->GetAbsoluteOffset() + Rml::Vector2f(search->GetOffsetWidth() * .5f, search->GetOffsetHeight() * .5f);
+    const LPARAM pos = MAKELPARAM(static_cast<int>(center.x), static_cast<int>(center.y));
+    controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+    controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, pos);
+    ASSERT_EQ(RmlContext(controller)->GetFocusElement(), search);
+    std::string expected;
+    for (char ch : std::string("lifetimex")) {
+        expected += ch;
+        controller.ProcessWindowMessage(nullptr, WM_CHAR, static_cast<WPARAM>(ch), 0);
+        EXPECT_EQ(search->GetValue(), expected);
+        EXPECT_FALSE(HasDeferredSelectRebuild(controller));
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        ASSERT_EQ(RmlContext(controller)->GetFocusElement(), search);
+        EXPECT_EQ(search->GetValue(), expected);
+    }
+    controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_BACK, 0);
+    controller.ProcessWindowMessage(nullptr, WM_KEYUP, VK_BACK, 0);
     controller.Update(Config::Read(), false);
     controller.Render();
+    EXPECT_EQ(search->GetValue(), "lifetime");
+    ASSERT_EQ(RmlContext(controller)->GetFocusElement(), search);
     root = SettingsRoot(controller);
     links.clear();
     root->QuerySelectorAll(links, "[data-action='settings-page']");

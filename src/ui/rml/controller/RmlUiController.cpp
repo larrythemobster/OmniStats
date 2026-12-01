@@ -246,6 +246,13 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         }
         return true;
     }
+    // The overlay can be shown without activation. A user click in an
+    // interactive window must also establish native keyboard focus before
+    // RmlUi focuses a text field; otherwise Windows may send keys elsewhere.
+    if (message == WM_LBUTTONDOWN && hwnd && WantsInteraction() && IsWindowVisible(hwnd) &&
+        IsWindowEnabled(hwnd) && GetFocus() != hwnd) {
+        SetFocus(hwnd);
+    }
     const bool handled = RmlInputWin32::ProcessWindowMessage(m_context, hwnd, message, wParam, lParam);
     // Hover/focus/scroll state can change RmlUi pseudo-classes without touching
     // application data, so any input consumed by RmlUi requests a new frame.
