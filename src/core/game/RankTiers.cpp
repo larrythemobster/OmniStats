@@ -54,21 +54,11 @@ std::string RankTiers::GetRankTierForPlaylistMmr(std::string_view playlist, int 
 }
 
 std::string RankTiers::RankTierName(int tier, int division) {
-    static constexpr std::array<const char*, 23> kTiers = {
-        "Unranked", "Bronze I", "Bronze II", "Bronze III",
-        "Silver I", "Silver II", "Silver III",
-        "Gold I", "Gold II", "Gold III",
-        "Platinum I", "Platinum II", "Platinum III",
-        "Diamond I", "Diamond II", "Diamond III",
-        "Champion I", "Champion II", "Champion III",
-        "Grand Champion I", "Grand Champion II", "Grand Champion III",
-        "Supersonic Legend"};
-    if (tier < 0 || static_cast<size_t>(tier) >= kTiers.size()) return "Unranked";
-    std::string result = kTiers[static_cast<size_t>(tier)];
+    if (tier < 0 || static_cast<size_t>(tier) >= kRankTierNames.size()) return "Unranked";
+    std::string result = kRankTierNames[static_cast<size_t>(tier)];
     if (tier > 0 && tier < 22 && division >= 0 && division < 4) {
-        static constexpr std::array<const char*, 4> kDivisions = {"I", "II", "III", "IV"};
-        result += " Div ";
-        result += kDivisions[static_cast<size_t>(division)];
+        result += ' ';
+        result += kRankDivisionNames[static_cast<size_t>(division)];
     }
     return result;
 }
