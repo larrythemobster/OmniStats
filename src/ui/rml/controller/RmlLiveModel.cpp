@@ -142,10 +142,32 @@ bool RmlLiveModel::Create(Rml::Context* context) {
 void RmlLiveModel::Reset() {
     m_handle = {};
     m_bound = false;
+    m_lastInput.reset();
 }
 
 void RmlLiveModel::Dirty(const char* name) {
     if (m_bound) m_handle.DirtyVariable(name);
+}
+
+bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config) {
+    const bool crossbarSpeed = config.crossbar_display_mode == "speed";
+    const auto& next = *snapshot;
+    const bool unchanged = m_lastInput &&
+                           m_lastImperial == config.imperial_units &&
+                           m_lastCrossbarSpeed == crossbarSpeed &&
+                           m_lastInput->currentMatch == next.currentMatch &&
+                           m_lastInput->sessionTotals == next.sessionTotals &&
+                           m_lastInput->matchFinalized == next.matchFinalized &&
+                           m_lastInput->lastGoalSpeed == next.lastGoalSpeed &&
+                           m_lastInput->lastGoalSpeedSelf == next.lastGoalSpeedSelf &&
+                           m_lastInput->arenaName == next.arenaName &&
+                           m_lastInput->inMatch == next.inMatch;
+    m_lastInput = std::move(snapshot);
+    if (unchanged) return false;
+
+    m_lastImperial = config.imperial_units;
+    m_lastCrossbarSpeed = crossbarSpeed;
+    return SetValues(ComputeLiveValues(*m_lastInput, config));
 }
 
 bool RmlLiveModel::SetValues(LiveValues values) {

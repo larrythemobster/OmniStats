@@ -48,6 +48,8 @@ struct SessionTotals {
 
     int teamGoals = 0;          // Total goals scored by user's team this session
     int goalParticipations = 0; // User goals + user assists, clamped per match
+
+    bool operator==(const SessionTotals&) const = default;
 };
 
 struct SessionMmrPoint {

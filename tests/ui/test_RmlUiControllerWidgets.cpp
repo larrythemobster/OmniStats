@@ -395,3 +395,49 @@ TEST_F(RmlUiControllerStateTest, RenderFrameRetainsPublishedLiveStateUntilNextUp
     EXPECT_EQ(Snapshot(controller).live->sessionGamemodes.at("2v2").wins, 2);
     EXPECT_EQ(frame->sessionTotals.wins, 1);
 }
+
+TEST(RmlLiveModelTest, RefreshTracksStatisticsAndFormattingOptions) {
+    RmlLiveModel model;
+    ConfigData config;
+    config.imperial_units = false;
+    config.crossbar_display_mode = "raw";
+    LiveMatchSnapshot initial;
+    initial.inMatch = true;
+    initial.arenaName = "DFH Stadium";
+    initial.lastGoalSpeed = 160.0f;
+    initial.lastGoalSpeedSelf = 143.0f;
+    initial.currentMatch.boostPickedUpSelf = 25;
+    initial.currentMatch.maxImpactForce = 1000.0f;
+    initial.currentMatch.demosSelf = 2;
+    auto publish = [&](const LiveMatchSnapshot& snapshot) {
+        return model.Refresh(std::make_shared<const LiveMatchSnapshot>(snapshot), config);
+    };
+    EXPECT_TRUE(publish(initial));
+    EXPECT_EQ(model.Values().last_goal_speed, "160 kph | 143 kph");
+    EXPECT_EQ(model.Values().session_boost, "25");
+
+    initial.timeSeconds = 299.0f;
+    initial.roster["Steam|other"].mmr = 1200;
+    EXPECT_FALSE(publish(initial));
+    config.imperial_units = true;
+    EXPECT_TRUE(publish(initial));
+    EXPECT_EQ(model.Values().last_goal_speed, "99 mph | 89 mph");
+    const auto raw = model.Values().match_hardest_crossbar;
+    config.crossbar_display_mode = "speed";
+    EXPECT_TRUE(publish(initial));
+    EXPECT_NE(model.Values().match_hardest_crossbar, raw);
+    initial.currentMatch.demosSelf = 3;
+    EXPECT_TRUE(publish(initial));
+    EXPECT_EQ(model.Values().demo_game_count, "3-0");
+    initial.matchFinalized = true;
+    EXPECT_TRUE(publish(initial));
+    EXPECT_EQ(model.Values().session_boost, "0");
+    EXPECT_EQ(model.Values().demo_session_count, "0-0");
+    initial.sessionTotals.wins = 1;
+    EXPECT_TRUE(publish(initial));
+    EXPECT_EQ(model.Values().session_record, ComputeLiveValues(initial, config).session_record);
+    initial.inMatch = false;
+    EXPECT_TRUE(publish(initial));
+    EXPECT_EQ(model.Values().dashboard_status, "WAITING IN LOBBY");
+    EXPECT_FALSE(publish(initial));
+}

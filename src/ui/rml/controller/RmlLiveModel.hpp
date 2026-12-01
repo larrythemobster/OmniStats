@@ -8,6 +8,7 @@
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Types.h>
 
+#include <memory>
 #include <string>
 
 #include "core/config/Config.hpp"
@@ -70,12 +71,16 @@ class RmlLiveModel {
     }
 
     // Returns true when any bound value changed.
-    bool SetValues(LiveValues values);
+    bool Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config);
 
   private:
+    bool SetValues(LiveValues values);
     void Dirty(const char* name);
 
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
     LiveValues m_values;
+    std::shared_ptr<const LiveMatchSnapshot> m_lastInput;
+    bool m_lastImperial = false;
+    bool m_lastCrossbarSpeed = false;
 };

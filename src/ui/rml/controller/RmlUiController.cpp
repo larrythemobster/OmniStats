@@ -1086,7 +1086,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
 
     if (leafGameChanged || primeStructure) {
         // Bound text views re-evaluate only for the variables marked dirty here.
-        bool changed = m_liveModel.SetValues(ComputeLiveValues(*m_snap.live, m_config));
+        bool changed = m_liveModel.Refresh(m_snap.live, m_config);
         if (changed) m_renderDirty = true;
     }
 

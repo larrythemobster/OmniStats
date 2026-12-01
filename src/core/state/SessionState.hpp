@@ -86,6 +86,8 @@ struct MatchStats {
     int ownGoalsSelf = 0;
     int boostPickedUp = 0;
     int boostPickedUpSelf = 0;
+
+    bool operator==(const MatchStats&) const = default;
 };
 
 struct DemolitionCounts {
