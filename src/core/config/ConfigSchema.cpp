@@ -62,50 +62,112 @@ namespace {
         return ColorRGBA{j[0].get<float>(), j[1].get<float>(), j[2].get<float>(), j[3].get<float>()};
     }
 
-    static void ReadContainerVisibility(const nlohmann::json& jv, OverlayLayout::ContainerConfig::Visibility& vis) {
-        if (jv.contains("mode")) {
-            if (jv["mode"].is_string()) {
-                vis.mode = OverlayLayout::VisibilityModeFromConfigString(jv["mode"].get<std::string>());
-            } else if (jv["mode"].is_number_integer()) {
-                vis.mode = static_cast<OverlayLayout::VisibilityMode>(jv["mode"].get<int>());
-            } else {
-                vis.mode = OverlayLayout::Visibility::KeyHeld;
+    template <typename T>
+    static bool ReadLayoutValue(const nlohmann::json& j, T& value) {
+        if constexpr (std::is_same_v<T, OverlayLayout::VisibilityMode>) {
+            value = j.is_string()           ? OverlayLayout::VisibilityModeFromConfigString(j.get<std::string>())
+                    : j.is_number_integer() ? static_cast<T>(j.get<int>())
+                                            : OverlayLayout::Visibility::KeyHeld;
+        } else if constexpr (std::is_same_v<T, OverlayLayout::VisibilityEvent>) {
+            value = j.is_string()           ? OverlayLayout::VisibilityEventFromConfigString(j.get<std::string>())
+                    : j.is_number_integer() ? static_cast<T>(j.get<int>())
+                                            : OverlayLayout::Visibility::FirstCountdown;
+        } else if constexpr (std::is_same_v<T, DashboardLayout::WidgetId> || std::is_same_v<T, DashboardLayout::Zone>) {
+            if (!j.is_string()) return false;
+            if constexpr (std::is_same_v<T, DashboardLayout::WidgetId>)
+                value = DashboardLayout::WidgetIdFromConfigString(j.get<std::string>());
+            else
+                value = DashboardLayout::ZoneFromConfigString(j.get<std::string>());
+        } else if constexpr (std::is_same_v<T, std::vector<DashboardLayout::WidgetId>>) {
+            if (!j.is_array()) return false;
+            value.clear();
+            for (const auto& entry : j) {
+                if (entry.is_string()) value.push_back(DashboardLayout::WidgetIdFromConfigString(entry.get<std::string>()));
             }
+        } else {
+            const bool valid = std::is_same_v<T, bool>          ? j.is_boolean()
+                               : std::is_same_v<T, std::string> ? j.is_string()
+                               : std::is_integral_v<T>          ? j.is_number_integer()
+                                                                : j.is_number();
+            if (!valid) return false;
+            value = j.get<T>();
         }
-        if (jv.contains("event")) {
-            if (jv["event"].is_string()) {
-                vis.event = OverlayLayout::VisibilityEventFromConfigString(jv["event"].get<std::string>());
-            } else if (jv["event"].is_number_integer()) {
-                vis.event = static_cast<OverlayLayout::VisibilityEvent>(jv["event"].get<int>());
-            } else {
-                vis.event = OverlayLayout::Visibility::FirstCountdown;
+        return true;
+    }
+
+    static auto ReadLayoutFields(const nlohmann::json& j) {
+        return [&j](const char* key, auto& value, const char* legacyKey = nullptr) {
+            const auto entry = j.find(key);
+            if (entry != j.end() && ReadLayoutValue(*entry, value)) return;
+            if (legacyKey) {
+                const auto legacy = j.find(legacyKey);
+                if (legacy != j.end()) ReadLayoutValue(*legacy, value);
             }
-        }
-        if (jv.contains("seconds") && jv["seconds"].is_number_integer()) {
-            vis.seconds = jv["seconds"].get<int>();
-        }
-        if (jv.contains("also_while_key_held") && jv["also_while_key_held"].is_boolean()) {
-            vis.alsoWhileKeyHeld = jv["also_while_key_held"].get<bool>();
-        } else if (jv.contains("alsoWhileKeyHeld") && jv["alsoWhileKeyHeld"].is_boolean()) {
-            vis.alsoWhileKeyHeld = jv["alsoWhileKeyHeld"].get<bool>();
-        }
-        if (jv.contains("hide_during_replay") && jv["hide_during_replay"].is_boolean()) {
-            vis.hideDuringReplay = jv["hide_during_replay"].get<bool>();
-        } else if (jv.contains("hideDuringReplay") && jv["hideDuringReplay"].is_boolean()) {
-            vis.hideDuringReplay = jv["hideDuringReplay"].get<bool>();
-        }
+        };
+    }
+
+    static auto WriteLayoutFields(nlohmann::json& j) {
+        return [&j](const char* key, const auto& value, const char* = nullptr) {
+            using T = std::remove_cvref_t<decltype(value)>;
+            if constexpr (std::is_enum_v<T>) {
+                j[key] = ToConfigString(value);
+            } else if constexpr (std::is_same_v<T, std::vector<DashboardLayout::WidgetId>>) {
+                auto& array = j[key] = nlohmann::json::array();
+                for (auto widget : value)
+                    array.push_back(DashboardLayout::ToConfigString(widget));
+            } else {
+                j[key] = value;
+            }
+        };
+    }
+
+    static void VisibilityFields(auto& vis, auto field) {
+        field("mode", vis.mode);
+        field("event", vis.event);
+        field("seconds", vis.seconds);
+        field("also_while_key_held", vis.alsoWhileKeyHeld, "alsoWhileKeyHeld");
+        field("hide_during_replay", vis.hideDuringReplay, "hideDuringReplay");
+    }
+
+    static void ReadContainerVisibility(const nlohmann::json& j, OverlayLayout::Visibility& vis) {
+        VisibilityFields(vis, ReadLayoutFields(j));
         OverlayLayout::Sanitize(vis);
     }
 
-    static nlohmann::json ContainerVisibilityToJson(const OverlayLayout::ContainerConfig::Visibility& vis) {
-        auto sanitized = vis;
-        OverlayLayout::Sanitize(sanitized);
-        return {
-            {"mode", OverlayLayout::ToConfigString(sanitized.mode)},
-            {"event", OverlayLayout::ToConfigString(sanitized.event)},
-            {"seconds", sanitized.seconds},
-            {"also_while_key_held", sanitized.alsoWhileKeyHeld},
-            {"hide_during_replay", sanitized.hideDuringReplay}};
+    static nlohmann::json ContainerVisibilityToJson(OverlayLayout::Visibility vis) {
+        OverlayLayout::Sanitize(vis);
+        nlohmann::json j;
+        VisibilityFields(vis, WriteLayoutFields(j));
+        return j;
+    }
+
+    static void PlacementFields(auto& placement, auto field) {
+        field("id", placement.id);
+        field("zone", placement.zone);
+        field("order", placement.order);
+        field("height", placement.height);
+        field("collapsed", placement.collapsed);
+        field("enabled", placement.enabled);
+    }
+
+    static void ContainerFields(auto& container, auto field) {
+        field("id", container.id);
+        field("x", container.x);
+        field("y", container.y);
+        field("w", container.w);
+        field("h", container.h);
+        field("widgets", container.widgets);
+    }
+
+    static void DashboardFields(auto& layout, auto field) {
+        field("version", layout.version);
+        field("left_column_weight", layout.leftColumnWeight);
+    }
+
+    static void OverlayFields(auto& layout, auto field) {
+        field("version", layout.version);
+        field("toolbox_open", layout.toolboxOpen);
+        field("disabled_widgets", layout.disabledWidgets);
     }
 
     enum FieldUse { Stored = 0,
@@ -358,19 +420,13 @@ namespace {
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
                      if (!j.contains("dashboard_layout") || !j["dashboard_layout"].is_object()) return;
                      const auto& jl = j["dashboard_layout"];
-                     if (jl.contains("version") && jl["version"].is_number_integer()) cfg.dashboard_layout.version = jl["version"].get<int>();
-                     if (jl.contains("left_column_weight") && jl["left_column_weight"].is_number()) cfg.dashboard_layout.leftColumnWeight = jl["left_column_weight"].get<float>();
+                     DashboardFields(cfg.dashboard_layout, ReadLayoutFields(jl));
                      if (jl.contains("widgets") && jl["widgets"].is_array()) {
                          cfg.dashboard_layout.widgets.clear();
                          for (const auto& jw : jl["widgets"]) {
                              if (!jw.is_object()) continue;
                              DashboardLayout::WidgetPlacement w;
-                             if (jw.contains("id") && jw["id"].is_string()) w.id = DashboardLayout::WidgetIdFromConfigString(jw["id"].get<std::string>());
-                             if (jw.contains("zone") && jw["zone"].is_string()) w.zone = DashboardLayout::ZoneFromConfigString(jw["zone"].get<std::string>());
-                             if (jw.contains("order") && jw["order"].is_number_integer()) w.order = jw["order"].get<int>();
-                             if (jw.contains("height") && jw["height"].is_number()) w.height = jw["height"].get<float>();
-                             if (jw.contains("collapsed") && jw["collapsed"].is_boolean()) w.collapsed = jw["collapsed"].get<bool>();
-                             if (jw.contains("enabled") && jw["enabled"].is_boolean()) w.enabled = jw["enabled"].get<bool>();
+                             PlacementFields(w, ReadLayoutFields(jw));
                              cfg.dashboard_layout.widgets.push_back(w);
                          }
                      }
@@ -378,16 +434,12 @@ namespace {
                  },
                  [](nlohmann::json& j, const ConfigData& cfg, SecretStore&) {
                      nlohmann::json jl;
-                     jl["version"] = cfg.dashboard_layout.version;
-                     jl["left_column_weight"] = cfg.dashboard_layout.leftColumnWeight;
+                     DashboardFields(cfg.dashboard_layout, WriteLayoutFields(jl));
                      nlohmann::json jw_arr = nlohmann::json::array();
                      for (const auto& w : cfg.dashboard_layout.widgets) {
-                         jw_arr.push_back({{"id", DashboardLayout::ToConfigString(w.id)},
-                                           {"zone", DashboardLayout::ToConfigString(w.zone)},
-                                           {"order", w.order},
-                                           {"height", w.height},
-                                           {"collapsed", w.collapsed},
-                                           {"enabled", w.enabled}});
+                         nlohmann::json placement;
+                         PlacementFields(w, WriteLayoutFields(placement));
+                         jw_arr.push_back(std::move(placement));
                      }
                      jl["widgets"] = jw_arr;
                      j["dashboard_layout"] = jl;
@@ -397,29 +449,14 @@ namespace {
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
                      if (!j.contains("overlay_layout") || !j["overlay_layout"].is_object()) return;
                      const auto& jl = j["overlay_layout"];
-                     if (jl.contains("version") && jl["version"].is_number_integer()) cfg.overlay_layout.version = jl["version"].get<int>();
-                     if (jl.contains("toolbox_open") && jl["toolbox_open"].is_boolean()) cfg.overlay_layout.toolboxOpen = jl["toolbox_open"].get<bool>();
                      cfg.overlay_layout.disabledWidgets.clear();
-                     if (jl.contains("disabled_widgets") && jl["disabled_widgets"].is_array()) {
-                         for (const auto& widget : jl["disabled_widgets"]) {
-                             if (widget.is_string()) cfg.overlay_layout.disabledWidgets.push_back(DashboardLayout::WidgetIdFromConfigString(widget.get<std::string>()));
-                         }
-                     }
+                     OverlayFields(cfg.overlay_layout, ReadLayoutFields(jl));
                      if (jl.contains("containers") && jl["containers"].is_array()) {
                          cfg.overlay_layout.containers.clear();
                          for (const auto& jc : jl["containers"]) {
                              if (!jc.is_object()) continue;
                              OverlayLayout::ContainerConfig c;
-                             if (jc.contains("id") && jc["id"].is_string()) c.id = jc["id"].get<std::string>();
-                             if (jc.contains("x") && jc["x"].is_number()) c.x = jc["x"].get<float>();
-                             if (jc.contains("y") && jc["y"].is_number()) c.y = jc["y"].get<float>();
-                             if (jc.contains("w") && jc["w"].is_number()) c.w = jc["w"].get<float>();
-                             if (jc.contains("h") && jc["h"].is_number()) c.h = jc["h"].get<float>();
-                             if (jc.contains("widgets") && jc["widgets"].is_array()) {
-                                 for (const auto& jw : jc["widgets"]) {
-                                     if (jw.is_string()) c.widgets.push_back(DashboardLayout::WidgetIdFromConfigString(jw.get<std::string>()));
-                                 }
-                             }
+                             ContainerFields(c, ReadLayoutFields(jc));
                              if (jc.contains("visibility") && jc["visibility"].is_object()) {
                                  ReadContainerVisibility(jc["visibility"], c.visibility);
                              }
@@ -440,11 +477,7 @@ namespace {
                  },
                  [](nlohmann::json& j, const ConfigData& cfg, SecretStore&) {
                      nlohmann::json jol;
-                     jol["version"] = cfg.overlay_layout.version;
-                     jol["toolbox_open"] = cfg.overlay_layout.toolboxOpen;
-                     jol["disabled_widgets"] = nlohmann::json::array();
-                     for (auto widget : cfg.overlay_layout.disabledWidgets)
-                         jol["disabled_widgets"].push_back(DashboardLayout::ToConfigString(widget));
+                     OverlayFields(cfg.overlay_layout, WriteLayoutFields(jol));
                      nlohmann::json jwv = nlohmann::json::object();
                      for (const auto& [wid, vis] : cfg.overlay_layout.widgetVisibility) {
                          jwv[DashboardLayout::ToConfigString(wid)] = ContainerVisibilityToJson(vis);
@@ -453,15 +486,7 @@ namespace {
                      nlohmann::json jc_arr = nlohmann::json::array();
                      for (const auto& c : cfg.overlay_layout.containers) {
                          nlohmann::json jc;
-                         jc["id"] = c.id;
-                         jc["x"] = c.x;
-                         jc["y"] = c.y;
-                         jc["w"] = c.w;
-                         jc["h"] = c.h;
-                         nlohmann::json jw_arr2 = nlohmann::json::array();
-                         for (auto w : c.widgets)
-                             jw_arr2.push_back(DashboardLayout::ToConfigString(w));
-                         jc["widgets"] = jw_arr2;
+                         ContainerFields(c, WriteLayoutFields(jc));
                          jc["visibility"] = ContainerVisibilityToJson(c.visibility);
                          jc_arr.push_back(jc);
                      }

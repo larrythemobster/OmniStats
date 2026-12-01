@@ -1,6 +1,8 @@
 #include "ui/config/WidgetSettings.hpp"
 #include <gtest/gtest.h>
 #include "core/config/Config.hpp"
+#include "core/config/ConfigSchema.hpp"
+#include "core/config/SecretStore.hpp"
 #include "utils/Storage.hpp"
 #include <fstream>
 #include <filesystem>
@@ -993,4 +995,38 @@ TEST_F(ConfigTest, UnreadableConfigIsNeverReplacedWithDefaults) {
 
     Config::Load();
     EXPECT_EQ(Config::Read().port, 45678);
+}
+
+TEST(ConfigSchemaTest, NestedLayoutFieldsKeepCanonicalKeysAndLegacyVisibility) {
+    using json = nlohmann::json;
+    ConfigData config;
+    SecretStore secrets;
+    auto input = ConfigSchema::Encode(config, secrets);
+    auto& dashboard = input["dashboard_layout"];
+    dashboard["left_column_weight"] = 0.625;
+    dashboard["widgets"][0]["height"] = 176.5;
+    dashboard["widgets"][0]["collapsed"] = true;
+    auto& overlay = input["overlay_layout"];
+    overlay["toolbox_open"] = true;
+    overlay["disabled_widgets"] = {"previous_games", 17};
+    overlay["containers"] = json::array({{{"id", "lobby_ranks"}, {"x", 636.25}, {"y", 779.5}, {"w", 0.0}, {"h", 0.0}, {"widgets", {"lobby_ranks", 42}}, {"visibility", {{"mode", 2}, {"event", 3}, {"seconds", 12}, {"alsoWhileKeyHeld", false}, {"hideDuringReplay", true}}}}});
+    overlay["widget_visibility"] = {
+        {"lobby_ranks", {{"mode", "always_visible"}, {"event", "first_countdown"}, {"seconds", 8}, {"also_while_key_held", true}, {"alsoWhileKeyHeld", false}, {"hide_during_replay", "invalid"}, {"hideDuringReplay", true}}}};
+    bool needsSave = false;
+    bool needsLegacyMigration = false;
+    ConfigSchema::Decode(input, config, secrets, needsSave, needsLegacyMigration);
+    const auto encoded = ConfigSchema::Encode(config, secrets);
+    const auto& saved = encoded["overlay_layout"];
+    EXPECT_EQ(saved["disabled_widgets"], json::array({"previous_games"}));
+    EXPECT_EQ(saved["toolbox_open"], true);
+    ASSERT_EQ(saved["containers"].size(), 1u);
+    const json expectedContainer = {
+        {"id", "lobby_ranks"}, {"x", 636.25}, {"y", 779.5}, {"w", 0.0}, {"h", 0.0}, {"widgets", {"lobby_ranks"}}, {"visibility", {{"mode", "after_event"}, {"event", "goal"}, {"seconds", 12}, {"also_while_key_held", false}, {"hide_during_replay", true}}}};
+    EXPECT_EQ(saved["containers"][0], expectedContainer);
+    const json expectedVisibility = {{"mode", "always_visible"}, {"event", "first_countdown"}, {"seconds", 8}, {"also_while_key_held", true}, {"hide_during_replay", true}};
+    EXPECT_EQ(saved["widget_visibility"]["lobby_ranks"], expectedVisibility);
+    EXPECT_EQ(encoded["dashboard_layout"], dashboard);
+    ConfigData reloaded;
+    ConfigSchema::Decode(encoded, reloaded, secrets, needsSave, needsLegacyMigration);
+    EXPECT_EQ(ConfigSchema::Encode(reloaded, secrets), encoded);
 }

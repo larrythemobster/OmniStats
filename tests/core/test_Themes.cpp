@@ -163,7 +163,9 @@ TEST_F(SavedThemesTest, InvalidSavedPaletteIsPreservedOnSave) {
     outOfRange[4][0] = 1.01;
     auto notNumeric = colors;
     notNumeric[4][0] = nullptr;
-    for (const auto& invalidColors : {incomplete, outOfRange, notNumeric}) {
+    auto extraChannel = colors;
+    extraChannel[4].push_back(0);
+    for (const auto& invalidColors : {incomplete, outOfRange, notNumeric, extraChannel}) {
         file["custom_themes"] = {{{"name", "broken"}, {"colors", invalidColors}}};
         const auto invalid = file["custom_themes"];
         WriteFile(file);
