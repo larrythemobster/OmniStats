@@ -17,6 +17,15 @@ using namespace TelemetryReducerDetail;
 
 namespace TelemetryReducerDetail {
 
+    std::optional<LocalPreMatchMmrSnapshot> SnapshotLocalMmr(const MatchState& state) {
+        if (state.myPrimaryId.empty()) return std::nullopt;
+        const auto player = state.roster.find(state.myPrimaryId);
+        if (player == state.roster.end() || player->second.playlists.empty()) return std::nullopt;
+        return LocalPreMatchMmrSnapshot{
+            .playlistMmrs = player->second.playlists,
+            .playlistMatches = player->second.playlistMatches};
+    }
+
     void CapturePreMatchMmr(MatchState& state) {
         const std::string& matchGuid = state.matchGuid;
         if (matchGuid.empty() ||
@@ -223,16 +232,7 @@ namespace TelemetryReducerDetail {
                     state.inMatch && previousIsNonRecordable && newPlaylistId != currentPlaylistId;
 
                 if (nonRecordableToDifferentPlaylist) {
-                    LocalPreMatchMmrSnapshot initialMmrSnapshot;
-                    bool hasInitialMmrSnapshot = false;
-                    if (!state.myPrimaryId.empty()) {
-                        const auto playerIt = state.roster.find(state.myPrimaryId);
-                        if (playerIt != state.roster.end() && !playerIt->second.playlists.empty()) {
-                            initialMmrSnapshot.playlistMmrs = playerIt->second.playlists;
-                            initialMmrSnapshot.playlistMatches = playerIt->second.playlistMatches;
-                            hasInitialMmrSnapshot = true;
-                        }
-                    }
+                    auto initialMmrSnapshot = SnapshotLocalMmr(state);
 
                     const std::string matchGuid = state.matchGuid;
                     const std::string currentArena = state.arenaName;
@@ -244,8 +244,8 @@ namespace TelemetryReducerDetail {
                     state.matchGuid = matchGuid;
                     state.uiMatchGuid = matchGuid;
                     state.missingGuidAssociationBlockedByReconnect = false;
-                    if (hasInitialMmrSnapshot) {
-                        state.preMatchMmrByGuid.emplace(matchGuid, std::move(initialMmrSnapshot));
+                    if (initialMmrSnapshot) {
+                        state.preMatchMmrByGuid.emplace(matchGuid, std::move(*initialMmrSnapshot));
                     }
                     state.ResetTiming();
                     state.roundActive = false;

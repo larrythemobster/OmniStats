@@ -37,6 +37,17 @@ ReducerContext MakeReducerContext(const UIState& ui, const ReducerSettings& sett
 
 namespace TelemetryReducerDetail {
 
+    void ResetUiMatchTimeline(MatchState& state, int64_t nowMs) {
+        state.lastMatchStartMs = nowMs;
+        state.firstCountdownOfMatchMs = 0;
+        state.lastCountdownMs = 0;
+        state.lastGoalMs = 0;
+        state.lastMatchEndMs = 0;
+        state.lastPodiumMs = 0;
+        state.inGoalReplay = false;
+        state.countdownSeenThisRound = false;
+    }
+
     bool AcceptsUiMatchEvent(MatchState& state, const std::string& incomingGuid, int64_t nowMs) {
         if (state.nonLiveReplayActive) return false;
         if (!incomingGuid.empty()) {
@@ -50,14 +61,7 @@ namespace TelemetryReducerDetail {
             }
             if ((!state.uiMatchGuid.empty() && incomingGuid != state.uiMatchGuid) ||
                 state.matchFinalized) {
-                state.lastMatchStartMs = nowMs;
-                state.firstCountdownOfMatchMs = 0;
-                state.lastCountdownMs = 0;
-                state.lastGoalMs = 0;
-                state.lastMatchEndMs = 0;
-                state.lastPodiumMs = 0;
-                state.inGoalReplay = false;
-                state.countdownSeenThisRound = false;
+                ResetUiMatchTimeline(state, nowMs);
             }
             state.uiMatchGuid = incomingGuid;
             return true;
@@ -191,24 +195,15 @@ SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
                     effects.closeSessionIfInactiveAtUnix = context.nowUnix;
                 }
 
-                LocalPreMatchMmrSnapshot initialMmrSnapshot;
-                bool hasInitialMmrSnapshot = false;
-                if (!state.myPrimaryId.empty()) {
-                    const auto playerIt = state.roster.find(state.myPrimaryId);
-                    if (playerIt != state.roster.end() && !playerIt->second.playlists.empty()) {
-                        initialMmrSnapshot.playlistMmrs = playerIt->second.playlists;
-                        initialMmrSnapshot.playlistMatches = playerIt->second.playlistMatches;
-                        hasInitialMmrSnapshot = true;
-                    }
-                }
+                auto initialMmrSnapshot = SnapshotLocalMmr(state);
 
                 const std::string currentArena = state.arenaName;
                 state.ResetMatch(currentArena);
                 state.activeMatchGeneration = ++state.nextMatchGeneration;
                 state.matchGuid = incomingGuid;
                 state.missingGuidAssociationBlockedByReconnect = false;
-                if (hasInitialMmrSnapshot) {
-                    state.preMatchMmrByGuid.emplace(incomingGuid, std::move(initialMmrSnapshot));
+                if (initialMmrSnapshot) {
+                    state.preMatchMmrByGuid.emplace(incomingGuid, std::move(*initialMmrSnapshot));
                 }
                 state.roundActive = false;
                 state.autoSwitchedPlaylistCategory = MmrCategory::Best;
@@ -233,14 +228,7 @@ SideEffects TelemetryReducer::ReduceInPlace(MatchState& state,
             if (!isSameActiveUiGuid) {
                 if (startsNewLifecycle || wasFinalized || hadPriorUiCountdown ||
                     (hasIncomingGuid && !state.uiMatchGuid.empty() && incomingGuid != state.uiMatchGuid)) {
-                    state.lastMatchStartMs = nowMs;
-                    state.firstCountdownOfMatchMs = 0;
-                    state.lastCountdownMs = 0;
-                    state.lastGoalMs = 0;
-                    state.lastMatchEndMs = 0;
-                    state.lastPodiumMs = 0;
-                    state.inGoalReplay = false;
-                    state.countdownSeenThisRound = false;
+                    ResetUiMatchTimeline(state, nowMs);
                 } else {
                     state.lastMatchStartMs = nowMs;
                     state.inGoalReplay = false;

@@ -38,6 +38,7 @@ namespace TelemetryReducerDetail {
     void HandleMatchEnded(MatchState& state, const TelemetryEvents::MatchEndedEvent& ev, const ReducerContext& ctx, SideEffects& effects);
     void HandleMatchDestroyed(MatchState& state, const TelemetryEvents::MatchDestroyedEvent& ev, const ReducerContext& ctx, SideEffects& effects);
 
+    std::optional<LocalPreMatchMmrSnapshot> SnapshotLocalMmr(const MatchState& state);
     void CapturePreMatchMmr(MatchState& state);
     bool AttachTerminalGuidToCurrent(MatchState& state, const std::string& eventMatchGuid);
     void UpdateLifecycleSignals(MatchState& state, const TelemetryEvents::UpdateStateEvent& ev);
