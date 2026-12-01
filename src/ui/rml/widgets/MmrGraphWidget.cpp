@@ -72,7 +72,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     const auto rankTable = RankTiers::RankThresholdsForPlaylist(series.playlist);
 
     std::ostringstream header;
-    if (!config.second_monitor_mode && !snap.graphAccount.empty()) {
+    if (!snap.graphAccount.empty()) {
         header << "<div class='label'>Viewing " << Escape(snap.graphAccountLabel) << "</div>";
     }
     const std::string pan = showPanControls ? RenderGraphPanControlsImpl(window) : std::string{};

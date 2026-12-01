@@ -73,25 +73,12 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         std::string controls;
         if (dashboard) {
             const auto graphCategory = m_state ? m_state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
-            std::vector<SelectOption> accounts = {{"", "Active account"}};
-            if (m_accountsService) {
-                for (const auto& entry : m_accountsService->GetSnapshot().accounts) {
-                    const auto& record = entry.record;
-                    std::string accountId = record.primaryId;
-                    for (const auto& known : m_config.known_primary_ids)
-                        if (TrackedAccounts::CanonicalPrimaryId(known) == record.primaryId) {
-                            accountId = known;
-                            break;
-                        }
-                    accounts.push_back({accountId, TrackedAccounts::DisplayLabel(record)});
-                }
-            }
-            if (!m_snap.graphAccount.empty() && std::none_of(accounts.begin(), accounts.end(), [&](const auto& option) { return option.value == m_snap.graphAccount; }))
-                accounts.push_back({m_snap.graphAccount, m_snap.graphAccount});
-            controls = controlRow("Account", SelectControl("graph_account", accounts, m_snap.graphAccount, "compact-select"));
-            controls += controlRow("View", SelectControl("graph_mode", {{"session", "Session"}, {"lifetime", "Lifetime"}}, m_snap.showLifetimeGraph ? "lifetime" : "session", "compact-select graph-select"));
-            controls += controlRow("Playlist", Button("graph-follow", m_config.graph_follow_current_playlist ? "Auto: on" : "Auto: off", "ghost zoom-step") +
-                                                   SelectControl("graph_playlist", MmrCategoryOptions(false, m_config.show_extra_playlists), MmrCategoryToString(graphCategory), "compact-select graph-select") + RenderGraphPanControls());
+            std::string mode = m_snap.showLifetimeGraph ? "Lifetime" : "Session";
+            if (m_config.key_lifetime_graph > 0) mode += " (" + GetKeyDisplayName(m_config.key_lifetime_graph) + ")";
+            controls = "<div class='row widget-controls'><span class='label grow'>" + Escape(mode) + "</span>" +
+                       SelectControl("graph_playlist", MmrCategoryOptions(false, m_config.show_extra_playlists),
+                                     MmrCategoryToString(graphCategory), "compact-select graph-select") +
+                       RenderGraphPanControls() + "</div>";
         }
         if (!dashboard) return RenderMmrGraph(true, true);
         const auto& widgets = m_config.dashboard_layout.widgets;

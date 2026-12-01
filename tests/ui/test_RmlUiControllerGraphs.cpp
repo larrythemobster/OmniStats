@@ -485,7 +485,7 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
     EXPECT_NE(RenderGraph(controller).find("1010 MMR"), std::string::npos);
 }
 
-TEST_F(RmlUiControllerStateTest, DashboardGraphControlsSelectModeAndPlaylistWithoutChangingDefaults) {
+TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifetimeShortcut) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
     Config::Update([](ConfigData& c) {
@@ -493,6 +493,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphControlsSelectModeAndPlaylistWith
         c.graph_follow_current_playlist = true;
         c.graph_mmr_category = "2v2";
         c.graph_default_lifetime = false;
+        c.key_lifetime_graph = VK_F9;
         c.dashboard_layout = DashboardLayout::DefaultLayout();
     },
                    false);
@@ -506,25 +507,34 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphControlsSelectModeAndPlaylistWith
     const auto select = [&](const char* key) {
         return dynamic_cast<Rml::ElementFormControl*>(DashboardRoot(controller)->QuerySelector(std::string("[data-setting='") + key + "']"));
     };
-    ASSERT_NE(select("graph_account"), nullptr);
+    EXPECT_EQ(select("graph_account"), nullptr);
+    EXPECT_EQ(select("graph_mode"), nullptr);
+    EXPECT_EQ(DashboardRoot(controller)->QuerySelector("[data-action='graph-follow']"), nullptr);
     ASSERT_NE(select("graph_playlist"), nullptr);
+    auto* graphCard = DashboardRoot(controller)->QuerySelector("[data-widget='mmr-graph']");
+    ASSERT_NE(graphCard, nullptr);
+    Rml::ElementList controls;
+    graphCard->QuerySelectorAll(controls, ".widget-controls");
+    EXPECT_EQ(controls.size(), 1u);
+    EXPECT_NE(graphCard->GetInnerRML().find("Session (F9)"), std::string::npos);
     select("graph_playlist")->SetValue("1v1");
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::OneVOne);
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
     EXPECT_NE(RenderGraph(controller).find("1020 MMR"), std::string::npos);
-    ASSERT_NE(select("graph_mode"), nullptr);
-    select("graph_mode")->SetValue("lifetime");
+    InputManager::HandleHotKeyAction(*state, InputManager::HotKeyLifetimeGraph, true, false, nullptr);
     controller.Update(Config::Read(), false);
     EXPECT_TRUE(state->history.GetSnapshot()->showLifetimeGraph);
     EXPECT_FALSE(Config::Read().graph_default_lifetime);
-    auto* follow = DashboardRoot(controller)->QuerySelector("[data-action='graph-follow']");
-    ASSERT_NE(follow, nullptr);
-    Click(controller, follow);
-    controller.Update(Config::Read(), true);
-    EXPECT_FALSE(Config::Read().graph_follow_current_playlist);
-    EXPECT_EQ(Config::Read().graph_mmr_category, "1v1");
+    graphCard = DashboardRoot(controller)->QuerySelector("[data-widget='mmr-graph']");
+    ASSERT_NE(graphCard, nullptr);
+    EXPECT_NE(graphCard->GetInnerRML().find("Lifetime (F9)"), std::string::npos);
+    InputManager::HandleHotKeyAction(*state, InputManager::HotKeyLifetimeGraph, true, false, nullptr);
+    controller.Update(Config::Read(), false);
+    EXPECT_FALSE(state->history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_TRUE(Config::Read().graph_follow_current_playlist);
+    EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConfirmedRecovery) {

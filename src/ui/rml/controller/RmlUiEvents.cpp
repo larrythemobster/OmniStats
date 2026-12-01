@@ -328,15 +328,6 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         UpdateThemeProperties();
         RebuildSettings();
         ShowToast("Fonts reset to default.");
-    } else if (action == "graph-follow") {
-        const bool follow = !m_config.graph_follow_current_playlist;
-        Config::Update([&](ConfigData& c) {
-            c.graph_follow_current_playlist = follow;
-            if (!follow && m_state) c.graph_mmr_category = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
-        });
-        if (follow && m_state) m_state->ResumeGraphFollow();
-        m_config = Config::Read();
-        m_deferredSelectRebuild = true;
     } else if (action == "graph-pan-older") {
         PanGraph(-1);
     } else if (action == "graph-pan-newer") {
@@ -579,18 +570,6 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
             Config::Update([&](ConfigData& c) { c.graph_mmr_category = value; });
             m_config = Config::Read();
         }
-        m_deferredSelectRebuild = true;
-        return;
-    }
-    if (key == "graph_account" || key == "graph_mode") {
-        if (!m_state) return;
-        if (key == "graph_account") {
-            m_state->history.SetGraphAccount(value, !value.empty());
-            m_lastLifetimeHistoryPrimaryId.clear();
-        } else {
-            m_state->history.SetShowLifetimeGraph(value == "lifetime");
-        }
-        m_state->ui.graphOffset.store(0);
         m_deferredSelectRebuild = true;
         return;
     }

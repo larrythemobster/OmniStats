@@ -36,8 +36,8 @@ std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRender
         << SectionEnd();
 
     out << SectionStart("Personal MMR graph")
-        << ToggleControl("graph_default_lifetime", "Show lifetime graph by default", "Applies to the overlay and dashboard. The graph shortcut still switches views.", config.graph_default_lifetime)
-        << ToggleControl("graph_follow_current_playlist", "Follow current playlist", "", config.graph_follow_current_playlist)
+        << ToggleControl("graph_default_lifetime", "Show lifetime graph by default", "Applies to both display modes. Use the Session / lifetime graph shortcut in Controls to switch views temporarily.", config.graph_default_lifetime)
+        << ToggleControl("graph_follow_current_playlist", "Follow current playlist", "Manual playlist choices last until the next match when enabled.", config.graph_follow_current_playlist)
         << SelectRow("graph_mmr_category", "Default graph category", "", MmrCategoryOptions(false, config.show_extra_playlists), graphCategory, config.graph_follow_current_playlist)
         << SectionEnd();
 
