@@ -128,7 +128,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     constexpr float xMax = 95.0f;
     constexpr float yMin = 0.0f;
     constexpr float yMax = 100.0f;
-    const float plotHeight = std::max(1.0f, height - 30.0f);
+    const float plotHeight = std::max(1.0f, height - 2.0f);
     constexpr float labelRoom = 17.0f;
     // Give a partially visible upper division enough room for its entry label.
     if (!rankTable.empty() && plotHeight > labelRoom) {
@@ -148,7 +148,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     for (const auto& band : bands) {
         ColorRGBA tint = Format::RankColor(band.label);
         tint.a = band.index % 2 == 0 ? 0.10f : 0.17f;
-        out << "<div class='graph-band' style='left:" << xMin << "%;width:" << (xMax - xMin) << "%;top:" << band.topPct
+        out << "<div class='graph-band' style='left:0;width:100%;top:" << band.topPct
             << "%;height:" << (band.bottomPct - band.topPct) << "%;background-color:" << CssColor(tint) << "'>";
         if ((band.bottomPct - band.topPct) * plotHeight / 100.0f >= labelRoom - 0.01f) {
             const auto color = CssColor(Format::RankColor(band.label));
@@ -162,13 +162,12 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     }
     if (bands.empty()) {
         const float midV = (minV + maxV) * 0.5f;
-        out << "<div class='graph-gridline graph-boundary' style='left:" << xMin << "%;top:" << yMin << "%;width:" << (xMax - xMin) << "%'></div>"
-            << "<div class='graph-gridline graph-boundary' style='left:" << xMin << "%;top:" << yMax << "%;width:" << (xMax - xMin) << "%'></div>"
-            << "<div class='graph-gridline' style='left:" << xMin << "%;top:" << yPct(midV) << "%;width:" << (xMax - xMin) << "%'></div>"
-            << "<div class='graph-label' style='right:" << (100.0f - xMax + 1.0f) << "%;top:" << (yMin + 0.5f) << "%'>" << static_cast<int>(maxV) << "</div>"
-            << "<div class='graph-label' style='right:" << (100.0f - xMax + 1.0f) << "%;top:" << (yPct(midV) + 0.5f) << "%'>" << static_cast<int>(midV)
-            << "</div>"
-            << "<div class='graph-label' style='right:" << (100.0f - xMax + 1.0f) << "%;top:" << (yMax - 8.0f) << "%'>" << static_cast<int>(minV) << "</div>";
+        out << "<div class='graph-gridline graph-boundary' style='left:0;top:0;width:100%'></div>"
+            << "<div class='graph-gridline graph-boundary' style='left:0;bottom:0;width:100%'></div>"
+            << "<div class='graph-gridline' style='left:0;top:" << yPct(midV) << "%;width:100%'></div>"
+            << "<div class='graph-label' style='right:5dp;top:2dp'>" << static_cast<int>(maxV) << "</div>"
+            << "<div class='graph-label' style='right:5dp;top:" << (yPct(midV) + 0.5f) << "%'>" << static_cast<int>(midV) << "</div>"
+            << "<div class='graph-label' style='right:5dp;bottom:2dp'>" << static_cast<int>(minV) << "</div>";
     }
 
     RankProgress::GraphLayoutOptions boundaryLayout;
@@ -177,8 +176,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     const auto boundaries = RankProgress::LayoutGraphBoundaries(rankTable, minV, maxV, plotted.back(), boundaryLayout);
     for (const auto& b : boundaries) {
         const std::string color = CssColor(Format::RankColor(b.boundary.label));
-        out << "<div class='graph-rank-line tooltip-host" << (b.boundary.tierStart ? " tier-start" : "") << "' style='left:" << xMin
-            << "%;top:" << b.topPct << "%;width:" << (xMax - xMin) << "%'><div class='graph-rank-rule' style='background-color:" << color
+        out << "<div class='graph-rank-line tooltip-host" << (b.boundary.tierStart ? " tier-start" : "") << "' style='left:0;top:" << b.topPct << "%;width:100%'><div class='graph-rank-rule' style='background-color:" << color
             << "'></div><span class='tooltip-bubble" << (b.topPct < 25.0f ? " below" : "") << "'>"
             << Escape(Format::RankTier(b.boundary.label, config.use_roman_numerals) + " starts at " + std::to_string(b.boundary.mmr) + " MMR")
             << "</span></div>";
@@ -253,22 +251,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             << "</span></div>";
     }
 
-    out << "</div>";
-    if (snap.showLifetimeGraph && !series.times.empty() && window.firstIndex < static_cast<int>(series.times.size())) {
-        const int lastIndex = std::min(window.firstIndex + window.count - 1, static_cast<int>(series.times.size()) - 1);
-        out << "<div class='graph-label graph-axis-label' style='left:" << xMin << "%'>"
-            << Escape(FormatClock(static_cast<int64_t>(series.times[static_cast<size_t>(window.firstIndex)]))) << "</div>"
-            << "<div class='graph-label graph-axis-label graph-last' style='right:" << (100.0f - xMax) << "%'>"
-            << Escape(FormatClock(static_cast<int64_t>(series.times[static_cast<size_t>(lastIndex)]))) << "</div>";
-    } else {
-        if (plotted.size() > 1)
-            out << "<div class='graph-label graph-axis-label' style='left:" << xMin << "%'>"
-                << (sessionStart ? std::string("Start") : "Game " + std::to_string(window.firstIndex + 1)) << "</div>";
-        out << "<div class='graph-label graph-axis-label graph-last' style='right:" << (100.0f - xMax) << "%'>Game "
-            << (window.firstIndex + window.count) << "</div>";
-    }
-
-    out << "</div>";
+    out << "</div></div>";
     return out.str();
 }
 

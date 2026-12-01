@@ -1112,8 +1112,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .color-channel-value { width: 30dp; text-align: right; color: #9da6b3; }
 
 .graph-wrap { position: relative; z-index: 0; height: 220dp; background-color: #0a0a0a; border: 1dp #242424; border-radius: 6dp; overflow: hidden; }
-.graph-plot { position: absolute; top: 10dp; bottom: 18dp; left: 0; right: 0; }
-.graph-axis-label { bottom: 2dp; height: 13dp; line-height: 13dp; }
+.graph-plot { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
 .graph-empty { min-height: 150dp; display: flex; flex-direction: column; justify-content: center; gap: 4dp; padding: 0 8dp; }
 .graph-gridline { position: absolute; height: 1dp; background-color: #69728040; }
 .graph-label { position: absolute; color: #778190; font-family: "JetBrains Mono"; font-size: 10dp; white-space: nowrap; pointer-events: none; }

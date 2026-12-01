@@ -121,7 +121,7 @@ void RmlMmrGraphLines::RebuildGeometry() {
         mesh.vertices.reserve(19 * 4);
         mesh.indices.reserve(19 * 6);
         for (int i = 0; i < 19; ++i) {
-            const float left = (0.04f + static_cast<float>(i) * 0.91f / 19.0f) * size.x;
+            const float left = (static_cast<float>(i) / 19.0f) * size.x;
             AddLineQuad(mesh, {left, size.y * 0.5f}, {left + 0.02f * size.x, size.y * 0.5f}, size.y, colour);
         }
         if (mesh) m_geometry = GetRenderManager()->MakeGeometry(std::move(mesh));

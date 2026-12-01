@@ -84,6 +84,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     EXPECT_EQ(html.find("data-action='graph-zoom-out'"), std::string::npos);
     EXPECT_EQ(html.find("data-action='graph-mode'"), std::string::npos);
     EXPECT_NE(html.find("<mmrgraphlines class='graph-polyline'"), std::string::npos);
+    EXPECT_EQ(html.find("graph-axis-label"), std::string::npos);
     EXPECT_NE(html.find("class='graph-point"), std::string::npos);
     const std::string baseline = "<mmrgraphlines class='graph-baseline' dashed='1'";
     const size_t baselinePos = html.find(baseline);
@@ -135,6 +136,7 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     EXPECT_NE(html.find("graph-point start"), std::string::npos);
     EXPECT_NE(html.find("Session start \xC2\xB7 1000 MMR"), std::string::npos);
     EXPECT_NE(html.find("Game 1 \xC2\xB7 1009 MMR (+9)"), std::string::npos);
+    EXPECT_EQ(html.find("graph-axis-label"), std::string::npos);
 
     SeedGraph(*state, "2v2", {1009.0f, 1000.0f}, 1000, "");
     controller.Update(Config::Read());
@@ -374,7 +376,20 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
             }
             EXPECT_NEAR(plot->GetAbsoluteTop() + plot->GetOffsetHeight() -
                             (area->GetAbsoluteTop() + area->GetOffsetHeight()),
-                        19.0f, 2.0f);
+                        1.0f, 1.0f);
+            EXPECT_NEAR(area->GetAbsoluteTop() - plot->GetAbsoluteTop(), 1.0f, 1.0f);
+            Rml::ElementList bands;
+            area->QuerySelectorAll(bands, ".graph-band");
+            ASSERT_FALSE(bands.empty());
+            float top = area->GetAbsoluteTop();
+            for (auto* band : bands) {
+                EXPECT_NEAR(band->GetAbsoluteLeft(), area->GetAbsoluteLeft(), 1.0f);
+                EXPECT_NEAR(band->GetOffsetWidth(), area->GetOffsetWidth(), 1.0f);
+                EXPECT_NEAR(band->GetAbsoluteTop(), top, 2.0f);
+                top = band->GetAbsoluteTop() + band->GetOffsetHeight();
+            }
+            EXPECT_NEAR(top, area->GetAbsoluteTop() + area->GetOffsetHeight(), 2.0f);
+            EXPECT_EQ(plot->QuerySelector(".graph-axis-label"), nullptr);
         }
         if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
             std::filesystem::create_directories(dir);
@@ -437,7 +452,9 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
     ASSERT_NE(area, nullptr);
     EXPECT_NEAR(graph()->GetAbsoluteTop() + graph()->GetOffsetHeight() -
                     (area->GetAbsoluteTop() + area->GetOffsetHeight()),
-                19.0f, 2.0f);
+                1.0f, 1.0f);
+    EXPECT_NEAR(area->GetAbsoluteTop() - graph()->GetAbsoluteTop(), 1.0f, 1.0f);
+    EXPECT_EQ(graph()->QuerySelector(".graph-axis-label"), nullptr);
     if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
         std::filesystem::create_directories(dir);
         graph()->ScrollIntoView();
