@@ -34,9 +34,9 @@ std::string RmlUiController::RenderRankSourceHint(bool interactive) const {
         return html + "</div>";
     }
     if (!OmniNet::Available()) {
-        html += "<div class='grow'>Ranks are off. Enable Tracker Network rank lookup in Settings &#x203A; Accounts &amp; services.</div>";
+        html += "<div class='grow'>Ranks are off. Enable Tracker Network rank lookup in Settings &#x203A; Accounts.</div>";
     } else {
-        html += "<div class='grow'>Ranks are off. Connect live ranks in Settings &#x203A; Accounts &amp; services.</div>";
+        html += "<div class='grow'>Ranks are off. Connect live ranks in Settings &#x203A; Accounts.</div>";
     }
     if (interactive) html += "<button class='primary compact' data-action='open-rank-settings'>" + std::string(OmniNet::Available() ? "Connect" : "Configure") + "</button>";
     return html + "</div>";

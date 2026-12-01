@@ -239,11 +239,8 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         });
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
-        SetSettingsPage(controller, 4);
+        SetSettingsPage(controller, 8);
         controller.Update(Config::Read(), true);
-        auto* details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-rank-details']");
-        ASSERT_NE(details, nullptr);
-        Click(controller, details);
         const auto graphRoot = [&]() { return dashboard ? DashboardRoot(controller) : OverlayRoot(controller); };
         ASSERT_NE(graphRoot()->QuerySelector(".graph-wrap"), nullptr);
         EXPECT_NE(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);

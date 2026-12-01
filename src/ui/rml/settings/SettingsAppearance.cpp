@@ -203,11 +203,6 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         out << "</div>";
         out << SectionEnd();
     }
-    out << SectionStart("Units and formatting")
-        << SelectRow("speed_units", "Speed units", "", {{"metric", "Kilometers per hour"}, {"imperial", "Miles per hour"}}, config.imperial_units ? "imperial" : "metric")
-        << SelectRow("crossbar_display_mode", "Crossbar hit display", "", {{"raw", "Raw Force (UU/s)"}, {"speed", "Speed (MPH/KPH)"}}, config.crossbar_display_mode)
-        << ToggleControl("use_roman_numerals", "Use Roman numerals", "I, II, III in rank labels.", config.use_roman_numerals)
-        << SectionEnd();
     out << SectionStart("Fonts")
         << ActionRow("Reset fonts", "Restore Inter, JetBrains Mono, and Russo One.", Button("reset-fonts", "Reset", "ghost"))
         << SelectRow("font_ui", "Text", "Labels, names, and body text. Default: Inter.", fontOptions(config.font_ui), config.font_ui)
@@ -215,5 +210,15 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         << SelectRow("font_display", "Titles", "Card titles, the app name, and recap headlines. Default: Russo One.", fontOptions(config.font_display), config.font_display)
         << SectionEnd();
 
+    return out.str();
+}
+
+std::string SettingsPages::RenderFormatting(const ConfigData& config) {
+    std::ostringstream out;
+    out << SectionStart("Units and formatting")
+        << SelectRow("speed_units", "Speed units", "", {{"metric", "Kilometers per hour"}, {"imperial", "Miles per hour"}}, config.imperial_units ? "imperial" : "metric")
+        << SelectRow("crossbar_display_mode", "Crossbar hit display", "", {{"raw", "Raw Force (UU/s)"}, {"speed", "Speed (MPH/KPH)"}}, config.crossbar_display_mode)
+        << ToggleControl("use_roman_numerals", "Use Roman numerals", "I, II, III in rank labels.", config.use_roman_numerals)
+        << SectionEnd();
     return out.str();
 }

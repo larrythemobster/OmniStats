@@ -124,7 +124,8 @@ TEST_F(RmlUiControllerStateTest, DeferredSelectRebuildSurvivesBlockedUpdateUntil
 
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    controller.Update(Config::Read(), false);
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
     controller.Render();
 
     auto* root = SettingsRoot(controller);

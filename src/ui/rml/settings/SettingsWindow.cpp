@@ -3,6 +3,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <shobjidl.h>
 #include <commdlg.h>
+#include <cctype>
 
 #include "core/config/AppVersion.hpp"
 #include "utils/Storage.hpp"
@@ -101,7 +102,9 @@ namespace {
 
 void RmlUiController::RebuildSettings() {
     float scrollTop = 0.0f;
+    float navScrollTop = 0.0f;
     if (auto* root = Root("settings-root")) {
+        if (auto* nav = root->QuerySelector(".settings-nav")) navScrollTop = nav->GetScrollTop();
         if (auto* page = root->QuerySelector(".settings-page");
             page && page->GetAttribute<int>("data-page", -1) == static_cast<int>(m_settingsPage)) {
             scrollTop = page->GetScrollTop();
@@ -111,14 +114,34 @@ void RmlUiController::RebuildSettings() {
     switch (m_settingsPage) {
     case SettingsPage::Display:
         content << SettingsPages::RenderGeneral(m_config)
-                << SettingsPages::RenderCards(m_config, m_showCardDetails, m_accountClient && m_accountClient->IsSignedIn());
+                << SectionStart("Startup and updates")
+                << ToggleControl("run_on_startup", "Run on Windows startup", "", m_config.run_on_startup)
+                << ToggleControl("enable_auto_updates", "Automatically install updates", "Installs updates the next time OmniStats starts.", m_config.enable_auto_updates)
+                << SectionEnd();
+        break;
+    case SettingsPage::Cards:
+        content << SettingsPages::RenderCards(m_config, m_showCardDetails, m_accountClient && m_accountClient->IsSignedIn());
+        break;
+    case SettingsPage::Statistics:
+        content << SectionStart("Sessions")
+                << ToggleControl("reset_session_on_close", "Reset session when OmniStats closes", "Start each launch with a fresh session record.", m_config.reset_session_on_close)
+                << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session on close.", m_config.show_session_recap_on_close, !m_config.reset_session_on_close)
+                << SectionEnd()
+                << SettingsPages::RenderStatistics(m_config);
+        break;
+    case SettingsPage::Ranks:
+        content << SettingsPages::RenderRanks(m_config, m_snap);
         break;
     case SettingsPage::Reminders: {
         const bool signedIn = m_accountClient && m_accountClient->IsSignedIn();
         const auto tournaments = m_tournamentService ? m_tournamentService->Snapshot() : std::make_shared<Tournaments::ScheduleSnapshot>();
-        content << SettingsPages::RenderReminders(m_config, signedIn, *tournaments);
+        content << SettingsPages::RenderReminders(m_config, signedIn, *tournaments)
+                << SettingsPages::RenderSeasons(m_config);
         break;
     }
+    case SettingsPage::Formatting:
+        content << SettingsPages::RenderFormatting(m_config);
+        break;
     case SettingsPage::Appearance:
         content << SettingsPages::RenderAppearance(m_themeEditor.PreviewConfig(), m_themeEditor.m_editColorKey,
                                                    m_themeEditor.m_editColorHue, m_showAdvancedAppearance, m_themeEditor.Pending(), m_themeEditor.m_nameDraft,
@@ -134,30 +157,20 @@ void RmlUiController::RebuildSettings() {
         for (const auto& option : IdentityOptions())
             if (option.value == activeId) activeName = option.label;
         const AccountStatusSnapshot accountStatus = m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{};
-        content << SettingsPages::RenderIntegrations(m_config, accountStatus, m_pendingBallchasingToken, m_showBallchasingToken, m_onboarding.model.ShowFallback(), m_state, m_inputCaptureService.ActiveTarget())
-                << SectionStart("Rocket League account")
+        content << SectionStart("Rocket League account")
                 << ActionRow("Active account", activeName, Button("accounts-open", "Choose account", "ghost"))
                 << SectionEnd()
-                << "<div class='settings-disclosure'>"
-                << Button("toggle-rank-details", m_showRankDetails ? "Hide rank options" : "Show rank options", "ghost")
-                << "</div>";
-        if (m_showRankDetails) content << SettingsPages::RenderRanks(m_config, m_snap);
+                << SettingsPages::RenderAccounts(m_config, accountStatus, m_onboarding.model.ShowFallback());
         break;
     }
+    case SettingsPage::Replays:
+        content << SettingsPages::RenderReplays(m_config, m_pendingBallchasingToken, m_showBallchasingToken, m_state, m_inputCaptureService.ActiveTarget());
+        break;
     case SettingsPage::DataSupport:
-        content << SettingsPages::RenderData(m_config, m_state, m_backgroundTaskService.IsRunning())
-                << SectionStart("Sessions")
-                << ToggleControl("reset_session_on_close", "Reset session when OmniStats closes", "Start each launch with a fresh session record.", m_config.reset_session_on_close)
-                << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session on close.", m_config.show_session_recap_on_close, !m_config.reset_session_on_close)
-                << SectionEnd()
-                << SectionStart("Startup and updates")
-                << ToggleControl("run_on_startup", "Run on Windows startup", "", m_config.run_on_startup)
-                << ToggleControl("enable_auto_updates", "Automatically install updates", "Installs updates the next time OmniStats starts.", m_config.enable_auto_updates)
-                << SectionEnd()
-                << "<div class='settings-disclosure'>"
-                << Button("toggle-troubleshooting", m_showTroubleshooting ? "Hide troubleshooting" : "Show troubleshooting", "ghost")
-                << "</div>";
-        if (m_showTroubleshooting) content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError);
+        content << SettingsPages::RenderData(m_config, m_state, m_backgroundTaskService.IsRunning());
+        break;
+    case SettingsPage::Troubleshooting:
+        content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError);
         break;
     case SettingsPage::Count:
         break;
@@ -197,12 +210,57 @@ void RmlUiController::RebuildSettings() {
                                         : (ver.empty() ? "Update available" : "Update to v" + ver);
         out << Button("update-app", label, "primary");
     }
-    out << "</div><div class='settings-body'><div class='settings-nav'>";
-    for (int i = 0; i < static_cast<int>(SettingsPage::Count); ++i) {
-        const auto page = static_cast<SettingsPage>(i);
-        out << "<button class='" << (page == m_settingsPage ? "active" : "") << "' data-action='settings-page' data-page='" << i << "'>" << SettingsPageName(page) << "</button>";
+    out << "</div><div class='settings-body'><div class='settings-sidebar'>"
+        << "<div class='settings-search-row'><input class='text settings-search' type='text' data-setting='settings_search' placeholder='Find a setting' value='"
+        << Escape(m_settingsSearch) << "'/>" << Button("settings-search-clear", "Clear", "ghost compact", m_settingsSearch.empty()) << "</div>"
+        << "<div class='settings-nav'>";
+    struct NavEntry {
+        SettingsPage page;
+        const char* group;
+        const char* keywords;
+    };
+    static constexpr NavEntry pages[] = {
+        {SettingsPage::Display, "Application", "overlay dashboard monitor display mode focus startup updates match summary running indicator"},
+        {SettingsPage::Cards, "Application", "widgets cards positions layout resize visibility overlay show hide replays"},
+        {SettingsPage::Appearance, "Application", "theme colors colour accent dark light font text size scale typography"},
+        {SettingsPage::Formatting, "Application", "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
+        {SettingsPage::Controls, "Application", "keyboard controller shortcuts hotkeys keybind bindings gamepad"},
+        {SettingsPage::Statistics, "Gameplay", "session stats record goals saves demos assists boost participation previous games streaks gamemode breakdown recap reset"},
+        {SettingsPage::Ranks, "Gameplay", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists"},
+        {SettingsPage::Reminders, "Gameplay", "season tournament reminders reward countdown region schedule sound"},
+        {SettingsPage::Accounts, "Services", "account identity sign in login epic steam tracker live ranks discord devices"},
+        {SettingsPage::Replays, "Services", "replay saving ballchasing upload api token visibility ranked wins queue save key"},
+        {SettingsPage::DataSupport, "Advanced", "privacy diagnostics crash reports history database local data folder import export merge delete"},
+        {SettingsPage::Troubleshooting, "Advanced", "stats api connection port path ini repair debug logs diagnostics support bundle"},
+    };
+    auto lower = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        return text;
+    };
+    const auto query = lower(m_settingsSearch);
+    std::string previousGroup;
+    int matches = 0;
+    for (const auto& entry : pages) {
+        const std::string name = SettingsPageName(entry.page);
+        const std::string haystack = lower(name + " " + entry.group + " " + entry.keywords);
+        std::istringstream terms(query);
+        bool match = true;
+        for (std::string word; terms >> word;)
+            if (haystack.find(word) == std::string::npos) {
+                match = false;
+                break;
+            }
+        if (!match) continue;
+        ++matches;
+        if (previousGroup != entry.group) {
+            previousGroup = entry.group;
+            out << "<div class='settings-nav-group'>" << Escape(previousGroup) << "</div>";
+        }
+        out << "<button class='" << (entry.page == m_settingsPage ? "active" : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'>" << Escape(name) << "</button>";
     }
-    out << "</div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>" << RenderReleaseBanners(m_state, m_remoteConfig.get()) << content.str() << "</div></div><div class='settings-footer'>"
+    if (matches == 0) out << "<div class='setting-help settings-no-results'>No matching sections.</div>";
+    out << "</div></div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
+        << "<div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>" << RenderReleaseBanners(m_state, m_remoteConfig.get()) << content.str() << "</div></div><div class='settings-footer'>"
         << Button("history-open", "History", "ghost") << Button("accounts-open", "Accounts", "ghost")
         << Button("insights-open", "Insights", "ghost") << Button("help-discord", "Help on Discord", "ghost") << "<div class='grow'></div>";
     if (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending())
@@ -243,4 +301,5 @@ void RmlUiController::RebuildSettings() {
     m_document->UpdateDocument();
     if (m_settingsPage == SettingsPage::Appearance) m_themeEditor.RefreshStatus();
     if (auto* page = root->QuerySelector(".settings-page")) page->SetScrollTop(scrollTop);
+    if (auto* nav = root->QuerySelector(".settings-nav")) nav->SetScrollTop(navScrollTop);
 }

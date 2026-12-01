@@ -127,7 +127,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
     }
     std::string RenderCardSettings(RmlUiController& controller) {
         controller.m_showCardDetails = true;
-        return SettingsPages::RenderCards(controller.m_config, true, controller.m_accountClient && controller.m_accountClient->IsSignedIn());
+        return SettingsPages::RenderStatistics(controller.m_config);
     }
     std::vector<std::string> IdentityValues(RmlUiController& controller) {
         std::vector<std::string> values;
@@ -142,11 +142,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
         return controller.m_accounts.Document();
     }
     std::string RenderIntegrationSettings(RmlUiController& controller) {
-        return SettingsPages::RenderIntegrations(controller.m_config,
-                                                 controller.m_accountClient ? controller.m_accountClient->GetStatus() : AccountStatusSnapshot{},
-                                                 controller.m_pendingBallchasingToken, controller.m_showBallchasingToken,
-                                                 controller.m_onboarding.model.ShowFallback(), controller.m_state,
-                                                 controller.m_inputCaptureService.ActiveTarget());
+        return SettingsPages::RenderReplays(controller.m_config,
+                                            controller.m_pendingBallchasingToken, controller.m_showBallchasingToken,
+                                            controller.m_state, controller.m_inputCaptureService.ActiveTarget());
     }
     std::string RenderDataSettings(RmlUiController& controller) {
         return SettingsPages::RenderData(controller.m_config, controller.m_state, controller.m_backgroundTaskService.IsRunning());

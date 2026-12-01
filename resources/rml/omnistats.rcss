@@ -792,22 +792,30 @@ button:disabled { color: #686868; background-color: #191919; border-color: #2929
 .settings-header .brand-title { font-size: 17dp; }
 .settings-header .label { font-size: 12dp; margin-top: 2dp; }
 .settings-body { display: flex; flex-direction: row; flex-grow: 1; height: 0; min-height: 0; }
-.settings-nav {
-    width: 176dp;
-    min-width: 176dp;
-    padding: 11dp 8dp;
+.settings-sidebar {
+    width: 192dp;
+    min-width: 192dp;
     background-color: #111111;
     border-right: 1dp #2a2a2a;
     flex-shrink: 0;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
 }
+.settings-search-row { display: flex; flex-direction: row; align-items: center; gap: 4dp; padding: 9dp 8dp 5dp; flex-shrink: 0; }
+.settings-search-row input.settings-search { flex-grow: 1; width: 0; min-width: 0; font-size: 11dp; height: 26dp; }
+.settings-search-row button { font-size: 10dp; padding: 3dp 5dp; }
+.settings-nav { flex-grow: 1; height: 0; min-height: 0; padding: 0 8dp 8dp; overflow-y: auto; }
+.settings-nav-group { font-size: 10dp; font-weight: 700; color: #8f98a5; padding: 8dp 9dp 3dp; }
+.settings-no-results { padding: 8dp; }
+.settings-page-title { font-size: 18dp; font-weight: 700; margin-bottom: 13dp; }
 .settings-nav button {
     display: block;
     width: 100%;
-    min-height: 32dp;
-    padding: 6dp 9dp;
+    min-height: 28dp;
+    padding: 5dp 9dp;
     text-align: left;
-    margin: 0 0 3dp 0;
+    margin: 0 0 2dp 0;
     border-color: transparent;
     border-radius: 8dp;
     background-color: transparent;
@@ -1225,7 +1233,8 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 
 @media (max-width: 720dp) {
     .settings-window { width: 96%; height: 94%; }
-    .settings-nav { width: 145dp; }
+    .settings-sidebar { width: 155dp; min-width: 155dp; }
+    .settings-nav button { font-size: 12dp; }
     .dashboard-columns { flex-direction: column; }
     .dashboard-column {
         width: 100%;

@@ -506,6 +506,8 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read());
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
     controller.Render();
     auto* toggle = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:mmr-graph']");
     ASSERT_NE(toggle, nullptr);

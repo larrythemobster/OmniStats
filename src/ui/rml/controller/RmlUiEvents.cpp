@@ -94,13 +94,10 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     if (HandleViewAction(action, target)) return;
     if (m_themeEditor.HandleAction(action, target)) return;
 
-    if (action == "toggle-card-details" || action == "toggle-advanced-appearance" ||
-        action == "toggle-rank-details" || action == "toggle-troubleshooting") {
+    if (action == "toggle-card-details" || action == "toggle-advanced-appearance") {
         bool expanded = false;
         if (action == "toggle-card-details") expanded = m_showCardDetails = !m_showCardDetails;
         if (action == "toggle-advanced-appearance") expanded = m_showAdvancedAppearance = !m_showAdvancedAppearance;
-        if (action == "toggle-rank-details") expanded = m_showRankDetails = !m_showRankDetails;
-        if (action == "toggle-troubleshooting") expanded = m_showTroubleshooting = !m_showTroubleshooting;
         RebuildSettings();
         if (expanded && action != "toggle-card-details") {
             if (auto* root = Root("settings-root")) {
@@ -179,11 +176,15 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (m_hwnd) ShowWindow(m_hwnd, IsZoomed(m_hwnd) ? SW_RESTORE : SW_MAXIMIZE);
     } else if (action == "window-close") {
         if (m_hwnd) PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+    } else if (action == "settings-search-clear") {
+        m_settingsSearch.clear();
+        RebuildSettings();
     } else if (action == "settings-page") {
         FinishBindCapture();
         m_showBallchasingToken = false;
         const int page = std::clamp(std::atoi(Attribute(target, "data-page").c_str()), 0, static_cast<int>(SettingsPage::Count) - 1);
         m_settingsPage = static_cast<SettingsPage>(page);
+        m_settingsSearch.clear();
         if (m_settingsPage == SettingsPage::DataSupport && m_dbManager) {
             m_dbManager->AsyncRefreshDetailedStatsSummary();
         }
@@ -421,6 +422,13 @@ void RmlUiController::HandleInput(Rml::Element* target) {
     // RmlUi text and range controls emit change events during editing.
     // Update their values without replacing the focused control.
     const std::string value = ControlValue(target);
+    if (key == "settings_search") {
+        if (value != m_settingsSearch) {
+            m_settingsSearch = value;
+            m_deferredSelectRebuild = true;
+        }
+        return;
+    }
     if (key.rfind("theme_", 0) == 0) {
         m_themeEditor.HandleInput(key, value);
         return;
@@ -501,7 +509,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         return;
     }
     if (event.GetType() != "blur" &&
-        (key == "ballchasing_token" || key == "statsapi_path" ||
+        (key == "settings_search" || key == "ballchasing_token" || key == "statsapi_path" ||
          key == "history_with" || key == "history_against" || key == "history_arena" || key == "history_search" ||
          key == "accounts_add_id" || key == "accounts_add_nickname" || key == "accounts_rename_input" || key == "player_note_text" || key == "player_scout_tag")) {
         HandleInput(target);

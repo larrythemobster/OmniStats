@@ -110,6 +110,12 @@ class RmlUiController final : public Rml::EventListener {
         Controls,
         Accounts,
         DataSupport,
+        Cards,
+        Statistics,
+        Ranks,
+        Replays,
+        Troubleshooting,
+        Formatting,
         Count
     };
 
@@ -439,8 +445,7 @@ class RmlUiController final : public Rml::EventListener {
     bool m_showCardDetails = false;
     bool m_showAdvancedAppearance = false;
     DashboardLayout::WidgetId m_cardTextWidget = DashboardLayout::WidgetId::LiveRoster;
-    bool m_showRankDetails = false;
-    bool m_showTroubleshooting = false;
+    std::string m_settingsSearch;
     bool m_confirmReplayUploads = false;
     bool m_confirmDeleteHistory = false;
     bool m_showUpdatePrompt = false;

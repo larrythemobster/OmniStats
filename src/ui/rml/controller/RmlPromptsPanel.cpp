@@ -90,7 +90,7 @@ void RmlUiController::RebuildPromptRoot() {
         break;
     case StatsApiPrompt::NotFound:
         title = "Couldn't find Rocket League's Stats API config";
-        body = "Set the file location in Settings > Data & support > Troubleshooting, then try again.";
+        body = "Set the file location in Settings > Troubleshooting, then try again.";
         actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Close", "ghost") +
                   Button("statsapi-prompt-troubleshoot", "Open troubleshooting", "primary");
         break;
@@ -191,6 +191,7 @@ void RmlUiController::CheckAccountLinkPrompt() {
         return;
     }
     m_settingsPage = SettingsPage::Accounts;
+    m_settingsSearch.clear();
     if (m_state) {
         m_state->ui.showMenu.store(true);
         m_state->ui.dashboardLayoutEditMode.store(false);
@@ -212,12 +213,12 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         Config::Update([](ConfigData& c) { c.check_stats_api_config_on_startup = false; });
         m_config = Config::Read();
         SetStatsApiPrompt(StatsApiPrompt::Hidden);
-        ShowToast("You can fix the Stats API later in Settings > Data & support > Troubleshooting.");
+        ShowToast("You can fix the Stats API later in Settings > Troubleshooting.");
         return true;
     } else if (action == "statsapi-prompt-troubleshoot") {
         SetStatsApiPrompt(StatsApiPrompt::Hidden);
-        m_settingsPage = SettingsPage::DataSupport;
-        m_showTroubleshooting = true;
+        m_settingsPage = SettingsPage::Troubleshooting;
+        m_settingsSearch.clear();
         if (m_state) m_state->ui.showMenu.store(true);
         m_renderDirty = true;
         return true;
@@ -230,6 +231,7 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         m_sessionExpiredPrompt = false;
         RebuildPromptRoot();
         m_settingsPage = SettingsPage::Accounts;
+        m_settingsSearch.clear();
         if (m_state) {
             m_state->ui.showMenu.store(true);
             m_state->ui.dashboardLayoutEditMode.store(false);
@@ -240,6 +242,7 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         return true;
     } else if (action == "open-rank-settings") {
         m_settingsPage = SettingsPage::Accounts;
+        m_settingsSearch.clear();
         if (m_state) m_state->ui.showMenu.store(true);
         m_renderDirty = true;
         return true;

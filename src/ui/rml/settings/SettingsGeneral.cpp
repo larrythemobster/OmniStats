@@ -34,6 +34,11 @@ std::string SettingsPages::RenderGeneral(const ConfigData& config) {
         << ToggleControl("show_match_summary", "Show post-match summary", summaryHelp, config.show_match_summary)
         << ToggleControl("show_running_indicator", "Show running indicator", "A small badge that shows the overlay is running.", config.show_running_indicator)
         << SectionEnd();
+    return out.str();
+}
+
+std::string SettingsPages::RenderSeasons(const ConfigData& config) {
+    std::ostringstream out;
     out << SectionStart("Seasons")
         << ToggleControl("show_season_countdown", "Season countdown", "Shows time left in the dashboard top bar.", config.show_season_countdown)
         << SelectRow("season_reminder_days", "End-of-season reminder", "A short note between matches when the season is almost over.",

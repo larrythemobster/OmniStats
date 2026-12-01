@@ -760,6 +760,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     if (showMenu) {
         uint64_t settingsHash = kFnvOffset;
         HashAppend(settingsHash, static_cast<uint64_t>(m_settingsPage));
+        HashAppend(settingsHash, m_settingsSearch);
         HashAppend(settingsHash, static_cast<uint64_t>(m_inputCaptureService.ActiveTarget()));
         HashAppend(settingsHash, static_cast<uint64_t>(m_showBallchasingToken));
         HashAppend(settingsHash, m_accountClient ? m_accountClient->GetStatus().version : 0);
@@ -810,11 +811,11 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         if (m_settingsPage == SettingsPage::DataSupport && m_state) {
             HashAppend(settingsHash, m_state->ui.dbStatsVersion.load(std::memory_order_relaxed));
         }
-        if (m_settingsPage == SettingsPage::Accounts && m_state) {
+        if (m_settingsPage == SettingsPage::Replays && m_state) {
             HashAppend(settingsHash, m_state->ui.replayUploadVersion.load(std::memory_order_relaxed));
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.ballchasingTokenRejected.load(std::memory_order_relaxed)));
         }
-        if (m_settingsPage == SettingsPage::Accounts) {
+        if (m_settingsPage == SettingsPage::Accounts || m_settingsPage == SettingsPage::Ranks) {
             HashAppend(settingsHash, m_accountsService ? m_accountsService->Version() : 0);
             // Only inspect rank/identity fields when their metadata may have changed.
             if (force || configChanged || !m_hasSettingsRosterHash ||
@@ -831,7 +832,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                     HashAppend(playerHash, static_cast<uint64_t>(player.fetched));
                     HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(player.mmr)));
                     HashAppend(playerHash, player.rankTier);
-                    if (m_showRankDetails) {
+                    if (m_settingsPage == SettingsPage::Ranks) {
                         for (auto category : MmrCategories(false, m_config.show_extra_playlists)) {
                             const std::string key = MmrCategoryToString(category);
                             HashAppend(playerHash, key);
@@ -1175,7 +1176,7 @@ bool RmlUiController::ValidateStatsApiPath(std::string input, std::string& norma
 const char* RmlUiController::SettingsPageName(SettingsPage page) {
     switch (page) {
     case SettingsPage::Display:
-        return "Display";
+        return "General";
     case SettingsPage::Reminders:
         return "Reminders";
     case SettingsPage::Appearance:
@@ -1183,9 +1184,21 @@ const char* RmlUiController::SettingsPageName(SettingsPage page) {
     case SettingsPage::Controls:
         return "Controls";
     case SettingsPage::Accounts:
-        return "Accounts & services";
+        return "Accounts";
     case SettingsPage::DataSupport:
-        return "Data & support";
+        return "Data & privacy";
+    case SettingsPage::Cards:
+        return "Cards & layout";
+    case SettingsPage::Statistics:
+        return "Statistics";
+    case SettingsPage::Ranks:
+        return "Ranks & MMR";
+    case SettingsPage::Replays:
+        return "Replays";
+    case SettingsPage::Troubleshooting:
+        return "Troubleshooting";
+    case SettingsPage::Formatting:
+        return "Units & formatting";
     case SettingsPage::Count:
         break;
     }

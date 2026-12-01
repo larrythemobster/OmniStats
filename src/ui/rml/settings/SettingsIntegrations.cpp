@@ -22,15 +22,8 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderIntegrations(
-    const ConfigData& config,
-    const AccountStatusSnapshot& accountStatus,
-    const std::string& pendingToken,
-    bool showToken,
-    bool showFallback,
-    const std::shared_ptr<SessionState>& state,
-    BindCaptureTarget bindCaptureTarget) {
-    std::string tokenToUse = pendingToken.empty() && !config.ballchasing_token.empty() ? config.ballchasing_token : pendingToken;
+std::string SettingsPages::RenderAccounts(
+    const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback) {
     std::ostringstream out;
     const bool signedIn = accountStatus.state == AccountAuthState::SignedIn;
     out << SectionStart("Live ranks");
@@ -95,6 +88,17 @@ std::string SettingsPages::RenderIntegrations(
                                    : "Sends lobby player names and platform IDs to Tracker Network to look up public ranks.",
                          config.enable_mmr_tracking);
     out << SectionEnd();
+    out << SectionStart("Discord")
+        << ToggleControl("discord_rpc_enabled", "Discord Rich Presence", "Shows your current match on your Discord profile. Takes effect after you restart OmniStats.", config.discord_rpc_enabled)
+        << SectionEnd();
+    return out.str();
+}
+
+std::string SettingsPages::RenderReplays(
+    const ConfigData& config, const std::string& pendingToken, bool showToken,
+    const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget) {
+    const std::string tokenToUse = pendingToken.empty() && !config.ballchasing_token.empty() ? config.ballchasing_token : pendingToken;
+    std::ostringstream out;
     out << SectionStart("Ballchasing uploads")
         << "<div class='setting-help section-help'>Upload saved replay files to your Ballchasing account. Get an API token from ballchasing.com.</div>"
         << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>API token</div></div><div class='row gap-sm'><input type='" << (showToken ? "text" : "password") << "' class='text' data-setting='ballchasing_token' value='" << Escape(tokenToUse) << "'/><button class='ghost' data-action='toggle-token'>" << (showToken ? "Hide" : "Show") << "</button></div></div>";
@@ -146,8 +150,5 @@ std::string SettingsPages::RenderIntegrations(
         }
     }
     out << SectionEnd();
-    out << SectionStart("Discord")
-        << ToggleControl("discord_rpc_enabled", "Discord Rich Presence", "Shows your current match on your Discord profile. Takes effect after you restart OmniStats.", config.discord_rpc_enabled)
-        << SectionEnd();
     return out.str();
 }

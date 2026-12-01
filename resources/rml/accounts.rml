@@ -21,7 +21,7 @@
             </div>
 
             <div class="callout accounts-provider-banner" data-if="provider_unavailable">
-                <div class="grow">No rank source is set up. Sign in to OmniStats or turn on Tracker Network rank lookup in Settings &#x203A; Accounts &amp; services.</div>
+                <div class="grow">No rank source is set up. Sign in to OmniStats or turn on Tracker Network rank lookup in Settings &#x203A; Accounts.</div>
                 <button class="ghost compact" data-action="open-rank-settings">Open settings</button>
             </div>
 

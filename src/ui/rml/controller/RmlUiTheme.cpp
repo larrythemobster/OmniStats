@@ -385,7 +385,8 @@ void RmlUiController::UpdateThemeProperties() {
 
     rule(".settings-window", "background-color", panel);
     rule(".settings-header", "background-color", scaledColor(m_config.themeSettingsPanel, 1.08f, 1.0f));
-    rule(".settings-nav", "background-color", scaledColor(m_config.themeSettingsPanel, 0.90f, 1.0f));
+    rule(".settings-sidebar", "background-color", scaledColor(m_config.themeSettingsPanel, 0.90f, 1.0f));
+    rule(".settings-nav-group", "color", muted);
     rule(".settings-page", "background-color", panel);
     rule(".settings-footer", "background-color", scaledColor(m_config.themeSettingsPanel, 1.05f, 1.0f));
     rule(".update-dialog", "background-color", panel);

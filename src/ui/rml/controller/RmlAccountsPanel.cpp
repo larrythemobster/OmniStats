@@ -75,7 +75,7 @@ void RmlUiController::RefreshAccountRow(const std::string& primaryId) {
         ShowToast("Refreshed recently; try again in a minute.");
         break;
     case AccountManagerService::RefreshRequest::ProviderUnavailable:
-        ShowToast("Connect live ranks in Settings > Accounts & services to refresh ranks.");
+        ShowToast("Connect live ranks in Settings > Accounts to refresh ranks.");
         break;
     case AccountManagerService::RefreshRequest::Unsupported:
         ShowToast("Ranks can't be refreshed for this account.");

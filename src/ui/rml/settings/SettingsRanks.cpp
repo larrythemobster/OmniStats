@@ -38,7 +38,7 @@ std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRender
     out << SectionStart("Personal MMR graph")
         << ToggleControl("graph_default_lifetime", "Show lifetime graph by default", "Applies to the overlay and dashboard. The graph shortcut still switches views.", config.graph_default_lifetime)
         << ToggleControl("graph_follow_current_playlist", "Follow current playlist", "", config.graph_follow_current_playlist)
-        << SelectRow("graph_mmr_category", "Default graph category", "", MmrCategoryOptions(false, config.show_extra_playlists), graphCategory)
+        << SelectRow("graph_mmr_category", "Default graph category", "", MmrCategoryOptions(false, config.show_extra_playlists), graphCategory, config.graph_follow_current_playlist)
         << SectionEnd();
 
     out << SectionStart("Your ranks");
@@ -61,7 +61,7 @@ std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRender
         }
         out << "</div>";
     } else {
-        out << "<div class='setting-help'>Join a match to see your ranks. If your account isn't detected, pick it in General.</div>";
+        out << "<div class='setting-help'>Join a match to see your ranks. If your account isn't detected, choose it in Accounts.</div>";
         if (!RankSourceAvailable(config, snap.accountSignedIn) && OmniNet::Available()) out << "<div class='row gap-sm' style='margin-top:8dp'>" << Button("open-rank-settings", "Connect live ranks", "primary") << "</div>";
     }
     out << SectionEnd();

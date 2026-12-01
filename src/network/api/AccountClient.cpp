@@ -60,7 +60,7 @@ bool AccountClient::Refresh() {
             QueueLogoutForRotatedToken(previousToken, std::move(rotatedToken));
         },
         [this]() {
-            MarkSignedOut("Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts & services.");
+            MarkSignedOut("Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts.");
         },
         [this]() {
             m_authFlow.SetState(AccountAuthState::SignedIn);
@@ -102,7 +102,7 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
         if (request.accessToken.empty() || request.devicePublicId.empty()) {
             result.missingCredentials = true;
             if (attempt != 0 && policy == AuthenticatedRequestPolicy::Ranks) {
-                MarkSignedOut("Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts & services.");
+                MarkSignedOut("Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts.");
                 result.signedOut = true;
             }
             return result;
@@ -117,8 +117,8 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
             continue;
         }
         MarkSignedOut(policy == AuthenticatedRequestPolicy::Ranks
-                          ? "Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts & services."
-                          : "Your OmniStats session expired. Sign in again in Settings > Accounts & services.");
+                          ? "Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts."
+                          : "Your OmniStats session expired. Sign in again in Settings > Accounts.");
         result.signedOut = true;
     }
     return result;
@@ -222,7 +222,7 @@ void AccountClient::SyncFromConfig() {
                 m_authFlow.SetState(AccountAuthState::SignedIn);
             }
         } else if (conf.credentials_decryption_failed && !conf.account_device_public_id.empty()) {
-            m_authFlow.SetState(AccountAuthState::Error, "Saved credentials could not be decrypted on this device. Sign in again in Settings > Accounts & services.");
+            m_authFlow.SetState(AccountAuthState::Error, "Saved credentials could not be decrypted on this device. Sign in again in Settings > Accounts.");
             m_tokenStore.Clear();
         } else if (m_authFlow.GetStatus(m_tokenStore).state == AccountAuthState::SignedIn) {
             m_authFlow.SetState(AccountAuthState::SignedOut);
@@ -319,7 +319,7 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
 
     DeviceKeyPair keyPair;
     if (!EnsureDeviceKey(&keyPair)) {
-        return fail("Unable to read this device's key. Sign in again in Settings > Accounts & services.");
+        return fail("Unable to read this device's key. Sign in again in Settings > Accounts.");
     }
 
     const int64_t now = m_authFlow.NowUnix();
@@ -343,7 +343,7 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
         return fail("This version of OmniStats is out of date. Update from omnistats.org to sign in.");
     }
     if (resp.transportError != 0 || resp.status >= 500 || resp.status == 429) {
-        return fail("Unable to link your saved API key right now. It is still saved. Restart OmniStats to retry, or sign in in Settings > Accounts & services.");
+        return fail("Unable to link your saved API key right now. It is still saved. Restart OmniStats to retry, or sign in in Settings > Accounts.");
     }
     if (resp.status != 200) {
         const std::string code = AuthJson::ErrorCode(resp.body);
@@ -351,12 +351,12 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
             return fail("Your account's device limit was reached. Remove an unused device with Manage devices, then restart OmniStats or sign in again.");
         }
         if (code == "email_verification_required") {
-            return fail("Verify your OmniStats email, then sign in in Settings > Accounts & services to link this device.");
+            return fail("Verify your OmniStats email, then sign in in Settings > Accounts to link this device.");
         }
         if (code == "device_revoked") {
             return fail("This device was revoked. Sign in again and approve it in your browser to reconnect.");
         }
-        return fail("Your saved API key could not link this device. Sign in in Settings > Accounts & services.");
+        return fail("Your saved API key could not link this device. Sign in in Settings > Accounts.");
     }
 
     try {
@@ -367,7 +367,7 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
         const int expiresIn = tokens.expiresIn;
         const std::string displayName = AuthJson::DisplayName(j, "", false);
         if (accessToken.empty() || refreshToken.empty() || expiresIn <= 0) {
-            return fail("OmniStats returned an incomplete device session. Restart to retry, or sign in in Settings > Accounts & services.");
+            return fail("OmniStats returned an incomplete device session. Restart to retry, or sign in in Settings > Accounts.");
         }
         if (generation != m_tokenStore.AuthGeneration() || m_stopWorker.load(std::memory_order_relaxed)) {
             (void)SendLogoutRequest(refreshToken);
@@ -378,7 +378,7 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
         if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
         return true;
     } catch (...) {
-        return fail("OmniStats returned an invalid device session. Restart to retry, or sign in in Settings > Accounts & services.");
+        return fail("OmniStats returned an invalid device session. Restart to retry, or sign in in Settings > Accounts.");
     }
 }
 

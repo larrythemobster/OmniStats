@@ -355,7 +355,7 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
     controller.Render();
 
     // 2. Iterate through all settings pages
-    for (int page = 0; page < 6; ++page) {
+    for (int page = 0; page < 12; ++page) {
         SetSettingsPage(controller, page);
         controller.Update(Config::Read());
         controller.Render();
@@ -367,7 +367,7 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
         ASSERT_NE(footer, nullptr);
         EXPECT_GT(body->GetClientHeight(), 0.0f);
         EXPECT_LE(footer->GetAbsoluteOffset().y + footer->GetOffsetHeight(), 1080.0f);
-        if (page == 0) {
+        if (page == 6) {
             ASSERT_GT(body->GetScrollHeight(), body->GetClientHeight());
             body->SetScrollTop(220.0f);
             const float offset = body->GetScrollTop();
@@ -377,7 +377,7 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
             ASSERT_NE(body, nullptr);
             EXPECT_FLOAT_EQ(body->GetScrollTop(), offset);
         }
-        if (page == 4) {
+        if (page == 9) {
             auto* token = root->QuerySelector("[data-setting='ballchasing_token']");
             ASSERT_NE(token, nullptr);
             ASSERT_TRUE(token->Focus());
@@ -425,6 +425,8 @@ TEST_F(RmlUiControllerStateTest, SettingsRefreshPreservesSelectOptionsAndUpdates
     controller.Update(Config::Read());
     controller.Render();
 
+    SetSettingsPage(controller, 1);
+    controller.Update(Config::Read(), true);
     auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(
         SettingsRoot(controller)->QuerySelector("[data-setting='season_reminder_days']"));
     ASSERT_NE(select, nullptr);
@@ -567,6 +569,8 @@ TEST_F(RmlUiControllerStateTest, DisplaySettingsPersistsReplayVisibilityWithoutE
 
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
     auto* details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-card-details']");
     ASSERT_NE(details, nullptr);
     Click(controller, details);
@@ -656,6 +660,8 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
                 << error;
         }
     };
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
     auto* details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-card-details']");
     ASSERT_NE(details, nullptr);
     details->DispatchEvent("click", {});
@@ -707,4 +713,53 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
     controller.Render();
     ASSERT_NE(lobbyText(DashboardRoot(controller)), nullptr);
     EXPECT_NEAR(lobbyText(DashboardRoot(controller))->GetComputedValues().font_size(), lobbyFont * 1.5f, 0.01f);
+}
+
+TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSectionsReachable) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<SessionState>();
+    state->ui.showMenu.store(true);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    Rml::ElementList links;
+    root->QuerySelectorAll(links, "[data-action='settings-page']");
+    EXPECT_EQ(links.size(), 12u);
+    auto* search = dynamic_cast<Rml::ElementFormControl*>(root->QuerySelector("[data-setting='settings_search']"));
+    ASSERT_NE(search, nullptr);
+    search->SetValue("lifetime");
+    search->DispatchEvent("change", {});
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    root = SettingsRoot(controller);
+    links.clear();
+    root->QuerySelectorAll(links, "[data-action='settings-page']");
+    ASSERT_EQ(links.size(), 1u);
+    EXPECT_EQ(links[0]->GetAttribute<int>("data-page", -1), 8);
+    EXPECT_EQ(root->QuerySelector("[data-setting='settings_search']"), search);
+    Click(controller, links[0]);
+    controller.Update(Config::Read(), true);
+    EXPECT_NE(root->QuerySelector("[data-setting='graph_default_lifetime']"), nullptr);
+    links.clear();
+    root->QuerySelectorAll(links, "[data-action='settings-page']");
+    EXPECT_EQ(links.size(), 12u);
+    EXPECT_EQ(root->QuerySelector("[data-setting='ballchasing_token']"), nullptr);
+    if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
+        std::filesystem::create_directories(dir);
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        auto* window = root->QuerySelector(".settings-window");
+        ASSERT_NE(window, nullptr);
+        std::string error;
+        const int x = static_cast<int>(window->GetAbsoluteLeft());
+        const int y = static_cast<int>(window->GetAbsoluteTop());
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), x, y,
+                                                            static_cast<int>(window->GetOffsetWidth()), static_cast<int>(window->GetOffsetHeight()), 0.0f,
+                                                            (std::filesystem::path(dir) / "settings-ranks.png").wstring(), error))
+            << error;
+    }
 }

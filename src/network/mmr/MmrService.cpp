@@ -540,7 +540,7 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
             detail = "Update OmniStats to keep live ranks.";
         } else if (res.httpResult == CustomApiFetchResult::AuthFailure) {
             status = TrackedAccountFetchStatus::AuthRequired;
-            detail = "The rank API rejected the request. Sign in again in Settings > Accounts & services.";
+            detail = "The rank API rejected the request. Sign in again in Settings > Accounts.";
         } else if (res.httpCode == 404) {
             status = TrackedAccountFetchStatus::NotFound;
         } else if (res.httpResult == CustomApiFetchResult::DisabledOrNotReady) {
@@ -625,7 +625,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
                 TrackedAccountFetchEvent event;
                 event.primaryId = req.primaryId;
                 event.status = TrackedAccountFetchStatus::AuthRequired;
-                event.detail = "The rank API rejected the request. Sign in again in Settings > Accounts & services.";
+                event.detail = "The rank API rejected the request. Sign in again in Settings > Accounts.";
                 NotifyTracked(req, std::move(event));
                 return false;
             }

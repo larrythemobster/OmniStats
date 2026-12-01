@@ -11,11 +11,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
-    auto* dataPage = SettingsRoot(controller)->QuerySelector("[data-action='settings-page'][data-page='5']");
-    ASSERT_NE(dataPage, nullptr);
-    dataPage->DispatchEvent("click", {});
-    controller.Render();
-    auto* troubleshooting = SettingsRoot(controller)->QuerySelector("[data-action='toggle-troubleshooting']");
+    auto* troubleshooting = SettingsRoot(controller)->QuerySelector("[data-action='settings-page'][data-page='10']");
     ASSERT_NE(troubleshooting, nullptr);
     troubleshooting->DispatchEvent("click", {});
     controller.Render();

@@ -36,7 +36,7 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         DashboardLayout::WidgetId::GamemodeBreakdown};
     if (!dashboard) cards.insert(cards.begin(), DashboardLayout::WidgetId::Tournaments);
     out << "<div class='settings-disclosure card-options-disclosure'>"
-        << Button("toggle-card-details", showDetails ? "Hide card options" : "Show card options", "ghost")
+        << Button("toggle-card-details", showDetails ? "Hide advanced visibility" : "Advanced visibility", "ghost")
         << "</div>";
     out << "<div class='row card-list-head'><span class='grow'>Card</span>";
     if (!dashboard) out << "<span class='card-head-rule'>Show when</span>";
@@ -48,7 +48,7 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         const std::string dom = WidgetDomId(widget);
         out << "<div class='display-card-setting'><div class='setting-row card-row'><div class='setting-info'><div class='setting-name'>"
             << Escape(tournament ? "Tournament countdown" : DashboardLayout::GetWidgetDisplayName(widget)) << "</div>";
-        if (disabled) out << "<div class='setting-help'>Sign in under Accounts &amp; services to see tournaments.</div>";
+        if (disabled) out << "<div class='setting-help'>Sign in under Accounts to see tournaments.</div>";
         out << "</div>";
         const bool showRules = enabled && !disabled && !dashboard;
         const auto vis = OverlayLayout::GetWidgetVisibility(config.overlay_layout, widget);
@@ -77,8 +77,11 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         out << "</div>";
     }
     out << SectionEnd();
-    if (!showDetails) return out.str();
+    return out.str();
+}
 
+std::string SettingsPages::RenderStatistics(const ConfigData& config) {
+    std::ostringstream out;
     out << SectionStart("Session card")
         << ToggleControl("show_session_record", "Record", "", config.show_session_record)
         << ToggleControl("show_session_goals", "Goals", "", config.show_session_goals)
@@ -120,7 +123,7 @@ std::string SettingsPages::RenderReminders(const ConfigData& config, bool signed
     std::ostringstream out;
     out << SectionStart("Tournament reminders")
         << "<div class='setting-help section-help'>Reminders work even when the tournament countdown card is off.</div>";
-    if (!signedIn) out << "<div class='setting-notice'>Sign in under Accounts &amp; services to get the tournament schedule.</div>";
+    if (!signedIn) out << "<div class='setting-notice'>Sign in under Accounts to get the tournament schedule.</div>";
     const bool disabled = !signedIn;
     std::string regionHelp = "Not detected yet. Open Rocket League to detect your region.";
     if (tournaments.regionSource == "ping")
