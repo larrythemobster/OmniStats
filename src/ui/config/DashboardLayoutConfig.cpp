@@ -1,11 +1,16 @@
 #include "ui/config/DashboardLayoutConfig.hpp"
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <string_view>
 #include <utility>
 #include <map>
 
 namespace DashboardLayout {
+
+    float GraphHeight(float height) {
+        return std::isfinite(height) && height > 0.0f ? std::clamp(height, 190.0f, 720.0f) : 220.0f;
+    }
 
     LayoutConfig DefaultLayout() {
         return {
@@ -46,7 +51,9 @@ namespace DashboardLayout {
             bool found = false;
             for (const auto& w : layout.widgets) {
                 if (w.id == id) {
-                    validWidgets.push_back(w);
+                    auto placement = w;
+                    if (id == WidgetId::MmrGraph) placement.height = GraphHeight(placement.height);
+                    validWidgets.push_back(placement);
                     found = true;
                     break;
                 }

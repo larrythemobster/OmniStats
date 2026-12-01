@@ -117,6 +117,7 @@ class RmlUiController final : public Rml::EventListener {
 
     enum class DragKind { None,
                           DashboardWidget,
+                          DashboardGraphResize,
                           OverlayMove,
                           OverlayResize,
                           OverlayWidget,

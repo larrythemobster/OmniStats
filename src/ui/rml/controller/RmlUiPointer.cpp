@@ -34,7 +34,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
     }
 
     auto isDragAction = [](const std::string& a) {
-        return a == "dashboard-drag" || a == "overlay-toolbox-drag" ||
+        return a == "dashboard-drag" || a == "graph-resize" || a == "overlay-toolbox-drag" ||
                a == "overlay-widget-drag" || a == "settings-drag" ||
                a == "overlay-drag" || a == "overlay-resize" ||
                a == "floating-card-drag" || a == "color-field" || a == "color-hue";
@@ -46,7 +46,20 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         actionElement = actionElement->GetParentNode();
         action = Attribute(actionElement, "data-action");
     }
-    if (action == "dashboard-drag") {
+    if (action == "graph-resize") {
+        if (!m_owner.m_config.second_monitor_mode || !actionElement->GetParentNode()) return;
+        auto* graph = actionElement->GetParentNode()->QuerySelector(".graph-wrap");
+        if (!graph) graph = actionElement->GetParentNode()->QuerySelector(".graph-empty");
+        if (!graph) return;
+        const float scale = SanitizedScale(m_owner.m_dpiScale) * SanitizedUiScale(m_owner.m_config.ui_scale);
+        m_drag = {};
+        m_drag.kind = DragKind::DashboardGraphResize;
+        m_drag.element = graph;
+        m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
+        m_drag.startH = DashboardLayout::GraphHeight(graph->GetOffsetHeight() / scale);
+        m_drag.geometry.h = m_drag.startH;
+        m_owner.m_systemInterface.LockCursor("resize-vertical");
+    } else if (action == "dashboard-drag") {
         m_drag = {};
         m_drag.kind = DragKind::DashboardWidget;
         m_drag.widget = WidgetFromDom(Attribute(actionElement, "data-widget"));
@@ -180,6 +193,14 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
     m_owner.m_lastPointerX = static_cast<int>(std::lround(event.GetParameter<float>("mouse_x", 0.0f)));
     m_owner.m_lastPointerY = static_cast<int>(std::lround(event.GetParameter<float>("mouse_y", 0.0f)));
     m_owner.m_hasPointerPosition = true;
+    if (m_drag.kind == DragKind::DashboardGraphResize) {
+        const float scale = SanitizedScale(m_owner.m_dpiScale) * SanitizedUiScale(m_owner.m_config.ui_scale);
+        const float dy = event.GetParameter<float>("mouse_y", 0.0f) - m_drag.startMouseY;
+        m_drag.geometry.h = DashboardLayout::GraphHeight(std::max(1.0f, m_drag.startH + dy / scale));
+        m_drag.element->SetProperty("height", std::to_string(static_cast<int>(std::lround(m_drag.geometry.h))) + "dp");
+        m_owner.RequestRender();
+        return;
+    }
     if (m_drag.kind == DragKind::SettingsMove) {
         const float mouseX = event.GetParameter<float>("mouse_x", 0.0f);
         const float mouseY = event.GetParameter<float>("mouse_y", 0.0f);
@@ -446,6 +467,21 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
         });
         m_owner.m_config = Config::Read();
         m_owner.RebuildOverlay();
+    } else if (m_drag.kind == DragKind::DashboardGraphResize) {
+        const float height = m_drag.geometry.h;
+        if (height != m_drag.startH) {
+            Config::Update([height](ConfigData& c) {
+                DashboardLayout::Sanitize(c.dashboard_layout);
+                for (auto& widget : c.dashboard_layout.widgets) {
+                    if (widget.id == DashboardLayout::WidgetId::MmrGraph) {
+                        widget.height = height;
+                        break;
+                    }
+                }
+            });
+            m_owner.m_config = Config::Read();
+            m_owner.RebuildDashboard();
+        }
     } else if (m_drag.kind == DragKind::DashboardWidget) {
         Rml::Element* element = m_owner.m_context ? m_owner.m_context->GetElementAtPoint(Rml::Vector2f(mouseX, mouseY)) : nullptr;
         if (!element) element = event.GetTargetElement();

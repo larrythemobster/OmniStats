@@ -43,6 +43,7 @@ namespace DashboardLayout {
         std::vector<WidgetPlacement> widgets;
     };
 
+    float GraphHeight(float height);
     LayoutConfig DefaultLayout();
     void Sanitize(LayoutConfig& layout);
 

@@ -370,3 +370,63 @@ TEST_F(RmlUiControllerStateTest, RankCutoffLabelsSitAboveEntryLineAndOutsideMatc
         }
     }
 }
+
+TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefresh) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 1000));
+    Config::Update([](ConfigData& c) {
+        c.second_monitor_mode = true;
+        c.ui_scale = 1.0f;
+        c.dashboard_layout = DashboardLayout::DefaultLayout();
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f}, 1200, "Champion II Div I");
+    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 1000, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    const auto graph = [&] { return DashboardRoot(controller)->QuerySelector(".graph-wrap"); };
+    auto* handle = DashboardRoot(controller)->QuerySelector("[data-action='graph-resize']");
+    ASSERT_NE(handle, nullptr);
+    ASSERT_NE(graph(), nullptr);
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 220.0f, 2.0f);
+    Rml::Dictionary parameters;
+    parameters["mouse_x"] = 800.0f;
+    parameters["mouse_y"] = 500.0f;
+    handle->DispatchEvent("mousedown", parameters);
+    parameters["mouse_y"] = 700.0f;
+    handle->DispatchEvent("mousemove", parameters);
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
+    handle->DispatchEvent("mouseup", parameters);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    const auto config = Config::Read();
+    auto placement = std::find_if(config.dashboard_layout.widgets.begin(), config.dashboard_layout.widgets.end(),
+                                  [](const auto& w) { return w.id == DashboardLayout::WidgetId::MmrGraph; });
+    ASSERT_NE(placement, config.dashboard_layout.widgets.end());
+    EXPECT_NEAR(placement->height, 420.0f, 2.0f);
+    ASSERT_NE(graph(), nullptr);
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
+    SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f, 1210.0f}, 1210, "Champion II Div I");
+    controller.Update(Config::Read());
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
+    EXPECT_NE(graph()->GetInnerRML().find("1210 MMR"), std::string::npos);
+    EXPECT_EQ(DashboardLayout::GraphHeight(-5.0f), 220.0f);
+    EXPECT_EQ(DashboardLayout::GraphHeight(100.0f), 190.0f);
+    EXPECT_EQ(DashboardLayout::GraphHeight(9999.0f), 720.0f);
+    if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
+        std::filesystem::create_directories(dir);
+        graph()->ScrollIntoView();
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1280, 1000, 0.0f,
+                                                            (std::filesystem::path(dir) / "resized-graph.png").wstring(), error))
+            << error;
+    }
+}

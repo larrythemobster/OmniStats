@@ -77,8 +77,18 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
             controls = controlRow("Playlist", lifetimeBadge + SelectControl("graph_mmr_category", MmrCategoryOptions(false, m_config.show_extra_playlists), MmrCategoryToString(graphCategory), "compact-select graph-select") +
                                                   RenderGraphPanControls());
         }
-        // On the dashboard the controls row names the playlist and holds the pan buttons.
-        return controls + RenderMmrGraph(!dashboard, !dashboard);
+        if (!dashboard) return RenderMmrGraph(true, true);
+        const auto& widgets = m_config.dashboard_layout.widgets;
+        const auto placement = std::find_if(widgets.begin(), widgets.end(), [](const auto& widget) {
+            return widget.id == DashboardLayout::WidgetId::MmrGraph;
+        });
+        const float height = DashboardLayout::GraphHeight(placement == widgets.end() ? 0.0f : placement->height);
+        auto graph = RenderMmrGraph(false, false);
+        const auto tagEnd = graph.find('>');
+        if (tagEnd != std::string::npos)
+            graph.insert(tagEnd, " style='height:" + std::to_string(static_cast<int>(std::lround(height))) + "dp'");
+        return controls + graph + "<div class='graph-resize-handle' data-action='graph-resize' "
+                                  "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
     }
     case DashboardLayout::WidgetId::StreaksStats:
         return RenderStreaksStats();

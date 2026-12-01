@@ -559,7 +559,10 @@ button.version-update .tooltip-bubble {
    coverage in rounded glyphs (notably o/e/g) at 100% scaling. */
 .dashboard-widget .metric-label { font-size: 11dp; }
 .dashboard-widget .metric-value { font-size: 11dp; }
-.dashboard-widget .graph-wrap { height: 190dp; }
+.dashboard-widget .graph-wrap, .dashboard-widget .graph-empty { box-sizing: border-box; }
+.graph-resize-handle { display: flex; height: 14dp; align-items: center; justify-content: center; cursor: resize-vertical; }
+.graph-resize-grip { width: 32dp; height: 4dp; border-radius: 2dp; background-color: #626262; pointer-events: none; }
+.graph-resize-handle:hover .graph-resize-grip { background-color: #a0a0a0; }
 .dashboard-widget .match-row { min-height: 22dp; padding: 1dp 2dp; font-size: 11dp; }
 .dashboard-widget .match-header { min-height: 20dp; font-size: 11dp; }
 .dashboard-widget .previous-games-footer { min-height: 22dp; margin-top: 4dp; padding: 3dp 2dp 0 2dp; font-size: 11dp; }
