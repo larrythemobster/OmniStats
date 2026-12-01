@@ -268,3 +268,55 @@ TEST(LiveMatchStoreTest, DepartedPlayersAreArchivedOnlyUntilTheyReturn) {
     EXPECT_TRUE(state.departedRoster.empty());
     EXPECT_TRUE(state.roster.empty());
 }
+
+TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
+    LiveMatchStore store;
+    store.Update([](MatchState& match) {
+        match.inMatch = true;
+        match.matchGuid = "metadata";
+        match.playlistId = 11;
+        match.myPrimaryId = "Steam|local";
+    });
+    ReducerContext ctx;
+    ctx.nowMs = 1000;
+    ctx.nowSeconds = 1.0;
+    TelemetryEvents::UpdateStateEvent update;
+    update.matchGuid = "metadata";
+    update.players = {
+        {.primaryId = "Steam|local", .name = "Local", .team = 0, .score = 50},
+        {.primaryId = "Steam|other", .name = "Other", .team = 1, .score = 100}};
+    store.ApplyEvent(update, ctx);
+    const auto initial = store.GetSnapshot();
+    store.UpdateRosterMmr("Steam|other", {{"2v2", 1200}}, {});
+    const auto ranked = store.GetSnapshot();
+    EXPECT_GT(ranked->rosterMetadataVersion, initial->rosterMetadataVersion);
+    for (int i = 0; i < 30; ++i) {
+        ctx.nowMs += 33;
+        ctx.nowSeconds = ctx.nowMs / 1000.0;
+        update.timeSeconds = 300.0f - i / 30.0f;
+        update.players[0].score = 100 + i;
+        store.ApplyEvent(update, ctx);
+    }
+    const auto counters = store.GetSnapshot();
+    EXPECT_GT(counters->version, ranked->version);
+    EXPECT_EQ(counters->rosterMetadataVersion, ranked->rosterMetadataVersion);
+    EXPECT_EQ(counters->roster.at("Steam|local").score, 129);
+
+    update.players[1].name = "Renamed";
+    store.ApplyEvent(update, ctx);
+    const auto renamed = store.GetSnapshot();
+    EXPECT_GT(renamed->rosterMetadataVersion, counters->rosterMetadataVersion);
+    update.players[1].team = 0;
+    store.ApplyEvent(update, ctx);
+    const auto switched = store.GetSnapshot();
+    EXPECT_GT(switched->rosterMetadataVersion, renamed->rosterMetadataVersion);
+    update.players.pop_back();
+    ctx.nowMs += 6000;
+    ctx.nowSeconds = ctx.nowMs / 1000.0;
+    store.ApplyEvent(update, ctx);
+    const auto pruned = store.GetSnapshot();
+    EXPECT_EQ(pruned->roster.size(), 1u);
+    EXPECT_GT(pruned->rosterMetadataVersion, switched->rosterMetadataVersion);
+    store.ClearActiveMatchOnDisconnect();
+    EXPECT_GT(store.GetSnapshot()->rosterMetadataVersion, pruned->rosterMetadataVersion);
+}

@@ -21,15 +21,16 @@ std::shared_ptr<const LiveMatchSnapshot> LiveMatchStore::GetSnapshot() const {
     return m_snapshot.load(std::memory_order_acquire);
 }
 
-void LiveMatchStore::PublishSnapshotLocked() {
+void LiveMatchStore::PublishSnapshotLocked(bool rosterMetadataChanged) {
     m_state.version++;
+    if (rosterMetadataChanged) ++m_state.rosterMetadataVersion;
     m_snapshot.store(std::make_shared<LiveMatchSnapshot>(m_state), std::memory_order_release);
 }
 
 SideEffects LiveMatchStore::ApplyEvent(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context) {
     std::lock_guard lock(m_stateMutex);
     auto result = TelemetryReducer::ReduceInPlace(m_state, event, context);
-    if (result.snapshotChanged) PublishSnapshotLocked();
+    if (result.snapshotChanged) PublishSnapshotLocked(result.rosterMetadataChanged);
     return std::move(result.effects);
 }
 

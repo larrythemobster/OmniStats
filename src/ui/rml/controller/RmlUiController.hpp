@@ -391,6 +391,7 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastGameVersion = 0;
     uint64_t m_lastHistoryVersion = 0;
     uint64_t m_lastRenderedGameVersion = 0;
+    uint64_t m_lastRenderedRosterMetadataVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
     uint64_t m_lastRenderedHistoryVersion = 0;
     uint64_t m_lastRenderedDbStatsVersion = 0;
@@ -408,7 +409,7 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastSettingsHash = 0;
     uint64_t m_lastSettingsRosterHash = 0;
     bool m_hasSettingsRosterHash = false;
-    uint64_t m_lastSettingsRosterGameVersion = std::numeric_limits<uint64_t>::max();
+    uint64_t m_lastSettingsRosterMetadataVersion = std::numeric_limits<uint64_t>::max();
     SettingsPage m_lastSettingsRosterPage = SettingsPage::Display;
     std::unordered_map<std::string, std::string> m_lastLiveWidgetRml;
     RmlLiveModel m_liveModel;

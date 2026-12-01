@@ -28,7 +28,7 @@ namespace TelemetryReducerDetail {
     bool TargetsCurrentActiveMatchUi(MatchState& state, const std::string& incomingGuid);
     void RequeueEncounterRecords(MatchState& state, SideEffects& effects);
 
-    void HandleUpdateState(MatchState& state, const TelemetryEvents::UpdateStateEvent& ev, const ReducerContext& ctx, SideEffects& effects);
+    bool HandleUpdateState(MatchState& state, const TelemetryEvents::UpdateStateEvent& ev, const ReducerContext& ctx, SideEffects& effects);
     void HandleStatfeed(MatchState& state, const TelemetryEvents::StatfeedEvent& ev, const ReducerContext& ctx);
     void HandleGoalScored(MatchState& state, const TelemetryEvents::GoalScoredEvent& ev, const ReducerContext& ctx, SideEffects& effects);
     void HandleBallHit(MatchState& state, const TelemetryEvents::BallHitEvent& ev, const ReducerContext& ctx);

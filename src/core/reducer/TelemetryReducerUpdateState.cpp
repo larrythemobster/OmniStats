@@ -115,11 +115,13 @@ namespace TelemetryReducerDetail {
         }
     }
 
-    void HandleUpdateState(MatchState& state,
+    bool HandleUpdateState(MatchState& state,
                            const TelemetryEvents::UpdateStateEvent& ev,
                            const ReducerContext& ctx,
                            SideEffects& effects) {
         const int64_t nowMs = ctx.nowMs;
+        const int previousTeam = state.myTeam;
+        bool rosterMetadataChanged = false;
         if (!state.nonLiveReplayActive) {
             (void)AcceptsUiMatchEvent(state, ev.matchGuid, nowMs);
         }
@@ -179,6 +181,7 @@ namespace TelemetryReducerDetail {
                     const MatchTimeline savedTimeline = state;
 
                     state.ResetMatch(currentArena, currentArenaAsset);
+                    rosterMetadataChanged = true;
                     if (startsNewLifecycle) {
                         static_cast<MatchLedger&>(state) = {};
                         state.activeMatchGeneration = ++state.nextMatchGeneration;
@@ -238,6 +241,7 @@ namespace TelemetryReducerDetail {
                     const std::string currentArena = state.arenaName;
                     const std::string currentArenaAsset = state.arenaAsset;
                     state.ResetMatch(currentArena, currentArenaAsset);
+                    rosterMetadataChanged = true;
                     static_cast<MatchLedger&>(state) = {};
                     state.lastMatchStartMs = nowMs;
                     state.activeMatchGeneration = ++state.nextMatchGeneration;
@@ -269,7 +273,7 @@ namespace TelemetryReducerDetail {
             state.localPlayerWasSpectator = true;
         }
 
-        if (gameReplayActive) return;
+        if (gameReplayActive) return rosterMetadataChanged || previousTeam != state.myTeam;
 
         std::array<int, 2> teamCounts{0, 0};
         for (const auto& p : ev.players) {
@@ -315,6 +319,7 @@ namespace TelemetryReducerDetail {
             if (team == 0 || team == 1) {
                 auto rosterIt = state.roster.find(pid);
                 if (rosterIt == state.roster.end()) {
+                    rosterMetadataChanged = true;
                     bool isBot = (pid.rfind("Unknown|", 0) == 0);
                     state.departedRoster.erase(pid);
                     state.roster[pid] = PlayerData{
@@ -326,8 +331,11 @@ namespace TelemetryReducerDetail {
                     effects.fetchMmrQueue.emplace_back(pid, p.name);
                     if (!isBot) effects.fetchEncounterQueue.push_back(pid);
                 } else {
-                    rosterIt->second.name = p.name;
-                    rosterIt->second.team = team;
+                    if (rosterIt->second.name != p.name || rosterIt->second.team != team) {
+                        rosterMetadataChanged = true;
+                        rosterIt->second.name = p.name;
+                        rosterIt->second.team = team;
+                    }
                 }
 
                 auto& playerRef = state.roster[pid];
@@ -362,6 +370,7 @@ namespace TelemetryReducerDetail {
                 effects.refreshStatsPrimaryId = primaryId;
             };
             const auto adoptIdentity = [&](const std::string& primaryId) {
+                rosterMetadataChanged = true;
                 state.myPrimaryId = primaryId;
                 effects.selectMmrOwner = primaryId;
                 for (const auto& p : ev.players) {
@@ -422,6 +431,7 @@ namespace TelemetryReducerDetail {
                     } else if (++state.missedMyIdCount >= 2) {
                         std::cout << "[Identity] Missed saved ID " << PrivacyLog::Sensitive(mySavedId, "player ID")
                                   << " for 2 matches. Resetting...\n";
+                        rosterMetadataChanged = true;
                         state.myPrimaryId.clear();
                         state.myTeam = -1;
                         mySavedId.clear();
@@ -549,6 +559,7 @@ namespace TelemetryReducerDetail {
                 if (nowMs - seenIt->second >= 5000) shouldPrune = true;
             }
             if (shouldPrune && pid != state.myPrimaryId) {
+                rosterMetadataChanged = true;
                 state.departedRoster.insert_or_assign(pid, std::move(it->second));
                 state.lastPlayerBoost.erase(pid);
                 state.boostRespawnPending.erase(pid);
@@ -598,6 +609,7 @@ namespace TelemetryReducerDetail {
         }
 
         CapturePreMatchMmr(state);
+        return rosterMetadataChanged || previousTeam != state.myTeam;
     }
 
 } // namespace TelemetryReducerDetail

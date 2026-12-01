@@ -341,7 +341,7 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
             const std::string preArena = state.arenaName;
             const std::array<int, 2> preScore = state.score;
             const bool preInMatch = state.inMatch;
-            HandleUpdateState(state, ev, context, effects);
+            result.rosterMetadataChanged = HandleUpdateState(state, ev, context, effects);
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnUpdateState(ev, context.nowSeconds);
             if (effects.pushDiscord ||
                 state.arenaName != preArena || state.score != preScore || state.inMatch != preInMatch) {

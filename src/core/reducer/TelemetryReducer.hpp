@@ -70,6 +70,7 @@ struct ReducerResult {
 struct InPlaceReduction {
     SideEffects effects;
     bool snapshotChanged = true;
+    bool rosterMetadataChanged = true;
 };
 
 class TelemetryReducer {

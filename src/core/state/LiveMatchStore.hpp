@@ -60,7 +60,7 @@ class LiveMatchStore {
     void ClearActiveMatchOnDisconnect();
 
   private:
-    void PublishSnapshotLocked();
+    void PublishSnapshotLocked(bool rosterMetadataChanged = true);
 
     std::atomic<std::shared_ptr<const LiveMatchSnapshot>> m_snapshot;
 

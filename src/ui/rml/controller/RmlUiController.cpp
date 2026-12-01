@@ -791,11 +791,9 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         }
         if (m_settingsPage == SettingsPage::Accounts) {
             HashAppend(settingsHash, m_accountsService ? m_accountsService->Version() : 0);
-            // game.version also advances for ordinary match counters. Hash only
-            // the identity/rank fields rendered by these settings pages, without
-            // sorting IDs or constructing a large temporary fingerprint string.
+            // Only inspect rank/identity fields when their metadata may have changed.
             if (force || configChanged || !m_hasSettingsRosterHash ||
-                m_lastSettingsRosterGameVersion != m_lastGameVersion ||
+                m_lastSettingsRosterMetadataVersion != m_snap.live->rosterMetadataVersion ||
                 m_lastSettingsRosterPage != m_settingsPage) {
                 uint64_t rosterHash = kFnvOffset;
                 HashAppend(rosterHash, static_cast<uint64_t>(m_settingsPage));
@@ -828,7 +826,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                 HashAppend(rosterHash, membersHash);
                 m_lastSettingsRosterHash = rosterHash;
                 m_hasSettingsRosterHash = true;
-                m_lastSettingsRosterGameVersion = m_lastGameVersion;
+                m_lastSettingsRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
                 m_lastSettingsRosterPage = m_settingsPage;
             }
             HashAppend(settingsHash, m_lastSettingsRosterHash);
@@ -842,7 +840,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         SetRootRml("settings-root", "");
         m_lastSettingsHash = 0;
         m_hasSettingsRosterHash = false;
-        m_lastSettingsRosterGameVersion = std::numeric_limits<uint64_t>::max();
+        m_lastSettingsRosterMetadataVersion = std::numeric_limits<uint64_t>::max();
     }
 
     m_lastShowMenu = showMenu;
@@ -860,6 +858,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const uint64_t dbStatsVersion = m_state->ui.dbStatsVersion.load(std::memory_order_relaxed);
     const bool gameChanged = force || m_lastRenderedGameVersion != m_lastGameVersion;
     const bool leafGameChanged = force || m_lastLeafGameVersion != m_lastGameVersion;
+    const bool rosterMetadataChanged = force || m_lastRenderedRosterMetadataVersion != m_snap.live->rosterMetadataVersion;
     const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
     const bool dbChanged = force || m_lastRenderedDbStatsVersion != dbStatsVersion;
     const int graphOffset = m_state->ui.graphOffset.load(std::memory_order_relaxed);
@@ -941,12 +940,9 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
                 refreshWidget(id, true);
         }
 
-        // The roster's high-frequency goals/saves/etc. are leaf updates below. Only
-        // rank/identity/team changes alter the roster subtree. game.version is a
-        // coarse telemetry version, so use a cheap order-independent hash here
-        // instead of sorting IDs and constructing a large fingerprint string on
-        // every telemetry tick.
-        if (gameChanged || rosterCategoryChanged || notesChanged || m_liveDomNeedsPrime) {
+        // Ordinary UpdateState packets cannot change fetched ranks. Inspect
+        // the roster hash only after a possible metadata or presentation change.
+        if (rosterMetadataChanged || rosterCategoryChanged || notesChanged || m_liveDomNeedsPrime) {
             uint64_t rosterHash = kFnvOffset;
             HashAppend(rosterHash, m_snap.myPrimaryId);
             HashAppend(rosterHash, static_cast<uint64_t>(rosterCategory));
@@ -1098,6 +1094,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     if (allowStructural) {
         m_liveDomNeedsPrime = false;
         m_lastRenderedGameVersion = m_lastGameVersion;
+        m_lastRenderedRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
         m_lastRenderedHistoryVersion = m_lastHistoryVersion;
         m_lastRenderedDbStatsVersion = dbStatsVersion;
         m_lastShowLifetimeGraph = showLifetimeGraph;

@@ -99,6 +99,7 @@ struct MatchTimeline {
 
 struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     uint64_t version = 1;
+    uint64_t rosterMetadataVersion = 1;
     std::string myPrimaryId;
     std::string matchGuid;
     uint64_t activeMatchGeneration = 0;
