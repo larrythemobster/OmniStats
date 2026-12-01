@@ -13,8 +13,7 @@ TEST_F(RmlUiControllerStateTest, GraphCategoryChangeRefreshesLifetimeHistoryOnce
     auto db = std::make_shared<DatabaseManager>(state, std::move(hooks));
     state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     state->history.Mutate([](auto& history) {
-        history.lifetimeMmrX = {1};
-        history.lifetimeMmrY = {1200.0f};
+        history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(stores::LifetimeMmrSeries{{1}, {1200.0f}});
     });
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|GRAPH"; }, true);
     ConfigData config = Config::Read();
@@ -29,8 +28,8 @@ TEST_F(RmlUiControllerStateTest, GraphCategoryChangeRefreshesLifetimeHistoryOnce
     EXPECT_EQ(lifetimePlaylist, "1v1");
     {
         const auto history = state->history.GetSnapshot();
-        EXPECT_TRUE(history->lifetimeMmrX.empty());
-        EXPECT_TRUE(history->lifetimeMmrY.empty());
+        EXPECT_TRUE(history->lifetimeMmr->timestamps.empty());
+        EXPECT_TRUE(history->lifetimeMmr->ratings.empty());
     }
 
     controller.Update(config);
@@ -66,10 +65,12 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     auto state = std::make_shared<SessionState>();
     state->history.Mutate([](auto& history) {
         history.showLifetimeGraph = true;
+        stores::LifetimeMmrSeries series;
         for (int mmr = 1200; mmr < 1250; ++mmr) {
-            history.lifetimeMmrY.push_back(static_cast<float>(mmr));
-            history.lifetimeMmrX.push_back(mmr);
+            series.ratings.push_back(static_cast<float>(mmr));
+            series.timestamps.push_back(mmr);
         }
+        history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(std::move(series));
     });
 
     RmlUiController controller(state, nullptr);
@@ -234,8 +235,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         state->ui.showMenu.store(true);
         state->history.Mutate([](auto& history) {
             history.playlists["2v2"].samples = {1200.0f, 1210.0f};
-            history.lifetimeMmrY = {1500.0f, 1510.0f};
-            history.lifetimeMmrX = {1700000000, 1700000060};
+            history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(stores::LifetimeMmrSeries{{1700000000, 1700000060}, {1500.0f, 1510.0f}});
         });
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
@@ -291,4 +291,22 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         EXPECT_NE(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);
         EXPECT_EQ(graphRoot()->GetInnerRML().find("1510 MMR"), std::string::npos);
     }
+}
+
+TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
+    auto state = std::make_shared<SessionState>();
+    const auto request = state->history.RequestLifetimeMmr("Steam|A", "2v2");
+    state->history.PublishLifetimeMmr(request, {1}, {1200.0f});
+    RmlUiController controller(state, nullptr);
+    controller.Update(Config::Read());
+    const auto before = Snapshot(controller).lifetimeMmr;
+    EXPECT_EQ(before, state->history.GetSnapshot()->lifetimeMmr);
+    state->history.SetShowLifetimeGraph(true);
+    controller.Update(Config::Read());
+    EXPECT_EQ(Snapshot(controller).lifetimeMmr, before);
+    state->history.PublishLifetimeMmr(request, {2}, {1210.0f});
+    controller.Update(Config::Read());
+    EXPECT_EQ(Snapshot(controller).lifetimeMmr, state->history.GetSnapshot()->lifetimeMmr);
+    EXPECT_NE(Snapshot(controller).lifetimeMmr, before);
+    EXPECT_EQ(before->ratings, std::vector<float>{1200.0f});
 }

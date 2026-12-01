@@ -473,8 +473,7 @@ void RmlUiController::SnapshotState() {
                     for (const auto& point : history.matches)
                         if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
                 }
-                m_snap.lifetimeMmrX = snap->lifetimeMmrX;
-                m_snap.lifetimeMmrY = snap->lifetimeMmrY;
+                m_snap.lifetimeMmr = snap->lifetimeMmr;
                 m_snap.recentSavedMatches.clear();
                 const auto account = EffectivePrimaryId();
                 for (const auto& pending : snap->pendingRecentMatches) {
@@ -510,8 +509,7 @@ void RmlUiController::RefreshAsyncData() {
     if (!effectivePrimary.empty()) {
         const auto category = m_state->ui.graphMmrCategory.load();
         if (effectivePrimary != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
-            m_snap.lifetimeMmrX.clear();
-            m_snap.lifetimeMmrY.clear();
+            m_snap.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>();
             if (m_dbManager->AsyncGetLifetimeMmrHistory(effectivePrimary, MmrCategoryToString(category))) {
                 m_lastLifetimeHistoryPrimaryId = effectivePrimary;
                 m_lastLifetimeHistoryCategory = category;

@@ -149,9 +149,11 @@ TEST_F(InputManagerActionTest, PanHotkeysScrollGraphWindow) {
     m_state->ui.showGraphView.store(true);
     m_state->history.Mutate([](auto& history) {
         history.showLifetimeGraph = true;
+        stores::LifetimeMmrSeries series;
         for (int i = 0; i < 40; ++i) {
-            history.lifetimeMmrY.push_back(1000.0f + static_cast<float>(i));
+            series.ratings.push_back(1000.0f + static_cast<float>(i));
         }
+        history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(std::move(series));
     });
     EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
 

@@ -131,7 +131,7 @@ namespace {
         int total = 0;
         const auto history = state.history.GetSnapshot();
         if (history->showLifetimeGraph) {
-            total = static_cast<int>(history->lifetimeMmrY.size());
+            total = static_cast<int>(history->lifetimeMmr->ratings.size());
         } else {
             if (const auto* series = history->FindPlaylist(playlist)) {
                 total = static_cast<int>(series->samples.size());

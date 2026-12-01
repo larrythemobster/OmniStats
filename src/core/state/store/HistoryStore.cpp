@@ -99,8 +99,7 @@ namespace stores {
         ++lifetimeRequestId;
         lifetimeAccount.clear();
         lifetimePlaylist.clear();
-        lifetimeMmrX.clear();
-        lifetimeMmrY.clear();
+        lifetimeMmr = std::make_shared<const LifetimeMmrSeries>();
     }
 
     void HistoryStore::PublishCurrentLocked() {
@@ -133,8 +132,7 @@ namespace stores {
     void HistoryStore::PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y) {
         std::lock_guard lock(m_mutex);
         if (requestId != m_data.lifetimeRequestId) return;
-        m_data.lifetimeMmrX = std::move(x);
-        m_data.lifetimeMmrY = std::move(y);
+        m_data.lifetimeMmr = std::make_shared<const LifetimeMmrSeries>(LifetimeMmrSeries{std::move(x), std::move(y)});
         PublishCurrentLocked();
     }
 

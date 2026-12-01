@@ -182,7 +182,7 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
     release.set_value();
     dbManager.reset();
     ASSERT_TRUE(blocked);
-    EXPECT_EQ(sessionState->history.GetSnapshot()->lifetimeMmrY, std::vector<float>{1200.0f});
+    EXPECT_EQ(sessionState->history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
     const auto history = sessionState->history.GetSnapshot();
     ASSERT_EQ(history->recentSavedMatches.size(), 1u);
     EXPECT_EQ(history->recentSavedMatches.front().matchGuid, "selection-a");
@@ -687,9 +687,9 @@ TEST_F(DatabaseManagerTest, AsyncSaveRefreshesLifetimeGraphForSelectedPlaylist) 
     dbManager.reset();
 
     const auto history = sessionState->history.GetSnapshot();
-    EXPECT_EQ(history->lifetimeMmrY, std::vector<float>{1200.0f});
-    ASSERT_EQ(history->lifetimeMmrX.size(), 1u);
-    EXPECT_GT(history->lifetimeMmrX[0], 0);
+    EXPECT_EQ(history->lifetimeMmr->ratings, std::vector<float>{1200.0f});
+    ASSERT_EQ(history->lifetimeMmr->timestamps.size(), 1u);
+    EXPECT_GT(history->lifetimeMmr->timestamps[0], 0);
 }
 
 TEST_F(DatabaseManagerTest, ConfirmedMmrRefreshReplacesPendingHistoryPlaceholder) {
@@ -752,7 +752,7 @@ TEST_F(DatabaseManagerTest, ConfirmedMmrRefreshReplacesPendingHistoryPlaceholder
     EXPECT_EQ(history->recentSavedMatches[0].matchGuid, snap.matchGuid);
     EXPECT_EQ(history->recentSavedMatches[0].mmr, 1211);
     EXPECT_FALSE(history->recentSavedMatches[0].pendingTrackerConfirmation);
-    EXPECT_EQ(history->lifetimeMmrY, std::vector<float>{1211.0f});
+    EXPECT_EQ(history->lifetimeMmr->ratings, std::vector<float>{1211.0f});
 }
 
 TEST_F(DatabaseManagerTest, AsyncSavePublishesOrderedStreakCacheAndLeavesItClean) {

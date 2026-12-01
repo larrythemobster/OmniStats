@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -37,8 +38,7 @@ struct RmlRenderSnapshot {
         float baseline = -1.0f;
     };
     std::map<std::string, PlaylistGraph> playlistGraphs;
-    std::vector<int64_t> lifetimeMmrX;
-    std::vector<float> lifetimeMmrY;
+    std::shared_ptr<const stores::LifetimeMmrSeries> lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>();
     std::vector<SessionMatchSummary> recentSavedMatches;
     bool recentSavedMatchesLoaded = false;
     bool showLifetimeGraph = false;

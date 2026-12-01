@@ -182,7 +182,7 @@ namespace {
             history.SelectMmrOwner("Steam|1");
             history.playlists["2v2"].initialMmr = 1200;
             history.playlists["2v2"].samples = {1200.0f, 1210.0f, 1220.0f};
-            history.lifetimeMmrY = {1100.0f, 1200.0f, 1220.0f};
+            history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(stores::LifetimeMmrSeries{{}, {1100.0f, 1200.0f, 1220.0f}});
         });
         state.liveMatch->Update([](MatchState& ms) {
             ms.myPrimaryId = "Steam|1";
@@ -233,7 +233,7 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     EXPECT_TRUE(snap->sessionTotals.mmrChangeByPlaylist.empty());
     const auto history = state->history.GetSnapshot();
     EXPECT_TRUE(history->playlists.empty());
-    EXPECT_EQ(history->lifetimeMmrY, (std::vector<float>{1100.0f, 1200.0f, 1220.0f}));
+    EXPECT_EQ(history->lifetimeMmr->ratings, (std::vector<float>{1100.0f, 1200.0f, 1220.0f}));
     ASSERT_TRUE(snap->lastSessionRecap.valid);
     EXPECT_EQ(snap->lastSessionRecap.totals.wins, 2);
     EXPECT_EQ(snap->lastSessionRecap.totals.mmrChangeByPlaylist.at("2v2"), 20);

@@ -10,21 +10,21 @@ TEST(HistoryLifetimeRequestsTest, OnlyCurrentAccountAndPlaylistCanPublish) {
     EXPECT_EQ(history.RequestLifetimeMmr("Steam|A", "2v2"), a);
     const auto b = history.RequestLifetimeMmr("Steam|B", "1v1");
     EXPECT_NE(a, b);
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmrY.empty());
+    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
     const auto version = history.GetSnapshot()->version;
     history.PublishLifetimeMmr(a, {2}, {1100.0f});
     EXPECT_EQ(history.GetSnapshot()->version, version);
     EXPECT_FALSE(history.LifetimeMmrRefreshRequest("Steam|A", "2v2"));
     history.PublishLifetimeMmr(b, {3}, {1200.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmrY, std::vector<float>{1200.0f});
+    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
 
     const auto aAgain = history.RequestLifetimeMmr("Steam|A", "2v2");
     EXPECT_NE(aAgain, a);
     history.PublishLifetimeMmr(a, {4}, {1300.0f});
     history.PublishLifetimeMmr(b, {5}, {1400.0f});
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmrY.empty());
+    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
     history.PublishLifetimeMmr(aAgain, {6}, {1500.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmrY, std::vector<float>{1500.0f});
+    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1500.0f});
 }
 
 TEST(HistoryLifetimeRequestsTest, CacheResetInvalidatesOutstandingResult) {
@@ -32,11 +32,11 @@ TEST(HistoryLifetimeRequestsTest, CacheResetInvalidatesOutstandingResult) {
     const auto original = history.RequestLifetimeMmr("Steam|A", "2v2");
     history.Mutate([](auto& data) { data.InvalidateLifetimeMmr(); });
     history.PublishLifetimeMmr(original, {1}, {1000.0f});
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmrY.empty());
+    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
     const auto fresh = history.RequestLifetimeMmr("Steam|A", "2v2");
     EXPECT_NE(original, fresh);
     history.PublishLifetimeMmr(fresh, {2}, {1200.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmrY, std::vector<float>{1200.0f});
+    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
 }
 
 TEST(InsightsRequestsTest, AccountReselectionRejectsEarlierResults) {
@@ -126,4 +126,22 @@ TEST(HistoryRecentRequestsTest, FirstLiveAccountCanReplaceStartupSelection) {
     history.PublishRecentMatches(*live, {match});
     EXPECT_EQ(history.GetSnapshot()->recentSavedMatches.size(), 1u);
     EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|B", 20));
+}
+
+TEST(HistoryLifetimeRequestsTest, ImmutableSeriesIsSharedAcrossUnrelatedPublications) {
+    stores::HistoryStore history;
+    const auto request = history.RequestLifetimeMmr("Steam|A", "2v2");
+    history.PublishLifetimeMmr(request, {1, 2}, {1200.0f, 1210.0f});
+    const auto before = history.GetSnapshot();
+    history.SetShowLifetimeGraph(true);
+    history.Mutate([](auto& data) { data.playlists["2v2"].samples.push_back(1230.0f); });
+    const auto after = history.GetSnapshot();
+    EXPECT_EQ(before->lifetimeMmr, after->lifetimeMmr);
+    EXPECT_GT(after->version, before->version);
+    history.PublishLifetimeMmr(request, {3}, {1220.0f});
+    EXPECT_NE(history.GetSnapshot()->lifetimeMmr, before->lifetimeMmr);
+    EXPECT_EQ(before->lifetimeMmr->ratings, (std::vector<float>{1200.0f, 1210.0f}));
+    history.RequestLifetimeMmr("Steam|B", "1v1");
+    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
+    EXPECT_EQ(after->lifetimeMmr->timestamps, (std::vector<int64_t>{1, 2}));
 }

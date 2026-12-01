@@ -14,11 +14,15 @@
 
 namespace stores {
 
+    struct LifetimeMmrSeries {
+        std::vector<int64_t> timestamps;
+        std::vector<float> ratings;
+    };
+
     struct HistorySnapshot : AccountMmrHistory {
         std::string mmrOwnerPrimaryId;
         std::map<std::string, AccountMmrHistory> inactiveMmrHistories;
-        std::vector<float> lifetimeMmrY;
-        std::vector<int64_t> lifetimeMmrX;
+        std::shared_ptr<const LifetimeMmrSeries> lifetimeMmr = std::make_shared<const LifetimeMmrSeries>();
         bool showLifetimeGraph = false;
         std::vector<SessionMatchSummary> recentSavedMatches;
         std::vector<SessionMatchSummary> pendingRecentMatches;
