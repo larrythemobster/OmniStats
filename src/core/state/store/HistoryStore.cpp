@@ -4,26 +4,36 @@
 
 std::map<std::string, int> AccountMmrHistory::CalculateSessionChanges() const {
     std::map<std::string, int> changes;
-    for (const auto& [playlist, projection] : playlistHistoryY) {
-        const auto initial = playlistInitialMmr.find(playlist);
-        if (!projection.empty() && initial != playlistInitialMmr.end() && initial->second > 0) {
-            changes[playlist] = static_cast<int>(std::lround(projection.back())) - initial->second;
+    for (const auto& [playlist, history] : playlists) {
+        if (!history.samples.empty() && history.initialMmr && *history.initialMmr > 0) {
+            changes[playlist] = static_cast<int>(std::lround(history.samples.back())) - *history.initialMmr;
         }
     }
     return changes;
 }
 
-bool AccountMmrHistory::RecordMatchPoint(const std::string& playlist, SessionMmrPoint point, int sessionStartMmr) {
-    auto& points = playlistMatchPoints[playlist];
-    auto& samples = playlistHistoryY[playlist];
-    auto existing = std::find_if(points.begin(), points.end(), [&](const auto& saved) {
+const PlaylistMmrHistory* AccountMmrHistory::FindPlaylist(const std::string& playlist) const {
+    const auto it = playlists.find(playlist);
+    return it == playlists.end() ? nullptr : &it->second;
+}
+
+std::map<std::string, int> AccountMmrHistory::PlaylistBaselines() const {
+    std::map<std::string, int> result;
+    for (const auto& [playlist, history] : playlists) {
+        if (history.initialMmr) result.emplace(playlist, *history.initialMmr);
+    }
+    return result;
+}
+
+bool PlaylistMmrHistory::RecordMatchPoint(SessionMmrPoint point, int sessionStartMmr) {
+    auto existing = std::find_if(matches.begin(), matches.end(), [&](const auto& saved) {
         return saved.matchGuid == point.matchGuid;
     });
-    if (existing == points.end()) {
+    if (existing == matches.end()) {
         point.historyIndex = samples.size();
         samples.push_back(static_cast<float>(point.mmr));
-        points.push_back(std::move(point));
-        existing = std::prev(points.end());
+        matches.push_back(std::move(point));
+        existing = std::prev(matches.end());
     } else {
         if (!point.trackerCovered) return false;
         point.historyIndex = existing->historyIndex;
@@ -32,13 +42,19 @@ bool AccountMmrHistory::RecordMatchPoint(const std::string& playlist, SessionMmr
             samples[existing->historyIndex] = static_cast<float>(existing->mmr);
         }
     }
-    if (existing->historyIndex == 0 && sessionStartMmr > 0) {
-        playlistInitialMmr.try_emplace(playlist, sessionStartMmr);
+    if (existing->historyIndex == 0 && sessionStartMmr > 0 && !initialMmr) {
+        initialMmr = sessionStartMmr;
     }
     return true;
 }
 
 namespace stores {
+
+    const AccountMmrHistory* HistorySnapshot::FindAccountHistory(const std::string& primaryId) const {
+        if (mmrOwnerPrimaryId.empty() || mmrOwnerPrimaryId == primaryId) return this;
+        const auto it = inactiveMmrHistories.find(primaryId);
+        return it == inactiveMmrHistories.end() ? nullptr : &it->second;
+    }
 
     HistoryStore::HistoryStore() {
         m_data.version = 1;

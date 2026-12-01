@@ -27,8 +27,8 @@ bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* histo
     if (captureRecap) {
         std::vector<std::string> matchGuids = std::move(sessionMatchGuids);
         if (history) {
-            for (const auto& [playlist, points] : history->playlistMatchPoints) {
-                for (const auto& pt : points) {
+            for (const auto& [playlist, playlistHistory] : history->playlists) {
+                for (const auto& pt : playlistHistory.matches) {
                     if (!pt.matchGuid.empty() &&
                         std::find(matchGuids.begin(), matchGuids.end(), pt.matchGuid) == matchGuids.end()) {
                         matchGuids.push_back(pt.matchGuid);
@@ -47,7 +47,7 @@ bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* histo
             .gamemodes = std::move(sessionGamemodes),
             .sessionGeneration = sessionGeneration,
             .mmrOwnerPrimaryId = (history && !history->mmrOwnerPrimaryId.empty()) ? history->mmrOwnerPrimaryId : account,
-            .playlistInitialMmr = history ? history->playlistInitialMmr : std::map<std::string, int>{},
+            .playlistInitialMmr = history ? history->PlaylistBaselines() : std::map<std::string, int>{},
             .id = 0,
             .account = account,
             .startedAtUnix = startedAt,

@@ -150,18 +150,10 @@ void MmrService::ApplyProvisionalMatch(const MMRRequest& req) {
         m_state->liveMatch->Update([&](MatchState& match) {
             std::vector<float> historyY;
             int sessionInitialMmr = 0;
-            const auto copyHistory = [&](const auto& histories, const auto& initialMmrs) {
-                const auto it = histories.find(req.playlist);
-                if (it != histories.end()) historyY = it->second;
-                const auto initIt = initialMmrs.find(req.playlist);
-                if (initIt != initialMmrs.end()) sessionInitialMmr = initIt->second;
-            };
-            if (data.mmrOwnerPrimaryId.empty() || data.mmrOwnerPrimaryId == req.primaryId) {
-                copyHistory(data.playlistHistoryY, data.playlistInitialMmr);
-            } else {
-                const auto ownerIt = data.inactiveMmrHistories.find(req.primaryId);
-                if (ownerIt != data.inactiveMmrHistories.end()) {
-                    copyHistory(ownerIt->second.playlistHistoryY, ownerIt->second.playlistInitialMmr);
+            if (const auto* account = data.FindAccountHistory(req.primaryId)) {
+                if (const auto* history = account->FindPlaylist(req.playlist)) {
+                    historyY = history->samples;
+                    sessionInitialMmr = history->initialMmr.value_or(0);
                 }
             }
             if (req.sessionGeneration != match.sessionGeneration) return;
@@ -331,22 +323,11 @@ bool MmrService::ProcessPostMatchResponse(const std::string& matchGuid, int fetc
     std::optional<MmrReconciler::DbUpdate> provisionalDbUpdate;
     const auto reconcile = [&](stores::HistoryData* history, MatchState* match) {
         if (history && match) {
-            const auto copyHistory = [&](const auto& playlistHistory, const auto& matchPoints, const auto& initialMmrs) {
-                const auto it = playlistHistory.find(req.playlist);
-                if (it != playlistHistory.end()) historyY = it->second;
-                const auto pointsIt = matchPoints.find(req.playlist);
-                if (pointsIt != matchPoints.end()) points = pointsIt->second;
-                const auto initIt = initialMmrs.find(req.playlist);
-                if (initIt != initialMmrs.end()) sessionInitialMmr = initIt->second;
-            };
-            if (history->mmrOwnerPrimaryId.empty() || history->mmrOwnerPrimaryId == req.primaryId) {
-                copyHistory(history->playlistHistoryY, history->playlistMatchPoints,
-                            history->playlistInitialMmr);
-            } else {
-                const auto ownerIt = history->inactiveMmrHistories.find(req.primaryId);
-                if (ownerIt != history->inactiveMmrHistories.end()) {
-                    copyHistory(ownerIt->second.playlistHistoryY, ownerIt->second.playlistMatchPoints,
-                                ownerIt->second.playlistInitialMmr);
+            if (const auto* account = history->FindAccountHistory(req.primaryId)) {
+                if (const auto* playlist = account->FindPlaylist(req.playlist)) {
+                    historyY = playlist->samples;
+                    points = playlist->matches;
+                    sessionInitialMmr = playlist->initialMmr.value_or(0);
                 }
             }
             const auto playerIt = match->roster.find(req.primaryId);
@@ -826,8 +807,8 @@ bool MmrService::HasPendingDestroyedMatch(const std::string& matchGuid) const {
 std::vector<SessionMmrPoint> MmrService::PlaylistMatchPoints(const std::string& playlist) const {
     if (!m_state) return {};
     const auto snapshot = m_state->history.GetSnapshot();
-    const auto it = snapshot->playlistMatchPoints.find(playlist);
-    return it == snapshot->playlistMatchPoints.end() ? std::vector<SessionMmrPoint>{} : it->second;
+    const auto* history = snapshot->FindPlaylist(playlist);
+    return history ? history->matches : std::vector<SessionMmrPoint>{};
 }
 
 MmrServiceDetail::AssembledBatch MmrService::TakeNextCustomApiBatch() {

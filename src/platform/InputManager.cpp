@@ -133,8 +133,8 @@ namespace {
         if (history->showLifetimeGraph) {
             total = static_cast<int>(history->lifetimeMmrY.size());
         } else {
-            if (auto it = history->playlistHistoryY.find(playlist); it != history->playlistHistoryY.end()) {
-                total = static_cast<int>(it->second.size());
+            if (const auto* series = history->FindPlaylist(playlist)) {
+                total = static_cast<int>(series->samples.size());
             }
         }
         constexpr int kVisibleMatches = 25;

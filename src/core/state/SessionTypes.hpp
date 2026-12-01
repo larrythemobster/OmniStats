@@ -78,16 +78,23 @@ struct SessionMatchSummary {
     int64_t endedAtUnix = 0;
 };
 
+struct PlaylistMmrHistory {
+    std::vector<float> samples;
+    std::vector<SessionMmrPoint> matches;
+    std::optional<int> initialMmr;
+
+    bool RecordMatchPoint(SessionMmrPoint point, int sessionStartMmr);
+};
+
 struct AccountMmrHistory {
     std::vector<float> mmrHistoryY;
     std::vector<float> mmrHistoryX;
-    std::map<std::string, std::vector<float>> playlistHistoryY;
-    std::map<std::string, std::vector<SessionMmrPoint>> playlistMatchPoints;
-    std::map<std::string, int> playlistInitialMmr;
+    std::map<std::string, PlaylistMmrHistory> playlists;
     int initialMmr = -1;
 
     std::map<std::string, int> CalculateSessionChanges() const;
-    bool RecordMatchPoint(const std::string& playlist, SessionMmrPoint point, int sessionStartMmr);
+    const PlaylistMmrHistory* FindPlaylist(const std::string& playlist) const;
+    std::map<std::string, int> PlaylistBaselines() const;
 };
 
 inline constexpr int kPreviousGamesDefaultLimit = 20;

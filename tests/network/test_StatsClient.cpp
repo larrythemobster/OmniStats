@@ -180,8 +180,8 @@ namespace {
     void SeedFinishedSession(SessionState& state) {
         state.history.Mutate([](auto& history) {
             history.SelectMmrOwner("Steam|1");
-            history.playlistInitialMmr["2v2"] = 1200;
-            history.playlistHistoryY["2v2"] = {1200.0f, 1210.0f, 1220.0f};
+            history.playlists["2v2"].initialMmr = 1200;
+            history.playlists["2v2"].samples = {1200.0f, 1210.0f, 1220.0f};
             history.lifetimeMmrY = {1100.0f, 1200.0f, 1220.0f};
         });
         state.liveMatch->Update([](MatchState& ms) {
@@ -232,8 +232,7 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     EXPECT_EQ(snap->sessionTotals.wins, 0);
     EXPECT_TRUE(snap->sessionTotals.mmrChangeByPlaylist.empty());
     const auto history = state->history.GetSnapshot();
-    EXPECT_TRUE(history->playlistHistoryY.empty());
-    EXPECT_TRUE(history->playlistInitialMmr.empty());
+    EXPECT_TRUE(history->playlists.empty());
     EXPECT_EQ(history->lifetimeMmrY, (std::vector<float>{1100.0f, 1200.0f, 1220.0f}));
     ASSERT_TRUE(snap->lastSessionRecap.valid);
     EXPECT_EQ(snap->lastSessionRecap.totals.wins, 2);
@@ -270,7 +269,7 @@ TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {
     EXPECT_EQ(snap->sessionTotals.wins, 2);
     EXPECT_EQ(snap->sessionTotals.mmrChangeByPlaylist.at("2v2"), 20);
     const auto history = state->history.GetSnapshot();
-    EXPECT_EQ(history->playlistHistoryY.at("2v2"), (std::vector<float>{1200.0f, 1210.0f, 1220.0f}));
-    EXPECT_EQ(history->playlistInitialMmr.at("2v2"), 1200);
+    EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1200.0f, 1210.0f, 1220.0f}));
+    EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1200);
     EXPECT_FALSE(snap->lastSessionRecap.valid);
 }

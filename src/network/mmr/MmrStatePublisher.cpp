@@ -132,16 +132,16 @@ namespace MmrPublisher {
                         }
                         if (req.reason == MMRRequestReason::PostMatch && playlistName == req.playlist) continue;
 
-                        auto& playlistHistory = data.playlistHistoryY[playlistName];
-                        if (playlistHistory.empty() && data.playlistInitialMmr.count(playlistName) == 0) {
+                        auto& playlistHistory = data.playlists[playlistName];
+                        if (playlistHistory.samples.empty() && !playlistHistory.initialMmr) {
                             const auto gmIt = match.sessionGamemodes.find(playlistName);
                             const bool matchesPlayedInPlaylist = gmIt != match.sessionGamemodes.end() && gmIt->second.total > 0;
                             if (!matchesPlayedInPlaylist) {
-                                data.playlistInitialMmr[playlistName] = fetchedMmr;
+                                playlistHistory.initialMmr = fetchedMmr;
                             }
                         }
-                        if (playlistHistory.empty() || static_cast<int>(std::lround(playlistHistory.back())) != fetchedMmr) {
-                            playlistHistory.push_back(static_cast<float>(fetchedMmr));
+                        if (playlistHistory.samples.empty() || static_cast<int>(std::lround(playlistHistory.samples.back())) != fetchedMmr) {
+                            playlistHistory.samples.push_back(static_cast<float>(fetchedMmr));
                         }
                     }
                     SyncSessionMmrChange(data, match);
@@ -166,12 +166,11 @@ namespace MmrPublisher {
         const uint64_t currentSessionGeneration = match.sessionGeneration;
         const std::string& myPrimaryId = match.myPrimaryId;
         ScopedMmrHistoryOwner owner(data, pub.primaryId, myPrimaryId);
-        data.playlistMatchPoints.try_emplace(pub.playlist);
-        auto& projection = data.playlistHistoryY[pub.playlist];
+        auto& history = data.playlists[pub.playlist];
 
         for (const auto& update : pub.updates) {
             if (update.sessionGeneration != currentSessionGeneration) continue;
-            data.RecordMatchPoint(pub.playlist, SessionMmrPoint{.matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated}, update.sessionStartMmr);
+            history.RecordMatchPoint(SessionMmrPoint{.matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated}, update.sessionStartMmr);
         }
 
         int seedMmr = pub.currentSessionSeedMmr;
@@ -185,10 +184,9 @@ namespace MmrPublisher {
                 seedMmr = pub.updates.back().mmr;
             }
         }
-        if (seedMmr > 0 && projection.empty() &&
-            data.playlistInitialMmr.count(pub.playlist) == 0) {
-            data.playlistInitialMmr[pub.playlist] = seedMmr;
-            projection.push_back(static_cast<float>(seedMmr));
+        if (seedMmr > 0 && history.samples.empty() && !history.initialMmr) {
+            history.initialMmr = seedMmr;
+            history.samples.push_back(static_cast<float>(seedMmr));
         }
 
         auto recap = match.lastSessionRecap;
@@ -250,7 +248,7 @@ namespace MmrPublisher {
         if (pub.sessionGeneration != match.sessionGeneration) return;
         ScopedMmrHistoryOwner owner(data, pub.primaryId, match.myPrimaryId);
 
-        if (!data.RecordMatchPoint(pub.playlist, SessionMmrPoint{.matchGuid = pub.matchGuid, .mmr = pub.provisionalMmr, .trackerMatchesPlayed = pub.matchesPlayed, .trackerCovered = false, .valueEstimated = true}, pub.sessionStartMmr)) return;
+        if (!data.playlists[pub.playlist].RecordMatchPoint(SessionMmrPoint{.matchGuid = pub.matchGuid, .mmr = pub.provisionalMmr, .trackerMatchesPlayed = pub.matchesPlayed, .trackerCovered = false, .valueEstimated = true}, pub.sessionStartMmr)) return;
 
         if (pub.primaryId == match.myPrimaryId) SyncSessionMmrChange(data, match);
     }

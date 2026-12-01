@@ -121,7 +121,7 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
 TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     auto state = std::make_shared<SessionState>();
     SeedGraph(*state, "2v2", {1009.0f}, 1009, "");
-    state->history.Mutate([](auto& history) { history.playlistInitialMmr["2v2"] = 1000; });
+    state->history.Mutate([](auto& history) { history.playlists["2v2"].initialMmr = 1000; });
     state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
@@ -179,7 +179,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         ratings.push_back(800.0f + i * 2.0f);
     SeedGraph(*state, "casual", std::move(ratings), 878, "");
     state->ui.graphMmrCategory.store(MmrCategory::Casual);
-    state->history.Mutate([](auto& history) { history.playlistInitialMmr["casual"] = 100; });
+    state->history.Mutate([](auto& history) { history.playlists["casual"].initialMmr = 100; });
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1000, 1.0f));
     controller.Update(Config::Read());
@@ -233,7 +233,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         auto state = std::make_shared<SessionState>();
         state->ui.showMenu.store(true);
         state->history.Mutate([](auto& history) {
-            history.playlistHistoryY["2v2"] = {1200.0f, 1210.0f};
+            history.playlists["2v2"].samples = {1200.0f, 1210.0f};
             history.lifetimeMmrY = {1500.0f, 1510.0f};
             history.lifetimeMmrX = {1700000000, 1700000060};
         });

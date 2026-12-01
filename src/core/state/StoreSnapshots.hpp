@@ -24,6 +24,8 @@ namespace stores {
         std::vector<SessionMatchSummary> pendingRecentMatches;
         bool recentSavedMatchesLoaded = false;
         uint64_t version = 0;
+
+        const AccountMmrHistory* FindAccountHistory(const std::string& primaryId) const;
     };
 
     struct InsightsSnapshot {

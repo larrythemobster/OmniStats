@@ -464,16 +464,14 @@ void RmlUiController::SnapshotState() {
             if (version != m_lastHistoryVersion) {
                 m_lastHistoryVersion = version;
                 m_snap.initialMmr = static_cast<float>(snap->initialMmr);
-                m_snap.playlistInitialMmr = snap->playlistInitialMmr;
-                m_snap.playlistHistoryY = snap->playlistHistoryY;
-                m_snap.playlistHistoryEstimated.clear();
-                for (const auto& [playlist, history] : snap->playlistHistoryY) {
-                    auto& flags = m_snap.playlistHistoryEstimated[playlist];
-                    flags.assign(history.size(), false);
-                    auto pointIt = snap->playlistMatchPoints.find(playlist);
-                    if (pointIt == snap->playlistMatchPoints.end()) continue;
-                    for (const auto& point : pointIt->second)
-                        if (point.historyIndex < flags.size()) flags[point.historyIndex] = point.valueEstimated;
+                m_snap.playlistGraphs.clear();
+                for (const auto& [playlist, history] : snap->playlists) {
+                    auto& graph = m_snap.playlistGraphs[playlist];
+                    graph.samples = history.samples;
+                    graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
+                    graph.estimated.assign(graph.samples.size(), false);
+                    for (const auto& point : history.matches)
+                        if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
                 }
                 m_snap.lifetimeMmrX = snap->lifetimeMmrX;
                 m_snap.lifetimeMmrY = snap->lifetimeMmrY;

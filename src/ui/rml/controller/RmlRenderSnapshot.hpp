@@ -32,9 +32,12 @@ struct RmlRenderSnapshot {
     float matchSummaryOvertimeSeconds = 0.0f;
 
     float initialMmr = -1.0f;
-    std::map<std::string, int> playlistInitialMmr;
-    std::map<std::string, std::vector<float>> playlistHistoryY;
-    std::map<std::string, std::vector<bool>> playlistHistoryEstimated;
+    struct PlaylistGraph {
+        std::vector<float> samples;
+        std::vector<bool> estimated;
+        float baseline = -1.0f;
+    };
+    std::map<std::string, PlaylistGraph> playlistGraphs;
     std::vector<int64_t> lifetimeMmrX;
     std::vector<float> lifetimeMmrY;
     std::vector<SessionMatchSummary> recentSavedMatches;

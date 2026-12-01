@@ -41,14 +41,10 @@ namespace {
         } else {
             const auto category = state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
             data.playlist = MmrCategoryToString(category);
-            if (auto it = snap.playlistHistoryY.find(data.playlist); it != snap.playlistHistoryY.end()) {
-                data.ratings = it->second;
-            }
-            if (auto it = snap.playlistHistoryEstimated.find(data.playlist); it != snap.playlistHistoryEstimated.end()) {
-                data.estimated = &it->second;
-            }
-            if (auto it = snap.playlistInitialMmr.find(data.playlist); it != snap.playlistInitialMmr.end()) {
-                data.baseline = static_cast<float>(it->second);
+            if (auto it = snap.playlistGraphs.find(data.playlist); it != snap.playlistGraphs.end()) {
+                data.ratings = it->second.samples;
+                data.estimated = &it->second.estimated;
+                data.baseline = it->second.baseline;
             }
         }
         return data;
@@ -285,7 +281,7 @@ void RmlUiController::PanGraph(int direction) {
     size_t sampleCount = m_snap.showLifetimeGraph ? m_snap.lifetimeMmrY.size() : 0;
     if (!m_snap.showLifetimeGraph) {
         const auto playlist = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
-        if (const auto it = m_snap.playlistHistoryY.find(playlist); it != m_snap.playlistHistoryY.end()) sampleCount = it->second.size();
+        if (const auto it = m_snap.playlistGraphs.find(playlist); it != m_snap.playlistGraphs.end()) sampleCount = it->second.samples.size();
     }
     const int total = static_cast<int>(sampleCount);
     if (total <= kVisibleGraphMatches) return;

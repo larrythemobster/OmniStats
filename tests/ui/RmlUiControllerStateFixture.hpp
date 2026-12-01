@@ -409,7 +409,7 @@ namespace {
             ms.roster[kSelfId] = self;
         });
         state.history.Mutate([&](auto& history) {
-            if (!points.empty()) history.playlistHistoryY[playlist] = std::move(points);
+            if (!points.empty()) history.playlists[playlist].samples = std::move(points);
         });
     }
 }

@@ -87,15 +87,14 @@ namespace {
 
         std::vector<float> Graph(const std::string& playlist) {
             const auto history = state->history.GetSnapshot();
-            const auto it = history->playlistHistoryY.find(playlist);
-            return it == history->playlistHistoryY.end() ? std::vector<float>{} : it->second;
+            const auto* series = history->FindPlaylist(playlist);
+            return series ? series->samples : std::vector<float>{};
         }
 
         std::optional<int> Baseline(const std::string& playlist) {
             const auto history = state->history.GetSnapshot();
-            const auto it = history->playlistInitialMmr.find(playlist);
-            if (it == history->playlistInitialMmr.end()) return std::nullopt;
-            return it->second;
+            const auto* series = history->FindPlaylist(playlist);
+            return series ? series->initialMmr : std::nullopt;
         }
 
         void RecordCountedGames(int wins) {
@@ -157,9 +156,7 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     StartNewSession();
     {
         const auto history = state->history.GetSnapshot();
-        EXPECT_TRUE(history->playlistHistoryY.empty());
-        EXPECT_TRUE(history->playlistMatchPoints.empty());
-        EXPECT_TRUE(history->playlistInitialMmr.empty());
+        EXPECT_TRUE(history->playlists.empty());
         EXPECT_TRUE(history->mmrHistoryY.empty());
         EXPECT_EQ(history->initialMmr, -1);
     }
