@@ -131,7 +131,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
 void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int limit) {
     if (!m_state) return;
     const int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
-    if (const auto requestId = m_state->history.RecentMatchesRefreshRequest(primaryId, rowLimit)) {
+    if (const auto requestId = m_state->history.RecentMatchesRefreshRequest(primaryId, rowLimit, !primaryId.empty() && LiveAccount() == primaryId)) {
         std::vector<SessionMatchSummary> matches;
         GetRecentMatchHistory(primaryId, matches, rowLimit);
         m_state->history.PublishRecentMatches(*requestId, std::move(matches));

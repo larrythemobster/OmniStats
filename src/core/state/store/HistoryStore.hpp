@@ -56,7 +56,7 @@ namespace stores {
         std::optional<uint64_t> LifetimeMmrRefreshRequest(const std::string& account, const std::string& playlist);
         void PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y);
         uint64_t RequestRecentMatches(const std::string& account, int limit);
-        std::optional<uint64_t> RecentMatchesRefreshRequest(const std::string& account, int limit);
+        std::optional<uint64_t> RecentMatchesRefreshRequest(const std::string& account, int limit, bool activeAccount = false);
         void PublishRecentMatches(uint64_t requestId, std::vector<SessionMatchSummary> matches);
         void AddPendingRecentMatch(SessionMatchSummary match);
         void SetShowLifetimeGraph(bool show);

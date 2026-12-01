@@ -163,9 +163,12 @@ namespace stores {
         return RequestRecentMatchesLocked(account, limit);
     }
 
-    std::optional<uint64_t> HistoryStore::RecentMatchesRefreshRequest(const std::string& account, int limit) {
+    std::optional<uint64_t> HistoryStore::RecentMatchesRefreshRequest(const std::string& account, int limit, bool activeAccount) {
         std::lock_guard lock(m_mutex);
-        if (m_data.recentSelectionSet && (m_data.recentAccount != account || m_data.recentLimit != limit)) return std::nullopt;
+        if (m_data.recentSelectionSet) {
+            if (m_data.recentAccount == account && m_data.recentLimit != limit) return std::nullopt;
+            if (m_data.recentAccount != account && !activeAccount) return std::nullopt;
+        }
         return RequestRecentMatchesLocked(account, limit);
     }
 

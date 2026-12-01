@@ -112,3 +112,18 @@ TEST(AccountStatsRequestsTest, OldAccountAndInvalidatedResultsCannotPublish) {
     EXPECT_EQ(ui.cachedDbStats.currentWins, 0);
     EXPECT_TRUE(ui.dbStatsDirty.load());
 }
+
+TEST(HistoryRecentRequestsTest, FirstLiveAccountCanReplaceStartupSelection) {
+    stores::HistoryStore history;
+    const auto startup = history.RequestRecentMatches("", 20);
+    const auto live = history.RecentMatchesRefreshRequest("Steam|A", 20, true);
+    ASSERT_TRUE(live);
+    EXPECT_NE(*live, startup);
+    history.PublishRecentMatches(startup, {});
+    EXPECT_FALSE(history.GetSnapshot()->recentSavedMatchesLoaded);
+    SessionMatchSummary match;
+    match.matchGuid = "live-match";
+    history.PublishRecentMatches(*live, {match});
+    EXPECT_EQ(history.GetSnapshot()->recentSavedMatches.size(), 1u);
+    EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|B", 20));
+}
