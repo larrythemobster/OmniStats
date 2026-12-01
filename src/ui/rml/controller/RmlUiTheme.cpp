@@ -539,6 +539,8 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".graph-point.neutral, .graph-point-halo.neutral", "background-color", muted);
     rule(".graph-point.estimated", "background-color", std::string("transparent"));
     rule(".graph-point.estimated", "border-color", text);
+    rule(".graph-point.estimated.win", "border-color", win);
+    rule(".graph-point.estimated.loss", "border-color", loss);
     rule(".graph-gridline", "background-color", CssColor(config.themeGraphGrid));
     rule(".theme-preset.selected, .theme-group-toggle:focus, .theme-group-toggle.active", "border-color", accent);
     rule(".theme-group-toggle.active", "background-color", CssColor(config.themeSelection));

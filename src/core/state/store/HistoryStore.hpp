@@ -52,7 +52,7 @@ namespace stores {
         void ResetSessionMmr();
         uint64_t RequestLifetimeMmr(const std::string& account, const std::string& playlist);
         std::optional<uint64_t> LifetimeMmrRefreshRequest(const std::string& account, const std::string& playlist);
-        void PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y);
+        void PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y, std::vector<bool> estimated = {});
         uint64_t RequestRecentMatches(const std::string& account, int limit);
         std::optional<uint64_t> RecentMatchesRefreshRequest(const std::string& account, int limit, bool activeAccount = false);
         void PublishRecentMatches(uint64_t requestId, std::vector<SessionMatchSummary> matches);

@@ -38,6 +38,7 @@ namespace {
             data.playlist = MmrCategoryToString(state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo);
             data.ratings = snap.lifetimeMmr->ratings;
             data.times = snap.lifetimeMmr->timestamps;
+            data.estimated = &snap.lifetimeMmr->estimated;
             if (!data.ratings.empty()) data.baseline = data.ratings.front();
         } else {
             const auto category = state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
@@ -210,7 +211,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
         } else {
             const size_t valueIndex = i - firstMatch;
             const int game = window.firstIndex + static_cast<int>(valueIndex) + 1;
-            tip = "Game " + std::to_string(game);
+            tip = (snap.showLifetimeGraph ? "Point " : "Game ") + std::to_string(game);
             const size_t timeIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
             if (snap.showLifetimeGraph && timeIdx < series.times.size())
                 tip += " \xC2\xB7 " + FormatClock(static_cast<int64_t>(series.times[timeIdx]));
@@ -226,7 +227,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             const size_t estIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
             if (series.estimated && estIdx < series.estimated->size() && (*series.estimated)[estIdx]) {
                 cls += " estimated";
-                tip += " \xC2\xB7 pending Tracker confirmation";
+                tip += snap.showLifetimeGraph ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 pending Tracker confirmation";
             }
         }
         const float x = xPct(i);

@@ -305,3 +305,23 @@ TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledAndExclude
     ASSERT_EQ(y.size(), 1u);
     EXPECT_FLOAT_EQ(y[0], 1211.0f);
 }
+
+TEST_F(DatabasePlaylistPersistenceTest, LifetimeGraphKeepsEstimatedChangesAndCollapsesFlatRatings) {
+    const std::string primaryId = "Steam|graph-history";
+    for (int i = 0; i < 5; ++i) {
+        auto snap = MakeSnapshot("graph-history-" + std::to_string(i), primaryId, 11, 4);
+        AddPlayer(snap, primaryId, 0, 1200, {{"2v2", 1200}});
+        AddPlayer(snap, "Steam|opponent", 1, 1200);
+        db->SaveMatch(snap);
+        const int ratings[] = {1236, 1236, 1227, 1236, 1244};
+        ASSERT_TRUE(db->UpdateMatchPlayerMmr(snap.matchGuid, primaryId, ratings[i], i == 2));
+    }
+    std::vector<int64_t> x;
+    std::vector<float> y;
+    std::vector<bool> estimated;
+    db->GetLifetimeMmrHistory(primaryId, "2v2", x, y, &estimated);
+    EXPECT_EQ(y, (std::vector<float>{1236, 1227, 1236, 1244}));
+    EXPECT_EQ(estimated, (std::vector<bool>{false, true, false, false}));
+    EXPECT_EQ(x.size(), y.size());
+    EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT count(*) FROM Matches;"), 5);
+}

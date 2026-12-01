@@ -130,10 +130,10 @@ namespace stores {
         return RequestLifetimeMmrLocked(account, playlist);
     }
 
-    void HistoryStore::PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y) {
+    void HistoryStore::PublishLifetimeMmr(uint64_t requestId, std::vector<int64_t> x, std::vector<float> y, std::vector<bool> estimated) {
         std::lock_guard lock(m_mutex);
         if (requestId != m_data.lifetimeRequestId) return;
-        m_data.lifetimeMmr = std::make_shared<const LifetimeMmrSeries>(LifetimeMmrSeries{std::move(x), std::move(y)});
+        m_data.lifetimeMmr = std::make_shared<const LifetimeMmrSeries>(LifetimeMmrSeries{std::move(x), std::move(y), std::move(estimated)});
         PublishCurrentLocked();
     }
 

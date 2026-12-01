@@ -529,3 +529,22 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphControlsSelectModeAndPlaylistWith
     EXPECT_FALSE(Config::Read().graph_follow_current_playlist);
     EXPECT_EQ(Config::Read().graph_mmr_category, "1v1");
 }
+
+TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConfirmedRecovery) {
+    auto state = std::make_shared<SessionState>();
+    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
+    state->history.Mutate([](auto& history) {
+        history.showLifetimeGraph = true;
+        history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(
+            stores::LifetimeMmrSeries{{1, 2, 3, 4}, {1236.0f, 1227.0f, 1236.0f, 1244.0f}, {false, true, false, false}});
+    });
+    RmlUiController controller(state, nullptr);
+    controller.Update(Config::Read());
+    const auto html = RenderGraph(controller);
+    EXPECT_NE(html.find("class='graph-point loss estimated'"), std::string::npos);
+    EXPECT_NE(html.find("class='graph-point win'"), std::string::npos);
+    EXPECT_NE(html.find("1227 MMR (-9)"), std::string::npos);
+    EXPECT_NE(html.find("estimated MMR"), std::string::npos);
+    EXPECT_EQ(html.find("pending Tracker confirmation"), std::string::npos);
+    EXPECT_EQ(html.find("class='graph-point neutral estimated'"), std::string::npos);
+}

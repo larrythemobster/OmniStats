@@ -304,9 +304,9 @@ SessionRecap DatabaseManager::GetSession(int64_t id) {
     return repository::SessionRepository::GetSession(read.Get(), id);
 }
 
-void DatabaseManager::GetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY) {
+void DatabaseManager::GetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY, std::vector<bool>* estimated) {
     auto read = ReadConnection();
-    repository::HistoryRepository::GetLifetimeMmrHistory(read.Get(), primaryId, playlist, outX, outY);
+    repository::HistoryRepository::GetLifetimeMmrHistory(read.Get(), primaryId, playlist, outX, outY, estimated);
 }
 
 void DatabaseManager::RefreshLifetimeMmrSync(const std::string& primaryId) {
@@ -324,8 +324,9 @@ void DatabaseManager::RefreshLifetimeMmrSync(const std::string& primaryId) {
 
     std::vector<int64_t> x;
     std::vector<float> y;
-    GetLifetimeMmrHistory(primaryId, playlist, x, y);
-    m_state->history.PublishLifetimeMmr(*requestId, std::move(x), std::move(y));
+    std::vector<bool> estimated;
+    GetLifetimeMmrHistory(primaryId, playlist, x, y, &estimated);
+    m_state->history.PublishLifetimeMmr(*requestId, std::move(x), std::move(y), std::move(estimated));
 }
 
 bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, bool refreshOnly) {
@@ -345,8 +346,9 @@ bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, c
     return m_jobQueue.Enqueue([this, pid, pl, requestId]() {
         std::vector<int64_t> tempX;
         std::vector<float> tempY;
-        GetLifetimeMmrHistory(pid, pl, tempX, tempY);
-        m_state->history.PublishLifetimeMmr(requestId, std::move(tempX), std::move(tempY));
+        std::vector<bool> estimated;
+        GetLifetimeMmrHistory(pid, pl, tempX, tempY, &estimated);
+        m_state->history.PublishLifetimeMmr(requestId, std::move(tempX), std::move(tempY), std::move(estimated));
     },
                               DbJobPriority::Coalescable, "lifetime:" + std::to_string(requestId));
 }

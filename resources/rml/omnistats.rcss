@@ -1132,6 +1132,8 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-point.start { width: 6dp; height: 6dp; margin-left: -3dp; margin-top: -3dp; border-radius: 3dp; border-color: #9da6b3; background-color: transparent; }
 .graph-point.current { width: 8dp; height: 8dp; margin-left: -4dp; margin-top: -4dp; border-radius: 4dp; border-width: 1dp; }
 .graph-point.estimated { background-color: transparent; border: 1dp #eef1f5; }
+.graph-point.estimated.win { border-color: #43d926; }
+.graph-point.estimated.loss { border-color: #ff3030; }
 .graph-point-halo { position: absolute; width: 14dp; height: 14dp; margin-left: -7dp; margin-top: -7dp; border-radius: 7dp; z-index: 2; background-color: #5480d8; opacity: 0.22; pointer-events: none; }
 .graph-point-halo.win { background-color: #43d926; }
 .graph-point-halo.loss { background-color: #ff3030; }

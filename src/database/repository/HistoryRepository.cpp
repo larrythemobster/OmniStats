@@ -130,9 +130,10 @@ namespace database::repository {
         return db.UserVersion();
     }
 
-    void HistoryRepository::GetLifetimeMmrHistory(sqlite::Connection& db, const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY) {
+    void HistoryRepository::GetLifetimeMmrHistory(sqlite::Connection& db, const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY, std::vector<bool>* estimated) {
         outX.clear();
         outY.clear();
+        if (estimated) estimated->clear();
         if (!db.IsOpen() || primaryId.empty()) return;
 
         bool filtered = (playlist == "1v1" || playlist == "2v2" || playlist == "3v3" || playlist == "casual" || playlist == "t" ||
@@ -140,14 +141,15 @@ namespace database::repository {
                          playlist == "heatseeker");
 
         std::string sql = R"(
-        SELECT strftime('%s', Matches.timestamp) as epoch, MatchPlayers.mmr
+        SELECT strftime('%s', Matches.timestamp) as epoch, MatchPlayers.mmr,
+               COALESCE(MatchPlayers.mmr_estimated, 0)
         FROM MatchPlayers
         JOIN Matches ON MatchPlayers.match_id = Matches.id
         WHERE MatchPlayers.primary_id = ?1 AND MatchPlayers.mmr > 0
-          AND COALESCE(MatchPlayers.mmr_estimated, 0) = 0
     )";
+        if (!estimated) sql += " AND COALESCE(MatchPlayers.mmr_estimated, 0) = 0";
         if (filtered) sql += " AND Matches.gamemode = ?2";
-        sql += " ORDER BY Matches.timestamp ASC;";
+        sql += " ORDER BY Matches.timestamp ASC, Matches.id ASC;";
 
         try {
             sqlite::Statement stmt(db, sql);
@@ -158,6 +160,18 @@ namespace database::repository {
             while (stmt.Step()) {
                 int64_t epoch = stmt.Get<int64_t>(0);
                 float mmr = static_cast<float>(stmt.Get<int>(1));
+                if (estimated) {
+                    const bool isEstimated = stmt.Get<int>(2) != 0;
+                    if (!outY.empty() && outY.back() == mmr) {
+                        // Prefer an exact observation over an identical estimate.
+                        if (estimated->back() && !isEstimated) {
+                            estimated->back() = false;
+                            outX.back() = epoch;
+                        }
+                        continue;
+                    }
+                    estimated->push_back(isEstimated);
+                }
                 outX.push_back(epoch);
                 outY.push_back(mmr);
             }

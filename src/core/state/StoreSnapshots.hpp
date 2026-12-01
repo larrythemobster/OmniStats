@@ -17,6 +17,7 @@ namespace stores {
     struct LifetimeMmrSeries {
         std::vector<int64_t> timestamps;
         std::vector<float> ratings;
+        std::vector<bool> estimated{};
     };
 
     struct HistorySnapshot : AccountMmrHistory {
