@@ -236,7 +236,7 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
     std::string RenderStreaksStats();
     std::string RenderGamemodeBreakdown(GamemodeBreakdownScope scope);
-    std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls);
+    std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height = 220.0f);
     std::string RenderGraphPanControls() const;
 
     // Rank Progress widget for the roster playlist: the bare bar on the overlay,
@@ -405,6 +405,7 @@ class RmlUiController final : public Rml::EventListener {
     int m_lastGraphOffset = 0;
     MmrCategory m_lastRosterMmrCategory = MmrCategory::Best;
     MmrCategory m_lastGraphMmrCategory = MmrCategory::Best;
+    uint64_t m_lastGraphAccountsVersion = 0;
     MmrCategory m_lastRankProgressMmrCategory = MmrCategory::Best;
     uint64_t m_lastRuntimeStructuralHash = 0;
     uint64_t m_lastRenderConfigHash = 0;

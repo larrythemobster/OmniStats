@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/state/SessionState.hpp"
+#include "core/state/LiveMatchStore.hpp"
 #include "core/config/Config.hpp"
 #include "utils/Storage.hpp"
 #include "core/config/Constants.hpp"
@@ -2753,4 +2754,35 @@ TEST(TelemetryReducerMatchValidation, DelayedEndAfterReplayForfeitCannotDuplicat
     EXPECT_FALSE(delayed.postMatchMmrRefresh.has_value());
     EXPECT_EQ(state->game.sessionTotals.wins, 0);
     EXPECT_EQ(state->game.sessionTotals.losses, 1);
+}
+
+#undef SessionState
+#undef TelemetryReducer
+
+TEST(TelemetryReducerMatchValidation, ManualGraphPlaylistPersistsUntilNextMatch) {
+    Storage::InitializeEnvironment();
+    ScopedConfigRestore restore;
+    Config::Update([](ConfigData& c) {
+        c.graph_follow_current_playlist = true;
+        c.graph_mmr_category = "2v2";
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    const auto dispatch = [&](const std::string& name, const nlohmann::json& data) {
+        const auto event = TelemetryEvents::ParseEventFromJson(name, data.dump());
+        ASSERT_TRUE(event);
+        auto effects = state->liveMatch->ApplyEvent(*event, MakeReducerContext(state->ui));
+        EffectRouter::Route(std::move(effects), nullptr, nullptr, nullptr, nullptr, state);
+    };
+    dispatch(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "override-first"}});
+    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(2));
+    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::TwoVTwo);
+    state->SelectGraphPlaylist(MmrCategory::OneVOne);
+    EXPECT_EQ(state->ui.graphManualMatchGeneration.load(), state->liveMatch->GetSnapshot()->activeMatchGeneration);
+    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(2));
+    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::OneVOne);
+    dispatch(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "override-next"}});
+    EXPECT_NE(state->ui.graphManualMatchGeneration.load(), state->liveMatch->GetSnapshot()->activeMatchGeneration);
+    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(3));
+    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::ThreeVThree);
 }

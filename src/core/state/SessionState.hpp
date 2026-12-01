@@ -41,6 +41,7 @@ struct UIState {
     std::atomic<bool> mmrEnabled{true};
     std::atomic<MmrCategory> rosterMmrCategory{MmrCategory::Best};
     std::atomic<MmrCategory> graphMmrCategory{MmrCategory::TwoVTwo};
+    std::atomic<uint64_t> graphManualMatchGeneration{UINT64_MAX};
     std::atomic<MmrCategory> rankProgressMmrCategory{MmrCategory::TwoVTwo};
 
     // F7 while F8 is active toggles the lifetime MMR graph. It always shows the
@@ -149,6 +150,8 @@ class SessionState : public std::enable_shared_from_this<SessionState> {
     PlayerScoutState scout;
     std::atomic<std::shared_ptr<const SeasonSummarySnapshot>> seasonSummaries;
 
+    void SelectGraphPlaylist(MmrCategory category);
+    void ResumeGraphFollow();
     void clearActiveMatchOnDisconnect();
 
     // Returns whether a recap was captured.

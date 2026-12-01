@@ -295,6 +295,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
 
 TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     auto state = std::make_shared<SessionState>();
+    state->liveMatch->SetLocalPrimaryId("Steam|A");
     const auto request = state->history.RequestLifetimeMmr("Steam|A", "2v2");
     state->history.PublishLifetimeMmr(request, {1}, {1200.0f});
     RmlUiController controller(state, nullptr);
@@ -311,7 +312,7 @@ TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     EXPECT_EQ(before->ratings, std::vector<float>{1200.0f});
 }
 
-TEST_F(RmlUiControllerStateTest, RankCutoffLabelsSitAboveEntryLineAndOutsideMatchPoints) {
+TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1100, 620));
     auto state = std::make_shared<SessionState>();
@@ -345,21 +346,38 @@ TEST_F(RmlUiControllerStateTest, RankCutoffLabelsSitAboveEntryLineAndOutsideMatc
         for (auto* card : cards) {
             auto* plot = card->QuerySelector(".graph-wrap");
             ASSERT_NE(plot, nullptr);
-            Rml::ElementList labels, lines, points;
-            plot->QuerySelectorAll(labels, "[data-rank-floor]");
-            plot->QuerySelectorAll(lines, ".graph-rank-line");
+            auto* area = plot->QuerySelector(".graph-plot");
+            auto* line = plot->QuerySelector(".graph-polyline");
+            ASSERT_NE(area, nullptr);
+            ASSERT_NE(line, nullptr);
+            Rml::ElementList labels, points;
+            plot->QuerySelectorAll(labels, ".graph-band-label");
             plot->QuerySelectorAll(points, ".graph-point");
             ASSERT_FALSE(labels.empty());
-            ASSERT_EQ(labels.size(), lines.size());
             ASSERT_FALSE(points.empty());
-            for (size_t i = 0; i < labels.size(); ++i) {
-                EXPECT_LT(labels[i]->GetAbsoluteTop(), lines[i]->GetAbsoluteTop() + 4.0f);
-                EXPECT_LE(labels[i]->GetAbsoluteLeft() + labels[i]->GetOffsetWidth(), points.front()->GetAbsoluteLeft());
-                for (size_t j = i + 1; j < labels.size(); ++j) {
-                    const float a = labels[i]->GetAbsoluteTop(), b = labels[j]->GetAbsoluteTop();
-                    EXPECT_TRUE(a + labels[i]->GetOffsetHeight() <= b || b + labels[j]->GetOffsetHeight() <= a);
-                }
+            for (auto* label : labels) {
+                auto* band = label->GetParentNode();
+                EXPECT_GE(label->GetAbsoluteTop(), band->GetAbsoluteTop() - 1.0f);
+                EXPECT_NEAR(label->GetAbsoluteTop() + label->GetOffsetHeight(),
+                            band->GetAbsoluteTop() + band->GetOffsetHeight() - 2.0f, 2.0f);
             }
+            EXPECT_LT(points.front()->GetAbsoluteLeft() - area->GetAbsoluteLeft(), area->GetOffsetWidth() * 0.08f);
+            EXPECT_GT(points.back()->GetAbsoluteLeft() - area->GetAbsoluteLeft(), area->GetOffsetWidth() * 0.9f);
+            std::istringstream encoded(line->GetAttribute<Rml::String>("points", ""));
+            for (auto* point : points) {
+                float x, y;
+                char comma;
+                ASSERT_TRUE(bool(encoded >> x >> comma >> y));
+                ASSERT_EQ(comma, ',');
+                if (encoded.peek() == ';') encoded.get();
+                EXPECT_NEAR(point->GetAbsoluteLeft() + point->GetOffsetWidth() * 0.5f,
+                            line->GetAbsoluteLeft() + x * line->GetOffsetWidth(), 1.5f);
+                EXPECT_NEAR(point->GetAbsoluteTop() + point->GetOffsetHeight() * 0.5f,
+                            line->GetAbsoluteTop() + y * line->GetOffsetHeight(), 1.5f);
+            }
+            EXPECT_NEAR(plot->GetAbsoluteTop() + plot->GetOffsetHeight() -
+                            (area->GetAbsoluteTop() + area->GetOffsetHeight()),
+                        19.0f, 2.0f);
         }
         if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
             std::filesystem::create_directories(dir);
@@ -418,6 +436,11 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
     EXPECT_EQ(DashboardLayout::GraphHeight(-5.0f), 220.0f);
     EXPECT_EQ(DashboardLayout::GraphHeight(100.0f), 190.0f);
     EXPECT_EQ(DashboardLayout::GraphHeight(9999.0f), 720.0f);
+    auto* area = graph()->QuerySelector(".graph-plot");
+    ASSERT_NE(area, nullptr);
+    EXPECT_NEAR(graph()->GetAbsoluteTop() + graph()->GetOffsetHeight() -
+                    (area->GetAbsoluteTop() + area->GetOffsetHeight()),
+                19.0f, 2.0f);
     if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
         std::filesystem::create_directories(dir);
         graph()->ScrollIntoView();
@@ -429,4 +452,80 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
                                                             (std::filesystem::path(dir) / "resized-graph.png").wstring(), error))
             << error;
     }
+}
+
+TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdentity) {
+    auto state = std::make_shared<SessionState>();
+    Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|A"; }, false);
+    state->liveMatch->SetLocalPrimaryId("Steam|A");
+    state->history.Mutate([](auto& h) {
+        h.SelectMmrOwner("Steam|A");
+        h.playlists["2v2"].samples = {1000.0f, 1010.0f};
+        h.SelectMmrOwner("Steam|B");
+        h.playlists["2v2"].samples = {1500.0f, 1510.0f};
+        h.SelectMmrOwner("Steam|A");
+    });
+    std::string requestedAccount;
+    DatabaseHooks hooks;
+    hooks.onAsyncGetLifetimeMmr = [&](const std::string& account, const std::string&) { requestedAccount = account; };
+    auto db = std::make_shared<DatabaseManager>(state, std::move(hooks));
+    RmlUiController controller(state, db);
+    controller.Update(Config::Read());
+    EXPECT_EQ(requestedAccount, "Steam|A");
+    state->history.SetGraphAccount("Steam|B", true);
+    controller.Update(Config::Read());
+    EXPECT_EQ(requestedAccount, "Steam|B");
+    EXPECT_EQ(Config::Read().last_primary_id, "Steam|A");
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, "Steam|A");
+    EXPECT_TRUE(Snapshot(controller).showLifetimeGraph);
+    state->history.SetShowLifetimeGraph(false);
+    controller.Update(Config::Read());
+    EXPECT_NE(RenderGraph(controller).find("1510 MMR"), std::string::npos);
+    EXPECT_EQ(RenderGraph(controller).find("1010 MMR"), std::string::npos);
+    state->history.SetGraphAccount("");
+    controller.Update(Config::Read());
+    EXPECT_EQ(requestedAccount, "Steam|A");
+    EXPECT_NE(RenderGraph(controller).find("1010 MMR"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, DashboardGraphControlsSelectModeAndPlaylistWithoutChangingDefaults) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    Config::Update([](ConfigData& c) {
+        c.second_monitor_mode = true;
+        c.graph_follow_current_playlist = true;
+        c.graph_mmr_category = "2v2";
+        c.graph_default_lifetime = false;
+        c.dashboard_layout = DashboardLayout::DefaultLayout();
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    SeedGraph(*state, "2v2", {1180.0f, 1190.0f}, 1190, "");
+    SeedGraph(*state, "1v1", {1010.0f, 1020.0f}, 1020, "");
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    const auto select = [&](const char* key) {
+        return dynamic_cast<Rml::ElementFormControl*>(DashboardRoot(controller)->QuerySelector(std::string("[data-setting='") + key + "']"));
+    };
+    ASSERT_NE(select("graph_account"), nullptr);
+    ASSERT_NE(select("graph_playlist"), nullptr);
+    select("graph_playlist")->SetValue("1v1");
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::OneVOne);
+    EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
+    EXPECT_NE(RenderGraph(controller).find("1020 MMR"), std::string::npos);
+    ASSERT_NE(select("graph_mode"), nullptr);
+    select("graph_mode")->SetValue("lifetime");
+    controller.Update(Config::Read(), false);
+    EXPECT_TRUE(state->history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_FALSE(Config::Read().graph_default_lifetime);
+    auto* follow = DashboardRoot(controller)->QuerySelector("[data-action='graph-follow']");
+    ASSERT_NE(follow, nullptr);
+    Click(controller, follow);
+    controller.Update(Config::Read(), true);
+    EXPECT_FALSE(Config::Read().graph_follow_current_playlist);
+    EXPECT_EQ(Config::Read().graph_mmr_category, "1v1");
 }

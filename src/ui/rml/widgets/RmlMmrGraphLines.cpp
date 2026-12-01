@@ -130,7 +130,7 @@ void RmlMmrGraphLines::RebuildGeometry() {
     if (m_points.size() < 2) return;
 
     const float dpRatio = GetContext() ? GetContext()->GetDensityIndependentPixelRatio() : 1.0f;
-    const float thickness = 3.5f * std::max(dpRatio, 0.5f);
+    const float thickness = 2.5f * std::max(dpRatio, 0.5f);
     const auto& computed = GetComputedValues();
     const Rml::ColourbPremultiplied colour = computed.color().ToPremultiplied(computed.opacity() * 0.95f);
     const Rml::ColourbPremultiplied fillColour = computed.color().ToPremultiplied(computed.opacity() * 0.22f);

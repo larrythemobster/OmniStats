@@ -328,7 +328,7 @@ void DatabaseManager::RefreshLifetimeMmrSync(const std::string& primaryId) {
     m_state->history.PublishLifetimeMmr(*requestId, std::move(x), std::move(y));
 }
 
-bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist) {
+bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, bool refreshOnly) {
     if (primaryId.empty()) return false;
     std::string pid = primaryId;
     std::string pl = playlist;
@@ -338,7 +338,10 @@ bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, c
     }
 
     if (!m_state) return false;
-    const auto requestId = m_state->history.RequestLifetimeMmr(pid, pl);
+    const auto request = refreshOnly ? m_state->history.LifetimeMmrRefreshRequest(pid, pl)
+                                     : std::optional<uint64_t>(m_state->history.RequestLifetimeMmr(pid, pl));
+    if (!request) return false;
+    const auto requestId = *request;
     return m_jobQueue.Enqueue([this, pid, pl, requestId]() {
         std::vector<int64_t> tempX;
         std::vector<float> tempY;

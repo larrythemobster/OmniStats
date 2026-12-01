@@ -179,7 +179,7 @@ TEST_F(InputManagerActionTest, WindowHotkeyMessagesAreNotAnInputPath) {
     EXPECT_FALSE(m_state->ui.showSessionView.load());
 }
 
-TEST_F(InputManagerActionTest, F6OnlyCyclesRosterWhenGraphFollowsPlaylist) {
+TEST_F(InputManagerActionTest, F6TemporarilyOverridesFollowedGraphPlaylist) {
     Config::Update([](ConfigData& config) {
         config.mmr_category = "best";
         config.auto_switch_mmr_category = true;
@@ -199,7 +199,7 @@ TEST_F(InputManagerActionTest, F6OnlyCyclesRosterWhenGraphFollowsPlaylist) {
         MmrCategory::OneVOne);
     EXPECT_EQ(
         m_state->ui.graphMmrCategory.load(),
-        MmrCategory::TwoVTwo);
+        MmrCategory::ThreeVThree);
     const ConfigData changed = Config::Read();
     EXPECT_EQ(changed.mmr_category, "1v1");
     EXPECT_EQ(changed.graph_mmr_category, "2v2");

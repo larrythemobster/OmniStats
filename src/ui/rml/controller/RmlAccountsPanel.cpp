@@ -112,7 +112,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
         const std::string id = Attribute(target, "data-id");
         if (!id.empty()) RefreshAccountRow(id);
         return true;
-    } else if (action == "accounts-use") {
+    } else if (action == "accounts-use" || action == "accounts-view-graph") {
         const std::string id = Attribute(target, "data-id");
         if (!m_accountsService) return true;
         const auto snapshot = m_accountsService->GetSnapshot();
@@ -131,8 +131,23 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
                 selectedId = rosterId;
                 break;
             }
-        SelectIdentity(selectedId);
-        ShowToast("Active account: " + TrackedAccounts::DisplayLabel(account->record));
+        if (action == "accounts-view-graph") {
+            if (!m_state) return true;
+            m_state->history.SetGraphAccount(selectedId == EffectivePrimaryId() ? "" : selectedId, true);
+            m_state->ui.graphOffset.store(0);
+            m_lastLifetimeHistoryPrimaryId.clear();
+            if (!m_config.second_monitor_mode) {
+                m_state->ui.showMenu.store(false);
+                m_state->ui.showSessionView.store(true);
+                m_state->ui.showGraphView.store(true);
+            }
+            HideAccounts();
+            m_deferredSelectRebuild = true;
+            ShowToast("Viewing graph: " + TrackedAccounts::DisplayLabel(account->record));
+        } else {
+            SelectIdentity(selectedId);
+            ShowToast("Active account: " + TrackedAccounts::DisplayLabel(account->record));
+        }
         return true;
     } else if (action == "accounts-column-set") {
         const std::string set = Attribute(target, "data-set");

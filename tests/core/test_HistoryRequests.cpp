@@ -145,3 +145,20 @@ TEST(HistoryLifetimeRequestsTest, ImmutableSeriesIsSharedAcrossUnrelatedPublicat
     EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
     EXPECT_EQ(after->lifetimeMmr->timestamps, (std::vector<int64_t>{1, 2}));
 }
+
+TEST(HistoryLifetimeRequestsTest, ViewingAnotherAccountRejectsLiveAccountRefresh) {
+    stores::HistoryStore history;
+    const auto live = history.RequestLifetimeMmr("Steam|A", "2v2");
+    history.SetGraphAccount("Steam|B", true);
+    EXPECT_TRUE(history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_EQ(history.GetSnapshot()->graphAccount, "Steam|B");
+    EXPECT_FALSE(history.LifetimeMmrRefreshRequest("Steam|A", "2v2"));
+    history.PublishLifetimeMmr(live, {1}, {1000.0f});
+    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
+    const auto viewed = history.RequestLifetimeMmr("Steam|B", "2v2");
+    history.PublishLifetimeMmr(viewed, {2}, {1300.0f});
+    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1300.0f});
+    history.SetGraphAccount("");
+    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
+    EXPECT_TRUE(history.LifetimeMmrRefreshRequest("Steam|A", "2v2"));
+}

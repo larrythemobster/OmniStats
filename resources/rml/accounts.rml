@@ -79,6 +79,7 @@
                             <span class="accounts-status-badge" data-attr-class="row.status_class">{{row.status_text}}</span>
                         </div>
                         <div class="accounts-cell-actions row gap-xs">
+                            <button class="ghost compact accounts-action-btn" data-action="accounts-view-graph" data-attr-data-id="row.primary_id">View graph</button>
                             <button class="primary compact accounts-action-btn" data-action="accounts-use" data-attr-data-id="row.primary_id" data-if="!row.is_active">Use</button>
                             <button class="ghost compact accounts-action-btn" data-action="accounts-refresh-row" data-attr-data-id="row.primary_id">Refresh</button>
                             <button class="ghost compact accounts-action-btn" data-action="accounts-open-detail" data-attr-data-id="row.primary_id">&#x22EF;</button>

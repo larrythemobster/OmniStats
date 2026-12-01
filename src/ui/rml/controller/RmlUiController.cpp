@@ -342,7 +342,9 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     const uint64_t previousHistoryVersion = m_lastHistoryVersion;
     SnapshotState();
     const bool stateChanged = previousGameVersion != m_lastGameVersion || previousHistoryVersion != m_lastHistoryVersion;
-    if (configChanged || stateChanged || (m_nextAsyncDataRetryMs && SteadyNowMs() >= m_nextAsyncDataRetryMs))
+    const bool graphPlaylistChanged = m_state && (!EffectivePrimaryId().empty() || !m_snap.graphAccount.empty()) &&
+                                      m_state->ui.graphMmrCategory.load() != m_lastLifetimeHistoryCategory;
+    if (configChanged || stateChanged || graphPlaylistChanged || (m_nextAsyncDataRetryMs && SteadyNowMs() >= m_nextAsyncDataRetryMs))
         RefreshAsyncData();
 
     const bool settingsOpen = m_state && m_state->ui.showMenu.load();
@@ -442,19 +444,38 @@ void RmlUiController::SnapshotState() {
         auto snap = m_state->history.GetSnapshot();
         if (snap) {
             m_snap.showLifetimeGraph = snap->showLifetimeGraph;
+            if (m_snap.graphAccount != snap->graphAccount) {
+                m_snap.graphAccount = snap->graphAccount;
+                m_snap.graphAccountLabel = snap->graphAccount;
+                if (m_accountsService && !snap->graphAccount.empty()) {
+                    const auto canonical = TrackedAccounts::CanonicalPrimaryId(snap->graphAccount);
+                    for (const auto& entry : m_accountsService->GetSnapshot().accounts)
+                        if (entry.record.primaryId == canonical) {
+                            m_snap.graphAccountLabel = TrackedAccounts::DisplayLabel(entry.record);
+                            break;
+                        }
+                }
+            }
             const auto version = snap->version;
             if (version != m_lastHistoryVersion) {
                 m_lastHistoryVersion = version;
                 m_snap.playlistGraphs.clear();
-                for (const auto& [playlist, history] : snap->playlists) {
-                    auto& graph = m_snap.playlistGraphs[playlist];
-                    graph.samples = history.samples;
-                    graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
-                    graph.estimated.assign(graph.samples.size(), false);
-                    for (const auto& point : history.matches)
-                        if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
-                }
-                m_snap.lifetimeMmr = snap->lifetimeMmr;
+                const auto* graphHistory = snap->graphAccount.empty() ? static_cast<const AccountMmrHistory*>(snap.get())
+                                                                      : (!snap->mmrOwnerPrimaryId.empty() ? snap->FindAccountHistory(snap->graphAccount) : nullptr);
+                if (graphHistory)
+                    for (const auto& [playlist, history] : graphHistory->playlists) {
+                        auto& graph = m_snap.playlistGraphs[playlist];
+                        graph.samples = history.samples;
+                        graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
+                        graph.estimated.assign(graph.samples.size(), false);
+                        for (const auto& point : history.matches)
+                            if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
+                    }
+                const auto graphOwner = snap->graphAccount.empty() ? EffectivePrimaryId() : snap->graphAccount;
+                const auto graphPlaylist = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
+                const bool matching = snap->lifetimeAccount == graphOwner && snap->lifetimePlaylist == graphPlaylist;
+                const bool unkeyed = snap->lifetimeAccount.empty() && snap->lifetimePlaylist.empty() && snap->graphAccount.empty();
+                m_snap.lifetimeMmr = matching || unkeyed ? snap->lifetimeMmr : std::make_shared<const stores::LifetimeMmrSeries>();
                 m_snap.recentSavedMatches.clear();
                 const auto account = EffectivePrimaryId();
                 for (const auto& pending : snap->pendingRecentMatches) {
@@ -487,18 +508,21 @@ void RmlUiController::RefreshAsyncData() {
         m_playerNotesRequested = true;
     }
     const std::string effectivePrimary = EffectivePrimaryId();
-    if (!effectivePrimary.empty()) {
-        const auto category = m_state->ui.graphMmrCategory.load();
-        if (effectivePrimary != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
+    const auto graphOwner = m_snap.graphAccount.empty() ? effectivePrimary : m_snap.graphAccount;
+    const auto category = m_state->ui.graphMmrCategory.load();
+    if (!graphOwner.empty()) {
+        if (graphOwner != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
             m_snap.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>();
-            if (m_dbManager->AsyncGetLifetimeMmrHistory(effectivePrimary, MmrCategoryToString(category))) {
-                m_lastLifetimeHistoryPrimaryId = effectivePrimary;
+            if (m_dbManager->AsyncGetLifetimeMmrHistory(graphOwner, MmrCategoryToString(category))) {
+                m_lastLifetimeHistoryPrimaryId = graphOwner;
                 m_lastLifetimeHistoryCategory = category;
             } else {
                 m_lastLifetimeHistoryPrimaryId.clear();
                 retry = true;
             }
         }
+    }
+    if (!effectivePrimary.empty()) {
         if (effectivePrimary != m_lastDbFetchPrimaryId) {
             if (m_dbManager->AsyncRefreshDbStats(effectivePrimary))
                 m_lastDbFetchPrimaryId = effectivePrimary;
@@ -869,13 +893,15 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool showLifetimeGraph = m_snap.showLifetimeGraph;
     const bool rosterCategoryChanged = force || m_lastRosterMmrCategory != rosterCategory;
     const bool graphCategoryChanged = force || m_lastGraphMmrCategory != graphCategory;
+    const uint64_t graphAccountsVersion = m_accountsService ? m_accountsService->Version() : 0;
+    const bool graphAccountsChanged = m_lastGraphAccountsVersion != graphAccountsVersion;
     const bool rankProgressCategoryChanged = force || m_lastRankProgressMmrCategory != rankProgressCategory;
     const bool graphOffsetChanged = force || m_lastGraphOffset != graphOffset;
     const bool lifetimeGraphChanged = force || m_lastShowLifetimeGraph != showLifetimeGraph;
     const bool notesChanged = force || m_lastRenderedNotesVersion != m_snap.notesVersion;
 
     const bool structuralPending = gameChanged || historyChanged || dbChanged || rosterCategoryChanged ||
-                                   graphCategoryChanged || rankProgressCategoryChanged || graphOffsetChanged || lifetimeGraphChanged || notesChanged;
+                                   graphCategoryChanged || graphAccountsChanged || rankProgressCategoryChanged || graphOffsetChanged || lifetimeGraphChanged || notesChanged;
     const bool primeStructure = allowStructural && m_liveDomNeedsPrime;
     if (!leafGameChanged && !primeStructure && (!allowStructural || !structuralPending)) return;
 
@@ -1033,7 +1059,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             m_lastLiveMatchHadOwnGoalsRow = hasOwnGoals;
         }
 
-        if (historyChanged || graphCategoryChanged || graphOffsetChanged || lifetimeGraphChanged)
+        if (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged)
             refreshWidget(DashboardLayout::WidgetId::MmrGraph);
         if (rankProgressCategoryChanged)
             refreshWidget(DashboardLayout::WidgetId::RankProgress);
@@ -1102,6 +1128,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         m_lastGraphOffset = graphOffset;
         m_lastRosterMmrCategory = rosterCategory;
         m_lastGraphMmrCategory = graphCategory;
+        m_lastGraphAccountsVersion = graphAccountsVersion;
         m_lastRankProgressMmrCategory = rankProgressCategory;
         m_lastRenderedNotesVersion = m_snap.notesVersion;
     }
@@ -1381,6 +1408,7 @@ void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
     if (m_state) {
         m_state->history.Mutate([historyLoaded](auto& data) {
             data.InvalidateLifetimeMmr();
+            if (historyLoaded) data.graphAccount.clear();
             data.InvalidateRecentMatches(historyLoaded);
             data.pendingRecentMatches.clear();
         });

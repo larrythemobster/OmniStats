@@ -89,6 +89,20 @@ void SessionState::syncSessionMmrChangeLocked(stores::HistoryData& data) {
     liveMatch->SyncSessionMmrChange(changes, total);
 }
 
+void SessionState::SelectGraphPlaylist(MmrCategory category) {
+    const auto match = liveMatch ? liveMatch->GetSnapshot() : nullptr;
+    ui.graphManualMatchGeneration.store(match ? match->activeMatchGeneration : 0);
+    ui.graphMmrCategory.store(category);
+    ui.graphOffset.store(0);
+}
+
+void SessionState::ResumeGraphFollow() {
+    ui.graphManualMatchGeneration.store(UINT64_MAX);
+    if (liveMatch) liveMatch->Update([](MatchState& match) {
+        match.followedGraphPlaylistCategory = MmrCategory::Best;
+    });
+}
+
 void SessionState::selectMmrOwnerLocked(const std::string& primaryId, stores::HistoryData& data) {
     if (!liveMatch) {
         data.SelectMmrOwner(primaryId);

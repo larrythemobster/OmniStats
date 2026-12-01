@@ -25,6 +25,8 @@ struct RmlRenderSnapshot {
     std::vector<SessionMatchSummary> recentSavedMatches;
     bool recentSavedMatchesLoaded = false;
     bool showLifetimeGraph = false;
+    std::string graphAccount;
+    std::string graphAccountLabel;
 
     // Identity key -> single-line preview, refreshed when SessionState::notes changes.
     std::unordered_map<std::string, std::string> notePreviews;

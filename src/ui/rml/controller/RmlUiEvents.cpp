@@ -280,6 +280,15 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         UpdateThemeProperties();
         RebuildSettings();
         ShowToast("Fonts reset to default.");
+    } else if (action == "graph-follow") {
+        const bool follow = !m_config.graph_follow_current_playlist;
+        Config::Update([&](ConfigData& c) {
+            c.graph_follow_current_playlist = follow;
+            if (!follow && m_state) c.graph_mmr_category = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
+        });
+        if (follow && m_state) m_state->ResumeGraphFollow();
+        m_config = Config::Read();
+        m_deferredSelectRebuild = true;
     } else if (action == "graph-pan-older") {
         PanGraph(-1);
     } else if (action == "graph-pan-newer") {
@@ -464,6 +473,7 @@ void RmlUiController::HandleInput(Rml::Element* target) {
 }
 
 void RmlUiController::SelectIdentity(const std::string& primaryId) {
+    const bool changed = primaryId != EffectivePrimaryId();
     Config::Update([&](ConfigData& c) {
         c.last_primary_id = primaryId;
         if (!primaryId.empty() && std::find(c.known_primary_ids.begin(), c.known_primary_ids.end(), primaryId) == c.known_primary_ids.end())
@@ -472,7 +482,11 @@ void RmlUiController::SelectIdentity(const std::string& primaryId) {
     if (m_state) {
         m_state->history.Mutate([&](auto& data) {
             m_state->selectMmrOwnerLocked(primaryId, data);
+            data.graphAccount.clear();
+            data.InvalidateLifetimeMmr();
+            if (changed) data.showLifetimeGraph = true;
         });
+        m_state->ui.graphOffset.store(0);
     }
     InvalidateHistoryRequests();
     m_config = Config::Read();
@@ -502,6 +516,28 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     const bool checked = EventChecked(event, target);
     if (key == "identity") {
         SelectIdentity(value);
+        return;
+    }
+    if (key == "graph_playlist") {
+        if (!m_state) return;
+        m_state->SelectGraphPlaylist(StringToMmrCategory(value));
+        if (!m_config.graph_follow_current_playlist) {
+            Config::Update([&](ConfigData& c) { c.graph_mmr_category = value; });
+            m_config = Config::Read();
+        }
+        m_deferredSelectRebuild = true;
+        return;
+    }
+    if (key == "graph_account" || key == "graph_mode") {
+        if (!m_state) return;
+        if (key == "graph_account") {
+            m_state->history.SetGraphAccount(value, !value.empty());
+            m_lastLifetimeHistoryPrimaryId.clear();
+        } else {
+            m_state->history.SetShowLifetimeGraph(value == "lifetime");
+        }
+        m_state->ui.graphOffset.store(0);
+        m_deferredSelectRebuild = true;
         return;
     }
     if (key == "dejavu_account") {
@@ -597,8 +633,13 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
 
     if (key == "run_on_startup") Config::SetWindowsAutoStart(checked);
     if (key == "mmr_category" && m_state) m_state->ui.rosterMmrCategory.store(StringToMmrCategory(value));
-    if (key == "graph_mmr_category" && m_state) m_state->ui.graphMmrCategory.store(StringToMmrCategory(value));
-    if (key == "graph_follow_current_playlist" && !checked && m_state) m_state->ui.graphMmrCategory.store(StringToMmrCategory(m_config.graph_mmr_category));
+    if (key == "graph_mmr_category" && m_state) m_state->SelectGraphPlaylist(StringToMmrCategory(value));
+    if (key == "graph_follow_current_playlist" && m_state) {
+        if (checked)
+            m_state->ResumeGraphFollow();
+        else
+            m_state->SelectGraphPlaylist(StringToMmrCategory(Config::Read().graph_mmr_category));
+    }
     if (key == "graph_default_lifetime" && m_state) {
         m_state->history.SetShowLifetimeGraph(checked);
         m_state->ui.graphOffset.store(0);

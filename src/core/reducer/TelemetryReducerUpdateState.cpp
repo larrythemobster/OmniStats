@@ -497,7 +497,8 @@ namespace TelemetryReducerDetail {
             }
 
             if (ctx.config.graph_follow_current_playlist) {
-                if (!state.nonLiveReplayActive &&
+                if (ctx.graphManualMatchGeneration != state.activeMatchGeneration &&
+                    !state.nonLiveReplayActive &&
                     !inferredCategoryIsHiddenExtra &&
                     IsSupportedMmrCategory(inferredPlaylistCat) &&
                     inferredPlaylistCat != state.followedGraphPlaylistCategory) {

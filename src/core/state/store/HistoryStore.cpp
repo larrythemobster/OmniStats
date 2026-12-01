@@ -124,6 +124,7 @@ namespace stores {
 
     std::optional<uint64_t> HistoryStore::LifetimeMmrRefreshRequest(const std::string& account, const std::string& playlist) {
         std::lock_guard lock(m_mutex);
+        if (!m_data.graphAccount.empty() && m_data.graphAccount != account) return std::nullopt;
         if (!m_data.lifetimeAccount.empty() &&
             (m_data.lifetimeAccount != account || m_data.lifetimePlaylist != playlist)) return std::nullopt;
         return RequestLifetimeMmrLocked(account, playlist);
@@ -196,6 +197,16 @@ namespace stores {
             if (pending.size() > static_cast<size_t>(kPreviousGamesMaxLimit)) {
                 pending.resize(kPreviousGamesMaxLimit);
             }
+        });
+    }
+
+    void HistoryStore::SetGraphAccount(const std::string& primaryId, bool showLifetime) {
+        Mutate([&](HistoryData& data) {
+            if (data.graphAccount != primaryId) {
+                data.graphAccount = primaryId;
+                data.InvalidateLifetimeMmr();
+            }
+            if (showLifetime) data.showLifetimeGraph = true;
         });
     }
 

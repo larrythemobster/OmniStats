@@ -21,8 +21,6 @@ namespace stores {
         bool recentSelectionSet = false;
 
         uint64_t lifetimeRequestId = 0;
-        std::string lifetimeAccount;
-        std::string lifetimePlaylist;
     };
 
     class HistoryStore {
@@ -60,6 +58,7 @@ namespace stores {
         void PublishRecentMatches(uint64_t requestId, std::vector<SessionMatchSummary> matches);
         void AddPendingRecentMatch(SessionMatchSummary match);
         void SetShowLifetimeGraph(bool show);
+        void SetGraphAccount(const std::string& primaryId, bool showLifetime = false);
 
       private:
         void PublishCurrentLocked();

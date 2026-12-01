@@ -73,9 +73,25 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         std::string controls;
         if (dashboard) {
             const auto graphCategory = m_state ? m_state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
-            const std::string lifetimeBadge = m_snap.showLifetimeGraph ? "<span class='badge graph-mode-badge'>Lifetime</span>" : "";
-            controls = controlRow("Playlist", lifetimeBadge + SelectControl("graph_mmr_category", MmrCategoryOptions(false, m_config.show_extra_playlists), MmrCategoryToString(graphCategory), "compact-select graph-select") +
-                                                  RenderGraphPanControls());
+            std::vector<SelectOption> accounts = {{"", "Active account"}};
+            if (m_accountsService) {
+                for (const auto& entry : m_accountsService->GetSnapshot().accounts) {
+                    const auto& record = entry.record;
+                    std::string accountId = record.primaryId;
+                    for (const auto& known : m_config.known_primary_ids)
+                        if (TrackedAccounts::CanonicalPrimaryId(known) == record.primaryId) {
+                            accountId = known;
+                            break;
+                        }
+                    accounts.push_back({accountId, TrackedAccounts::DisplayLabel(record)});
+                }
+            }
+            if (!m_snap.graphAccount.empty() && std::none_of(accounts.begin(), accounts.end(), [&](const auto& option) { return option.value == m_snap.graphAccount; }))
+                accounts.push_back({m_snap.graphAccount, m_snap.graphAccount});
+            controls = controlRow("Account", SelectControl("graph_account", accounts, m_snap.graphAccount, "compact-select"));
+            controls += controlRow("View", SelectControl("graph_mode", {{"session", "Session"}, {"lifetime", "Lifetime"}}, m_snap.showLifetimeGraph ? "lifetime" : "session", "compact-select graph-select"));
+            controls += controlRow("Playlist", Button("graph-follow", m_config.graph_follow_current_playlist ? "Auto: on" : "Auto: off", "ghost zoom-step") +
+                                                   SelectControl("graph_playlist", MmrCategoryOptions(false, m_config.show_extra_playlists), MmrCategoryToString(graphCategory), "compact-select graph-select") + RenderGraphPanControls());
         }
         if (!dashboard) return RenderMmrGraph(true, true);
         const auto& widgets = m_config.dashboard_layout.widgets;
@@ -83,10 +99,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
             return widget.id == DashboardLayout::WidgetId::MmrGraph;
         });
         const float height = DashboardLayout::GraphHeight(placement == widgets.end() ? 0.0f : placement->height);
-        auto graph = RenderMmrGraph(false, false);
-        const auto tagEnd = graph.find('>');
-        if (tagEnd != std::string::npos)
-            graph.insert(tagEnd, " style='height:" + std::to_string(static_cast<int>(std::lround(height))) + "dp'");
+        auto graph = RenderMmrGraph(false, false, height);
         return controls + graph + "<div class='graph-resize-handle' data-action='graph-resize' "
                                   "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
     }

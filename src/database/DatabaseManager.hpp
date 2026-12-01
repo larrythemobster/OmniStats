@@ -65,7 +65,7 @@ class DatabaseManager {
     SessionRecap GetSession(int64_t id);
 
     void GetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY);
-    bool AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist);
+    bool AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, bool refreshOnly = false);
     void GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit = kPreviousGamesDefaultLimit);
     bool AsyncGetRecentMatchHistory(const std::string& primaryId, int limit = kPreviousGamesDefaultLimit);
     Tournaments::BracketResult GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,

@@ -531,6 +531,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".graph-point", "background-color", graph);
     rule(".graph-point", "border-color", graphPanel);
     rule(".graph-point.start", "border-color", muted);
+    rule(".graph-point.start", "background-color", graphPanel);
     rule(".graph-point-halo", "background-color", graph);
     rule(".graph-baseline", "color", baseline);
     rule(".graph-point.win, .graph-point-halo.win", "background-color", win);

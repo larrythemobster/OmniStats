@@ -49,7 +49,13 @@ void EffectRouter::Route(SideEffects&& effects,
         if (ui.showMatchSummary) sessionState->ui.showMatchSummary = *ui.showMatchSummary;
         if (ui.matchSummaryStartMs) sessionState->ui.matchSummaryStartMs.store(*ui.matchSummaryStartMs, std::memory_order_relaxed);
         if (ui.rosterMmrCategory) sessionState->ui.rosterMmrCategory.store(*ui.rosterMmrCategory, std::memory_order_relaxed);
-        if (ui.graphMmrCategory) sessionState->ui.graphMmrCategory.store(*ui.graphMmrCategory, std::memory_order_relaxed);
+        if (ui.graphMmrCategory) {
+            const auto match = sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;
+            if (!match || sessionState->ui.graphManualMatchGeneration.load() != match->activeMatchGeneration) {
+                const auto previous = sessionState->ui.graphMmrCategory.exchange(*ui.graphMmrCategory);
+                if (previous != *ui.graphMmrCategory) sessionState->ui.graphOffset.store(0);
+            }
+        }
         if (ui.rankProgressMmrCategory) sessionState->ui.rankProgressMmrCategory.store(*ui.rankProgressMmrCategory, std::memory_order_relaxed);
     }
 
@@ -65,7 +71,7 @@ void EffectRouter::Route(SideEffects&& effects,
         discordManager->PushPresenceUpdate(effects.discordSnapshot);
     }
     if (effects.fetchLifetimeHistory && dbManager) {
-        dbManager->AsyncGetLifetimeMmrHistory(effects.lifetimePrimaryId, effects.lifetimeCategory);
+        dbManager->AsyncGetLifetimeMmrHistory(effects.lifetimePrimaryId, effects.lifetimeCategory, true);
     }
     if (effects.refreshDbStats && dbManager) {
         dbManager->AsyncRefreshDbStats(effects.refreshStatsPrimaryId);

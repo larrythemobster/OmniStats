@@ -113,14 +113,10 @@ namespace {
         Config::Update(
             [&state, nextRoster, showExtraPlaylists](ConfigData& conf) {
                 conf.mmr_category = MmrCategoryToString(nextRoster);
-                if (conf.graph_follow_current_playlist) {
-                    return;
-                }
-
                 const MmrCategory nextGraph = NextGraphMmrCategory(
                     state.ui.graphMmrCategory.load(), showExtraPlaylists);
-                state.ui.graphMmrCategory.store(nextGraph);
-                conf.graph_mmr_category = MmrCategoryToString(nextGraph);
+                state.SelectGraphPlaylist(nextGraph);
+                if (!conf.graph_follow_current_playlist) conf.graph_mmr_category = MmrCategoryToString(nextGraph);
             });
     }
 
@@ -133,8 +129,10 @@ namespace {
         if (history->showLifetimeGraph) {
             total = static_cast<int>(history->lifetimeMmr->ratings.size());
         } else {
-            if (const auto* series = history->FindPlaylist(playlist)) {
-                total = static_cast<int>(series->samples.size());
+            const auto* account = history->graphAccount.empty() ? history.get() : history->FindAccountHistory(history->graphAccount);
+            if (account && (history->graphAccount.empty() || !history->mmrOwnerPrimaryId.empty())) {
+                if (const auto* series = account->FindPlaylist(playlist))
+                    total = static_cast<int>(series->samples.size());
             }
         }
         constexpr int kVisibleMatches = 25;

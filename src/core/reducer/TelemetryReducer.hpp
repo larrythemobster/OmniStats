@@ -55,6 +55,7 @@ struct ReducerContext {
     MmrCategory rosterMmrCategory = MmrCategory::Best;
     MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
     MmrCategory graphMmrCategory = MmrCategory::TwoVTwo;
+    uint64_t graphManualMatchGeneration = UINT64_MAX;
 };
 
 struct UIState;
