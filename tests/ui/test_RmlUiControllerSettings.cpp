@@ -763,3 +763,32 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
             << error;
     }
 }
+TEST_F(RmlUiControllerStateTest, PageResetPreservesIdentityAndOtherPreferences) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    Config::Update([](ConfigData& c) {
+        c.last_primary_id = "Steam|reset-test";
+        c.ballchasing_token = "test-token";
+        c.imperial_units = true;
+        c.crossbar_display_mode = "speed";
+        c.use_roman_numerals = false;
+        c.previous_games_limit = 50;
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    state->ui.showMenu.store(true);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    SetSettingsPage(controller, 11);
+    controller.Update(Config::Read(), true);
+    auto* reset = SettingsRoot(controller)->QuerySelector("[data-action='settings-reset-page']");
+    ASSERT_NE(reset, nullptr);
+    Click(controller, reset);
+    const ConfigData saved = Config::Read();
+    EXPECT_EQ(saved.imperial_units, ConfigData{}.imperial_units);
+    EXPECT_EQ(saved.crossbar_display_mode, ConfigData{}.crossbar_display_mode);
+    EXPECT_EQ(saved.use_roman_numerals, ConfigData{}.use_roman_numerals);
+    EXPECT_EQ(saved.last_primary_id, "Steam|reset-test");
+    EXPECT_EQ(saved.ballchasing_token, "test-token");
+    EXPECT_EQ(saved.previous_games_limit, 50);
+}

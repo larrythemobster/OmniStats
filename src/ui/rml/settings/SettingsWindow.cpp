@@ -176,6 +176,14 @@ void RmlUiController::RebuildSettings() {
         break;
     }
 
+    if (m_settingsPage == SettingsPage::Statistics || m_settingsPage == SettingsPage::Formatting ||
+        m_settingsPage == SettingsPage::Reminders) {
+        content << SectionStart("Defaults")
+                << ActionRow("Restore defaults", "Resets preferences on this page only. Your accounts, layouts and match history are kept.",
+                             Button("settings-reset-page", "Reset this page", "ghost"))
+                << SectionEnd();
+    }
+
     const float rmlScale = SanitizedScale(m_dpiScale) * SanitizedUiScale(m_config.ui_scale);
     const float logicalWidth = static_cast<float>(m_width) / std::max(rmlScale, 0.01f);
     const bool compactViewport = logicalWidth <= 850.0f;

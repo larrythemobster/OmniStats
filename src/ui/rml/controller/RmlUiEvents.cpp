@@ -176,6 +176,53 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (m_hwnd) ShowWindow(m_hwnd, IsZoomed(m_hwnd) ? SW_RESTORE : SW_MAXIMIZE);
     } else if (action == "window-close") {
         if (m_hwnd) PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+    } else if (action == "settings-reset-page") {
+        ConfigData defaults{};
+        const auto page = m_settingsPage;
+        if (page != SettingsPage::Statistics && page != SettingsPage::Formatting && page != SettingsPage::Reminders) return;
+        Config::Update([&](ConfigData& c) {
+            if (page == SettingsPage::Statistics) {
+                c.reset_session_on_close = defaults.reset_session_on_close;
+                c.show_session_recap_on_close = defaults.show_session_recap_on_close;
+                c.show_session_record = defaults.show_session_record;
+                c.show_session_goals = defaults.show_session_goals;
+                c.show_session_saves = defaults.show_session_saves;
+                c.show_session_demos = defaults.show_session_demos;
+                c.show_session_boost = defaults.show_session_boost;
+                c.show_session_assists = defaults.show_session_assists;
+                c.show_session_goal_participation = defaults.show_session_goal_participation;
+                c.show_session_mmr_change = defaults.show_session_mmr_change;
+                c.use_rank_icons = defaults.use_rank_icons;
+                c.show_account_wins_overlay = defaults.show_account_wins_overlay;
+                for (const auto& mode : PlaylistMetadata::kRatingModes) {
+                    if (*mode.lobbySetting) c.LobbyRankColumn(mode.category) = defaults.LobbyRankColumn(mode.category);
+                }
+                c.previous_games_limit = defaults.previous_games_limit;
+                c.show_longest_loss_streak = defaults.show_longest_loss_streak;
+                c.show_gamemode_record_1v1 = defaults.show_gamemode_record_1v1;
+                c.show_gamemode_record_2v2 = defaults.show_gamemode_record_2v2;
+                c.show_gamemode_record_3v3 = defaults.show_gamemode_record_3v3;
+                c.gamemode_breakdown_scope = defaults.gamemode_breakdown_scope;
+            } else if (page == SettingsPage::Formatting) {
+                c.imperial_units = defaults.imperial_units;
+                c.crossbar_display_mode = defaults.crossbar_display_mode;
+                c.use_roman_numerals = defaults.use_roman_numerals;
+            } else {
+                c.tournament_region = defaults.tournament_region;
+                c.tournament_reminder_minutes = defaults.tournament_reminder_minutes;
+                c.tournament_reminder_standard_only = defaults.tournament_reminder_standard_only;
+                c.tournament_sound_cue = defaults.tournament_sound_cue;
+                c.show_season_countdown = defaults.show_season_countdown;
+                c.season_reminder_days = defaults.season_reminder_days;
+                c.season_reward_reminders = defaults.season_reward_reminders;
+                c.show_season_recap = defaults.show_season_recap;
+                c.group_history_by_season = defaults.group_history_by_season;
+            }
+        });
+        if (page == SettingsPage::Reminders && m_tournamentService) m_tournamentService->RequestRefresh();
+        m_config = Config::Read();
+        RebuildVisibleUi(true, true);
+        ShowToast("Page preferences restored.");
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
         RebuildSettings();
