@@ -6,9 +6,15 @@
 #include <memory>
 #include <string>
 
+#include <RmlUi/Core.h>
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+
+#include "../TestWait.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
+#include "database/DatabaseManager.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "utils/Storage.hpp"
@@ -184,4 +190,91 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f, dashboardPath.wstring(), err)) << err;
     }
     Config::Update([&](ConfigData& c) { c = original; }, true);
+}
+
+TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
+    WarpCaptureDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+
+    const char* envDir = std::getenv("OMNISTATS_CAPTURE_DIR");
+    const auto outDir = envDir && *envDir ? std::filesystem::path(envDir)
+                                          : std::filesystem::temp_directory_path() / "OmniStatsUiCaptures";
+    std::filesystem::create_directories(outDir);
+
+    Storage::InitializeEnvironment();
+    const ConfigData original = Config::Read();
+    struct RestoreConfig {
+        const ConfigData& original;
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& c) { c = original; }, true);
+        }
+    } restore{original};
+    Config::Update([](ConfigData& c) {
+        c = ConfigData{};
+        c.second_monitor_mode = true;
+        c.onboarding_completed = true;
+        c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+        c.terms_accepted_version = Config::CurrentTermsVersion;
+        c.account_link_prompt_shown = true;
+    },
+                   true);
+    const auto config = Config::Read();
+
+    auto state = std::make_shared<SessionState>();
+    state->liveMatch->Update(SeedMatch);
+    const auto live = state->liveMatch->GetSnapshot();
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    for (int i = 0; i < 4; ++i) {
+        MatchSaveSnapshot snap;
+        snap.matchGuid = "capture-match-" + std::to_string(i);
+        snap.arenaName = i % 2 == 0 ? "DFH Stadium" : "Mannfield";
+        snap.playlistId = 11;
+        snap.myTeam = 0;
+        snap.winnerTeam = i % 2;
+        snap.validResult = true;
+        snap.score[0] = 3;
+        snap.score[1] = i % 2 == 0 ? 1 : 4;
+        snap.endedAtUnixMs = 1'700'100'000'000LL + i * 600'000LL;
+        snap.durationSeconds = 300.0f;
+        snap.myPrimaryId = live->myPrimaryId;
+        snap.roster = live->roster;
+        snap.roster.at(snap.myPrimaryId).mmr = 1220 + i * 10;
+        db->SaveMatch(snap);
+    }
+
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
+    controller.Update(config, false);
+    controller.OpenHistory();
+    auto* context = Rml::GetContext("omnistats");
+    ASSERT_NE(context, nullptr);
+    const auto find = [&](const char* selector) -> Rml::Element* {
+        controller.Update(config, false);
+        controller.Render();
+        for (int i = 0; i < context->GetNumDocuments(); ++i) {
+            if (auto* element = context->GetDocument(i)->QuerySelector(selector); element && element->IsVisible())
+                return element;
+        }
+        return nullptr;
+    };
+    const auto capture = [&](const char* name) {
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
+                                                            (outDir / name).wstring(), error))
+            << error;
+    };
+    Rml::Element* row = nullptr;
+    ASSERT_TRUE(WaitForTestCondition([&] { return (row = find(".history-row.item")) != nullptr; }));
+    capture("history.png");
+    row->DispatchEvent("click", {});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto* result = find(".history-detail-result");
+        return result && (result->GetInnerRML() == "WIN" || result->GetInnerRML() == "LOSS");
+    }));
+    capture("history-detail.png");
 }
