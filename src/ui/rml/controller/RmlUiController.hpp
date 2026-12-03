@@ -333,9 +333,9 @@ class RmlUiController final : public Rml::EventListener {
     void RequestClosePlayerNote();
     void RefreshPlayerNote();
     void SnapshotNotes();
-    void TriggerHistoryQuery(bool append);
-    void ObserveHistoryPage();
-    void ObserveHistoryDetail();
+    void TriggerHistoryQuery(bool append, bool refreshView = false);
+    void ObserveHistoryPage(bool refreshView = false);
+    void ObserveHistoryDetail(bool refreshView = false);
     void OpenHistoryDetail(int64_t matchId, const std::string& matchGuid = "");
     void ExportRecapPng();
     void ShowOnboarding();

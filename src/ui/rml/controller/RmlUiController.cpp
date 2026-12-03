@@ -1435,8 +1435,8 @@ void RmlUiController::DeleteLocalHistory() {
         }
         return [this, ok, error = std::move(error)]() {
             m_historyDeleteInProgress = false;
-            m_lastHistoryPageRevision = 0;
             if (!ok) {
+                ObserveHistoryPage(true);
                 ShowToast("Delete failed: " + (error.empty() ? std::string("database is unavailable.") : error), true);
                 RebuildSettings();
                 return;

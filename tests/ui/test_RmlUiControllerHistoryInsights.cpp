@@ -809,6 +809,60 @@ TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused
     EXPECT_FALSE(history.Detail());
 }
 
+TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
+    for (bool rejectDetail : {false, true}) {
+        SCOPED_TRACE(rejectDetail);
+        WarpDevice warp;
+        if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+        auto state = std::make_shared<SessionState>();
+        auto db = std::make_shared<DatabaseManager>(state);
+        ASSERT_TRUE(db->Initialize(":memory:"));
+        ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+            INSERT INTO Matches (id, timestamp, arena, match_guid, gamemode, win)
+            VALUES (1,'2026-01-01 12:00:00','DFH Stadium','toast','2v2',1);
+            INSERT INTO MatchPlayers (match_id,primary_id,name,team,mmr,is_opponent)
+            VALUES (1,'Steam|toast','Me',0,1200,0);
+        )",
+                               nullptr, nullptr, nullptr),
+                  SQLITE_OK);
+        state->liveMatch->SetLocalPrimaryId("Steam|toast");
+
+        RmlUiController controller(state, db);
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+        controller.Update(Config::Read(), false);
+        ASSERT_EQ(sqlite3_set_authorizer(db->GetRawDb(), [](void* context, int action, const char* table, const char* column, const char*, const char*) {
+            if (action != SQLITE_READ) return SQLITE_OK;
+            const bool detail = *static_cast<const bool*>(context);
+            return std::string_view(table) == (detail ? "MatchPlayerStats" : "MatchPlayers") &&
+                           std::string_view(column) == (detail ? "fastest_goal_time" : "mmr")
+                       ? SQLITE_DENY : SQLITE_OK; }, &rejectDetail), SQLITE_OK);
+
+        auto& history = HistoryModel(controller);
+        controller.OpenHistory();
+        Rml::Element* row = nullptr;
+        if (rejectDetail) {
+            ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading(); }));
+            row = HistoryDocument(controller)->QuerySelector(".history-row.item");
+            ASSERT_NE(row, nullptr);
+            Click(controller, row);
+        }
+        const char* message = rejectDetail ? "Couldn't load match details. Retrying." : "Couldn't load match history. Retrying.";
+        ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller) == message; }));
+        EXPECT_TRUE(rejectDetail ? !history.Detail() : history.Rows().empty());
+        SeedExpiredToast(controller, "No new toast");
+        if (row)
+            Click(controller, row);
+        else
+            controller.OpenHistory();
+        EXPECT_EQ(ToastMessage(controller), "No new toast");
+
+        ASSERT_EQ(sqlite3_set_authorizer(db->GetRawDb(), nullptr, nullptr), SQLITE_OK);
+        ASSERT_TRUE(WaitForHistoryResponse(controller, [&] {
+            return rejectDetail ? static_cast<bool>(history.Detail()) : !history.IsLoading() && !history.Rows().empty();
+        }));
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRotatesForOrange) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
