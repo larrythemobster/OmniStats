@@ -158,12 +158,14 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
                 for (const auto& [id, player] : snapshot.roster) {
                     if (player.primaryId.empty()) continue;
                     m_accountStats.Invalidate(player.primaryId);
+                    m_insights.Invalidate(player.primaryId);
                     if (affectsSeason) m_seasonSummaries.Invalidate(player.primaryId);
                 }
             }
         } else if (outcome == Outcome::Confirmed) {
             // Confirmation uses the original saved roster, which can differ from this snapshot.
             m_accountStats.InvalidateAll();
+            m_insights.InvalidateAll();
         }
         if ((outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed) {
             const auto live = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
@@ -219,9 +221,10 @@ void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
 bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    const bool updated = repository::MatchRepository::UpdateMatchPlayerMmr(m_db, matchGuid, primaryId, mmr, estimated);
-    if (updated) m_seasonSummaries.Invalidate(primaryId);
-    return updated;
+    if (!repository::MatchRepository::UpdateMatchPlayerMmr(m_db, matchGuid, primaryId, mmr, estimated)) return false;
+    m_seasonSummaries.Invalidate(primaryId);
+    m_insights.InvalidateAll();
+    return true;
 }
 
 void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::string primaryId, int mmr, bool estimated) {
@@ -467,6 +470,7 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
     if (ok) {
         m_sessionIdByGeneration.clear();
         InvalidateHistoryStats();
+        m_insights.InvalidateAll();
     }
     return ok;
 }
@@ -477,7 +481,10 @@ DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
         return DbMergeResult{.success = false, .error = "Database is not open."};
     }
     auto result = repository::TransferService::MergeDatabase(m_db, sourceDbPath, m_dbPath);
-    if (result.matchesCommitted) InvalidateHistoryStats();
+    if (result.matchesCommitted) {
+        InvalidateHistoryStats();
+        m_insights.InvalidateAll();
+    }
     return result;
 }
 
@@ -526,6 +533,7 @@ DejaVuImportResult DatabaseManager::ImportDejaVuHistory(const std::filesystem::p
         return result;
     }
     if (!repository::DejaVuImporter::Import(m_db, account, *rows, result.error)) return result;
+    m_insights.Invalidate(account);
     result.imported = true;
     result.players = repository::DejaVuImporter::CountPlayers(*rows);
     return result;

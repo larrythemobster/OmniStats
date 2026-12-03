@@ -389,6 +389,25 @@ TEST_F(DatabaseManagerTest, InsightsSqlFailuresDoNotPublishPartialOrEmptyHistory
     }
 }
 
+TEST_F(DatabaseManagerTest, DejaVuImportRefreshesAlreadyLoadedInsights) {
+    const std::string account = "Steam|76561198000000001|0";
+    const auto before = LoadInsights(account);
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(before->people.empty());
+
+    const auto path = tempDir.path / "player_counter.json";
+    std::ofstream(path) << R"({"players": {
+        "76561198000000002": {"name": "Rival", "playlistData": {"13": {"records": {"against": {"wins": 3}}}}}
+    }})";
+    const auto result = dbManager->ImportDejaVuHistory(path, account);
+    ASSERT_TRUE(result.imported) << result.error;
+    const auto after = LoadInsights(account);
+    ASSERT_TRUE(after);
+    ASSERT_EQ(after->people.size(), 1u);
+    EXPECT_EQ(after->people.front().primaryId, "Steam|76561198000000002|0");
+    EXPECT_EQ(after->people.front().winsAgainst, 3);
+}
+
 TEST_F(DatabaseManagerTest, AccountStatsRefreshMatchesIndividualQueries) {
     const char* seed = R"(
         INSERT INTO Matches (id, timestamp, win, match_guid, gamemode, result_pending) VALUES
@@ -947,9 +966,26 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     snap.rosterMmrCategory = MmrCategory::OneVOne;
     snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1200};
     snap.roster["Steam|opponent"] = PlayerData{.primaryId = "Steam|opponent", .name = "Player2", .team = 1, .mmr = 1180};
+    sessionState->liveMatch->Update([&](MatchState& match) {
+        match.myPrimaryId = pid;
+        match.sessionTotals.wins = 1;
+        match.sessionMatchGuids.push_back(snap.matchGuid);
+    });
+    const auto before = LoadInsights("Steam|opponent");
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(before->mmrContext.empty());
     dbManager->SaveMatch(snap);
+    const auto inserted = LoadInsights("Steam|opponent");
+    ASSERT_TRUE(inserted);
+    EXPECT_TRUE(inserted->sessions.empty());
+    ASSERT_EQ(inserted->mmrContext.size(), 1u);
+    EXPECT_EQ(inserted->mmrContext.front().teamAvg, 1200.0);
 
     ASSERT_TRUE(dbManager->UpdateMatchPlayerMmr(snap.matchGuid, pid, 1211));
+    const auto corrected = LoadInsights("Steam|opponent");
+    ASSERT_TRUE(corrected);
+    ASSERT_EQ(corrected->mmrContext.size(), 1u);
+    EXPECT_EQ(corrected->mmrContext.front().teamAvg, 1211.0);
 
     std::vector<SessionMatchSummary> matches;
     dbManager->GetRecentMatchHistory(pid, matches, 10);
@@ -2160,6 +2196,9 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
         return account.Read().state == database::ReadState::Ready && summary.Read().state == database::ReadState::Ready;
     };
     ASSERT_TRUE(WaitForTestCondition(bothReady));
+    const auto before = LoadInsights(pid);
+    ASSERT_TRUE(before);
+    EXPECT_TRUE(before->outcomes.empty());
 
     // Merge v1 -> v2
     const auto mergeV1 = dbManager->MergeDatabase(v1SourcePath);
@@ -2176,6 +2215,10 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
     ASSERT_TRUE(mergedAccount.value && mergedSummary.value);
     EXPECT_EQ(mergedAccount.value->gamemodes.at("2v2").total, 2);
     EXPECT_EQ(mergedSummary.value->matchCount, 1);
+    const auto mergedInsights = LoadInsights(pid);
+    ASSERT_TRUE(mergedInsights);
+    EXPECT_EQ(mergedInsights->outcomes.size(), 2u);
+    ASSERT_EQ(mergedInsights->sessions.size(), 2u);
 
     const auto mergeV2Second = dbManager->MergeDatabase(v2SourcePath);
     EXPECT_TRUE(mergeV2Second.success) << mergeV2Second.error;
@@ -2235,6 +2278,10 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
     ASSERT_TRUE(account.Read().value && summary.Read().value);
     EXPECT_TRUE(account.Read().value->gamemodes.empty());
     EXPECT_EQ(summary.Read().value->matchCount, 0);
+    const auto clearedInsights = LoadInsights(pid);
+    ASSERT_TRUE(clearedInsights);
+    EXPECT_TRUE(clearedInsights->outcomes.empty());
+    EXPECT_TRUE(clearedInsights->sessions.empty());
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 0);
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM MatchPlayers;"), 0);
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM MatchPlayerStats;"), 0);
