@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include "core/state/store/HistoryStore.hpp"
-#include "core/state/store/InsightsStore.hpp"
 #include "core/state/SessionState.hpp"
 
 TEST(HistoryLifetimeRequestsTest, OnlyCurrentAccountAndPlaylistCanPublish) {
@@ -37,26 +36,6 @@ TEST(HistoryLifetimeRequestsTest, CacheResetInvalidatesOutstandingResult) {
     EXPECT_NE(original, fresh);
     history.PublishLifetimeMmr(fresh, {2}, {1200.0f});
     EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
-}
-
-TEST(InsightsRequestsTest, AccountReselectionRejectsEarlierResults) {
-    stores::InsightsStore insights;
-    const auto a = insights.RequestInsights("Steam|A");
-    const auto b = insights.RequestInsights("Steam|B");
-    const auto aAgain = insights.RequestInsights("Steam|A");
-    EXPECT_NE(a, aAgain);
-    EXPECT_EQ(insights.RequestInsights("Steam|A"), aAgain);
-    insights.PublishInsights(a, "Steam|A", {}, {}, {}, {}, {});
-    insights.PublishInsights(b, "Steam|B", {}, {}, {}, {}, {});
-    EXPECT_FALSE(insights.GetSnapshot()->loaded);
-    insights.PublishInsights(aAgain, "Steam|A", {}, {}, {}, {}, {});
-    ASSERT_TRUE(insights.GetSnapshot()->loaded);
-    EXPECT_EQ(insights.GetSnapshot()->primaryId, "Steam|A");
-    const auto version = insights.GetSnapshot()->version;
-    insights.RequestInsights("Steam|B");
-    insights.UpdateSessions("Steam|A", {});
-    insights.PublishInsights(aAgain, "Steam|A", {}, {}, {}, {}, {});
-    EXPECT_EQ(insights.GetSnapshot()->version, version);
 }
 
 TEST(HistoryRecentRequestsTest, AccountAndLimitReselectionRejectsStaleHistory) {

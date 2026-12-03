@@ -363,20 +363,16 @@ namespace database::repository {
         ORDER BY Matches.timestamp ASC, Matches.id ASC;
     )";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
-            while (stmt.Step()) {
-                MatchOutcome outcome;
-                outcome.endedAtUnix = stmt.Get<int64_t>(0);
-                outcome.localHour = stmt.Get<int>(1);
-                outcome.win = stmt.Get<int>(2) != 0;
-                bool ranked = false;
-                outcome.playlist = DescribeMatchPlaylist(stmt, 3, 4, 5, ranked);
-                outMatches.push_back(std::move(outcome));
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetMatchOutcomes failed: " << e.what() << "\n";
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        while (stmt.Step()) {
+            MatchOutcome outcome;
+            outcome.endedAtUnix = stmt.Get<int64_t>(0);
+            outcome.localHour = stmt.Get<int>(1);
+            outcome.win = stmt.Get<int>(2) != 0;
+            bool ranked = false;
+            outcome.playlist = DescribeMatchPlaylist(stmt, 3, 4, 5, ranked);
+            outMatches.push_back(std::move(outcome));
         }
     }
 
@@ -399,26 +395,22 @@ namespace database::repository {
         ORDER BY m.timestamp ASC, m.id ASC;
     )";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
-            while (stmt.Step()) {
-                MatchMmrContext ctx;
-                bool ranked = false;
-                std::string playlist = DescribeMatchPlaylist(stmt, 2, 3, 1, ranked);
-                ctx.playlist = ranked ? std::move(playlist) : "Casual";
-                ctx.win = stmt.Get<int>(4) != 0;
-                ctx.endedAtUnix = stmt.Get<int64_t>(5);
-                ctx.myMmr = stmt.Get<int>(6);
-                ctx.mmrEstimated = stmt.Get<int>(7) != 0;
-                ctx.teamAvg = stmt.Get<double>(8);
-                ctx.oppAvg = stmt.Get<double>(9);
-                ctx.teamCount = stmt.Get<int>(10);
-                ctx.oppCount = stmt.Get<int>(11);
-                out.push_back(std::move(ctx));
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetMatchMmrContext failed: " << e.what() << "\n";
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        while (stmt.Step()) {
+            MatchMmrContext ctx;
+            bool ranked = false;
+            std::string playlist = DescribeMatchPlaylist(stmt, 2, 3, 1, ranked);
+            ctx.playlist = ranked ? std::move(playlist) : "Casual";
+            ctx.win = stmt.Get<int>(4) != 0;
+            ctx.endedAtUnix = stmt.Get<int64_t>(5);
+            ctx.myMmr = stmt.Get<int>(6);
+            ctx.mmrEstimated = stmt.Get<int>(7) != 0;
+            ctx.teamAvg = stmt.Get<double>(8);
+            ctx.oppAvg = stmt.Get<double>(9);
+            ctx.teamCount = stmt.Get<int>(10);
+            ctx.oppCount = stmt.Get<int>(11);
+            out.push_back(std::move(ctx));
         }
     }
 
@@ -965,66 +957,62 @@ namespace database::repository {
             "ORDER BY m.timestamp DESC, m.id DESC "
             "LIMIT ?2;";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
-            stmt.Bind(2, limit);
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        stmt.Bind(2, limit);
 
-            while (stmt.Step()) {
-                AnalyticsMatchRow row;
-                row.matchId = stmt.Get<int64_t>(0);
-                row.timestampUnix = stmt.Get<int64_t>(1);
-                row.arena = stmt.Get<std::string>(2);
-                row.ourScore = stmt.Get<int>(3);
-                row.theirScore = stmt.Get<int>(4);
-                row.win = stmt.Get<int>(5) != 0;
-                row.playlistId = stmt.IsNull(6) ? -1 : stmt.Get<int>(6);
-                row.playlist = DescribeMatchPlaylist(stmt, 7, 8, 6, row.ranked);
-                row.myTeam = stmt.Get<int>(9);
+        while (stmt.Step()) {
+            AnalyticsMatchRow row;
+            row.matchId = stmt.Get<int64_t>(0);
+            row.timestampUnix = stmt.Get<int64_t>(1);
+            row.arena = stmt.Get<std::string>(2);
+            row.ourScore = stmt.Get<int>(3);
+            row.theirScore = stmt.Get<int>(4);
+            row.win = stmt.Get<int>(5) != 0;
+            row.playlistId = stmt.IsNull(6) ? -1 : stmt.Get<int>(6);
+            row.playlist = DescribeMatchPlaylist(stmt, 7, 8, 6, row.ranked);
+            row.myTeam = stmt.Get<int>(9);
 
-                if (!stmt.IsNull(10)) {
-                    if (!stmt.IsNull(11)) row.score = stmt.Get<int>(11);
-                    if (!stmt.IsNull(12)) row.goals = stmt.Get<int>(12);
-                    if (!stmt.IsNull(13)) row.assists = stmt.Get<int>(13);
-                    if (!stmt.IsNull(14)) row.saves = stmt.Get<int>(14);
-                    if (!stmt.IsNull(15)) row.shots = stmt.Get<int>(15);
-                    if (!stmt.IsNull(16)) row.demos = stmt.Get<int>(16);
-                    if (!stmt.IsNull(17)) row.touches = stmt.Get<int>(17);
-                }
-
-                if (!stmt.IsNull(18)) {
-                    MatchLocalStatsRow lstats;
-                    lstats.boostCollected = stmt.Get<int>(19);
-                    lstats.demoed = stmt.Get<int>(20);
-                    lstats.crossbars = stmt.Get<int>(21);
-                    if (!stmt.IsNull(22)) {
-                        lstats.hardestCrossbar = static_cast<float>(stmt.Get<double>(22));
-                    }
-                    if (!stmt.IsNull(23)) {
-                        lstats.maxBallSpeed = static_cast<float>(stmt.Get<double>(23));
-                    }
-                    lstats.ownGoals = stmt.Get<int>(24);
-                    if (!stmt.IsNull(25)) {
-                        row.durationSeconds = static_cast<float>(stmt.Get<double>(25));
-                    }
-                    if (!stmt.IsNull(26)) {
-                        row.overtimeSeconds = static_cast<float>(stmt.Get<double>(26));
-                    }
-                    row.localStats = lstats;
-                }
-
-                if (!stmt.IsNull(27)) {
-                    std::string analyticsData = stmt.Get<std::string>(27);
-                    auto parsed = nlohmann::json::parse(analyticsData, nullptr, false);
-                    if (!parsed.is_discarded()) {
-                        row.analytics = MatchAnalyticsFromJson(parsed);
-                    }
-                }
-
-                rows.push_back(std::move(row));
+            if (!stmt.IsNull(10)) {
+                if (!stmt.IsNull(11)) row.score = stmt.Get<int>(11);
+                if (!stmt.IsNull(12)) row.goals = stmt.Get<int>(12);
+                if (!stmt.IsNull(13)) row.assists = stmt.Get<int>(13);
+                if (!stmt.IsNull(14)) row.saves = stmt.Get<int>(14);
+                if (!stmt.IsNull(15)) row.shots = stmt.Get<int>(15);
+                if (!stmt.IsNull(16)) row.demos = stmt.Get<int>(16);
+                if (!stmt.IsNull(17)) row.touches = stmt.Get<int>(17);
             }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetAnalyticsMatches failed: " << e.what() << "\n";
+
+            if (!stmt.IsNull(18)) {
+                MatchLocalStatsRow lstats;
+                lstats.boostCollected = stmt.Get<int>(19);
+                lstats.demoed = stmt.Get<int>(20);
+                lstats.crossbars = stmt.Get<int>(21);
+                if (!stmt.IsNull(22)) {
+                    lstats.hardestCrossbar = static_cast<float>(stmt.Get<double>(22));
+                }
+                if (!stmt.IsNull(23)) {
+                    lstats.maxBallSpeed = static_cast<float>(stmt.Get<double>(23));
+                }
+                lstats.ownGoals = stmt.Get<int>(24);
+                if (!stmt.IsNull(25)) {
+                    row.durationSeconds = static_cast<float>(stmt.Get<double>(25));
+                }
+                if (!stmt.IsNull(26)) {
+                    row.overtimeSeconds = static_cast<float>(stmt.Get<double>(26));
+                }
+                row.localStats = lstats;
+            }
+
+            if (!stmt.IsNull(27)) {
+                std::string analyticsData = stmt.Get<std::string>(27);
+                auto parsed = nlohmann::json::parse(analyticsData, nullptr, false);
+                if (!parsed.is_discarded()) {
+                    row.analytics = MatchAnalyticsFromJson(parsed);
+                }
+            }
+
+            rows.push_back(std::move(row));
         }
         return rows;
     }

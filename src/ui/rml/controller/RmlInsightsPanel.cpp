@@ -49,7 +49,6 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_sessionRecapDismissAtMs = endedSession ? std::optional<int64_t>(SteadyNowMs() + kSessionRecapIdleTimeoutMs) : std::nullopt;
     m_insights.model.ClearArchivedSelection();
     m_insights.model.SetTab(tab);
-    m_nextInsightsRetryMs = SteadyNowMs();
     RefreshInsights(true);
     m_insights.Show();
     // Onboarding stays on top if both are open.
@@ -95,17 +94,11 @@ void RmlUiController::RefreshInsightsSeason(bool force, int64_t now) {
 void RmlUiController::RefreshInsights(bool force) {
     if (!m_state) return;
     const std::string account = EffectivePrimaryId();
-    const bool accountChanged = m_insightsRequestedAccount != account;
+    const bool accountChanged = m_insightsAccount != account;
     if (accountChanged) {
+        m_insightsAccount = account;
         m_insights.model.ClearArchivedSelection();
         if (m_insights.IsVisible()) m_seasonRecapSelection = 0;
-    }
-    const int64_t now = SteadyNowMs();
-    if (accountChanged || (m_nextInsightsRetryMs && now >= m_nextInsightsRetryMs)) {
-        m_insightsRequestedAccount = account;
-        m_nextInsightsRetryMs = 0;
-        if (m_dbManager && !account.empty() && !m_dbManager->AsyncLoadInsights(account))
-            m_nextInsightsRetryMs = now + 250;
     }
     force = force || accountChanged;
     if (m_insights.model.CurrentTab() == InsightsView::Tab::Season)
@@ -124,14 +117,12 @@ void RmlUiController::RefreshInsights(bool force) {
         m_renderDirty = true;
     }
 
-    auto snap = m_state->insights.GetSnapshot();
-    if (!snap) return;
-    const uint64_t version = snap->version;
-    if (!force && version == m_lastInsightsVersion) return;
-    m_lastInsightsVersion = version;
-    bool loaded = snap->loaded && snap->primaryId == account;
-    if (loaded) {
-        m_insights.model.SetHistory(account, true, snap->people, snap->outcomes, snap->mmrContext, snap->sessions, snap->analyticsMatches);
+    const auto snap = m_dbManager ? m_dbManager->InsightsModel().Use(account) : database::ReadSnapshot<InsightsHistory>{};
+    if (!force && snap.revision == m_lastInsightsRevision) return;
+    m_lastInsightsRevision = snap.revision;
+    if (snap.value && !account.empty()) {
+        const auto& history = *snap.value;
+        m_insights.model.SetHistory(account, true, history.people, history.outcomes, history.mmrContext, history.sessions, history.analyticsMatches);
     } else {
         m_insights.model.SetHistory(account, false, {}, {}, {}, {}, {});
     }

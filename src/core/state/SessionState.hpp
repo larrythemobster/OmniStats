@@ -23,12 +23,10 @@
 #include "core/state/MatchTypes.hpp"
 #include "core/state/StoreSnapshots.hpp"
 #include "core/state/store/HistoryStore.hpp"
-#include "core/state/store/InsightsStore.hpp"
 #include "core/state/store/HistoryViewStore.hpp"
 #include "core/state/store/PlayerNotesStore.hpp"
 #include "core/state/store/PlayerScoutStore.hpp"
 
-using InsightsState = stores::InsightsStore;
 using HistoryViewState = stores::HistoryViewStore;
 
 struct ConfigData;
@@ -131,7 +129,6 @@ class SessionState : public std::enable_shared_from_this<SessionState> {
 
     std::shared_ptr<LiveMatchStore> liveMatch;
     HistoryState history;
-    InsightsState insights;
     HistoryViewState historyView;
     PlayerNotesState notes;
     PlayerScoutState scout;

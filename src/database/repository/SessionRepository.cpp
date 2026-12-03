@@ -136,29 +136,12 @@ namespace database::repository {
         return db.TableExists("Sessions") && db.TableHasColumn("Matches", "session_id");
     }
 
-    bool SessionRepository::HasUnlinkedMatches(sqlite::Connection& db, const std::string& account) {
+    bool SessionRepository::HasUnlinkedMatches(sqlite::Connection& db) {
         if (!db.IsOpen() || !HasSessionsTable(db)) return false;
 
-        if (account.empty()) {
-            const char* sql = "SELECT 1 FROM Matches WHERE session_id IS NULL AND COALESCE(result_pending, 0) = 0 LIMIT 1;";
-            try {
-                sqlite::Statement stmt(db, sql);
-                return stmt.Step();
-            } catch (...) {
-                return false;
-            }
-        }
-
-        const char* sql = R"(
-        SELECT 1 FROM Matches m
-        WHERE m.session_id IS NULL
-          AND COALESCE(m.result_pending, 0) = 0
-          AND EXISTS (SELECT 1 FROM MatchPlayers p WHERE p.match_id = m.id AND p.primary_id = ?1)
-        LIMIT 1;
-    )";
+        const char* sql = "SELECT 1 FROM Matches WHERE session_id IS NULL AND COALESCE(result_pending, 0) = 0 LIMIT 1;";
         try {
             sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, account);
             return stmt.Step();
         } catch (...) {
             return false;
@@ -306,7 +289,7 @@ namespace database::repository {
                 SessionRecap withId = recap;
                 withId.id = it->second.first;
                 withId.account = account;
-                UpdateSession(db, withId, sessionIdByGeneration, liveAccount);
+                if (!UpdateSession(db, withId, sessionIdByGeneration, liveAccount)) return 0;
                 return it->second.first;
             }
         }
@@ -660,24 +643,6 @@ namespace database::repository {
 
         std::unordered_set<std::string> activeGuidsSet(activeSessionGuids.begin(), activeSessionGuids.end());
 
-        std::unordered_map<std::string, int> playerNonOpponentCounts;
-        try {
-            const char* freqSql = R"(
-            SELECT primary_id, COUNT(DISTINCT match_id)
-            FROM MatchPlayers
-            WHERE COALESCE(is_opponent, 0) = 0
-              AND primary_id IS NOT NULL
-              AND primary_id != ''
-              AND primary_id NOT LIKE 'Unknown|%'
-            GROUP BY primary_id;
-        )";
-            sqlite::Statement freqStmt(db, freqSql);
-            while (freqStmt.Step()) {
-                playerNonOpponentCounts[freqStmt.Get<std::string>(0)] = freqStmt.Get<int>(1);
-            }
-        } catch (...) {
-        }
-
         struct UnlinkedMatch {
             int64_t id = 0;
             int64_t endedAtUnix = 0;
@@ -699,11 +664,9 @@ namespace database::repository {
                     AND mp.primary_id != ''
                     AND mp.primary_id NOT LIKE 'Unknown|%'
               )
-            ORDER BY Matches.timestamp ASC, Matches.id ASC
-            LIMIT ?1;
+            ORDER BY Matches.timestamp ASC, Matches.id ASC;
         )";
             sqlite::Statement mStmt(db, mSql);
-            mStmt.Bind(1, chunkSize + 1);
             while (mStmt.Step()) {
                 UnlinkedMatch um;
                 um.id = mStmt.Get<int64_t>(0);
@@ -713,6 +676,7 @@ namespace database::repository {
                     continue;
                 }
                 chunk.push_back(std::move(um));
+                if (chunk.size() > static_cast<size_t>(chunkSize)) break;
             }
         } catch (...) {
         }
@@ -722,6 +686,24 @@ namespace database::repository {
             chunk.resize(static_cast<size_t>(chunkSize));
         }
         if (chunk.empty()) return 0;
+
+        std::unordered_map<std::string, int> playerNonOpponentCounts;
+        try {
+            const char* freqSql = R"(
+            SELECT primary_id, COUNT(DISTINCT match_id)
+            FROM MatchPlayers
+            WHERE COALESCE(is_opponent, 0) = 0
+              AND primary_id IS NOT NULL
+              AND primary_id != ''
+              AND primary_id NOT LIKE 'Unknown|%'
+            GROUP BY primary_id;
+        )";
+            sqlite::Statement freqStmt(db, freqSql);
+            while (freqStmt.Step()) {
+                playerNonOpponentCounts[freqStmt.Get<std::string>(0)] = freqStmt.Get<int>(1);
+            }
+        } catch (...) {
+        }
 
         try {
             const char* pSql = R"(
@@ -894,19 +876,15 @@ namespace database::repository {
         LIMIT ?2 OFFSET ?3;
     )";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, account);
-            stmt.Bind(2, clampedLimit);
-            stmt.Bind(3, clampedOffset);
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, account);
+        stmt.Bind(2, clampedLimit);
+        stmt.Bind(3, clampedOffset);
 
-            while (stmt.Step()) {
-                SessionRecap recap;
-                ReadSessionRecap(stmt, recap);
-                out.push_back(std::move(recap));
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] ListSessions failed: " << e.what() << "\n";
+        while (stmt.Step()) {
+            SessionRecap recap;
+            ReadSessionRecap(stmt, recap);
+            out.push_back(std::move(recap));
         }
         return out;
     }

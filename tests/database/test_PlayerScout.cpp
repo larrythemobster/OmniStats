@@ -1,10 +1,9 @@
 #include <gtest/gtest.h>
+#include "../TestWait.hpp"
 #include "TempDirectory.hpp"
 
-#include <chrono>
 #include <filesystem>
 #include <memory>
-#include <thread>
 
 #include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
@@ -15,11 +14,6 @@ namespace {
     const std::string other = "Epic|fedcba9876543210fedcba9876543210|0";
     PlayerNotes::Identity Id(std::string_view primary) {
         return *PlayerNotes::IdentityFromPrimaryId(primary);
-    }
-    void Drain(DatabaseManager& db, const char* key) {
-        db.AsyncSetSetting(key, "ok");
-        for (int n = 0; n < 400 && db.GetSetting(key, "") != "ok"; ++n)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     void Save(DatabaseManager& db, const std::string& guid, int myTeam, int winner, const std::string& player,
               int playerTeam, bool pending = false) {
@@ -123,7 +117,11 @@ TEST(PlayerScout, AsyncTagsAndProfilesCompleteOnWorker) {
     ASSERT_TRUE(db.Initialize(":memory:"));
     Save(db, "async-scout", 0, 0, rival, 1);
     db.AsyncLoadPlayerNotes();
-    Drain(db, "scout_load_barrier");
+    // A critical settings barrier can run ahead of these normal-priority loads, so wait for their results instead.
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = state->notes.GetSnapshot();
+        return notes && notes->loaded;
+    }));
     {
         auto notesSnap = state->notes.GetSnapshot();
         ASSERT_NE(notesSnap, nullptr);
@@ -131,7 +129,11 @@ TEST(PlayerScout, AsyncTagsAndProfilesCompleteOnWorker) {
     }
     db.AsyncSetPlayerTag(Id(rival), "Defensive", true, 42);
     db.AsyncGetPlayerScout(me, rival, 101);
-    Drain(db, "scout_profile_barrier");
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = state->notes.GetSnapshot();
+        const auto scout = state->scout.GetSnapshot();
+        return notes && notes->completedTagRequestId == 42u && scout && scout->requestId == 101u && scout->loaded;
+    }));
     {
         auto notesSnap = state->notes.GetSnapshot();
         ASSERT_NE(notesSnap, nullptr);

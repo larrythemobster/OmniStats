@@ -23,6 +23,7 @@
 #include <chrono>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <utility>
 namespace repository = database::repository;
 namespace sqlite = database::sqlite;
@@ -51,6 +52,20 @@ DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHo
       m_seasonSummaries(m_jobQueue, "season_summaries", [this](const SeasonSummariesKey& key) {
           auto read = ReadConnection();
           return repository::SeasonRepository::GetSeasonSummaries(read.Get(), key.account);
+      }),
+      m_insights(m_jobQueue, "insights", [this](const InsightsKey& key) {
+          InsightsHistory result;
+          if (key.account.empty()) return result;
+          auto read = ReadConnection();
+          auto& db = read.Get();
+          auto people = repository::HistoryRepository::QueryEncounterRecords(db, key.account);
+          if (!people) throw std::runtime_error("Could not load Insights encounters");
+          result.people = std::move(*people);
+          repository::HistoryRepository::GetMatchOutcomes(db, key.account, result.outcomes);
+          repository::HistoryRepository::GetMatchMmrContext(db, key.account, result.mmrContext);
+          result.sessions = repository::SessionRepository::ListSessions(db, key.account, 0, 200);
+          result.analyticsMatches = repository::HistoryRepository::GetAnalyticsMatches(db, key.account, 300);
+          return result;
       }) {}
 
 DatabaseManager::~DatabaseManager() {
@@ -119,13 +134,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath) {
     m_hasStatsTables = repository::Migrations::HasStatsTables(m_db);
     repository::Migrations::RepairArenaNames(m_db);
 
-    if (repository::SessionRepository::HasUnlinkedMatches(m_db)) {
-        m_backfillPending.store(true, std::memory_order_release);
-        (void)m_jobQueue.Enqueue([this]() {
-            BackfillSessions(500);
-        },
-                                 DbJobPriority::Coalescable, "sessions_backfill");
-    }
+    if (repository::SessionRepository::HasUnlinkedMatches(m_db)) QueueSessionBackfill();
 
     if (!DatabaseDetail::IsInMemoryDbPath(dbPath)) {
         m_readerPool.Initialize(dbPath, 3);
@@ -155,6 +164,17 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
         } else if (outcome == Outcome::Confirmed) {
             // Confirmation uses the original saved roster, which can differ from this snapshot.
             m_accountStats.InvalidateAll();
+        }
+        if ((outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed) {
+            const auto live = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
+            const auto containsMatch = [&](const auto& guids) {
+                return std::find(guids.rbegin(), guids.rend(), snapshot.matchGuid) != guids.rend();
+            };
+            const bool hasSession = live &&
+                                    (snapshot.matchGuid.empty() ? live->sessionTotals.wins + live->sessionTotals.losses > 0
+                                                                : containsMatch(live->sessionMatchGuids) ||
+                                                                      (live->lastSessionRecap.valid && containsMatch(live->lastSessionRecap.matchGuids)));
+            if (!hasSession) QueueSessionBackfill();
         }
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             m_seasonSummaries.InvalidateAll();
@@ -228,24 +248,32 @@ std::string DatabaseManager::LiveAccount() const {
     return live ? live->myPrimaryId : std::string{};
 }
 
-void DatabaseManager::RefreshInsightSessions() {
-    if (!m_state) return;
-    const auto snap = m_state->insights.GetSnapshot();
-    if (snap && snap->loaded && !snap->primaryId.empty()) {
-        m_state->insights.UpdateSessions(snap->primaryId, ListSessions(snap->primaryId, 0, 200));
-    }
+void DatabaseManager::InvalidateSessionInsights(const SessionRecap& recap) {
+    const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
+    if (account.empty() || recap.id > 0)
+        m_insights.InvalidateAll();
+    else
+        m_insights.Invalidate(account);
+}
+
+void DatabaseManager::QueueSessionBackfill() {
+    (void)m_jobQueue.Enqueue([this] { BackfillSessions(); }, DbJobPriority::Critical);
 }
 
 int64_t DatabaseManager::SaveSession(const SessionRecap& recap) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return 0;
-    return repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration, LiveAccount());
+    const auto id = repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration, LiveAccount());
+    if (id > 0) {
+        if (repository::SessionRepository::HasUnlinkedMatches(m_db)) QueueSessionBackfill();
+        InvalidateSessionInsights(recap);
+    }
+    return id;
 }
 
 void DatabaseManager::AsyncSaveSession(SessionRecap recap) {
     (void)m_jobQueue.Enqueue([this, r = std::move(recap)]() {
-        const int64_t id = SaveSession(r);
-        if (id > 0) RefreshInsightSessions();
+        SaveSession(r);
     },
                              DbJobPriority::Critical);
 }
@@ -253,18 +281,22 @@ void DatabaseManager::AsyncSaveSession(SessionRecap recap) {
 bool DatabaseManager::UpdateSession(const SessionRecap& recap) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    return repository::SessionRepository::UpdateSession(m_db, recap, &m_sessionIdByGeneration, LiveAccount());
+    if (!repository::SessionRepository::UpdateSession(m_db, recap, &m_sessionIdByGeneration, LiveAccount())) return false;
+    if (repository::SessionRepository::HasUnlinkedMatches(m_db)) QueueSessionBackfill();
+    InvalidateSessionInsights(recap);
+    return true;
 }
 
 void DatabaseManager::AsyncUpdateSession(SessionRecap recap) {
     (void)m_jobQueue.Enqueue([this, r = std::move(recap)]() {
-        if (UpdateSession(r)) RefreshInsightSessions();
+        UpdateSession(r);
     },
                              DbJobPriority::Critical);
 }
 
 int DatabaseManager::BackfillSessions(int chunkSize) {
     int totalCreated = 0;
+    bool changed = false;
     while (true) {
         bool moreRemaining = false;
         int linked = 0;
@@ -288,44 +320,14 @@ int DatabaseManager::BackfillSessions(int chunkSize) {
             totalCreated += repository::SessionRepository::BackfillSessionsChunk(
                 m_db, chunkSize, moreRemaining, linked, preferredAccount, activeSessionGuids);
         }
-        if (!moreRemaining || linked == 0) {
-            m_backfillPending.store(false, std::memory_order_release);
-            break;
-        }
+        changed |= linked > 0;
+        if (!moreRemaining || linked == 0) break;
     }
+    if (changed) m_insights.InvalidateAll();
     return totalCreated;
 }
 
-void DatabaseManager::PrepareSessionsForRead(const std::string& account) {
-    if (m_backfillPending.load(std::memory_order_acquire)) {
-        BackfillSessions(500);
-    }
-    if (account.empty()) return;
-
-    bool shouldBackfillAccount = false;
-    bool liveOrEndedInMemory = false;
-    if (m_state && m_state->liveMatch) {
-        auto liveSnap = m_state->liveMatch->GetSnapshot();
-        if (liveSnap) {
-            liveOrEndedInMemory =
-                (liveSnap->sessionTotals.wins + liveSnap->sessionTotals.losses > 0) ||
-                liveSnap->lastSessionRecap.valid ||
-                liveSnap->inMatch;
-        }
-    }
-    if (!liveOrEndedInMemory) {
-        auto read = ReadConnection(false);
-        if (read.IsValid()) {
-            shouldBackfillAccount = repository::SessionRepository::HasUnlinkedMatches(read.Get(), account);
-        }
-    }
-    if (shouldBackfillAccount) {
-        BackfillSessions(500);
-    }
-}
-
 std::vector<SessionRecap> DatabaseManager::ListSessions(const std::string& account, int offset, int limit) {
-    PrepareSessionsForRead(account);
     if (account.empty()) return {};
 
     auto read = ReadConnection();
@@ -333,9 +335,6 @@ std::vector<SessionRecap> DatabaseManager::ListSessions(const std::string& accou
 }
 
 SessionRecap DatabaseManager::GetSession(int64_t id) {
-    if (m_backfillPending.load(std::memory_order_acquire)) {
-        BackfillSessions(500);
-    }
     if (id <= 0) return {};
 
     auto read = ReadConnection();
@@ -432,42 +431,6 @@ void DatabaseManager::GetPeopleRecords(const std::string& primaryId, std::vector
     repository::HistoryRepository::GetPeopleRecords(read.Get(), primaryId, outPeople);
 }
 
-void DatabaseManager::GetMatchOutcomes(const std::string& primaryId, std::vector<MatchOutcome>& outMatches) {
-    auto read = ReadConnection();
-    repository::HistoryRepository::GetMatchOutcomes(read.Get(), primaryId, outMatches);
-}
-
-void DatabaseManager::GetMatchMmrContext(const std::string& primaryId, std::vector<MatchMmrContext>& out) {
-    auto read = ReadConnection();
-    repository::HistoryRepository::GetMatchMmrContext(read.Get(), primaryId, out);
-}
-
-bool DatabaseManager::AsyncLoadInsights(const std::string& primaryId) {
-    if (!m_state) return false;
-    std::string pid = primaryId;
-    const auto requestId = m_state->insights.RequestInsights(pid);
-    return m_jobQueue.Enqueue([this, pid, requestId]() {
-        std::vector<PersonRecord> people;
-        std::vector<MatchOutcome> outcomes;
-        std::vector<MatchMmrContext> mmrContext;
-        std::vector<SessionRecap> sessions;
-        std::vector<AnalyticsMatchRow> analyticsMatches;
-        PrepareSessionsForRead(pid);
-        {
-            auto read = ReadConnection();
-            auto& db = read.Get();
-            repository::HistoryRepository::GetPeopleRecords(db, pid, people);
-            repository::HistoryRepository::GetMatchOutcomes(db, pid, outcomes);
-            repository::HistoryRepository::GetMatchMmrContext(db, pid, mmrContext);
-            sessions = repository::SessionRepository::ListSessions(db, pid, 0, 200);
-            analyticsMatches = repository::HistoryRepository::GetAnalyticsMatches(db, pid, 300);
-        }
-        m_state->insights.PublishInsights(
-            requestId, pid, std::move(people), std::move(outcomes), std::move(mmrContext), std::move(sessions), std::move(analyticsMatches));
-    },
-                              DbJobPriority::Coalescable, "insights:" + std::to_string(requestId));
-}
-
 void DatabaseManager::GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed) {
     auto read = ReadConnection();
     repository::HistoryRepository::GetGamemodeStats(read.Get(), primaryId, gamemode, wins, losses, gamesPlayed);
@@ -503,7 +466,6 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
     bool ok = repository::TransferService::DeleteLocalMatchHistory(m_db, error);
     if (ok) {
         m_sessionIdByGeneration.clear();
-        m_backfillPending.store(false, std::memory_order_release);
         InvalidateHistoryStats();
     }
     return ok;
@@ -589,11 +551,6 @@ std::vector<PlayerStatRow> DatabaseManager::GetPlayerStatSeries(const std::strin
                                                                 int limit) {
     auto read = ReadConnection();
     return repository::HistoryRepository::GetPlayerStatSeries(read.Get(), primaryId, playlistFilter, limit);
-}
-
-std::vector<AnalyticsMatchRow> DatabaseManager::GetAnalyticsMatches(const std::string& primaryId, int limit) {
-    auto read = ReadConnection();
-    return repository::HistoryRepository::GetAnalyticsMatches(read.Get(), primaryId, limit);
 }
 
 DetailedStatsSummary DatabaseManager::GetDetailedStatsSummary() {

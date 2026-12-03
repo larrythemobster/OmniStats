@@ -25,6 +25,13 @@ class DatabaseManagerTest : public ::testing::Test {
         ASSERT_TRUE(dbManager->Initialize(":memory:"));
     }
 
+    std::shared_ptr<const InsightsHistory> LoadInsights(std::string_view account) {
+        auto& model = dbManager->InsightsModel();
+        model.Use(account);
+        if (!WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; })) return {};
+        return model.Read().value;
+    }
+
     TempDirectory tempDir;
     std::shared_ptr<SessionState> sessionState;
     std::shared_ptr<DatabaseManager> dbManager;
@@ -85,13 +92,13 @@ TEST_F(DatabaseManagerTest, PendingResultsDoNotAffectFullHistoryRecordsOrInsight
     EXPECT_EQ(currentLosses, 51);
     EXPECT_EQ(longestWins, 550);
     EXPECT_EQ(longestLosses, 51);
-    std::vector<MatchOutcome> outcomes;
-    dbManager->GetMatchOutcomes("Steam|records", outcomes);
+    const auto insights = LoadInsights("Steam|records");
+    ASSERT_TRUE(insights);
+    const auto& outcomes = insights->outcomes;
     ASSERT_EQ(outcomes.size(), 601u);
     EXPECT_TRUE(outcomes.front().win);
     EXPECT_FALSE(outcomes.back().win);
-    std::vector<MatchMmrContext> context;
-    dbManager->GetMatchMmrContext("Steam|records", context);
+    const auto& context = insights->mmrContext;
     ASSERT_EQ(context.size(), 601u);
     EXPECT_TRUE(context.front().win);
     EXPECT_FALSE(context.back().win);
@@ -178,15 +185,16 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
         dbManager->AccountStatsModel().Use("Steam|A");
         dbManager->AccountStatsModel().Use("Steam|B");
         dbManager->AccountStatsModel().Use("Steam|A");
-        dbManager->AsyncLoadInsights("Steam|A");
-        dbManager->AsyncLoadInsights("Steam|B");
-        dbManager->AsyncLoadInsights("Steam|A");
+        dbManager->InsightsModel().Use("Steam|A");
+        dbManager->InsightsModel().Use("Steam|B");
+        dbManager->InsightsModel().Use("Steam|A");
     }
     release.set_value();
     const bool accountReady = blocked && WaitForTestCondition([&] {
                                   return dbManager->AccountStatsModel().Read().state == database::ReadState::Ready;
                               });
     const auto account = dbManager->AccountStatsModel().Read().value;
+    const auto insights = blocked ? LoadInsights("Steam|A") : nullptr;
     dbManager.reset();
     ASSERT_TRUE(blocked);
     EXPECT_EQ(sessionState->history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
@@ -196,9 +204,7 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
     ASSERT_TRUE(accountReady && account);
     EXPECT_EQ(account->currentWins, 1);
     EXPECT_EQ(account->currentLosses, 0);
-    const auto insights = sessionState->insights.GetSnapshot();
-    ASSERT_TRUE(insights->loaded);
-    EXPECT_EQ(insights->primaryId, "Steam|A");
+    ASSERT_TRUE(insights);
     ASSERT_EQ(insights->outcomes.size(), 1u);
     EXPECT_TRUE(insights->outcomes.front().win);
 }
@@ -230,8 +236,8 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
         EXPECT_FALSE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
         EXPECT_EQ(dbManager->AccountStatsModel().Use("Steam|A").state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->DetailedStatsSummaryModel().Use({}).state, database::ReadState::Failed);
-        EXPECT_FALSE(dbManager->AsyncLoadInsights("Steam|A"));
         EXPECT_EQ(dbManager->SeasonSummariesModel().Use("Steam|A").state, database::ReadState::Failed);
+        EXPECT_EQ(dbManager->InsightsModel().Use("Steam|A").state, database::ReadState::Failed);
         MatchQuery query;
         query.account = "Steam|A";
         dbManager->AsyncQueryMatches(query, 1, false);
@@ -248,7 +254,7 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     ASSERT_TRUE(WaitForTestCondition([&] { return dbManager->GetSetting("overload-barrier") == "done"; }));
     EXPECT_TRUE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
     EXPECT_TRUE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
-    EXPECT_TRUE(dbManager->AsyncLoadInsights("Steam|A"));
+
     MatchQuery query;
     query.account = "Steam|A";
     dbManager->AsyncQueryMatches(query, 2, false);
@@ -262,6 +268,9 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     ASSERT_TRUE(WaitForTestCondition([&] {
         return dbManager->SeasonSummariesModel().Use("Steam|A").state == database::ReadState::Ready;
     }));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return dbManager->InsightsModel().Use("Steam|A").state == database::ReadState::Ready;
+    }));
     dbManager.reset();
     EXPECT_TRUE(sessionState->history.GetSnapshot()->recentSavedMatchesLoaded);
     const auto completed = sessionState->historyView.GetSnapshot();
@@ -269,11 +278,9 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_FALSE(completed->detailLoading);
     EXPECT_FALSE(completed->queryRejected);
     EXPECT_FALSE(completed->detailRejected);
-    EXPECT_TRUE(sessionState->insights.GetSnapshot()->loaded);
-    EXPECT_EQ(sessionState->insights.GetSnapshot()->primaryId, "Steam|A");
 }
 
-TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {
+TEST_F(DatabaseManagerTest, StartupBackfillsUnlinkedMatchesBeforeInsightsLoads) {
     const std::string account = "Steam|insights-snapshot";
     const char* seed = R"(
         INSERT INTO Matches (id, timestamp, win, match_guid, gamemode, result_pending) VALUES
@@ -285,12 +292,16 @@ TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {
             (2, 'Steam|insights-snapshot', 'Player', 0, 1190, 0),
             (2, 'Steam|insights-opponent', 'Opponent', 1, 1200, 1);
     )";
-    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
-    dbManager->AsyncLoadInsights(account);
-    dbManager.reset();
-    const auto snapshot = sessionState->insights.GetSnapshot();
-    ASSERT_TRUE(snapshot->loaded);
-    EXPECT_EQ(snapshot->primaryId, account);
+    const auto path = (tempDir.path / "unlinked.sqlite").string();
+    {
+        DatabaseManager oldDatabase(nullptr);
+        ASSERT_TRUE(oldDatabase.Initialize(path));
+        ASSERT_EQ(sqlite3_exec(oldDatabase.GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    }
+    dbManager = std::make_shared<DatabaseManager>(sessionState);
+    ASSERT_TRUE(dbManager->Initialize(path));
+    const auto snapshot = LoadInsights(account);
+    ASSERT_TRUE(snapshot);
     ASSERT_EQ(snapshot->outcomes.size(), 2u);
     EXPECT_TRUE(snapshot->outcomes.front().win);
     EXPECT_FALSE(snapshot->outcomes.back().win);
@@ -300,6 +311,82 @@ TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {
     EXPECT_EQ(snapshot->people.front().lossesAgainst, 1);
     ASSERT_EQ(snapshot->sessions.size(), 1u);
     EXPECT_EQ(snapshot->sessions.front().Games(), 2);
+}
+
+TEST_F(DatabaseManagerTest, SessionReadsAndInsightsDoNotWaitForFileBackedWriter) {
+    dbManager = std::make_shared<DatabaseManager>(sessionState);
+    ASSERT_TRUE(dbManager->Initialize((tempDir.path / "reader-lock.sqlite").string()));
+    const std::string account = "Steam|reader";
+    SessionRecap recap;
+    recap.valid = true;
+    recap.account = account;
+    recap.totals.wins = 1;
+    const auto id = dbManager->SaveSession(recap);
+    ASSERT_GT(id, 0);
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), R"(
+        INSERT INTO Matches (id, win, match_guid) VALUES (1, 1, 'unlinked-reader');
+        INSERT INTO MatchPlayers (match_id, primary_id, is_opponent) VALUES (1, 'Steam|reader', 0);
+        CREATE TEMP TRIGGER gate_writer BEFORE INSERT ON Settings
+        WHEN NEW.key = 'writer-gate' BEGIN SELECT hold_writer(); END;
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    struct Gate {
+        std::promise<void> entered;
+        std::shared_future<void> release;
+    };
+    std::promise<void> release;
+    Gate gate{.release = release.get_future().share()};
+    auto entered = gate.entered.get_future();
+    ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "hold_writer", 0, SQLITE_UTF8, &gate, [](sqlite3_context* context, int, sqlite3_value**) {
+                                                auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
+                                                gate.entered.set_value();
+                                                gate.release.wait(); }, nullptr, nullptr, nullptr), SQLITE_OK);
+    // The shared queue would serialize a queued writer and the Insights job.
+    auto writer = std::async(std::launch::async, [&] { return dbManager->SetSetting("writer-gate", "done"); });
+    const bool held = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    auto reads = std::async(std::launch::async, [&] {
+        const auto sessions = dbManager->ListSessions(account);
+        const auto loaded = dbManager->GetSession(id);
+        const auto insights = LoadInsights(account);
+        return sessions.size() == 1 && loaded.id == id && insights && insights->sessions.size() == 1 &&
+               insights->outcomes.size() == 1;
+    });
+    const bool readWhileHeld = held && reads.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    release.set_value();
+    EXPECT_TRUE(writer.get());
+    EXPECT_TRUE(readWhileHeld);
+    EXPECT_TRUE(reads.get());
+}
+
+TEST_F(DatabaseManagerTest, InsightsSqlFailuresDoNotPublishPartialOrEmptyHistory) {
+    const std::string account = "Steam|insights-failure";
+    auto& slot = dbManager->InsightsModel();
+    const auto ready = LoadInsights(account);
+    ASSERT_TRUE(ready);
+    EXPECT_TRUE(ready->outcomes.empty());
+    EXPECT_TRUE(ready->sessions.empty());
+
+    const std::pair<const char*, const char*> columns[] = {
+        {"ImportedEncounters", "wins_with"}, {"Matches", "gamemode"}, {"MatchPlayers", "mmr_estimated"}, {"Sessions", "totals_json"}, {"MatchAnalytics", "data"}};
+    for (const auto& [table, column] : columns) {
+        SCOPED_TRACE(table);
+        const std::string rename = std::string("ALTER TABLE ") + table + " RENAME COLUMN ";
+        ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), (rename + column + " TO insights_broken;").c_str(),
+                               nullptr, nullptr, nullptr),
+                  SQLITE_OK);
+        const auto lastReady = slot.Read().value;
+        slot.Invalidate(account);
+        ASSERT_TRUE(WaitForTestCondition([&] { return slot.Read().state == database::ReadState::Failed; }));
+        EXPECT_EQ(slot.Read().value, lastReady);
+        ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), (rename + "insights_broken TO " + column + ";").c_str(),
+                               nullptr, nullptr, nullptr),
+                  SQLITE_OK);
+        ASSERT_TRUE(WaitForTestCondition([&] { return slot.Use(account).state == database::ReadState::Ready; }));
+        ASSERT_TRUE(slot.Read().value);
+        EXPECT_TRUE(slot.Read().value->outcomes.empty());
+    }
 }
 
 TEST_F(DatabaseManagerTest, AccountStatsRefreshMatchesIndividualQueries) {
@@ -559,15 +646,25 @@ TEST_F(DatabaseManagerTest, MergeKeepsProvisionalResultHiddenUntilConfirmation) 
     int wins, losses, played;
     dbManager->GetGamemodeStats(match.myPrimaryId, "2v2", wins, losses, played);
     EXPECT_EQ(played, 0);
-    std::vector<MatchOutcome> outcomes;
-    dbManager->GetMatchOutcomes(match.myPrimaryId, outcomes);
-    EXPECT_TRUE(outcomes.empty());
+    const auto pending = LoadInsights(match.myPrimaryId);
+    ASSERT_TRUE(pending);
+    EXPECT_TRUE(pending->outcomes.empty());
     match.resultPending = false;
     dbManager->SaveMatch(match);
     dbManager->GetGamemodeStats(match.myPrimaryId, "2v2", wins, losses, played);
     EXPECT_EQ(played, 1);
     EXPECT_EQ(wins, 1);
     EXPECT_EQ(losses, 0);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto snapshot = dbManager->InsightsModel().Read();
+        return snapshot.state == database::ReadState::Ready && !snapshot.value->sessions.empty();
+    }));
+    const auto confirmed = dbManager->InsightsModel().Read().value;
+    ASSERT_TRUE(confirmed);
+    ASSERT_EQ(confirmed->sessions.size(), 1u);
+    EXPECT_EQ(confirmed->sessions.front().Games(), 1);
+    ASSERT_EQ(confirmed->outcomes.size(), 1u);
+    EXPECT_TRUE(confirmed->outcomes.front().win);
 }
 
 TEST_F(DatabaseManagerTest, CsvExportTreatsPlayerFormulasAsTextWithoutChangingJson) {
@@ -2223,8 +2320,9 @@ TEST_F(DatabaseManagerTest, GetMatchMmrContextAggregatesLobbiesAndExcludesOtherA
         dbManager->SaveMatch(snap);
     }
 
-    std::vector<MatchMmrContext> rows;
-    dbManager->GetMatchMmrContext(me, rows);
+    const auto insights = LoadInsights(me);
+    ASSERT_TRUE(insights);
+    const auto& rows = insights->mmrContext;
 
     ASSERT_EQ(rows.size(), 3u);
     EXPECT_EQ(rows[0].playlist, "Doubles");
@@ -2325,6 +2423,8 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Sessions';"), 1);
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_matches_session';"), 1);
 
+        db->InsightsModel().Use("Steam|v2user");
+        ASSERT_TRUE(WaitForTestCondition([&] { return db->InsightsModel().Read().state == database::ReadState::Ready; }));
         const auto sessions = db->ListSessions("Steam|v2user", 0, 10);
         ASSERT_EQ(sessions.size(), 1u);
         EXPECT_EQ(sessions[0].source, "backfill");
@@ -2341,6 +2441,7 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
 
 TEST_F(DatabaseManagerTest, BackfillStopsWhenLinkingFailsAndLeavesNoOrphanSessions) {
     const std::string pid = "Steam|backfill-blocked";
+    database::sqlite::Connection connection(dbManager->GetRawDb(), false);
     for (int i = 0; i < 3; ++i) {
         MatchSaveSnapshot snap;
         snap.arenaName = "DFH Stadium";
@@ -2355,10 +2456,10 @@ TEST_F(DatabaseManagerTest, BackfillStopsWhenLinkingFailsAndLeavesNoOrphanSessio
         snap.endedAtUnixMs = (1'750'000'000LL + i * 600) * 1000;
         snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0};
         snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1};
-        dbManager->SaveMatch(snap);
+        ASSERT_EQ(database::repository::MatchRepository::SaveMatch(connection, snap, true),
+                  database::repository::MatchRepository::SaveOutcome::Inserted);
     }
     sqlite3* db = dbManager->GetRawDb();
-    ASSERT_EQ(sqlite3_exec(db, "UPDATE Matches SET session_id = NULL; DELETE FROM Sessions;", nullptr, nullptr, nullptr), SQLITE_OK);
     ASSERT_EQ(sqlite3_exec(db,
                            "CREATE TEMP TRIGGER block_session_link BEFORE UPDATE OF session_id ON Matches "
                            "BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
@@ -2378,6 +2479,7 @@ TEST_F(DatabaseManagerTest, BackfillMatchesComputeTrendsSittingCountAndIsIdempot
     const std::string pid = "Steam|backfill-user";
     const int64_t t0 = 1'750'000'000;
     const int64_t gap = Insights::kSessionGapSeconds;
+    database::sqlite::Connection connection(dbManager->GetRawDb(), false);
 
     // 3 sittings: [t0, t0+600, t0+1200], break >2h, [t1, t1+500], break >2h, [t2]
     const int64_t t1 = t0 + 1200 + gap + 10;
@@ -2406,12 +2508,13 @@ TEST_F(DatabaseManagerTest, BackfillMatchesComputeTrendsSittingCountAndIsIdempot
         snap.endedAtUnixMs = schedule[i].first * 1000;
         snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0, .mmr = 0, .goals = 1, .saves = 2};
         snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1, .mmr = 0};
-        dbManager->SaveMatch(snap);
+        ASSERT_EQ(database::repository::MatchRepository::SaveMatch(connection, snap, true),
+                  database::repository::MatchRepository::SaveOutcome::Inserted);
     }
 
-    std::vector<MatchOutcome> outcomes;
-    dbManager->GetMatchOutcomes(pid, outcomes);
-    const TrendsReport trends = Insights::ComputeTrends(outcomes);
+    const auto insights = LoadInsights(pid);
+    ASSERT_TRUE(insights);
+    const TrendsReport trends = Insights::ComputeTrends(insights->outcomes);
     ASSERT_EQ(trends.sessions, 3);
 
     const int createdFirst = dbManager->BackfillSessions(2); // chunk size 2 tests cross-chunk sitting merge
@@ -2448,8 +2551,38 @@ TEST_F(DatabaseManagerTest, LateConfirmationUpdatesStoredSessionTotals) {
     recap.totals.goals = 4;
     recap.gamemodes["2v2"] = {2, 0, 2};
 
+    auto& model = dbManager->InsightsModel();
+    const auto empty = LoadInsights(pid);
+    ASSERT_TRUE(empty);
+    ASSERT_TRUE(empty->sessions.empty());
+
+    struct Gate {
+        std::promise<void> entered;
+        std::shared_future<void> release;
+    };
+    std::promise<void> release;
+    Gate gate{.release = release.get_future().share()};
+    auto entered = gate.entered.get_future();
+    ASSERT_EQ(sqlite3_trace_v2(dbManager->GetRawDb(), SQLITE_TRACE_STMT, [](unsigned, void* arg, void* stmt, void*) -> int {
+                                  if (std::string_view(sqlite3_sql(static_cast<sqlite3_stmt*>(stmt))).find("SELECT pid, name, SUM(ww)") != std::string_view::npos) {
+                                      auto& gate = *static_cast<Gate*>(arg);
+                                      gate.entered.set_value();
+                                      gate.release.wait();
+                                  }
+                                  return 0; }, &gate), SQLITE_OK);
     const int64_t sid = dbManager->SaveSession(recap);
+    const bool loading = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    const auto reloading = model.Read();
+    release.set_value();
+    EXPECT_EQ(sqlite3_trace_v2(dbManager->GetRawDb(), 0, nullptr, nullptr), SQLITE_OK);
+    ASSERT_TRUE(loading);
+    EXPECT_EQ(reloading.state, database::ReadState::Loading);
+    EXPECT_EQ(reloading.value, empty);
     ASSERT_GT(sid, 0);
+    const auto saved = LoadInsights(pid);
+    ASSERT_TRUE(saved);
+    ASSERT_EQ(saved->sessions.size(), 1u);
+    EXPECT_EQ(saved->sessions.front().totals.wins, 2);
 
     // Destroyed match from generation 4 confirms later as a loss with 1 goal.
     recap.totals.losses = 1;
@@ -2458,13 +2591,22 @@ TEST_F(DatabaseManagerTest, LateConfirmationUpdatesStoredSessionTotals) {
     recap.gamemodes["2v2"] = {2, 1, 3};
     ASSERT_TRUE(dbManager->UpdateSession(recap));
 
-    const auto all = dbManager->ListSessions(pid, 0, 10);
+    const auto updated = LoadInsights(pid);
+    ASSERT_TRUE(updated);
+    const auto& all = updated->sessions;
     ASSERT_EQ(all.size(), 1u);
     EXPECT_EQ(all[0].id, sid);
     EXPECT_EQ(all[0].totals.wins, 2);
     EXPECT_EQ(all[0].totals.losses, 1);
     EXPECT_EQ(all[0].totals.goals, 5);
     EXPECT_EQ(all[0].NetMmrChange(), 11);
+
+    const auto switched = model.Use("Steam|different-session-account");
+    EXPECT_EQ(switched.state, database::ReadState::Loading);
+    EXPECT_FALSE(switched.value);
+    const auto other = LoadInsights("Steam|different-session-account");
+    ASSERT_TRUE(other);
+    EXPECT_TRUE(other->sessions.empty());
 }
 
 TEST_F(DatabaseManagerTest, QueryMatchesFiltersSortsAndPagesOnSeededMultiAccountDb) {
@@ -3361,7 +3503,9 @@ TEST_F(DatabaseManagerTest, GetAnalyticsMatchesNewestFirstAndNullopt) {
     int m2Id = QueryIntScalar(dbManager->GetRawDb(), "SELECT id FROM Matches WHERE match_guid = 'guid-analytics-2';");
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), ("UPDATE Matches SET timestamp = '2026-01-02 12:00:00' WHERE id = " + std::to_string(m2Id) + ";").c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
 
-    auto rows = dbManager->GetAnalyticsMatches(pid, 10);
+    const auto insights = LoadInsights(pid);
+    ASSERT_TRUE(insights);
+    const auto& rows = insights->analyticsMatches;
     ASSERT_EQ(rows.size(), 2u);
 
     // Newest first: match 2 should be first

@@ -13,7 +13,7 @@ namespace database::repository {
     class SessionRepository {
       public:
         static bool HasSessionsTable(sqlite::Connection& db);
-        static bool HasUnlinkedMatches(sqlite::Connection& db, const std::string& account = "");
+        static bool HasUnlinkedMatches(sqlite::Connection& db);
 
         static int64_t SaveSession(sqlite::Connection& db, const SessionRecap& recap,
                                    std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration = nullptr,

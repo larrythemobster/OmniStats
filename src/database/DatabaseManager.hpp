@@ -3,6 +3,7 @@ class TelemetryManager;
 class SessionState;
 
 #include "DatabaseTypes.hpp"
+#include "InsightsReadTypes.hpp"
 #include "ReadModel.hpp"
 #include "ReaderPool.hpp"
 #include "RenderThreadGuard.hpp"
@@ -15,7 +16,6 @@ class SessionState;
 #include "core/accounts/PlayerNotes.hpp"
 #include "core/accounts/PlayerScout.hpp"
 #include "database/sqlite/Connection.hpp"
-#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -99,9 +99,9 @@ class DatabaseManager {
     std::optional<PersonRecord> GetPlayerEncounterRecord(const std::string& account, const std::string& primaryId);
     void AsyncGetPlayerEncounterRecord(const std::string& primaryId);
     void GetPeopleRecords(const std::string& primaryId, std::vector<PersonRecord>& outPeople);
-    void GetMatchOutcomes(const std::string& primaryId, std::vector<MatchOutcome>& outMatches);
-    void GetMatchMmrContext(const std::string& primaryId, std::vector<MatchMmrContext>& out);
-    bool AsyncLoadInsights(const std::string& primaryId);
+    auto& InsightsModel() {
+        return m_insights;
+    }
     void GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed);
     void GetStreakStats(const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss);
     auto& AccountStatsModel() {
@@ -125,7 +125,6 @@ class DatabaseManager {
     std::vector<PlayerStatRow> GetPlayerStatSeries(const std::string& primaryId,
                                                    const std::string& playlistFilter = "",
                                                    int limit = 100);
-    std::vector<AnalyticsMatchRow> GetAnalyticsMatches(const std::string& primaryId, int limit = 100);
     DetailedStatsSummary GetDetailedStatsSummary();
     int GetSchemaVersion();
     void QueryMatches(const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount);
@@ -210,9 +209,6 @@ class DatabaseManager {
         database::sqlite::Connection& Get() {
             return m_lease.IsValid() ? m_lease.Get() : m_writer;
         }
-        bool IsValid() const {
-            return m_lease.IsValid() || m_lock.owns_lock();
-        }
 
       private:
         database::ReaderPool::Lease m_lease;
@@ -220,12 +216,12 @@ class DatabaseManager {
         database::sqlite::Connection& m_writer;
     };
 
-    ReadLease ReadConnection(bool fallbackWhenPoolUnavailable = true) {
+    ReadLease ReadConnection() {
         database::RenderThreadGuard::Check();
         const bool hasPool = m_readerPool.HasPool();
         auto lease = hasPool ? m_readerPool.Acquire() : database::ReaderPool::Lease{};
         std::unique_lock lock(m_writeMutex, std::defer_lock);
-        if (!lease.IsValid() && (!hasPool || fallbackWhenPoolUnavailable)) lock.lock();
+        if (!lease.IsValid()) lock.lock();
         return ReadLease(std::move(lease), std::move(lock), m_db);
     }
     std::unique_lock<std::mutex> LockWriter() {
@@ -238,8 +234,8 @@ class DatabaseManager {
     void RefreshLifetimeMmrSync(const std::string& primaryId);
     void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
     void InvalidateHistoryStats();
-    void RefreshInsightSessions();
-    void PrepareSessionsForRead(const std::string& account);
+    void QueueSessionBackfill();
+    void InvalidateSessionInsights(const SessionRecap& recap);
     std::string LiveAccount() const;
     void QueueMatchDetail(uint64_t requestId, std::function<bool(MatchDetail&)> query);
 
@@ -254,7 +250,6 @@ class DatabaseManager {
     bool m_hasStatsTables = false;
     std::mutex m_writeMutex;
 
-    std::atomic<bool> m_backfillPending{false};
     std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>> m_sessionIdByGeneration;
 
     std::shared_ptr<TelemetryManager> m_telemetry;
@@ -263,4 +258,5 @@ class DatabaseManager {
     database::ReadModel<DetailedStatsSummaryKey, DetailedStatsSummary> m_detailedStatsSummary;
     database::ReadModel<TournamentBracketKey, Tournaments::BracketResult> m_tournamentBracket;
     database::ReadModel<SeasonSummariesKey, std::vector<SeasonSummary>> m_seasonSummaries;
+    database::ReadModel<InsightsKey, InsightsHistory> m_insights;
 };

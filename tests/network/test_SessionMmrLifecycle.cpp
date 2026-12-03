@@ -466,9 +466,6 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
         snap.roster[kMe] = PlayerData{
             .primaryId = kMe, .name = "Player", .team = 0, .mmr = pre.mmr, .goals = goals, .saves = saves, .shots = goals + 1};
         snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1, .mmr = pre.mmr};
-        db->SaveMatch(snap);
-
-        PlayMatch(guid, "2v2", won, pre, post);
         state->liveMatch->Update([won, goals, saves, tsSec, guid](MatchState& ms) {
             if (won)
                 ms.sessionTotals.wins++;
@@ -483,6 +480,8 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
             ms.lastMatchEndedAtUnix = tsSec;
             ms.sessionMatchGuids.push_back(guid);
         });
+        db->SaveMatch(snap);
+        PlayMatch(guid, "2v2", won, pre, post);
     };
 
     saveAndPlay("s1-m1", true, {1200, 50}, {1210, 51}, 2, 1, 1700000100);
