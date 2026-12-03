@@ -141,26 +141,7 @@ int App::Run() {
     m_accountClient->SetTelemetryManager(m_telemetryManager);
     m_tournamentService->SetAccountClient(m_accountClient);
 
-    const auto startConsentedServices = [this](bool syncAccount) {
-        if (syncAccount) m_accountClient->SyncFromConfig();
-        if (!Config::ReadFlag(&ConfigData::enable_auto_updates)) {
-            ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
-                m_state, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
-        }
-        m_telemetryManager->Initialize(m_dbManager);
-        if (m_dbManager->SchemaUpgradeIncomplete()) {
-            m_telemetryManager->RecordMilestone(TelemetryManager::Milestone::DatabaseUpgradeFailed);
-        }
-        if (m_state->ui.statsApiChecked.load()) {
-            std::lock_guard<std::mutex> lock(m_state->ui.statsApiMutex);
-            m_telemetryManager->RecordStatsApiCheck(m_state->ui.statsApiResult.status);
-        }
-        m_remoteConfig->Start();
-        m_tournamentService->Start();
-    };
-    if (consentedAtStartup) {
-        startConsentedServices(false);
-    }
+    if (consentedAtStartup) StartConsentedServices();
 
     // Start Backend Threads
     m_curlImpersonate = std::make_shared<CurlImpersonate>();
@@ -194,7 +175,7 @@ int App::Run() {
     }
 
     if (!consentedAtStartup) {
-        m_overlay->SetConsentHandler([this, startConsentedServices] { startConsentedServices(true); });
+        m_overlay->SetConsentHandler([this] { StartConsentedServicesAsync(); });
     }
 
     m_overlay->RunLoop();
@@ -203,9 +184,38 @@ int App::Run() {
     return 0;
 }
 
+void App::StartConsentedServices() {
+    if (!Config::ReadFlag(&ConfigData::enable_auto_updates)) {
+        ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
+            m_state, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
+    }
+    m_telemetryManager->Initialize(m_dbManager);
+    if (m_dbManager->SchemaUpgradeIncomplete()) {
+        m_telemetryManager->RecordMilestone(TelemetryManager::Milestone::DatabaseUpgradeFailed);
+    }
+    if (m_state->ui.statsApiChecked.load()) {
+        std::lock_guard<std::mutex> lock(m_state->ui.statsApiMutex);
+        m_telemetryManager->RecordStatsApiCheck(m_state->ui.statsApiResult.status);
+    }
+    m_remoteConfig->Start();
+    m_tournamentService->Start();
+}
+
+void App::StartConsentedServicesAsync() {
+    m_consentStartup = std::jthread([this] {
+        try {
+            m_accountClient->SyncFromConfig();
+            StartConsentedServices();
+        } catch (const std::exception& e) {
+            std::cerr << "[Main] Could not start consented services: " << e.what() << "\n";
+        }
+    });
+}
+
 void App::Stop() {
     if (m_stopped) return;
     m_stopped = true;
+    if (m_consentStartup.joinable()) m_consentStartup.join();
 
     std::cout << "[Main] Shutting down components...\n";
     if (m_overlay) m_overlay->ShutdownBackgroundTasks();

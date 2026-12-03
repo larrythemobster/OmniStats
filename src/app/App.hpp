@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <thread>
 
 class SessionState;
 class DatabaseManager;
@@ -31,6 +32,11 @@ class App {
     void Stop();
 
   private:
+    friend class ConsentStartupTest;
+
+    void StartConsentedServices();
+    void StartConsentedServicesAsync();
+
     std::shared_ptr<SessionState> m_state;
     std::shared_ptr<DatabaseManager> m_dbManager;
     std::shared_ptr<RemoteConfig> m_remoteConfig;
@@ -45,6 +51,7 @@ class App {
     std::unique_ptr<InputManager> m_inputManager;
     std::unique_ptr<ReplayUploader> m_uploader;
     std::unique_ptr<Overlay> m_overlay;
+    std::jthread m_consentStartup;
 
     bool m_saverStarted = false;
     bool m_stopped = false;
