@@ -53,6 +53,8 @@ SQLite stores matches, sessions, analytics, notes, and tracked accounts in `%APP
 
 Domain repositories operate on supplied SQLite connections and do not own threads. Workers handle database work off the render thread. File-backed databases use a read-only connection pool and a primary write connection protected by a mutex.
 
+The render thread never accesses SQLite synchronously. UI reads use read models or async jobs, and UI writes go through the database queue or a background task.
+
 Schema changes use versioned migrations with a backup and a transaction per step. A failed step rolls back, leaving the last committed schema intact. An unavailable database stops startup rather than allowing the app to run without persistence.
 
 ### Tracked accounts

@@ -9,6 +9,7 @@
 #include <string>
 #include <thread>
 
+#include "database/RenderThreadGuard.hpp"
 #include "platform/InputManager.hpp"
 #include "ui/window/WindowUtils.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -293,6 +294,7 @@ void Overlay::SyncSetupWindow() {
 }
 
 void Overlay::RunLoop() {
+    database::RenderThreadGuard renderThread;
     bool done = false;
     bool isClickThrough = (GetWindowLong(m_hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
     bool wasRLActive = false;
