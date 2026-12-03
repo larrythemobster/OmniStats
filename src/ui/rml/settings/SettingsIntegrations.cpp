@@ -88,6 +88,11 @@ std::string SettingsPages::RenderAccounts(
                                    : "Sends lobby player names and platform IDs to Tracker Network to look up public ranks.",
                          config.enable_mmr_tracking);
     out << SectionEnd();
+    out << SectionStart("Camera presets")
+        << "<div class='setting-help section-help'>Launch the intended Rocket League account to the main menu, then quit the game. Export before switching accounts; import after switching. Import creates a backup before updating, and changes take effect when you relaunch Rocket League.</div>"
+        << ActionRow("Rocket League camera settings", "Only camera settings are transferred, not controls.",
+                     Button("camera-preset-export", "Export", "ghost") + Button("camera-preset-import", "Import", "ghost"))
+        << SectionEnd();
     out << SectionStart("Discord")
         << ToggleControl("discord_rpc_enabled", "Discord Rich Presence", "Shows your current match on your Discord profile. Takes effect after you restart OmniStats.", config.discord_rpc_enabled)
         << SectionEnd();

@@ -1,5 +1,46 @@
 #include "RmlUiControllerStateFixture.hpp"
 
+TEST_F(RmlUiControllerStateTest, CameraPresetSearchOpensAccountsWithImportAndExportControls) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<SessionState>();
+    state->ui.showMenu.store(true);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    ASSERT_NE(root, nullptr);
+    auto* search = root->QuerySelector("[data-setting='settings_search']");
+    ASSERT_NE(search, nullptr);
+    ASSERT_TRUE(search->Focus());
+    for (const char ch : std::string_view("camera preset")) {
+        controller.ProcessWindowMessage(nullptr, WM_CHAR, static_cast<WPARAM>(ch), 0);
+    }
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    Rml::ElementList links;
+    root->QuerySelectorAll(links, ".settings-nav button");
+    ASSERT_EQ(links.size(), 1u);
+    EXPECT_EQ(links.front()->GetInnerRML(), "Accounts");
+    Click(controller, links.front());
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    for (const auto* selector : {"button[data-action='camera-preset-export']", "button[data-action='camera-preset-import']"}) {
+        auto* button = root->QuerySelector(selector);
+        ASSERT_NE(button, nullptr) << selector;
+        EXPECT_FALSE(button->HasAttribute("disabled"));
+        EXPECT_GT(button->GetOffsetWidth(), 0.0f);
+    }
+
+    if (const char* directory = std::getenv("OMNISTATS_CAPTURE_DIR"); directory && *directory) {
+        std::filesystem::create_directories(directory);
+        const auto filename = std::filesystem::path(directory) / "camera-presets.png";
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1200, 900, 0.0f, filename.wstring(), error)) << error;
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, ExternalSettingsCloseClearsSensitiveTransientUiState) {
     auto state = std::make_shared<SessionState>();
     state->ui.showMenu.store(true);

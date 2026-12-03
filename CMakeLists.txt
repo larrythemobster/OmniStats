@@ -265,6 +265,7 @@ omnistats_add_layer_library(omnistats_core
     LIBRARIES
         nlohmann_json::nlohmann_json
         DiscordSocialSdk
+        bcrypt.lib
         crypt32.lib
         shell32.lib
         ole32.lib

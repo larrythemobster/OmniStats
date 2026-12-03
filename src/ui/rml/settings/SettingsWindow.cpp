@@ -236,7 +236,7 @@ void RmlUiController::RebuildSettings() {
         {SettingsPage::Statistics, "Gameplay", "session stats record goals saves demos assists boost participation previous games streaks gamemode breakdown recap reset"},
         {SettingsPage::Ranks, "Gameplay", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists"},
         {SettingsPage::Reminders, "Gameplay", "season tournament reminders reward countdown region schedule sound"},
-        {SettingsPage::Accounts, "Services", "account identity sign in login epic steam tracker live ranks discord devices"},
+        {SettingsPage::Accounts, "Services", "account identity sign in login epic steam tracker live ranks discord devices rocket league camera preset settings import export"},
         {SettingsPage::Replays, "Services", "replay saving ballchasing upload api token visibility ranked wins queue save key"},
         {SettingsPage::DataSupport, "Advanced", "privacy diagnostics crash reports history database local data folder import export merge delete"},
         {SettingsPage::Troubleshooting, "Advanced", "stats api connection port path ini repair debug logs diagnostics support bundle"},

@@ -9,6 +9,7 @@
 #include <commdlg.h>
 
 #include "core/config/AppVersion.hpp"
+#include "core/game/RocketLeagueCameraPresets.hpp"
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "utils/SupportBundle.hpp"
@@ -373,6 +374,33 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "cancel-replay-upload") {
         m_confirmReplayUploads = false;
         RebuildSettings();
+    } else if (action == "camera-preset-export") {
+        wchar_t fileName[32768] = L"rocket-league-camera.json";
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = m_hwnd;
+        dialog.lpstrFilter = L"JSON files (*.json)\0*.json\0All files (*.*)\0*.*\0";
+        dialog.lpstrFile = fileName;
+        dialog.nMaxFile = static_cast<DWORD>(std::size(fileName));
+        dialog.lpstrTitle = L"Export camera preset";
+        dialog.lpstrDefExt = L"json";
+        dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetSaveFileNameW(&dialog)) {
+            StartBackgroundTask("Exporting camera preset...", [this, path = std::filesystem::path(fileName)](std::stop_token) -> std::function<void()> {
+                auto result = RocketLeagueCameraPresets::Export(path);
+                return [this, result = std::move(result)] { ShowToast(result.message, !result.ok); };
+            });
+        }
+    } else if (action == "camera-preset-import") {
+        const std::string selectedPath = PromptForFile(m_hwnd, L"Import camera preset", L"JSON files (*.json)", L"*.json");
+        if (!selectedPath.empty() &&
+            MessageBoxW(m_hwnd, L"Import camera settings into the last account launched in Rocket League? This is not necessarily the account selected in OmniStats. Rocket League must be closed. A backup will be created before updating.",
+                        L"Import camera preset", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+            StartBackgroundTask("Importing camera preset...", [this, path = std::filesystem::u8path(selectedPath)](std::stop_token) -> std::function<void()> {
+                auto result = RocketLeagueCameraPresets::Import(path);
+                return [this, result = std::move(result)] { ShowToast(result.message, !result.ok); };
+            });
+        }
     } else if (action == "open-data-folder") {
         const auto path = Storage::GetDataDirectory();
         ShellExecuteA(nullptr, "open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
