@@ -17,6 +17,8 @@ using namespace MmrServiceDetail;
 #include <thread>
 #include <cstdarg>
 #include <atomic>
+#include <future>
+#include <latch>
 
 TEST(MmrTimingsTest, DefaultsUseProductionDurations) {
     const MmrTimings timings;
@@ -356,6 +358,65 @@ class MmrServiceTest : public ::testing::Test {
 
     ConfigData originalConfig;
 };
+
+TEST_F(MmrServiceTest, StopWaitsForInFlightRankResultAndLeavesQueuedFetchUnpublished) {
+    using namespace std::chrono_literals;
+    constexpr auto inFlightId = "Epic|test_epic_id";
+    constexpr auto queuedId = "Epic|queued_epic_id";
+    SetUpSignedInDeviceAuth();
+    sessionState->liveMatch->Update([&](MatchState& match) {
+        match.roster[inFlightId] = PlayerData{.primaryId = inFlightId};
+        match.roster[queuedId] = PlayerData{.primaryId = queuedId};
+    });
+
+    std::promise<void> entered;
+    auto enteredFuture = entered.get_future();
+    std::promise<bool> cancellation;
+    auto cancellationFuture = cancellation.get_future();
+    std::latch releaseResponse(1);
+    int rankRequests = 0;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op != OmniNet::Op::Ranks) return {};
+        if (++rankRequests != 1) return {.status = 500};
+        entered.set_value();
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (request.shouldAbort && !request.shouldAbort() && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(1ms);
+        cancellation.set_value(request.shouldAbort && request.shouldAbort());
+        releaseResponse.wait();
+        return {.status = 200, .body = R"({"players":[{"platform":"Epic","account_id":"test_epic_id","skills":[{"playlist":11,"mmr":1250,"tier":14,"division":2,"matches_played":45}]}]})"};
+    });
+
+    fetcher->Start();
+    fetcher->Enqueue(inFlightId, "In flight");
+    const auto enteredStatus = enteredFuture.wait_for(2s);
+    EXPECT_EQ(enteredStatus, std::future_status::ready);
+    if (enteredStatus == std::future_status::ready) {
+        fetcher->Enqueue(queuedId, "Queued");
+    }
+    auto stopped = std::async(std::launch::async, [&] {
+        const auto start = std::chrono::steady_clock::now();
+        fetcher->Stop();
+        return std::chrono::steady_clock::now() - start;
+    });
+    const auto cancellationStatus = cancellationFuture.wait_for(1s);
+    EXPECT_EQ(cancellationStatus, std::future_status::ready);
+    if (cancellationStatus == std::future_status::ready) {
+        EXPECT_TRUE(cancellationFuture.get());
+        EXPECT_EQ(stopped.wait_for(20ms), std::future_status::timeout);
+    }
+    releaseResponse.count_down();
+    const auto elapsed = stopped.get();
+    OmniNet::SetTransportForTesting({});
+
+    EXPECT_LT(elapsed, 1s);
+    RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+    const auto snapshot = sessionState->liveMatch->GetSnapshot();
+    EXPECT_EQ(rankRequests, 1);
+    EXPECT_TRUE(snapshot->roster.at(inFlightId).fetched);
+    EXPECT_EQ(snapshot->roster.at(inFlightId).mmr, 1250);
+    EXPECT_FALSE(snapshot->roster.at(queuedId).fetched);
+}
 
 TEST_F(MmrServiceTest, FetchProfileSuccess) {
     g_mock_response_code = 200;

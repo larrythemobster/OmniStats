@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 #include "database/DatabaseJobQueue.hpp"
 #include <atomic>
+#include <chrono>
 #include <future>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 using database::DatabaseJobQueue;
@@ -14,7 +16,17 @@ TEST(DatabaseJobQueueTest, PreservesPriorityAndFifoWhileCoalescingPendingJobs) {
     std::promise<void> release;
     auto gate = release.get_future().share();
     std::vector<int> executed;
-    ASSERT_TRUE(queue.Enqueue([&] { entered.set_value(); gate.wait(); }));
+    bool rejectedDuringStop = false;
+    ASSERT_TRUE(queue.Enqueue([&] {
+        entered.set_value();
+        gate.wait();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        do {
+            rejectedDuringStop = !queue.Enqueue([] {}, Priority::Coalescable, "stop-probe");
+            if (rejectedDuringStop) break;
+            std::this_thread::yield();
+        } while (std::chrono::steady_clock::now() < deadline);
+    }));
     entered.get_future().wait();
     EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(1); }));
     EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(2); }, Priority::Coalescable, "refresh"));
@@ -23,9 +35,16 @@ TEST(DatabaseJobQueueTest, PreservesPriorityAndFifoWhileCoalescingPendingJobs) {
     EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(4); }, Priority::Critical));
     EXPECT_TRUE(queue.Enqueue([&] { executed.push_back(5); }));
     release.set_value();
+    const auto start = std::chrono::steady_clock::now();
     queue.StopAndDrain();
+    RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(
+                                  std::chrono::steady_clock::now() - start)
+                                  .count());
     EXPECT_EQ(executed, (std::vector<int>{3, 4, 1, 2, 5}));
+    EXPECT_TRUE(rejectedDuringStop);
     EXPECT_FALSE(queue.Enqueue([] {}));
+    queue.StopAndDrain();
+    EXPECT_FALSE(queue.Enqueue([] {}, Priority::Critical));
 }
 
 TEST(DatabaseJobQueueTest, RunningCoalescableJobCanBeQueuedAgain) {

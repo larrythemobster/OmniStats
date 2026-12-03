@@ -8,10 +8,12 @@
 #include "core/config/Constants.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 #include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <future>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 TEST(StatsClientTest, Lifecycle) {
@@ -57,11 +59,12 @@ TEST(TelemetryParserTest, StopInterruptsIdleConnectionAndPreventsLateStart) {
     const auto start = std::chrono::steady_clock::now();
     parser.Stop();
     reader.join();
-    EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(1));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_LT(elapsed, std::chrono::seconds(1));
+    RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
     io.stop();
     server.join();
     Config::Update([&](ConfigData& c) { c = backup; }, false);
-
     parser.Start();
     parser.Stop();
     EXPECT_NO_THROW(parser.ConnectAndRead({}));
@@ -86,7 +89,9 @@ class MockDiscordManager : public DiscordManager {
     MockDiscordManager(std::shared_ptr<SessionState> s) : DiscordManager(s) {}
     void PushPresenceUpdate(const DiscordPresenceSnapshot&) override {
         pushCount++;
+        if (onPush) onPush();
     }
+    std::function<void()> onPush;
     std::atomic<int> pushCount{0};
 };
 
@@ -128,16 +133,27 @@ TEST(StatsClientTest, MatchEndNonBlockingAndDiscordPush) {
     client.Stop();
 }
 
-TEST(StatsClientTest, DisconnectClearsDiscordPresence) {
-    ConfigData backup = Config::Read();
-    Config::Update([](ConfigData& c) { c.host = "not_an_ip"; }, false);
-
+TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
+    using namespace std::chrono_literals;
     auto state = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(state);
     auto db = std::make_shared<DatabaseManager>(state);
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     auto discord = std::make_shared<MockDiscordManager>(state);
+
+    const ConfigData backup = Config::Read();
+    Config::Update([](ConfigData& c) {
+        c.host = "not_an_ip";
+        c.reset_session_on_close = false;
+    },
+                   false);
+    std::mutex disconnectMutex;
+    std::condition_variable disconnectCv;
+    discord->onPush = [&] {
+        std::lock_guard lock(disconnectMutex);
+        disconnectCv.notify_one();
+    };
 
     StatsClient client(state, fetcher, db);
     client.SetDiscordManager(discord);
@@ -156,10 +172,16 @@ TEST(StatsClientTest, DisconnectClearsDiscordPresence) {
     });
 
     client.Start();
-
-    for (int i = 0; i < 100 && discord->pushCount.load() == 0; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-
+    {
+        std::unique_lock lock(disconnectMutex);
+        EXPECT_TRUE(disconnectCv.wait_for(lock, 2s, [&] { return discord->pushCount.load() != 0; }));
+        EXPECT_FALSE(disconnectCv.wait_for(lock, 50ms, [&] { return discord->pushCount.load() > 1; }));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    client.Stop();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    EXPECT_LT(elapsed, 500ms);
+    RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
     EXPECT_EQ(discord->pushCount.load(), 1);
     auto snap = state->liveMatch->GetSnapshot();
     EXPECT_FALSE(snap->inMatch);
@@ -172,7 +194,6 @@ TEST(StatsClientTest, DisconnectClearsDiscordPresence) {
     EXPECT_EQ(snap->currentMatch.goals, 0);
     EXPECT_TRUE(snap->roster.empty());
 
-    client.Stop();
     Config::Update([backup](ConfigData& c) { c = backup; }, false);
 }
 
