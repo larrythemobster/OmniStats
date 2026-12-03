@@ -9,6 +9,7 @@
 
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchSnapshot.hpp"
+#include "database/HistoryReadTypes.hpp"
 #include "database/ReadModel.hpp"
 #include "database/StatsReadTypes.hpp"
 
@@ -25,7 +26,8 @@ struct RmlRenderSnapshot {
         float baseline = -1.0f;
     };
     std::map<std::string, PlaylistGraph> playlistGraphs;
-    std::shared_ptr<const stores::LifetimeMmrSeries> lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>();
+    database::ReadSnapshot<LifetimeMmrSeries> lifetimeMmr;
+    uint64_t recentMatchesRevision = 0;
     std::vector<SessionMatchSummary> recentSavedMatches;
     bool recentSavedMatchesLoaded = false;
     bool showLifetimeGraph = false;

@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "database/DatabaseManager.hpp"
+#include "HistoryTestQueries.hpp"
 #include "core/state/SessionState.hpp"
 #include <chrono>
 #include <filesystem>
@@ -84,8 +84,7 @@ TEST_F(DatabasePlaylistPersistenceTest, CasualExtraModePersistsPlaylistTruthAndC
     EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT playlist_id FROM Matches LIMIT 1;"), 17);
     EXPECT_EQ(ScalarText(db->GetRawDb(), "SELECT gamemode FROM Matches LIMIT 1;"), "casual");
 
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(primaryId, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_FALSE(matches[0].ranked);
     EXPECT_EQ(matches[0].mode, "Casual");
@@ -102,8 +101,7 @@ TEST_F(DatabasePlaylistPersistenceTest, RankedExtraModeUsesItsOwnMmrBucket) {
 
     db->SaveMatch(snap);
 
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(primaryId, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_TRUE(matches[0].ranked);
     EXPECT_EQ(matches[0].mode, "Hoops");
@@ -120,8 +118,7 @@ TEST_F(DatabasePlaylistPersistenceTest, AuthoritativeCasualPlaylistDoesNotPersis
 
     db->SaveMatch(snap);
 
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(primaryId, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_FALSE(matches[0].ranked);
     EXPECT_EQ(matches[0].mode, "Casual");
@@ -140,8 +137,7 @@ TEST_F(DatabasePlaylistPersistenceTest, UnknownAuthoritativePlaylistIsNotReinfer
     db->SaveMatch(snap);
 
     EXPECT_EQ(ScalarText(db->GetRawDb(), "SELECT gamemode FROM Matches LIMIT 1;"), "unknown");
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(primaryId, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_FALSE(matches[0].ranked);
     EXPECT_EQ(matches[0].mode, "Unknown Playlist (999)");
@@ -160,11 +156,8 @@ TEST_F(DatabasePlaylistPersistenceTest, HeatseekerLifetimeHistoryFiltersInsteadO
     AddPlayer(heatseeker, "Steam|heat-other", 1, 1000);
     db->SaveMatch(heatseeker);
 
-    std::vector<int64_t> x;
-    std::vector<float> y;
-    db->GetLifetimeMmrHistory(primaryId, "heatseeker", x, y);
-    ASSERT_EQ(y.size(), 1u);
-    EXPECT_FLOAT_EQ(y[0], 1200.0f);
+    const auto series = ReadStoredLifetimeMmr(*db, primaryId, "heatseeker");
+    EXPECT_EQ(series.ratings, std::vector<float>{1200.0f});
 }
 
 TEST_F(DatabasePlaylistPersistenceTest, LifetimeHistoryKeepsExactMatchTimes) {
@@ -177,12 +170,8 @@ TEST_F(DatabasePlaylistPersistenceTest, LifetimeHistoryKeepsExactMatchTimes) {
         db->SaveMatch(snap);
     }
 
-    std::vector<int64_t> x;
-    std::vector<float> y;
-    db->GetLifetimeMmrHistory(primaryId, "2v2", x, y);
-    ASSERT_EQ(x.size(), 2u);
-    EXPECT_EQ(x[0], 1'800'000'000LL);
-    EXPECT_EQ(x[1], 1'800'000'030LL);
+    const auto series = ReadStoredLifetimeMmr(*db, primaryId, "2v2");
+    EXPECT_EQ(series.timestamps, (std::vector<int64_t>{1'800'000'000LL, 1'800'000'030LL}));
 }
 
 TEST(DatabasePlaylistMigrationTest, AddsPlaylistIdWithoutBreakingLegacyRows) {
@@ -257,8 +246,7 @@ TEST(DatabasePlaylistMigrationTest, AddsPlaylistIdWithoutBreakingLegacyRows) {
         EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT playlist_id IS NULL FROM Matches WHERE match_guid='legacy-guid';"), 1);
         EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT mmr_estimated FROM MatchPlayers WHERE primary_id='Steam|legacy';"), 0);
 
-        std::vector<SessionMatchSummary> matches;
-        db->GetRecentMatchHistory("Steam|legacy", matches, 10);
+        const auto matches = ReadStoredRecentMatches(*db, "Steam|legacy", 10);
         ASSERT_EQ(matches.size(), 1u);
         EXPECT_FALSE(matches[0].ranked);
         EXPECT_EQ(matches[0].mode, "Doubles");
@@ -269,7 +257,7 @@ TEST(DatabasePlaylistMigrationTest, AddsPlaylistIdWithoutBreakingLegacyRows) {
     fs::remove(path, ec);
 }
 
-TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledAndExcludedFromLifetimeUntilExact) {
+TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledInRecentMatchesAndLifetimeGraph) {
     const std::string primaryId = "Steam|estimated-history";
     auto snap = MakeSnapshot("estimated-history-guid", primaryId, 11, 4);
     snap.localMmrNeedsReconciliation = true;
@@ -283,27 +271,25 @@ TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledAndExclude
 
     ASSERT_TRUE(db->UpdateMatchPlayerMmr(
         snap.matchGuid, primaryId, 1209, true));
-    std::vector<SessionMatchSummary> recent;
-    db->GetRecentMatchHistory(primaryId, recent, 10);
+    auto recent = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(recent.size(), 1u);
     EXPECT_EQ(recent[0].mmr, 1209);
     EXPECT_TRUE(recent[0].mmrEstimated);
 
-    std::vector<int64_t> x;
-    std::vector<float> y;
-    db->GetLifetimeMmrHistory(primaryId, "2v2", x, y);
-    EXPECT_TRUE(y.empty());
+    auto series = ReadStoredLifetimeMmr(*db, primaryId, "2v2");
+    EXPECT_EQ(series.ratings, std::vector<float>{1209.0f});
+    EXPECT_EQ(series.estimated, std::vector<bool>{true});
 
     ASSERT_TRUE(db->UpdateMatchPlayerMmr(
         snap.matchGuid, primaryId, 1211, false));
-    db->GetRecentMatchHistory(primaryId, recent, 10);
+    recent = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(recent.size(), 1u);
     EXPECT_EQ(recent[0].mmr, 1211);
     EXPECT_FALSE(recent[0].mmrEstimated);
 
-    db->GetLifetimeMmrHistory(primaryId, "2v2", x, y);
-    ASSERT_EQ(y.size(), 1u);
-    EXPECT_FLOAT_EQ(y[0], 1211.0f);
+    series = ReadStoredLifetimeMmr(*db, primaryId, "2v2");
+    EXPECT_EQ(series.ratings, std::vector<float>{1211.0f});
+    EXPECT_EQ(series.estimated, std::vector<bool>{false});
 }
 
 TEST_F(DatabasePlaylistPersistenceTest, LifetimeGraphKeepsEstimatedChangesAndCollapsesFlatRatings) {
@@ -316,12 +302,9 @@ TEST_F(DatabasePlaylistPersistenceTest, LifetimeGraphKeepsEstimatedChangesAndCol
         const int ratings[] = {1236, 1236, 1227, 1236, 1244};
         ASSERT_TRUE(db->UpdateMatchPlayerMmr(snap.matchGuid, primaryId, ratings[i], i == 2));
     }
-    std::vector<int64_t> x;
-    std::vector<float> y;
-    std::vector<bool> estimated;
-    db->GetLifetimeMmrHistory(primaryId, "2v2", x, y, &estimated);
-    EXPECT_EQ(y, (std::vector<float>{1236, 1227, 1236, 1244}));
-    EXPECT_EQ(estimated, (std::vector<bool>{false, true, false, false}));
-    EXPECT_EQ(x.size(), y.size());
+    const auto series = ReadStoredLifetimeMmr(*db, primaryId, "2v2");
+    EXPECT_EQ(series.ratings, (std::vector<float>{1236, 1227, 1236, 1244}));
+    EXPECT_EQ(series.estimated, (std::vector<bool>{false, true, false, false}));
+    EXPECT_EQ(series.timestamps.size(), series.ratings.size());
     EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT count(*) FROM Matches;"), 5);
 }

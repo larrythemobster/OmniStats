@@ -32,32 +32,28 @@ TEST_F(RmlUiControllerStateTest, DynamicRmlTextEscapesMarkupAndSanitizesInvalidU
     EXPECT_EQ(escaped, "&lt;&amp;&quot;&#39;&gt;\xEF\xBF\xBD\xEF\xBF\xBDok\xF0\x9F\x98\x80\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD");
 }
 
-TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndDeduplicatesLifetimeRefresh) {
+TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndLifetimeHistory) {
     auto state = std::make_shared<SessionState>();
-    int lifetimeCalls = 0;
-    std::string lifetimePrimary;
-    DatabaseHooks hooks;
-    hooks.onAsyncGetLifetimeMmr = [&](const std::string& primary, const std::string&) {
-        ++lifetimeCalls;
-        lifetimePrimary = primary;
-    };
-    auto db = std::make_shared<DatabaseManager>(state, std::move(hooks));
+    auto db = std::make_shared<DatabaseManager>(state);
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto& stats = db->AccountStatsModel();
+    auto& lifetime = db->LifetimeMmrModel();
 
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|TEST123"; }, true);
     ConfigData config = Config::Read();
     RmlUiController controller(state, db);
 
     controller.Update(config);
-    EXPECT_EQ(lifetimeCalls, 1);
     EXPECT_EQ(stats.ObservedKey(), AccountStatsKey{"Steam|TEST123"});
-    EXPECT_EQ(lifetimePrimary, "Steam|TEST123");
-    ASSERT_TRUE(WaitForTestCondition([&] { return stats.Read().state == database::ReadState::Ready; }));
+    EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|TEST123", "2v2"}));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return stats.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    }));
     const auto saved = stats.Read();
+    const auto savedLifetime = lifetime.Read();
 
     controller.Update(config);
-    EXPECT_EQ(lifetimeCalls, 1);
+    EXPECT_EQ(Snapshot(controller).lifetimeMmr.revision, savedLifetime.revision);
     EXPECT_EQ(Snapshot(controller).accountStats.revision, saved.revision);
 
     state->liveMatch->SetLocalPrimaryId("Steam|LIVE456");
@@ -65,6 +61,9 @@ TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndDeduplica
     EXPECT_EQ(stats.ObservedKey(), AccountStatsKey{"Steam|LIVE456"});
     EXPECT_EQ(Snapshot(controller).accountStats.state, database::ReadState::Loading);
     EXPECT_FALSE(Snapshot(controller).accountStats.value);
+    EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|LIVE456", "2v2"}));
+    EXPECT_EQ(Snapshot(controller).lifetimeMmr.state, database::ReadState::Loading);
+    EXPECT_FALSE(Snapshot(controller).lifetimeMmr.value);
 }
 
 TEST_F(RmlUiControllerStateTest, InvalidDpiScaleFallsBackSafely) {

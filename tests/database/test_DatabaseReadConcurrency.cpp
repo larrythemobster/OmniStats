@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../TestWait.hpp"
 
 #include "database/DatabaseManager.hpp"
 #include "core/state/SessionState.hpp"
@@ -84,7 +85,6 @@ namespace {
         struct Results {
             std::string setting;
             std::vector<TrackedAccounts::AccountRecord> accounts;
-            std::vector<SessionMatchSummary> history;
             std::vector<MatchRow> rows;
             int total = 0;
         };
@@ -92,13 +92,15 @@ namespace {
             Results result;
             result.setting = database->GetSetting("guard");
             result.accounts = database->ListTrackedAccounts();
-            database->GetRecentMatchHistory("Steam|76561198000000001", result.history);
             MatchQuery query;
             query.account = "Steam|76561198000000001";
             database->QueryMatches(query, result.rows, result.total);
             return result;
         });
         const bool readCompleted = reader.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+        auto& recent = database->RecentMatchesModel();
+        recent.Use(RecentMatchesKey::View{identity->primaryId, kPreviousGamesDefaultLimit});
+        const bool recentReady = WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; });
         {
             std::lock_guard lock(gate.mutex);
             gate.released = true;
@@ -111,7 +113,9 @@ namespace {
         EXPECT_EQ(result.setting, "committed");
         ASSERT_EQ(result.accounts.size(), 1u);
         EXPECT_EQ(result.accounts.front().primaryId, "Steam|76561198000000001");
-        ASSERT_EQ(result.history.size(), 1u);
+        ASSERT_TRUE(recentReady);
+        ASSERT_EQ(recent.Read().value->size(), 1u);
+        EXPECT_EQ(recent.Read().value->front().matchGuid, "read-concurrency");
         EXPECT_EQ(result.total, 1);
         ASSERT_EQ(result.rows.size(), 1u);
         EXPECT_EQ(database->GetSetting("guard"), "updated");

@@ -19,7 +19,6 @@ class SessionState;
 #include "database/sqlite/Connection.hpp"
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -53,13 +52,9 @@ struct TournamentBracketKey {
     std::string observedMatchGuid;
 };
 
-struct DatabaseHooks {
-    std::function<void(const std::string& primaryId, const std::string& playlist)> onAsyncGetLifetimeMmr;
-};
-
 class DatabaseManager {
   public:
-    explicit DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHooks hooks = {});
+    explicit DatabaseManager(std::shared_ptr<SessionState> state);
     ~DatabaseManager();
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
@@ -90,10 +85,12 @@ class DatabaseManager {
     std::vector<SessionRecap> ListSessions(const std::string& account, int offset = 0, int limit = 50);
     SessionRecap GetSession(int64_t id);
 
-    void GetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY, std::vector<bool>* estimated = nullptr);
-    bool AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, bool refreshOnly = false);
-    void GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit = kPreviousGamesDefaultLimit);
-    bool AsyncGetRecentMatchHistory(const std::string& primaryId, int limit = kPreviousGamesDefaultLimit);
+    auto& RecentMatchesModel() {
+        return m_recentMatches;
+    }
+    auto& LifetimeMmrModel() {
+        return m_lifetimeMmr;
+    }
     auto& TournamentBracketModel() {
         return m_tournamentBracket;
     }
@@ -235,15 +232,12 @@ class DatabaseManager {
 
     using DbJobPriority = database::DatabaseJobQueue::Priority;
 
-    void RefreshLifetimeMmrSync(const std::string& primaryId);
-    void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
     void InvalidateHistoryStats();
     void QueueSessionBackfill();
     void InvalidateSessionInsights(const SessionRecap& recap);
     std::string LiveAccount() const;
 
     std::shared_ptr<SessionState> m_state;
-    DatabaseHooks m_hooks;
 
     database::sqlite::Connection m_db; // writer connection
     database::ReaderPool m_readerPool; // 2-4 read-only connections
@@ -264,4 +258,6 @@ class DatabaseManager {
     database::ReadModel<InsightsKey, InsightsHistory> m_insights;
     database::ReadModel<MatchPageKey, MatchPage> m_matchPage;
     database::ReadModel<MatchDetailKey, MatchDetail> m_matchDetail;
+    database::ReadModel<RecentMatchesKey, std::vector<SessionMatchSummary>> m_recentMatches;
+    database::ReadModel<LifetimeMmrKey, LifetimeMmrSeries> m_lifetimeMmr;
 };

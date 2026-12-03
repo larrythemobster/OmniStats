@@ -105,7 +105,6 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
     m_context->AddEventListener("blur", this, true);
     if (m_pendingBallchasingToken.empty()) m_pendingBallchasingToken = m_config.ballchasing_token;
     SnapshotState();
-    RefreshAsyncData();
     UpdateThemeProperties();
     if (!m_config.second_monitor_mode) {
         SetRootRml("dashboard-root", "");
@@ -345,14 +344,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_config = config;
     }
 
-    const uint64_t previousGameVersion = m_lastGameVersion;
-    const uint64_t previousHistoryVersion = m_lastHistoryVersion;
     SnapshotState();
-    const bool stateChanged = previousGameVersion != m_lastGameVersion || previousHistoryVersion != m_lastHistoryVersion;
-    const bool graphPlaylistChanged = m_state && (!EffectivePrimaryId().empty() || !m_snap.graphAccount.empty()) &&
-                                      m_state->ui.graphMmrCategory.load() != m_lastLifetimeHistoryCategory;
-    if (configChanged || stateChanged || graphPlaylistChanged || (m_nextAsyncDataRetryMs && SteadyNowMs() >= m_nextAsyncDataRetryMs))
-        RefreshAsyncData();
 
     const bool settingsOpen = m_state && m_state->ui.showMenu.load();
     if (!m_lastShowMenu && settingsOpen) {
@@ -439,16 +431,43 @@ void RmlUiController::SetRootRml(const char* id, const std::string& rml) {
 void RmlUiController::SnapshotState() {
     m_snap.accountSignedIn = m_accountClient && m_accountClient->IsSignedIn();
     if (!m_state) return;
-    if (m_state && m_state->liveMatch) {
+    if (m_state->liveMatch) {
         auto liveSnap = m_state->liveMatch->GetSnapshot();
         if (liveSnap && liveSnap->version != m_lastGameVersion) {
             m_lastGameVersion = liveSnap->version;
-            m_snap.myPrimaryId = liveSnap->myPrimaryId;
             m_snap.live = std::move(liveSnap);
         }
     }
+    const auto& account = m_snap.live->myPrimaryId.empty() ? m_config.last_primary_id : m_snap.live->myPrimaryId;
+    const bool accountChanged = m_snap.myPrimaryId != account;
+    if (accountChanged) m_snap.myPrimaryId = account;
+
+    auto snap = m_state->history.GetSnapshot();
+    database::ReadSnapshot<std::vector<SessionMatchSummary>> recent;
+    if (m_dbManager) {
+        const int limit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
+        recent = m_dbManager->RecentMatchesModel().Use(RecentMatchesKey::View{account, limit});
+    }
+    if (accountChanged || snap->version != m_lastHistoryVersion || recent.revision != m_snap.recentMatchesRevision) {
+        m_snap.recentMatchesRevision = recent.revision;
+        if (recent.value && !recent.value->empty() && !snap->pendingRecentMatches.empty()) {
+            snap = m_state->history.ReconcilePendingRecentMatches(account, *recent.value);
+        }
+        auto& matches = m_snap.recentSavedMatches;
+        matches.clear();
+        for (const auto& pending : snap->pendingRecentMatches) {
+            if (pending.account.empty() || pending.account == account) matches.push_back(pending);
+        }
+        const bool hasPending = !matches.empty();
+        if (recent.value) matches.insert(matches.end(), recent.value->begin(), recent.value->end());
+        if (hasPending) {
+            std::stable_sort(matches.begin(), matches.end(), [](const auto& a, const auto& b) {
+                return a.endedAtUnix > b.endedAtUnix;
+            });
+        }
+        m_snap.recentSavedMatchesLoaded = recent.value || hasPending;
+    }
     {
-        auto snap = m_state->history.GetSnapshot();
         if (snap) {
             m_snap.showLifetimeGraph = snap->showLifetimeGraph;
             if (m_snap.graphAccount != snap->graphAccount) {
@@ -478,72 +497,26 @@ void RmlUiController::SnapshotState() {
                         for (const auto& point : history.matches)
                             if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
                     }
-                const auto graphOwner = snap->graphAccount.empty() ? EffectivePrimaryId() : snap->graphAccount;
-                const auto graphPlaylist = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
-                const bool matching = snap->lifetimeAccount == graphOwner && snap->lifetimePlaylist == graphPlaylist;
-                const bool unkeyed = snap->lifetimeAccount.empty() && snap->lifetimePlaylist.empty() && snap->graphAccount.empty();
-                m_snap.lifetimeMmr = matching || unkeyed ? snap->lifetimeMmr : std::make_shared<const stores::LifetimeMmrSeries>();
-                m_snap.recentSavedMatches.clear();
-                const auto account = EffectivePrimaryId();
-                for (const auto& pending : snap->pendingRecentMatches) {
-                    if (pending.account.empty() || pending.account == account)
-                        m_snap.recentSavedMatches.push_back(pending);
-                }
-                const bool hasPending = !m_snap.recentSavedMatches.empty();
-                for (const auto& saved : snap->recentSavedMatches) {
-                    const bool shadowed = !saved.matchGuid.empty() && std::any_of(m_snap.recentSavedMatches.begin(), m_snap.recentSavedMatches.end(), [&](const SessionMatchSummary& pending) {
-                        return pending.matchGuid == saved.matchGuid;
-                    });
-                    if (!shadowed) m_snap.recentSavedMatches.push_back(saved);
-                }
-                std::stable_sort(m_snap.recentSavedMatches.begin(), m_snap.recentSavedMatches.end(), [](const auto& a, const auto& b) { return a.endedAtUnix > b.endedAtUnix; });
-                m_snap.recentSavedMatchesLoaded = snap->recentSavedMatchesLoaded || hasPending;
             }
         }
     }
-    if (m_snap.myPrimaryId.empty() && !m_config.last_primary_id.empty()) m_snap.myPrimaryId = m_config.last_primary_id;
     if (m_dbManager) {
+        const auto& graphOwner = m_snap.graphAccount.empty() ? account : m_snap.graphAccount;
+        const auto playlist = PlaylistMetadata::RatingModeFor(m_state->ui.graphMmrCategory.load()).key;
+        auto lifetime = m_dbManager->LifetimeMmrModel().Use(LifetimeMmrKey::View{graphOwner, playlist});
+        if (lifetime.revision != m_snap.lifetimeMmr.revision) {
+            const auto count = lifetime.value ? static_cast<int>(lifetime.value->ratings.size()) : 0;
+            m_state->ui.lifetimeGraphPointCount.store(count, std::memory_order_relaxed);
+            m_snap.lifetimeMmr = std::move(lifetime);
+        }
+        if (!m_playerNotesRequested) {
+            m_dbManager->AsyncLoadPlayerNotes();
+            m_playerNotesRequested = true;
+        }
         m_snap.accountStats = m_dbManager->AccountStatsModel().Use(m_snap.myPrimaryId);
         m_snap.detailedStatsSummary = m_dbManager->DetailedStatsSummaryModel().Use({});
     }
     SnapshotNotes();
-}
-
-void RmlUiController::RefreshAsyncData() {
-    if (!m_dbManager || !m_state) return;
-    const int64_t now = SteadyNowMs();
-    if (m_nextAsyncDataRetryMs && now < m_nextAsyncDataRetryMs) return;
-    bool retry = false;
-    if (!m_playerNotesRequested) {
-        m_dbManager->AsyncLoadPlayerNotes();
-        m_playerNotesRequested = true;
-    }
-    const std::string effectivePrimary = EffectivePrimaryId();
-    const auto graphOwner = m_snap.graphAccount.empty() ? effectivePrimary : m_snap.graphAccount;
-    const auto category = m_state->ui.graphMmrCategory.load();
-    if (!graphOwner.empty()) {
-        if (graphOwner != m_lastLifetimeHistoryPrimaryId || category != m_lastLifetimeHistoryCategory) {
-            m_snap.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>();
-            if (m_dbManager->AsyncGetLifetimeMmrHistory(graphOwner, MmrCategoryToString(category))) {
-                m_lastLifetimeHistoryPrimaryId = graphOwner;
-                m_lastLifetimeHistoryCategory = category;
-            } else {
-                m_lastLifetimeHistoryPrimaryId.clear();
-                retry = true;
-            }
-        }
-    }
-    const int recentLimit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
-    if (effectivePrimary != m_lastRecentMatchHistoryPrimaryId || recentLimit != m_lastRecentMatchHistoryLimit) {
-        if (m_dbManager->AsyncGetRecentMatchHistory(effectivePrimary, recentLimit)) {
-            m_lastRecentMatchHistoryPrimaryId = effectivePrimary;
-            m_lastRecentMatchHistoryLimit = recentLimit;
-        } else {
-            m_lastRecentMatchHistoryLimit = 0;
-            retry = true;
-        }
-    }
-    m_nextAsyncDataRetryMs = retry ? now + 250 : 0;
 }
 
 void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
@@ -881,12 +854,14 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool leafGameChanged = force || m_lastLeafGameVersion != m_lastGameVersion;
     const bool rosterMetadataChanged = force || m_lastRenderedRosterMetadataVersion != m_snap.live->rosterMetadataVersion;
     const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
+    const bool recentMatchesChanged = force || m_lastRenderedRecentMatchesRevision != m_snap.recentMatchesRevision;
     const bool accountStatsChanged = force || m_lastRenderedAccountStatsRevision != accountStatsRevision;
     const int graphOffset = m_state->ui.graphOffset.load(std::memory_order_relaxed);
     const MmrCategory rosterCategory = m_state->ui.rosterMmrCategory.load(std::memory_order_relaxed);
     const MmrCategory graphCategory = m_state->ui.graphMmrCategory.load(std::memory_order_relaxed);
     const MmrCategory rankProgressCategory = m_state ? m_state->ui.rankProgressMmrCategory.load(std::memory_order_relaxed) : MmrCategory::TwoVTwo;
     const bool showLifetimeGraph = m_snap.showLifetimeGraph;
+    const bool lifetimeMmrChanged = showLifetimeGraph && (force || m_lastRenderedLifetimeMmrRevision != m_snap.lifetimeMmr.revision);
     const bool rosterCategoryChanged = force || m_lastRosterMmrCategory != rosterCategory;
     const bool graphCategoryChanged = force || m_lastGraphMmrCategory != graphCategory;
     const uint64_t graphAccountsVersion = m_accountsService ? m_accountsService->Version() : 0;
@@ -897,7 +872,8 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool notesChanged = force || m_lastRenderedNotesVersion != m_snap.notesVersion;
 
     const bool structuralPending = gameChanged || historyChanged || accountStatsChanged || rosterCategoryChanged ||
-                                   graphCategoryChanged || graphAccountsChanged || rankProgressCategoryChanged || graphOffsetChanged || lifetimeGraphChanged || notesChanged;
+                                   graphCategoryChanged || graphAccountsChanged || rankProgressCategoryChanged || graphOffsetChanged ||
+                                   lifetimeGraphChanged || recentMatchesChanged || lifetimeMmrChanged || notesChanged;
     const bool primeStructure = allowStructural && m_liveDomNeedsPrime;
     if (!leafGameChanged && !primeStructure && (!allowStructural || !structuralPending)) return;
 
@@ -1055,11 +1031,11 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             m_lastLiveMatchHadOwnGoalsRow = hasOwnGoals;
         }
 
-        if (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged)
+        if (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged)
             refreshWidget(DashboardLayout::WidgetId::MmrGraph);
         if (rankProgressCategoryChanged)
             refreshWidget(DashboardLayout::WidgetId::RankProgress);
-        if (historyChanged) refreshWidget(DashboardLayout::WidgetId::PreviousGames);
+        if (historyChanged || recentMatchesChanged) refreshWidget(DashboardLayout::WidgetId::PreviousGames);
         if (accountStatsChanged) refreshWidget(DashboardLayout::WidgetId::StreaksStats);
         if (accountStatsChanged || gameChanged || m_liveDomNeedsPrime) {
             uint64_t breakdownHash = kFnvOffset;
@@ -1088,7 +1064,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         const bool sessionViewVisible = m_state->ui.showSessionView.load(std::memory_order_relaxed);
         const bool sessionGraphVisible = m_state->ui.showGraphView.load(std::memory_order_relaxed);
         const bool sessionViewStructureChanged = graphCategoryChanged ||
-                                                 (sessionGraphVisible && (historyChanged || graphOffsetChanged || lifetimeGraphChanged));
+                                                 (sessionGraphVisible && (historyChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged));
         if (sessionViewVisible && (m_liveDomNeedsPrime || sessionViewStructureChanged)) {
             if (auto* overlayRoot = Root("overlay-root")) {
                 Rml::ElementList specials;
@@ -1119,6 +1095,8 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         m_lastRenderedGameVersion = m_lastGameVersion;
         m_lastRenderedRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
         m_lastRenderedHistoryVersion = m_lastHistoryVersion;
+        m_lastRenderedRecentMatchesRevision = m_snap.recentMatchesRevision;
+        m_lastRenderedLifetimeMmrRevision = m_snap.lifetimeMmr.revision;
         m_lastRenderedAccountStatsRevision = accountStatsRevision;
         m_lastShowLifetimeGraph = showLifetimeGraph;
         m_lastGraphOffset = graphOffset;
@@ -1386,22 +1364,12 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
     return event.GetParameter<bool>("checked", target && target->HasAttribute("checked"));
 }
 
-void RmlUiController::InvalidateHistoryRequests() {
-    m_nextAsyncDataRetryMs = 0;
-    m_lastLifetimeHistoryPrimaryId.clear();
-    m_lastRecentMatchHistoryPrimaryId.clear();
-}
-
-void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
-    if (m_state) {
-        m_state->history.Mutate([historyLoaded](auto& data) {
-            data.InvalidateLifetimeMmr();
-            if (historyLoaded) data.graphAccount.clear();
-            data.InvalidateRecentMatches(historyLoaded);
-            data.pendingRecentMatches.clear();
-        });
-    }
-    InvalidateHistoryRequests();
+void RmlUiController::ResetHistoryOverlay(bool clearGraphAccount) {
+    if (!m_state) return;
+    m_state->history.Mutate([clearGraphAccount](auto& data) {
+        if (clearGraphAccount) data.graphAccount.clear();
+        data.pendingRecentMatches.clear();
+    });
 }
 
 void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
@@ -1418,9 +1386,8 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     } else {
         ShowToast("No new matches to merge." + alreadyThere);
     }
-    ResetHistoryCaches(false);
+    ResetHistoryOverlay(false);
     SnapshotState();
-    RefreshAsyncData();
     RebuildSettings();
     RebuildVisibleUi(true);
 }
@@ -1442,11 +1409,10 @@ void RmlUiController::DeleteLocalHistory() {
                 return;
             }
             if (m_state && m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
-            ResetHistoryCaches(true);
+            ResetHistoryOverlay(true);
             Config::Update([](ConfigData& c) { c.last_primary_id.clear(); c.known_primary_ids.clear(); });
             m_config = Config::Read();
             SnapshotState();
-            RefreshAsyncData();
             RebuildSettings();
             RebuildVisibleUi(true);
             ShowToast("Deleted local history and identity.", false);

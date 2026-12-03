@@ -7,19 +7,72 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
         ms.sessionTotals.losses = 2;
     });
 
-    RmlUiController controller(state, nullptr);
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    RmlUiController controller(state, db);
     controller.Update(Config::Read());
     std::string html = RenderPreviousGames(controller);
     EXPECT_NE(html.find("Loading saved match history..."), std::string::npos);
     EXPECT_NE(html.find("Current session: <span class='win'>W:3</span> <span class='loss'>L:2</span>"), std::string::npos);
 
-    state->history.Mutate([](auto& history) {
-        history.recentSavedMatchesLoaded = true;
-    });
+    ASSERT_TRUE(WaitForTestCondition([&] { return db->RecentMatchesModel().Read().state == database::ReadState::Ready; }));
     controller.Update(Config::Read());
     html = RenderPreviousGames(controller);
     EXPECT_NE(html.find("No saved games in local history."), std::string::npos);
     EXPECT_NE(html.find("Current session: <span class='win'>W:3</span> <span class='loss'>L:2</span>"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWithTheSavedRating) {
+    auto state = std::make_shared<SessionState>();
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    state->liveMatch->SetLocalPrimaryId("Steam|A");
+    SessionMatchSummary pending;
+    pending.account = "Steam|A";
+    pending.matchGuid = "pending-card";
+    pending.pendingTrackerConfirmation = true;
+    state->history.AddPendingRecentMatch(pending);
+    pending.account = "Steam|B";
+    pending.matchGuid = "other-card";
+    state->history.AddPendingRecentMatch(pending);
+    ConfigData config = Config::Read();
+    config.previous_games_limit = 2;
+    RmlUiController controller(state, db);
+    controller.Update(config);
+    auto& recent = db->RecentMatchesModel();
+    EXPECT_EQ(recent.ObservedKey(), RecentMatchesKey({"Steam|A", 10}));
+    std::string html = RenderPreviousGames(controller);
+    EXPECT_NE(html.find("class='match-mmr'>***"), std::string::npos);
+    EXPECT_EQ(html.find("other-card"), std::string::npos);
+
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 11;
+    match.matchGuid = "pending-card";
+    match.myPrimaryId = "Steam|A";
+    match.myTeam = match.winnerTeam = 0;
+    match.validResult = true;
+    match.score[0] = 3;
+    match.score[1] = 1;
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1200};
+    db->SaveMatch(match);
+    ASSERT_TRUE(db->UpdateMatchPlayerMmr(match.matchGuid, match.myPrimaryId, 1211));
+    ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
+    controller.Update(config, false);
+    html = RenderPreviousGames(controller);
+    EXPECT_NE(html.find("class='match-mmr'>1211"), std::string::npos);
+    EXPECT_EQ(html.find("class='match-mmr'>***"), std::string::npos);
+    ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
+    EXPECT_GT(Snapshot(controller).recentSavedMatches.front().matchId, 0);
+
+    state->liveMatch->SetLocalPrimaryId("Steam|B");
+    controller.Update(config, false);
+    html = RenderPreviousGames(controller);
+    EXPECT_EQ(html.find("pending-card"), std::string::npos);
+    EXPECT_NE(html.find("other-card"), std::string::npos);
+    state->liveMatch->SetLocalPrimaryId("Steam|A");
+    controller.Update(config, false);
+    EXPECT_NE(RenderPreviousGames(controller).find("Loading saved match history..."), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {

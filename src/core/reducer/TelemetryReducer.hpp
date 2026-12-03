@@ -54,7 +54,6 @@ struct ReducerContext {
     // Categories currently shown, so following respects user overrides made between events.
     MmrCategory rosterMmrCategory = MmrCategory::Best;
     MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
-    MmrCategory graphMmrCategory = MmrCategory::TwoVTwo;
     uint64_t graphManualMatchGeneration = UINT64_MAX;
 };
 

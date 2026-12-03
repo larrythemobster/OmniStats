@@ -203,7 +203,6 @@ namespace {
             history.SelectMmrOwner("Steam|1");
             history.playlists["2v2"].initialMmr = 1200;
             history.playlists["2v2"].samples = {1200.0f, 1210.0f, 1220.0f};
-            history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(stores::LifetimeMmrSeries{{}, {1100.0f, 1200.0f, 1220.0f}});
         });
         state.liveMatch->Update([](MatchState& ms) {
             ms.myPrimaryId = "Steam|1";
@@ -239,6 +238,17 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     ASSERT_TRUE(db->Initialize(":memory:"));
     StatsClient client(state, fetcher, db);
     SeedFinishedSession(*state);
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+        INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
+        VALUES (1, '2026-01-01', 1, 'before-session-reset', '2v2');
+        INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr)
+        VALUES (1, 'Steam|1', 'Player', 0, 1100);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    auto& lifetime = db->LifetimeMmrModel();
+    lifetime.Use(LifetimeMmrKey::View{"Steam|1", "2v2"});
+    ASSERT_TRUE(WaitFor([&] { return lifetime.Read().state == database::ReadState::Ready; }, std::chrono::seconds(3)));
 
     client.Start();
     // With Rocket League running, the reset waits for the fifth disconnect.
@@ -254,7 +264,8 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     EXPECT_TRUE(snap->sessionTotals.mmrChangeByPlaylist.empty());
     const auto history = state->history.GetSnapshot();
     EXPECT_TRUE(history->playlists.empty());
-    EXPECT_EQ(history->lifetimeMmr->ratings, (std::vector<float>{1100.0f, 1200.0f, 1220.0f}));
+    ASSERT_TRUE(lifetime.Read().value);
+    EXPECT_EQ(lifetime.Read().value->ratings, std::vector<float>{1100.0f});
     ASSERT_TRUE(snap->lastSessionRecap.valid);
     EXPECT_EQ(snap->lastSessionRecap.totals.wins, 2);
     EXPECT_EQ(snap->lastSessionRecap.totals.mmrChangeByPlaylist.at("2v2"), 20);

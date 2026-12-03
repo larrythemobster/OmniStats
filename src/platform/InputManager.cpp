@@ -212,13 +212,12 @@ namespace {
 
     void PanGraph(SessionState& state, int direction) {
         if (direction == 0) return;
-        const auto category = state.ui.graphMmrCategory.load();
-        const std::string playlist = MmrCategoryToString(category);
         int total = 0;
         const auto history = state.history.GetSnapshot();
         if (history->showLifetimeGraph) {
-            total = static_cast<int>(history->lifetimeMmr->ratings.size());
+            total = state.ui.lifetimeGraphPointCount.load(std::memory_order_relaxed);
         } else {
+            const auto playlist = MmrCategoryToString(state.ui.graphMmrCategory.load());
             const auto* account = history->graphAccount.empty() ? history.get() : history->FindAccountHistory(history->graphAccount);
             if (account && (history->graphAccount.empty() || !history->mmrOwnerPrimaryId.empty())) {
                 if (const auto* series = account->FindPlaylist(playlist))

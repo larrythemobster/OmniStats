@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/state/SessionTypes.hpp"
+#include <string_view>
 #include <variant>
 
 struct MatchPageKey {
@@ -17,4 +18,50 @@ struct MatchDetailKey {
     std::variant<int64_t, std::string> match;
     std::string account;
     bool operator==(const MatchDetailKey&) const = default;
+};
+
+struct RecentMatchesKey {
+    struct View {
+        std::string_view account;
+        int limit;
+    };
+
+    explicit RecentMatchesKey(View key) : account(key.account), limit(key.limit) {}
+
+    bool operator==(const RecentMatchesKey&) const = default;
+    bool operator==(View key) const {
+        return account == key.account && limit == key.limit;
+    }
+    bool operator==(std::string_view player) const {
+        return account == player;
+    }
+
+    std::string account;
+    int limit;
+};
+
+struct LifetimeMmrKey {
+    struct View {
+        std::string_view account;
+        std::string_view playlist;
+    };
+
+    explicit LifetimeMmrKey(View key) : account(key.account), playlist(key.playlist) {}
+
+    bool operator==(const LifetimeMmrKey&) const = default;
+    bool operator==(View key) const {
+        return account == key.account && playlist == key.playlist;
+    }
+    bool operator==(std::string_view player) const {
+        return account == player;
+    }
+
+    std::string account;
+    std::string playlist;
+};
+
+struct LifetimeMmrSeries {
+    std::vector<int64_t> timestamps;
+    std::vector<float> ratings;
+    std::vector<bool> estimated;
 };

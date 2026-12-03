@@ -130,15 +130,12 @@ namespace database::repository {
         return db.UserVersion();
     }
 
-    void HistoryRepository::GetLifetimeMmrHistory(sqlite::Connection& db, const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY, std::vector<bool>* estimated) {
-        outX.clear();
-        outY.clear();
-        if (estimated) estimated->clear();
-        if (!db.IsOpen() || primaryId.empty()) return;
+    LifetimeMmrSeries HistoryRepository::GetLifetimeMmrHistory(sqlite::Connection& db, std::string_view primaryId, std::string_view playlist) {
+        LifetimeMmrSeries result;
+        if (primaryId.empty()) return result;
 
-        bool filtered = (playlist == "1v1" || playlist == "2v2" || playlist == "3v3" || playlist == "casual" || playlist == "t" ||
-                         playlist == "hoops" || playlist == "rumble" || playlist == "dropshot" || playlist == "snowday" ||
-                         playlist == "heatseeker");
+        const auto* mode = PlaylistMetadata::FindRatingMode(playlist);
+        const bool filtered = mode && mode->category != MmrCategory::Best;
 
         std::string sql = R"(
         SELECT strftime('%s', Matches.timestamp) as epoch, MatchPlayers.mmr,
@@ -147,42 +144,34 @@ namespace database::repository {
         JOIN Matches ON MatchPlayers.match_id = Matches.id
         WHERE MatchPlayers.primary_id = ?1 AND MatchPlayers.mmr > 0
     )";
-        if (!estimated) sql += " AND COALESCE(MatchPlayers.mmr_estimated, 0) = 0";
         if (filtered) sql += " AND Matches.gamemode = ?2";
         sql += " ORDER BY Matches.timestamp ASC, Matches.id ASC;";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
-            if (filtered) {
-                stmt.Bind(2, playlist);
-            }
-            while (stmt.Step()) {
-                int64_t epoch = stmt.Get<int64_t>(0);
-                float mmr = static_cast<float>(stmt.Get<int>(1));
-                if (estimated) {
-                    const bool isEstimated = stmt.Get<int>(2) != 0;
-                    if (!outY.empty() && outY.back() == mmr) {
-                        // Prefer an exact observation over an identical estimate.
-                        if (estimated->back() && !isEstimated) {
-                            estimated->back() = false;
-                            outX.back() = epoch;
-                        }
-                        continue;
-                    }
-                    estimated->push_back(isEstimated);
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        if (filtered) stmt.Bind(2, playlist);
+        while (stmt.Step()) {
+            const auto epoch = stmt.Get<int64_t>(0);
+            const auto mmr = static_cast<float>(stmt.Get<int>(1));
+            const bool isEstimated = stmt.Get<int>(2) != 0;
+            if (!result.ratings.empty() && result.ratings.back() == mmr) {
+                // Prefer an exact observation over an identical estimate.
+                if (result.estimated.back() && !isEstimated) {
+                    result.estimated.back() = false;
+                    result.timestamps.back() = epoch;
                 }
-                outX.push_back(epoch);
-                outY.push_back(mmr);
+                continue;
             }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetLifetimeMmrHistory failed: " << e.what() << "\n";
+            result.timestamps.push_back(epoch);
+            result.ratings.push_back(mmr);
+            result.estimated.push_back(isEstimated);
         }
+        return result;
     }
 
-    void HistoryRepository::GetRecentMatchHistory(sqlite::Connection& db, const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit) {
-        outMatches.clear();
-        if (!db.IsOpen() || primaryId.empty()) return;
+    std::vector<SessionMatchSummary> HistoryRepository::GetRecentMatchHistory(sqlite::Connection& db, std::string_view primaryId, int limit) {
+        std::vector<SessionMatchSummary> matches;
+        if (primaryId.empty()) return matches;
 
         if (limit <= 0) limit = kPreviousGamesDefaultLimit;
         limit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
@@ -198,27 +187,24 @@ namespace database::repository {
         LIMIT ?2;
     )";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
-            stmt.Bind(2, limit);
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        stmt.Bind(2, limit);
 
-            while (stmt.Step()) {
-                SessionMatchSummary summary;
-                summary.matchId = stmt.Get<int64_t>(10);
-                summary.mode = DescribeMatchPlaylist(stmt, 3, 4, 8, summary.ranked);
-                summary.matchGuid = stmt.Get<std::string>(7);
-                summary.ourScore = stmt.Get<int>(0);
-                summary.theirScore = stmt.Get<int>(1);
-                summary.mmr = stmt.Get<int>(6);
-                summary.mmrEstimated = stmt.Get<int>(9) != 0;
-                summary.win = stmt.Get<int>(2) != 0;
-                summary.endedAtUnix = stmt.Get<int64_t>(5);
-                outMatches.push_back(std::move(summary));
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetRecentMatchHistory failed: " << e.what() << "\n";
+        while (stmt.Step()) {
+            SessionMatchSummary summary;
+            summary.matchId = stmt.Get<int64_t>(10);
+            summary.mode = DescribeMatchPlaylist(stmt, 3, 4, 8, summary.ranked);
+            summary.matchGuid = stmt.Get<std::string>(7);
+            summary.ourScore = stmt.Get<int>(0);
+            summary.theirScore = stmt.Get<int>(1);
+            summary.mmr = stmt.Get<int>(6);
+            summary.mmrEstimated = stmt.Get<int>(9) != 0;
+            summary.win = stmt.Get<int>(2) != 0;
+            summary.endedAtUnix = stmt.Get<int64_t>(5);
+            matches.push_back(std::move(summary));
         }
+        return matches;
     }
 
     Tournaments::BracketResult HistoryRepository::GetTournamentBracketResult(sqlite::Connection& db, const std::string& primaryId,

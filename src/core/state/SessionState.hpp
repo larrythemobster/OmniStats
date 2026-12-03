@@ -45,6 +45,7 @@ struct UIState {
     std::atomic<bool> showSessionView{false}; // F8: Show session stats/graph instead of H2H
     std::atomic<bool> showGraphView{false};
     std::atomic<int> graphOffset{0};
+    std::atomic<int> lifetimeGraphPointCount{0};
 
     // Auto match summary popup
     std::atomic<bool> showMatchSummary{false};

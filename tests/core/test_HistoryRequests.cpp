@@ -1,114 +1,163 @@
 #include <gtest/gtest.h>
-#include "core/state/store/HistoryStore.hpp"
+
+#include "../TestWait.hpp"
 #include "core/state/SessionState.hpp"
+#include "database/DatabaseManager.hpp"
 
-TEST(HistoryLifetimeRequestsTest, OnlyCurrentAccountAndPlaylistCanPublish) {
-    stores::HistoryStore history;
-    const auto a = history.RequestLifetimeMmr("Steam|A", "2v2");
-    history.PublishLifetimeMmr(a, {1}, {1000.0f});
-    EXPECT_EQ(history.RequestLifetimeMmr("Steam|A", "2v2"), a);
-    const auto b = history.RequestLifetimeMmr("Steam|B", "1v1");
-    EXPECT_NE(a, b);
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
-    const auto version = history.GetSnapshot()->version;
-    history.PublishLifetimeMmr(a, {2}, {1100.0f});
-    EXPECT_EQ(history.GetSnapshot()->version, version);
-    EXPECT_FALSE(history.LifetimeMmrRefreshRequest("Steam|A", "2v2"));
-    history.PublishLifetimeMmr(b, {3}, {1200.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
+#include <array>
+#include <future>
+#include <latch>
 
-    const auto aAgain = history.RequestLifetimeMmr("Steam|A", "2v2");
-    EXPECT_NE(aAgain, a);
-    history.PublishLifetimeMmr(a, {4}, {1300.0f});
-    history.PublishLifetimeMmr(b, {5}, {1400.0f});
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
-    history.PublishLifetimeMmr(aAgain, {6}, {1500.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1500.0f});
+namespace {
+    using namespace std::chrono_literals;
+    using database::ReadState;
+
+    struct QueryGate {
+        struct Step {
+            std::promise<void> entered;
+            std::future<void> started = entered.get_future();
+            std::latch resume{1};
+        };
+        std::array<Step, 2> steps;
+        std::string_view needle;
+        size_t index = 0;
+
+        static int Trace(unsigned, void* context, void*, void* text) {
+            auto& gate = *static_cast<QueryGate*>(context);
+            if (gate.index < gate.steps.size() && std::string_view(static_cast<const char*>(text)).find(gate.needle) != std::string_view::npos) {
+                auto& step = gate.steps[gate.index++];
+                step.entered.set_value();
+                step.resume.wait();
+            }
+            return 0;
+        }
+    };
+
+    class HistoryReadTest : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            ASSERT_TRUE(db.Initialize(":memory:"));
+            database::sqlite::Connection connection(db.GetRawDb(), false);
+            connection.Execute(R"(
+                WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id<12)
+                INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
+                SELECT id, datetime('2026-01-01', '+' || id || ' minutes'), 1, 'a-' || id, '2v2' FROM ids;
+                INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
+                VALUES (13, '2026-01-02', 0, 'b-13', '1v1');
+                INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr)
+                SELECT id, 'Steam|A', 'A', 0, 1100 + id FROM Matches WHERE id <= 12;
+                INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr)
+                VALUES (13, 'Steam|B', 'B', 0, 900);
+            )");
+        }
+
+        QueryGate gate;
+        DatabaseManager db{std::make_shared<SessionState>()};
+    };
 }
 
-TEST(HistoryLifetimeRequestsTest, CacheResetInvalidatesOutstandingResult) {
-    stores::HistoryStore history;
-    const auto original = history.RequestLifetimeMmr("Steam|A", "2v2");
-    history.Mutate([](auto& data) { data.InvalidateLifetimeMmr(); });
-    history.PublishLifetimeMmr(original, {1}, {1000.0f});
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
-    const auto fresh = history.RequestLifetimeMmr("Steam|A", "2v2");
-    EXPECT_NE(original, fresh);
-    history.PublishLifetimeMmr(fresh, {2}, {1200.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
+TEST_F(HistoryReadTest, LifetimeLoadCannotPublishAcrossAccountReselection) {
+    auto& lifetime = db.LifetimeMmrModel();
+    const auto a = LifetimeMmrKey::View{"Steam|A", "2v2"};
+    const auto b = LifetimeMmrKey::View{"Steam|B", "1v1"};
+    lifetime.Use(a);
+    ASSERT_TRUE(WaitForTestCondition([&] { return lifetime.Read().state == ReadState::Ready; }));
+    const auto previous = lifetime.Read().value;
+    ASSERT_EQ(previous->ratings.back(), 1112.0f);
+
+    gate.needle = "ORDER BY Matches.timestamp ASC";
+    ASSERT_EQ(sqlite3_trace_v2(db.GetRawDb(), SQLITE_TRACE_STMT, QueryGate::Trace, &gate), SQLITE_OK);
+    const auto switching = lifetime.Use(b);
+    const bool began = gate.steps[0].started.wait_for(3s) == std::future_status::ready;
+    const auto returning = lifetime.Use(a);
+    gate.steps[0].resume.count_down();
+    const bool restarted = gate.steps[1].started.wait_for(3s) == std::future_status::ready;
+    const auto during = lifetime.Read();
+    gate.steps[1].resume.count_down();
+
+    ASSERT_TRUE(began && restarted);
+    EXPECT_EQ(switching.state, ReadState::Loading);
+    EXPECT_FALSE(switching.value);
+    EXPECT_EQ(during.revision, returning.revision);
+    EXPECT_EQ(during.state, ReadState::Loading);
+    EXPECT_FALSE(during.value);
+    ASSERT_TRUE(WaitForTestCondition([&] { return lifetime.Read().state == ReadState::Ready; }));
+    const auto latest = lifetime.Read().value;
+    ASSERT_EQ(latest->ratings.size(), 12u);
+    EXPECT_EQ(latest->ratings.front(), 1101.0f);
+    EXPECT_EQ(latest->ratings.back(), 1112.0f);
+    EXPECT_EQ(previous->ratings, latest->ratings);
 }
 
-TEST(HistoryRecentRequestsTest, AccountAndLimitReselectionRejectsStaleHistory) {
-    stores::HistoryStore history;
-    SessionMatchSummary pending;
-    pending.account = "Steam|A";
-    pending.matchGuid = "pending-a";
-    history.AddPendingRecentMatch(pending);
-    const auto a = history.RequestRecentMatches("Steam|A", 20);
-    const auto b = history.RequestRecentMatches("Steam|B", 20);
-    const auto aAgain = history.RequestRecentMatches("Steam|A", 10);
-    EXPECT_NE(a, aAgain);
-    EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|B", 20));
-    EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|A", 20));
-    history.PublishRecentMatches(a, {pending});
-    history.PublishRecentMatches(b, {});
-    EXPECT_FALSE(history.GetSnapshot()->recentSavedMatchesLoaded);
-    EXPECT_EQ(history.GetSnapshot()->pendingRecentMatches.size(), 1u);
-    history.PublishRecentMatches(aAgain, {pending});
-    ASSERT_TRUE(history.GetSnapshot()->recentSavedMatchesLoaded);
-    EXPECT_EQ(history.GetSnapshot()->pendingRecentMatches.size(), 0u);
-    EXPECT_EQ(history.GetSnapshot()->recentSavedMatches.size(), 1u);
-    history.Mutate([](auto& data) { data.InvalidateRecentMatches(); });
-    history.PublishRecentMatches(aAgain, {pending});
-    EXPECT_TRUE(history.GetSnapshot()->recentSavedMatches.empty());
+TEST_F(HistoryReadTest, RecentInvalidationDuringLoadKeepsTheLastReadyRows) {
+    auto& recent = db.RecentMatchesModel();
+    const auto key = RecentMatchesKey::View{"Steam|A", 10};
+    recent.Use(key);
+    ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == ReadState::Ready; }));
+    const auto ready = recent.Read();
+    ASSERT_EQ(ready.value->size(), 10u);
+    EXPECT_EQ(ready.value->back().matchGuid, "a-3");
+    recent.Invalidate(std::string_view{"Steam|B"});
+    EXPECT_EQ(recent.Read().revision, ready.revision);
+
+    gate.needle = "ORDER BY Matches.timestamp DESC";
+    ASSERT_EQ(sqlite3_trace_v2(db.GetRawDb(), SQLITE_TRACE_STMT, QueryGate::Trace, &gate), SQLITE_OK);
+    recent.Invalidate(std::string_view{"Steam|A"});
+    const bool began = gate.steps[0].started.wait_for(3s) == std::future_status::ready;
+    const auto refreshing = recent.Read();
+    recent.InvalidateAll();
+    gate.steps[0].resume.count_down();
+    const bool restarted = gate.steps[1].started.wait_for(3s) == std::future_status::ready;
+    const auto during = recent.Read();
+    gate.steps[1].resume.count_down();
+
+    ASSERT_TRUE(began && restarted);
+    EXPECT_EQ(refreshing.state, ReadState::Loading);
+    EXPECT_EQ(refreshing.value, ready.value);
+    EXPECT_EQ(during.revision, refreshing.revision);
+    EXPECT_EQ(during.value, ready.value);
+    ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == ReadState::Ready; }));
+    EXPECT_EQ(recent.Read().value->front().matchGuid, "a-12");
+    EXPECT_EQ(recent.Read().value->back().matchGuid, "a-3");
+
+    const auto limitChanged = recent.Use(RecentMatchesKey::View{"Steam|A", 11});
+    EXPECT_EQ(limitChanged.state, ReadState::Loading);
+    EXPECT_FALSE(limitChanged.value);
+    ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == ReadState::Ready; }));
+    ASSERT_EQ(recent.Read().value->size(), 11u);
+    EXPECT_EQ(recent.Read().value->back().matchGuid, "a-2");
 }
 
-TEST(HistoryRecentRequestsTest, FirstLiveAccountCanReplaceStartupSelection) {
-    stores::HistoryStore history;
-    const auto startup = history.RequestRecentMatches("", 20);
-    const auto live = history.RecentMatchesRefreshRequest("Steam|A", 20, true);
-    ASSERT_TRUE(live);
-    EXPECT_NE(*live, startup);
-    history.PublishRecentMatches(startup, {});
-    EXPECT_FALSE(history.GetSnapshot()->recentSavedMatchesLoaded);
-    SessionMatchSummary match;
-    match.matchGuid = "live-match";
-    history.PublishRecentMatches(*live, {match});
-    EXPECT_EQ(history.GetSnapshot()->recentSavedMatches.size(), 1u);
-    EXPECT_FALSE(history.RecentMatchesRefreshRequest("Steam|B", 20));
-}
+TEST_F(HistoryReadTest, SqlFailuresRetryAndEmptyQueriesSucceed) {
+    database::sqlite::Connection connection(db.GetRawDb(), false);
+    connection.Execute("ALTER TABLE MatchPlayers RENAME COLUMN mmr_estimated TO broken;");
+    auto& recent = db.RecentMatchesModel();
+    auto& lifetime = db.LifetimeMmrModel();
+    const auto recentKey = RecentMatchesKey::View{"Steam|A", 10};
+    const auto lifetimeKey = LifetimeMmrKey::View{"Steam|A", "2v2"};
+    recent.Use(recentKey);
+    lifetime.Use(lifetimeKey);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == ReadState::Failed && lifetime.Read().state == ReadState::Failed;
+    }));
+    EXPECT_FALSE(recent.Read().value);
+    EXPECT_FALSE(lifetime.Read().value);
 
-TEST(HistoryLifetimeRequestsTest, ImmutableSeriesIsSharedAcrossUnrelatedPublications) {
-    stores::HistoryStore history;
-    const auto request = history.RequestLifetimeMmr("Steam|A", "2v2");
-    history.PublishLifetimeMmr(request, {1, 2}, {1200.0f, 1210.0f});
-    const auto before = history.GetSnapshot();
-    history.SetShowLifetimeGraph(true);
-    history.Mutate([](auto& data) { data.playlists["2v2"].samples.push_back(1230.0f); });
-    const auto after = history.GetSnapshot();
-    EXPECT_EQ(before->lifetimeMmr, after->lifetimeMmr);
-    EXPECT_GT(after->version, before->version);
-    history.PublishLifetimeMmr(request, {3}, {1220.0f});
-    EXPECT_NE(history.GetSnapshot()->lifetimeMmr, before->lifetimeMmr);
-    EXPECT_EQ(before->lifetimeMmr->ratings, (std::vector<float>{1200.0f, 1210.0f}));
-    history.RequestLifetimeMmr("Steam|B", "1v1");
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
-    EXPECT_EQ(after->lifetimeMmr->timestamps, (std::vector<int64_t>{1, 2}));
-}
+    connection.Execute("ALTER TABLE MatchPlayers RENAME COLUMN broken TO mmr_estimated;");
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto rows = recent.Use(recentKey);
+        const auto graph = lifetime.Use(lifetimeKey);
+        return rows.state == ReadState::Ready && graph.state == ReadState::Ready;
+    }));
+    ASSERT_EQ(recent.Read().value->size(), 10u);
+    EXPECT_EQ(recent.Read().value->front().matchGuid, "a-12");
+    EXPECT_EQ(lifetime.Read().value->ratings.back(), 1112.0f);
 
-TEST(HistoryLifetimeRequestsTest, ViewingAnotherAccountRejectsLiveAccountRefresh) {
-    stores::HistoryStore history;
-    const auto live = history.RequestLifetimeMmr("Steam|A", "2v2");
-    history.SetGraphAccount("Steam|B", true);
-    EXPECT_TRUE(history.GetSnapshot()->showLifetimeGraph);
-    EXPECT_EQ(history.GetSnapshot()->graphAccount, "Steam|B");
-    EXPECT_FALSE(history.LifetimeMmrRefreshRequest("Steam|A", "2v2"));
-    history.PublishLifetimeMmr(live, {1}, {1000.0f});
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
-    const auto viewed = history.RequestLifetimeMmr("Steam|B", "2v2");
-    history.PublishLifetimeMmr(viewed, {2}, {1300.0f});
-    EXPECT_EQ(history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1300.0f});
-    history.SetGraphAccount("");
-    EXPECT_TRUE(history.GetSnapshot()->lifetimeMmr->ratings.empty());
-    EXPECT_TRUE(history.LifetimeMmrRefreshRequest("Steam|A", "2v2"));
+    recent.Use(RecentMatchesKey::View{"Steam|no-matches", 10});
+    lifetime.Use(LifetimeMmrKey::View{"Steam|no-matches", "2v2"});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == ReadState::Ready && lifetime.Read().state == ReadState::Ready;
+    }));
+    EXPECT_TRUE(recent.Read().value->empty());
+    EXPECT_TRUE(lifetime.Read().value->ratings.empty());
 }

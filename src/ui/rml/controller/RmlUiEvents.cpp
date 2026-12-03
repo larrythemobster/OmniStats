@@ -553,12 +553,10 @@ void RmlUiController::SelectIdentity(const std::string& primaryId) {
         m_state->history.Mutate([&](auto& data) {
             m_state->selectMmrOwnerLocked(primaryId, data);
             data.graphAccount.clear();
-            data.InvalidateLifetimeMmr();
             if (changed) data.showLifetimeGraph = true;
         });
         m_state->ui.graphOffset.store(0);
     }
-    InvalidateHistoryRequests();
     m_config = Config::Read();
     m_deferredSelectRebuild = true;
 }

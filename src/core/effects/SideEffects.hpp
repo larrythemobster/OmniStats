@@ -65,9 +65,6 @@ struct UiStateUpdate {
 struct SideEffects {
     bool pushDiscord = false;
     DiscordPresenceSnapshot discordSnapshot;
-    bool fetchLifetimeHistory = false;
-    std::string lifetimePrimaryId;
-    std::string lifetimeCategory;
     std::vector<std::pair<std::string, std::string>> fetchMmrQueue;
     std::optional<PostMatchMmrRefresh> postMatchMmrRefresh;
     std::optional<PendingDestroyedMatchMmrRefresh> pendingDestroyedMatch;

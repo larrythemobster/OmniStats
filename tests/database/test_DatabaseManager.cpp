@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "../TestWait.hpp"
+#include "HistoryTestQueries.hpp"
 #include "TempDirectory.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
@@ -176,12 +177,14 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
     dbManager->AsyncSetSetting("selection_gate", "ready");
     const bool blocked = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
     if (blocked) {
-        dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2");
-        dbManager->AsyncGetLifetimeMmrHistory("Steam|B", "1v1");
-        dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2");
-        dbManager->AsyncGetRecentMatchHistory("Steam|A", 20);
-        dbManager->AsyncGetRecentMatchHistory("Steam|B", 20);
-        dbManager->AsyncGetRecentMatchHistory("Steam|A", 20);
+        auto& lifetime = dbManager->LifetimeMmrModel();
+        auto& recent = dbManager->RecentMatchesModel();
+        lifetime.Use(LifetimeMmrKey::View{"Steam|A", "2v2"});
+        lifetime.Use(LifetimeMmrKey::View{"Steam|B", "1v1"});
+        lifetime.Use(LifetimeMmrKey::View{"Steam|A", "2v2"});
+        recent.Use(RecentMatchesKey::View{"Steam|A", 20});
+        recent.Use(RecentMatchesKey::View{"Steam|B", 10});
+        recent.Use(RecentMatchesKey::View{"Steam|A", 20});
         dbManager->AccountStatsModel().Use("Steam|A");
         dbManager->AccountStatsModel().Use("Steam|B");
         dbManager->AccountStatsModel().Use("Steam|A");
@@ -195,12 +198,15 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
                               });
     const auto account = dbManager->AccountStatsModel().Read().value;
     const auto insights = blocked ? LoadInsights("Steam|A") : nullptr;
-    dbManager.reset();
     ASSERT_TRUE(blocked);
-    EXPECT_EQ(sessionState->history.GetSnapshot()->lifetimeMmr->ratings, std::vector<float>{1200.0f});
-    const auto history = sessionState->history.GetSnapshot();
-    ASSERT_EQ(history->recentSavedMatches.size(), 1u);
-    EXPECT_EQ(history->recentSavedMatches.front().matchGuid, "selection-a");
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return dbManager->LifetimeMmrModel().Read().state == database::ReadState::Ready &&
+               dbManager->RecentMatchesModel().Read().state == database::ReadState::Ready;
+    }));
+    EXPECT_EQ(dbManager->LifetimeMmrModel().Read().value->ratings, std::vector<float>{1200.0f});
+    const auto history = dbManager->RecentMatchesModel().Read().value;
+    ASSERT_EQ(history->size(), 1u);
+    EXPECT_EQ(history->front().matchGuid, "selection-a");
     ASSERT_TRUE(accountReady && account);
     EXPECT_EQ(account->currentWins, 1);
     EXPECT_EQ(account->currentLosses, 0);
@@ -232,8 +238,8 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     if (blocked) {
         for (int i = 0; i < 101; ++i)
             dbManager->AsyncSetSetting("overload-fill", std::to_string(i));
-        EXPECT_FALSE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
-        EXPECT_FALSE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
+        EXPECT_EQ(dbManager->LifetimeMmrModel().Use(LifetimeMmrKey::View{"Steam|A", "2v2"}).state, database::ReadState::Failed);
+        EXPECT_EQ(dbManager->RecentMatchesModel().Use(RecentMatchesKey::View{"Steam|A", 20}).state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->AccountStatsModel().Use("Steam|A").state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->DetailedStatsSummaryModel().Use({}).state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->SeasonSummariesModel().Use("Steam|A").state, database::ReadState::Failed);
@@ -245,8 +251,12 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     release.set_value();
     ASSERT_TRUE(blocked);
     ASSERT_TRUE(WaitForTestCondition([&] { return dbManager->GetSetting("overload-barrier") == "done"; }));
-    EXPECT_TRUE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
-    EXPECT_TRUE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return dbManager->LifetimeMmrModel().Use(LifetimeMmrKey::View{"Steam|A", "2v2"}).state == database::ReadState::Ready &&
+               dbManager->RecentMatchesModel().Use(RecentMatchesKey::View{"Steam|A", 20}).state == database::ReadState::Ready;
+    }));
+    EXPECT_TRUE(dbManager->LifetimeMmrModel().Read().value->ratings.empty());
+    EXPECT_TRUE(dbManager->RecentMatchesModel().Read().value->empty());
 
     ASSERT_TRUE(WaitForTestCondition([&] {
         return dbManager->AccountStatsModel().Use("Steam|A").state == database::ReadState::Ready;
@@ -266,8 +276,6 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     }));
     EXPECT_TRUE(dbManager->MatchPageModel().Read().value->rows.empty());
     EXPECT_FALSE(dbManager->MatchDetailModel().Read().value->found);
-    dbManager.reset();
-    EXPECT_TRUE(sessionState->history.GetSnapshot()->recentSavedMatchesLoaded);
 }
 
 TEST_F(DatabaseManagerTest, StartupBackfillsUnlinkedMatchesBeforeInsightsLoads) {
@@ -826,8 +834,7 @@ TEST_F(DatabaseManagerTest, GetRecentMatchHistoryReturnsNewestSavedMatches) {
     saveMatch("guid_2", false, 2, 4, MmrCategory::TwoVTwo);
     saveMatch("guid_3", true, 5, 0, MmrCategory::Casual);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
 
     ASSERT_EQ(matches.size(), 3u);
     EXPECT_FALSE(matches[0].ranked);
@@ -868,8 +875,7 @@ TEST_F(DatabaseManagerTest, ExtraPlaylistSelectionDoesNotOverrideStandardArena) 
 
     dbManager->SaveMatch(snap);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
 
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_TRUE(matches[0].ranked);
@@ -903,8 +909,7 @@ TEST_F(DatabaseManagerTest, GraphSelectionDoesNotOverrideMatchMode) {
 
     dbManager->SaveMatch(snap);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_TRUE(matches[0].ranked);
     EXPECT_EQ(matches[0].mode, "Standard");
@@ -932,8 +937,7 @@ TEST_F(DatabaseManagerTest, ExtraArenaOverridesStandardPlayerCount) {
 
     dbManager->SaveMatch(snap);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
 
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_TRUE(matches[0].ranked);
@@ -977,16 +981,21 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     ASSERT_EQ(corrected->mmrContext.size(), 1u);
     EXPECT_EQ(corrected->mmrContext.front().teamAvg, 1211.0);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_EQ(matches[0].mmr, 1211);
 }
 
-TEST_F(DatabaseManagerTest, AsyncSaveRefreshesLifetimeGraphForSelectedPlaylist) {
+TEST_F(DatabaseManagerTest, AsyncSaveInvalidatesObservedLifetimeGraphForRosterAccount) {
     const std::string pid = "Steam|lifetime-history";
-    sessionState->liveMatch->SetLocalPrimaryId(pid);
-    sessionState->ui.graphMmrCategory.store(MmrCategory::OneVOne);
+    auto& lifetime = dbManager->LifetimeMmrModel();
+    auto& recent = dbManager->RecentMatchesModel();
+    lifetime.Use(LifetimeMmrKey::View{pid, "1v1"});
+    recent.Use(RecentMatchesKey::View{pid, 10});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return lifetime.Read().state == database::ReadState::Ready && recent.Read().state == database::ReadState::Ready;
+    }));
+    ASSERT_TRUE(lifetime.Read().value->ratings.empty());
 
     MatchSaveSnapshot snap;
     snap.arenaName = "DFH Stadium";
@@ -995,7 +1004,7 @@ TEST_F(DatabaseManagerTest, AsyncSaveRefreshesLifetimeGraphForSelectedPlaylist) 
     snap.myTeam = 0;
     snap.winnerTeam = 0;
     snap.validResult = true;
-    snap.myPrimaryId = pid;
+    snap.myPrimaryId = "Steam|recording-account";
     snap.roster[pid] = PlayerData{
         .primaryId = pid, .name = "Player", .team = 0, .mmr = 1400};
     dbManager->SaveMatch(snap);
@@ -1004,18 +1013,20 @@ TEST_F(DatabaseManagerTest, AsyncSaveRefreshesLifetimeGraphForSelectedPlaylist) 
     snap.playlistId = 10;
     snap.roster[pid].mmr = 1200;
     dbManager->AsyncSaveMatch(snap);
-    dbManager.reset();
-
-    const auto history = sessionState->history.GetSnapshot();
-    EXPECT_EQ(history->lifetimeMmr->ratings, std::vector<float>{1200.0f});
-    ASSERT_EQ(history->lifetimeMmr->timestamps.size(), 1u);
-    EXPECT_GT(history->lifetimeMmr->timestamps[0], 0);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto result = lifetime.Read();
+        const auto rows = recent.Read();
+        return result.state == database::ReadState::Ready && result.value->ratings == std::vector<float>{1200.0f} &&
+               rows.state == database::ReadState::Ready && rows.value->size() == 2;
+    }));
+    EXPECT_EQ(recent.Read().value->front().matchGuid, "lifetime-duel");
+    const auto result = lifetime.Read().value;
+    ASSERT_EQ(result->timestamps.size(), 1u);
+    EXPECT_GT(result->timestamps[0], 0);
 }
 
-TEST_F(DatabaseManagerTest, ConfirmedMmrRefreshReplacesPendingHistoryPlaceholder) {
+TEST_F(DatabaseManagerTest, PostMatchMmrCorrectionInvalidatesBothHistorySlots) {
     const std::string pid = "Steam|pending-history";
-    sessionState->liveMatch->SetLocalPrimaryId(pid);
-    sessionState->ui.graphMmrCategory.store(MmrCategory::OneVOne);
     MatchSaveSnapshot snap;
     snap.arenaName = "DFH Stadium";
     snap.matchGuid = "pending-history-db-guid";
@@ -1038,41 +1049,29 @@ TEST_F(DatabaseManagerTest, ConfirmedMmrRefreshReplacesPendingHistoryPlaceholder
         .team = 1,
         .mmr = 1190};
 
-    sessionState->history.Mutate([&](auto& history) {
-        SessionMatchSummary pending;
-        pending.matchGuid = snap.matchGuid;
-        pending.mode = "Duel";
-        pending.ourScore = 4;
-        pending.theirScore = 2;
-        pending.pendingTrackerConfirmation = true;
-        history.pendingRecentMatches.push_back(std::move(pending));
-    });
-
+    auto& recent = dbManager->RecentMatchesModel();
+    auto& lifetime = dbManager->LifetimeMmrModel();
     dbManager->SaveMatch(snap);
-    dbManager->AsyncUpdateMatchPlayerMmr(
-        snap.matchGuid, pid, 1211);
-    dbManager->AsyncSetSetting(
-        "pending_history_barrier", "complete");
+    recent.Use(RecentMatchesKey::View{pid, 10});
+    lifetime.Use(LifetimeMmrKey::View{pid, "1v1"});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    }));
+    const auto original = lifetime.Read().value;
+    EXPECT_EQ(original->ratings, std::vector<float>{1200.0f});
 
-    for (int attempt = 0;
-         attempt < 200 &&
-         dbManager->GetSetting("pending_history_barrier", "") !=
-             "complete";
-         ++attempt) {
-        std::this_thread::sleep_for(
-            std::chrono::milliseconds(5));
-    }
-    ASSERT_EQ(
-        dbManager->GetSetting("pending_history_barrier", ""),
-        "complete");
-
-    const auto history = sessionState->history.GetSnapshot();
-    EXPECT_TRUE(history->pendingRecentMatches.empty());
-    ASSERT_EQ(history->recentSavedMatches.size(), 1u);
-    EXPECT_EQ(history->recentSavedMatches[0].matchGuid, snap.matchGuid);
-    EXPECT_EQ(history->recentSavedMatches[0].mmr, 1211);
-    EXPECT_FALSE(history->recentSavedMatches[0].pendingTrackerConfirmation);
-    EXPECT_EQ(history->lifetimeMmr->ratings, std::vector<float>{1211.0f});
+    dbManager->AsyncUpdateMatchPlayerMmr(snap.matchGuid, pid, 1211);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto rows = recent.Read();
+        const auto series = lifetime.Read();
+        return rows.state == database::ReadState::Ready && !rows.value->empty() && rows.value->front().mmr == 1211 &&
+               series.state == database::ReadState::Ready && series.value->ratings == std::vector<float>{1211.0f};
+    }));
+    const auto rows = recent.Read().value;
+    ASSERT_EQ(rows->size(), 1u);
+    EXPECT_EQ(rows->front().matchGuid, snap.matchGuid);
+    EXPECT_FALSE(rows->front().mmrEstimated);
+    EXPECT_EQ(original->ratings, std::vector<float>{1200.0f});
 }
 
 TEST_F(DatabaseManagerTest, AsyncSavePublishesOrderedStreakForObservedParticipant) {
@@ -1189,8 +1188,7 @@ TEST_F(DatabaseManagerTest, EarlyLossPersistsOnceBeforeFollowingWin) {
     EXPECT_EQ(longestWins, 3);
     EXPECT_EQ(longestLosses, 1);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
+    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
     ASSERT_EQ(matches.size(), 5u);
     EXPECT_TRUE(matches[0].win);
     EXPECT_FALSE(matches[1].win);
@@ -1217,6 +1215,10 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchIsExcludedFromStreakUntilConfir
     };
     auto& account = dbManager->AccountStatsModel();
     auto& summary = dbManager->DetailedStatsSummaryModel();
+    auto& recent = dbManager->RecentMatchesModel();
+    auto& lifetime = dbManager->LifetimeMmrModel();
+    recent.Use(RecentMatchesKey::View{pid, 10});
+    lifetime.Use(LifetimeMmrKey::View{pid, "2v2"});
     account.Use(pid);
     summary.Use({});
     ASSERT_TRUE(WaitForTestCondition([&] {
@@ -1237,11 +1239,20 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchIsExcludedFromStreakUntilConfir
     EXPECT_EQ(account.Read().revision, beforePending.revision);
     ASSERT_TRUE(WaitForTestCondition([&] { return summary.Read().state == database::ReadState::Ready; }));
     const auto afterPending = summary.Read();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    }));
+    const auto pendingRecent = recent.Read();
+    const auto pendingLifetime = lifetime.Read();
+    ASSERT_EQ(pendingRecent.value->size(), 3u);
+    EXPECT_FALSE(pendingRecent.value->front().win);
     ASSERT_TRUE(afterPending.value);
     EXPECT_EQ(afterPending.value->matchCount, 3);
 
     dbManager->SaveMatch(provisional);
     EXPECT_EQ(summary.Read().revision, afterPending.revision);
+    EXPECT_EQ(recent.Read().revision, pendingRecent.revision);
+    EXPECT_EQ(lifetime.Read().revision, pendingLifetime.revision);
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
                            "CREATE TEMP TRIGGER reject_stats BEFORE INSERT ON MatchLocalStats "
                            "BEGIN SELECT RAISE(ABORT, 'test rollback'); END;",
@@ -1251,20 +1262,23 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchIsExcludedFromStreakUntilConfir
     EXPECT_EQ(account.Read().revision, beforePending.revision);
     EXPECT_EQ(summary.Read().revision, afterPending.revision);
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), "DROP TRIGGER reject_stats;", nullptr, nullptr, nullptr), SQLITE_OK);
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
-    ASSERT_EQ(matches.size(), 3u);
+    EXPECT_EQ(recent.Read().revision, pendingRecent.revision);
+    EXPECT_EQ(lifetime.Read().revision, pendingLifetime.revision);
 
     dbManager->SaveMatch(makeMatch("pending-destroyed", true, baseTimeMs + 3000));
     ASSERT_TRUE(WaitForTestCondition([&] { return account.Read().state == database::ReadState::Ready; }));
     const auto confirmed = account.Read();
     ASSERT_TRUE(confirmed.value);
     EXPECT_EQ(confirmed.value->currentWins, 1);
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
-    ASSERT_EQ(matches.size(), 3u);
-    EXPECT_EQ(matches[0].matchGuid, "pending-destroyed");
-    EXPECT_TRUE(matches[0].win);
-    EXPECT_EQ(matches[0].ourScore, 4);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    }));
+    const auto matches = recent.Read().value;
+    ASSERT_EQ(matches->size(), 3u);
+    EXPECT_EQ(matches->front().matchGuid, "pending-destroyed");
+    EXPECT_TRUE(matches->front().win);
+    EXPECT_EQ(matches->front().ourScore, 4);
+    EXPECT_GT(lifetime.Read().revision, pendingLifetime.revision);
 
     dbManager->SaveMatch(makeMatch("pending-destroyed", false, baseTimeMs + 3000));
     EXPECT_EQ(account.Read().revision, confirmed.revision);
@@ -1283,6 +1297,10 @@ TEST_F(DatabaseManagerTest, VoidConfirmationRemovesPendingDestroyedMatch) {
     snap.score[0] = 3;
     snap.myPrimaryId = pid;
     snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player", .team = 0, .mmr = 1000};
+    auto& recent = dbManager->RecentMatchesModel();
+    auto& lifetime = dbManager->LifetimeMmrModel();
+    recent.Use(RecentMatchesKey::View{pid, 10});
+    lifetime.Use(LifetimeMmrKey::View{pid, "2v2"});
     auto& summary = dbManager->DetailedStatsSummaryModel();
     summary.Use({});
     ASSERT_TRUE(WaitForTestCondition([&] { return summary.Read().state == database::ReadState::Ready; }));
@@ -1290,6 +1308,11 @@ TEST_F(DatabaseManagerTest, VoidConfirmationRemovesPendingDestroyedMatch) {
     ASSERT_TRUE(WaitForTestCondition([&] { return summary.Read().state == database::ReadState::Ready; }));
     ASSERT_TRUE(summary.Read().value);
     EXPECT_EQ(summary.Read().value->matchCount, 1);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    }));
+    ASSERT_EQ(recent.Read().value->size(), 1u);
+    EXPECT_EQ(lifetime.Read().value->ratings, std::vector<float>{1000.0f});
 
     snap.resultPending = false;
     snap.validResult = false;
@@ -1299,9 +1322,11 @@ TEST_F(DatabaseManagerTest, VoidConfirmationRemovesPendingDestroyedMatch) {
     ASSERT_TRUE(summary.Read().value);
     EXPECT_EQ(summary.Read().value->matchCount, 0);
 
-    std::vector<SessionMatchSummary> matches;
-    dbManager->GetRecentMatchHistory(pid, matches, 10);
-    EXPECT_TRUE(matches.empty());
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    }));
+    EXPECT_TRUE(recent.Read().value->empty());
+    EXPECT_TRUE(lifetime.Read().value->ratings.empty());
 }
 
 static void RemoveTestDbFiles(const std::string& base) {
@@ -1379,6 +1404,16 @@ TEST_F(DatabaseManagerTest, MergeDatabaseImportsMatchesAndPlayers) {
     int wins = 0, losses = 0, games = 0;
     dbManager->GetGamemodeStats(pid, "1v1", wins, losses, games);
     EXPECT_EQ(games, 0);
+    auto& recent = dbManager->RecentMatchesModel();
+    auto& lifetime = dbManager->LifetimeMmrModel();
+    recent.Use(RecentMatchesKey::View{pid, 10});
+    lifetime.Use(LifetimeMmrKey::View{pid, "1v1"});
+    const auto historyReady = [&] {
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+    };
+    ASSERT_TRUE(WaitForTestCondition(historyReady));
+    EXPECT_TRUE(recent.Read().value->empty());
+    EXPECT_TRUE(lifetime.Read().value->ratings.empty());
 
     auto mergeResult = dbManager->MergeDatabase(sourcePath);
     EXPECT_TRUE(mergeResult.success);
@@ -1391,9 +1426,14 @@ TEST_F(DatabaseManagerTest, MergeDatabaseImportsMatchesAndPlayers) {
     EXPECT_EQ(wins, 1);
     EXPECT_EQ(losses, 1);
 
-    std::vector<SessionMatchSummary> recent;
-    dbManager->GetRecentMatchHistory(pid, recent, 10);
-    EXPECT_EQ(recent.size(), 2u);
+    ASSERT_TRUE(WaitForTestCondition(historyReady));
+    EXPECT_EQ(recent.Read().value->size(), 2u);
+    EXPECT_EQ(lifetime.Read().value->ratings, (std::vector<float>{1100.0f, 1090.0f}));
+    std::string error;
+    ASSERT_TRUE(dbManager->DeleteLocalMatchHistory(error)) << error;
+    ASSERT_TRUE(WaitForTestCondition(historyReady));
+    EXPECT_TRUE(recent.Read().value->empty());
+    EXPECT_TRUE(lifetime.Read().value->ratings.empty());
     RemoveTestDbFiles(sourcePath);
 }
 
@@ -1859,8 +1899,7 @@ TEST_F(DatabaseManagerTest, MigrationV2FailureRollsBackAndKeepsRunningOnV1Tables
         snap.roster["Steam|v1user"] = PlayerData{.primaryId = "Steam|v1user", .name = "Player", .team = 0, .mmr = 1000, .goals = 2};
         db->SaveMatch(snap);
 
-        std::vector<SessionMatchSummary> recent;
-        db->GetRecentMatchHistory("Steam|v1user", recent, 10);
+        const auto recent = ReadStoredRecentMatches(*db, "Steam|v1user", 10);
         ASSERT_EQ(recent.size(), 1u);
         EXPECT_EQ(recent[0].matchGuid, "v1-fallback-guid");
         EXPECT_TRUE(db->GetPlayerStatSeries("Steam|v1user").empty());
@@ -1957,14 +1996,12 @@ TEST_F(DatabaseManagerTest, GetRecentMatchHistoryExcludesMatchesAccountDidNotPla
     saveForAccount("match-b-1", accountB);
     saveForAccount("match-a-2", accountA);
 
-    std::vector<SessionMatchSummary> matchesA;
-    dbManager->GetRecentMatchHistory(accountA, matchesA, 10);
+    const auto matchesA = ReadStoredRecentMatches(*dbManager, accountA, 10);
     ASSERT_EQ(matchesA.size(), 2u);
     EXPECT_EQ(matchesA[0].matchGuid, "match-a-2");
     EXPECT_EQ(matchesA[1].matchGuid, "match-a-1");
 
-    std::vector<SessionMatchSummary> matchesB;
-    dbManager->GetRecentMatchHistory(accountB, matchesB, 10);
+    const auto matchesB = ReadStoredRecentMatches(*dbManager, accountB, 10);
     ASSERT_EQ(matchesB.size(), 1u);
     EXPECT_EQ(matchesB[0].matchGuid, "match-b-1");
 }

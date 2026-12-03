@@ -34,11 +34,6 @@
           ]
         },
         {
-          "action": "FetchLifetimeHistory",
-          "category": "2v2",
-          "primaryId": "steam|76561198000000001"
-        },
-        {
           "action": "FetchMmrQueue",
           "players": [
             "steam|76561198000000001",
@@ -111,11 +106,6 @@
             2,
             0
           ]
-        },
-        {
-          "action": "FetchLifetimeHistory",
-          "category": "2v2",
-          "primaryId": "steam|76561198000000001"
         },
         {
           "action": "FetchMmrQueue",

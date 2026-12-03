@@ -32,7 +32,6 @@ ReducerContext MakeReducerContext(const UIState& ui, const ReducerSettings& sett
         .config = settings,
         .rosterMmrCategory = ui.rosterMmrCategory.load(std::memory_order_relaxed),
         .rankProgressMmrCategory = ui.rankProgressMmrCategory.load(std::memory_order_relaxed),
-        .graphMmrCategory = ui.graphMmrCategory.load(std::memory_order_relaxed),
         .graphManualMatchGeneration = ui.graphManualMatchGeneration.load(std::memory_order_relaxed)};
 }
 

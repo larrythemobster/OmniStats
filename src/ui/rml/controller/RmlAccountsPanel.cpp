@@ -135,7 +135,6 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
             if (!m_state) return true;
             m_state->history.SetGraphAccount(selectedId == EffectivePrimaryId() ? "" : selectedId, true);
             m_state->ui.graphOffset.store(0);
-            m_lastLifetimeHistoryPrimaryId.clear();
             if (!m_config.second_monitor_mode) {
                 m_state->ui.showMenu.store(false);
                 m_state->ui.showSessionView.store(true);

@@ -151,14 +151,8 @@ TEST_F(InputManagerActionTest, LifetimeHotkeySwitchesTheGraphWithoutOpeningCards
 TEST_F(InputManagerActionTest, PanHotkeysScrollGraphWindow) {
     m_state->ui.showSessionView.store(true);
     m_state->ui.showGraphView.store(true);
-    m_state->history.Mutate([](auto& history) {
-        history.showLifetimeGraph = true;
-        stores::LifetimeMmrSeries series;
-        for (int i = 0; i < 40; ++i) {
-            series.ratings.push_back(1000.0f + static_cast<float>(i));
-        }
-        history.lifetimeMmr = std::make_shared<const stores::LifetimeMmrSeries>(std::move(series));
-    });
+    m_state->history.SetShowLifetimeGraph(true);
+    m_state->ui.lifetimeGraphPointCount.store(40);
     EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
 
     // Pan older (left)

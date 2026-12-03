@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "../TestWait.hpp"
+#include "../database/HistoryTestQueries.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "network/api/StatsClient.hpp"
@@ -362,40 +363,16 @@ TEST_F(OmniStatsPipelineTest, MatchEndedFollowedByMatchDestroyedDoesNotDoubleSav
         }
     })");
 
-    // Wait for the async database write to complete
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
-    // Verify session totals and recent history size
-    {
-        EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.wins, 1);
-        EXPECT_EQ(session->history.GetSnapshot()->recentSavedMatches.size(), 1);
-    }
-
-    // Check DB to verify there is only 1 match record
-    {
-        std::vector<SessionMatchSummary> matches;
-        db->GetRecentMatchHistory("steam|76561198000000001", matches, 5);
-        EXPECT_EQ(matches.size(), 1);
-    }
+    ASSERT_TRUE(WaitForDatabase("pipeline_first_save"));
+    EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.wins, 1);
+    EXPECT_EQ(ReadStoredRecentMatches(*db, "steam|76561198000000001").size(), 1u);
 
     // 5. Match Destroyed (Back to Menu)
     client->HandleLine(R"({"Event": "MatchDestroyed", "Data": {"MatchGuid":"double-save-pipeline-guid"}})");
 
-    // Wait again to make sure no second save was enqueued/processed
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-
-    // Verify no second save, no second win, no duplicate recent saved match
-    {
-        EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.wins, 1);
-        EXPECT_EQ(session->history.GetSnapshot()->recentSavedMatches.size(), 1);
-    }
-
-    // Check DB to verify there is still only 1 match record
-    {
-        std::vector<SessionMatchSummary> matches;
-        db->GetRecentMatchHistory("steam|76561198000000001", matches, 5);
-        EXPECT_EQ(matches.size(), 1);
-    }
+    ASSERT_TRUE(WaitForDatabase("pipeline_after_destroy"));
+    EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.wins, 1);
+    EXPECT_EQ(ReadStoredRecentMatches(*db, "steam|76561198000000001").size(), 1u);
 }
 
 TEST_F(
@@ -437,9 +414,7 @@ TEST_F(
     ASSERT_TRUE(WaitForDatabase(
         "pipeline_replay_forfeit_barrier"));
 
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(
-        "steam|76561198000000001", matches, 5);
+    const auto matches = ReadStoredRecentMatches(*db, "steam|76561198000000001");
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_FALSE(matches[0].win);
     ASSERT_TRUE(WaitForTestCondition([&] { return account.Read().state == database::ReadState::Ready; }));
@@ -462,10 +437,7 @@ TEST_F(
     ASSERT_TRUE(WaitForDatabase(
         "pipeline_replay_forfeit_duplicate_barrier"));
 
-    matches.clear();
-    db->GetRecentMatchHistory(
-        "steam|76561198000000001", matches, 5);
-    EXPECT_EQ(matches.size(), 1u);
+    EXPECT_EQ(ReadStoredRecentMatches(*db, "steam|76561198000000001").size(), 1u);
     EXPECT_EQ(
         fetcher->PlaylistMatchPoints("1v1").size(),
         1u);
@@ -522,9 +494,7 @@ TEST_F(
         fetcher->HasPendingDestroyedMatch(
             "pipeline-catch-up-a"));
 
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(
-        "steam|76561198000000001", matches, 5);
+    const auto matches = ReadStoredRecentMatches(*db, "steam|76561198000000001");
     ASSERT_EQ(matches.size(), 2u);
     EXPECT_TRUE(matches[0].win);
     EXPECT_FALSE(matches[1].win);
@@ -601,12 +571,9 @@ TEST_F(
     {
         EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.wins, 2);
         EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.losses, 0);
-        EXPECT_EQ(session->history.GetSnapshot()->recentSavedMatches.size(), 2u);
     }
 
-    std::vector<SessionMatchSummary> matches;
-    db->GetRecentMatchHistory(
-        "steam|76561198000000001", matches, 5);
+    const auto matches = ReadStoredRecentMatches(*db, "steam|76561198000000001");
     ASSERT_EQ(matches.size(), 2u);
     sqlite3_stmt* stmt = nullptr;
     ASSERT_EQ(

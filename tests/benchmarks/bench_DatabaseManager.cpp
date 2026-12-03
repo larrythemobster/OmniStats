@@ -1,5 +1,6 @@
 #include <benchmark/benchmark.h>
 #include "database/DatabaseManager.hpp"
+#include "database/repository/HistoryRepository.hpp"
 #include "core/state/SessionState.hpp"
 #include <memory>
 #include <sqlite3.h>
@@ -72,11 +73,12 @@ static void BM_QueryMmrHistory(benchmark::State& state) {
     }
     sqlite3_exec(db, "COMMIT TRANSACTION;", nullptr, nullptr, nullptr);
 
-    std::vector<int64_t> outX;
-    std::vector<float> outY;
+    auto reader = database::sqlite::Connection::OpenReadOnly(db_path);
     for (auto _ : state) {
-        dbManager->GetLifetimeMmrHistory("user123", "2v2", outX, outY);
+        auto series = database::repository::HistoryRepository::GetLifetimeMmrHistory(reader, "user123", "2v2");
+        benchmark::DoNotOptimize(series);
     }
+    reader.Close();
     dbManager.reset();
     std::filesystem::remove(db_path);
 }

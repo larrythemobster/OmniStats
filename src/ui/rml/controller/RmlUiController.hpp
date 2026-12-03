@@ -218,10 +218,8 @@ class RmlUiController final : public Rml::EventListener {
     };
 
     void SnapshotState();
-    void RefreshAsyncData();
-    void InvalidateHistoryRequests();
-    void ResetHistoryCaches(bool historyLoaded);
-    std::string EffectivePrimaryId() const {
+    void ResetHistoryOverlay(bool clearGraphAccount);
+    const std::string& EffectivePrimaryId() const {
         return m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
     }
     void UpdateInputCapture();
@@ -410,6 +408,8 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastRenderedRosterMetadataVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
     uint64_t m_lastRenderedHistoryVersion = 0;
+    uint64_t m_lastRenderedRecentMatchesRevision = 0;
+    uint64_t m_lastRenderedLifetimeMmrRevision = 0;
     uint64_t m_lastRenderedAccountStatsRevision = 0;
     uint64_t m_lastAccountStatusVersion = 0;
     bool m_lastStatsApiConnected = false;
@@ -440,12 +440,6 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastGamemodeBreakdownHash = 0;
     bool m_hasGamemodeBreakdownHash = false;
 
-    std::string m_lastLifetimeHistoryPrimaryId;
-    MmrCategory m_lastLifetimeHistoryCategory = MmrCategory::Best;
-    std::string m_lastRecentMatchHistoryPrimaryId;
-    int m_lastRecentMatchHistoryLimit = 0;
-
-    int64_t m_nextAsyncDataRetryMs = 0;
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_showBallchasingToken = false;
     bool m_showCardDetails = false;

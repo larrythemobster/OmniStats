@@ -42,8 +42,8 @@ namespace {
     };
 }
 
-DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHooks hooks)
-    : m_state(std::move(state)), m_hooks(std::move(hooks)),
+DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state)
+    : m_state(std::move(state)),
       m_accountStats(m_jobQueue, "account_stats", [this](const AccountStatsKey& key) {
           auto read = ReadConnection();
           return repository::HistoryRepository::LoadAccountStats(read.Get(), key.account);
@@ -86,6 +86,16 @@ DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHo
           else
               GetMatchDetailByGuid(std::get<std::string>(key.match), detail, key.account);
           return detail;
+      }),
+      m_recentMatches(m_jobQueue, "recent_matches", [this](const RecentMatchesKey& key) {
+          if (key.account.empty()) return std::vector<SessionMatchSummary>{};
+          auto read = ReadConnection();
+          return repository::HistoryRepository::GetRecentMatchHistory(read.Get(), key.account, key.limit);
+      }),
+      m_lifetimeMmr(m_jobQueue, "lifetime_mmr", [this](const LifetimeMmrKey& key) {
+          if (key.account.empty()) return LifetimeMmrSeries{};
+          auto read = ReadConnection();
+          return repository::HistoryRepository::GetLifetimeMmrHistory(read.Get(), key.account, key.playlist);
       }) {}
 
 DatabaseManager::~DatabaseManager() {
@@ -171,12 +181,14 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
         const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables);
         if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
-            if (!snapshot.resultPending) {
-                const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
-                const bool affectsSeason = !PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId) ||
-                                           (playlist && playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked);
-                for (const auto& [id, player] : snapshot.roster) {
-                    if (player.primaryId.empty()) continue;
+            const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
+            const bool affectsSeason = !PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId) ||
+                                       (playlist && playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked);
+            for (const auto& [id, player] : snapshot.roster) {
+                if (player.primaryId.empty()) continue;
+                m_recentMatches.Invalidate(player.primaryId);
+                m_lifetimeMmr.Invalidate(player.primaryId);
+                if (!snapshot.resultPending) {
                     m_accountStats.Invalidate(player.primaryId);
                     m_insights.Invalidate(player.primaryId);
                     m_matchPage.Invalidate(MatchPageAccount{player.primaryId});
@@ -202,6 +214,8 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
         }
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             m_seasonSummaries.InvalidateAll();
+            m_recentMatches.InvalidateAll();
+            m_lifetimeMmr.InvalidateAll();
         }
         if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
@@ -219,23 +233,9 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
     }
 }
 
-void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int limit) {
-    if (!m_state) return;
-    const int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
-    if (const auto requestId = m_state->history.RecentMatchesRefreshRequest(primaryId, rowLimit, !primaryId.empty() && LiveAccount() == primaryId)) {
-        std::vector<SessionMatchSummary> matches;
-        GetRecentMatchHistory(primaryId, matches, rowLimit);
-        m_state->history.PublishRecentMatches(*requestId, std::move(matches));
-    }
-    RefreshLifetimeMmrSync(primaryId);
-}
-
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
     if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot)]() {
             SaveMatch(snap);
-            ConfigData conf = Config::Read();
-            std::string primaryId = snap.myPrimaryId.empty() ? conf.last_primary_id : snap.myPrimaryId;
-            RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
         },
                             DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue match save during shutdown.\n";
@@ -250,6 +250,8 @@ bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const s
     m_insights.InvalidateAll();
     m_matchPage.Invalidate(MatchPageAccount{primaryId});
     m_matchDetail.InvalidateAll();
+    m_recentMatches.Invalidate(primaryId);
+    m_lifetimeMmr.Invalidate(primaryId);
     return true;
 }
 
@@ -261,13 +263,8 @@ void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::stri
                               primaryId = std::move(primaryId),
                               mmr,
                               estimated]() {
-        if (!UpdateMatchPlayerMmr(matchGuid, primaryId, mmr, estimated)) {
+        if (!UpdateMatchPlayerMmr(matchGuid, primaryId, mmr, estimated))
             std::cout << "[Database] Post-match MMR update found no saved row for match GUID.\n";
-            return;
-        }
-
-        ConfigData conf = Config::Read();
-        RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
     },
                              DbJobPriority::Critical);
 }
@@ -370,72 +367,6 @@ SessionRecap DatabaseManager::GetSession(int64_t id) {
     return repository::SessionRepository::GetSession(read.Get(), id);
 }
 
-void DatabaseManager::GetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, std::vector<int64_t>& outX, std::vector<float>& outY, std::vector<bool>* estimated) {
-    auto read = ReadConnection();
-    repository::HistoryRepository::GetLifetimeMmrHistory(read.Get(), primaryId, playlist, outX, outY, estimated);
-}
-
-void DatabaseManager::RefreshLifetimeMmrSync(const std::string& primaryId) {
-    if (!m_state || primaryId.empty()) return;
-    const auto live = m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
-    if (live && !live->myPrimaryId.empty()) {
-        if (primaryId != live->myPrimaryId) return;
-    } else if (primaryId != Config::Read().last_primary_id) {
-        return;
-    }
-
-    const auto playlist = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
-    const auto requestId = m_state->history.LifetimeMmrRefreshRequest(primaryId, playlist);
-    if (!requestId) return;
-
-    std::vector<int64_t> x;
-    std::vector<float> y;
-    std::vector<bool> estimated;
-    GetLifetimeMmrHistory(primaryId, playlist, x, y, &estimated);
-    m_state->history.PublishLifetimeMmr(*requestId, std::move(x), std::move(y), std::move(estimated));
-}
-
-bool DatabaseManager::AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, bool refreshOnly) {
-    if (primaryId.empty()) return false;
-    std::string pid = primaryId;
-    std::string pl = playlist;
-
-    if (m_hooks.onAsyncGetLifetimeMmr) {
-        m_hooks.onAsyncGetLifetimeMmr(pid, pl);
-    }
-
-    if (!m_state) return false;
-    const auto request = refreshOnly ? m_state->history.LifetimeMmrRefreshRequest(pid, pl)
-                                     : std::optional<uint64_t>(m_state->history.RequestLifetimeMmr(pid, pl));
-    if (!request) return false;
-    const auto requestId = *request;
-    return m_jobQueue.Enqueue([this, pid, pl, requestId]() {
-        std::vector<int64_t> tempX;
-        std::vector<float> tempY;
-        std::vector<bool> estimated;
-        GetLifetimeMmrHistory(pid, pl, tempX, tempY, &estimated);
-        m_state->history.PublishLifetimeMmr(requestId, std::move(tempX), std::move(tempY), std::move(estimated));
-    },
-                              DbJobPriority::Coalescable, "lifetime:" + std::to_string(requestId));
-}
-
-void DatabaseManager::GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit) {
-    auto read = ReadConnection();
-    repository::HistoryRepository::GetRecentMatchHistory(read.Get(), primaryId, outMatches, limit);
-}
-
-bool DatabaseManager::AsyncGetRecentMatchHistory(const std::string& primaryId, int limit) {
-    if (!m_state) return false;
-    const int rowLimit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
-    const auto requestId = m_state->history.RequestRecentMatches(primaryId, rowLimit);
-    return m_jobQueue.Enqueue([this, pid = primaryId, rowLimit, requestId]() {
-        std::vector<SessionMatchSummary> matches;
-        GetRecentMatchHistory(pid, matches, rowLimit);
-        m_state->history.PublishRecentMatches(requestId, std::move(matches));
-    },
-                              DbJobPriority::Coalescable, "recent_matches:" + std::to_string(requestId));
-}
-
 std::optional<PersonRecord> DatabaseManager::GetPlayerEncounterRecord(const std::string& account, const std::string& primaryId) {
     auto read = ReadConnection();
     return repository::HistoryRepository::GetPlayerEncounterRecord(read.Get(), account, primaryId);
@@ -499,6 +430,8 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
         m_insights.InvalidateAll();
         m_matchPage.InvalidateAll();
         m_matchDetail.InvalidateAll();
+        m_recentMatches.InvalidateAll();
+        m_lifetimeMmr.InvalidateAll();
     }
     return ok;
 }
@@ -512,6 +445,8 @@ DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
     if (result.matchesCommitted) {
         InvalidateHistoryStats();
         m_insights.InvalidateAll();
+        m_recentMatches.InvalidateAll();
+        m_lifetimeMmr.InvalidateAll();
     }
     if (result.success || result.matchesCommitted) {
         m_matchPage.InvalidateAll();

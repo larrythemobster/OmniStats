@@ -71,9 +71,6 @@ void EffectRouter::Route(SideEffects&& effects,
     if (effects.pushDiscord && discordManager) {
         discordManager->PushPresenceUpdate(effects.discordSnapshot);
     }
-    if (effects.fetchLifetimeHistory && dbManager) {
-        dbManager->AsyncGetLifetimeMmrHistory(effects.lifetimePrimaryId, effects.lifetimeCategory, true);
-    }
     for (const auto& [pid, name] : effects.fetchMmrQueue) {
         if (mmrFetcher) mmrFetcher->Enqueue(pid, name);
     }

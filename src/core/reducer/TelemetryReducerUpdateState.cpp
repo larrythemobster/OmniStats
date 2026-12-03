@@ -361,12 +361,6 @@ namespace TelemetryReducerDetail {
                 state.identityCandidates.clear();
                 state.missedMyIdCount = 0;
             }
-            const std::string lifetimeCategory = MmrCategoryToString(ctx.graphMmrCategory);
-            const auto requestAccountRefresh = [&](const std::string& primaryId) {
-                effects.fetchLifetimeHistory = true;
-                effects.lifetimePrimaryId = primaryId;
-                effects.lifetimeCategory = lifetimeCategory;
-            };
             const auto adoptIdentity = [&](const std::string& primaryId) {
                 rosterMetadataChanged = true;
                 state.myPrimaryId = primaryId;
@@ -386,7 +380,6 @@ namespace TelemetryReducerDetail {
                         effects.fetchMmrQueue.emplace_back(primaryId, self.name);
                     }
                 }
-                requestAccountRefresh(primaryId);
                 RequeueEncounterRecords(state, effects);
             };
 
@@ -406,7 +399,6 @@ namespace TelemetryReducerDetail {
                     seenMyIdInLobby = true;
                     if (state.myTeam == -1) {
                         state.myTeam = p.team;
-                        requestAccountRefresh(mySavedId);
                     }
                 }
             }

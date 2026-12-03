@@ -646,20 +646,6 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     EXPECT_FALSE(controller.WantsAttention());
 
     // 5. Previous Games widget has "View all" and row click action, and Match Summary has "Details"
-    state->history.Mutate([](auto& history) {
-        SessionMatchSummary recent;
-        recent.matchId = 2;
-        recent.matchGuid = "ui-hist-guid-2";
-        recent.mode = "Doubles";
-        recent.ranked = true;
-        recent.ourScore = 1;
-        recent.theirScore = 2;
-        recent.mmr = 1209;
-        recent.win = false;
-        recent.endedAtUnix = 1'700'100'600LL;
-        history.recentSavedMatches = {recent};
-        history.recentSavedMatchesLoaded = true;
-    });
     controller.Update(Config::Read(), false);
     const std::string prevGamesHtml = RenderPreviousGames(controller);
     EXPECT_NE(prevGamesHtml.find("previous-games-view-all"), std::string::npos);

@@ -107,13 +107,6 @@ namespace omnistats::replay {
                                {"score", {snap.score[0], snap.score[1]}}});
         }
 
-        if (effects.fetchLifetimeHistory) {
-            summary.hasEffects = true;
-            actions.push_back({{"action", "FetchLifetimeHistory"},
-                               {"primaryId", effects.lifetimePrimaryId},
-                               {"category", effects.lifetimeCategory}});
-        }
-
         if (!effects.fetchMmrQueue.empty()) {
             summary.hasEffects = true;
             std::vector<std::string> pids;

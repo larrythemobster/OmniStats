@@ -22,13 +22,8 @@ static void ConfigureFromSavedIdentity(const std::shared_ptr<SessionState>& stat
             state->liveMatch->SetLocalPrimaryId(conf.last_primary_id);
         }
         if (dbManager) {
-            dbManager->AsyncGetLifetimeMmrHistory(conf.last_primary_id,
-                                                  MmrCategoryToString(state->ui.graphMmrCategory.load()));
             dbManager->AccountStatsModel().Invalidate(conf.last_primary_id);
         }
-    }
-    if (dbManager) {
-        dbManager->AsyncGetRecentMatchHistory(conf.last_primary_id, conf.previous_games_limit);
     }
 }
 
