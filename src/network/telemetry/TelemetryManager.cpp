@@ -134,8 +134,8 @@ void TelemetryManager::RecordMilestone(Milestone m) {
         pendingJson = DumpMaskToJson(m_pendingMask);
     }
 
-    if (m_db) {
-        m_db->AsyncSetSetting("milestones_pending", pendingJson);
+    if (const auto db = m_db.load(std::memory_order_acquire)) {
+        db->AsyncSetSetting("milestones_pending", pendingJson);
     }
 }
 
@@ -159,7 +159,8 @@ void TelemetryManager::RecordMatchTracked() {
     RecordMilestone(Milestone::FirstMatchTracked);
     std::lock_guard<std::mutex> lock(m_matchesMutex);
     ++m_unreportedMatches;
-    if (m_db) m_db->AsyncSetSetting(kUnreportedMatchesKey, std::to_string(m_unreportedMatches));
+    if (const auto db = m_db.load(std::memory_order_acquire))
+        db->AsyncSetSetting(kUnreportedMatchesKey, std::to_string(m_unreportedMatches));
 }
 
 void TelemetryManager::FlushPendingMilestones(bool isShutdown) {
@@ -217,9 +218,9 @@ void TelemetryManager::FlushPendingMilestones(bool isShutdown) {
             reportedJson = DumpMaskToJson(m_reportedMask);
             pendingJson = DumpMaskToJson(m_pendingMask);
         }
-        if (m_db) {
-            (void)m_db->SetSetting("milestones_reported", reportedJson);
-            (void)m_db->SetSetting("milestones_pending", pendingJson);
+        if (const auto db = m_db.load(std::memory_order_acquire)) {
+            (void)db->SetSetting("milestones_reported", reportedJson);
+            (void)db->SetSetting("milestones_pending", pendingJson);
         }
         std::cout << "[Telemetry] Flushed " << items.size() << " milestones (HTTP 200)\n";
     } else {
@@ -337,7 +338,8 @@ bool TelemetryManager::SendHeartbeatInternal(bool isShutdown) {
         if (matches > 0) {
             std::lock_guard<std::mutex> matchesLock(m_matchesMutex);
             m_unreportedMatches -= std::min(matches, m_unreportedMatches);
-            if (m_db) m_db->AsyncSetSetting(kUnreportedMatchesKey, std::to_string(m_unreportedMatches));
+            if (const auto db = m_db.load(std::memory_order_acquire))
+                db->AsyncSetSetting(kUnreportedMatchesKey, std::to_string(m_unreportedMatches));
         }
         std::cout << "[Telemetry] Heartbeat sent (HTTP 200, open_minutes " << accounting.open_minutes << ", matches " << matches << ")\n";
     } else {
@@ -362,7 +364,7 @@ void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db) {
     if (!db)
         return;
 
-    m_db = db;
+    m_db.store(db, std::memory_order_release);
     m_isTestMode = db->GetDatabasePath() == ":memory:";
     if (m_isTestMode) {
         std::cout << "[Telemetry] Test environment detected (:memory:). Live network transmissions disabled.\n";
@@ -472,7 +474,7 @@ void TelemetryManager::Shutdown() {
         m_workerThread.reset();
         std::cout << "[Telemetry] Worker thread joined.\n";
     }
-    if (m_db) {
+    if (m_db.load(std::memory_order_acquire)) {
         SendShutdownHeartbeat();
     }
 }

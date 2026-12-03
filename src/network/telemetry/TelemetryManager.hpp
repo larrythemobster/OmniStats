@@ -166,5 +166,5 @@ class TelemetryManager {
     // Saved matches not yet acknowledged by a heartbeat. Persisted under the mutex so queued writes land in order.
     std::mutex m_matchesMutex;
     uint32_t m_unreportedMatches = 0;
-    std::shared_ptr<DatabaseManager> m_db;
+    std::atomic<std::shared_ptr<DatabaseManager>> m_db;
 };
