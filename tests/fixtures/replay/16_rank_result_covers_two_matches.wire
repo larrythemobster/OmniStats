@@ -1,0 +1,11 @@
+1000	{"Event":"MatchCreated","Data":{"MatchGuid":"two-matches-a"}}
+1100	{"Event":"UpdateState","Data":{"Game":{"Arena":"stadium_p","PlaylistId":11,"Teams":[{"Score":0,"TeamNum":0},{"Score":0,"TeamNum":1}],"bReplay":false,"bSpectator":false},"Players":[{"Name":"Hero","PrimaryId":"steam|76561198000000001","TeamNum":0},{"Name":"Teammate","PrimaryId":"steam|76561198000000002","TeamNum":0},{"Name":"Opponent1","PrimaryId":"epic|opp1111","TeamNum":1},{"Name":"Opponent2","PrimaryId":"epic|opp2222","TeamNum":1}]}}
+1200	{"Event":"RoundStarted","Data":{}}
+1300	{"Event":"MatchEnded","Data":{"MatchGuid":"two-matches-a","Teams":[{"Score":1,"TeamNum":0},{"Score":0,"TeamNum":1}],"WinnerTeamNum":0}}
+1400	{"Event":"MatchDestroyed","Data":{"MatchGuid":"two-matches-a"}}
+2000	{"Event":"MatchCreated","Data":{"MatchGuid":"two-matches-b"}}
+2100	{"Event":"UpdateState","Data":{"Game":{"Arena":"stadium_p","PlaylistId":11,"Teams":[{"Score":0,"TeamNum":0},{"Score":0,"TeamNum":1}],"bReplay":false,"bSpectator":false},"Players":[{"Name":"Hero","PrimaryId":"steam|76561198000000001","TeamNum":0},{"Name":"Teammate","PrimaryId":"steam|76561198000000002","TeamNum":0},{"Name":"Opponent1","PrimaryId":"epic|opp1111","TeamNum":1},{"Name":"Opponent2","PrimaryId":"epic|opp2222","TeamNum":1}]}}
+2200	{"Event":"RoundStarted","Data":{}}
+2300	{"Event":"MatchEnded","Data":{"MatchGuid":"two-matches-b","Teams":[{"Score":1,"TeamNum":0},{"Score":0,"TeamNum":1}],"WinnerTeamNum":0}}
+2400	{"Event":"MatchDestroyed","Data":{"MatchGuid":"two-matches-b"}}
+2500	{"Event":"__RankResult__","Data":{"MatchGuid":"two-matches-b","Mmr":1220,"MatchesPlayed":22}}

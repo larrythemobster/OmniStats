@@ -143,6 +143,25 @@ namespace omnistats::replay {
         return summary;
     }
 
+    static ReducerContext MakeReplayReducerContext(const ReplayPipelineContext& ctx) {
+        ReducerContext reducerContext = MakeReducerContext(ctx.state->ui);
+        reducerContext.nowMs = ctx.currentClockMs > 0 ? ctx.currentClockMs : 1;
+        reducerContext.nowSeconds = static_cast<double>(ctx.currentClockMs) / 1000.0;
+        return reducerContext;
+    }
+
+    static StepSideEffectsSummary RouteEffects(ReplayPipelineContext& ctx, const std::string& eventName,
+                                               SideEffects effects) {
+        auto summary = SummarizeSideEffects(eventName, effects);
+        EffectRouter::Route(std::move(effects), ctx.dbManager, nullptr, ctx.mmrFetcher, nullptr, ctx.state);
+        return summary;
+    }
+
+    StepSideEffectsSummary ConfirmDestroyedMatch(ReplayPipelineContext& ctx, const std::string& matchGuid, bool won) {
+        return RouteEffects(ctx, "DestroyedMatchConfirmed",
+                            ctx.state->liveMatch->ConfirmDestroyedMatch(matchGuid, won, MakeReplayReducerContext(ctx)));
+    }
+
     StepSideEffectsSummary DispatchWireLine(ReplayPipelineContext& ctx, const std::string& rawLine) {
         if (rawLine.empty()) return {};
 
@@ -159,7 +178,16 @@ namespace omnistats::replay {
         }
 
         const std::string eventName = msg["Event"].get<std::string>();
-        const std::string dataStr = msg["Data"].is_string() ? msg["Data"].get<std::string>() : msg["Data"].dump();
+        const auto& data = msg["Data"];
+
+        // Replay-only response to the recorded match's pending rank request.
+        if (eventName == "__RankResult__") {
+            ctx.hasScriptedRankResults = true;
+            ctx.mmrFetcher->ProcessPostMatchResponse(data.at("MatchGuid").get<std::string>(),
+                                                     data.at("Mmr").get<int>(),
+                                                     data.at("MatchesPlayed").get<int>());
+            return {};
+        }
 
         // Test-stream marker for a dropped Stats API connection.
         if (eventName == "TelemetryDisconnected" || eventName == "__Disconnect__") {
@@ -184,20 +212,15 @@ namespace omnistats::replay {
             });
         }
 
+        const std::string dataStr = data.is_string() ? data.get<std::string>() : data.dump();
         const auto event = TelemetryEvents::ParseEventFromJson(eventName, dataStr);
         if (!event || !ctx.state) return {};
 
-        ReducerContext reducerContext = MakeReducerContext(ctx.state->ui);
-        reducerContext.nowMs = ctx.currentClockMs > 0 ? ctx.currentClockMs : 1;
-        reducerContext.nowSeconds = static_cast<double>(ctx.currentClockMs) / 1000.0;
-        SideEffects effects = ctx.state->liveMatch->ApplyEvent(*event, reducerContext);
+        auto effects = ctx.state->liveMatch->ApplyEvent(*event, MakeReplayReducerContext(ctx));
         if (effects.saveMatch || eventName == "MatchEnded") {
             ctx.lastMatchEndedClockMs = ctx.currentClockMs;
         }
-
-        StepSideEffectsSummary summary = SummarizeSideEffects(eventName, effects);
-        EffectRouter::Route(std::move(effects), ctx.dbManager, nullptr, ctx.mmrFetcher, nullptr, ctx.state);
-        return summary;
+        return RouteEffects(ctx, eventName, std::move(effects));
     }
 
 } // namespace omnistats::replay

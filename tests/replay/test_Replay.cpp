@@ -175,6 +175,30 @@ namespace omnistats::replay {
         RunAndVerifyFixture("11_session_reset_inactivity.wire");
     }
 
+    TEST(ReplayHarness, RankResultAfterNextMatchStarts) {
+        RunAndVerifyFixture("12_rank_result_after_next_match_starts.wire");
+    }
+
+    TEST(ReplayHarness, RankResultFromPreviousSession) {
+        RunAndVerifyFixture("13_rank_result_from_previous_session.wire");
+    }
+
+    TEST(ReplayHarness, RankResultDuplicate) {
+        RunAndVerifyFixture("14_rank_result_duplicate.wire");
+    }
+
+    TEST(ReplayHarness, RankResultConfirmsDestroyedTie) {
+        RunAndVerifyFixture("15_rank_result_confirms_destroyed_tie.wire");
+    }
+
+    TEST(ReplayHarness, RankResultCoversTwoMatches) {
+        RunAndVerifyFixture("16_rank_result_covers_two_matches.wire");
+    }
+
+    TEST(ReplayHarness, RankResultConflict) {
+        RunAndVerifyFixture("17_rank_result_conflict.wire");
+    }
+
     TEST(ReplayHarness, AllDiscoveredFixtures) {
         const auto fixtureDir = FindFixturesDirectory();
         ASSERT_TRUE(std::filesystem::exists(fixtureDir)) << "Fixture dir not found: " << fixtureDir.string();
@@ -186,7 +210,7 @@ namespace omnistats::replay {
             }
         }
         std::sort(fixtures.begin(), fixtures.end());
-        ASSERT_GE(fixtures.size(), 11u);
+        ASSERT_GE(fixtures.size(), 17u);
 
         for (const auto& f : fixtures) {
             RunAndVerifyFixture(f);

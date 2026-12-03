@@ -18,6 +18,7 @@ namespace omnistats::replay {
         std::shared_ptr<MmrService> mmrFetcher;
         int64_t currentClockMs = 0;
         int64_t lastMatchEndedClockMs = 0;
+        bool hasScriptedRankResults = false;
     };
 
     struct StepSideEffectsSummary {
@@ -29,5 +30,6 @@ namespace omnistats::replay {
     // The only coupling to pipeline internals: feeds one recorded wire line through the live match store
     // and effect router the way StatsClient does, on the recording's clock.
     StepSideEffectsSummary DispatchWireLine(ReplayPipelineContext& ctx, const std::string& rawLine);
+    StepSideEffectsSummary ConfirmDestroyedMatch(ReplayPipelineContext& ctx, const std::string& matchGuid, bool won);
 
 } // namespace omnistats::replay

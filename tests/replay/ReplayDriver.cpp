@@ -53,6 +53,27 @@ namespace omnistats::replay {
             return std::round(v * 10.0f) / 10.0f;
         }
 
+        nlohmann::json BuildSessionMmrSeries(const stores::HistorySnapshot& history) {
+            auto series = nlohmann::json::object();
+            for (const auto& [playlist, historyForPlaylist] : history.playlists) {
+                auto points = nlohmann::json::array();
+                for (const auto& point : historyForPlaylist.matches) {
+                    points.push_back({{"match_guid", point.matchGuid},
+                                      {"history_index", point.historyIndex},
+                                      {"mmr", point.mmr},
+                                      {"tracker_matches_played", point.trackerMatchesPlayed},
+                                      {"tracker_covered", point.trackerCovered},
+                                      {"mmr_estimated", point.valueEstimated}});
+                }
+                series[playlist] = {
+                    {"initial_mmr", historyForPlaylist.initialMmr ? nlohmann::json(*historyForPlaylist.initialMmr)
+                                                                  : nlohmann::json(nullptr)},
+                    {"samples", historyForPlaylist.samples},
+                    {"matches", std::move(points)}};
+            }
+            return series;
+        }
+
     } // namespace
 
     ReplayDriver::ReplayDriver(Options options) : m_options(std::move(options)) {}
@@ -447,6 +468,10 @@ namespace omnistats::replay {
             .mmrFetcher = mmrFetcher};
 
         std::vector<StepSideEffectsSummary> emittedEffects;
+        mmrFetcher->SetDestroyedMatchConfirmationCallback([&](const std::string& matchGuid, bool won) {
+            auto step = ConfirmDestroyedMatch(ctx, matchGuid, won);
+            if (step.hasEffects) emittedEffects.push_back(std::move(step));
+        });
 
         int64_t currentClockMs = 0;
         for (const auto& rec : records) {
@@ -468,6 +493,9 @@ namespace omnistats::replay {
         }
 
         result.goldenObj = BuildCanonicalGolden(dbManager->GetRawDb(), state, emittedEffects);
+        if (ctx.hasScriptedRankResults) {
+            result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->history.GetSnapshot());
+        }
         result.goldenJson = result.goldenObj.dump(2);
         result.success = true;
 
