@@ -384,9 +384,16 @@ bool MmrService::ProcessPostMatchResponse(const std::string& matchGuid, int fetc
     } else {
         reconcile(nullptr, nullptr);
     }
-    if (auto db = m_dbManager.lock()) {
+    // A confirmed destroyed match may have no saved row yet; its rating update must queue after the save
+    // that the confirmation callback queues.
+    const auto awaitsConfirmedSave = [&](const MmrReconciler::DbUpdate& update) {
+        return std::any_of(recResult.confirmations.begin(), recResult.confirmations.end(),
+                           [&](const auto& confirmation) { return confirmation.first == update.matchGuid; });
+    };
+    const auto db = m_dbManager.lock();
+    if (db) {
         for (const auto& u : recResult.dbUpdates) {
-            db->AsyncUpdateMatchPlayerMmr(u.matchGuid, u.primaryId, u.mmr, u.estimated);
+            if (!awaitsConfirmedSave(u)) db->AsyncUpdateMatchPlayerMmr(u.matchGuid, u.primaryId, u.mmr, u.estimated);
         }
         if (updatedRecap) db->AsyncUpdateSession(*updatedRecap);
         if (provisionalDbUpdate) {
@@ -398,6 +405,11 @@ bool MmrService::ProcessPostMatchResponse(const std::string& matchGuid, int fetc
     if (recResult.confirmationCallback) {
         for (const auto& [guid, won] : recResult.confirmations) {
             recResult.confirmationCallback(guid, won);
+        }
+    }
+    if (db) {
+        for (const auto& u : recResult.dbUpdates) {
+            if (awaitsConfirmedSave(u)) db->AsyncUpdateMatchPlayerMmr(u.matchGuid, u.primaryId, u.mmr, u.estimated);
         }
     }
     return recResult.requestConfirmed;

@@ -639,6 +639,70 @@ TEST_F(
     EXPECT_TRUE(points[1].trackerCovered);
 }
 
+namespace {
+    struct SavedLocalMmr {
+        int rows = 0;
+        int mmr = 0;
+        int estimated = -1;
+    };
+
+    SavedLocalMmr ReadSavedLocalMmr(DatabaseManager& db, const std::string& matchGuid, const std::string& primaryId) {
+        SavedLocalMmr saved;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db.GetRawDb(),
+                               "SELECT mp.mmr, COALESCE(mp.mmr_estimated, 0) FROM MatchPlayers mp "
+                               "JOIN Matches m ON m.id = mp.match_id "
+                               "WHERE m.match_guid = ?1 AND mp.primary_id = ?2;",
+                               -1, &stmt, nullptr) != SQLITE_OK) {
+            return saved;
+        }
+        sqlite3_bind_text(stmt, 1, matchGuid.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, primaryId.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            ++saved.rows;
+            saved.mmr = sqlite3_column_int(stmt, 0);
+            saved.estimated = sqlite3_column_int(stmt, 1);
+        }
+        sqlite3_finalize(stmt);
+        return saved;
+    }
+}
+
+class DestroyedMatchMmrPersistenceTest : public OmniStatsPipelineTest,
+                                         public ::testing::WithParamInterface<std::pair<int, int>> {};
+
+TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedMatch) {
+    // The fixture's fetcher has no database; this case needs the post-match rating written.
+    fetcher = std::make_shared<MmrService>(session, db);
+    client = std::make_shared<StatsClient>(session, fetcher, db);
+
+    const std::string heroId = "steam|76561198000000001";
+    const std::string guid = "destroyed-mmr-persistence-guid";
+    const auto [localScore, opponentScore] = GetParam();
+    StartRankedOnesMatch(guid, localScore, opponentScore, 50);
+    client->HandleLine(
+        nlohmann::json{{"Event", "MatchDestroyed"}, {"Data", {{"MatchGuid", guid}}}}.dump());
+    ASSERT_TRUE(fetcher->HasPendingDestroyedMatch(guid));
+
+    fetcher->ProcessPostMatchResponse(guid, 1209, 51);
+    ASSERT_TRUE(WaitForDatabase("destroyed_mmr_persistence_barrier"));
+
+    EXPECT_FALSE(fetcher->HasPendingDestroyedMatch(guid));
+    const SavedLocalMmr saved = ReadSavedLocalMmr(*db, guid, heroId);
+    EXPECT_EQ(saved.rows, 1);
+    EXPECT_EQ(saved.mmr, 1209);
+    EXPECT_EQ(saved.estimated, 0);
+}
+
+// A tied score saves no provisional row at destruction; an untied score does.
+INSTANTIATE_TEST_SUITE_P(ProvisionalRow,
+                         DestroyedMatchMmrPersistenceTest,
+                         ::testing::Values(std::make_pair(1, 1), std::make_pair(2, 1)),
+                         [](const auto& info) {
+                             return info.param.first == info.param.second ? std::string("WithoutProvisionalRow")
+                                                                          : std::string("WithProvisionalRow");
+                         });
+
 TEST_F(OmniStatsPipelineTest, TelemetryReducerPersistsPerPlayerAndLocalStatsAndPendingConfirmationYieldsOneStatsRow) {
     const std::string heroId = "steam|76561198000000001";
     const std::string oppId = "epic|opponent2222";
