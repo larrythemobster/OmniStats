@@ -211,8 +211,11 @@ void App::Stop() {
     if (m_overlay) m_overlay->ShutdownBackgroundTasks();
     ExternalUpdaterLauncher::ShutdownBackgroundTasks();
     if (m_inputManager) {
-        m_inputManager->Stop();
-        std::cout << "[Main] InputManager stopped.\n";
+        if (m_inputManager->Stop() == InputManager::StopResult::TimedOut) {
+            std::cout << "[Main] InputManager shutdown timed out.\n";
+        } else {
+            std::cout << "[Main] InputManager stopped.\n";
+        }
     }
     if (m_statsClient) {
         m_statsClient->Stop();

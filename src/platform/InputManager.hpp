@@ -2,13 +2,10 @@
 #include <windows.h>
 #include <memory>
 #include <cstdint>
-#include <atomic>
+#include <functional>
 #include <thread>
-#include <condition_variable>
-#include <mutex>
-#include <array>
-#include "core/state/SessionState.hpp"
-#include "platform/OverlayHoldState.hpp"
+
+class SessionState;
 
 #ifndef OMNISTATS_ENABLE_LOW_LEVEL_HOOK
 #define OMNISTATS_ENABLE_LOW_LEVEL_HOOK 0
@@ -39,60 +36,35 @@ class InputManager {
     InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry = nullptr);
     ~InputManager();
 
+    enum class StopResult { Stopped,
+                            TimedOut };
+
+    // Lifecycle methods run on the window's message-pump thread.
     void Start();
-    void Stop();
+    StopResult Stop();
     static bool HandleWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
+  private:
+    friend class InputManagerShutdownTest;
+    struct WorkerState;
+
+    InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry,
+                 std::function<void()> beforeGamepadScan);
+
+    static void KeyboardThreadLoop(std::shared_ptr<WorkerState> workers);
+    static void GamepadThreadLoop(std::shared_ptr<WorkerState> workers);
+    static void CALLBACK OnOwnerTimer(HWND, UINT, UINT_PTR timerId, DWORD);
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
     static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam);
 #endif
+    void PublishBindings();
+    void ApplyPendingEffects();
 
-  private:
-    void KeyboardThreadLoop();
-    void GamepadThreadLoop();
-    enum class Action : size_t { Overlay,
-                                 Cycle,
-                                 Expand,
-                                 Session,
-                                 Menu,
-                                 PanLeft,
-                                 PanRight,
-                                 Lifetime,
-                                 Count };
-    struct Binding {
-        int key = -1;
-        int button = -1;
-        bool raw = false;
-        int rawButton = -1;
-    };
-    struct BindingSnapshot {
-        std::array<Binding, static_cast<size_t>(Action::Count)> bindings{};
-        bool showExtraPlaylists = true;
-        bool graphDefaultLifetime = false;
-    };
-    BindingSnapshot RefreshConfigCache();
-    void SetOverlayHeld(OverlayHoldSource source, bool held);
-
-    std::shared_ptr<SessionState> m_state;
-    std::shared_ptr<TelemetryManager> m_telemetry;
-    std::jthread m_keyboardThread;
-    std::jthread m_gamepadThread;
-    std::mutex m_gamepadWakeMutex;
-    std::condition_variable m_gamepadWakeCv;
-    std::atomic<bool> m_isRunning{false};
-    std::mutex m_overlayHoldMutex;
-    OverlayHoldState m_overlayHolds;
-    std::mutex m_configCacheMutex;
-    uint64_t m_cachedConfigRevision{UINT64_MAX};
-    BindingSnapshot m_bindings;
-    std::atomic<DWORD> m_keyboardThreadId{0};
-#if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
-    int m_hookOverlayKey{-1};
-    int m_hookSessionKey{-1};
-    int m_hookMenuKey{-1};
-    std::atomic<bool> m_sessionKeyDown{false};
-    std::atomic<bool> m_menuKeyDown{false};
-    static inline HHOOK m_hook = nullptr;
-#endif
-    static inline std::atomic<InputManager*> g_instance{nullptr};
+    std::shared_ptr<WorkerState> m_workers;
+    std::thread m_keyboardThread;
+    std::thread m_gamepadThread;
+    UINT_PTR m_ownerTimer = 0;
+    uint64_t m_cachedConfigRevision = UINT64_MAX;
+    StopResult m_stopResult = StopResult::Stopped;
+    static inline thread_local InputManager* g_instance = nullptr;
 };
