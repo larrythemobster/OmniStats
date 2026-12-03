@@ -5,6 +5,7 @@
 #include <atomic>
 #include <future>
 #include <latch>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -182,4 +183,43 @@ TEST_F(ReadModelTest, QueueRejectionRetriesOnlyAfterBackoff) {
     EXPECT_EQ(ready.revision, retry.revision + 1);
     ASSERT_TRUE(ready.value);
     EXPECT_EQ(*ready.value, 17);
+}
+
+TEST_F(ReadModelTest, RepeatedFailuresDoubleBackoffUntilSuccessResetsIt) {
+    auto failing = std::make_shared<std::atomic<bool>>(true);
+    const auto at = [](std::chrono::milliseconds ms) {
+        testTicks.store(std::chrono::duration_cast<Model::Clock::duration>(ms).count());
+    };
+    at(0ms);
+    Start([failing](int key) {
+        if (failing->load()) throw std::runtime_error("query failed");
+        return key;
+    });
+    model->Use(5);
+    Flush();
+    EXPECT_EQ(model->Read().state, ReadState::Failed);
+
+    at(249ms);
+    EXPECT_EQ(model->Use(5).state, ReadState::Failed);
+    at(250ms);
+    EXPECT_EQ(model->Use(5).state, ReadState::Loading);
+    Flush();
+    const auto second = model->Read();
+    EXPECT_EQ(second.state, ReadState::Failed);
+
+    at(749ms);
+    EXPECT_EQ(model->Use(5).revision, second.revision);
+    at(750ms);
+    failing->store(false);
+    EXPECT_EQ(model->Use(5).state, ReadState::Loading);
+    Flush();
+    EXPECT_EQ(model->Read().state, ReadState::Ready);
+
+    failing->store(true);
+    model->Invalidate(5);
+    Flush();
+    EXPECT_EQ(model->Read().state, ReadState::Failed);
+    at(1000ms);
+    EXPECT_EQ(model->Use(5).state, ReadState::Loading);
+    Flush();
 }

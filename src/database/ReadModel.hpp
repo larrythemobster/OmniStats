@@ -2,6 +2,7 @@
 
 #include "DatabaseJobQueue.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -42,6 +43,7 @@ namespace database {
             if (!m_key || !(*m_key == key)) {
                 m_key.emplace(key);
                 ++m_requestToken;
+                m_failures = 0;
                 m_snapshot.value.reset();
                 QueueLoad();
             } else if (m_snapshot.state == ReadState::Failed && m_now() >= m_retryAt) {
@@ -110,6 +112,7 @@ namespace database {
 
             lock.lock();
             if (token != m_requestToken) return;
+            m_failures = 0;
             m_snapshot.value = std::move(value);
             m_snapshot.state = ReadState::Ready;
             ++m_snapshot.revision;
@@ -118,7 +121,9 @@ namespace database {
         void Fail() {
             m_snapshot.state = ReadState::Failed;
             ++m_snapshot.revision;
-            m_retryAt = m_now() + std::chrono::milliseconds(250);
+            const auto delay = std::chrono::milliseconds(250) * (1 << (std::min)(m_failures, 7u));
+            m_retryAt = m_now() + (std::min)(delay, std::chrono::milliseconds(30000));
+            ++m_failures;
         }
 
         DatabaseJobQueue& m_queue;
@@ -131,6 +136,7 @@ namespace database {
         bool m_pending = false;
         Snapshot m_snapshot;
         Clock::time_point m_retryAt{};
+        unsigned m_failures = 0;
     };
 
 } // namespace database
