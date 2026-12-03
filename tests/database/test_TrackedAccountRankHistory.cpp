@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
+#include "../TestWait.hpp"
 #include <sqlite3.h>
 #include <filesystem>
 #include <memory>
@@ -236,6 +237,11 @@ TEST(SeasonDatabase, StoresSeasonsRewardsAndDetectsOnlyForwardLocalResets) {
     ASSERT_TRUE(Add(db, kIdA));
     ASSERT_TRUE(Add(db, kIdB));
     ASSERT_TRUE(db.UpsertSeasons({{19, 100, 1000, "official"}}));
+    auto& model = db.SeasonSummariesModel();
+    model.Use(kIdB);
+    const auto ready = [&] { return model.Read().state == database::ReadState::Ready; };
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto revision = model.Read().revision;
     ASSERT_TRUE(db.SaveTrackedAccountRewards(kIdA, 19, 4, 7, 300));
     ASSERT_TRUE(db.SaveTrackedAccountRewards(kIdA, 19, 1, 2, 200));
     ASSERT_TRUE(db.SaveTrackedAccountRewards(kIdB, 19, 2, 3, 301));
@@ -245,15 +251,21 @@ TEST(SeasonDatabase, StoresSeasonsRewardsAndDetectsOnlyForwardLocalResets) {
     ASSERT_TRUE(db.ObserveRankedSeason(kIdA, "2v2", 90, 200));
     ASSERT_TRUE(db.ObserveRankedSeason(kIdA, "2v2", 2, 150));
     ASSERT_EQ(db.GetSeasons().size(), 1u);
+    EXPECT_EQ(model.Read().revision, revision);
     ASSERT_TRUE(db.ObserveRankedSeason(kIdA, "2v2", 1, 400));
     auto seasons = db.GetSeasons();
     ASSERT_EQ(seasons.size(), 2u);
     EXPECT_EQ(seasons[0].season, 20);
     EXPECT_EQ(seasons[0].startsAt, 400);
     EXPECT_EQ(seasons[0].source, "observed");
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    ASSERT_EQ(model.Read().value->size(), 2u);
+    EXPECT_EQ(model.Read().value->front().season, seasons[0]);
     ASSERT_TRUE(db.UpsertSeasons({{20, 390, 900, "official"}}));
     ASSERT_TRUE(db.UpsertSeasons({{20, 400, 400, "observed"}}));
     EXPECT_EQ(db.GetSeasons()[0].startsAt, 390);
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    EXPECT_EQ(model.Read().value->front().season.startsAt, 390);
     ASSERT_TRUE(db.DeleteTrackedAccount(kIdA));
     EXPECT_FALSE(db.GetTrackedAccountRewards(kIdA, 19));
 }
@@ -272,19 +284,21 @@ TEST(SeasonDatabase, FileBackedReadsObserveCommittedWritesAndRejectedBatchRollsB
     const auto rewards = db.GetTrackedAccountRewards(kIdA, 19);
     ASSERT_TRUE(rewards);
     EXPECT_EQ(rewards->wins, 5);
-    const auto summaries = db.GetSeasonSummaries(kIdA);
-    ASSERT_EQ(summaries.size(), 1u);
-    EXPECT_EQ(summaries[0].season.season, 19);
+    auto& model = db.SeasonSummariesModel();
+    model.Use(kIdA);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; }));
+    const auto summaries = model.Read().value;
+    ASSERT_EQ(summaries->size(), 1u);
+    EXPECT_EQ(summaries->front().season.season, 19);
 }
 
-TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndPublishAsynchronously) {
-    auto state = std::make_shared<SessionState>();
-    {
-        DatabaseManager db(state);
-        ASSERT_TRUE(db.Initialize(":memory:"));
-        ASSERT_TRUE(Add(db, kIdA));
-        ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}, {20, 200, 500, "official"}}));
-        const char* sql = R"(
+TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndKeepCalendarForEmptyAccount) {
+    using database::ReadState;
+    DatabaseManager db(std::make_shared<SessionState>());
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdA));
+    ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}, {20, 200, 500, "official"}}));
+    const char* sql = R"(
             INSERT INTO Matches(id,timestamp,playlist_id,gamemode,win,result_pending) VALUES
                 (1,datetime(110,'unixepoch'),11,'2v2',1,0),
                 (2,datetime(210,'unixepoch'),11,'2v2',1,0),
@@ -300,24 +314,89 @@ TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndPublishAsynchronously) {
             INSERT INTO TrackedAccountRankObservations(primary_id,playlist_key,mmr,rank_tier,observed_at)
                 VALUES('Steam|76561198000000001','2v2',1030,'Champion I',225);
         )";
-        ASSERT_EQ(sqlite3_exec(db.GetRawDb(), sql, nullptr, nullptr, nullptr), SQLITE_OK);
-        auto summaries = db.GetSeasonSummaries(kIdA);
-        ASSERT_EQ(summaries.size(), 2u);
-        EXPECT_EQ(summaries[0].season.season, 20);
-        EXPECT_EQ(summaries[0].wins, 1);
-        EXPECT_EQ(summaries[0].losses, 1);
-        EXPECT_DOUBLE_EQ(summaries[0].winRate, 0.5);
-        EXPECT_EQ(db.GetSeasonSummaries("").size(), 2u);
-        EXPECT_EQ(summaries[0].playlists.at("2v2").mmrChange, 30);
-        EXPECT_EQ(summaries[0].peakRank, "Champion I");
-        EXPECT_EQ(summaries[0].peakMmr, 1030);
-        EXPECT_EQ(summaries[1].wins, 1);
-        db.AsyncGetSeasonSummaries(kIdA, 42);
-        db.AsyncGetSeasonSummaries("", 41);
-    }
-    auto snapshot = state->seasonSummaries.load();
-    ASSERT_TRUE(snapshot);
-    EXPECT_TRUE(snapshot->loaded);
-    EXPECT_EQ(snapshot->requestId, 42u);
-    EXPECT_EQ(snapshot->seasons.size(), 2u);
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), sql, nullptr, nullptr, nullptr), SQLITE_OK);
+    auto& model = db.SeasonSummariesModel();
+    const auto ready = [&] { return model.Read().state == ReadState::Ready; };
+    model.Use(kIdA);
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto summaries = model.Read().value;
+    ASSERT_EQ(summaries->size(), 2u);
+    const auto& current = summaries->front();
+    EXPECT_EQ(current.season.season, 20);
+    EXPECT_EQ(current.wins, 1);
+    EXPECT_EQ(current.losses, 1);
+    EXPECT_DOUBLE_EQ(current.winRate, 0.5);
+    EXPECT_EQ(current.playlists.at("2v2").mmrChange, 30);
+    EXPECT_EQ(current.peakRank, "Champion I");
+    EXPECT_EQ(current.peakMmr, 1030);
+    EXPECT_EQ(summaries->back().wins, 1);
+
+    model.Use("");
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto calendar = model.Read().value;
+    ASSERT_EQ(calendar->size(), 2u);
+    EXPECT_EQ(calendar->front().season, current.season);
+    EXPECT_EQ(calendar->back().season, summaries->back().season);
+    EXPECT_EQ(calendar->front().wins, 0);
+    EXPECT_EQ(calendar->front().peakMmr, 0);
+}
+
+TEST(SeasonDatabase, SqlErrorFailsTheSlotAndUseRetriesTheSameAccount) {
+    using database::ReadState;
+    DatabaseManager db(std::make_shared<SessionState>());
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    auto& model = db.SeasonSummariesModel();
+    model.Use("");
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    ASSERT_TRUE(model.Read().value);
+    EXPECT_TRUE(model.Read().value->empty());
+
+    ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}}));
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    auto* raw = db.GetRawDb();
+    ASSERT_EQ(sqlite3_exec(raw, "ALTER TABLE TrackedAccountRankObservations RENAME TO HiddenObservations;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    model.Use(kIdA);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Failed; }));
+    EXPECT_FALSE(model.Read().value);
+
+    ASSERT_EQ(sqlite3_exec(raw, "ALTER TABLE HiddenObservations RENAME TO TrackedAccountRankObservations;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Use(kIdA).state == ReadState::Ready; }));
+    ASSERT_EQ(model.Read().value->size(), 1u);
+    EXPECT_EQ(model.Read().value->front().season.season, 19);
+}
+
+TEST(SeasonDatabase, RankChangesRefreshObservedAccountWithoutWatchingOtherAccounts) {
+    using database::ReadState;
+    DatabaseManager db(std::make_shared<SessionState>());
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}}));
+    auto& model = db.SeasonSummariesModel();
+    model.Use(kIdA);
+    const auto reachesPeak = [&](int peak) {
+        return WaitForTestCondition([&] {
+            const auto snapshot = model.Read();
+            return snapshot.state == ReadState::Ready && snapshot.value && snapshot.value->size() == 1 &&
+                   snapshot.value->front().peakMmr == peak;
+        });
+    };
+    ASSERT_TRUE(reachesPeak(0));
+    const auto revision = model.Read().revision;
+    ASSERT_TRUE(Add(db, kIdB));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdB, {Rank("2v2", 1500, 120)}, 120));
+    EXPECT_EQ(model.Read().revision, revision);
+
+    const auto identity = TrackedAccounts::FromPrimaryId(kIdA);
+    ASSERT_TRUE(identity);
+    auto record = TrackedAccounts::MakeRecord(*identity, "test", "test", TrackedAccounts::DiscoverySource::Manual);
+    record.ranks["2v2"] = Rank("2v2", 1100, 130);
+    ASSERT_EQ(db.RegisterTrackedAccount(record), TrackedAccountInsertResult::Inserted);
+    ASSERT_TRUE(reachesPeak(1100));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1200, 140)}, 140));
+    ASSERT_TRUE(reachesPeak(1200));
+    ASSERT_TRUE(db.DeleteTrackedAccount(kIdA));
+    EXPECT_TRUE(reachesPeak(0));
 }

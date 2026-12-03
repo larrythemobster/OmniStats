@@ -231,11 +231,7 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
         EXPECT_EQ(dbManager->AccountStatsModel().Use("Steam|A").state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->DetailedStatsSummaryModel().Use({}).state, database::ReadState::Failed);
         EXPECT_FALSE(dbManager->AsyncLoadInsights("Steam|A"));
-        EXPECT_FALSE(dbManager->AsyncGetSeasonSummaries("Steam|A", 1));
-        const auto seasonFailure = sessionState->seasonSummaries.load();
-        EXPECT_TRUE(seasonFailure && seasonFailure->failed && !seasonFailure->loaded);
-        EXPECT_FALSE(dbManager->AsyncGetSeasonSummaries("Steam|old", 0));
-        EXPECT_EQ(sessionState->seasonSummaries.load(), seasonFailure);
+        EXPECT_EQ(dbManager->SeasonSummariesModel().Use("Steam|A").state, database::ReadState::Failed);
         MatchQuery query;
         query.account = "Steam|A";
         dbManager->AsyncQueryMatches(query, 1, false);
@@ -253,8 +249,6 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_TRUE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
     EXPECT_TRUE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
     EXPECT_TRUE(dbManager->AsyncLoadInsights("Steam|A"));
-    EXPECT_TRUE(dbManager->AsyncGetSeasonSummaries("Steam|B", 2));
-    EXPECT_TRUE(dbManager->AsyncGetSeasonSummaries("Steam|A", 3));
     MatchQuery query;
     query.account = "Steam|A";
     dbManager->AsyncQueryMatches(query, 2, false);
@@ -265,6 +259,9 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     ASSERT_TRUE(WaitForTestCondition([&] {
         return dbManager->DetailedStatsSummaryModel().Use({}).state == database::ReadState::Ready;
     }));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return dbManager->SeasonSummariesModel().Use("Steam|A").state == database::ReadState::Ready;
+    }));
     dbManager.reset();
     EXPECT_TRUE(sessionState->history.GetSnapshot()->recentSavedMatchesLoaded);
     const auto completed = sessionState->historyView.GetSnapshot();
@@ -274,12 +271,6 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_FALSE(completed->detailRejected);
     EXPECT_TRUE(sessionState->insights.GetSnapshot()->loaded);
     EXPECT_EQ(sessionState->insights.GetSnapshot()->primaryId, "Steam|A");
-    const auto season = sessionState->seasonSummaries.load();
-    ASSERT_TRUE(season);
-    EXPECT_TRUE(season->loaded);
-    EXPECT_FALSE(season->failed);
-    EXPECT_EQ(season->primaryId, "Steam|A");
-    EXPECT_EQ(season->requestId, 3u);
 }
 
 TEST_F(DatabaseManagerTest, InsightsIncludesBackfilledSessionsAndMatchHistory) {
@@ -422,6 +413,122 @@ TEST_F(DatabaseManagerTest, StatsReadModelsDistinguishSqlFailuresFromEmptyResult
     ASSERT_TRUE(legacyEmpty);
     EXPECT_EQ(legacyEmpty->matchCount, 0);
     EXPECT_TRUE(legacyEmpty->sinceDate.empty());
+}
+
+TEST_F(DatabaseManagerTest, SeasonReadModelKeepsSameAccountValueAndClearsItOnAccountSwitch) {
+    using database::ReadState;
+    ASSERT_TRUE(dbManager->UpsertSeasons({{19, 100, 200, "official"}}));
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, playlist_id, win) VALUES(1, datetime(150, 'unixepoch'), 11, 1);
+        INSERT INTO MatchPlayers(match_id, primary_id, mmr) VALUES(1, 'Steam|A', 1000);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    auto& model = dbManager->SeasonSummariesModel();
+    model.Use("Steam|A");
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    const auto ready = model.Read();
+    ASSERT_TRUE(ready.value);
+    ASSERT_EQ(ready.value->size(), 1u);
+    ASSERT_EQ(ready.value->front().wins, 1);
+
+    struct Gate {
+        std::promise<void> entered;
+        std::shared_future<void> release;
+    };
+    std::promise<void> release;
+    std::promise<void> entry;
+    auto entered = entry.get_future();
+    auto* gate = new Gate{std::move(entry), release.get_future().share()};
+    ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "block_seasons", 0, SQLITE_UTF8, gate, [](sqlite3_context* context, int, sqlite3_value**) {
+            auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
+            gate.entered.set_value();
+            gate.release.wait();
+            sqlite3_result_int(context, 1); }, nullptr, nullptr, [](void* gate) { delete static_cast<Gate*>(gate); }), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
+                           "CREATE TEMP TRIGGER block_season_refresh BEFORE INSERT ON Settings "
+                           "WHEN NEW.key = 'season-gate' BEGIN SELECT block_seasons(); END;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    dbManager->AsyncSetSetting("season-gate", "entered");
+    const bool blocked = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    if (blocked) {
+        model.Invalidate("Steam|A");
+        const auto refreshing = model.Read();
+        EXPECT_EQ(refreshing.state, ReadState::Loading);
+        EXPECT_EQ(refreshing.value, ready.value);
+        const auto switched = model.Use("Steam|B");
+        EXPECT_EQ(switched.state, ReadState::Loading);
+        EXPECT_FALSE(switched.value);
+    }
+    release.set_value();
+    ASSERT_TRUE(blocked);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    ASSERT_TRUE(model.Read().value);
+    ASSERT_EQ(model.Read().value->size(), 1u);
+    EXPECT_EQ(model.Read().value->front().season.season, 19);
+    EXPECT_EQ(model.Read().value->front().wins, 0);
+}
+
+TEST_F(DatabaseManagerTest, SeasonReadModelTracksCommittedMatchesForEveryParticipant) {
+    using database::ReadState;
+    ASSERT_TRUE(dbManager->UpsertSeasons({{19, 100, 300, "official"}}));
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.endedAtUnixMs = 150'000;
+    match.matchGuid = "season-match";
+    match.playlistId = 11;
+    match.myPrimaryId = "Steam|A";
+    match.myTeam = 0;
+    match.winnerTeam = 0;
+    match.validResult = true;
+    match.roster["Steam|A"] = PlayerData{.primaryId = "Steam|A", .team = 0, .mmr = 900};
+    match.roster["Steam|B"] = PlayerData{.primaryId = "Steam|B", .team = 1, .mmr = 1000};
+
+    auto& model = dbManager->SeasonSummariesModel();
+    const auto reached = [&](auto predicate) {
+        return WaitForTestCondition([&] {
+            const auto result = model.Read();
+            return result.state == ReadState::Ready && result.value && result.value->size() == 1 &&
+                   predicate(result.value->front());
+        });
+    };
+    model.Use("Steam|B");
+    ASSERT_TRUE(reached([](const auto& season) { return season.losses == 0; }));
+    const auto revision = model.Read().revision;
+    match.resultPending = true;
+    dbManager->SaveMatch(match);
+    EXPECT_EQ(model.Read().revision, revision);
+
+    match.resultPending = false;
+    match.roster.erase("Steam|B");
+    dbManager->SaveMatch(match);
+    ASSERT_TRUE(reached([](const auto& season) { return season.losses == 1 && season.peakMmr == 1000; }));
+
+    dbManager->AsyncUpdateMatchPlayerMmr(match.matchGuid, "Steam|B", 1200);
+    ASSERT_TRUE(reached([](const auto& season) { return season.peakMmr == 1200; }));
+
+    match.matchGuid = "season-second";
+    match.roster["Steam|B"] = PlayerData{.primaryId = "Steam|B", .team = 1, .mmr = 1100};
+    dbManager->SaveMatch(match);
+    ASSERT_TRUE(reached([](const auto& season) { return season.losses == 2; }));
+
+    const auto sourcePath = (tempDir.path / "season-merge.db").string();
+    {
+        DatabaseManager source(std::make_shared<SessionState>());
+        ASSERT_TRUE(source.Initialize(sourcePath));
+        match.endedAtUnixMs = 151'000;
+        match.matchGuid = "season-imported";
+        source.SaveMatch(match);
+    }
+    const auto merged = dbManager->MergeDatabase(sourcePath);
+    ASSERT_TRUE(merged.success) << merged.error;
+    ASSERT_EQ(merged.matchesImported, 1);
+    ASSERT_TRUE(reached([](const auto& season) { return season.losses == 3; }));
+
+    std::string error;
+    ASSERT_TRUE(dbManager->DeleteLocalMatchHistory(error)) << error;
+    EXPECT_TRUE(reached([](const auto& season) { return season.losses == 0 && season.peakMmr == 0; }));
 }
 
 TEST_F(DatabaseManagerTest, MergeKeepsProvisionalResultHiddenUntilConfirmation) {

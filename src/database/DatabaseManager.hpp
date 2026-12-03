@@ -169,8 +169,9 @@ class DatabaseManager {
     bool ObserveRankedSeason(const std::string& primaryId, const std::string& playlistKey, int matchesPlayed, int64_t observedAt);
     bool SaveTrackedAccountRewards(const std::string& primaryId, int season, int level, int wins, int64_t observedAt);
     std::optional<TrackedAccountReward> GetTrackedAccountRewards(const std::string& primaryId, int season);
-    std::vector<SeasonSummary> GetSeasonSummaries(const std::string& primaryId);
-    bool AsyncGetSeasonSummaries(std::string primaryId, uint64_t requestId);
+    auto& SeasonSummariesModel() {
+        return m_seasonSummaries;
+    }
 
     std::optional<std::vector<PlayerNotes::Note>> ListPlayerNotes();
     std::optional<std::vector<PlayerNotes::Tag>> ListPlayerTags();
@@ -261,4 +262,5 @@ class DatabaseManager {
     database::ReadModel<AccountStatsKey, AccountStats> m_accountStats;
     database::ReadModel<DetailedStatsSummaryKey, DetailedStatsSummary> m_detailedStatsSummary;
     database::ReadModel<TournamentBracketKey, Tournaments::BracketResult> m_tournamentBracket;
+    database::ReadModel<SeasonSummariesKey, std::vector<SeasonSummary>> m_seasonSummaries;
 };

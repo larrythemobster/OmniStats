@@ -53,20 +53,21 @@ namespace database::repository {
         return result;
     }
 
-    bool SeasonRepository::ObserveRankedSeason(sqlite::Connection& db, const std::string& primaryId, const std::string& playlistKey,
-                                               int matchesPlayed, int64_t observedAt) {
+    SeasonRepository::ObserveOutcome SeasonRepository::ObserveRankedSeason(sqlite::Connection& db, const std::string& primaryId,
+                                                                           const std::string& playlistKey, int matchesPlayed, int64_t observedAt) {
         if (primaryId.empty() || !TrackedAccounts::IsSupportedPlaylistKey(playlistKey) ||
-            playlistKey == "casual" || playlistKey == "t" || matchesPlayed < 0 || observedAt <= 0) return false;
-        if (!db.IsOpen()) return false;
+            playlistKey == "casual" || playlistKey == "t" || matchesPlayed < 0 || observedAt <= 0 || !db.IsOpen())
+            return ObserveOutcome::Failed;
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            bool insertedSeason = false;
             sqlite::Statement previous(db, "SELECT matches_played, observed_at FROM RankedSeasonObservation WHERE primary_id=?1 AND playlist_key=?2;");
             previous.Bind(1, primaryId);
             previous.Bind(2, playlistKey);
             if (previous.Step()) {
                 const int oldMatches = previous.Get<int>(0);
                 const int64_t oldAt = previous.Get<int64_t>(1);
-                if (observedAt <= oldAt) return true;
+                if (observedAt <= oldAt) return ObserveOutcome::CalendarUnchanged;
                 if (matchesPlayed < oldMatches) {
                     sqlite::Statement latest(db, "SELECT season, starts_at, ends_at FROM Seasons WHERE starts_at<=?1 ORDER BY starts_at DESC, season DESC LIMIT 1;");
                     latest.Bind(1, observedAt);
@@ -75,6 +76,7 @@ namespace database::repository {
                         insert.Bind(1, latest.Get<int>(0) + 1);
                         insert.Bind(2, observedAt);
                         insert.Execute();
+                        insertedSeason = db.Changes() > 0;
                     }
                 }
             }
@@ -89,10 +91,10 @@ namespace database::repository {
             save.Bind(4, observedAt);
             save.Execute();
             tx.Commit();
-            return true;
+            return insertedSeason ? ObserveOutcome::SeasonInserted : ObserveOutcome::CalendarUnchanged;
         } catch (const std::exception& e) {
             std::cerr << "[Database] ObserveRankedSeason failed: " << e.what() << "\n";
-            return false;
+            return ObserveOutcome::Failed;
         }
     }
 
@@ -133,17 +135,17 @@ namespace database::repository {
 
     std::vector<SeasonSummary> SeasonRepository::GetSeasonSummaries(sqlite::Connection& db, const std::string& primaryId) {
         std::vector<SeasonSummary> result;
-        if (!db.IsOpen()) return result;
-        try {
-            std::optional<sqlite::Transaction> tx;
-            if (sqlite3_get_autocommit(db.Handle())) tx.emplace(db);
+        // Pooled readers already have a read transaction.
+        std::optional<sqlite::Transaction> tx;
+        if (!db.IsOpen() || sqlite3_get_autocommit(db.Handle())) tx.emplace(db);
+        {
             sqlite::Statement seasons(db, "SELECT season, starts_at, ends_at, source FROM Seasons ORDER BY starts_at DESC, season DESC;");
             while (seasons.Step()) {
                 SeasonSummary summary;
                 summary.season = {seasons.Get<int>(0), seasons.Get<int64_t>(1), seasons.Get<int64_t>(2), seasons.Get<std::string>(3)};
                 result.push_back(std::move(summary));
             }
-            for (size_t i = 0; i < result.size(); ++i) {
+            for (size_t i = 0; !primaryId.empty() && i < result.size(); ++i) {
                 auto& summary = result[i];
                 const int64_t end = i > 0 ? result[i - 1].season.startsAt
                                           : (summary.season.endsAt > summary.season.startsAt
@@ -231,11 +233,8 @@ namespace database::repository {
                 const int games = summary.wins + summary.losses;
                 if (games) summary.winRate = static_cast<double>(summary.wins) / games;
             }
-            if (tx) tx->Commit();
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetSeasonSummaries failed: " << e.what() << "\n";
-            return {};
         }
+        if (tx) tx->Commit();
         return result;
     }
 

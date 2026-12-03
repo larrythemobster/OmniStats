@@ -135,7 +135,6 @@ class SessionState : public std::enable_shared_from_this<SessionState> {
     HistoryViewState historyView;
     PlayerNotesState notes;
     PlayerScoutState scout;
-    std::atomic<std::shared_ptr<const SeasonSummarySnapshot>> seasonSummaries;
 
     void SelectGraphPlaylist(MmrCategory category);
     void ResumeGraphFollow();

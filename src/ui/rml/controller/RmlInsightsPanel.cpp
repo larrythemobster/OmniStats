@@ -54,7 +54,6 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_insights.Show();
     // Onboarding stays on top if both are open.
     m_onboarding.Raise();
-    RefreshSeasonSummaries(true);
     m_renderDirty = true;
 }
 
@@ -67,13 +66,38 @@ void RmlUiController::HideInsights() {
     m_renderDirty = true;
 }
 
+void RmlUiController::RefreshInsightsSeason(bool force, int64_t now) {
+    const auto season = RefreshSeasonSummaries();
+    const auto accountVersion = m_accountsService ? m_accountsService->Version() : 0;
+    if (!force && season.revision == m_lastInsightsSeasonRevision &&
+        accountVersion == m_lastSeasonAccountsVersion && now / 60 == m_insightsSeasonMinute)
+        return;
+    m_lastInsightsSeasonRevision = season.revision;
+    m_lastSeasonAccountsVersion = accountVersion;
+    m_insightsSeasonMinute = now / 60;
+    std::optional<TrackedAccounts::SeasonReward> reward;
+    if (m_accountsService && season.value) {
+        const auto& account = m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
+        const auto accounts = m_accountsService->GetSnapshot();
+        m_lastSeasonAccountsVersion = accounts.version;
+        for (const auto& entry : accounts.accounts) {
+            if (entry.record.primaryId == account) {
+                reward = entry.record.seasonRewards;
+                break;
+            }
+        }
+    }
+    static const std::vector<SeasonSummary> empty;
+    m_insights.model.SetSeason(season.value ? *season.value : empty, reward, now, m_seasonRecapSelection);
+    m_renderDirty = true;
+}
+
 void RmlUiController::RefreshInsights(bool force) {
     if (!m_state) return;
     const std::string account = EffectivePrimaryId();
     const bool accountChanged = m_insightsRequestedAccount != account;
     if (accountChanged) {
         m_insights.model.ClearArchivedSelection();
-        m_insights.model.SetSeason({}, std::nullopt, static_cast<int64_t>(std::time(nullptr)), 0);
         if (m_insights.IsVisible()) m_seasonRecapSelection = 0;
     }
     const int64_t now = SteadyNowMs();
@@ -84,23 +108,8 @@ void RmlUiController::RefreshInsights(bool force) {
             m_nextInsightsRetryMs = now + 250;
     }
     force = force || accountChanged;
-    const auto seasonSnap = m_state->seasonSummaries.load();
-    if (seasonSnap && seasonSnap->loaded && seasonSnap->primaryId == account &&
-        (force || seasonSnap->requestId != m_lastSeasonSummaryRequestId)) {
-        m_lastSeasonSummaryRequestId = seasonSnap->requestId;
-        std::optional<TrackedAccounts::SeasonReward> reward;
-        if (m_accountsService) {
-            const auto accounts = m_accountsService->GetSnapshot();
-            for (const auto& entry : accounts.accounts) {
-                if (entry.record.primaryId == account) {
-                    reward = entry.record.seasonRewards;
-                    break;
-                }
-            }
-        }
-        m_insights.model.SetSeason(seasonSnap->seasons, reward, static_cast<int64_t>(std::time(nullptr)), m_seasonRecapSelection);
-        m_renderDirty = true;
-    }
+    if (m_insights.model.CurrentTab() == InsightsView::Tab::Season)
+        RefreshInsightsSeason(force, static_cast<int64_t>(std::time(nullptr)));
     if (force || m_lastRecapGameVersion != m_lastGameVersion) {
         m_lastRecapGameVersion = m_lastGameVersion;
         SessionRecap endedRecap;
@@ -179,8 +188,8 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         const bool previousSeason = m_seasonRecapSelection > 0;
         HideInsights();
         ShowHistory();
-        m_history.model.SetSeasonOptions(true, {});
         m_history.model.SetDateFilter(previousSeason ? "last_season" : "this_season");
+        RefreshHistorySeasonOptions(true);
         TriggerHistoryQuery(false);
     } else if (action == "session-open") {
         const int idx = std::atoi(Attribute(target, "data-session-index").c_str());

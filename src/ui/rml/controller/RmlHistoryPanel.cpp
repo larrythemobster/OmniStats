@@ -6,9 +6,11 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <shellapi.h>
+#include <ctime>
 
 #include "database/DatabaseManager.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/widgets/TournamentWidget.hpp"
 #include "core/state/MatchCardUrl.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
@@ -22,7 +24,7 @@ void RmlUiController::ShowHistory(int64_t detailMatchId, const std::string& deta
     if (!m_history.Document()) return;
     const std::string effectivePrimary = EffectivePrimaryId();
     m_history.model.SetAccount(effectivePrimary);
-    RefreshSeasonSummaries(true);
+    RefreshHistorySeasonOptions(true);
     m_history.Show();
     m_history.Document()->PullToFront();
     m_onboarding.Raise();
@@ -75,6 +77,34 @@ void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matc
     m_renderDirty = true;
 }
 
+bool RmlUiController::RefreshHistorySeasonOptions(bool force) {
+    const auto summaries = RefreshSeasonSummaries();
+    const bool filtered = m_history.model.DateFilter() == "this_season" || m_history.model.DateFilter() == "last_season";
+    const bool enabled = filtered || (summaries.value && m_config.group_history_by_season);
+    const auto now = static_cast<int64_t>(std::time(nullptr));
+    const auto* current = summaries.value ? TournamentUi::CurrentSeason(*summaries.value, now) : nullptr;
+    const int filterSeason = current ? current->season : 0;
+    const bool rollover = filterSeason != m_historyFilterSeason;
+    m_historyFilterSeason = filterSeason;
+    if (!force && summaries.revision == m_lastHistorySeasonRevision && enabled == m_historySeasonFiltersEnabled)
+        return filtered && rollover;
+    m_lastHistorySeasonRevision = summaries.revision;
+    m_historySeasonFiltersEnabled = enabled;
+
+    const auto before = filtered ? m_history.model.BuildQuery(0, 1, now) : MatchQuery{};
+    std::vector<SeasonRecord> seasons;
+    if (summaries.value) {
+        seasons.reserve(summaries.value->size());
+        for (const auto& summary : *summaries.value)
+            seasons.push_back(summary.season);
+    }
+    m_history.model.SetSeasonOptions(enabled, std::move(seasons));
+    m_renderDirty = true;
+    if (!filtered) return false;
+    const auto after = m_history.model.BuildQuery(0, 1, now);
+    return rollover || before.fromUnix != after.fromUnix || before.toUnix != after.toUnix;
+}
+
 void RmlUiController::RefreshHistory(bool force) {
     if (!m_state) return;
     const std::string effectivePrimary = EffectivePrimaryId();
@@ -82,18 +112,7 @@ void RmlUiController::RefreshHistory(bool force) {
         TriggerHistoryQuery(false);
         force = true;
     }
-    const auto seasonSnap = m_state->seasonSummaries.load();
-    if (seasonSnap && seasonSnap->loaded && seasonSnap->primaryId == effectivePrimary &&
-        (force || seasonSnap->requestId != m_lastHistorySeasonRequestId)) {
-        m_lastHistorySeasonRequestId = seasonSnap->requestId;
-        std::vector<SeasonRecord> seasons;
-        for (const auto& summary : seasonSnap->seasons)
-            seasons.push_back(summary.season);
-        const bool seasonFiltered = m_history.model.DateFilter() == "this_season" || m_history.model.DateFilter() == "last_season";
-        const bool changed = m_history.model.SetSeasonOptions(m_config.group_history_by_season || seasonFiltered, std::move(seasons));
-        if (changed || seasonFiltered) TriggerHistoryQuery(false);
-        m_renderDirty = true;
-    }
+    if (RefreshHistorySeasonOptions(force)) TriggerHistoryQuery(false);
     auto snap = m_state->historyView.GetSnapshot();
     if (!snap) return;
     const uint64_t version = snap->version;

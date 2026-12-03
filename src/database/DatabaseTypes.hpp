@@ -5,6 +5,7 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct DbMergeResult {
@@ -53,12 +54,15 @@ struct SeasonSummary {
     std::string peakPlaylist;
 };
 
-struct SeasonSummarySnapshot {
-    bool loaded = false;
-    bool failed = false;
-    std::string primaryId;
-    uint64_t requestId = 0;
-    std::vector<SeasonSummary> seasons;
+struct SeasonSummariesKey {
+    explicit SeasonSummariesKey(std::string_view id) : account(id) {}
+
+    bool operator==(const SeasonSummariesKey&) const = default;
+    bool operator==(std::string_view id) const {
+        return account == id;
+    }
+
+    std::string account;
 };
 
 struct ReplayUploadRecord {

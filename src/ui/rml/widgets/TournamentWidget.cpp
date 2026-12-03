@@ -73,12 +73,11 @@ namespace TournamentUi {
         out << "</span></div>";
         return out.str();
     }
-    std::optional<SeasonRecord> CurrentSeason(const std::shared_ptr<const SeasonSummarySnapshot>& snapshot, int64_t now) {
-        if (!snapshot || !snapshot->loaded) return std::nullopt;
-        for (const auto& summary : snapshot->seasons) {
-            if (summary.season.startsAt <= now) return summary.season;
+    const SeasonRecord* CurrentSeason(const std::vector<SeasonSummary>& summaries, int64_t now) {
+        for (const auto& summary : summaries) {
+            if (summary.season.startsAt <= now) return &summary.season;
         }
-        return std::nullopt;
+        return nullptr;
     }
 
     std::string RenderSeasonChip(const SeasonRecord& season, int64_t now) {

@@ -1,5 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include <sqlite3.h>
+#include <ctime>
 
 // Closing Rocket League hides the overlay, and the host stops calling Update()
 // while hidden. The pending recap must keep the window drawn, or the recap
@@ -294,6 +295,98 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRendersSummaryRewardAndPreviousSeason)
     EXPECT_NE(card->GetInnerRML().find("SEASON 19"), std::string::npos);
     auto* previousReward = card->QuerySelector(".reward-row");
     EXPECT_TRUE(!previousReward || !previousReward->IsVisible());
+}
+
+TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummaries) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    const auto now = static_cast<int64_t>(std::time(nullptr));
+    const std::string account = "Steam|76561198000000001";
+    auto state = std::make_shared<SessionState>();
+    state->liveMatch->Update([&](MatchState& game) { game.myPrimaryId = account; });
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + 86400 * 30, "rocket_league"}}));
+    const auto identity = TrackedAccounts::FromPrimaryId(account);
+    ASSERT_TRUE(identity);
+    ASSERT_EQ(db->RegisterTrackedAccount(TrackedAccounts::MakeRecord(
+                  *identity, "Player", "Player", TrackedAccounts::DiscoverySource::Manual)),
+              TrackedAccountInsertResult::Inserted);
+    ASSERT_TRUE(db->SaveTrackedAccountRewards(account, 20, 4, 7, now - 1));
+
+    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto worker = std::make_shared<WorkQueue>();
+    auto accounts = std::make_shared<AccountManagerService>(db, fetcher, [now] { return now; }, worker);
+    accounts->Start();
+    worker->Drain();
+
+    RmlUiController controller(state, db, accounts);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    OpenSeason(controller);
+    auto& season = db->SeasonSummariesModel();
+    ASSERT_TRUE(WaitForTestCondition([&] { return season.Read().state == database::ReadState::Ready; }));
+    RefreshSeasonAt(controller, now, true);
+    controller.Render();
+    auto* doc = InsightsDocument(controller);
+    ASSERT_NE(doc, nullptr);
+    const auto hasReward = [&](std::string_view text) {
+        const auto* reward = doc->QuerySelector(".reward-count");
+        return reward && reward->GetInnerRML().find(text) != std::string::npos;
+    };
+    ASSERT_TRUE(hasReward("7 / 10"));
+    const auto revision = season.Read().revision;
+
+    ASSERT_EQ(fetcher->Queue().EnqueueTrackedAccount(account, "Player"), TrackedEnqueueResult::Queued);
+    const auto request = fetcher->TakeNextTrackerRequest();
+    ASSERT_TRUE(request);
+    NormalizedProfileResult profile;
+    profile.seasonRewards = SeasonRewards{4, 8};
+    fetcher->PublishProfileResult(*request, profile);
+    fetcher->FinishRequest(*request);
+    worker->Drain();
+
+    RefreshSeasonAt(controller, now);
+    controller.Render();
+    EXPECT_TRUE(hasReward("8 / 10"));
+    EXPECT_EQ(season.Read().revision, revision);
+}
+
+TEST_F(RmlUiControllerStateTest, SeasonCalendarChangesUpdateTheChipAndOpenHistoryFilter) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    const auto now = static_cast<int64_t>(std::time(nullptr));
+    auto state = std::make_shared<SessionState>();
+    state->liveMatch->Update([](MatchState& game) { game.myPrimaryId = "Steam|season-history"; });
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + 86400, "rocket_league"}}));
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.show_season_countdown = true;
+    config.show_season_recap = false;
+    config.season_reminder_days = 0;
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(config, true);
+    const auto ready = [&] { return db->SeasonSummariesModel().Read().state == database::ReadState::Ready; };
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    controller.Update(config, false);
+
+    const auto chip = [&] { return Document(controller)->GetElementById("season-topbar-root"); };
+    ASSERT_NE(chip(), nullptr);
+    EXPECT_NE(chip()->GetInnerRML().find("Season 20"), std::string::npos);
+    OpenSeason(controller);
+    ASSERT_TRUE(ViewAction(controller, "season-history"));
+    EXPECT_TRUE(IsHistoryVisible(controller));
+    EXPECT_EQ(HistoryModel(controller).DateFilter(), "this_season");
+    EXPECT_EQ(HistoryModel(controller).BuildQuery(0, 1, now).fromUnix, now - 3600);
+
+    ASSERT_TRUE(db->UpsertSeasons({{21, now - 1800, now + 86400 * 30, "rocket_league"}}));
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    controller.Update(config, false);
+    ASSERT_NE(chip(), nullptr);
+    EXPECT_NE(chip()->GetInnerRML().find("Season 21"), std::string::npos);
+    EXPECT_EQ(HistoryModel(controller).BuildQuery(0, 1, now).fromUnix, now - 1800);
 }
 
 TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComparesWithPrevious) {

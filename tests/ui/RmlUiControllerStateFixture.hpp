@@ -328,6 +328,12 @@ class RmlUiControllerStateTest : public ::testing::Test {
         controller.ShowInsights(InsightsView::Tab::Season, false);
         controller.m_insights.model.SetSeason(summaries, reward, now, selectedSeason);
     }
+    void OpenSeason(RmlUiController& controller) {
+        controller.ShowInsights(InsightsView::Tab::Season, false);
+    }
+    void RefreshSeasonAt(RmlUiController& controller, int64_t now, bool force = false) {
+        controller.RefreshInsightsSeason(force, now);
+    }
     bool InsightsShowEndedSession(const RmlUiController& controller) const {
         return controller.m_insightsShowsEndedSession;
     }

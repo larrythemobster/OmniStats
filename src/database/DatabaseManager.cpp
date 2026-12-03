@@ -27,6 +27,13 @@
 namespace repository = database::repository;
 namespace sqlite = database::sqlite;
 
+namespace {
+    bool IsRankedObservation(const TrackedAccounts::PlaylistRank& rank, std::string_view playlist) {
+        return rank.mmr && *rank.mmr > 0 && playlist != "casual" && playlist != "t" &&
+               TrackedAccounts::IsSupportedPlaylistKey(playlist);
+    }
+}
+
 DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHooks hooks)
     : m_state(std::move(state)), m_hooks(std::move(hooks)),
       m_accountStats(m_jobQueue, "account_stats", [this](const AccountStatsKey& key) {
@@ -40,6 +47,10 @@ DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHo
           auto read = ReadConnection();
           return repository::HistoryRepository::GetTournamentBracketResult(
               read.Get(), key.account, key.startUnix, key.secondChanceUnix, key.observedMatchGuid);
+      }),
+      m_seasonSummaries(m_jobQueue, "season_summaries", [this](const SeasonSummariesKey& key) {
+          auto read = ReadConnection();
+          return repository::SeasonRepository::GetSeasonSummaries(read.Get(), key.account);
       }) {}
 
 DatabaseManager::~DatabaseManager() {
@@ -132,13 +143,21 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
         if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
             if (!snapshot.resultPending) {
+                const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
+                const bool affectsSeason = !PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId) ||
+                                           (playlist && playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked);
                 for (const auto& [id, player] : snapshot.roster) {
-                    if (!player.primaryId.empty()) m_accountStats.Invalidate(player.primaryId);
+                    if (player.primaryId.empty()) continue;
+                    m_accountStats.Invalidate(player.primaryId);
+                    if (affectsSeason) m_seasonSummaries.Invalidate(player.primaryId);
                 }
             }
         } else if (outcome == Outcome::Confirmed) {
             // Confirmation uses the original saved roster, which can differ from this snapshot.
             m_accountStats.InvalidateAll();
+        }
+        if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
+            m_seasonSummaries.InvalidateAll();
         }
         if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
@@ -180,7 +199,9 @@ void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
 bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    return repository::MatchRepository::UpdateMatchPlayerMmr(m_db, matchGuid, primaryId, mmr, estimated);
+    const bool updated = repository::MatchRepository::UpdateMatchPlayerMmr(m_db, matchGuid, primaryId, mmr, estimated);
+    if (updated) m_seasonSummaries.Invalidate(primaryId);
+    return updated;
 }
 
 void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::string primaryId, int mmr, bool estimated) {
@@ -461,6 +482,7 @@ void DatabaseManager::InvalidateHistoryStats() {
     m_accountStats.InvalidateAll();
     m_detailedStatsSummary.InvalidateAll();
     m_tournamentBracket.InvalidateAll();
+    m_seasonSummaries.InvalidateAll();
 }
 
 bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {
@@ -709,7 +731,13 @@ bool DatabaseManager::QueryMatchReplayInfo(const std::string& matchGuid, bool& o
 TrackedAccountInsertResult DatabaseManager::RegisterTrackedAccount(const TrackedAccounts::AccountRecord& record) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return TrackedAccountInsertResult::Failed;
-    return repository::TrackedAccountsRepository::RegisterTrackedAccount(m_db, record);
+    const auto result = repository::TrackedAccountsRepository::RegisterTrackedAccount(m_db, record);
+    if (result == TrackedAccountInsertResult::Inserted && std::ranges::any_of(record.ranks, [](const auto& entry) {
+            const auto& [key, rank] = entry;
+            return rank.fetchedAtUnix > 0 && IsRankedObservation(rank, rank.playlistKey.empty() ? key : rank.playlistKey);
+        }))
+        m_seasonSummaries.Invalidate(record.primaryId);
+    return result;
 }
 
 std::vector<TrackedAccounts::AccountRecord> DatabaseManager::ListTrackedAccounts() {
@@ -756,7 +784,10 @@ bool DatabaseManager::SaveTrackedAccountRanks(const std::string& primaryId,
                                               int64_t fetchedAtUnix) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    return repository::TrackedAccountsRepository::SaveTrackedAccountRanks(m_db, primaryId, ranks, fetchedAtUnix);
+    const bool saved = repository::TrackedAccountsRepository::SaveTrackedAccountRanks(m_db, primaryId, ranks, fetchedAtUnix);
+    if (saved && std::ranges::any_of(ranks, [](const auto& rank) { return IsRankedObservation(rank, rank.playlistKey); }))
+        m_seasonSummaries.Invalidate(primaryId);
+    return saved;
 }
 
 std::map<std::string, TrackedAccounts::PlaylistRank> DatabaseManager::GetTrackedAccountRanks(const std::string& primaryId) {
@@ -773,7 +804,9 @@ std::vector<TrackedAccounts::RankHistorySeries> DatabaseManager::GetTrackedAccou
 bool DatabaseManager::DeleteTrackedAccount(const std::string& primaryId) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    return repository::TrackedAccountsRepository::DeleteTrackedAccount(m_db, primaryId);
+    const bool deleted = repository::TrackedAccountsRepository::DeleteTrackedAccount(m_db, primaryId);
+    if (deleted) m_seasonSummaries.Invalidate(primaryId);
+    return deleted;
 }
 
 int DatabaseManager::ImportTrackedAccounts(const std::vector<TrackedAccounts::AccountRecord>& records) {
@@ -952,7 +985,9 @@ std::string DatabaseManager::GetSetting(const std::string& key, const std::strin
 
 bool DatabaseManager::UpsertSeasons(const std::vector<SeasonRecord>& seasons) {
     auto lock = LockWriter();
-    return repository::SeasonRepository::UpsertSeasons(m_db, seasons);
+    const bool saved = repository::SeasonRepository::UpsertSeasons(m_db, seasons);
+    if (saved && !seasons.empty()) m_seasonSummaries.InvalidateAll();
+    return saved;
 }
 
 std::vector<SeasonRecord> DatabaseManager::GetSeasons() {
@@ -963,7 +998,10 @@ std::vector<SeasonRecord> DatabaseManager::GetSeasons() {
 bool DatabaseManager::ObserveRankedSeason(const std::string& primaryId, const std::string& playlistKey,
                                           int matchesPlayed, int64_t observedAt) {
     auto lock = LockWriter();
-    return repository::SeasonRepository::ObserveRankedSeason(m_db, primaryId, playlistKey, matchesPlayed, observedAt);
+    using Outcome = repository::SeasonRepository::ObserveOutcome;
+    const auto outcome = repository::SeasonRepository::ObserveRankedSeason(m_db, primaryId, playlistKey, matchesPlayed, observedAt);
+    if (outcome == Outcome::SeasonInserted) m_seasonSummaries.InvalidateAll();
+    return outcome != Outcome::Failed;
 }
 
 bool DatabaseManager::SaveTrackedAccountRewards(const std::string& primaryId, int season, int level, int wins, int64_t observedAt) {
@@ -974,41 +1012,4 @@ bool DatabaseManager::SaveTrackedAccountRewards(const std::string& primaryId, in
 std::optional<TrackedAccountReward> DatabaseManager::GetTrackedAccountRewards(const std::string& primaryId, int season) {
     auto read = ReadConnection();
     return repository::SeasonRepository::GetTrackedAccountRewards(read.Get(), primaryId, season);
-}
-
-std::vector<SeasonSummary> DatabaseManager::GetSeasonSummaries(const std::string& primaryId) {
-    auto read = ReadConnection();
-    return repository::SeasonRepository::GetSeasonSummaries(read.Get(), primaryId);
-}
-
-bool DatabaseManager::AsyncGetSeasonSummaries(std::string primaryId, uint64_t requestId) {
-    if (!m_state) return false;
-    auto pending = std::make_shared<SeasonSummarySnapshot>();
-    pending->primaryId = primaryId;
-    pending->requestId = requestId;
-    std::shared_ptr<const SeasonSummarySnapshot> desired = pending;
-    auto current = m_state->seasonSummaries.load();
-    do {
-        if (current && current->requestId > requestId) return false;
-    } while (!m_state->seasonSummaries.compare_exchange_weak(current, desired));
-
-    auto fail = [this, desired] {
-        auto failed = std::make_shared<SeasonSummarySnapshot>(*desired);
-        failed->failed = true;
-        auto expected = desired;
-        m_state->seasonSummaries.compare_exchange_strong(expected, std::move(failed));
-    };
-    const bool admitted = m_jobQueue.Enqueue([this, desired, fail]() mutable {
-        try {
-            auto completed = std::make_shared<SeasonSummarySnapshot>(*desired);
-            completed->seasons = GetSeasonSummaries(desired->primaryId);
-            completed->loaded = true;
-            m_state->seasonSummaries.compare_exchange_strong(desired, std::move(completed));
-        } catch (...) {
-            fail();
-            throw;
-        }
-    });
-    if (!admitted) fail();
-    return admitted;
 }
