@@ -6,7 +6,12 @@ bool BackgroundTaskService::StartTask(
     std::string startedToast,
     std::function<std::function<void()>(std::stop_token)> work,
     std::function<void(std::string, bool)> showToast) {
-    if (m_running.load()) {
+    bool busy;
+    {
+        std::lock_guard lock(m_mutex);
+        busy = m_running.load() || m_completion;
+    }
+    if (busy) {
         if (showToast) showToast("Another data task is still running. Try again when it finishes.", false);
         return false;
     }
