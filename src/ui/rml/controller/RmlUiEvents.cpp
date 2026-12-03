@@ -265,7 +265,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
     } else if (action == "retry-failed-uploads") {
         if (m_dbManager) {
-            m_dbManager->RetryFailedReplayUploads();
+            m_dbManager->AsyncRetryFailedReplayUploads();
         }
         if (m_state) {
             m_state->ui.ballchasingTokenRejected.store(false);

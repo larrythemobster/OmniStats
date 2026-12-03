@@ -2,6 +2,7 @@
 #include "../TestWait.hpp"
 #include "TempDirectory.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -45,9 +46,10 @@ TEST_F(DatabaseManagerTest, TournamentBracketUsesOfficialMatchesInWindowAndWaits
             (4, 'Steam|pending', 0), (5, 'Steam|advanced', 0), (6, 'Steam|advanced', 0),
             (7, 'Steam|lost', 0), (5, 'Steam|skipped', 1);
     )";
-    ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    database::sqlite::Connection connection(dbManager->GetRawDb(), false);
+    connection.Execute(seed);
     auto result = [&](const std::string& player, std::string_view observed = {}) {
-        return dbManager->GetTournamentBracketResult(player, 1000, 1900, observed);
+        return database::repository::HistoryRepository::GetTournamentBracketResult(connection, player, 1000, 1900, observed);
     };
     EXPECT_EQ(result("Steam|lost", "first-loss"), BracketResult::Lost);
     EXPECT_EQ(result("Steam|lost", "not-yet-saved"), BracketResult::Unknown);

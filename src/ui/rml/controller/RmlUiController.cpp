@@ -1308,7 +1308,6 @@ void RmlUiController::RefreshTournaments(bool force) {
     if (m_tournamentPlayer != m_snap.myPrimaryId) {
         m_tournamentPlayer = m_snap.myPrimaryId;
         m_tournamentReminder = {};
-        m_tournamentHistoryCheckedAt = 0;
         m_lastTournamentWinAt = 0;
         m_tournamentAdvancedSlot = 0;
     }
@@ -1331,8 +1330,7 @@ void RmlUiController::RefreshTournaments(bool force) {
                 ShowToast(title + (m_snap.live->inMatch ? " in " : " starts in ") + TournamentUi::Countdown(event.Start() - now), false, m_snap.live->inMatch);
             }
         };
-        const bool checkHistory = m_dbManager && !m_tournamentPlayer.empty() && !possibleTournament &&
-                                  m_tournamentHistoryCheckedAt != now;
+        bool checkHistory = m_dbManager && !m_tournamentPlayer.empty() && !possibleTournament;
         const int64_t horizon = now + static_cast<int64_t>(leadMinutes) * 60;
         for (const auto& slot : snapshot->slots) {
             if (slot.startUnix > horizon) break;
@@ -1344,9 +1342,10 @@ void RmlUiController::RefreshTournaments(bool force) {
                        m_tournamentReminder.SecondChanceDue(slot, now, leadMinutes)) {
                 const auto observed = m_tournamentReminder.ObservedMatchSince(slot.startUnix);
                 if (observed && observed->empty()) continue;
-                m_tournamentHistoryCheckedAt = now;
-                const auto result = m_dbManager->GetTournamentBracketResult(m_tournamentPlayer, slot.startUnix,
-                                                                            slot.secondChance->startUnix, observed.value_or(std::string_view{}));
+                checkHistory = false;
+                const auto bracket = m_dbManager->TournamentBracketModel().Use(TournamentBracketKey::View{
+                    m_tournamentPlayer, slot.startUnix, slot.secondChance->startUnix, observed.value_or(std::string_view{})});
+                const auto result = bracket.state == database::ReadState::Ready ? *bracket.value : Tournaments::BracketResult::Unknown;
                 if (result == Tournaments::BracketResult::Advanced) m_tournamentAdvancedSlot = slot.startUnix;
                 remind({&slot, &*slot.secondChance}, result);
             }

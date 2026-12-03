@@ -35,6 +35,11 @@ DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHo
       }),
       m_detailedStatsSummary(m_jobQueue, "detailed_stats_summary", [this](const DetailedStatsSummaryKey&) {
           return GetDetailedStatsSummary();
+      }),
+      m_tournamentBracket(m_jobQueue, "tournament_bracket", [this](const TournamentBracketKey& key) {
+          auto read = ReadConnection();
+          return repository::HistoryRepository::GetTournamentBracketResult(
+              read.Get(), key.account, key.startUnix, key.secondChanceUnix, key.observedMatchGuid);
       }) {}
 
 DatabaseManager::~DatabaseManager() {
@@ -135,8 +140,9 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
             // Confirmation uses the original saved roster, which can differ from this snapshot.
             m_accountStats.InvalidateAll();
         }
-        if (m_hasStatsTables && (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed)) {
-            m_detailedStatsSummary.InvalidateAll();
+        if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
+            if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
+            m_tournamentBracket.InvalidateAll();
         }
     }
     if (telemetry) {
@@ -381,12 +387,6 @@ bool DatabaseManager::AsyncGetRecentMatchHistory(const std::string& primaryId, i
                               DbJobPriority::Coalescable, "recent_matches:" + std::to_string(requestId));
 }
 
-Tournaments::BracketResult DatabaseManager::GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,
-                                                                       int64_t secondChanceUnix, std::string_view observedMatchGuid) {
-    auto read = ReadConnection();
-    return repository::HistoryRepository::GetTournamentBracketResult(read.Get(), primaryId, startUnix, secondChanceUnix, observedMatchGuid);
-}
-
 std::optional<PersonRecord> DatabaseManager::GetPlayerEncounterRecord(const std::string& account, const std::string& primaryId) {
     auto read = ReadConnection();
     return repository::HistoryRepository::GetPlayerEncounterRecord(read.Get(), account, primaryId);
@@ -460,6 +460,7 @@ void DatabaseManager::GetStreakStats(const std::string& primaryId, int& outCurWi
 void DatabaseManager::InvalidateHistoryStats() {
     m_accountStats.InvalidateAll();
     m_detailedStatsSummary.InvalidateAll();
+    m_tournamentBracket.InvalidateAll();
 }
 
 bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {
@@ -689,10 +690,15 @@ ReplayUploadStatus DatabaseManager::GetReplayUploadStatus() {
     return repository::ReplayRepository::GetReplayUploadStatus(read.Get());
 }
 
-bool DatabaseManager::RetryFailedReplayUploads() {
-    auto lock = LockWriter();
-    if (!m_db.IsOpen()) return false;
-    return repository::ReplayRepository::RetryFailedReplayUploads(m_db);
+void DatabaseManager::AsyncRetryFailedReplayUploads() {
+    if (!m_jobQueue.Enqueue([this] {
+            auto lock = LockWriter();
+            if (!repository::ReplayRepository::RetryFailedReplayUploads(m_db))
+                std::cerr << "[Database] Failed to retry replay uploads.\n";
+        },
+                            DbJobPriority::Critical)) {
+        std::cerr << "[Database] Failed to enqueue replay upload retry.\n";
+    }
 }
 
 bool DatabaseManager::QueryMatchReplayInfo(const std::string& matchGuid, bool& outFound, bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId) {

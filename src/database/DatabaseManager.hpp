@@ -5,6 +5,7 @@ class SessionState;
 #include "DatabaseTypes.hpp"
 #include "ReadModel.hpp"
 #include "ReaderPool.hpp"
+#include "RenderThreadGuard.hpp"
 #include "StatsReadTypes.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/SeasonCalendar.hpp"
@@ -26,6 +27,30 @@ class SessionState;
 #include <string_view>
 #include <utility>
 #include <vector>
+
+struct TournamentBracketKey {
+    struct View {
+        std::string_view account;
+        int64_t startUnix;
+        int64_t secondChanceUnix;
+        std::string_view observedMatchGuid;
+    };
+
+    explicit TournamentBracketKey(View key)
+        : account(key.account), startUnix(key.startUnix), secondChanceUnix(key.secondChanceUnix),
+          observedMatchGuid(key.observedMatchGuid) {}
+
+    bool operator==(const TournamentBracketKey&) const = default;
+    bool operator==(View key) const {
+        return startUnix == key.startUnix && secondChanceUnix == key.secondChanceUnix &&
+               account == key.account && observedMatchGuid == key.observedMatchGuid;
+    }
+
+    std::string account;
+    int64_t startUnix;
+    int64_t secondChanceUnix;
+    std::string observedMatchGuid;
+};
 
 struct DatabaseHooks {
     std::function<void(const std::string& primaryId, const std::string& playlist)> onAsyncGetLifetimeMmr;
@@ -68,8 +93,9 @@ class DatabaseManager {
     bool AsyncGetLifetimeMmrHistory(const std::string& primaryId, const std::string& playlist, bool refreshOnly = false);
     void GetRecentMatchHistory(const std::string& primaryId, std::vector<SessionMatchSummary>& outMatches, int limit = kPreviousGamesDefaultLimit);
     bool AsyncGetRecentMatchHistory(const std::string& primaryId, int limit = kPreviousGamesDefaultLimit);
-    Tournaments::BracketResult GetTournamentBracketResult(const std::string& primaryId, int64_t startUnix,
-                                                          int64_t secondChanceUnix, std::string_view observedMatchGuid);
+    auto& TournamentBracketModel() {
+        return m_tournamentBracket;
+    }
     std::optional<PersonRecord> GetPlayerEncounterRecord(const std::string& account, const std::string& primaryId);
     void AsyncGetPlayerEncounterRecord(const std::string& primaryId);
     void GetPeopleRecords(const std::string& primaryId, std::vector<PersonRecord>& outPeople);
@@ -118,7 +144,7 @@ class DatabaseManager {
     std::vector<ReplayUploadRecord> GetPendingReplayUploads(int limit = 10);
     std::optional<ReplayUploadRecord> GetReplayUploadByPath(const std::string& filePath);
     ReplayUploadStatus GetReplayUploadStatus();
-    bool RetryFailedReplayUploads();
+    void AsyncRetryFailedReplayUploads();
     bool QueryMatchReplayInfo(const std::string& matchGuid, bool& outFound, bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId);
 
     TrackedAccountInsertResult RegisterTrackedAccount(const TrackedAccounts::AccountRecord& record);
@@ -194,6 +220,7 @@ class DatabaseManager {
     };
 
     ReadLease ReadConnection(bool fallbackWhenPoolUnavailable = true) {
+        database::RenderThreadGuard::Check();
         const bool hasPool = m_readerPool.HasPool();
         auto lease = hasPool ? m_readerPool.Acquire() : database::ReaderPool::Lease{};
         std::unique_lock lock(m_writeMutex, std::defer_lock);
@@ -201,6 +228,7 @@ class DatabaseManager {
         return ReadLease(std::move(lease), std::move(lock), m_db);
     }
     std::unique_lock<std::mutex> LockWriter() {
+        database::RenderThreadGuard::Check();
         return std::unique_lock<std::mutex>(m_writeMutex);
     }
 
@@ -232,4 +260,5 @@ class DatabaseManager {
     database::DatabaseJobQueue m_jobQueue;
     database::ReadModel<AccountStatsKey, AccountStats> m_accountStats;
     database::ReadModel<DetailedStatsSummaryKey, DetailedStatsSummary> m_detailedStatsSummary;
+    database::ReadModel<TournamentBracketKey, Tournaments::BracketResult> m_tournamentBracket;
 };
