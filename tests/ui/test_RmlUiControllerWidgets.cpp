@@ -210,7 +210,8 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     missing.firstTouchTeam = 1;
     detail.analytics->kickoffs = {ours, oursAgain, theirs, missing};
     auto& view = HistoryModel(controller);
-    ASSERT_TRUE(view.ApplyDetailResult(view.BeginDetail(), detail));
+    view.OpenDetail();
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
     controller.Render();
     const auto compareRow = [&]() -> Rml::Element* {
         Rml::ElementList rows;
@@ -233,7 +234,7 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     EXPECT_TRUE(theirValue->IsClassSet("loss"));
     CaptureKickoffView(warp, controller, "kickoff-history.png");
     detail.analytics->kickoffs = {theirs, missing};
-    ASSERT_TRUE(view.ApplyDetailResult(view.ActiveDetailRequestId(), detail));
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
     controller.Render();
     row = compareRow();
     ASSERT_NE(row, nullptr);

@@ -36,19 +36,6 @@ namespace stores {
         const AccountMmrHistory* FindAccountHistory(const std::string& primaryId) const;
     };
 
-    struct HistoryViewSnapshot {
-        uint64_t requestId = 0;
-        uint64_t detailRequestId = 0;
-        bool loading = false;
-        bool detailLoading = false;
-        bool queryRejected = false;
-        bool detailRejected = false;
-        std::vector<MatchRow> rows;
-        int total = 0;
-        std::optional<MatchDetail> detail;
-        uint64_t version = 0;
-    };
-
     struct PlayerNotesSnapshot {
         bool loaded = false;
         bool loadFailed = false;

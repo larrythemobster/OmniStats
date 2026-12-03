@@ -4,7 +4,9 @@
 #include <RmlUi/Core/Types.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -201,18 +203,11 @@ class HistoryView {
     void ClearFilters();
     MatchQuery BuildQuery(int offset = 0, int limit = kPageSize, int64_t nowUnix = 0) const;
 
-    uint64_t BeginQuery(bool append = false);
-    uint64_t ActiveRequestId() const {
-        return m_activeRequestId;
-    }
-    // `rows` is every loaded page, as accumulated by the history store.
-    bool ApplyQueryResult(uint64_t requestId, const std::vector<MatchRow>& rows, int totalCount);
+    void SetPageLoading(bool clear);
+    void SetPage(std::span<const MatchRow> rows, int totalCount);
 
-    uint64_t BeginDetail(int64_t matchId = 0);
-    uint64_t ActiveDetailRequestId() const {
-        return m_activeDetailRequestId;
-    }
-    bool ApplyDetailResult(uint64_t requestId, const std::optional<MatchDetail>& detail);
+    void OpenDetail();
+    void SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading = false);
     void CloseDetail();
     void SetDetailTab(const std::string& tab);
     const Rml::String& DetailTab() const {
@@ -227,16 +222,13 @@ class HistoryView {
     bool IsLoading() const {
         return m_loading;
     }
-    int LoadedRowCount() const {
-        return static_cast<int>(m_sourceRows.size());
-    }
     int TotalCount() const {
         return m_totalCount;
     }
     const std::vector<HistoryMatchRow>& Rows() const {
         return m_rows;
     }
-    const std::optional<MatchDetail>& Detail() const {
+    const std::shared_ptr<const MatchDetail>& Detail() const {
         return m_detailSource;
     }
 
@@ -246,7 +238,7 @@ class HistoryView {
     void SetNotedPlayers(const std::unordered_set<std::string>& keys, bool loaded);
 
   private:
-    void RebuildRows();
+    void UpdatePageBindings();
     void RebuildDetail();
     void Dirty(const char* name);
 
@@ -254,15 +246,11 @@ class HistoryView {
     bool m_bound = false;
 
     std::string m_account;
-    uint64_t m_activeRequestId = 0;
-    uint64_t m_activeDetailRequestId = 0;
-    uint64_t m_appliedDetailRequestId = 0;
     std::unordered_set<std::string> m_notedKeys;
     bool m_notesLoaded = false;
 
-    std::vector<MatchRow> m_sourceRows;
     int m_totalCount = 0;
-    std::optional<MatchDetail> m_detailSource;
+    std::shared_ptr<const MatchDetail> m_detailSource;
 
     Rml::String m_subtitle = "Your saved match history";
     Rml::String m_playlistFilter = "All";

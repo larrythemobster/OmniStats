@@ -1439,6 +1439,7 @@ void RmlUiController::DeleteLocalHistory() {
                 RebuildSettings();
                 return;
             }
+            m_history.model.CloseDetail();
             if (m_state && m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
             ResetHistoryCaches(true);
             Config::Update([](ConfigData& c) { c.last_primary_id.clear(); c.known_primary_ids.clear(); });

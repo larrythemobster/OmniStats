@@ -164,6 +164,8 @@ struct MatchQuery {
     int offset = 0;
     int limit = 100;
     Sort sort = Sort::Newest;
+
+    bool operator==(const MatchQuery&) const = default;
 };
 
 struct MatchRow {

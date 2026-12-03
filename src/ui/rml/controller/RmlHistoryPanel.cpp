@@ -2,6 +2,7 @@
 #include "core/state/LiveMatchStore.hpp"
 
 #include <RmlUi/Core.h>
+#include <algorithm>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -28,6 +29,7 @@ void RmlUiController::ShowHistory(int64_t detailMatchId, const std::string& deta
     m_history.Show();
     m_history.Document()->PullToFront();
     m_onboarding.Raise();
+    m_lastHistoryPageRevision = 0;
     TriggerHistoryQuery(false);
     if (detailMatchId > 0 || !detailMatchGuid.empty()) {
         OpenHistoryDetail(detailMatchId, detailMatchGuid);
@@ -42,37 +44,68 @@ void RmlUiController::HideHistory() {
 }
 
 void RmlUiController::TriggerHistoryQuery(bool append) {
-    const std::string effectivePrimary = EffectivePrimaryId();
-    if (m_history.model.Account() != effectivePrimary) {
-        m_history.model.SetAccount(effectivePrimary);
-        append = false;
-    }
-    if (append && m_history.model.IsLoading()) return;
-    const int offset = append ? m_history.model.LoadedRowCount() : 0;
-    const uint64_t reqId = m_history.model.BeginQuery(append);
-    if (m_dbManager && !effectivePrimary.empty()) {
-        MatchQuery q = m_history.model.BuildQuery(offset, HistoryView::kPageSize);
-        m_dbManager->AsyncQueryMatches(std::move(q), reqId, append);
+    auto& view = m_history.model;
+    view.SetAccount(EffectivePrimaryId());
+    auto& query = m_historyPageKey.query;
+    if (append) {
+        if (view.IsLoading() || query.limit >= view.TotalCount()) return;
+        query.limit += (std::min)(HistoryView::kPageSize, (std::numeric_limits<int>::max)() - query.limit);
+        view.SetPageLoading(false);
     } else {
-        m_history.model.ApplyQueryResult(reqId, {}, 0);
+        auto next = view.BuildQuery();
+        if (query != next) {
+            query = std::move(next);
+            view.SetPageLoading(true);
+        }
     }
+    ObserveHistoryPage();
+    m_renderDirty = true;
+}
+
+void RmlUiController::ObserveHistoryPage() {
+    auto& view = m_history.model;
+    if (!m_dbManager || view.Account().empty()) {
+        if (view.IsLoading()) view.SetPage({}, 0);
+        return;
+    }
+
+    const auto snapshot = m_dbManager->MatchPageModel().Use(m_historyPageKey);
+    if (m_lastHistoryPageRevision == snapshot.revision) return;
+    m_lastHistoryPageRevision = snapshot.revision;
+    if (snapshot.state == database::ReadState::Ready)
+        view.SetPage(snapshot.value->rows, snapshot.value->total);
+    else
+        view.SetPageLoading(false);
     m_renderDirty = true;
 }
 
 void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matchGuid) {
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MatchHistoryDetail);
-    const std::string effectivePrimary = EffectivePrimaryId();
-    const uint64_t reqId = m_history.model.BeginDetail(matchId);
-    if (m_dbManager) {
-        if (matchId > 0) {
-            m_dbManager->AsyncGetMatchDetail(matchId, reqId, effectivePrimary);
-        } else if (!matchGuid.empty()) {
-            m_dbManager->AsyncGetMatchDetailByGuid(matchGuid, reqId, effectivePrimary);
-        } else {
-            m_history.model.ApplyDetailResult(reqId, std::nullopt);
-        }
+    if (matchId > 0)
+        m_historyDetailKey.match = matchId;
+    else
+        m_historyDetailKey.match = matchGuid;
+    m_history.model.OpenDetail();
+    m_lastHistoryDetailRevision = 0;
+    if (m_dbManager)
+        ObserveHistoryDetail();
+    else
+        m_history.model.SetDetail({});
+    m_renderDirty = true;
+}
+
+void RmlUiController::ObserveHistoryDetail() {
+    auto& view = m_history.model;
+    if (!view.IsDetailOpen() || !m_dbManager) return;
+
+    m_historyDetailKey.account = view.Account();
+    const auto snapshot = m_dbManager->MatchDetailModel().Use(m_historyDetailKey);
+    if (m_lastHistoryDetailRevision == snapshot.revision) return;
+    m_lastHistoryDetailRevision = snapshot.revision;
+    if (snapshot.value) {
+        if (view.Detail() != snapshot.value) view.SetDetail(snapshot.value);
     } else {
-        m_history.model.ApplyDetailResult(reqId, std::nullopt);
+        view.SetDetail({}, true);
     }
     m_renderDirty = true;
 }
@@ -113,21 +146,8 @@ void RmlUiController::RefreshHistory(bool force) {
         force = true;
     }
     if (RefreshHistorySeasonOptions(force)) TriggerHistoryQuery(false);
-    auto snap = m_state->historyView.GetSnapshot();
-    if (!snap) return;
-    const uint64_t version = snap->version;
-    if (!force && version == m_lastHistoryViewVersion) return;
-    m_lastHistoryViewVersion = version;
-
-    if (!snap->loading && snap->requestId > 0) {
-        if (m_history.model.ApplyQueryResult(snap->requestId, snap->rows, snap->total) && snap->queryRejected)
-            ShowToast("Database busy. Please retry the history query.", true);
-    }
-    if (!snap->detailLoading && (snap->detailRequestId > 0 || snap->detail.has_value())) {
-        if (m_history.model.ApplyDetailResult(snap->detailRequestId, snap->detail) && snap->detailRejected)
-            ShowToast("Database busy. Please reopen the match details.", true);
-    }
-    m_renderDirty = true;
+    ObserveHistoryPage();
+    ObserveHistoryDetail();
 }
 
 bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Element* target) {
@@ -204,7 +224,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         }
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();
-        if (detailOpt.has_value() && detailOpt->found) {
+        if (detailOpt) {
             const std::string url = OmniStats::MatchCard::BuildMatchCardUrl(*detailOpt);
             m_systemInterface.SetClipboardText(url);
             ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);

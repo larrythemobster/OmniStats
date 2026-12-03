@@ -3,6 +3,7 @@ class TelemetryManager;
 class SessionState;
 
 #include "DatabaseTypes.hpp"
+#include "HistoryReadTypes.hpp"
 #include "InsightsReadTypes.hpp"
 #include "ReadModel.hpp"
 #include "ReaderPool.hpp"
@@ -128,11 +129,14 @@ class DatabaseManager {
     DetailedStatsSummary GetDetailedStatsSummary();
     int GetSchemaVersion();
     void QueryMatches(const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount);
-    void AsyncQueryMatches(MatchQuery query, uint64_t requestId, bool append = false);
-    bool GetMatchDetail(int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId = "");
-    bool GetMatchDetailByGuid(const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId = "");
-    void AsyncGetMatchDetail(int64_t matchId, uint64_t requestId = 0, std::string accountPrimaryId = "");
-    void AsyncGetMatchDetailByGuid(std::string matchGuid, uint64_t requestId = 0, std::string accountPrimaryId = "");
+    bool GetMatchDetail(int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId);
+    bool GetMatchDetailByGuid(const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId);
+    auto& MatchPageModel() {
+        return m_matchPage;
+    }
+    auto& MatchDetailModel() {
+        return m_matchDetail;
+    }
 
     bool RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid = "",
                                 const std::string& initialState = "pending", const std::string& error = "");
@@ -237,7 +241,6 @@ class DatabaseManager {
     void QueueSessionBackfill();
     void InvalidateSessionInsights(const SessionRecap& recap);
     std::string LiveAccount() const;
-    void QueueMatchDetail(uint64_t requestId, std::function<bool(MatchDetail&)> query);
 
     std::shared_ptr<SessionState> m_state;
     DatabaseHooks m_hooks;
@@ -259,4 +262,6 @@ class DatabaseManager {
     database::ReadModel<TournamentBracketKey, Tournaments::BracketResult> m_tournamentBracket;
     database::ReadModel<SeasonSummariesKey, std::vector<SeasonSummary>> m_seasonSummaries;
     database::ReadModel<InsightsKey, InsightsHistory> m_insights;
+    database::ReadModel<MatchPageKey, MatchPage> m_matchPage;
+    database::ReadModel<MatchDetailKey, MatchDetail> m_matchDetail;
 };

@@ -66,6 +66,19 @@ DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHo
           result.sessions = repository::SessionRepository::ListSessions(db, key.account, 0, 200);
           result.analyticsMatches = repository::HistoryRepository::GetAnalyticsMatches(db, key.account, 300);
           return result;
+      }),
+      m_matchPage(m_jobQueue, "match_page", [this](const MatchPageKey& key) {
+          MatchPage page;
+          QueryMatches(key.query, page.rows, page.total);
+          return page;
+      }),
+      m_matchDetail(m_jobQueue, "match_detail", [this](const MatchDetailKey& key) {
+          MatchDetail detail;
+          if (const auto* id = std::get_if<int64_t>(&key.match))
+              GetMatchDetail(*id, detail, key.account);
+          else
+              GetMatchDetailByGuid(std::get<std::string>(key.match), detail, key.account);
+          return detail;
       }) {}
 
 DatabaseManager::~DatabaseManager() {
@@ -576,64 +589,14 @@ void DatabaseManager::QueryMatches(const MatchQuery& query, std::vector<MatchRow
     repository::HistoryRepository::QueryMatches(read.Get(), query, outRows, outTotalCount);
 }
 
-void DatabaseManager::AsyncQueryMatches(MatchQuery query, uint64_t requestId, bool append) {
-    if (m_state) {
-        m_state->historyView.RequestQuery(requestId);
-    }
-
-    if (!m_jobQueue.Enqueue([this, q = std::move(query), requestId, append]() {
-            std::vector<MatchRow> rows;
-            int total = 0;
-            QueryMatches(q, rows, total);
-            if (m_state) {
-                m_state->historyView.PublishQueryResult(requestId, std::move(rows), total, append);
-            }
-        },
-                            DbJobPriority::Normal) &&
-        m_state) {
-        m_state->historyView.RejectQuery(requestId, append);
-    }
-}
-
 bool DatabaseManager::GetMatchDetail(int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId) {
-    const auto liveAccount = LiveAccount();
     auto read = ReadConnection();
-    return repository::HistoryRepository::GetMatchDetail(read.Get(), matchId, outDetail, accountPrimaryId, liveAccount);
+    return repository::HistoryRepository::GetMatchDetail(read.Get(), matchId, outDetail, accountPrimaryId);
 }
 
 bool DatabaseManager::GetMatchDetailByGuid(const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId) {
-    const auto liveAccount = LiveAccount();
     auto read = ReadConnection();
-    return repository::HistoryRepository::GetMatchDetailByGuid(read.Get(), matchGuid, outDetail, accountPrimaryId, liveAccount);
-}
-
-void DatabaseManager::QueueMatchDetail(uint64_t requestId, std::function<bool(MatchDetail&)> query) {
-    if (m_state && requestId != 0) {
-        m_state->historyView.RequestDetail(requestId);
-    }
-    if (!m_jobQueue.Enqueue([this, requestId, query = std::move(query)]() {
-            MatchDetail detail;
-            const bool ok = query(detail);
-            if (m_state) {
-                m_state->historyView.PublishDetailResult(requestId, (ok && detail.found) ? std::optional{std::move(detail)} : std::nullopt);
-            }
-        },
-                            DbJobPriority::Normal) &&
-        m_state) {
-        m_state->historyView.RejectDetail(requestId);
-    }
-}
-
-void DatabaseManager::AsyncGetMatchDetail(int64_t matchId, uint64_t requestId, std::string accountPrimaryId) {
-    QueueMatchDetail(requestId, [this, matchId, account = std::move(accountPrimaryId)](MatchDetail& detail) {
-        return GetMatchDetail(matchId, detail, account);
-    });
-}
-
-void DatabaseManager::AsyncGetMatchDetailByGuid(std::string matchGuid, uint64_t requestId, std::string accountPrimaryId) {
-    QueueMatchDetail(requestId, [this, guid = std::move(matchGuid), account = std::move(accountPrimaryId)](MatchDetail& detail) {
-        return GetMatchDetailByGuid(guid, detail, account);
-    });
+    return repository::HistoryRepository::GetMatchDetailByGuid(read.Get(), matchGuid, outDetail, accountPrimaryId);
 }
 
 bool DatabaseManager::RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid,

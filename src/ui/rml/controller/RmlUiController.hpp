@@ -27,6 +27,7 @@ class AccountClient;
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/game/StatsScope.hpp"
+#include "database/HistoryReadTypes.hpp"
 #include "ui/rml/backend/RmlFileInterface.hpp"
 #include "ui/rml/backend/RmlRenderInterfaceD3D11.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
@@ -333,6 +334,8 @@ class RmlUiController final : public Rml::EventListener {
     void RefreshPlayerNote();
     void SnapshotNotes();
     void TriggerHistoryQuery(bool append);
+    void ObserveHistoryPage();
+    void ObserveHistoryDetail();
     void OpenHistoryDetail(int64_t matchId, const std::string& matchGuid = "");
     void ExportRecapPng();
     void ShowOnboarding();
@@ -391,7 +394,10 @@ class RmlUiController final : public Rml::EventListener {
     std::string m_insightsAccount;
     uint64_t m_lastInsightsRevision = std::numeric_limits<uint64_t>::max();
     uint64_t m_lastRecapGameVersion = std::numeric_limits<uint64_t>::max();
-    uint64_t m_lastHistoryViewVersion = std::numeric_limits<uint64_t>::max();
+    MatchPageKey m_historyPageKey;
+    MatchDetailKey m_historyDetailKey;
+    uint64_t m_lastHistoryPageRevision = 0;
+    uint64_t m_lastHistoryDetailRevision = 0;
     std::string m_lastOnboardingIdentityRml;
     bool m_recapCapturePending = false;
 

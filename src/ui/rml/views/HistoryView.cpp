@@ -467,9 +467,6 @@ void HistoryView::Reset() {
     m_handle = {};
     m_bound = false;
     m_account.clear();
-    m_activeRequestId = 0;
-    m_activeDetailRequestId = 0;
-    m_sourceRows.clear();
     m_totalCount = 0;
     m_detailSource.reset();
     m_detailEvents.clear();
@@ -531,13 +528,8 @@ void HistoryView::Dirty(const char* name) {
 void HistoryView::SetAccount(const std::string& account) {
     if (m_account == account) return;
     m_account = account;
-    ++m_activeRequestId;
-    ++m_activeDetailRequestId;
-    m_loading = false;
-    m_sourceRows.clear();
-    m_totalCount = 0;
+    SetPage({}, 0);
     CloseDetail();
-    RebuildRows();
 }
 
 void HistoryView::SetPlaylistFilter(const std::string& playlist) {
@@ -674,44 +666,25 @@ MatchQuery HistoryView::BuildQuery(int offset, int limit, int64_t nowUnix) const
     return q;
 }
 
-uint64_t HistoryView::BeginQuery(bool append) {
+void HistoryView::SetPageLoading(bool clear) {
     m_loading = true;
-    if (!append) {
-        m_activeRequestId++;
-        m_emptyMessage = "Loading match history...";
-        Dirty("empty_message");
+    if (clear) {
+        m_rows.clear();
+        m_totalCount = 0;
     }
-    Dirty("loading");
-    return m_activeRequestId;
+    UpdatePageBindings();
 }
 
-bool HistoryView::ApplyQueryResult(uint64_t requestId, const std::vector<MatchRow>& rows, int totalCount) {
-    if (requestId != m_activeRequestId) return false;
-    m_sourceRows = rows;
-    m_totalCount = totalCount;
-    m_loading = false;
-    RebuildRows();
-    return true;
-}
-
-uint64_t HistoryView::BeginDetail(int64_t matchId) {
-    (void)matchId;
-    m_activeDetailRequestId++;
+void HistoryView::OpenDetail() {
     m_detailOpen = true;
-    m_detailLoading = true;
     m_detailTab = "overview";
-    m_detailSource.reset();
-    RebuildDetail();
-    return m_activeDetailRequestId;
+    SetDetail({}, true);
 }
 
-bool HistoryView::ApplyDetailResult(uint64_t requestId, const std::optional<MatchDetail>& detail) {
-    if (requestId != m_activeDetailRequestId) return false;
-    m_appliedDetailRequestId = requestId;
-    m_detailLoading = false;
-    m_detailSource = detail;
+void HistoryView::SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading) {
+    m_detailLoading = loading;
+    m_detailSource = detail && detail->found ? std::move(detail) : nullptr;
     RebuildDetail();
-    return true;
 }
 
 void HistoryView::CloseDetail() {
@@ -749,15 +722,17 @@ void HistoryView::SetEventTeamFilter(const std::string& filter) {
 void HistoryView::SetNotedPlayers(const std::unordered_set<std::string>& keys, bool loaded) {
     m_notedKeys = keys;
     m_notesLoaded = loaded;
-    if (m_detailOpen && m_detailSource.has_value()) {
+    if (m_detailOpen && m_detailSource) {
         RebuildDetail();
     }
 }
 
-void HistoryView::RebuildRows() {
+void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
+    m_loading = false;
+    m_totalCount = totalCount;
     m_rows.clear();
-    m_rows.reserve(m_sourceRows.size());
-    for (const auto& src : m_sourceRows) {
+    m_rows.reserve(rows.size());
+    for (const auto& src : rows) {
         HistoryMatchRow row;
         row.match_id = std::to_string(src.matchId);
         row.result = src.win ? "W" : "L";
@@ -816,8 +791,11 @@ void HistoryView::RebuildRows() {
         row.has_replay = src.hasBallchasing;
         m_rows.push_back(std::move(row));
     }
+    UpdatePageBindings();
+}
 
-    m_hasMore = static_cast<int>(m_sourceRows.size()) < m_totalCount;
+void HistoryView::UpdatePageBindings() {
+    m_hasMore = static_cast<int>(m_rows.size()) < m_totalCount;
     m_subtitle = m_totalCount > 0 ? Rml::String(std::to_string(m_totalCount) + (m_totalCount == 1 ? " match" : " matches"))
                                   : Rml::String("Your saved match history");
 
@@ -856,7 +834,7 @@ void HistoryView::RebuildDetail() {
     m_fieldDots.clear();
     m_fieldGoals.clear();
 
-    if (!m_detailSource.has_value() || !m_detailSource->found) {
+    if (!m_detailSource) {
         m_detailResult.clear();
         m_detailWin = false;
         m_detailScore.clear();
@@ -1517,6 +1495,6 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
 }
 
 std::string HistoryView::FormatScoreboardText() const {
-    if (!m_detailSource.has_value() || !m_detailSource->found) return {};
+    if (!m_detailSource) return {};
     return BuildScoreboardSummary(*m_detailSource);
 }

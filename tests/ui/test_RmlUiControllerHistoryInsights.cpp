@@ -526,7 +526,7 @@ namespace {
     }
 } // namespace
 
-TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndOpensDetail) {
+TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
@@ -585,21 +585,6 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     ASSERT_NE(headerSubtitle, nullptr);
     EXPECT_EQ(headerSubtitle->GetInnerRML(), "2 matches");
 
-    // 2. Stale response with older requestId must be ignored
-    const uint64_t activeReq = HistoryModel(controller).ActiveRequestId();
-    ASSERT_GT(activeReq, 0u);
-    MatchRow fakeStaleRow;
-    fakeStaleRow.matchId = 999;
-    fakeStaleRow.arena = "StaleArena";
-    EXPECT_FALSE(HistoryModel(controller).ApplyQueryResult(activeReq - 1, {fakeStaleRow}, 1));
-    EXPECT_EQ(HistoryModel(controller).TotalCount(), 2);
-    EXPECT_EQ(HistoryModel(controller).Rows()[0].arena, "Mannfield");
-
-    state->historyView.PublishQueryResult(activeReq - 1, {fakeStaleRow}, 1, false);
-    controller.Update(Config::Read(), false);
-    EXPECT_EQ(HistoryModel(controller).TotalCount(), 2);
-    EXPECT_EQ(HistoryModel(controller).Rows()[0].arena, "Mannfield");
-
     // 3. Click a row in HistoryDocument to open Match Detail modal
     Rml::ElementList rowElements;
     ASSERT_NE(HistoryDocument(controller), nullptr);
@@ -607,10 +592,10 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     ASSERT_FALSE(rowElements.empty());
     Click(controller, rowElements.front());
 
-    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return HistoryModel(controller).Detail().has_value(); }));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(HistoryModel(controller).Detail()); }));
 
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
-    ASSERT_TRUE(HistoryModel(controller).Detail().has_value());
+    ASSERT_TRUE(HistoryModel(controller).Detail());
     EXPECT_EQ(HistoryModel(controller).Detail()->matchId, 2);
     EXPECT_NE(HistoryDocument(controller)->GetElementById("history-detail-modal"), nullptr);
 
@@ -696,10 +681,10 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesIgnoresStaleResponsesAndO
     ASSERT_NE(detailsBtn, nullptr);
     Click(controller, detailsBtn);
 
-    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return HistoryModel(controller).Detail().has_value(); }));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(HistoryModel(controller).Detail()); }));
     EXPECT_TRUE(IsHistoryVisible(controller));
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
-    ASSERT_TRUE(HistoryModel(controller).Detail().has_value());
+    ASSERT_TRUE(HistoryModel(controller).Detail());
     EXPECT_EQ(HistoryModel(controller).Detail()->matchId, 2);
     controller.OpenHistory();
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
@@ -745,6 +730,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
     ASSERT_NE(more, nullptr);
     Click(controller, more);
     Click(controller, more);
+    EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(HistoryView::kPageSize));
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !HistoryModel(controller).IsLoading(); }));
     EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(matchCount));
 
@@ -752,7 +738,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
     HistoryDocument(controller)->QuerySelectorAll(rowElements, ".history-row.item");
     ASSERT_FALSE(rowElements.empty());
     Click(controller, rowElements.front());
-    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return HistoryModel(controller).Detail().has_value(); }));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(HistoryModel(controller).Detail()); }));
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
     EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(matchCount));
 }
@@ -824,7 +810,8 @@ TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRot
     analytics.goals.push_back(noRoundTouch);
 
     auto& view = HistoryModel(controller);
-    ASSERT_TRUE(view.ApplyDetailResult(view.BeginDetail(), detail));
+    view.OpenDetail();
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
     view.SetDetailTab("field");
     controller.Render();
     auto* doc = HistoryDocument(controller);
@@ -887,7 +874,7 @@ TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRot
     EXPECT_EQ(displayedSpeed(touches[0]->QuerySelector(".pitch-tooltip-stat")), (std::pair{60, std::string("km/h")}));
     capture("history-touch-hover.png");
     Config::Update([](ConfigData& c) { c.imperial_units = true; }, true);
-    ASSERT_TRUE(view.ApplyDetailResult(view.ActiveDetailRequestId(), detail));
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
     controller.Render();
     auto* speed = doc->QuerySelector(".pitch-dot .pitch-tooltip-stat");
     ASSERT_NE(speed, nullptr);
@@ -971,7 +958,7 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
         row(false, false, true, false, true, false);
         row(true, true, true, false, true, true);
         auto& history = HistoryModel(controller);
-        ASSERT_TRUE(history.ApplyQueryResult(history.ActiveRequestId(), rows, static_cast<int>(rows.size())));
+        history.SetPage(rows, static_cast<int>(rows.size()));
         controller.Render();
         controller.Render();
 
@@ -1000,35 +987,6 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
     }
 }
 
-TEST_F(RmlUiControllerStateTest, HistoryAccountSwitchClearsRowsAndRejectsOldResponses) {
-    HistoryView view;
-    view.SetAccount("Steam|first");
-    MatchRow first;
-    first.matchId = 10;
-    first.arena = "First account";
-    const auto query = view.BeginQuery();
-    ASSERT_TRUE(view.ApplyQueryResult(query, {first}, 1));
-    const auto detail = view.BeginDetail(10);
-    view.SetAccount("Steam|second");
-    EXPECT_TRUE(view.Rows().empty());
-    EXPECT_EQ(view.TotalCount(), 0);
-    EXPECT_FALSE(view.IsDetailOpen());
-    EXPECT_FALSE(view.Detail().has_value());
-    EXPECT_FALSE(view.ApplyQueryResult(query, {first}, 1));
-    EXPECT_FALSE(view.ApplyDetailResult(detail, MatchDetail{}));
-    const auto second = view.BeginQuery();
-    MatchRow row;
-    row.matchId = 20;
-    row.arena = "Second account";
-    ASSERT_TRUE(view.ApplyQueryResult(second, {row}, 1));
-    view.SetAccount("Steam|second");
-    ASSERT_EQ(view.Rows().size(), 1u);
-    EXPECT_EQ(view.Rows().front().match_id, "20");
-    view.SetAccount("");
-    EXPECT_TRUE(view.Rows().empty());
-    EXPECT_FALSE(view.ApplyQueryResult(second, {row}, 1));
-}
-
 TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChanges) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
@@ -1041,6 +999,7 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
               (2,'2026-01-01 13:00:00','account-two','2v2',0,0);
         INSERT INTO MatchPlayers(match_id,primary_id,name,team,mmr,is_opponent)
         VALUES(1,'Steam|first','First',0,1200,0),
+              (1,'Steam|second','Second',0,1300,0),
               (2,'Steam|second','Second',0,1300,0);
     )";
     ASSERT_EQ(sqlite3_exec(db->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
@@ -1052,14 +1011,25 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
     auto& model = HistoryModel(controller);
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !model.IsLoading() && model.Rows().size() == 1; }));
     EXPECT_EQ(model.Rows().front().match_id, "1");
-    const auto old = model.ActiveRequestId();
-    model.BeginDetail(1);
+    auto* row = HistoryDocument(controller)->QuerySelector(".history-row.item");
+    ASSERT_NE(row, nullptr);
+    Click(controller, row);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(model.Detail()); }));
+    EXPECT_EQ(model.Detail()->accountPrimaryId, "Steam|first");
     state->liveMatch->SetLocalPrimaryId("Steam|second");
     controller.Update(Config::Read(), false);
     EXPECT_EQ(model.Account(), "Steam|second");
     EXPECT_FALSE(model.IsDetailOpen());
-    EXPECT_GT(model.ActiveRequestId(), old);
-    if (!model.Rows().empty()) EXPECT_EQ(model.Rows().front().match_id, "2");
-    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !model.IsLoading() && model.Rows().size() == 1; }));
+    EXPECT_FALSE(model.Detail());
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !model.IsLoading(); }));
+    ASSERT_EQ(model.Rows().size(), 2u);
     EXPECT_EQ(model.Rows().front().match_id, "2");
+    auto* sameMatch = HistoryDocument(controller)->QuerySelector("[data-match-id='1']");
+    ASSERT_NE(sameMatch, nullptr);
+    Click(controller, sameMatch);
+    EXPECT_FALSE(model.Detail());
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(model.Detail()); }));
+    EXPECT_EQ(model.Detail()->matchId, 1);
+    EXPECT_EQ(model.Detail()->accountPrimaryId, "Steam|second");
+    EXPECT_EQ(model.Detail()->mmrAfter, 1300);
 }

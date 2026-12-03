@@ -238,15 +238,8 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
         EXPECT_EQ(dbManager->DetailedStatsSummaryModel().Use({}).state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->SeasonSummariesModel().Use("Steam|A").state, database::ReadState::Failed);
         EXPECT_EQ(dbManager->InsightsModel().Use("Steam|A").state, database::ReadState::Failed);
-        MatchQuery query;
-        query.account = "Steam|A";
-        dbManager->AsyncQueryMatches(query, 1, false);
-        dbManager->AsyncGetMatchDetail(1, 1, "Steam|A");
-        const auto rejected = sessionState->historyView.GetSnapshot();
-        EXPECT_FALSE(rejected->loading);
-        EXPECT_FALSE(rejected->detailLoading);
-        EXPECT_TRUE(rejected->queryRejected);
-        EXPECT_TRUE(rejected->detailRejected);
+        EXPECT_EQ(dbManager->MatchPageModel().Use({MatchQuery{.account = "Steam|A"}}).state, database::ReadState::Failed);
+        EXPECT_EQ(dbManager->MatchDetailModel().Use({1, "Steam|A"}).state, database::ReadState::Failed);
         dbManager->AsyncSetSetting("overload-barrier", "done");
     }
     release.set_value();
@@ -255,10 +248,6 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     EXPECT_TRUE(dbManager->AsyncGetLifetimeMmrHistory("Steam|A", "2v2"));
     EXPECT_TRUE(dbManager->AsyncGetRecentMatchHistory("Steam|A", 20));
 
-    MatchQuery query;
-    query.account = "Steam|A";
-    dbManager->AsyncQueryMatches(query, 2, false);
-    dbManager->AsyncGetMatchDetail(1, 2, "Steam|A");
     ASSERT_TRUE(WaitForTestCondition([&] {
         return dbManager->AccountStatsModel().Use("Steam|A").state == database::ReadState::Ready;
     }));
@@ -271,13 +260,14 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
     ASSERT_TRUE(WaitForTestCondition([&] {
         return dbManager->InsightsModel().Use("Steam|A").state == database::ReadState::Ready;
     }));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return dbManager->MatchPageModel().Use({MatchQuery{.account = "Steam|A"}}).state == database::ReadState::Ready &&
+               dbManager->MatchDetailModel().Use({1, "Steam|A"}).state == database::ReadState::Ready;
+    }));
+    EXPECT_TRUE(dbManager->MatchPageModel().Read().value->rows.empty());
+    EXPECT_FALSE(dbManager->MatchDetailModel().Read().value->found);
     dbManager.reset();
     EXPECT_TRUE(sessionState->history.GetSnapshot()->recentSavedMatchesLoaded);
-    const auto completed = sessionState->historyView.GetSnapshot();
-    EXPECT_FALSE(completed->loading);
-    EXPECT_FALSE(completed->detailLoading);
-    EXPECT_FALSE(completed->queryRejected);
-    EXPECT_FALSE(completed->detailRejected);
 }
 
 TEST_F(DatabaseManagerTest, StartupBackfillsUnlinkedMatchesBeforeInsightsLoads) {
@@ -3164,7 +3154,7 @@ TEST_F(DatabaseManagerTest, GetMatchDetailReturnsFullScoreboardForV2AndReducedFo
 
     // Verify Match 3 (v1) detail
     MatchDetail d3;
-    ASSERT_TRUE(dbManager->GetMatchDetail(3, d3));
+    ASSERT_TRUE(dbManager->GetMatchDetail(3, d3, ""));
     EXPECT_TRUE(d3.found);
     EXPECT_FALSE(d3.hasPlayerStats);
     EXPECT_FALSE(d3.hasLocalStats);
@@ -3177,58 +3167,6 @@ TEST_F(DatabaseManagerTest, GetMatchDetailReturnsFullScoreboardForV2AndReducedFo
     EXPECT_FALSE(d3.ourTeam[0].hasStats);
     EXPECT_FALSE(d3.ourTeam[0].goals.has_value());
     EXPECT_FALSE(d3.ourTeam[0].saves.has_value());
-}
-
-TEST_F(DatabaseManagerTest, AsyncQueryMatchesAndAsyncGetMatchDetailIgnoreStaleRequestIds) {
-    const std::string me = "Steam|async_user";
-    for (int i = 0; i < 3; ++i) {
-        MatchSaveSnapshot snap;
-        snap.arenaName = i == 0 ? "DFH Stadium" : "Mannfield";
-        snap.matchGuid = "async-guid-" + std::to_string(i);
-        snap.playlistId = 11;
-        snap.myTeam = 0;
-        snap.winnerTeam = (i % 2 == 0) ? 0 : 1;
-        snap.validResult = true;
-        snap.score[0] = 3;
-        snap.score[1] = 1;
-        snap.endedAtUnixMs = 1'700'020'000'000LL + i * 600'000LL;
-        snap.myPrimaryId = me;
-        snap.roster[me] = PlayerData{.primaryId = me, .name = "AsyncUser", .team = 0, .mmr = 1200 + i * 10};
-        snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opponent", .team = 1, .mmr = 1200};
-        dbManager->SaveMatch(snap);
-    }
-
-    MatchQuery qNewer;
-    qNewer.account = me;
-    qNewer.arena = "Mannfield";
-    MatchQuery qStale;
-    qStale.account = me;
-    qStale.arena = "DFH Stadium";
-
-    dbManager->AsyncQueryMatches(qNewer, 10);
-    dbManager->AsyncQueryMatches(qStale, 5); // Stale requestId < 10 must be ignored
-    dbManager->AsyncGetMatchDetail(2, 20, me);
-    dbManager->AsyncGetMatchDetail(1, 15, me); // Stale detailRequestId < 20 must be ignored
-
-    auto snap = sessionState->historyView.GetSnapshot();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while ((snap->loading || snap->detailLoading) && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        snap = sessionState->historyView.GetSnapshot();
-    }
-    ASSERT_NE(snap, nullptr);
-    EXPECT_EQ(snap->requestId, 10u);
-    EXPECT_FALSE(snap->loading);
-    EXPECT_EQ(snap->total, 2);
-    ASSERT_EQ(snap->rows.size(), 2u);
-    for (const auto& r : snap->rows) {
-        EXPECT_EQ(r.arena, "Mannfield");
-    }
-
-    EXPECT_EQ(snap->detailRequestId, 20u);
-    EXPECT_FALSE(snap->detailLoading);
-    ASSERT_TRUE(snap->detail.has_value());
-    EXPECT_EQ(snap->detail->matchId, 2);
 }
 
 TEST_F(DatabaseManagerTest, MigrationV3ToV4CreatesReplayUploadsTable) {

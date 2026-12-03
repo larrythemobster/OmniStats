@@ -1,8 +1,8 @@
 #include "HistoryRepository.hpp"
 #include "core/game/RankTiers.hpp"
-#include "core/config/Config.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include <stdexcept>
 #include "database/sqlite/Statement.hpp"
 #include "network/mmr/MmrService.hpp"
 #include <algorithm>
@@ -608,7 +608,7 @@ namespace database::repository {
     void HistoryRepository::QueryMatches(sqlite::Connection& db, const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount) {
         outRows.clear();
         outTotalCount = 0;
-        if (query.account.empty() || !db.IsOpen()) return;
+        if (query.account.empty()) return;
 
         std::vector<BoundSqlParam> params;
         auto addParam = [&](auto value) -> int {
@@ -807,7 +807,7 @@ namespace database::repository {
         }
         sql += ";";
 
-        try {
+        {
             sqlite::Statement stmt(db, sql);
             BindParams(stmt, params);
 
@@ -871,13 +871,10 @@ namespace database::repository {
                     "    WHERE me.primary_id = ?1 AND COALESCE(m.result_pending, 0) = 0" +
                     whereSql +
                     ");";
-                try {
-                    sqlite::Statement countStmt(db, countSql);
-                    BindParams(countStmt, filterParams);
-                    if (countStmt.Step()) {
-                        outTotalCount = countStmt.Get<int>(0);
-                    }
-                } catch (...) {
+                sqlite::Statement countStmt(db, countSql);
+                BindParams(countStmt, filterParams);
+                if (countStmt.Step()) {
+                    outTotalCount = countStmt.Get<int>(0);
                 }
             }
 
@@ -892,24 +889,19 @@ namespace database::repository {
                     "WHERE match_id IN (" +
                     inList + ") AND COALESCE(is_opponent, 0) = 0 AND primary_id != ?1 "
                              "ORDER BY match_id, id;";
-                try {
-                    sqlite::Statement tmStmt(db, tmSql);
-                    tmStmt.Bind(1, query.account);
-                    std::unordered_map<int64_t, std::vector<std::string>> teammatesByMatch;
-                    while (tmStmt.Step()) {
-                        std::string name = tmStmt.Get<std::string>(1);
-                        if (!name.empty()) teammatesByMatch[tmStmt.Get<int64_t>(0)].push_back(std::move(name));
+                sqlite::Statement tmStmt(db, tmSql);
+                tmStmt.Bind(1, query.account);
+                std::unordered_map<int64_t, std::vector<std::string>> teammatesByMatch;
+                while (tmStmt.Step()) {
+                    std::string name = tmStmt.Get<std::string>(1);
+                    if (!name.empty()) teammatesByMatch[tmStmt.Get<int64_t>(0)].push_back(std::move(name));
+                }
+                for (auto& row : outRows) {
+                    if (auto it = teammatesByMatch.find(row.matchId); it != teammatesByMatch.end()) {
+                        row.teammates = std::move(it->second);
                     }
-                    for (auto& row : outRows) {
-                        if (auto it = teammatesByMatch.find(row.matchId); it != teammatesByMatch.end()) {
-                            row.teammates = std::move(it->second);
-                        }
-                    }
-                } catch (...) {
                 }
             }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] QueryMatches failed: " << e.what() << "\n";
         }
     }
 
@@ -1017,9 +1009,9 @@ namespace database::repository {
         return rows;
     }
 
-    bool HistoryRepository::GetMatchDetail(sqlite::Connection& db, int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId, const std::string& liveAccount) {
+    bool HistoryRepository::GetMatchDetail(sqlite::Connection& db, int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId) {
         outDetail = {};
-        if (matchId <= 0 || !db.IsOpen()) return false;
+        if (matchId <= 0) return false;
 
         const char* matchSql = R"(
         SELECT id, timestamp, CAST(strftime('%s', timestamp) AS INTEGER), arena,
@@ -1029,7 +1021,7 @@ namespace database::repository {
     )";
 
         std::string rawTimestamp;
-        try {
+        {
             sqlite::Statement matchStmt(db, matchSql);
             matchStmt.Bind(1, matchId);
 
@@ -1049,22 +1041,16 @@ namespace database::repository {
             outDetail.playlistId = matchStmt.IsNull(8) ? -1 : matchStmt.Get<int>(8);
             outDetail.gamemode = matchStmt.Get<std::string>(9);
             outDetail.playlist = DescribeMatchPlaylist(matchStmt, 9, 10, 8, outDetail.ranked);
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetMatchDetail (match query) failed: " << e.what() << "\n";
-            return false;
         }
 
         if (!outDetail.matchGuid.empty() && db.TableExists("ReplayUploads")) {
             const char* bcSql =
                 "SELECT ballchasing_id, ballchasing_url FROM ReplayUploads WHERE match_guid = ?1 AND ballchasing_url IS NOT NULL AND ballchasing_url != '' ORDER BY id DESC LIMIT 1;";
-            try {
-                sqlite::Statement bcStmt(db, bcSql);
-                bcStmt.Bind(1, outDetail.matchGuid);
-                if (bcStmt.Step()) {
-                    outDetail.ballchasingId = bcStmt.Get<std::string>(0);
-                    outDetail.ballchasingUrl = bcStmt.Get<std::string>(1);
-                }
-            } catch (...) {
+            sqlite::Statement bcStmt(db, bcSql);
+            bcStmt.Bind(1, outDetail.matchGuid);
+            if (bcStmt.Step()) {
+                outDetail.ballchasingId = bcStmt.Get<std::string>(0);
+                outDetail.ballchasingUrl = bcStmt.Get<std::string>(1);
             }
         }
 
@@ -1074,26 +1060,23 @@ namespace database::repository {
                    secondary_id, secondary_name, team, value, ball_speed, source, event_key
             FROM MatchEvents WHERE match_id = ?1 ORDER BY observed_at_ms, id LIMIT 512;
         )";
-            try {
-                sqlite::Statement eventsStmt(db, eventsSql);
-                eventsStmt.Bind(1, matchId);
-                while (eventsStmt.Step()) {
-                    MatchJournalEvent e;
-                    e.type = eventsStmt.Get<std::string>(0);
-                    e.observedAtUnixMs = eventsStmt.Get<int64_t>(1);
-                    if (!eventsStmt.IsNull(2)) e.matchClockSeconds = eventsStmt.Get<double>(2);
-                    e.actorId = eventsStmt.Get<std::string>(3);
-                    e.actorName = eventsStmt.Get<std::string>(4);
-                    e.secondaryId = eventsStmt.Get<std::string>(5);
-                    e.secondaryName = eventsStmt.Get<std::string>(6);
-                    if (!eventsStmt.IsNull(7)) e.team = eventsStmt.Get<int>(7);
-                    if (!eventsStmt.IsNull(8)) e.value = eventsStmt.Get<double>(8);
-                    if (!eventsStmt.IsNull(9)) e.ballSpeed = eventsStmt.Get<double>(9);
-                    e.source = eventsStmt.Get<std::string>(10);
-                    e.eventKey = eventsStmt.Get<std::string>(11);
-                    outDetail.events.push_back(std::move(e));
-                }
-            } catch (...) {
+            sqlite::Statement eventsStmt(db, eventsSql);
+            eventsStmt.Bind(1, matchId);
+            while (eventsStmt.Step()) {
+                MatchJournalEvent e;
+                e.type = eventsStmt.Get<std::string>(0);
+                e.observedAtUnixMs = eventsStmt.Get<int64_t>(1);
+                if (!eventsStmt.IsNull(2)) e.matchClockSeconds = eventsStmt.Get<double>(2);
+                e.actorId = eventsStmt.Get<std::string>(3);
+                e.actorName = eventsStmt.Get<std::string>(4);
+                e.secondaryId = eventsStmt.Get<std::string>(5);
+                e.secondaryName = eventsStmt.Get<std::string>(6);
+                if (!eventsStmt.IsNull(7)) e.team = eventsStmt.Get<int>(7);
+                if (!eventsStmt.IsNull(8)) e.value = eventsStmt.Get<double>(8);
+                if (!eventsStmt.IsNull(9)) e.ballSpeed = eventsStmt.Get<double>(9);
+                e.source = eventsStmt.Get<std::string>(10);
+                e.eventKey = eventsStmt.Get<std::string>(11);
+                outDetail.events.push_back(std::move(e));
             }
         }
 
@@ -1102,47 +1085,41 @@ namespace database::repository {
             const char* localSql =
                 "SELECT duration_seconds, overtime_seconds, boost_collected, demoed, crossbars, "
                 "hardest_crossbar, max_ball_speed, own_goals FROM MatchLocalStats WHERE match_id = ?1;";
-            try {
-                sqlite::Statement localStmt(db, localSql);
-                localStmt.Bind(1, matchId);
-                if (localStmt.Step()) {
-                    outDetail.hasLocalStats = true;
-                    if (!localStmt.IsNull(0)) {
-                        outDetail.durationSeconds = static_cast<float>(localStmt.Get<double>(0));
-                    }
-                    if (!localStmt.IsNull(1)) {
-                        outDetail.overtimeSeconds = static_cast<float>(localStmt.Get<double>(1));
-                    }
-                    MatchLocalStatsRow lstats;
-                    lstats.boostCollected = localStmt.Get<int>(2);
-                    lstats.demoed = localStmt.Get<int>(3);
-                    lstats.crossbars = localStmt.Get<int>(4);
-                    if (!localStmt.IsNull(5)) {
-                        lstats.hardestCrossbar = static_cast<float>(localStmt.Get<double>(5));
-                    }
-                    if (!localStmt.IsNull(6)) {
-                        lstats.maxBallSpeed = static_cast<float>(localStmt.Get<double>(6));
-                    }
-                    lstats.ownGoals = localStmt.Get<int>(7);
-                    outDetail.localStats = lstats;
+            sqlite::Statement localStmt(db, localSql);
+            localStmt.Bind(1, matchId);
+            if (localStmt.Step()) {
+                outDetail.hasLocalStats = true;
+                if (!localStmt.IsNull(0)) {
+                    outDetail.durationSeconds = static_cast<float>(localStmt.Get<double>(0));
                 }
-            } catch (...) {
+                if (!localStmt.IsNull(1)) {
+                    outDetail.overtimeSeconds = static_cast<float>(localStmt.Get<double>(1));
+                }
+                MatchLocalStatsRow lstats;
+                lstats.boostCollected = localStmt.Get<int>(2);
+                lstats.demoed = localStmt.Get<int>(3);
+                lstats.crossbars = localStmt.Get<int>(4);
+                if (!localStmt.IsNull(5)) {
+                    lstats.hardestCrossbar = static_cast<float>(localStmt.Get<double>(5));
+                }
+                if (!localStmt.IsNull(6)) {
+                    lstats.maxBallSpeed = static_cast<float>(localStmt.Get<double>(6));
+                }
+                lstats.ownGoals = localStmt.Get<int>(7);
+                outDetail.localStats = lstats;
             }
         }
 
         if (db.TableExists("MatchAnalytics")) {
             const char* analyticsSql = "SELECT data FROM MatchAnalytics WHERE match_id = ?1;";
-            try {
-                sqlite::Statement analyticsStmt(db, analyticsSql);
-                analyticsStmt.Bind(1, matchId);
-                if (analyticsStmt.Step()) {
-                    std::string text = analyticsStmt.Get<std::string>(0);
-                    auto parsed = nlohmann::json::parse(text, nullptr, false);
-                    if (!parsed.is_discarded()) {
-                        outDetail.analytics = MatchAnalyticsFromJson(parsed);
-                    }
+            sqlite::Statement analyticsStmt(db, analyticsSql);
+            analyticsStmt.Bind(1, matchId);
+            if (analyticsStmt.Step()) {
+                std::string text = analyticsStmt.Get<std::string>(0);
+                auto parsed = nlohmann::json::parse(text, nullptr, false);
+                if (!parsed.is_discarded()) {
+                    outDetail.analytics = MatchAnalyticsFromJson(parsed);
                 }
-            } catch (...) {
             }
         }
 
@@ -1170,7 +1147,7 @@ namespace database::repository {
         }
 
         std::vector<MatchDetailPlayer> allPlayers;
-        try {
+        {
             sqlite::Statement playerStmt(db, playersSql);
             playerStmt.Bind(1, matchId);
 
@@ -1202,9 +1179,6 @@ namespace database::repository {
                 }
                 allPlayers.push_back(std::move(p));
             }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetMatchDetail (players query) failed: " << e.what() << "\n";
-            return true;
         }
 
         auto hasPlayerInMatch = [&](const std::string& pid) {
@@ -1217,14 +1191,6 @@ namespace database::repository {
         std::string resolvedAccount;
         if (hasPlayerInMatch(accountPrimaryId)) {
             resolvedAccount = accountPrimaryId;
-        } else if (hasPlayerInMatch(liveAccount)) {
-            resolvedAccount = liveAccount;
-        }
-        if (resolvedAccount.empty()) {
-            const std::string cfgPid = Config::Read().last_primary_id;
-            if (hasPlayerInMatch(cfgPid)) {
-                resolvedAccount = cfgPid;
-            }
         }
 
         if (resolvedAccount.empty()) {
@@ -1236,13 +1202,10 @@ namespace database::repository {
                      mp.id ASC
             LIMIT 1;
         )";
-            try {
-                sqlite::Statement inferStmt(db, inferSql);
-                inferStmt.Bind(1, matchId);
-                if (inferStmt.Step()) {
-                    resolvedAccount = inferStmt.Get<std::string>(0);
-                }
-            } catch (...) {
+            sqlite::Statement inferStmt(db, inferSql);
+            inferStmt.Bind(1, matchId);
+            if (inferStmt.Step()) {
+                resolvedAccount = inferStmt.Get<std::string>(0);
             }
         }
         outDetail.accountPrimaryId = resolvedAccount;
@@ -1255,13 +1218,10 @@ namespace database::repository {
                     outDetail.mmrAfter = p.mmr;
                 }
             } else if (!resolvedAccount.empty() && !p.primaryId.empty() && p.primaryId.rfind("Unknown|", 0) != 0) {
-                if (auto records = QueryEncounterRecords(db, resolvedAccount, p.primaryId, matchId)) {
-                    if (!records->empty()) {
-                        p.encounter = std::move(records->front());
-                    } else {
-                        p.encounter = PersonRecord{.primaryId = p.primaryId, .name = p.name};
-                    }
-                }
+                auto records = QueryEncounterRecords(db, resolvedAccount, p.primaryId, matchId);
+                if (!records) throw std::runtime_error("Couldn't load match encounter records.");
+                p.encounter = records->empty() ? PersonRecord{.primaryId = p.primaryId, .name = p.name}
+                                               : std::move(records->front());
             }
 
             if (p.isOpponent) {
@@ -1287,46 +1247,41 @@ namespace database::repository {
             ORDER BY m.timestamp DESC, m.id DESC
             LIMIT 1;
         )";
-            try {
-                sqlite::Statement prevStmt(db, prevSql);
-                prevStmt.Bind(1, resolvedAccount);
-                prevStmt.Bind(2, partitionKey);
-                prevStmt.Bind(3, rawTimestamp);
-                prevStmt.Bind(4, matchId);
-                if (prevStmt.Step()) {
-                    const int prevMmr = prevStmt.Get<int>(0);
-                    if (prevMmr > 0) {
-                        outDetail.mmrBefore = prevMmr;
-                        if (outDetail.mmrAfter.has_value()) {
-                            outDetail.mmrDelta = *outDetail.mmrAfter - prevMmr;
-                        }
+            sqlite::Statement prevStmt(db, prevSql);
+            prevStmt.Bind(1, resolvedAccount);
+            prevStmt.Bind(2, partitionKey);
+            prevStmt.Bind(3, rawTimestamp);
+            prevStmt.Bind(4, matchId);
+            if (prevStmt.Step()) {
+                const int prevMmr = prevStmt.Get<int>(0);
+                if (prevMmr > 0) {
+                    outDetail.mmrBefore = prevMmr;
+                    if (outDetail.mmrAfter.has_value()) {
+                        outDetail.mmrDelta = *outDetail.mmrAfter - prevMmr;
                     }
                 }
-            } catch (...) {
             }
         }
 
         return true;
     }
 
-    bool HistoryRepository::GetMatchDetailByGuid(sqlite::Connection& db, const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId, const std::string& liveAccount) {
+    bool HistoryRepository::GetMatchDetailByGuid(sqlite::Connection& db, const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId) {
         outDetail = {};
-        if (matchGuid.empty() || !db.IsOpen()) return false;
+        if (matchGuid.empty()) return false;
 
         int64_t matchId = 0;
-        try {
+        {
             const char* sql = "SELECT id FROM Matches WHERE match_guid = ?1 ORDER BY id DESC LIMIT 1;";
             sqlite::Statement stmt(db, sql);
             stmt.Bind(1, matchGuid);
             if (stmt.Step()) {
                 matchId = stmt.Get<int64_t>(0);
             }
-        } catch (...) {
-            return false;
         }
 
         if (matchId <= 0) return false;
-        return GetMatchDetail(db, matchId, outDetail, accountPrimaryId, liveAccount);
+        return GetMatchDetail(db, matchId, outDetail, accountPrimaryId);
     }
 
 } // namespace database::repository
