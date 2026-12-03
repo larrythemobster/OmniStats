@@ -235,6 +235,42 @@ TEST_F(EncounterRecordsTest, DejaVuRecordsAddToTheChosenAccountOnly) {
     EXPECT_TRUE(people.empty());
 }
 
+TEST_F(EncounterRecordsTest, DejaVuImportRefreshesTheOpenMatchDetail) {
+    TempDirectory dir;
+    const auto file = dir.path / "player_counter.json";
+    WriteFile(file, kDejaVuJson);
+    const std::string mate = "Epic|0012fd50f2a34c17aa359309f782ef99|0";
+    Save("detail-before-import", kMe, 0, {{kMe, "Me", 0}, {mate, "Mate", 0}});
+
+    auto& model = db->MatchDetailModel();
+    model.Use({std::string("detail-before-import"), kMe});
+    const auto ready = [&] { return model.Read().state == database::ReadState::Ready; };
+    const auto findMate = [&](const MatchDetail& detail) {
+        return std::find_if(detail.ourTeam.begin(), detail.ourTeam.end(), [&](const auto& player) {
+            return player.primaryId == mate;
+        });
+    };
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto before = model.Read().value;
+    ASSERT_TRUE(before && before->found);
+    const auto oldMate = findMate(*before);
+    ASSERT_NE(oldMate, before->ourTeam.end());
+    ASSERT_TRUE(oldMate->encounter);
+    EXPECT_EQ(oldMate->encounter->GamesWith(), 0);
+    EXPECT_EQ(oldMate->encounter->GamesAgainst(), 0);
+
+    const auto result = db->ImportDejaVuHistory(file, kMe);
+    ASSERT_TRUE(result.imported) << result.error;
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto after = model.Read().value;
+    ASSERT_TRUE(after && after->found);
+    const auto newMate = findMate(*after);
+    ASSERT_NE(newMate, after->ourTeam.end());
+    ASSERT_TRUE(newMate->encounter);
+    EXPECT_EQ(newMate->encounter->winsWith, 3);
+    EXPECT_EQ(newMate->encounter->lossesAgainst, 2);
+}
+
 TEST_F(EncounterRecordsTest, DejaVuIsOfferedOnceUntilImported) {
     TempDirectory dir;
     const auto file = dir.path / "player_counter.json";

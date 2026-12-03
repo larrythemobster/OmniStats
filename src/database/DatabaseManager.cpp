@@ -501,6 +501,7 @@ DejaVuImportResult DatabaseManager::ImportDejaVuHistory(const std::filesystem::p
     }
     if (!repository::DejaVuImporter::Import(m_db, account, *rows, result.error)) return result;
     m_insights.Invalidate(account);
+    m_matchDetail.InvalidateAll();
     result.imported = true;
     result.players = repository::DejaVuImporter::CountPlayers(*rows);
     return result;
