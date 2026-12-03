@@ -33,6 +33,13 @@ namespace {
         return rank.mmr && *rank.mmr > 0 && playlist != "casual" && playlist != "t" &&
                TrackedAccounts::IsSupportedPlaylistKey(playlist);
     }
+    struct MatchPageAccount {
+        std::string_view account;
+
+        friend bool operator==(const MatchPageKey& key, MatchPageAccount lookup) {
+            return key.query.account == lookup.account;
+        }
+    };
 }
 
 DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHooks hooks)
@@ -172,6 +179,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
                     if (player.primaryId.empty()) continue;
                     m_accountStats.Invalidate(player.primaryId);
                     m_insights.Invalidate(player.primaryId);
+                    m_matchPage.Invalidate(MatchPageAccount{player.primaryId});
                     if (affectsSeason) m_seasonSummaries.Invalidate(player.primaryId);
                 }
             }
@@ -179,6 +187,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
             // Confirmation uses the original saved roster, which can differ from this snapshot.
             m_accountStats.InvalidateAll();
             m_insights.InvalidateAll();
+            m_matchPage.InvalidateAll();
         }
         if ((outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed) {
             const auto live = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
@@ -198,6 +207,8 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
             if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
             m_tournamentBracket.InvalidateAll();
         }
+        if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed)
+            m_matchDetail.InvalidateAll();
     }
     if (telemetry) {
         try {
@@ -237,6 +248,8 @@ bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const s
     if (!repository::MatchRepository::UpdateMatchPlayerMmr(m_db, matchGuid, primaryId, mmr, estimated)) return false;
     m_seasonSummaries.Invalidate(primaryId);
     m_insights.InvalidateAll();
+    m_matchPage.Invalidate(MatchPageAccount{primaryId});
+    m_matchDetail.InvalidateAll();
     return true;
 }
 
@@ -484,6 +497,8 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
         m_sessionIdByGeneration.clear();
         InvalidateHistoryStats();
         m_insights.InvalidateAll();
+        m_matchPage.InvalidateAll();
+        m_matchDetail.InvalidateAll();
     }
     return ok;
 }
@@ -497,6 +512,10 @@ DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
     if (result.matchesCommitted) {
         InvalidateHistoryStats();
         m_insights.InvalidateAll();
+    }
+    if (result.success || result.matchesCommitted) {
+        m_matchPage.InvalidateAll();
+        m_matchDetail.InvalidateAll();
     }
     return result;
 }
@@ -610,7 +629,12 @@ bool DatabaseManager::UpdateReplayUploadState(int64_t id, const std::string& sta
                                               const std::string& lastError, const std::string& ballchasingId, const std::string& ballchasingUrl) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;
-    return repository::ReplayRepository::UpdateReplayUploadState(m_db, id, state, attempts, nextAttemptAt, lastHttpStatus, lastError, ballchasingId, ballchasingUrl);
+    if (!repository::ReplayRepository::UpdateReplayUploadState(m_db, id, state, attempts, nextAttemptAt, lastHttpStatus, lastError, ballchasingId, ballchasingUrl)) return false;
+    if (!ballchasingUrl.empty()) {
+        m_matchPage.InvalidateAll();
+        m_matchDetail.InvalidateAll();
+    }
+    return true;
 }
 
 bool DatabaseManager::SetReplayUploading(int64_t id) {

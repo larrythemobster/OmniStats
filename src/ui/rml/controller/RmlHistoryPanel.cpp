@@ -63,6 +63,7 @@ void RmlUiController::TriggerHistoryQuery(bool append) {
 }
 
 void RmlUiController::ObserveHistoryPage() {
+    if (m_historyDeleteInProgress) return;
     auto& view = m_history.model;
     if (!m_dbManager || view.Account().empty()) {
         if (view.IsLoading()) view.SetPage({}, 0);
@@ -80,6 +81,7 @@ void RmlUiController::ObserveHistoryPage() {
 }
 
 void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matchGuid) {
+    if (m_historyDeleteInProgress) return;
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MatchHistoryDetail);
     if (matchId > 0)
         m_historyDetailKey.match = matchId;

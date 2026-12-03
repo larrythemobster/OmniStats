@@ -691,7 +691,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
 }
 
-TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
+TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrite) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
@@ -702,7 +702,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
     const std::string me = "Steam|hist_more_user";
     state->liveMatch->Update([&](MatchState& ms) { ms.myPrimaryId = me; });
     const int matchCount = HistoryView::kPageSize + 1;
-    for (int i = 0; i < matchCount; ++i) {
+    const auto saveMatch = [&](int i) {
         MatchSaveSnapshot snap;
         snap.arenaName = "DFH Stadium";
         snap.matchGuid = "hist-more-" + std::to_string(i);
@@ -716,7 +716,9 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
         snap.myPrimaryId = me;
         snap.roster[me] = PlayerData{.primaryId = me, .name = "Me", .team = 0, .mmr = 1200};
         db->SaveMatch(snap);
-    }
+    };
+    for (int i = 0; i < matchCount; ++i)
+        saveMatch(i);
 
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
@@ -741,6 +743,70 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreAppendsNextPageOnce) {
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(HistoryModel(controller).Detail()); }));
     EXPECT_TRUE(HistoryModel(controller).IsDetailOpen());
     EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(matchCount));
+
+    auto* body = HistoryDocument(controller)->QuerySelector(".view-body");
+    ASSERT_NE(body, nullptr);
+    body->SetScrollTop(180.0f);
+    const float scrollTop = body->GetScrollTop();
+    ASSERT_GT(scrollTop, 0.0f);
+    const auto selected = HistoryModel(controller).Detail()->matchId;
+    saveMatch(matchCount);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] {
+        return !HistoryModel(controller).IsLoading() && HistoryModel(controller).TotalCount() == matchCount + 1;
+    }));
+    EXPECT_EQ(HistoryModel(controller).Rows().size(), static_cast<size_t>(matchCount + 1));
+    ASSERT_TRUE(HistoryModel(controller).Detail());
+    EXPECT_EQ(HistoryModel(controller).Detail()->matchId, selected);
+    EXPECT_FLOAT_EQ(body->GetScrollTop(), scrollTop);
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<SessionState>();
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    const auto save = [&](const char* guid) {
+        MatchSaveSnapshot match;
+        match.matchGuid = guid;
+        match.arenaName = "DFH Stadium";
+        match.playlistId = 11;
+        match.myTeam = match.winnerTeam = 0;
+        match.validResult = true;
+        match.myPrimaryId = "Steam|history-delete";
+        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1200};
+        db->SaveMatch(match);
+    };
+    save("deleted-guid");
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto* doc = HistoryDocument(controller);
+    ASSERT_NE(doc, nullptr);
+    auto open = doc->CreateElement("button");
+    open->SetAttribute("data-action", "history-open");
+    open->SetAttribute("data-match-id", "1");
+    Click(controller, open.get());
+    auto& history = HistoryModel(controller);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(history.Detail()); }));
+    EXPECT_EQ(history.Detail()->matchGuid, "deleted-guid");
+
+    auto confirm = doc->CreateElement("button");
+    confirm->SetAttribute("data-action", "confirm-delete-history");
+    Click(controller, confirm.get());
+    EXPECT_FALSE(history.IsDetailOpen());
+    Click(controller, open.get());
+    EXPECT_FALSE(history.IsDetailOpen());
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller) == "Deleted local history and identity."; }));
+
+    save("reused-guid");
+    MatchDetail newDetail;
+    ASSERT_TRUE(db->GetMatchDetail(1, newDetail, ""));
+    EXPECT_EQ(newDetail.matchGuid, "reused-guid");
+    controller.Update(Config::Read(), false);
+    EXPECT_FALSE(history.IsDetailOpen());
+    EXPECT_FALSE(history.Detail());
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRotatesForOrange) {

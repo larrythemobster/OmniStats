@@ -269,6 +269,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
     bool HasToastMessage(const RmlUiController& controller) const {
         return !controller.m_statusMessage.empty();
     }
+    const std::string& ToastMessage(const RmlUiController& controller) const {
+        return controller.m_statusMessage;
+    }
     int64_t ToastDeadline(const RmlUiController& controller) const {
         return controller.m_statusUntilMs;
     }

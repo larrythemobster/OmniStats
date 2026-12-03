@@ -398,6 +398,7 @@ class RmlUiController final : public Rml::EventListener {
     MatchDetailKey m_historyDetailKey;
     uint64_t m_lastHistoryPageRevision = 0;
     uint64_t m_lastHistoryDetailRevision = 0;
+    bool m_historyDeleteInProgress = false;
     std::string m_lastOnboardingIdentityRml;
     bool m_recapCapturePending = false;
 

@@ -1426,7 +1426,7 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
 }
 
 void RmlUiController::DeleteLocalHistory() {
-    StartBackgroundTask("Deleting match history...", [this](std::stop_token /*stop*/) -> std::function<void()> {
+    const bool started = StartBackgroundTask("Deleting match history...", [this](std::stop_token /*stop*/) -> std::function<void()> {
         std::string error;
         bool ok = m_dbManager && m_dbManager->DeleteLocalMatchHistory(error);
         if (ok) {
@@ -1434,12 +1434,13 @@ void RmlUiController::DeleteLocalHistory() {
             DeleteFileA((Storage::GetDataDirectory() + "mmr_history.jsonl").c_str());
         }
         return [this, ok, error = std::move(error)]() {
+            m_historyDeleteInProgress = false;
+            m_lastHistoryPageRevision = 0;
             if (!ok) {
                 ShowToast("Delete failed: " + (error.empty() ? std::string("database is unavailable.") : error), true);
                 RebuildSettings();
                 return;
             }
-            m_history.model.CloseDetail();
             if (m_state && m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
             ResetHistoryCaches(true);
             Config::Update([](ConfigData& c) { c.last_primary_id.clear(); c.known_primary_ids.clear(); });
@@ -1451,6 +1452,13 @@ void RmlUiController::DeleteLocalHistory() {
             ShowToast("Deleted local history and identity.", false);
         };
     });
+    if (started) {
+        m_historyDeleteInProgress = true;
+        m_history.model.CloseDetail();
+        m_historyDetailKey = {};
+        m_history.model.SetPageLoading(true);
+        m_renderDirty = true;
+    }
     RebuildSettings();
 }
 
