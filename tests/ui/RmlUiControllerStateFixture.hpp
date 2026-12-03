@@ -1,4 +1,5 @@
 #pragma once
+#include "../TestWait.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
 
 #include "ui/rml/widgets/TournamentWidget.hpp"
@@ -146,8 +147,8 @@ class RmlUiControllerStateTest : public ::testing::Test {
                                             controller.m_pendingBallchasingToken, controller.m_showBallchasingToken,
                                             controller.m_state, controller.m_inputCaptureService.ActiveTarget());
     }
-    std::string RenderDataSettings(RmlUiController& controller) {
-        return SettingsPages::RenderData(controller.m_config, controller.m_state, controller.m_backgroundTaskService.IsRunning());
+    void SelectDataSettings(RmlUiController& controller) {
+        controller.m_settingsPage = RmlUiController::SettingsPage::DataSupport;
     }
     void BeginSaveReplayKeyCapture(RmlUiController& controller) {
         controller.BeginBindCapture(RmlUiController::BindCaptureTarget::KeySaveReplay);

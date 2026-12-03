@@ -986,6 +986,7 @@ namespace database::repository {
             }
 
             tx.Commit();
+            result.matchesCommitted = result.matchesImported > 0;
 
             while (result.matchesImported > 0) {
                 bool moreRemaining = false;

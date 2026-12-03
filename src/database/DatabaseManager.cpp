@@ -28,7 +28,14 @@ namespace repository = database::repository;
 namespace sqlite = database::sqlite;
 
 DatabaseManager::DatabaseManager(std::shared_ptr<SessionState> state, DatabaseHooks hooks)
-    : m_state(std::move(state)), m_hooks(std::move(hooks)) {}
+    : m_state(std::move(state)), m_hooks(std::move(hooks)),
+      m_accountStats(m_jobQueue, "account_stats", [this](const AccountStatsKey& key) {
+          auto read = ReadConnection();
+          return repository::HistoryRepository::LoadAccountStats(read.Get(), key.account);
+      }),
+      m_detailedStatsSummary(m_jobQueue, "detailed_stats_summary", [this](const DetailedStatsSummaryKey&) {
+          return GetDetailedStatsSummary();
+      }) {}
 
 DatabaseManager::~DatabaseManager() {
     m_jobQueue.StopAndDrain();
@@ -115,9 +122,21 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot) {
     std::shared_ptr<TelemetryManager> telemetry;
     {
         auto lock = LockWriter();
-        if (repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables) ==
-            repository::MatchRepository::SaveOutcome::Inserted) {
+        using Outcome = repository::MatchRepository::SaveOutcome;
+        const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables);
+        if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
+            if (!snapshot.resultPending) {
+                for (const auto& [id, player] : snapshot.roster) {
+                    if (!player.primaryId.empty()) m_accountStats.Invalidate(player.primaryId);
+                }
+            }
+        } else if (outcome == Outcome::Confirmed) {
+            // Confirmation uses the original saved roster, which can differ from this snapshot.
+            m_accountStats.InvalidateAll();
+        }
+        if (m_hasStatsTables && (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed)) {
+            m_detailedStatsSummary.InvalidateAll();
         }
     }
     if (telemetry) {
@@ -143,14 +162,6 @@ void DatabaseManager::RefreshSavedMatchHistory(const std::string& primaryId, int
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot) {
     if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot)]() {
             SaveMatch(snap);
-            if (m_state && !snap.myPrimaryId.empty()) {
-                if (const auto requestId = m_state->ui.DbStatsRefreshRequest(snap.myPrimaryId))
-                    RefreshDbStatsSync(snap.myPrimaryId, *requestId);
-                else
-                    RefreshDetailedStatsSummary();
-            } else {
-                RefreshDetailedStatsSummary();
-            }
             ConfigData conf = Config::Read();
             std::string primaryId = snap.myPrimaryId.empty() ? conf.last_primary_id : snap.myPrimaryId;
             RefreshSavedMatchHistory(primaryId, conf.previous_games_limit);
@@ -446,33 +457,9 @@ void DatabaseManager::GetStreakStats(const std::string& primaryId, int& outCurWi
     repository::HistoryRepository::GetStreakStats(read.Get(), primaryId, outCurWin, outCurLoss, outLongestWin, outLongestLoss);
 }
 
-void DatabaseManager::RefreshDbStatsSync(const std::string& primaryId) {
-    if (!m_state || primaryId.empty()) return;
-    RefreshDbStatsSync(primaryId, m_state->ui.RequestDbStats(primaryId));
-}
-
-void DatabaseManager::RefreshDbStatsSync(const std::string& primaryId, uint64_t requestId) {
-    CachedDbStats newStats;
-    {
-        auto read = ReadConnection();
-        newStats = repository::HistoryRepository::LoadAccountStats(read.Get(), primaryId);
-    }
-    m_state->ui.PublishDbStats(requestId, std::move(newStats));
-}
-
-bool DatabaseManager::AsyncRefreshDbStats(const std::string& primaryId) {
-    if (primaryId.empty()) return false;
-    std::string pid = primaryId;
-
-    if (m_hooks.onAsyncRefreshDbStats) {
-        m_hooks.onAsyncRefreshDbStats(pid);
-    }
-    if (!m_state) return false;
-    const auto requestId = m_state->ui.RequestDbStats(pid);
-    return m_jobQueue.Enqueue([this, pid, requestId]() {
-        RefreshDbStatsSync(pid, requestId);
-    },
-                              DbJobPriority::Coalescable, "refresh:" + std::to_string(requestId));
+void DatabaseManager::InvalidateHistoryStats() {
+    m_accountStats.InvalidateAll();
+    m_detailedStatsSummary.InvalidateAll();
 }
 
 bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {
@@ -494,6 +481,7 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
     if (ok) {
         m_sessionIdByGeneration.clear();
         m_backfillPending.store(false, std::memory_order_release);
+        InvalidateHistoryStats();
     }
     return ok;
 }
@@ -503,7 +491,9 @@ DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
     if (!m_db.IsOpen()) {
         return DbMergeResult{.success = false, .error = "Database is not open."};
     }
-    return repository::TransferService::MergeDatabase(m_db, sourceDbPath, m_dbPath);
+    auto result = repository::TransferService::MergeDatabase(m_db, sourceDbPath, m_dbPath);
+    if (result.matchesCommitted) InvalidateHistoryStats();
+    return result;
 }
 
 int DatabaseManager::CountDejaVuOffer(const std::filesystem::path& playerCounterPath) {
@@ -583,25 +573,9 @@ std::vector<AnalyticsMatchRow> DatabaseManager::GetAnalyticsMatches(const std::s
     return repository::HistoryRepository::GetAnalyticsMatches(read.Get(), primaryId, limit);
 }
 
-void DatabaseManager::GetDetailedStatsSummary(int& outMatchCount, std::string& outSinceDate) {
+DetailedStatsSummary DatabaseManager::GetDetailedStatsSummary() {
     auto read = ReadConnection();
-    repository::HistoryRepository::GetDetailedStatsSummary(read.Get(), outMatchCount, outSinceDate);
-}
-
-void DatabaseManager::RefreshDetailedStatsSummary() {
-    int count = 0;
-    std::string sinceDate;
-    GetDetailedStatsSummary(count, sinceDate);
-    if (m_state) {
-        std::lock_guard lock(m_state->ui.dbStatsMutex);
-        m_state->ui.cachedDbStats.detailedStatsMatchCount = count;
-        m_state->ui.cachedDbStats.detailedStatsSinceDate = std::move(sinceDate);
-        m_state->ui.dbStatsVersion.fetch_add(1, std::memory_order_relaxed);
-    }
-}
-
-bool DatabaseManager::AsyncRefreshDetailedStatsSummary() {
-    return m_jobQueue.Enqueue([this]() { RefreshDetailedStatsSummary(); }, DbJobPriority::Coalescable, "detailed_stats_summary");
+    return repository::HistoryRepository::GetDetailedStatsSummary(read.Get());
 }
 
 int DatabaseManager::GetSchemaVersion() {

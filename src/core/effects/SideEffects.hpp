@@ -68,8 +68,6 @@ struct SideEffects {
     bool fetchLifetimeHistory = false;
     std::string lifetimePrimaryId;
     std::string lifetimeCategory;
-    bool refreshDbStats = false;
-    std::string refreshStatsPrimaryId;
     std::vector<std::pair<std::string, std::string>> fetchMmrQueue;
     std::optional<PostMatchMmrRefresh> postMatchMmrRefresh;
     std::optional<PendingDestroyedMatchMmrRefresh> pendingDestroyedMatch;

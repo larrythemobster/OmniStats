@@ -402,7 +402,7 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastRenderedRosterMetadataVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
     uint64_t m_lastRenderedHistoryVersion = 0;
-    uint64_t m_lastRenderedDbStatsVersion = 0;
+    uint64_t m_lastRenderedAccountStatsRevision = 0;
     uint64_t m_lastAccountStatusVersion = 0;
     bool m_lastStatsApiConnected = false;
     bool m_lastSecondMonitor = false;
@@ -432,13 +432,11 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastGamemodeBreakdownHash = 0;
     bool m_hasGamemodeBreakdownHash = false;
 
-    std::string m_lastDbFetchPrimaryId;
     std::string m_lastLifetimeHistoryPrimaryId;
     MmrCategory m_lastLifetimeHistoryCategory = MmrCategory::Best;
     std::string m_lastRecentMatchHistoryPrimaryId;
     int m_lastRecentMatchHistoryLimit = 0;
 
-    bool m_detailedStatsSummaryRequested = false;
     int64_t m_nextAsyncDataRetryMs = 0;
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_showBallchasingToken = false;

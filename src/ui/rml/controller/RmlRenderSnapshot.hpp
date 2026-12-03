@@ -9,11 +9,15 @@
 
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchSnapshot.hpp"
+#include "database/ReadModel.hpp"
+#include "database/StatsReadTypes.hpp"
 
 struct RmlRenderSnapshot {
     std::shared_ptr<const LiveMatchSnapshot> live = std::make_shared<const LiveMatchSnapshot>();
     bool accountSignedIn = false;
     std::string myPrimaryId;
+    database::ReadSnapshot<AccountStats> accountStats;
+    database::ReadSnapshot<DetailedStatsSummary> detailedStatsSummary;
 
     struct PlaylistGraph {
         std::vector<float> samples;

@@ -233,9 +233,6 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         const int page = std::clamp(std::atoi(Attribute(target, "data-page").c_str()), 0, static_cast<int>(SettingsPage::Count) - 1);
         m_settingsPage = static_cast<SettingsPage>(page);
         m_settingsSearch.clear();
-        if (m_settingsPage == SettingsPage::DataSupport && m_dbManager) {
-            m_dbManager->AsyncRefreshDetailedStatsSummary();
-        }
         RebuildSettings();
     } else if (action == "close-settings") {
         FinishBindCapture();

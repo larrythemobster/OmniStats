@@ -13,6 +13,7 @@ struct DbMergeResult {
     int playersImported = 0;
     bool success = false;
     std::string error;
+    bool matchesCommitted = false;
 };
 
 struct DejaVuImportResult {

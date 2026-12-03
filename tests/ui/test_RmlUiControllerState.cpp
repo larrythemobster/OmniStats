@@ -32,22 +32,18 @@ TEST_F(RmlUiControllerStateTest, DynamicRmlTextEscapesMarkupAndSanitizesInvalidU
     EXPECT_EQ(escaped, "&lt;&amp;&quot;&#39;&gt;\xEF\xBF\xBD\xEF\xBF\xBDok\xF0\x9F\x98\x80\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD");
 }
 
-TEST_F(RmlUiControllerStateTest, EffectivePrimaryTriggersOneDeduplicatedDbRefresh) {
+TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndDeduplicatesLifetimeRefresh) {
     auto state = std::make_shared<SessionState>();
     int lifetimeCalls = 0;
-    int refreshCalls = 0;
     std::string lifetimePrimary;
-    std::string refreshPrimary;
     DatabaseHooks hooks;
     hooks.onAsyncGetLifetimeMmr = [&](const std::string& primary, const std::string&) {
         ++lifetimeCalls;
         lifetimePrimary = primary;
     };
-    hooks.onAsyncRefreshDbStats = [&](const std::string& primary) {
-        ++refreshCalls;
-        refreshPrimary = primary;
-    };
     auto db = std::make_shared<DatabaseManager>(state, std::move(hooks));
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    auto& stats = db->AccountStatsModel();
 
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|TEST123"; }, true);
     ConfigData config = Config::Read();
@@ -55,13 +51,20 @@ TEST_F(RmlUiControllerStateTest, EffectivePrimaryTriggersOneDeduplicatedDbRefres
 
     controller.Update(config);
     EXPECT_EQ(lifetimeCalls, 1);
-    EXPECT_EQ(refreshCalls, 1);
+    EXPECT_EQ(stats.ObservedKey(), AccountStatsKey{"Steam|TEST123"});
     EXPECT_EQ(lifetimePrimary, "Steam|TEST123");
-    EXPECT_EQ(refreshPrimary, "Steam|TEST123");
+    ASSERT_TRUE(WaitForTestCondition([&] { return stats.Read().state == database::ReadState::Ready; }));
+    const auto saved = stats.Read();
 
     controller.Update(config);
     EXPECT_EQ(lifetimeCalls, 1);
-    EXPECT_EQ(refreshCalls, 1);
+    EXPECT_EQ(Snapshot(controller).accountStats.revision, saved.revision);
+
+    state->liveMatch->SetLocalPrimaryId("Steam|LIVE456");
+    controller.Update(config, false);
+    EXPECT_EQ(stats.ObservedKey(), AccountStatsKey{"Steam|LIVE456"});
+    EXPECT_EQ(Snapshot(controller).accountStats.state, database::ReadState::Loading);
+    EXPECT_FALSE(Snapshot(controller).accountStats.value);
 }
 
 TEST_F(RmlUiControllerStateTest, InvalidDpiScaleFallsBackSafely) {

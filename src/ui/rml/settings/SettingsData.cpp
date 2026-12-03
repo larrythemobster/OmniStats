@@ -20,17 +20,10 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderData(const ConfigData& config, const std::shared_ptr<SessionState>& state, bool busy) {
-    int detailedMatches = 0;
-    std::string detailedSince;
-    if (state) {
-        std::lock_guard lock(state->ui.dbStatsMutex);
-        detailedMatches = state->ui.cachedDbStats.detailedStatsMatchCount;
-        detailedSince = state->ui.cachedDbStats.detailedStatsSinceDate;
-    }
+std::string SettingsPages::RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy) {
     const std::string detailedSummary =
-        (detailedMatches > 0 && !detailedSince.empty())
-            ? ("Detailed stats recorded since " + detailedSince + " · " + std::to_string(detailedMatches) + " matches")
+        (summary && summary->matchCount > 0 && !summary->sinceDate.empty())
+            ? ("Detailed stats recorded since " + summary->sinceDate + " · " + std::to_string(summary->matchCount) + " matches")
             : "Detailed stats not yet recorded";
 
     std::ostringstream out;

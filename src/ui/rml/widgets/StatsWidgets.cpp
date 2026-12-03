@@ -59,16 +59,12 @@ std::string RmlUiController::RenderLiveMatchStats() {
 }
 
 std::string RmlUiController::RenderStreaksStats() {
-    const auto& state = m_state;
+    const auto* stats = m_snap.accountStats.value.get();
     const auto& config = m_config;
-    int cw = 0, cl = 0, lw = 0, ll = 0;
-    if (state) {
-        std::lock_guard lock(state->ui.dbStatsMutex);
-        cw = state->ui.cachedDbStats.currentWins;
-        cl = state->ui.cachedDbStats.currentLosses;
-        lw = state->ui.cachedDbStats.longestWins;
-        ll = state->ui.cachedDbStats.longestLosses;
-    }
+    const int cw = stats ? stats->currentWins : 0;
+    const int cl = stats ? stats->currentLosses : 0;
+    const int lw = stats ? stats->longestWins : 0;
+    const int ll = stats ? stats->longestLosses : 0;
     std::ostringstream out;
     out << "<div class='metric-list'><div class='metric-row'><div class='metric-label'>Current streak</div><div class='metric-value "
         << (cw ? "win" : cl ? "loss"
@@ -90,8 +86,11 @@ std::string RmlUiController::RenderStreaksStats() {
 
 std::string RmlUiController::RenderGamemodeBreakdown(GamemodeBreakdownScope scope) {
     const auto& snap = m_snap;
-    const auto& state = m_state;
     const auto& config = m_config;
+    const auto* stats = snap.accountStats.value.get();
+    const auto* records = scope == GamemodeBreakdownScope::CurrentSession ? &snap.live->sessionGamemodes
+                          : stats                                         ? &stats->gamemodes
+                                                                          : nullptr;
     std::ostringstream out;
     const std::array<std::pair<const char*, bool>, 3> modes{{{"1v1", config.show_gamemode_record_1v1}, {"2v2", config.show_gamemode_record_2v2}, {"3v3", config.show_gamemode_record_3v3}}};
     bool any = false;
@@ -99,28 +98,17 @@ std::string RmlUiController::RenderGamemodeBreakdown(GamemodeBreakdownScope scop
     for (const auto& [mode, enabled] : modes) {
         if (!enabled) continue;
         any = true;
-        int wins = 0, losses = 0, total = 0;
-        if (scope == GamemodeBreakdownScope::CurrentSession) {
-            if (auto it = snap.live->sessionGamemodes.find(mode); it != snap.live->sessionGamemodes.end()) {
-                wins = it->second.wins;
-                losses = it->second.losses;
-                total = it->second.total;
-            }
-        } else if (state) {
-            std::lock_guard lock(state->ui.dbStatsMutex);
-            if (auto it = state->ui.cachedDbStats.gamemodes.find(mode); it != state->ui.cachedDbStats.gamemodes.end()) {
-                wins = it->second.wins;
-                losses = it->second.losses;
-                total = it->second.total;
-            }
+        GamemodeStat record;
+        if (records) {
+            if (auto it = records->find(mode); it != records->end()) record = it->second;
         }
-        const float pct = total > 0 ? (100.0f * wins / static_cast<float>(total)) : 0.0f;
-        out << "<div class='row'><div class='grow value'>" << mode << "</div><span class='mono'>" << wins << '-' << losses << "</span><span class='label' style='width:70dp;text-align:right'>";
-        if (total)
+        const float pct = record.total > 0 ? (100.0f * record.wins / static_cast<float>(record.total)) : 0.0f;
+        out << "<div class='row'><div class='grow value'>" << mode << "</div><span class='mono'>" << record.wins << '-' << record.losses << "</span><span class='label' style='width:70dp;text-align:right'>";
+        if (record.total)
             out << FormatNumber(pct, 1) << "%";
         else
             out << '-';
-        out << "</span><span class='label' style='width:45dp;text-align:right'>" << total << "</span></div>";
+        out << "</span><span class='label' style='width:45dp;text-align:right'>" << record.total << "</span></div>";
     }
     if (!any) out << "<div class='muted'>No gamemodes selected.</div>";
     out << "</div>";

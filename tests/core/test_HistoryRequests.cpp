@@ -84,35 +84,6 @@ TEST(HistoryRecentRequestsTest, AccountAndLimitReselectionRejectsStaleHistory) {
     EXPECT_TRUE(history.GetSnapshot()->recentSavedMatches.empty());
 }
 
-TEST(AccountStatsRequestsTest, OldAccountAndInvalidatedResultsCannotPublish) {
-    UIState ui;
-    const auto a = ui.RequestDbStats("Steam|A");
-    CachedDbStats stats;
-    stats.currentWins = 5;
-    stats.detailedStatsMatchCount = 12;
-    ui.PublishDbStats(a, stats);
-    EXPECT_EQ(ui.cachedDbStats.currentWins, 5);
-    const auto b = ui.RequestDbStats("Steam|B");
-    EXPECT_EQ(ui.cachedDbStats.currentWins, 0);
-    EXPECT_EQ(ui.cachedDbStats.detailedStatsMatchCount, 12);
-    EXPECT_FALSE(ui.DbStatsRefreshRequest("Steam|A"));
-    const auto version = ui.dbStatsVersion.load();
-    ui.PublishDbStats(a, stats);
-    EXPECT_EQ(ui.dbStatsVersion.load(), version);
-    EXPECT_TRUE(ui.dbStatsDirty.load());
-    const auto aAgain = ui.RequestDbStats("Steam|A");
-    EXPECT_NE(a, aAgain);
-    ui.PublishDbStats(b, stats);
-    EXPECT_EQ(ui.cachedDbStats.currentWins, 0);
-    ui.PublishDbStats(aAgain, stats);
-    EXPECT_EQ(ui.cachedDbStats.currentWins, 5);
-    EXPECT_FALSE(ui.dbStatsDirty.load());
-    ui.InvalidateDbStats();
-    ui.PublishDbStats(aAgain, stats);
-    EXPECT_EQ(ui.cachedDbStats.currentWins, 0);
-    EXPECT_TRUE(ui.dbStatsDirty.load());
-}
-
 TEST(HistoryRecentRequestsTest, FirstLiveAccountCanReplaceStartupSelection) {
     stores::HistoryStore history;
     const auto startup = history.RequestRecentMatches("", 20);

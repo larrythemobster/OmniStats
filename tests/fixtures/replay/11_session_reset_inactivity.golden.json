@@ -39,10 +39,6 @@
           "primaryId": "steam|76561198000000001"
         },
         {
-          "action": "RefreshDbStats",
-          "primaryId": "steam|76561198000000001"
-        },
-        {
           "action": "FetchMmrQueue",
           "players": [
             "steam|76561198000000001",
@@ -119,10 +115,6 @@
         {
           "action": "FetchLifetimeHistory",
           "category": "2v2",
-          "primaryId": "steam|76561198000000001"
-        },
-        {
-          "action": "RefreshDbStats",
           "primaryId": "steam|76561198000000001"
         },
         {

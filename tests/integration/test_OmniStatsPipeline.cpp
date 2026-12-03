@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../TestWait.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "network/api/StatsClient.hpp"
@@ -401,6 +402,9 @@ TEST_F(
     OmniStatsPipelineTest,
     ReplayForfeitCreatesEstimatedLossPointBeforeTrackerPublishes) {
     StartRankedOnesMatch("", 3, 3, 50);
+    auto& account = db->AccountStatsModel();
+    account.Use("steam|76561198000000001");
+    ASSERT_TRUE(WaitForTestCondition([&] { return account.Read().state == database::ReadState::Ready; }));
 
     client->HandleLine(
         R"({"Event":"UpdateState","Data":{"Game":{"bReplay":true,"bSpectator":false}}})");
@@ -438,16 +442,12 @@ TEST_F(
         "steam|76561198000000001", matches, 5);
     ASSERT_EQ(matches.size(), 1u);
     EXPECT_FALSE(matches[0].win);
-    {
-        std::lock_guard<std::mutex> lock(
-            session->ui.dbStatsMutex);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.currentWins, 0);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.currentLosses, 1);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.longestLosses, 1);
-    }
+    ASSERT_TRUE(WaitForTestCondition([&] { return account.Read().state == database::ReadState::Ready; }));
+    const auto stats = account.Read().value;
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->currentWins, 0);
+    EXPECT_EQ(stats->currentLosses, 1);
+    EXPECT_EQ(stats->longestLosses, 1);
     const auto confirmedPoints =
         fetcher->PlaylistMatchPoints("1v1");
     ASSERT_EQ(confirmedPoints.size(), 1u);
@@ -480,6 +480,9 @@ TEST_F(
     CumulativeTrackerCatchUpKeepsReplayForfeitLossBeforeNormalWin) {
     StartRankedOnesMatch(
         "pipeline-catch-up-a", 1, 1, 11);
+    auto& account = db->AccountStatsModel();
+    account.Use("steam|76561198000000001");
+    ASSERT_TRUE(WaitForTestCondition([&] { return account.Read().state == database::ReadState::Ready; }));
     client->HandleLine(
         R"({"Event":"UpdateState","Data":{"Game":{"bReplay":true,"bSpectator":false}}})");
     client->HandleLine(
@@ -525,18 +528,13 @@ TEST_F(
     ASSERT_EQ(matches.size(), 2u);
     EXPECT_TRUE(matches[0].win);
     EXPECT_FALSE(matches[1].win);
-    {
-        std::lock_guard<std::mutex> lock(
-            session->ui.dbStatsMutex);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.currentWins, 1);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.currentLosses, 0);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.longestWins, 1);
-        EXPECT_EQ(
-            session->ui.cachedDbStats.longestLosses, 1);
-    }
+    ASSERT_TRUE(WaitForTestCondition([&] { return account.Read().state == database::ReadState::Ready; }));
+    const auto stats = account.Read().value;
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->currentWins, 1);
+    EXPECT_EQ(stats->currentLosses, 0);
+    EXPECT_EQ(stats->longestWins, 1);
+    EXPECT_EQ(stats->longestLosses, 1);
 
     sqlite3_stmt* stmt = nullptr;
     ASSERT_EQ(

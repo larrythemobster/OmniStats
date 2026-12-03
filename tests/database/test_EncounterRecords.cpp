@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../TestWait.hpp"
 #include "TempDirectory.hpp"
 
 #include <algorithm>
@@ -194,11 +195,22 @@ TEST_F(EncounterRecordsTest, DejaVuRecordsAddToTheChosenAccountOnly) {
 
     const std::string mate = "Epic|0012fd50f2a34c17aa359309f782ef99|0";
     Save("after", kMe, 0, {{kMe, "Me", 0}, {mate, "Mate", 0}});
+    auto& account = db->AccountStatsModel();
+    auto& summary = db->DetailedStatsSummaryModel();
+    account.Use(kMe);
+    summary.Use({});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return account.Read().state == database::ReadState::Ready && summary.Read().state == database::ReadState::Ready;
+    }));
+    const auto accountRevision = account.Read().revision;
+    const auto summaryRevision = summary.Read().revision;
 
     EXPECT_EQ(db->CountDejaVuOffer(file), 4);
     const auto result = db->ImportDejaVuHistory(file, kMe);
     ASSERT_TRUE(result.imported) << result.error;
     EXPECT_EQ(result.players, 4);
+    EXPECT_EQ(account.Read().revision, accountRevision);
+    EXPECT_EQ(summary.Read().revision, summaryRevision);
 
     // Private-match records (playlist 6) are skipped like OmniStats skips private matches.
     const auto m = Record(mate);

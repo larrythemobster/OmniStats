@@ -106,16 +106,6 @@ struct GamemodeStat {
     int total = 0;
 };
 
-struct CachedDbStats {
-    int currentWins = 0;
-    int currentLosses = 0;
-    int longestWins = 0;
-    int longestLosses = 0;
-    std::map<std::string, GamemodeStat> gamemodes;
-    int detailedStatsMatchCount = 0;
-    std::string detailedStatsSinceDate;
-};
-
 inline int CalculateTrackedSessionMmrChange(const std::map<std::string, int>& changes) {
     int total = 0;
     for (const auto& [playlist, change] : changes) {

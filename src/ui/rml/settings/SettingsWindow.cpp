@@ -167,7 +167,7 @@ void RmlUiController::RebuildSettings() {
         content << SettingsPages::RenderReplays(m_config, m_pendingBallchasingToken, m_showBallchasingToken, m_state, m_inputCaptureService.ActiveTarget());
         break;
     case SettingsPage::DataSupport:
-        content << SettingsPages::RenderData(m_config, m_state, m_backgroundTaskService.IsRunning());
+        content << SettingsPages::RenderData(m_config, m_snap.detailedStatsSummary.value.get(), m_backgroundTaskService.IsRunning());
         break;
     case SettingsPage::Troubleshooting:
         content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError);

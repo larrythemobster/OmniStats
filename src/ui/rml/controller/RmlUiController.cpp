@@ -502,6 +502,10 @@ void RmlUiController::SnapshotState() {
         }
     }
     if (m_snap.myPrimaryId.empty() && !m_config.last_primary_id.empty()) m_snap.myPrimaryId = m_config.last_primary_id;
+    if (m_dbManager) {
+        m_snap.accountStats = m_dbManager->AccountStatsModel().Use(m_snap.myPrimaryId);
+        m_snap.detailedStatsSummary = m_dbManager->DetailedStatsSummaryModel().Use({});
+    }
     SnapshotNotes();
 }
 
@@ -529,16 +533,6 @@ void RmlUiController::RefreshAsyncData() {
             }
         }
     }
-    if (!effectivePrimary.empty()) {
-        if (effectivePrimary != m_lastDbFetchPrimaryId) {
-            if (m_dbManager->AsyncRefreshDbStats(effectivePrimary))
-                m_lastDbFetchPrimaryId = effectivePrimary;
-            else {
-                m_lastDbFetchPrimaryId.clear();
-                retry = true;
-            }
-        }
-    }
     const int recentLimit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
     if (effectivePrimary != m_lastRecentMatchHistoryPrimaryId || recentLimit != m_lastRecentMatchHistoryLimit) {
         if (m_dbManager->AsyncGetRecentMatchHistory(effectivePrimary, recentLimit)) {
@@ -548,12 +542,6 @@ void RmlUiController::RefreshAsyncData() {
             m_lastRecentMatchHistoryLimit = 0;
             retry = true;
         }
-    }
-    if (!m_detailedStatsSummaryRequested || m_state->ui.dbStatsDirty.load(std::memory_order_relaxed)) {
-        if (m_dbManager->AsyncRefreshDetailedStatsSummary())
-            m_detailedStatsSummaryRequested = true;
-        else
-            retry = true;
     }
     m_nextAsyncDataRetryMs = retry ? now + 250 : 0;
 }
@@ -815,8 +803,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                 HashAppend(settingsHash, static_cast<uint64_t>(result.rlRunning));
             }
         }
-        if (m_settingsPage == SettingsPage::DataSupport && m_state) {
-            HashAppend(settingsHash, m_state->ui.dbStatsVersion.load(std::memory_order_relaxed));
+        if (m_settingsPage == SettingsPage::DataSupport) {
+            HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
         }
         if (m_settingsPage == SettingsPage::Replays && m_state) {
             HashAppend(settingsHash, m_state->ui.replayUploadVersion.load(std::memory_order_relaxed));
@@ -888,12 +876,12 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     auto* app = Root("app");
     if (!app || !m_state) return;
 
-    const uint64_t dbStatsVersion = m_state->ui.dbStatsVersion.load(std::memory_order_relaxed);
+    const uint64_t accountStatsRevision = m_snap.accountStats.revision;
     const bool gameChanged = force || m_lastRenderedGameVersion != m_lastGameVersion;
     const bool leafGameChanged = force || m_lastLeafGameVersion != m_lastGameVersion;
     const bool rosterMetadataChanged = force || m_lastRenderedRosterMetadataVersion != m_snap.live->rosterMetadataVersion;
     const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
-    const bool dbChanged = force || m_lastRenderedDbStatsVersion != dbStatsVersion;
+    const bool accountStatsChanged = force || m_lastRenderedAccountStatsRevision != accountStatsRevision;
     const int graphOffset = m_state->ui.graphOffset.load(std::memory_order_relaxed);
     const MmrCategory rosterCategory = m_state->ui.rosterMmrCategory.load(std::memory_order_relaxed);
     const MmrCategory graphCategory = m_state->ui.graphMmrCategory.load(std::memory_order_relaxed);
@@ -908,7 +896,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool lifetimeGraphChanged = force || m_lastShowLifetimeGraph != showLifetimeGraph;
     const bool notesChanged = force || m_lastRenderedNotesVersion != m_snap.notesVersion;
 
-    const bool structuralPending = gameChanged || historyChanged || dbChanged || rosterCategoryChanged ||
+    const bool structuralPending = gameChanged || historyChanged || accountStatsChanged || rosterCategoryChanged ||
                                    graphCategoryChanged || graphAccountsChanged || rankProgressCategoryChanged || graphOffsetChanged || lifetimeGraphChanged || notesChanged;
     const bool primeStructure = allowStructural && m_liveDomNeedsPrime;
     if (!leafGameChanged && !primeStructure && (!allowStructural || !structuralPending)) return;
@@ -1072,11 +1060,11 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         if (rankProgressCategoryChanged)
             refreshWidget(DashboardLayout::WidgetId::RankProgress);
         if (historyChanged) refreshWidget(DashboardLayout::WidgetId::PreviousGames);
-        if (dbChanged) refreshWidget(DashboardLayout::WidgetId::StreaksStats);
-        if (dbChanged || gameChanged || m_liveDomNeedsPrime) {
+        if (accountStatsChanged) refreshWidget(DashboardLayout::WidgetId::StreaksStats);
+        if (accountStatsChanged || gameChanged || m_liveDomNeedsPrime) {
             uint64_t breakdownHash = kFnvOffset;
             HashAppend(breakdownHash, static_cast<uint64_t>(ScopeFromConfigString(m_config.gamemode_breakdown_scope)));
-            HashAppend(breakdownHash, dbStatsVersion);
+            HashAppend(breakdownHash, accountStatsRevision);
             for (const char* mode : {"1v1", "2v2", "3v3"}) {
                 HashAppend(breakdownHash, mode);
                 if (auto it = m_snap.live->sessionGamemodes.find(mode); it != m_snap.live->sessionGamemodes.end()) {
@@ -1131,7 +1119,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         m_lastRenderedGameVersion = m_lastGameVersion;
         m_lastRenderedRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
         m_lastRenderedHistoryVersion = m_lastHistoryVersion;
-        m_lastRenderedDbStatsVersion = dbStatsVersion;
+        m_lastRenderedAccountStatsRevision = accountStatsRevision;
         m_lastShowLifetimeGraph = showLifetimeGraph;
         m_lastGraphOffset = graphOffset;
         m_lastRosterMmrCategory = rosterCategory;
@@ -1419,7 +1407,6 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
 
 void RmlUiController::InvalidateHistoryRequests() {
     m_nextAsyncDataRetryMs = 0;
-    m_lastDbFetchPrimaryId.clear();
     m_lastLifetimeHistoryPrimaryId.clear();
     m_lastRecentMatchHistoryPrimaryId.clear();
 }
@@ -1432,10 +1419,8 @@ void RmlUiController::ResetHistoryCaches(bool historyLoaded) {
             data.InvalidateRecentMatches(historyLoaded);
             data.pendingRecentMatches.clear();
         });
-        m_state->ui.InvalidateDbStats();
     }
     InvalidateHistoryRequests();
-    m_detailedStatsSummaryRequested = false;
 }
 
 void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
@@ -1453,6 +1438,7 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
         ShowToast("No new matches to merge." + alreadyThere);
     }
     ResetHistoryCaches(false);
+    SnapshotState();
     RefreshAsyncData();
     RebuildSettings();
     RebuildVisibleUi(true);
@@ -1475,6 +1461,7 @@ void RmlUiController::DeleteLocalHistory() {
             if (m_state && m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
             ResetHistoryCaches(true);
             Config::Update([](ConfigData& c) { c.last_primary_id.clear(); c.known_primary_ids.clear(); });
+            m_config = Config::Read();
             SnapshotState();
             RefreshAsyncData();
             RebuildSettings();

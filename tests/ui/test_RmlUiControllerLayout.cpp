@@ -84,17 +84,38 @@ TEST_F(RmlUiControllerStateTest, DashboardWidgetsSpanFullWidthWithoutCollapsing)
 
 TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelector) {
     auto state = std::make_shared<SessionState>();
+    auto db = std::make_shared<DatabaseManager>(state);
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    const char* seed = R"(
+        INSERT INTO Matches (id, timestamp, win, gamemode) VALUES
+            (1, '2026-01-01', 1, '2v2'), (2, '2026-01-02', 0, '2v2');
+        INSERT INTO MatchPlayers (match_id, primary_id) VALUES (1, 'Steam|breakdown'), (2, 'Steam|breakdown');
+    )";
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
+    state->liveMatch->Update([](MatchState& match) {
+        match.sessionGamemodes["2v2"] = GamemodeStat{.wins = 3, .losses = 0, .total = 3};
+    });
     ConfigData config = Config::Read();
     config.gamemode_breakdown_scope = "all_time";
+    config.last_primary_id = "Steam|breakdown";
+    config.show_gamemode_record_2v2 = true;
 
-    RmlUiController controller(state, nullptr);
+    RmlUiController controller(state, db);
     controller.Update(config);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db->AccountStatsModel().Read().state == database::ReadState::Ready; }));
+    controller.Update(config, false);
 
     const std::string dashboard = RenderGamemodeWidget(controller, true);
     const std::string overlay = RenderGamemodeWidget(controller, false);
     EXPECT_NE(dashboard.find("data-setting='gamemode_breakdown_scope'"), std::string::npos);
     EXPECT_NE(dashboard.find("value='all_time' selected='selected'"), std::string::npos);
     EXPECT_EQ(overlay.find("data-setting='gamemode_breakdown_scope'"), std::string::npos);
+    EXPECT_NE(dashboard.find(">1-1</span>"), std::string::npos);
+    EXPECT_NE(overlay.find(">1-1</span>"), std::string::npos);
+
+    config.gamemode_breakdown_scope = "current_session";
+    controller.Update(config);
+    EXPECT_NE(RenderGamemodeWidget(controller, true).find(">3-0</span>"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, ActiveOverlayDragPreservesCoordinatesAndPreventsRebuilds) {

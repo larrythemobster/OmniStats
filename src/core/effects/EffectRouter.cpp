@@ -32,6 +32,7 @@ void EffectRouter::Route(SideEffects&& effects,
     }
     if (effects.persistLocalPrimaryId) {
         Config::Update([&id = *effects.persistLocalPrimaryId](ConfigData& c) { c.last_primary_id = id; });
+        if (dbManager) dbManager->AccountStatsModel().Invalidate(*effects.persistLocalPrimaryId);
     }
     if (effects.uiUpdate && sessionState) {
         const auto& ui = *effects.uiUpdate;
@@ -72,9 +73,6 @@ void EffectRouter::Route(SideEffects&& effects,
     }
     if (effects.fetchLifetimeHistory && dbManager) {
         dbManager->AsyncGetLifetimeMmrHistory(effects.lifetimePrimaryId, effects.lifetimeCategory, true);
-    }
-    if (effects.refreshDbStats && dbManager) {
-        dbManager->AsyncRefreshDbStats(effects.refreshStatsPrimaryId);
     }
     for (const auto& [pid, name] : effects.fetchMmrQueue) {
         if (mmrFetcher) mmrFetcher->Enqueue(pid, name);

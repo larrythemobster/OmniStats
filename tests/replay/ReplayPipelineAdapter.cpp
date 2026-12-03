@@ -114,12 +114,6 @@ namespace omnistats::replay {
                                {"category", effects.lifetimeCategory}});
         }
 
-        if (effects.refreshDbStats) {
-            summary.hasEffects = true;
-            actions.push_back({{"action", "RefreshDbStats"},
-                               {"primaryId", effects.refreshStatsPrimaryId}});
-        }
-
         if (!effects.fetchMmrQueue.empty()) {
             summary.hasEffects = true;
             std::vector<std::string> pids;

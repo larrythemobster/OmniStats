@@ -430,8 +430,8 @@ namespace database::repository {
     namespace {
         std::map<std::string, GamemodeStat> QueryGamemodeStats(sqlite::Connection& db, const std::string& primaryId,
                                                                std::optional<std::string_view> gamemode = std::nullopt) {
+            if (primaryId.empty()) return {};
             std::map<std::string, GamemodeStat> stats;
-            if (!db.IsOpen() || primaryId.empty()) return stats;
 
             std::string sql = R"(
                 SELECT Matches.gamemode,
@@ -447,19 +447,14 @@ namespace database::repository {
             if (gamemode) sql += " AND Matches.gamemode = ?2";
             sql += " GROUP BY Matches.gamemode;";
 
-            try {
-                sqlite::Statement stmt(db, sql);
-                stmt.Bind(1, primaryId);
-                if (gamemode) stmt.Bind(2, *gamemode);
-                while (stmt.Step()) {
-                    stats.emplace(stmt.Get<std::string>(0), GamemodeStat{
-                                                                .wins = stmt.Get<int>(1),
-                                                                .losses = stmt.Get<int>(2),
-                                                                .total = stmt.Get<int>(3)});
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "[Database] GetGamemodeStats failed: " << e.what() << "\n";
-                stats.clear();
+            sqlite::Statement stmt(db, sql);
+            stmt.Bind(1, primaryId);
+            if (gamemode) stmt.Bind(2, *gamemode);
+            while (stmt.Step()) {
+                stats.emplace(stmt.Get<std::string>(0), GamemodeStat{
+                                                            .wins = stmt.Get<int>(1),
+                                                            .losses = stmt.Get<int>(2),
+                                                            .total = stmt.Get<int>(3)});
             }
             return stats;
         }
@@ -474,15 +469,10 @@ namespace database::repository {
         gamesPlayed = result.total;
     }
 
-    CachedDbStats HistoryRepository::LoadAccountStats(sqlite::Connection& db, const std::string& primaryId) {
-        CachedDbStats stats;
+    AccountStats HistoryRepository::LoadAccountStats(sqlite::Connection& db, const std::string& primaryId) {
+        AccountStats stats;
         GetStreakStats(db, primaryId, stats.currentWins, stats.currentLosses, stats.longestWins, stats.longestLosses);
-        const auto grouped = QueryGamemodeStats(db, primaryId);
-        for (const auto* mode : {"1v1", "2v2", "3v3", "hoops", "rumble", "dropshot", "snowday", "heatseeker", "casual", "t"}) {
-            const auto found = grouped.find(mode);
-            stats.gamemodes.emplace(mode, found != grouped.end() ? found->second : GamemodeStat{});
-        }
-        GetDetailedStatsSummary(db, stats.detailedStatsMatchCount, stats.detailedStatsSinceDate);
+        stats.gamemodes = QueryGamemodeStats(db, primaryId);
         return stats;
     }
 
@@ -491,7 +481,7 @@ namespace database::repository {
         outCurLoss = 0;
         outLongestWin = 0;
         outLongestLoss = 0;
-        if (!db.IsOpen() || primaryId.empty()) return;
+        if (primaryId.empty()) return;
 
         const char* sql = R"(
         SELECT Matches.win FROM Matches
@@ -500,32 +490,27 @@ namespace database::repository {
         ORDER BY Matches.timestamp DESC, Matches.id DESC;
     )";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, primaryId);
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
 
-            int previous = -1;
-            int runLength = 0;
-            bool initialRun = true;
-            while (stmt.Step()) {
-                const int win = stmt.Get<int>(0);
-                if (win != previous) {
-                    if (previous != -1) initialRun = false;
-                    previous = win;
-                    runLength = 0;
-                }
-                ++runLength;
-                if (win == 1) {
-                    if (initialRun) outCurWin = runLength;
-                    outLongestWin = (std::max)(outLongestWin, runLength);
-                } else {
-                    if (initialRun) outCurLoss = runLength;
-                    outLongestLoss = (std::max)(outLongestLoss, runLength);
-                }
+        int previous = -1;
+        int runLength = 0;
+        bool initialRun = true;
+        while (stmt.Step()) {
+            const int win = stmt.Get<int>(0);
+            if (win != previous) {
+                if (previous != -1) initialRun = false;
+                previous = win;
+                runLength = 0;
             }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] Failed to read streak history: " << e.what() << "\n";
-            outCurWin = outCurLoss = outLongestWin = outLongestLoss = 0;
+            ++runLength;
+            if (win == 1) {
+                if (initialRun) outCurWin = runLength;
+                outLongestWin = (std::max)(outLongestWin, runLength);
+            } else {
+                if (initialRun) outCurLoss = runLength;
+                outLongestLoss = (std::max)(outLongestLoss, runLength);
+            }
         }
     }
 
@@ -614,10 +599,8 @@ namespace database::repository {
         return rows;
     }
 
-    void HistoryRepository::GetDetailedStatsSummary(sqlite::Connection& db, int& outMatchCount, std::string& outSinceDate) {
-        outMatchCount = 0;
-        outSinceDate.clear();
-        if (!db.IsOpen() || !HasStatsTables(db)) return;
+    DetailedStatsSummary HistoryRepository::GetDetailedStatsSummary(sqlite::Connection& db) {
+        if (!HasStatsTables(db)) return {};
 
         const char* sql = R"(
         SELECT COUNT(*), COALESCE(MIN(substr(Matches.timestamp, 1, 10)), '')
@@ -626,17 +609,13 @@ namespace database::repository {
            OR EXISTS (SELECT 1 FROM MatchPlayerStats p WHERE p.match_id = Matches.id);
     )";
 
-        try {
-            sqlite::Statement stmt(db, sql);
-            if (stmt.Step()) {
-                outMatchCount = stmt.Get<int>(0);
-                if (outMatchCount > 0) {
-                    outSinceDate = stmt.Get<std::string>(1);
-                }
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] GetDetailedStatsSummary failed: " << e.what() << "\n";
+        DetailedStatsSummary summary;
+        sqlite::Statement stmt(db, sql);
+        if (stmt.Step()) {
+            summary.matchCount = stmt.Get<int>(0);
+            if (summary.matchCount > 0) summary.sinceDate = stmt.Get<std::string>(1);
         }
+        return summary;
     }
 
     void HistoryRepository::QueryMatches(sqlite::Connection& db, const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount) {

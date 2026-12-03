@@ -72,19 +72,6 @@ struct UIState {
     // Dashboard layout edit mode
     std::atomic<bool> dashboardLayoutEditMode{false};
 
-    // Caching layer for Database Stats
-    mutable std::mutex dbStatsMutex;
-    CachedDbStats cachedDbStats;
-    uint64_t dbStatsRequestId = 0;
-    std::string dbStatsAccount;
-    uint64_t RequestDbStats(const std::string& account);
-    std::optional<uint64_t> DbStatsRefreshRequest(const std::string& account);
-    void PublishDbStats(uint64_t requestId, CachedDbStats stats);
-    void InvalidateDbStats();
-
-    std::atomic<bool> dbStatsDirty{true};
-    std::atomic<uint64_t> dbStatsVersion{1};
-
     // Input debug/capture state (written by InputManager, read by the UI controller)
     std::atomic<int> lastKeyboardKeyPressed{-1};
     std::atomic<int> lastControllerButtonPressed{-1};

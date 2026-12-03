@@ -3,8 +3,9 @@ class TelemetryManager;
 class SessionState;
 
 #include "DatabaseTypes.hpp"
-#include "DatabaseJobQueue.hpp"
+#include "ReadModel.hpp"
 #include "ReaderPool.hpp"
+#include "StatsReadTypes.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/SeasonCalendar.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
@@ -28,7 +29,6 @@ class SessionState;
 
 struct DatabaseHooks {
     std::function<void(const std::string& primaryId, const std::string& playlist)> onAsyncGetLifetimeMmr;
-    std::function<void(const std::string& primaryId)> onAsyncRefreshDbStats;
 };
 
 class DatabaseManager {
@@ -78,8 +78,12 @@ class DatabaseManager {
     bool AsyncLoadInsights(const std::string& primaryId);
     void GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed);
     void GetStreakStats(const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss);
-    void RefreshDbStatsSync(const std::string& primaryId);
-    bool AsyncRefreshDbStats(const std::string& primaryId);
+    auto& AccountStatsModel() {
+        return m_accountStats;
+    }
+    auto& DetailedStatsSummaryModel() {
+        return m_detailedStatsSummary;
+    }
 
     bool ExportLocalData(std::string& exportPath, std::string& error);
     bool DeleteLocalMatchHistory(std::string& error);
@@ -96,8 +100,7 @@ class DatabaseManager {
                                                    const std::string& playlistFilter = "",
                                                    int limit = 100);
     std::vector<AnalyticsMatchRow> GetAnalyticsMatches(const std::string& primaryId, int limit = 100);
-    void GetDetailedStatsSummary(int& outMatchCount, std::string& outSinceDate);
-    bool AsyncRefreshDetailedStatsSummary();
+    DetailedStatsSummary GetDetailedStatsSummary();
     int GetSchemaVersion();
     void QueryMatches(const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount);
     void AsyncQueryMatches(MatchQuery query, uint64_t requestId, bool append = false);
@@ -203,10 +206,9 @@ class DatabaseManager {
 
     using DbJobPriority = database::DatabaseJobQueue::Priority;
 
-    void RefreshDbStatsSync(const std::string& primaryId, uint64_t requestId);
     void RefreshLifetimeMmrSync(const std::string& primaryId);
     void RefreshSavedMatchHistory(const std::string& primaryId, int limit);
-    void RefreshDetailedStatsSummary();
+    void InvalidateHistoryStats();
     void RefreshInsightSessions();
     void PrepareSessionsForRead(const std::string& account);
     std::string LiveAccount() const;
@@ -228,4 +230,6 @@ class DatabaseManager {
 
     std::shared_ptr<TelemetryManager> m_telemetry;
     database::DatabaseJobQueue m_jobQueue;
+    database::ReadModel<AccountStatsKey, AccountStats> m_accountStats;
+    database::ReadModel<DetailedStatsSummaryKey, DetailedStatsSummary> m_detailedStatsSummary;
 };

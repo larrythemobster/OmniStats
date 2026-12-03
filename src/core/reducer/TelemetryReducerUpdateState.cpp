@@ -366,8 +366,6 @@ namespace TelemetryReducerDetail {
                 effects.fetchLifetimeHistory = true;
                 effects.lifetimePrimaryId = primaryId;
                 effects.lifetimeCategory = lifetimeCategory;
-                effects.refreshDbStats = true;
-                effects.refreshStatsPrimaryId = primaryId;
             };
             const auto adoptIdentity = [&](const std::string& primaryId) {
                 rosterMetadataChanged = true;

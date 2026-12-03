@@ -565,12 +565,20 @@ TEST_F(RmlUiControllerStateTest, SettingsDisclosureRetainsFontOptionsAndPageLabe
 }
 
 TEST_F(RmlUiControllerStateTest, SettingsDataShowsDetailedStatsRecordedSummary) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>(state);
+    state->ui.showMenu.store(true);
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, db);
 
-    EXPECT_NE(RenderDataSettings(controller).find("Detailed stats not yet recorded"), std::string::npos);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    SelectDataSettings(controller);
+    const auto config = Config::Read();
+    controller.Update(config, false);
+    ASSERT_NE(SettingsRoot(controller), nullptr);
+    EXPECT_NE(SettingsRoot(controller)->GetInnerRML().find("Detailed stats not yet recorded"), std::string::npos);
 
     MatchSaveSnapshot snap;
     snap.arenaName = "DFH Stadium";
@@ -586,13 +594,12 @@ TEST_F(RmlUiControllerStateTest, SettingsDataShowsDetailedStatsRecordedSummary) 
     snap.roster["Steam|settings-data"] =
         PlayerData{.primaryId = "Steam|settings-data", .name = "Player", .team = 0, .mmr = 1200, .goals = 2};
     db->AsyncSaveMatch(snap);
-    db->AsyncSetSetting("settings_data_barrier", "done");
-    for (int i = 0; i < 200 && db->GetSetting("settings_data_barrier", "") != "done"; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    ASSERT_EQ(db->GetSetting("settings_data_barrier", ""), "done");
-
-    const std::string rendered = RenderDataSettings(controller);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto summary = db->DetailedStatsSummaryModel().Read();
+        return summary.state == database::ReadState::Ready && summary.value && summary.value->matchCount == 1;
+    }));
+    controller.Update(config, false);
+    const std::string rendered = SettingsRoot(controller)->GetInnerRML();
     EXPECT_NE(rendered.find("Detailed stats recorded since 2026-10-14 · 1 matches"), std::string::npos) << rendered;
 }
 

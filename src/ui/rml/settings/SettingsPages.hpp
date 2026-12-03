@@ -9,6 +9,7 @@
 #include "ui/rml/services/InputCaptureService.hpp"
 
 class SessionState;
+struct DetailedStatsSummary;
 struct RmlRenderSnapshot;
 namespace Tournaments {
     struct ScheduleSnapshot;
@@ -29,7 +30,7 @@ namespace SettingsPages {
     std::string RenderReplays(const ConfigData& config, const std::string& pendingToken, bool showToken,
                               const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget);
     std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<SessionState>& state, const std::string& statsApiPathError);
-    std::string RenderData(const ConfigData& config, const std::shared_ptr<SessionState>& state, bool busy);
+    std::string RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy);
     std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget);
     std::string RenderRanks(const ConfigData& config, const RmlRenderSnapshot& snap);
 }
