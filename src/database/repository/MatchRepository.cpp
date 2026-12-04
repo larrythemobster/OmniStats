@@ -1,6 +1,5 @@
 #include "MatchRepository.hpp"
 #include "core/config/Config.hpp"
-#include "core/game/GamemodeUtils.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "database/sqlite/Statement.hpp"
@@ -323,30 +322,13 @@ namespace database::repository {
         const int ourScore = snapshot.myTeam == 1 ? snapshot.score[1] : snapshot.score[0];
         const int theirScore = snapshot.myTeam == 1 ? snapshot.score[0] : snapshot.score[1];
 
-        const bool hasPlaylistId = PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId);
-        const int playerCount = hasPlaylistId ? 0 : (snapshot.legacyPlayerCount > 0 ? snapshot.legacyPlayerCount : static_cast<int>(snapshot.roster.size()));
-        const std::string arenaKey = !snapshot.arenaAsset.empty() ? snapshot.arenaAsset : snapshot.arenaName;
-
-        std::string gamemode;
-        std::string mmrKey;
-        if (hasPlaylistId) {
-            if (PlaylistMetadata::IsKnown(snapshot.playlistId)) {
-                gamemode = PlaylistMetadata::StorageMode(snapshot.playlistId);
-                mmrKey = PlaylistMetadata::MmrKey(snapshot.playlistId);
-            } else {
-                gamemode = "unknown";
-            }
-        } else {
-            gamemode = snapshot.gamemode;
-            if (gamemode.empty()) {
-                gamemode = GamemodeUtils::InferFromSnapshot(
-                    playerCount,
-                    static_cast<int>(snapshot.roster.size()),
-                    snapshot.rosterMmrCategory,
-                    arenaKey);
-            }
-            mmrKey = gamemode;
+        if (!PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId)) {
+            std::cout << "[Database] Skipping match without a playlist ID.\n";
+            return SaveOutcome::Skipped;
         }
+        const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
+        const char* gamemode = playlist ? playlist->storageMode : "unknown";
+        const std::string mmrKey = playlist ? playlist->mmrKey : "";
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
@@ -360,12 +342,9 @@ namespace database::repository {
             stmtMatches.Bind(3, theirScore);
             stmtMatches.Bind(4, win ? 1 : 0);
             stmtMatches.Bind(5, snapshot.matchGuid);
-            if (hasPlaylistId)
-                stmtMatches.Bind(6, snapshot.playlistId);
-            else
-                stmtMatches.BindNull(6);
+            stmtMatches.Bind(6, snapshot.playlistId);
             stmtMatches.Bind(7, gamemode);
-            stmtMatches.Bind(8, playerCount);
+            stmtMatches.Bind(8, 0);
             stmtMatches.Bind(9, snapshot.endedAtUnixMs);
             stmtMatches.Bind(10, snapshot.resultPending ? 1 : 0);
 
@@ -383,8 +362,9 @@ namespace database::repository {
                 stmtPlayers.Bind(3, p.name);
                 stmtPlayers.Bind(4, p.team);
                 int mmrVal = p.mmr;
-                if (!mmrKey.empty() && p.playlists.count(mmrKey)) {
-                    mmrVal = p.playlists.at(mmrKey);
+                if (!mmrKey.empty()) {
+                    const auto it = p.playlists.find(mmrKey);
+                    if (it != p.playlists.end()) mmrVal = it->second;
                 }
                 stmtPlayers.Bind(5, mmrVal);
                 const bool mmrEstimated = snapshot.localMmrNeedsReconciliation && p.primaryId == snapshot.myPrimaryId;

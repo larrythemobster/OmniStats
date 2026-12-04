@@ -171,10 +171,7 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
                 hasIncomingGuid && incomingGuid == state.uiMatchGuid &&
                 wasInMatch && !wasFinalized;
             const uint64_t currentGeneration = state.activeMatchGeneration;
-            const bool currentIsNonRecordable =
-                wasInMatch &&
-                (state.fallbackNonRecordableContext ||
-                 PlaylistMetadata::IsNonRecordable(state.playlistId));
+            const bool currentIsNonRecordable = wasInMatch && PlaylistMetadata::IsNonRecordable(state.playlistId);
             const bool startsNewLifecycle =
                 !wasInMatch ||
                 (hasIncomingGuid && currentIsNonRecordable) ||

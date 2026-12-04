@@ -120,7 +120,6 @@ TEST(TelemetryReducerPlaylistAuthority, PlaylistIdOverridesUiArenaAndCasualFlag)
     state->game.roster["Steam|1"].playlistMatches["1v1"] = 50;
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
 
-    EXPECT_FALSE(state->game.excludedEarlyExitContext);
     SideEffects effects = EndMatch(reducer, state);
 
     ASSERT_TRUE(effects.saveMatch);
@@ -130,7 +129,7 @@ TEST(TelemetryReducerPlaylistAuthority, PlaylistIdOverridesUiArenaAndCasualFlag)
     EXPECT_EQ(effects.postMatchMmrRefresh->playlist, "1v1");
 }
 
-TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistFailsClosedInsteadOfGuessingFromRoster) {
+TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSavesRawIdWithoutRankReconciliation) {
     Storage::InitializeEnvironment();
     ScopedConfigRestore restore;
     Config::Update([](ConfigData& c) {
@@ -152,19 +151,20 @@ TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistFailsClosedInsteadOfGuess
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
 
     EXPECT_EQ(state->game.playlistId, 999);
-    EXPECT_TRUE(state->game.excludedEarlyExitContext);
-    EXPECT_EQ(state->game.earlyExitExclusionReason, "unknown_playlist_id");
     EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::TwoVTwo);
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::TwoVTwo);
 
     SideEffects effects = EndMatch(reducer, state);
-    EXPECT_FALSE(effects.saveMatch);
+    ASSERT_TRUE(effects.saveMatch);
+    EXPECT_EQ(effects.saveSnapshot.playlistId, 999);
+    EXPECT_EQ(effects.saveSnapshot.gamemode, "unknown");
     EXPECT_FALSE(effects.postMatchMmrRefresh.has_value());
-    EXPECT_TRUE(state->game.lastMatchWasVoid);
-    EXPECT_EQ(state->game.lastMatchVoidReason, "unknown_playlist_id");
+    EXPECT_FALSE(effects.saveSnapshot.localMmrNeedsReconciliation);
+    EXPECT_FALSE(state->game.lastMatchWasVoid);
+    EXPECT_TRUE(state->game.sessionGamemodes.empty());
 }
 
-TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesPlaylistIdAndDoesNotPopulateLegacyPlayerHeuristics) {
+TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesCasualRatingKey) {
     Storage::InitializeEnvironment();
     ScopedConfigRestore restore;
     Config::Update([](ConfigData& c) {
@@ -184,10 +184,6 @@ TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesPlaylistIdAndDoesNotPo
 
     EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::Casual);
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::Casual);
-    EXPECT_EQ(state->game.legacyMaxPlayersSeen, 0);
-    EXPECT_EQ(state->game.legacyMaxTeamPlayersSeen[0], 0);
-    EXPECT_EQ(state->game.legacyMaxTeamPlayersSeen[1], 0);
-    EXPECT_FALSE(state->game.legacyLobbyWasEverFull);
 
     state->game.roster["Steam|1"].playlists["casual"] = 900;
     state->game.roster["Steam|1"].playlistMatches["casual"] = 30;
@@ -195,7 +191,6 @@ TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesPlaylistIdAndDoesNotPo
     ASSERT_TRUE(effects.saveMatch);
     EXPECT_EQ(effects.saveSnapshot.playlistId, 2);
     EXPECT_EQ(effects.saveSnapshot.gamemode, "casual");
-    EXPECT_EQ(effects.saveSnapshot.legacyPlayerCount, 0);
     ASSERT_TRUE(effects.postMatchMmrRefresh.has_value());
     EXPECT_EQ(effects.postMatchMmrRefresh->playlist, "casual");
     EXPECT_EQ(effects.postMatchMmrRefresh->previousMmr, 900);
@@ -211,13 +206,12 @@ TEST(TelemetryReducerPlaylistAuthority, RankedPlaylistClearsTransientExclusionAn
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
         Update(-2, 2, 2));
-    EXPECT_TRUE(state->game.excludedEarlyExitContext);
+    EXPECT_EQ(state->game.playlistId, -2);
 
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
         Update(11, 2, 2));
     EXPECT_EQ(state->game.playlistId, 11);
-    EXPECT_FALSE(state->game.excludedEarlyExitContext);
 
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
     state->game.currentMatch.goals = 2;
@@ -228,7 +222,6 @@ TEST(TelemetryReducerPlaylistAuthority, RankedPlaylistClearsTransientExclusionAn
         std::string(Constants::EVT_UPDATE_STATE),
         Update(-2, 2, 2));
     EXPECT_EQ(state->game.playlistId, 11);
-    EXPECT_FALSE(state->game.excludedEarlyExitContext);
 
     // Arena metadata can update separately and must not reset the match or
     // discard the latched playlist/stats.
@@ -295,65 +288,27 @@ TEST(TelemetryReducerPlaylistAuthority, BackToBackMatchesCanUseDifferentAuthorit
     EXPECT_EQ(second.postMatchMmrRefresh->playlist, "3v3");
 }
 
-TEST(TelemetryReducerPlaylistAuthority, LegacyCasualSignalBeatsArenaAndUiHeuristics) {
+TEST(TelemetryReducerPlaylistAuthority, NoPlaylistIdVoidsEndAndDestroy) {
     Storage::InitializeEnvironment();
-    ScopedConfigRestore restore;
-    Config::Update([](ConfigData& c) {
-        c.auto_switch_mmr_category = true;
-        c.graph_follow_current_playlist = true;
-        c.show_extra_playlists = true;
-    },
-                   false);
-
-    auto state = std::make_shared<TestState>();
-    state->ui.rosterMmrCategory.store(MmrCategory::Hoops);
-    state->ui.graphMmrCategory.store(MmrCategory::Hoops);
-    TestTelemetryReducer reducer(state);
-    CreateMatch(reducer, state, "legacy-casual-hoops-arena");
-
-    nlohmann::json update = Update(17, 2, 2, "hoops_dunkhouse_p", true);
-    update["Game"].erase("PlaylistId");
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), update);
-    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    EXPECT_TRUE(state->game.fallbackCasualContext);
-    EXPECT_FALSE(state->game.fallbackNonRecordableContext);
-    EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::Casual);
-
-    SideEffects effects = EndMatch(reducer, state);
-    ASSERT_TRUE(effects.saveMatch);
-    EXPECT_EQ(effects.saveSnapshot.playlistId, -1);
-    EXPECT_EQ(effects.saveSnapshot.gamemode, "casual");
-    EXPECT_FALSE(effects.postMatchMmrRefresh.has_value());
-    EXPECT_TRUE(state->game.sessionGamemodes.empty());
-}
-
-TEST(TelemetryReducerPlaylistAuthority, LegacyNonRecordableSignalsFailClosedWithoutPlaylistId) {
-    Storage::InitializeEnvironment();
-
-    const auto runCase = [](const char* flag, const char* guid) {
+    for (const auto terminal : {Constants::EVT_MATCH_ENDED, Constants::EVT_MATCH_DESTROYED}) {
+        SCOPED_TRACE(terminal);
         auto state = std::make_shared<TestState>();
         TestTelemetryReducer reducer(state);
-        CreateMatch(reducer, state, guid);
-
-        nlohmann::json update = Update(10, 1, 1);
+        CreateMatch(reducer, state, "missing-playlist");
+        auto update = Update(10, 1, 1);
         update["Game"].erase("PlaylistId");
-        update["Game"][flag] = true;
         reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), update);
         reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
 
-        EXPECT_TRUE(state->game.fallbackNonRecordableContext);
-        SideEffects effects = EndMatch(reducer, state);
+        const auto effects = reducer.Reduce(std::string(terminal),
+                                            {{"MatchGuid", "missing-playlist"}, {"WinnerTeamNum", terminal == Constants::EVT_MATCH_ENDED ? 0 : -1}});
         EXPECT_FALSE(effects.saveMatch);
-        EXPECT_FALSE(effects.postMatchMmrRefresh.has_value());
-        EXPECT_TRUE(state->game.lastMatchWasVoid);
-        EXPECT_EQ(state->game.lastMatchVoidReason,
-                  "explicit_non_competitive_context");
-    };
-
-    runCase("bTraining", "legacy-training");
-    runCase("bPrivateMatch", "legacy-private");
-    runCase("bExhibition", "legacy-exhibition");
+        EXPECT_FALSE(effects.provisionalSaveSnapshot);
+        EXPECT_FALSE(effects.pendingDestroyedMatch);
+        EXPECT_FALSE(effects.postMatchMmrRefresh);
+        EXPECT_EQ(state->game.lastMatchVoidReason, "missing_playlist_id");
+        EXPECT_EQ(state->game.sessionTotals.wins + state->game.sessionTotals.losses, 0);
+    }
 }
 
 TEST(TelemetryReducerPlaylistAuthority, AuthoritativeNonRecordablePlaylistsNeverPersistAsMatches) {
@@ -366,6 +321,7 @@ TEST(TelemetryReducerPlaylistAuthority, AuthoritativeNonRecordablePlaylistsNever
     };
     const Case cases[] = {
         {6, "private-playlist", "private_match_playlist"},
+        {8, "exhibition-playlist", "exhibition_playlist"},
         {9, "training-playlist", "training_playlist"},
         {73, "online-freeplay-playlist", "online_freeplay_playlist"},
     };
@@ -381,9 +337,6 @@ TEST(TelemetryReducerPlaylistAuthority, AuthoritativeNonRecordablePlaylistsNever
         reducer.Reduce(
             std::string(Constants::EVT_ROUND_STARTED),
             nlohmann::json{});
-
-        EXPECT_TRUE(state->game.excludedEarlyExitContext);
-        EXPECT_EQ(state->game.earlyExitExclusionReason, testCase.reason);
 
         SideEffects effects = EndMatch(reducer, state);
         EXPECT_FALSE(effects.saveMatch);
@@ -451,15 +404,10 @@ TEST(TelemetryReducerPlaylistAuthority, RankedPlaylistDoesNotUseObservedPlayerCo
     state->game.roster["Steam|1"].playlistMatches["2v2"] = 50;
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
 
-    EXPECT_EQ(state->game.legacyMaxPlayersSeen, 0);
-    EXPECT_EQ(state->game.legacyMaxTeamPlayersSeen[0], 0);
-    EXPECT_EQ(state->game.legacyMaxTeamPlayersSeen[1], 0);
-
     SideEffects effects = EndMatch(reducer, state);
     ASSERT_TRUE(effects.saveMatch);
     EXPECT_EQ(effects.saveSnapshot.playlistId, 11);
     EXPECT_EQ(effects.saveSnapshot.gamemode, "2v2");
-    EXPECT_EQ(effects.saveSnapshot.legacyPlayerCount, 0);
     ASSERT_TRUE(effects.postMatchMmrRefresh.has_value());
     EXPECT_EQ(effects.postMatchMmrRefresh->playlist, "2v2");
 }

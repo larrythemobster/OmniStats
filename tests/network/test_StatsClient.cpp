@@ -163,8 +163,6 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
         ms.inMatch = true;
         ms.matchGuid = "stale-disconnect-guid";
         ms.playlistId = 11;
-        ms.legacyMaxPlayersSeen = 4;
-        ms.legacyMaxTeamPlayersSeen = {2, 2};
         ms.roundEverStarted = true;
         ms.currentMatch.goals = 3;
         ms.roster["Steam|1"] = PlayerData{
@@ -187,9 +185,6 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
     EXPECT_FALSE(snap->inMatch);
     EXPECT_TRUE(snap->matchGuid.empty());
     EXPECT_EQ(snap->playlistId, -1);
-    EXPECT_EQ(snap->legacyMaxPlayersSeen, 0);
-    EXPECT_EQ(snap->legacyMaxTeamPlayersSeen[0], 0);
-    EXPECT_EQ(snap->legacyMaxTeamPlayersSeen[1], 0);
     EXPECT_FALSE(snap->roundEverStarted);
     EXPECT_EQ(snap->currentMatch.goals, 0);
     EXPECT_TRUE(snap->roster.empty());

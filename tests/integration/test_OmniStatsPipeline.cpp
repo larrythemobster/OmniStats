@@ -144,6 +144,7 @@ class OmniStatsPipelineTest : public ::testing::Test {
                 {"Data",
                  {{"Game",
                    {{"Arena", "stadium_p"},
+                    {"PlaylistId", 10},
                     {"bReplay", false},
                     {"bSpectator", false},
                     {"Teams",
@@ -203,6 +204,7 @@ TEST_F(OmniStatsPipelineTest, FullLifecycleMatchFlow) {
         "Data": {
             "Game": {
                 "Arena": "stadium_p",
+                "PlaylistId": 10,
                 "bReplay": false,
                 "Teams": [
                     {"TeamNum": 0, "Score": 0},
@@ -321,6 +323,7 @@ TEST_F(OmniStatsPipelineTest, MatchEndedFollowedByMatchDestroyedDoesNotDoubleSav
         "Data": {
             "Game": {
                 "Arena": "stadium_p",
+                "PlaylistId": 10,
                 "bReplay": false,
                 "Teams": [
                     {"TeamNum": 0, "Score": 0},
@@ -556,7 +559,7 @@ TEST_F(
         EXPECT_EQ(snap->activeMatchGeneration, generationB);
         EXPECT_EQ(snap->matchGuid, "partial-created-pipeline-b");
         EXPECT_TRUE(snap->roundEverStarted);
-        EXPECT_TRUE(snap->legacyLobbyWasEverFull);
+        EXPECT_EQ(snap->playlistId, 10);
         EXPECT_EQ(snap->score[0], 3);
         EXPECT_EQ(snap->score[1], 2);
     }

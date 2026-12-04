@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 #include "HistoryTestQueries.hpp"
+#include "core/state/SessionState.hpp"
+#include "core/reducer/TelemetryReducer.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -7,11 +9,9 @@
 namespace {
     MatchSaveSnapshot MakeSnapshot(const std::string& guid,
                                    const std::string& primaryId,
-                                   int playlistId,
-                                   int legacyPlayerCount = 4) {
+                                   int playlistId) {
         MatchSaveSnapshot snap;
         snap.arenaName = "DFH Stadium";
-        snap.arenaAsset = "Stadium_P";
         snap.matchGuid = guid;
         snap.playlistId = playlistId;
         snap.gamemode = "intentionally-wrong-derived-value";
@@ -20,7 +20,6 @@ namespace {
         snap.validResult = true;
         snap.score[0] = 3;
         snap.score[1] = 1;
-        snap.legacyPlayerCount = legacyPlayerCount;
         snap.myPrimaryId = primaryId;
         return snap;
     }
@@ -70,9 +69,56 @@ class DatabasePlaylistPersistenceTest : public ::testing::Test {
     std::shared_ptr<DatabaseManager> db;
 };
 
+TEST_F(DatabasePlaylistPersistenceTest, SavedPlaylistAndRatingIgnoreMidMatchDisplayOverrides) {
+    const std::string primaryId = "Steam|local";
+    for (bool overrideDisplay : {false, true}) {
+        for (int playlistId : {10, 6}) {
+            const auto guid = std::to_string(playlistId) + (overrideDisplay ? "-manual" : "-follow");
+            ConfigData config;
+            auto state = std::make_shared<SessionState>();
+            TelemetryReducer reducer;
+            reducer.State().myPrimaryId = primaryId;
+            auto reduce = [&](const TelemetryEvents::TelemetryEvent& event) {
+                return reducer.Reduce(event, MakeReducerContext(state->ui, ReducerSettings(config)));
+            };
+            reduce(TelemetryEvents::MatchCreatedEvent{.matchGuid = guid});
+            TelemetryEvents::UpdateStateEvent update{
+                .arena = "hoops_dunkhouse_p", .matchGuid = guid, .playlistId = playlistId, .players = {{.primaryId = primaryId, .name = "Local", .team = 0}, {.primaryId = "Steam|opponent", .name = "Opponent", .team = 1}}};
+            reduce(update);
+            reduce(TelemetryEvents::RoundStartedEvent{.matchGuid = guid});
+            auto& self = reducer.State().roster.at(primaryId);
+            self.mmr = 1800;
+            self.playlists = {{"1v1", 1250}, {"hoops", 1100}, {"casual", 800}};
+            if (overrideDisplay) {
+                state->ui.rosterMmrCategory.store(MmrCategory::Hoops);
+                state->SelectGraphPlaylist(MmrCategory::Casual);
+                state->ui.rankProgressMmrCategory.store(MmrCategory::ThreeVThree);
+                config.auto_switch_mmr_category = false;
+                config.graph_follow_current_playlist = false;
+                config.rank_progress_follow_current_playlist = false;
+                reduce(update);
+            }
+
+            const auto effects = reduce(TelemetryEvents::MatchEndedEvent{.matchGuid = guid, .winnerTeam = 0});
+            if (playlistId == 6) {
+                EXPECT_FALSE(effects.saveMatch);
+                EXPECT_EQ(reducer.State().lastMatchVoidReason, "private_match_playlist");
+                continue;
+            }
+            ASSERT_TRUE(effects.saveMatch);
+            ASSERT_TRUE(effects.postMatchMmrRefresh);
+            EXPECT_EQ(effects.postMatchMmrRefresh->playlist, "1v1");
+            db->SaveMatch(effects.saveSnapshot);
+        }
+    }
+    EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2);
+    EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT COUNT(*) FROM Matches WHERE playlist_id = 10 AND gamemode = '1v1';"), 2);
+    EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT COUNT(*) FROM MatchPlayers WHERE primary_id = 'Steam|local' AND mmr = 1250;"), 2);
+}
+
 TEST_F(DatabasePlaylistPersistenceTest, CasualExtraModePersistsPlaylistTruthAndCasualMmr) {
     const std::string primaryId = "Steam|casual-hoops";
-    auto snap = MakeSnapshot("casual-hoops-guid", primaryId, 17, 3);
+    auto snap = MakeSnapshot("casual-hoops-guid", primaryId, 17);
     AddPlayer(snap, primaryId, 0, 1500, {{"casual", 812}, {"hoops", 1337}});
     AddPlayer(snap, "Steam|opponent", 1, 1000);
 
@@ -90,7 +136,7 @@ TEST_F(DatabasePlaylistPersistenceTest, CasualExtraModePersistsPlaylistTruthAndC
 
 TEST_F(DatabasePlaylistPersistenceTest, RankedExtraModeUsesItsOwnMmrBucket) {
     const std::string primaryId = "Steam|ranked-hoops";
-    auto snap = MakeSnapshot("ranked-hoops-guid", primaryId, 27, 4);
+    auto snap = MakeSnapshot("ranked-hoops-guid", primaryId, 27);
     AddPlayer(snap, primaryId, 0, 1500, {{"casual", 812}, {"hoops", 1337}});
     AddPlayer(snap, "Steam|mate", 0, 1000);
     AddPlayer(snap, "Steam|opponent1", 1, 1000);
@@ -109,7 +155,7 @@ TEST_F(DatabasePlaylistPersistenceTest, AuthoritativeCasualPlaylistDoesNotPersis
     const std::string primaryId = "Steam|casual-standard";
     // Even if only two players were observed, playlist 3 is authoritative.
     // The legacy player_count column must not become match truth for new rows.
-    auto snap = MakeSnapshot("casual-standard-guid", primaryId, 3, 2);
+    auto snap = MakeSnapshot("casual-standard-guid", primaryId, 3);
     AddPlayer(snap, primaryId, 0, 900, {{"casual", 900}});
     AddPlayer(snap, "Steam|opponent", 1, 900);
 
@@ -124,8 +170,7 @@ TEST_F(DatabasePlaylistPersistenceTest, AuthoritativeCasualPlaylistDoesNotPersis
 
 TEST_F(DatabasePlaylistPersistenceTest, UnknownAuthoritativePlaylistIsNotReinferred) {
     const std::string primaryId = "Steam|unknown-playlist";
-    auto snap = MakeSnapshot("unknown-playlist-guid", primaryId, 999, 4);
-    snap.rosterMmrCategory = MmrCategory::TwoVTwo;
+    auto snap = MakeSnapshot("unknown-playlist-guid", primaryId, 999);
     AddPlayer(snap, primaryId, 0, 1000);
     AddPlayer(snap, "Steam|mate", 0, 1000);
     AddPlayer(snap, "Steam|opponent1", 1, 1000);
@@ -143,12 +188,12 @@ TEST_F(DatabasePlaylistPersistenceTest, UnknownAuthoritativePlaylistIsNotReinfer
 TEST_F(DatabasePlaylistPersistenceTest, HeatseekerLifetimeHistoryFiltersInsteadOfMixingModes) {
     const std::string primaryId = "Steam|heatseeker-history";
 
-    auto doubles = MakeSnapshot("doubles-history-guid", primaryId, 11, 4);
+    auto doubles = MakeSnapshot("doubles-history-guid", primaryId, 11);
     AddPlayer(doubles, primaryId, 0, 1000, {{"2v2", 1000}});
     AddPlayer(doubles, "Steam|doubles-other", 1, 1000);
     db->SaveMatch(doubles);
 
-    auto heatseeker = MakeSnapshot("heatseeker-history-guid", primaryId, 43, 4);
+    auto heatseeker = MakeSnapshot("heatseeker-history-guid", primaryId, 43);
     AddPlayer(heatseeker, primaryId, 0, 1200, {{"heatseeker", 1200}});
     AddPlayer(heatseeker, "Steam|heat-other", 1, 1000);
     db->SaveMatch(heatseeker);
@@ -160,7 +205,7 @@ TEST_F(DatabasePlaylistPersistenceTest, HeatseekerLifetimeHistoryFiltersInsteadO
 TEST_F(DatabasePlaylistPersistenceTest, LifetimeHistoryKeepsExactMatchTimes) {
     const std::string primaryId = "Steam|lifetime-times";
     for (int i = 0; i < 2; ++i) {
-        auto snap = MakeSnapshot("lifetime-time-guid-" + std::to_string(i), primaryId, 11, 4);
+        auto snap = MakeSnapshot("lifetime-time-guid-" + std::to_string(i), primaryId, 11);
         snap.endedAtUnixMs = 1'800'000'000'000LL + i * 30'000LL;
         AddPlayer(snap, primaryId, 0, 1000 + i, {{"2v2", 1000 + i}});
         AddPlayer(snap, "Steam|lifetime-other", 1, 1000);
@@ -255,7 +300,7 @@ TEST(DatabasePlaylistMigrationTest, AddsPlaylistIdWithoutBreakingLegacyRows) {
 
 TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledInRecentMatchesAndLifetimeGraph) {
     const std::string primaryId = "Steam|estimated-history";
-    auto snap = MakeSnapshot("estimated-history-guid", primaryId, 11, 4);
+    auto snap = MakeSnapshot("estimated-history-guid", primaryId, 11);
     snap.localMmrNeedsReconciliation = true;
     AddPlayer(snap, primaryId, 0, 1200, {{"2v2", 1200}});
     AddPlayer(snap, "Steam|opponent", 1, 1200);
@@ -291,7 +336,7 @@ TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledInRecentMa
 TEST_F(DatabasePlaylistPersistenceTest, LifetimeGraphKeepsEstimatedChangesAndCollapsesFlatRatings) {
     const std::string primaryId = "Steam|graph-history";
     for (int i = 0; i < 5; ++i) {
-        auto snap = MakeSnapshot("graph-history-" + std::to_string(i), primaryId, 11, 4);
+        auto snap = MakeSnapshot("graph-history-" + std::to_string(i), primaryId, 11);
         AddPlayer(snap, primaryId, 0, 1200, {{"2v2", 1200}});
         AddPlayer(snap, "Steam|opponent", 1, 1200);
         db->SaveMatch(snap);

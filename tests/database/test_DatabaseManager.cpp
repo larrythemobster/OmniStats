@@ -684,6 +684,7 @@ TEST_F(DatabaseManagerTest, CsvExportTreatsPlayerFormulasAsTextWithoutChangingJs
     Storage::InitializeEnvironment();
     const std::string name = "=HYPERLINK(\"https://audit.invalid\",\"click\")";
     MatchSaveSnapshot snap;
+    snap.playlistId = 10;
     snap.arenaName = "DFH Stadium";
     snap.matchGuid = "csv-formula";
     snap.myPrimaryId = "Steam|csv";
@@ -736,6 +737,7 @@ TEST_F(DatabaseManagerTest, QueueShutdownAndSnapshotCorrectness) {
         ASSERT_TRUE(fileDb->Initialize(testDbPath));
 
         MatchSaveSnapshot snap;
+        snap.playlistId = 10;
         snap.arenaName = "DFH Stadium";
         snap.matchGuid = "guid_123";
         snap.myTeam = 0;
@@ -772,6 +774,7 @@ TEST_F(DatabaseManagerTest, GetStreakStatsCalculatesLongestLossStreak) {
 
     auto saveMatch = [&](const std::string& guid, bool win) {
         MatchSaveSnapshot snap;
+        snap.playlistId = 10;
         snap.arenaName = "DFH Stadium";
         snap.matchGuid = guid;
         snap.myTeam = 0;
@@ -808,7 +811,7 @@ TEST_F(DatabaseManagerTest, GetStreakStatsCalculatesLongestLossStreak) {
 TEST_F(DatabaseManagerTest, GetRecentMatchHistoryReturnsNewestSavedMatches) {
     std::string pid = "Steam|123456";
 
-    auto saveMatch = [&](const std::string& guid, bool win, int ourScore, int theirScore, MmrCategory category) {
+    auto saveMatch = [&](const std::string& guid, bool win, int ourScore, int theirScore, int playlistId) {
         MatchSaveSnapshot snap;
         snap.arenaName = "DFH Stadium";
         snap.matchGuid = guid;
@@ -818,7 +821,7 @@ TEST_F(DatabaseManagerTest, GetRecentMatchHistoryReturnsNewestSavedMatches) {
         snap.score[0] = ourScore;
         snap.score[1] = theirScore;
         snap.myPrimaryId = pid;
-        snap.rosterMmrCategory = category;
+        snap.playlistId = playlistId;
         snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1000};
         snap.roster["Steam|teammate"] = PlayerData{.primaryId = "Steam|teammate", .name = "Player2", .team = 0, .mmr = 1000};
         snap.roster["Steam|opponent1"] = PlayerData{.primaryId = "Steam|opponent1", .name = "Player3", .team = 1, .mmr = 1000};
@@ -826,16 +829,16 @@ TEST_F(DatabaseManagerTest, GetRecentMatchHistoryReturnsNewestSavedMatches) {
         dbManager->SaveMatch(snap);
     };
 
-    saveMatch("guid_1", true, 3, 1, MmrCategory::TwoVTwo);
-    saveMatch("guid_2", false, 2, 4, MmrCategory::TwoVTwo);
-    saveMatch("guid_3", true, 5, 0, MmrCategory::Casual);
+    saveMatch("guid_1", true, 3, 1, 11);
+    saveMatch("guid_2", false, 2, 4, 11);
+    saveMatch("guid_3", true, 5, 0, 2);
 
     const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
 
     ASSERT_EQ(matches.size(), 3u);
     EXPECT_FALSE(matches[0].ranked);
     EXPECT_EQ(matches[0].matchGuid, "guid_3");
-    EXPECT_EQ(matches[0].mode, "Doubles");
+    EXPECT_EQ(matches[0].mode, "Casual");
     EXPECT_EQ(matches[0].ourScore, 5);
     EXPECT_EQ(matches[0].theirScore, 0);
     EXPECT_EQ(matches[0].mmr, 1000);
@@ -850,96 +853,6 @@ TEST_F(DatabaseManagerTest, GetRecentMatchHistoryReturnsNewestSavedMatches) {
     EXPECT_FALSE(matches[1].win);
 }
 
-TEST_F(DatabaseManagerTest, ExtraPlaylistSelectionDoesNotOverrideStandardArena) {
-    std::string pid = "Steam|123456";
-
-    MatchSaveSnapshot snap;
-    snap.arenaName = "DFH Stadium";
-    snap.matchGuid = "standard-with-hoops-selected-guid";
-    snap.myTeam = 0;
-    snap.winnerTeam = 0;
-    snap.validResult = true;
-    snap.score[0] = 3;
-    snap.score[1] = 1;
-    snap.legacyPlayerCount = 4;
-    snap.myPrimaryId = pid;
-    snap.rosterMmrCategory = MmrCategory::Hoops;
-    snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1000};
-    snap.roster["Steam|teammate"] = PlayerData{.primaryId = "Steam|teammate", .name = "Player2", .team = 0, .mmr = 1000};
-    snap.roster["Steam|opponent1"] = PlayerData{.primaryId = "Steam|opponent1", .name = "Player3", .team = 1, .mmr = 1000};
-    snap.roster["Steam|opponent2"] = PlayerData{.primaryId = "Steam|opponent2", .name = "Player4", .team = 1, .mmr = 1000};
-
-    dbManager->SaveMatch(snap);
-
-    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
-
-    ASSERT_EQ(matches.size(), 1u);
-    EXPECT_TRUE(matches[0].ranked);
-    EXPECT_EQ(matches[0].mode, "Doubles");
-}
-
-TEST_F(DatabaseManagerTest, GraphSelectionDoesNotOverrideMatchMode) {
-    const std::string pid = "Steam|graph-mode";
-    MatchSaveSnapshot snap;
-    snap.arenaName = "DFH Stadium";
-    snap.matchGuid = "graph-mode-independent-guid";
-    snap.myTeam = 0;
-    snap.winnerTeam = 0;
-    snap.validResult = true;
-    snap.score[0] = 2;
-    snap.score[1] = 1;
-    snap.legacyPlayerCount = 6;
-    snap.myPrimaryId = pid;
-    snap.rosterMmrCategory = MmrCategory::Best;
-    for (int index = 0; index < 6; ++index) {
-        const std::string playerId =
-            index == 0
-                ? pid
-                : "Steam|graph-mode-" + std::to_string(index);
-        snap.roster[playerId] = PlayerData{
-            .primaryId = playerId,
-            .name = "Player" + std::to_string(index),
-            .team = index < 3 ? 0 : 1,
-            .mmr = 1000};
-    }
-
-    dbManager->SaveMatch(snap);
-
-    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
-    ASSERT_EQ(matches.size(), 1u);
-    EXPECT_TRUE(matches[0].ranked);
-    EXPECT_EQ(matches[0].mode, "Standard");
-}
-
-TEST_F(DatabaseManagerTest, ExtraArenaOverridesStandardPlayerCount) {
-    std::string pid = "Steam|123456";
-
-    MatchSaveSnapshot snap;
-    snap.arenaName = "DunkHouse";
-    snap.arenaAsset = "hoops_dunkhouse_p";
-    snap.matchGuid = "hoops-map-guid";
-    snap.myTeam = 0;
-    snap.winnerTeam = 0;
-    snap.validResult = true;
-    snap.score[0] = 3;
-    snap.score[1] = 1;
-    snap.legacyPlayerCount = 4;
-    snap.myPrimaryId = pid;
-    snap.rosterMmrCategory = MmrCategory::TwoVTwo;
-    snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1000};
-    snap.roster["Steam|teammate"] = PlayerData{.primaryId = "Steam|teammate", .name = "Player2", .team = 0, .mmr = 1000};
-    snap.roster["Steam|opponent1"] = PlayerData{.primaryId = "Steam|opponent1", .name = "Player3", .team = 1, .mmr = 1000};
-    snap.roster["Steam|opponent2"] = PlayerData{.primaryId = "Steam|opponent2", .name = "Player4", .team = 1, .mmr = 1000};
-
-    dbManager->SaveMatch(snap);
-
-    const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
-
-    ASSERT_EQ(matches.size(), 1u);
-    EXPECT_TRUE(matches[0].ranked);
-    EXPECT_EQ(matches[0].mode, "Hoops");
-}
-
 TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     const std::string pid = "Steam|123456";
 
@@ -951,9 +864,8 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     snap.validResult = true;
     snap.score[0] = 3;
     snap.score[1] = 1;
-    snap.legacyPlayerCount = 2;
+    snap.playlistId = 10;
     snap.myPrimaryId = pid;
-    snap.rosterMmrCategory = MmrCategory::OneVOne;
     snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1200};
     snap.roster["Steam|opponent"] = PlayerData{.primaryId = "Steam|opponent", .name = "Player2", .team = 1, .mmr = 1180};
     const auto before = LoadInsights("Steam|opponent");
@@ -1026,9 +938,8 @@ TEST_F(DatabaseManagerTest, PostMatchMmrCorrectionInvalidatesBothHistorySlots) {
     snap.validResult = true;
     snap.score[0] = 4;
     snap.score[1] = 2;
-    snap.legacyPlayerCount = 2;
+    snap.playlistId = 10;
     snap.myPrimaryId = pid;
-    snap.rosterMmrCategory = MmrCategory::OneVOne;
     snap.roster[pid] = PlayerData{
         .primaryId = pid,
         .name = "Player",
@@ -1076,9 +987,8 @@ TEST_F(DatabaseManagerTest, AsyncSavePublishesOrderedStreakForObservedParticipan
         snap.validResult = true;
         snap.score[0] = win ? 2 : 1;
         snap.score[1] = win ? 1 : 2;
-        snap.legacyPlayerCount = 2;
+        snap.playlistId = 10;
         snap.myPrimaryId = pid;
-        snap.rosterMmrCategory = MmrCategory::OneVOne;
         snap.roster[pid] =
             PlayerData{.primaryId = pid, .name = "Player", .team = 0, .mmr = 1200};
         snap.roster["Steam|opponent"] =
@@ -1117,9 +1027,8 @@ TEST_F(DatabaseManagerTest, EarlyLossPersistsOnceBeforeFollowingWin) {
         snap.validResult = true;
         snap.score[0] = win ? 2 : 1;
         snap.score[1] = win ? 1 : 2;
-        snap.legacyPlayerCount = 2;
+        snap.playlistId = 10;
         snap.myPrimaryId = pid;
-        snap.rosterMmrCategory = MmrCategory::OneVOne;
         snap.endedAtUnixMs = endedAtUnixMs;
         snap.roster[pid] =
             PlayerData{
@@ -1441,7 +1350,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseDeduplicatesMatches) {
     match1.score[0] = 3;
     match1.score[1] = 0;
     match1.myPrimaryId = pid;
-    match1.gamemode = "1v1";
+    match1.playlistId = 10;
     match1.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1000};
 
     MatchSaveSnapshot match2;
@@ -1453,7 +1362,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseDeduplicatesMatches) {
     match2.score[0] = 2;
     match2.score[1] = 4;
     match2.myPrimaryId = pid;
-    match2.gamemode = "1v1";
+    match2.playlistId = 10;
     match2.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 990};
 
     // Target already has match1
@@ -1495,7 +1404,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseRollsBackWhenReplayCopyFails) {
         match.winnerTeam = 0;
         match.validResult = true;
         match.myPrimaryId = pid;
-        match.gamemode = "1v1";
+        match.playlistId = 10;
         match.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1000};
         sourceDb->SaveMatch(match);
         ASSERT_EQ(sqlite3_exec(sourceDb->GetRawDb(),
@@ -1568,6 +1477,7 @@ TEST_F(DatabaseManagerTest, PeopleRecordsCountOnlySharedMatchesAndUseLatestName)
     const std::string me = "Steam|me";
     auto saveMatch = [&](const std::string& guid, bool win, const std::string& owner, const std::string& mateName) {
         MatchSaveSnapshot snap;
+        snap.playlistId = 11;
         snap.arenaName = "DFH Stadium";
         snap.matchGuid = guid;
         snap.myTeam = 0;
@@ -1616,6 +1526,7 @@ static int QueryIntScalar(sqlite3* db, const char* sql) {
 
 TEST_F(DatabaseManagerTest, DeletingMatchesCascadesStatsAndRejectsOrphanStats) {
     MatchSaveSnapshot match;
+    match.playlistId = 10;
     match.arenaName = "DFH Stadium";
     match.matchGuid = "foreign-key-stats";
     match.myPrimaryId = "Steam|cascade";

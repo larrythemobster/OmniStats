@@ -57,7 +57,7 @@ namespace TelemetryReducerDetail {
                                 std::optional<double> value = std::nullopt,
                                 const std::string& eventId = "") {
             if (!state.inMatch || state.matchFinalized || state.inReplay || state.nonLiveReplayActive ||
-                state.fallbackNonRecordableContext || PlaylistMetadata::IsNonRecordable(state.playlistId) ||
+                PlaylistMetadata::IsNonRecordable(state.playlistId) ||
                 state.matchEvents.size() >= 512) return;
             if (state.missingGuidAssociationBlockedByReconnect && guid.empty() && state.matchGuid.empty()) return;
             if (!guid.empty() && !state.matchGuid.empty() && guid != state.matchGuid) return;

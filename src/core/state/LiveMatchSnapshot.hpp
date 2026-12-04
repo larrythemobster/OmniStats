@@ -17,21 +17,12 @@ struct ActiveMatchState {
     std::string arenaAsset;
     int playlistId = -1;
     std::array<int, 2> score{};
-    int legacyMaxPlayersSeen = 0;
     bool roundEverStarted = false;
     bool localPlayerWasActive = false;
     bool localPlayerWasSpectator = false;
     bool localPlayerPresenceObserved = false;
     bool localPlayerPresentInLatestUpdate = false;
     bool explicitLocalForfeit = false;
-    bool excludedEarlyExitContext = false;
-    std::string earlyExitExclusionReason;
-    bool fallbackCasualContext = false;
-    bool fallbackNonRecordableContext = false;
-    std::string fallbackNonRecordableReason;
-    bool legacyLobbyWasEverFull = false;
-    std::array<int, 2> legacyCurrentTeamPlayersSeen{0, 0};
-    std::array<int, 2> legacyMaxTeamPlayersSeen{0, 0};
 
     float timeSeconds = 0.0f;
     bool bOvertime = false;

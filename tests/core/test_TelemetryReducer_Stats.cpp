@@ -178,9 +178,7 @@ TEST(TelemetryReducerStats, AddsDemoedSelfToSessionTotalsOnMatchEnd) {
         state->game.inMatch = true;
         state->game.roundEverStarted = true;
         state->game.localPlayerWasActive = true;
-        state->game.legacyMaxPlayersSeen = 2;
-        state->game.legacyMaxTeamPlayersSeen[0] = 1;
-        state->game.legacyMaxTeamPlayersSeen[1] = 1;
+        state->game.playlistId = 10;
         state->game.roster["Steam|1"] = PlayerData{
             .primaryId = "Steam|1",
             .name = "P1",
@@ -223,9 +221,7 @@ TEST(TelemetryReducerStats, SessionDemolitionsDoNotDoubleCountFinalizedMatch) {
         state->game.inMatch = true;
         state->game.roundEverStarted = true;
         state->game.localPlayerWasActive = true;
-        state->game.legacyMaxPlayersSeen = 2;
-        state->game.legacyMaxTeamPlayersSeen[0] = 1;
-        state->game.legacyMaxTeamPlayersSeen[1] = 1;
+        state->game.playlistId = 10;
         state->game.sessionTotals.demos = 5;
         state->game.sessionTotals.demoed = 4;
         state->game.currentMatch.demosSelf = 3;
@@ -279,9 +275,7 @@ TEST(TelemetryReducerStats, SessionBoostUsesOnlyLocalPlayerAndFinalizesOnce) {
         state->game.inMatch = true;
         state->game.roundEverStarted = true;
         state->game.localPlayerWasActive = true;
-        state->game.legacyMaxPlayersSeen = 2;
-        state->game.legacyMaxTeamPlayersSeen = {1, 1};
-        state->game.legacyLobbyWasEverFull = true;
+        state->game.playlistId = 10;
         state->game.sessionTotals.boostPickedUp = 10;
         state->game.currentMatch.boostPickedUp = 125;
         state->game.currentMatch.boostPickedUpSelf = 25;
@@ -326,6 +320,7 @@ TEST(TelemetryReducerStats, VoidedMatchDoesNotLeakLiveBoostIntoSessionTotal) {
         state->game.myTeam = 0;
         state->game.matchGuid = "boost-void-guid";
         state->game.inMatch = true;
+        state->game.playlistId = 10;
         state->game.roundEverStarted = true;
         state->game.localPlayerWasActive = false; // forces a void result
         state->game.sessionTotals.boostPickedUp = 10;
@@ -673,6 +668,7 @@ namespace {
             std::unique_lock<std::shared_mutex> lock(state.game.mutex);
             state.game.myPrimaryId = "Steam|1";
             state.game.myTeam = 0;
+            state.game.playlistId = 10;
             state.game.roster["Steam|1"] = PlayerData{.primaryId = "Steam|1", .name = "Me", .team = 0};
             state.game.roster["Epic|2"] = PlayerData{.primaryId = "Epic|2", .name = "Opp", .team = 1};
         }

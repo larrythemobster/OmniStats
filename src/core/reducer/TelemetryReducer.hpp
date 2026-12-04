@@ -121,11 +121,10 @@ class TelemetryReducer {
     };
 
     static CapturedMatch CaptureMatch(const MatchState& state);
-    static MatchEndDecision ClassifyMatchEnd(const CapturedMatch& match, int winnerTeam, const ReducerSettings& config);
+    static MatchEndDecision ClassifyMatchEnd(const CapturedMatch& match, int winnerTeam);
     static MatchSaveSnapshot BuildMatchSaveSnapshot(const CapturedMatch& match, int winnerTeam, const MatchEndDecision& decision);
     static void FinalizeMatch(MatchState& state, int winnerTeam, MatchFinalizeSource source, const ReducerContext& context, SideEffects& effects);
-    static bool IsValidEarlyCompetitiveExit(const MatchState& state, std::string& mode, std::string& voidReason);
-    static int LegacyExpectedTeamSizeForMode(const std::string& mode);
+    static bool IsValidEarlyCompetitiveExit(const MatchState& state, std::string& voidReason);
 
   private:
     MatchState m_state;

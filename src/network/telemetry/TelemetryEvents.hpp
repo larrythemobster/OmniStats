@@ -193,10 +193,6 @@ namespace TelemetryEvents {
 
         std::vector<ForfeitScope> forfeitScopes;
 
-        bool explicitNonRecordable = false;
-        std::string fallbackNonRecordableReason;
-        bool explicitCasual = false;
-
         std::vector<UpdatePlayerState> players;
     };
 

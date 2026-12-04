@@ -8,75 +8,10 @@
 
 #include "core/config/Config.hpp"
 #include "core/config/Constants.hpp"
-#include "core/game/GamemodeUtils.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "utils/PrivacyLog.hpp"
 
 namespace TelemetryReducerDetail {
-
-    MmrCategory CategoryFromTeamCounts(const std::array<int, 2>& teamCounts, bool roundStarted) {
-        int teamSize = (std::min)(teamCounts[0], teamCounts[1]);
-        if (teamSize >= 3) return MmrCategory::ThreeVThree;
-        if (teamSize >= 2) return MmrCategory::TwoVTwo;
-        if (roundStarted && teamCounts[0] == 1 && teamCounts[1] == 1) return MmrCategory::OneVOne;
-        return MmrCategory::Best;
-    }
-
-    template <typename T>
-    static std::string InferModeImpl(const T& match, MmrCategory rosterCategory) {
-        if (PlaylistMetadata::HasAuthoritativeId(match.playlistId)) {
-            const std::string playlistMode = PlaylistMetadata::CanonicalMode(match.playlistId);
-            return playlistMode.empty() ? "unknown" : playlistMode;
-        }
-
-        if (match.fallbackCasualContext) return "casual";
-        if (match.fallbackNonRecordableContext) return "unknown";
-
-        std::string arenaKey = !match.arenaAsset.empty() ? match.arenaAsset : match.arenaName;
-        return GamemodeUtils::InferFromSnapshot(
-            match.legacyMaxPlayersSeen,
-            static_cast<int>(match.roster.size()),
-            rosterCategory,
-            arenaKey);
-    }
-
-    std::string InferModeFromMatchState(const MatchState& match, MmrCategory rosterCategory) {
-        return InferModeImpl(match, rosterCategory);
-    }
-
-    std::string InferModeFromMatchState(const LiveMatchSnapshot& match, MmrCategory rosterCategory) {
-        return InferModeImpl(match, rosterCategory);
-    }
-
-    template <typename T>
-    static MmrCategory CategoryFromMatchContextImpl(const T& match) {
-        if (PlaylistMetadata::HasAuthoritativeId(match.playlistId)) {
-            return PlaylistMetadata::Category(match.playlistId);
-        }
-
-        if (match.fallbackNonRecordableContext) return MmrCategory::Best;
-        if (match.fallbackCasualContext) return MmrCategory::Casual;
-        std::string arenaKey = !match.arenaAsset.empty() ? match.arenaAsset : match.arenaName;
-        MmrCategory arenaCategory = StringToMmrCategory(GamemodeUtils::InferFromArenaName(arenaKey));
-        if (arenaCategory != MmrCategory::Best) return arenaCategory;
-        return CategoryFromTeamCounts(match.legacyMaxTeamPlayersSeen, match.roundEverStarted);
-    }
-
-    MmrCategory CategoryFromMatchContext(const MatchState& match) {
-        return CategoryFromMatchContextImpl(match);
-    }
-
-    MmrCategory CategoryFromMatchContext(const LiveMatchSnapshot& match) {
-        return CategoryFromMatchContextImpl(match);
-    }
-
-    bool IsSupportedMmrCategory(MmrCategory category) {
-        return category != MmrCategory::Best;
-    }
-
-    bool IsTrackedRankedEarlyExitMode(const std::string& mode) {
-        return PlaylistMetadata::IsRankedMode(mode);
-    }
 
     std::string FormatPendingMatchHistoryMode(const std::string& mode) {
         if (PlaylistMetadata::IsRankedMode(mode)) return PlaylistMetadata::FindRatingMode(mode)->historyLabel;
@@ -92,7 +27,7 @@ namespace TelemetryReducerDetail {
 
     bool AcceptsAnalyticsEvent(const MatchState& state, const std::string& eventMatchGuid, bool duringReplay) {
         if (!state.inMatch || state.matchFinalized || (state.inReplay && !duringReplay) || state.nonLiveReplayActive ||
-            state.fallbackNonRecordableContext || PlaylistMetadata::IsNonRecordable(state.playlistId)) {
+            PlaylistMetadata::IsNonRecordable(state.playlistId)) {
             return false;
         }
         if (eventMatchGuid.empty()) {

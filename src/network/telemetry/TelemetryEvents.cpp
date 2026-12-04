@@ -159,21 +159,6 @@ namespace TelemetryEvents {
             return std::nullopt;
         }
 
-        bool MatchTypeContains(const nlohmann::json& game, std::initializer_list<const char*> keywords) {
-            if (!game.is_object()) return false;
-            for (const char* key : {"MatchType", "match_type", "Type", "type", "Mode", "mode"}) {
-                const auto it = game.find(key);
-                if (it == game.end() || !it->is_string()) continue;
-                std::string val = it->get<std::string>();
-                for (char& c : val)
-                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                for (const char* kw : keywords) {
-                    if (val.find(kw) != std::string::npos) return true;
-                }
-            }
-            return false;
-        }
-
         PlayerRef ParsePlayerRef(const nlohmann::json& ref) {
             PlayerRef p;
             if (!ref.is_object()) return p;
@@ -422,14 +407,6 @@ namespace TelemetryEvents {
                     }
                     ev.ballLocation = Point(*ball, "Location");
                 }
-
-                ev.explicitNonRecordable =
-                    ReadTrueBoolean(*game, {"bPrivateMatch", "bTraining", "bExhibition", "bTournamentSpectator"}) ||
-                    MatchTypeContains(*game, {"private", "training", "exhibition", "freeplay"});
-                if (ev.explicitNonRecordable) {
-                    ev.fallbackNonRecordableReason = "explicit_non_competitive_context";
-                }
-                ev.explicitCasual = ReadTrueBoolean(*game, {"bCasualMatch"}) || MatchTypeContains(*game, {"casual"});
             }
 
             if (const auto* players = Child(data, "Players"); players && players->is_array()) {

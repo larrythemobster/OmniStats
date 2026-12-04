@@ -59,6 +59,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
         ASSERT_TRUE(db->Initialize(path));
 
         MatchSaveSnapshot snap;
+        snap.playlistId = 10;
         snap.arenaName = "DFH Stadium";
         snap.matchGuid = "guid_mig_v4";
         snap.myTeam = 0;
@@ -196,6 +197,7 @@ TEST_F(TrackedAccountsDbTest, RestartPersistenceRoundTripsAllFieldsAndRanks) {
 
 TEST_F(TrackedAccountsDbTest, RemovingTrackedAccountPreservesMatchDataAndRemovesRanks) {
     MatchSaveSnapshot snap;
+    snap.playlistId = 10;
     snap.arenaName = "Mannfield";
     snap.matchGuid = "guid_del_match_test";
     snap.myTeam = 0;

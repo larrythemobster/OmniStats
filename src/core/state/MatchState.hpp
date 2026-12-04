@@ -25,17 +25,11 @@ struct CapturedMatch : MatchSaveData {
     uint64_t matchGeneration = 0;
     uint64_t sessionGeneration = 0;
     std::array<int, 2> score{};
-    int legacyMaxPlayersSeen = 0;
-    std::array<int, 2> legacyMaxTeamPlayersSeen{};
     bool roundEverStarted = false;
     bool localPlayerWasActive = false;
     bool localPlayerWasSpectator = false;
-    bool legacyLobbyWasEverFull = false;
     bool localPlayerDisappeared = false;
     bool explicitLocalForfeit = false;
-    bool fallbackCasualContext = false;
-    bool fallbackNonRecordableContext = false;
-    std::string fallbackNonRecordableReason;
     bool nonLiveReplay = false;
     MatchStats stats;
     std::unordered_map<std::string, PlayerData> roster;

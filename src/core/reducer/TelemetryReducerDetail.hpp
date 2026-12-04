@@ -14,13 +14,6 @@
 #include "network/telemetry/TelemetryEvents.hpp"
 
 namespace TelemetryReducerDetail {
-    MmrCategory CategoryFromTeamCounts(const std::array<int, 2>& teamCounts, bool roundStarted);
-    std::string InferModeFromMatchState(const MatchState& match, MmrCategory rosterCategory);
-    std::string InferModeFromMatchState(const LiveMatchSnapshot& match, MmrCategory rosterCategory);
-    MmrCategory CategoryFromMatchContext(const MatchState& match);
-    MmrCategory CategoryFromMatchContext(const LiveMatchSnapshot& match);
-    bool IsSupportedMmrCategory(MmrCategory category);
-    bool IsTrackedRankedEarlyExitMode(const std::string& mode);
     std::string FormatPendingMatchHistoryMode(const std::string& mode);
     std::string Lowercase(std::string value);
 
@@ -41,12 +34,10 @@ namespace TelemetryReducerDetail {
     std::optional<LocalPreMatchMmrSnapshot> SnapshotLocalMmr(const MatchState& state);
     void CapturePreMatchMmr(MatchState& state);
     bool AttachTerminalGuidToCurrent(MatchState& state, const std::string& eventMatchGuid);
-    void UpdateLifecycleSignals(MatchState& state, const TelemetryEvents::UpdateStateEvent& ev);
     void MarkDestroyedMatchVoid(MatchState& state, const std::string& reason, SideEffects& effects);
     void RecordTerminalMatchGuid(MatchState& state, const std::string& matchGuid);
     void FinalizeCapturedMatch(MatchState& state, CapturedMatch match, int winnerTeam, TelemetryReducer::MatchFinalizeSource source, bool enqueueMmrRefresh, SideEffects& effects, const ReducerContext& ctx);
-    bool BuildPostMatchMmrRefresh(const MatchState& state, const CapturedMatch& match, bool won, PostMatchMmrRefresh& refresh);
-    int LegacyExpectedTeamSizeForMode(const std::string& mode);
+    bool BuildPostMatchMmrRefresh(const CapturedMatch& match, bool won, PostMatchMmrRefresh& refresh);
     // MatchState owns the overlay visibility timestamps; the UI mirror is rewritten from it after every event.
     void PublishUiTimestamps(MatchState& state, SideEffects& effects);
 }

@@ -541,7 +541,7 @@ namespace database::repository {
                     modeKey = PlaylistMetadata::StorageMode(playlistId);
                     mmrKey = PlaylistMetadata::MmrKey(playlistId);
                 } else if (modeKey.empty()) {
-                    modeKey = GamemodeUtils::InferFromSnapshot(playerCount, playerCount, MmrCategory::Best, "");
+                    modeKey = GamemodeUtils::InferFromPlayerCount(playerCount);
                     mmrKey = modeKey;
                 }
 

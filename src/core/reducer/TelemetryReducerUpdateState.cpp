@@ -74,47 +74,6 @@ namespace TelemetryReducerDetail {
         return true;
     }
 
-    void UpdateLifecycleSignals(MatchState& state, const TelemetryEvents::UpdateStateEvent& ev) {
-        if (TelemetryEvents::HasExplicitLocalForfeitSignal(ev.forfeitScopes, state.myTeam)) {
-            state.explicitLocalForfeit = true;
-        }
-
-        if (PlaylistMetadata::HasAuthoritativeId(state.playlistId)) {
-            state.excludedEarlyExitContext = false;
-            state.earlyExitExclusionReason.clear();
-            if (!PlaylistMetadata::IsKnown(state.playlistId)) {
-                state.excludedEarlyExitContext = true;
-                state.earlyExitExclusionReason = "unknown_playlist_id";
-            } else if (const char* reason = PlaylistMetadata::NonRecordableReason(state.playlistId)) {
-                state.excludedEarlyExitContext = true;
-                state.earlyExitExclusionReason = reason;
-            } else if (PlaylistMetadata::IsCasual(state.playlistId)) {
-                state.excludedEarlyExitContext = true;
-                state.earlyExitExclusionReason = "casual_playlist";
-            }
-            state.fallbackCasualContext = false;
-            state.fallbackNonRecordableContext = false;
-            state.fallbackNonRecordableReason.clear();
-        } else {
-            if (ev.explicitNonRecordable) {
-                state.fallbackNonRecordableContext = true;
-                state.fallbackNonRecordableReason = ev.fallbackNonRecordableReason.empty()
-                                                        ? "explicit_non_competitive_context"
-                                                        : ev.fallbackNonRecordableReason;
-            } else if (ev.explicitCasual) {
-                state.fallbackCasualContext = true;
-            }
-
-            if (state.fallbackNonRecordableContext) {
-                state.excludedEarlyExitContext = true;
-                state.earlyExitExclusionReason = state.fallbackNonRecordableReason;
-            } else if (state.fallbackCasualContext) {
-                state.excludedEarlyExitContext = true;
-                state.earlyExitExclusionReason = "casual_context";
-            }
-        }
-    }
-
     bool HandleUpdateState(MatchState& state,
                            const TelemetryEvents::UpdateStateEvent& ev,
                            const ReducerContext& ctx,
@@ -154,9 +113,7 @@ namespace TelemetryReducerDetail {
             std::string currentArena = ArenaNames::DisplayName(currentArenaAsset);
             if (!currentArena.empty() &&
                 (currentArena != state.arenaName || currentArenaAsset != state.arenaAsset)) {
-                const bool previousIsNonRecordable =
-                    state.fallbackNonRecordableContext ||
-                    PlaylistMetadata::IsNonRecordable(state.playlistId);
+                const bool previousIsNonRecordable = PlaylistMetadata::IsNonRecordable(state.playlistId);
                 const bool establishedActiveMatch =
                     state.inMatch && state.roundEverStarted && !previousIsNonRecordable;
 
@@ -228,9 +185,7 @@ namespace TelemetryReducerDetail {
                 newPlaylistId != currentPlaylistId;
 
             if (!latchCurrentMatchPlaylist) {
-                const bool previousIsNonRecordable =
-                    state.fallbackNonRecordableContext ||
-                    PlaylistMetadata::IsNonRecordable(currentPlaylistId);
+                const bool previousIsNonRecordable = PlaylistMetadata::IsNonRecordable(currentPlaylistId);
                 const bool nonRecordableToDifferentPlaylist =
                     state.inMatch && previousIsNonRecordable && newPlaylistId != currentPlaylistId;
 
@@ -267,28 +222,15 @@ namespace TelemetryReducerDetail {
             state.score = ev.teamScores;
         }
 
-        UpdateLifecycleSignals(state, ev);
+        if (TelemetryEvents::HasExplicitLocalForfeitSignal(ev.forfeitScopes, state.myTeam)) {
+            state.explicitLocalForfeit = true;
+        }
 
         if (isSpectator && !gameReplayActive) {
             state.localPlayerWasSpectator = true;
         }
 
         if (gameReplayActive) return rosterMetadataChanged || previousTeam != state.myTeam;
-
-        std::array<int, 2> teamCounts{0, 0};
-        for (const auto& p : ev.players) {
-            if (p.team == 0 || p.team == 1) {
-                teamCounts[p.team]++;
-            }
-        }
-
-        if (!PlaylistMetadata::HasAuthoritativeId(state.playlistId)) {
-            state.legacyCurrentTeamPlayersSeen = teamCounts;
-            state.legacyMaxTeamPlayersSeen[0] = (std::max)(state.legacyMaxTeamPlayersSeen[0], teamCounts[0]);
-            state.legacyMaxTeamPlayersSeen[1] = (std::max)(state.legacyMaxTeamPlayersSeen[1], teamCounts[1]);
-            const int observedPlayerCount = teamCounts[0] + teamCounts[1];
-            state.legacyMaxPlayersSeen = (std::max)(state.legacyMaxPlayersSeen, observedPlayerCount);
-        }
 
         for (const auto& p : ev.players) {
             const std::string& pid = p.primaryId;
@@ -468,7 +410,7 @@ namespace TelemetryReducerDetail {
                 }
             }
 
-            const MmrCategory inferredPlaylistCat = CategoryFromMatchContext(state);
+            const MmrCategory inferredPlaylistCat = PlaylistMetadata::Category(state.playlistId);
             const bool inferredCategoryIsHiddenExtra =
                 IsExtraMmrCategory(inferredPlaylistCat) &&
                 !ctx.config.show_extra_playlists;
@@ -479,7 +421,7 @@ namespace TelemetryReducerDetail {
             if (ctx.config.auto_switch_mmr_category &&
                 !inferredCategoryIsHiddenExtra &&
                 !liveCategoryChangedAfterAutoSwitch &&
-                IsSupportedMmrCategory(inferredPlaylistCat) &&
+                inferredPlaylistCat != MmrCategory::Best &&
                 inferredPlaylistCat != lastAutoCat) {
                 state.autoSwitchedPlaylistCategory = inferredPlaylistCat;
                 if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
@@ -490,7 +432,7 @@ namespace TelemetryReducerDetail {
                 if (ctx.graphManualMatchGeneration != state.activeMatchGeneration &&
                     !state.nonLiveReplayActive &&
                     !inferredCategoryIsHiddenExtra &&
-                    IsSupportedMmrCategory(inferredPlaylistCat) &&
+                    inferredPlaylistCat != MmrCategory::Best &&
                     inferredPlaylistCat != state.followedGraphPlaylistCategory) {
                     state.followedGraphPlaylistCategory = inferredPlaylistCat;
                     if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
@@ -514,7 +456,7 @@ namespace TelemetryReducerDetail {
                 }
                 if (!state.nonLiveReplayActive &&
                     !inferredCategoryIsHiddenExtra &&
-                    IsSupportedMmrCategory(inferredPlaylistCat)) {
+                    inferredPlaylistCat != MmrCategory::Best) {
                     shown = inferredPlaylistCat;
                 }
                 if (shown != ctx.rankProgressMmrCategory) {
@@ -559,16 +501,6 @@ namespace TelemetryReducerDetail {
             } else {
                 if (shouldPrune && pid == state.myPrimaryId) state.lastPlayerSeenMs[pid] = nowMs;
                 ++it;
-            }
-        }
-
-        if (!PlaylistMetadata::HasAuthoritativeId(state.playlistId)) {
-            const std::string mode = InferModeFromMatchState(state, ctx.rosterMmrCategory);
-            const int expectedTeamSize = LegacyExpectedTeamSizeForMode(mode);
-            if (expectedTeamSize > 0 &&
-                state.legacyCurrentTeamPlayersSeen[0] >= expectedTeamSize &&
-                state.legacyCurrentTeamPlayersSeen[1] >= expectedTeamSize) {
-                state.legacyLobbyWasEverFull = true;
             }
         }
 

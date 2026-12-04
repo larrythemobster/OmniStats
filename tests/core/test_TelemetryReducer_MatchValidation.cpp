@@ -5,7 +5,6 @@
 #include "core/config/Config.hpp"
 #include "utils/Storage.hpp"
 #include "core/config/Constants.hpp"
-#include "core/game/GamemodeUtils.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "core/effects/EffectRouter.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
@@ -121,6 +120,7 @@ namespace {
             nlohmann::json{
                 {"Game",
                  {{"Arena", "Stadium_P"},
+                  {"PlaylistId", 10},
                   {"bReplay", false},
                   {"bSpectator", spectator},
                   {"Teams",
@@ -177,6 +177,7 @@ TEST(TelemetryReducerMatchValidation, SpectatorBugDoesNotCount) {
     // 2. UpdateState with bSpectator = true
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = true;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array();
 
     nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}};
@@ -198,52 +199,6 @@ TEST(TelemetryReducerMatchValidation, SpectatorBugDoesNotCount) {
     EXPECT_EQ(state->game.lastMatchVoidReason, "local_player_spectator_bug");
 }
 
-TEST(TelemetryReducerMatchValidation, NoShowLobbyDoesNotCount) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    // 1. MatchCreated
-    nlohmann::json matchCreatedData;
-    matchCreatedData["MatchGuid"] = "noshow-guid";
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), matchCreatedData);
-
-    // 2. UpdateState with incomplete lobby (e.g. 2v2 but only 3 players)
-    nlohmann::json updateStateData;
-    updateStateData["Game"]["bSpectator"] = false;
-    updateStateData["Players"] = nlohmann::json::array();
-
-    nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}}; // Local
-    nlohmann::json p2 = {{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}};
-    nlohmann::json p3 = {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}};
-    updateStateData["Players"].push_back(p1);
-    updateStateData["Players"].push_back(p2);
-    updateStateData["Players"].push_back(p3);
-
-    // Set identity to P1
-    state->game.myPrimaryId = "Steam|1";
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData);
-
-    // 3. RoundStarted
-    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    // 4. MatchEnded
-    nlohmann::json matchEndedData;
-    matchEndedData["WinnerTeamNum"] = 0;
-
-    // Set category to 2v2 to trigger full team check
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-
-    SideEffects effects = reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED), CurrentMatchEvent(state, matchEndedData));
-
-    EXPECT_EQ(state->game.sessionTotals.wins, 0);
-    EXPECT_EQ(state->game.sessionTotals.losses, 0);
-    EXPECT_FALSE(effects.saveMatch);
-    EXPECT_TRUE(state->game.lastMatchWasVoid);
-    EXPECT_EQ(state->game.lastMatchVoidReason, "lobby_never_full");
-}
-
 TEST(TelemetryReducerMatchValidation, RoundNeverStartedDoesNotCount) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();
@@ -257,6 +212,7 @@ TEST(TelemetryReducerMatchValidation, RoundNeverStartedDoesNotCount) {
     // 2. UpdateState with full lobby
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array();
 
     nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}}; // Local
@@ -295,6 +251,7 @@ TEST(TelemetryReducerMatchValidation, NormalWinCounts) {
     // 2. UpdateState with full lobby
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array();
 
     nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}}; // Local
@@ -343,6 +300,7 @@ TEST(TelemetryReducerMatchValidation, OnesMatchDoesNotTrackGoalParticipation) {
 
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array();
 
     nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}};
@@ -385,6 +343,7 @@ TEST(TelemetryReducerMatchValidation, NormalLossCounts) {
     // 2. UpdateState with full lobby
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array();
 
     nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}}; // Local
@@ -433,6 +392,7 @@ TEST(TelemetryReducerMatchValidation, ActivePlaylistSwitchesOncePerMatch) {
 
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 11;
     updateStateData["Players"] = nlohmann::json::array();
     updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}});
     updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}});
@@ -475,6 +435,7 @@ TEST(TelemetryReducerMatchValidation, ActivePlaylistSwitchesOncePerMatch) {
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::TwoVTwo);
 
     updateStateData3sLoading["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|5"}, {"TeamNum", 0}, {"Name", "P5"}});
+    updateStateData3sLoading["Game"]["PlaylistId"] = 13;
     updateStateData3sLoading["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|6"}, {"TeamNum", 1}, {"Name", "P6"}});
     reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData3sLoading);
 
@@ -500,6 +461,7 @@ TEST(TelemetryReducerMatchValidation, ActivePlaylistAutoSwitchCanBeDisabled) {
 
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 11;
     updateStateData["Players"] = nlohmann::json::array();
     updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}});
     updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}});
@@ -513,72 +475,6 @@ TEST(TelemetryReducerMatchValidation, ActivePlaylistAutoSwitchCanBeDisabled) {
 
     EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::Best);
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::ThreeVThree);
-}
-
-TEST(TelemetryReducerMatchValidation, ExtraArenaAutoSwitchesBeforePlayerCount) {
-    Storage::InitializeEnvironment();
-    Config::Update([](ConfigData& c) {
-        c.auto_switch_mmr_category = true;
-        c.show_extra_playlists = true;
-        c.graph_follow_current_playlist = true;
-    },
-                   false);
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    nlohmann::json matchCreatedData;
-    matchCreatedData["MatchGuid"] = "hoops-map-switch-guid";
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), matchCreatedData);
-
-    nlohmann::json updateStateData;
-    updateStateData["Game"]["bSpectator"] = false;
-    updateStateData["Game"]["Arena"] = "hoops_dunkhouse_p";
-    updateStateData["Players"] = nlohmann::json::array();
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}});
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}});
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}});
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|4"}, {"TeamNum", 1}, {"Name", "P4"}});
-
-    state->ui.rosterMmrCategory.store(MmrCategory::Best);
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData);
-
-    EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::Hoops);
-    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::Hoops);
-}
-
-TEST(TelemetryReducerMatchValidation, SnowMapAutoSwitchesToSnowDay) {
-    Storage::InitializeEnvironment();
-    Config::Update([](ConfigData& c) {
-        c.auto_switch_mmr_category = true;
-        c.show_extra_playlists = true;
-        c.graph_follow_current_playlist = true;
-    },
-                   false);
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    nlohmann::json matchCreatedData;
-    matchCreatedData["MatchGuid"] = "snow-map-switch-guid";
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), matchCreatedData);
-
-    nlohmann::json updateStateData;
-    updateStateData["Game"]["bSpectator"] = false;
-    updateStateData["Game"]["Arena"] = "UtopiaStadium_Snow_P";
-    updateStateData["Players"] = nlohmann::json::array();
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}});
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}});
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}});
-    updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|4"}, {"TeamNum", 1}, {"Name", "P4"}});
-
-    state->ui.rosterMmrCategory.store(MmrCategory::Best);
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData);
-
-    EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::SnowDay);
-    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::SnowDay);
 }
 
 TEST(
@@ -606,7 +502,7 @@ TEST(
         nlohmann::json{});
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
-        TeamUpdate(1));
+        TeamUpdate(1, {{"PlaylistId", 10}}));
 
     EXPECT_EQ(
         state->ui.rosterMmrCategory.load(),
@@ -638,7 +534,7 @@ TEST(
         nlohmann::json{{"MatchGuid", "graph-follow-twos"}});
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
-        TeamUpdate(2));
+        TeamUpdate(2, {{"PlaylistId", 11}}));
     EXPECT_EQ(
         state->ui.graphMmrCategory.load(),
         MmrCategory::TwoVTwo);
@@ -651,7 +547,7 @@ TEST(
         nlohmann::json{{"MatchGuid", "graph-follow-threes"}});
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
-        TeamUpdate(3));
+        TeamUpdate(3, {{"PlaylistId", 13}}));
     EXPECT_EQ(
         state->ui.graphMmrCategory.load(),
         MmrCategory::ThreeVThree);
@@ -682,7 +578,7 @@ TEST(
         nlohmann::json{{"MatchGuid", "live-only-follow"}});
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
-        TeamUpdate(2));
+        TeamUpdate(2, {{"PlaylistId", 11}}));
 
     EXPECT_EQ(
         state->ui.rosterMmrCategory.load(),
@@ -716,7 +612,7 @@ TEST(
         nlohmann::json{});
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
-        TeamUpdate(1));
+        TeamUpdate(1, {{"PlaylistId", 10}}));
 
     EXPECT_EQ(
         state->ui.graphMmrCategory.load(),
@@ -802,7 +698,7 @@ TEST(
     auto state = std::make_shared<SessionState>();
     state->ui.graphMmrCategory.store(MmrCategory::OneVOne);
     TelemetryReducer reducer(state);
-    const nlohmann::json update = TeamUpdate(2);
+    const nlohmann::json update = TeamUpdate(2, {{"PlaylistId", 11}});
 
     reducer.Reduce(
         std::string(Constants::EVT_MATCH_CREATED),
@@ -862,35 +758,23 @@ TEST(
 
     expectUnchanged(
         "freeplay-context",
-        TeamUpdate(
-            2,
-            nlohmann::json{
-                {"bTraining", true},
-                {"TrainingType", "Freeplay"}}),
+        TeamUpdate(2, {{"PlaylistId", 9}}),
         false);
     expectUnchanged(
         "training-context",
-        TeamUpdate(
-            2,
-            nlohmann::json{
-                {"bTraining", true},
-                {"TrainingType", "CustomTraining"}}),
+        TeamUpdate(2, {{"PlaylistId", 21}}),
         false);
     expectUnchanged(
         "saved-replay-context",
-        TeamUpdate(2),
+        TeamUpdate(2, {{"PlaylistId", 11}}),
         true);
     expectUnchanged(
         "spectator-context",
-        TeamUpdate(
-            2,
-            nlohmann::json{{"bSpectator", true}}),
+        TeamUpdate(2, {{"PlaylistId", 11}, {"bSpectator", true}}),
         false);
     expectUnchanged(
         "private-context",
-        TeamUpdate(
-            2,
-            nlohmann::json{{"bPrivateMatch", true}}),
+        TeamUpdate(2, {{"PlaylistId", 6}}),
         false);
     expectUnchanged(
         "unknown-context",
@@ -898,61 +782,6 @@ TEST(
             {"Game", nlohmann::json::object()},
             {"Players", nlohmann::json::array()}},
         false);
-
-    nlohmann::json incomplete = TeamUpdate(1);
-    incomplete["Players"].push_back(
-        nlohmann::json{
-            {"PrimaryId", "Steam|3"},
-            {"TeamNum", 0},
-            {"Name", "P3"}});
-    expectUnchanged(
-        "incomplete-context",
-        incomplete,
-        false);
-}
-TEST(TelemetryReducerMatchValidation, RumbleManualSelectionInfersRumbleOnStandardArena) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-
-    // Manually set category to Rumble
-    state->ui.rosterMmrCategory.store(MmrCategory::Rumble);
-    state->ui.graphMmrCategory.store(MmrCategory::Rumble);
-
-    // Verify that InferFromSnapshot correctly infers "rumble" even on a standard arena
-    std::string gamemode = GamemodeUtils::InferFromSnapshot(
-        6, 6,
-        state->ui.rosterMmrCategory.load(),
-        "stadium_p");
-
-    EXPECT_EQ(gamemode, "rumble");
-}
-
-TEST(TelemetryReducerMatchValidation, HeatseekerManualSelectionInfersHeatseekerOnStandardArena) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-
-    // Manually set category to Heatseeker
-    state->ui.rosterMmrCategory.store(MmrCategory::Heatseeker);
-    state->ui.graphMmrCategory.store(MmrCategory::Heatseeker);
-
-    // Verify that InferFromSnapshot correctly infers "heatseeker" even on a standard arena
-    std::string gamemode = GamemodeUtils::InferFromSnapshot(
-        6, 6,
-        state->ui.rosterMmrCategory.load(),
-        "stadium_p");
-
-    EXPECT_EQ(gamemode, "heatseeker");
-}
-
-TEST(TelemetryReducerMatchValidation, OnlySnowDayArenasInferSnowDay) {
-    EXPECT_EQ(GamemodeUtils::InferFromArenaName("stadium_winter_p"), "snowday");
-    EXPECT_EQ(GamemodeUtils::InferFromArenaName("utopiastadium_snow_p"), "snowday");
-    EXPECT_EQ(GamemodeUtils::InferFromArenaName("DFH Stadium (Snowy)"), "snowday");
-    EXPECT_EQ(GamemodeUtils::InferFromArenaName("throwbackhockey_p"), "snowday");
-
-    EXPECT_EQ(GamemodeUtils::InferFromArenaName("park_snowy_p"), "Unknown");
-    EXPECT_EQ(GamemodeUtils::InferFromArenaName("eurostadium_snownight_p"), "Unknown");
-    EXPECT_EQ(GamemodeUtils::InferFromSnapshot(4, 4, MmrCategory::Best, "Mannfield (Snowy)"), "2v2");
 }
 
 TEST(TelemetryReducerMatchValidation, DisconnectAfterValidStartCounts) {
@@ -968,6 +797,7 @@ TEST(TelemetryReducerMatchValidation, DisconnectAfterValidStartCounts) {
     // 2. UpdateState with full lobby (2v2)
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 11;
     updateStateData["Players"] = nlohmann::json::array();
 
     nlohmann::json p1 = {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}}; // Local
@@ -1015,6 +845,7 @@ TEST(TelemetryReducerMatchValidation, MatchSummaryResultSurvivesMatchDestroyed) 
 
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array();
     updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}});
     updateStateData["Players"].push_back(nlohmann::json{{"PrimaryId", "Steam|2"}, {"TeamNum", 1}, {"Name", "P2"}});
@@ -1042,72 +873,7 @@ TEST(TelemetryReducerMatchValidation, MatchSummaryResultSurvivesMatchDestroyed) 
     EXPECT_TRUE(state->ui.showMatchSummary);
 }
 
-TEST(TelemetryReducerMatchValidation, LobbyNeverFillsVoid) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "never-fills-guid"}});
-
-    nlohmann::json updateStateData;
-    updateStateData["Game"]["bSpectator"] = false;
-    updateStateData["Players"] = nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
-                                                        {{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}},
-                                                        {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}}});
-
-    state->game.myPrimaryId = "Steam|1";
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData);
-    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    nlohmann::json matchEndedData;
-    matchEndedData["WinnerTeamNum"] = 0;
-    SideEffects effects = reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED), CurrentMatchEvent(state, matchEndedData));
-
-    EXPECT_EQ(state->game.sessionTotals.wins, 0);
-    EXPECT_TRUE(state->game.lastMatchWasVoid);
-    EXPECT_EQ(state->game.lastMatchVoidReason, "lobby_never_full");
-}
-
-TEST(TelemetryReducerMatchValidation, LobbyFillsThenPlayerLeavesCounts) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "fills-then-leaves-guid"}});
-
-    nlohmann::json updateStateDataFull;
-    updateStateDataFull["Game"]["bSpectator"] = false;
-    updateStateDataFull["Players"] = nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
-                                                            {{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}},
-                                                            {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}},
-                                                            {{"PrimaryId", "Steam|4"}, {"TeamNum", 1}, {"Name", "P4"}}});
-
-    state->game.myPrimaryId = "Steam|1";
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateDataFull);
-    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    // Verify lobby was detected as full
-    EXPECT_TRUE(state->game.legacyLobbyWasEverFull);
-
-    // Player leaves mid-game (so update state contains fewer players)
-    nlohmann::json updateStateDataLeft = updateStateDataFull;
-    updateStateDataLeft["Players"].erase(3); // Remove P4
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateDataLeft);
-
-    nlohmann::json matchEndedData;
-    matchEndedData["WinnerTeamNum"] = 0;
-    SideEffects effects = reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED), CurrentMatchEvent(state, matchEndedData));
-
-    EXPECT_EQ(state->game.sessionTotals.wins, 1);
-    EXPECT_FALSE(state->game.lastMatchWasVoid);
-}
-
-TEST(TelemetryReducerMatchValidation, LobbyFillsPlayerLeavesPlayerRejoinsCounts) {
+TEST(TelemetryReducerMatchValidation, ReturningPlayerCanFinishRankedMatch) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();
     TelemetryReducer reducer(state);
@@ -1116,6 +882,7 @@ TEST(TelemetryReducerMatchValidation, LobbyFillsPlayerLeavesPlayerRejoinsCounts)
 
     nlohmann::json updateStateDataFull;
     updateStateDataFull["Game"]["bSpectator"] = false;
+    updateStateDataFull["Game"]["PlaylistId"] = 11;
     updateStateDataFull["Players"] = nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
                                                             {{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}},
                                                             {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}},
@@ -1141,44 +908,6 @@ TEST(TelemetryReducerMatchValidation, LobbyFillsPlayerLeavesPlayerRejoinsCounts)
 
     EXPECT_EQ(state->game.sessionTotals.wins, 1);
     EXPECT_FALSE(state->game.lastMatchWasVoid);
-}
-
-TEST(TelemetryReducerMatchValidation, PlayerLeavesBeforeFullLobbyIsVoid) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "leaves-before-full-guid"}});
-
-    // Lobby starts as 1v2 (for 2v2)
-    nlohmann::json updateStateData1 = {
-        {"Game", {{"bSpectator", false}}},
-        {"Players", nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
-                                           {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}},
-                                           {{"PrimaryId", "Steam|4"}, {"TeamNum", 1}, {"Name", "P4"}}})}};
-
-    state->game.myPrimaryId = "Steam|1";
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData1);
-
-    // A player leaves, so lobby is now 1v1
-    nlohmann::json updateStateData2 = {
-        {"Game", {{"bSpectator", false}}},
-        {"Players", nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
-                                           {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}}})}};
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData2);
-    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    // Match ends, lobby never became full 2v2
-    nlohmann::json matchEndedData;
-    matchEndedData["WinnerTeamNum"] = 0;
-    SideEffects effects = reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED), CurrentMatchEvent(state, matchEndedData));
-
-    EXPECT_EQ(state->game.sessionTotals.wins, 0);
-    EXPECT_TRUE(state->game.lastMatchWasVoid);
-    EXPECT_EQ(state->game.lastMatchVoidReason, "lobby_never_full");
 }
 
 TEST(TelemetryReducerMatchValidation, LeadingLocalForfeitIsLossNotScoreboardWin) {
@@ -1261,6 +990,7 @@ TEST(TelemetryReducerMatchValidation, MatchEndedFollowedByMatchDestroyedDoesNotD
 
     nlohmann::json updateStateData;
     updateStateData["Game"]["bSpectator"] = false;
+    updateStateData["Game"]["PlaylistId"] = 10;
     updateStateData["Players"] = nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
                                                         {{"PrimaryId", "Steam|2"}, {"TeamNum", 1}, {"Name", "P2"}}});
     state->game.myPrimaryId = "Steam|1";
@@ -1571,6 +1301,7 @@ TEST(TelemetryReducerMatchValidation, OpponentLeavesMidMatchButRemainsInSavedSna
 
     nlohmann::json updateStateDataFull;
     updateStateDataFull["Game"]["bSpectator"] = false;
+    updateStateDataFull["Game"]["PlaylistId"] = 11;
     updateStateDataFull["Players"] = nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
                                                             {{"PrimaryId", "Steam|2"}, {"TeamNum", 0}, {"Name", "P2"}},
                                                             {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}},
@@ -1605,36 +1336,6 @@ TEST(TelemetryReducerMatchValidation, OpponentLeavesMidMatchButRemainsInSavedSna
     EXPECT_EQ(effects.saveSnapshot.roster.count("Steam|4"), 1);
 }
 
-TEST(TelemetryReducerMatchValidation, MatchDestroyedWithLobbyNeverFullVoids) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-
-    reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "never-full-destroy-guid"}});
-
-    nlohmann::json updateStateData;
-    updateStateData["Game"]["bSpectator"] = false;
-    updateStateData["Players"] = nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"TeamNum", 0}, {"Name", "P1"}, {"Boost", 100}},
-                                                        {{"PrimaryId", "Steam|3"}, {"TeamNum", 1}, {"Name", "P3"}},
-                                                        {{"PrimaryId", "Steam|4"}, {"TeamNum", 1}, {"Name", "P4"}}});
-    state->game.myPrimaryId = "Steam|1";
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-
-    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), updateStateData);
-    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    state->game.score[0] = 2;
-    state->game.score[1] = 1;
-    state->game.localPlayerWasActive = true;
-
-    SideEffects effects = reducer.Reduce(std::string(Constants::EVT_MATCH_DESTROYED), CurrentMatchEvent(state, nlohmann::json{}));
-
-    EXPECT_EQ(state->game.sessionTotals.wins, 0);
-    EXPECT_FALSE(effects.saveMatch);
-    EXPECT_TRUE(state->game.lastMatchWasVoid);
-    EXPECT_EQ(state->game.lastMatchVoidReason, "lobby_never_full");
-}
-
 TEST(TelemetryReducerMatchValidation, OpponentForfeitFinalizesOnceAndOwnsOneGraphPoint) {
     Storage::InitializeEnvironment();
     const ConfigData originalConfig = Config::Read();
@@ -1651,6 +1352,7 @@ TEST(TelemetryReducerMatchValidation, OpponentForfeitFinalizesOnceAndOwnsOneGrap
     nlohmann::json updateStateData;
     updateStateData["Game"] = {
         {"bSpectator", false},
+        {"PlaylistId", 10},
         {"Arena", "Stadium_P"},
         {"SecondsRemaining", 240}};
     updateStateData["Players"] = nlohmann::json::array(
@@ -1962,7 +1664,7 @@ TEST(TelemetryReducerMatchValidation, MissingGuidMatchCreatedPreservesActiveIden
         state->game.matchGuid, "partial-created-guid");
     EXPECT_TRUE(state->game.inMatch);
     EXPECT_TRUE(state->game.roundEverStarted);
-    EXPECT_TRUE(state->game.legacyLobbyWasEverFull);
+    EXPECT_EQ(state->game.playlistId, 10);
     EXPECT_TRUE(state->game.localPlayerWasActive);
     EXPECT_EQ(state->game.myPrimaryId, "Steam|1");
     EXPECT_EQ(state->game.myTeam, 0);
@@ -2025,7 +1727,7 @@ TEST(TelemetryReducerMatchValidation, LateMatchGuidEnrichmentPreservesActiveLife
     EXPECT_EQ(
         state->game.matchGuid, "late-enriched-guid");
     EXPECT_TRUE(state->game.roundEverStarted);
-    EXPECT_TRUE(state->game.legacyLobbyWasEverFull);
+    EXPECT_EQ(state->game.playlistId, 10);
     EXPECT_TRUE(state->game.localPlayerWasActive);
     EXPECT_EQ(state->game.myTeam, 0);
     EXPECT_EQ(state->game.score[0], 2);
@@ -2648,31 +2350,6 @@ TEST(TelemetryReducerMatchValidation, TiedGoalReplayForfeitFinalizesExplicitLoss
     EXPECT_EQ(state->game.sessionTotals.losses, 1);
 }
 
-TEST(TelemetryReducerMatchValidation, GoalReplayDestructionStillRejectsLobbyNeverFull) {
-    Storage::InitializeEnvironment();
-    auto state = std::make_shared<SessionState>();
-    TelemetryReducer reducer(state);
-    StartRankedOnesMatch(
-        reducer, state, "replay-never-full-guid", 1, 0);
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
-    state->game.legacyLobbyWasEverFull = false;
-    state->game.legacyMaxTeamPlayersSeen = {1, 2};
-    state->game.legacyMaxPlayersSeen = 3;
-    EnterGoalReplay(reducer);
-
-    SideEffects destroyed = reducer.Reduce(
-        std::string(Constants::EVT_MATCH_DESTROYED),
-        CurrentMatchEvent(state, nlohmann::json{}));
-
-    EXPECT_FALSE(destroyed.saveMatch);
-    EXPECT_FALSE(destroyed.pendingDestroyedMatch.has_value());
-    EXPECT_EQ(
-        state->game.lastMatchVoidReason,
-        "lobby_never_full");
-    EXPECT_EQ(state->game.sessionTotals.losses, 0);
-}
-
 TEST(TelemetryReducerMatchValidation, GoalReplayDestructionStillRejectsUnstartedRound) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();
@@ -2775,14 +2452,14 @@ TEST(TelemetryReducerMatchValidation, ManualGraphPlaylistPersistsUntilNextMatch)
         EffectRouter::Route(std::move(effects), nullptr, nullptr, nullptr, nullptr, state);
     };
     dispatch(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "override-first"}});
-    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(2));
+    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(2, {{"PlaylistId", 11}}));
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::TwoVTwo);
     state->SelectGraphPlaylist(MmrCategory::OneVOne);
     EXPECT_EQ(state->ui.graphManualMatchGeneration.load(), state->liveMatch->GetSnapshot()->activeMatchGeneration);
-    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(2));
+    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(2, {{"PlaylistId", 11}}));
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::OneVOne);
     dispatch(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "override-next"}});
     EXPECT_NE(state->ui.graphManualMatchGeneration.load(), state->liveMatch->GetSnapshot()->activeMatchGeneration);
-    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(3));
+    dispatch(std::string(Constants::EVT_UPDATE_STATE), TeamUpdate(3, {{"PlaylistId", 13}}));
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::ThreeVThree);
 }

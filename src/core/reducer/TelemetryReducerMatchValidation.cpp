@@ -4,27 +4,14 @@
 #include <iostream>
 #include <utility>
 
-#include "core/config/Config.hpp"
-#include "core/game/GamemodeUtils.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
 
 using namespace TelemetryReducerDetail;
 
-int TelemetryReducerDetail::LegacyExpectedTeamSizeForMode(const std::string& mode) {
-    if (mode == "4v4") return 4;
-    const auto* rating = PlaylistMetadata::FindRatingMode(mode);
-    return rating ? rating->teamSize : 0;
-}
-
-int TelemetryReducer::LegacyExpectedTeamSizeForMode(const std::string& mode) {
-    return TelemetryReducerDetail::LegacyExpectedTeamSizeForMode(mode);
-}
-
 CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
     CapturedMatch match;
     match.arenaName = state.arenaName;
-    match.arenaAsset = state.arenaAsset;
     match.matchGuid = state.matchGuid;
     match.playlistId = state.playlistId;
     match.matchGeneration = state.activeMatchGeneration;
@@ -32,18 +19,12 @@ CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
     match.myPrimaryId = state.myPrimaryId;
     match.myTeam = state.myTeam;
     match.score = state.score;
-    match.legacyMaxPlayersSeen = state.legacyMaxPlayersSeen;
-    match.legacyMaxTeamPlayersSeen = state.legacyMaxTeamPlayersSeen;
     match.roundEverStarted = state.roundEverStarted;
     match.localPlayerWasActive = state.localPlayerWasActive;
     match.localPlayerWasSpectator = state.localPlayerWasSpectator;
-    match.legacyLobbyWasEverFull = state.legacyLobbyWasEverFull;
     match.localPlayerDisappeared =
         state.localPlayerPresenceObserved && !state.localPlayerPresentInLatestUpdate;
     match.explicitLocalForfeit = state.explicitLocalForfeit;
-    match.fallbackCasualContext = state.fallbackCasualContext;
-    match.fallbackNonRecordableContext = state.fallbackNonRecordableContext;
-    match.fallbackNonRecordableReason = state.fallbackNonRecordableReason;
     match.nonLiveReplay = state.nonLiveReplayActive;
     match.stats = state.currentMatch;
     match.events = state.matchEvents;
@@ -54,8 +35,8 @@ CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
     for (const auto& [primaryId, player] : state.roster) {
         match.roster[primaryId] = player;
     }
-    match.rosterMmrCategory = state.autoSwitchedPlaylistCategory;
-    match.mode = InferModeFromMatchState(state, match.rosterMmrCategory);
+    match.mode = PlaylistMetadata::CanonicalMode(match.playlistId);
+    if (match.mode.empty()) match.mode = "unknown";
 
     const auto snapshotIt = state.preMatchMmrByGuid.find(state.matchGuid);
     if (snapshotIt != state.preMatchMmrByGuid.end()) {
@@ -83,9 +64,7 @@ CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
 
 TelemetryReducer::MatchEndDecision TelemetryReducer::ClassifyMatchEnd(
     const CapturedMatch& match,
-    int winnerTeam,
-    const ReducerSettings& config) {
-    (void)config;
+    int winnerTeam) {
     MatchEndDecision decision;
 
     if (match.nonLiveReplay) {
@@ -93,22 +72,13 @@ TelemetryReducer::MatchEndDecision TelemetryReducer::ClassifyMatchEnd(
         return decision;
     }
 
-    if (PlaylistMetadata::HasAuthoritativeId(match.playlistId) &&
-        !PlaylistMetadata::IsKnown(match.playlistId)) {
-        decision.voidReason = "unknown_playlist_id";
+    if (!PlaylistMetadata::HasAuthoritativeId(match.playlistId)) {
+        decision.voidReason = "missing_playlist_id";
         return decision;
     }
 
     if (const char* reason = PlaylistMetadata::NonRecordableReason(match.playlistId)) {
         decision.voidReason = reason;
-        return decision;
-    }
-
-    if (!PlaylistMetadata::HasAuthoritativeId(match.playlistId) &&
-        match.fallbackNonRecordableContext) {
-        decision.voidReason = match.fallbackNonRecordableReason.empty()
-                                  ? "explicit_non_competitive_context"
-                                  : match.fallbackNonRecordableReason;
         return decision;
     }
 
@@ -136,20 +106,6 @@ TelemetryReducer::MatchEndDecision TelemetryReducer::ClassifyMatchEnd(
         return decision;
     }
 
-    if (!PlaylistMetadata::HasAuthoritativeId(match.playlistId)) {
-        const int expectedTeamSize = LegacyExpectedTeamSizeForMode(match.mode);
-        if (expectedTeamSize > 0) {
-            const bool teamsWereEverFull =
-                match.legacyLobbyWasEverFull ||
-                (match.legacyMaxTeamPlayersSeen[0] >= expectedTeamSize &&
-                 match.legacyMaxTeamPlayersSeen[1] >= expectedTeamSize);
-            if (!teamsWereEverFull) {
-                decision.voidReason = "lobby_never_full";
-                return decision;
-            }
-        }
-    }
-
     decision.shouldCount = true;
     decision.shouldPersist = true;
     decision.iWon = (winnerTeam == match.myTeam);
@@ -159,7 +115,6 @@ TelemetryReducer::MatchEndDecision TelemetryReducer::ClassifyMatchEnd(
 
 bool TelemetryReducer::IsValidEarlyCompetitiveExit(
     const MatchState& state,
-    std::string& mode,
     std::string& voidReason) {
     if (!state.inMatch) {
         voidReason = "match_not_active";
@@ -171,6 +126,10 @@ bool TelemetryReducer::IsValidEarlyCompetitiveExit(
     }
     if (state.nonLiveReplayActive) {
         voidReason = "non_live_replay";
+        return false;
+    }
+    if (!PlaylistMetadata::HasAuthoritativeId(state.playlistId)) {
+        voidReason = "missing_playlist_id";
         return false;
     }
     if (state.localPlayerWasSpectator) {
@@ -193,33 +152,13 @@ bool TelemetryReducer::IsValidEarlyCompetitiveExit(
         voidReason = "missing_match_guid";
         return false;
     }
-    if (state.excludedEarlyExitContext) {
-        voidReason = state.earlyExitExclusionReason.empty()
-                         ? "explicit_non_competitive_context"
-                         : state.earlyExitExclusionReason;
+    if (const char* reason = PlaylistMetadata::NonRecordableReason(state.playlistId)) {
+        voidReason = reason;
         return false;
     }
-
-    mode = InferModeFromMatchState(state, state.autoSwitchedPlaylistCategory);
-    if (!IsTrackedRankedEarlyExitMode(mode)) {
-        voidReason = "untracked_or_non_competitive_playlist";
+    if (!PlaylistMetadata::IsRanked(state.playlistId)) {
+        voidReason = PlaylistMetadata::IsCasual(state.playlistId) ? "casual_playlist" : "untracked_or_non_competitive_playlist";
         return false;
-    }
-
-    if (!PlaylistMetadata::HasAuthoritativeId(state.playlistId)) {
-        const int expectedTeamSize = LegacyExpectedTeamSizeForMode(mode);
-        if (expectedTeamSize <= 0) {
-            voidReason = "unknown_competitive_team_size";
-            return false;
-        }
-        const bool lobbyWasFull =
-            state.legacyLobbyWasEverFull ||
-            (state.legacyMaxTeamPlayersSeen[0] >= expectedTeamSize &&
-             state.legacyMaxTeamPlayersSeen[1] >= expectedTeamSize);
-        if (!lobbyWasFull) {
-            voidReason = "lobby_never_full";
-            return false;
-        }
     }
 
     return true;
@@ -227,21 +166,9 @@ bool TelemetryReducer::IsValidEarlyCompetitiveExit(
 
 namespace TelemetryReducerDetail {
 
-    bool BuildPostMatchMmrRefresh(const MatchState& state,
-                                  const CapturedMatch& match,
-                                  bool won,
-                                  PostMatchMmrRefresh& refresh) {
-        (void)state;
-        const bool hasPlaylistId = PlaylistMetadata::HasAuthoritativeId(match.playlistId);
-        const bool authoritativeCasual = hasPlaylistId && PlaylistMetadata::IsCasual(match.playlistId);
-        if ((!hasPlaylistId && (match.fallbackCasualContext || match.fallbackNonRecordableContext)) ||
-            (hasPlaylistId && !PlaylistMetadata::IsKnown(match.playlistId)) ||
-            match.matchGuid.empty() || match.myPrimaryId.empty() ||
-            (!authoritativeCasual && !GamemodeUtils::IsTrackedCompetitiveMode(match.mode))) {
-            return false;
-        }
-
-        const std::string mmrKey = hasPlaylistId ? PlaylistMetadata::MmrKey(match.playlistId) : match.mode;
+    bool BuildPostMatchMmrRefresh(const CapturedMatch& match, bool won, PostMatchMmrRefresh& refresh) {
+        if (match.matchGuid.empty() || match.myPrimaryId.empty()) return false;
+        const std::string mmrKey = PlaylistMetadata::MmrKey(match.playlistId);
         if (mmrKey.empty()) return false;
 
         const auto playerIt = match.roster.find(match.myPrimaryId);

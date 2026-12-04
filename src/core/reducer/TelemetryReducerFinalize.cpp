@@ -101,10 +101,7 @@ namespace TelemetryReducerDetail {
             sessionTotals.goalParticipations += participationThisMatch;
         }
 
-        if (!PlaylistMetadata::IsCasual(match.playlistId) &&
-            !(!PlaylistMetadata::HasAuthoritativeId(match.playlistId) &&
-              (match.fallbackCasualContext || match.fallbackNonRecordableContext)) &&
-            GamemodeUtils::IsTrackedCompetitiveMode(match.mode)) {
+        if (GamemodeUtils::IsTrackedCompetitiveMode(match.mode)) {
             auto& gamemode = sessionGamemodes[match.mode];
             if (iWon) {
                 gamemode.wins++;
@@ -127,7 +124,7 @@ namespace TelemetryReducerDetail {
             return;
         }
         RecordTerminalMatchGuid(state, match.matchGuid);
-        const auto decision = TelemetryReducer::ClassifyMatchEnd(match, winnerTeam, ctx.config);
+        const auto decision = TelemetryReducer::ClassifyMatchEnd(match, winnerTeam);
         const bool isCurrentMatch =
             match.matchGeneration == state.activeMatchGeneration &&
             match.matchGuid == state.matchGuid;
@@ -204,7 +201,7 @@ namespace TelemetryReducerDetail {
         bool hasLocalRefresh = false;
         if (enqueueMmrRefresh) {
             PostMatchMmrRefresh refresh;
-            hasLocalRefresh = BuildPostMatchMmrRefresh(state, match, iWon, refresh);
+            hasLocalRefresh = BuildPostMatchMmrRefresh(match, iWon, refresh);
             if (hasLocalRefresh) {
                 refresh.provisionalImmediately = (source == TelemetryReducer::MatchFinalizeSource::LocalForfeit);
                 effects.postMatchMmrRefresh = std::move(refresh);
@@ -338,10 +335,9 @@ namespace TelemetryReducerDetail {
                 ctx,
                 effects);
         } else if (!state.matchFinalized) {
-            std::string mode;
             std::string voidReason;
             const bool validEarlyCompetitiveExit =
-                TelemetryReducer::IsValidEarlyCompetitiveExit(state, mode, voidReason);
+                TelemetryReducer::IsValidEarlyCompetitiveExit(state, voidReason);
             if (!validEarlyCompetitiveExit) {
                 MarkDestroyedMatchVoid(state, voidReason, effects);
             } else if (state.explicitLocalForfeit) {
@@ -353,9 +349,8 @@ namespace TelemetryReducerDetail {
                     effects);
             } else {
                 CapturedMatch pendingMatch = TelemetryReducer::CaptureMatch(state);
-                pendingMatch.mode = mode;
                 PostMatchMmrRefresh refresh;
-                if (!BuildPostMatchMmrRefresh(state, pendingMatch, false, refresh)) {
+                if (!BuildPostMatchMmrRefresh(pendingMatch, false, refresh)) {
                     MarkDestroyedMatchVoid(state, "missing_local_tracker_identity", effects);
                 } else {
                     const int localTeam = pendingMatch.myTeam;
@@ -396,7 +391,7 @@ namespace TelemetryReducerDetail {
                             !disappeared && matchScore[localTeam] > matchScore[1 - localTeam];
                         const int provisionalWinner = provisionalWin ? localTeam : 1 - localTeam;
                         const TelemetryReducer::MatchEndDecision decision =
-                            TelemetryReducer::ClassifyMatchEnd(pendingMatch, provisionalWinner, ctx.config);
+                            TelemetryReducer::ClassifyMatchEnd(pendingMatch, provisionalWinner);
                         if (decision.shouldPersist) {
                             MatchSaveSnapshot provisional =
                                 TelemetryReducer::BuildMatchSaveSnapshot(pendingMatch, provisionalWinner, decision);
@@ -460,12 +455,6 @@ MatchSaveSnapshot TelemetryReducer::BuildMatchSaveSnapshot(
     snapshot.voidReason = decision.voidReason;
     snapshot.score[0] = match.score[0];
     snapshot.score[1] = match.score[1];
-    snapshot.legacyPlayerCount =
-        PlaylistMetadata::HasAuthoritativeId(match.playlistId)
-            ? 0
-            : (match.legacyMaxPlayersSeen > 0
-                   ? match.legacyMaxPlayersSeen
-                   : match.legacyMaxTeamPlayersSeen[0] + match.legacyMaxTeamPlayersSeen[1]);
     snapshot.localStats = match.stats;
     return snapshot;
 }
