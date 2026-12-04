@@ -7,7 +7,7 @@
 #include <vector>
 #include "ui/config/DashboardLayoutConfig.hpp"
 
-class SessionState;
+struct LiveMatchSnapshot;
 
 namespace OverlayLayout {
 
@@ -95,7 +95,7 @@ namespace OverlayLayout {
     VisibilityMode VisibilityModeFromConfigString(std::string_view value) noexcept;
     VisibilityEvent VisibilityEventFromConfigString(std::string_view value) noexcept;
 
-    VisibilityState SnapshotVisibilityState(const SessionState& state, bool editMode = false) noexcept;
+    VisibilityState SnapshotVisibilityState(const LiveMatchSnapshot& match, bool keyHeld, bool editMode) noexcept;
     Visibility GetWidgetVisibility(const LayoutConfig& layout, DashboardLayout::WidgetId widget);
     bool IsVisibilityActive(const Visibility& vis, const VisibilityState& state, int64_t nowMs) noexcept;
     std::optional<int64_t> NextVisibilityChangeMs(const Visibility& vis,

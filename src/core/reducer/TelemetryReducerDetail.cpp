@@ -38,20 +38,4 @@ namespace TelemetryReducerDetail {
                state.pendingDestroyedMatches.count(eventMatchGuid) == 0;
     }
 
-    void PublishUiTimestamps(MatchState& state, SideEffects& effects) {
-        UiStateUpdate& ui = effects.uiUpdate ? *effects.uiUpdate : effects.uiUpdate.emplace();
-        if (state.hideOverlayRequested) {
-            ui.matchReset = true;
-            state.hideOverlayRequested = false;
-        }
-        ui.lastMatchStartMs = state.lastMatchStartMs;
-        ui.firstCountdownOfMatchMs = state.firstCountdownOfMatchMs;
-        ui.lastCountdownMs = state.lastCountdownMs;
-        ui.lastGoalMs = state.lastGoalMs;
-        ui.lastMatchEndMs = state.lastMatchEndMs;
-        ui.lastPodiumMs = state.lastPodiumMs;
-        ui.inGoalReplay = state.inGoalReplay;
-        ui.matchSummaryStartMs = state.matchSummaryStartMs;
-    }
-
 } // namespace TelemetryReducerDetail

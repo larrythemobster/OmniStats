@@ -265,6 +265,7 @@ class RmlUiController final : public Rml::EventListener {
     void CheckDejaVuPrompt();
     std::string RenderDejaVuPrompt() const;
     std::string RenderMatchSummary();
+    int64_t MatchSummaryEndMs(int64_t nowMs);
     std::string RenderSessionView();
     std::string RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode);
     // Overlay key hints (cycle / expand / session) that close the roster block.
@@ -385,6 +386,7 @@ class RmlUiController final : public Rml::EventListener {
     std::string m_lastAccountsActive;
     static constexpr int64_t kSessionRecapIdleTimeoutMs = 5 * 60 * 1000;
     std::optional<int64_t> m_sessionRecapDismissAtMs;
+    uint64_t m_lastRecapSequence = 0;
     // True while the recap tab shows a session captured when it ended rather
     // than the live one.
     bool m_insightsShowsEndedSession = false;
@@ -402,6 +404,9 @@ class RmlUiController final : public Rml::EventListener {
     ConfigData m_config;
     RmlRenderSnapshot m_snap;
     uint64_t m_lastGameVersion = 0;
+    uint64_t m_lastSummarySequence = 0;
+    uint64_t m_lastHideOverlaySequence = 0;
+    bool m_showMatchSummary = false;
     uint64_t m_lastHistoryVersion = 0;
     uint64_t m_lastRenderedGameVersion = 0;
     uint64_t m_lastRenderedRosterMetadataVersion = 0;

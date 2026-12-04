@@ -8,30 +8,6 @@ SessionState::SessionState()
 
 SessionState::~SessionState() = default;
 
-void SessionState::clearActiveMatchOnDisconnect() {
-    if (liveMatch) {
-        liveMatch->ClearActiveMatchOnDisconnect();
-    }
-    ui.inGoalReplay.store(false, std::memory_order_relaxed);
-    ui.firstCountdownOfMatchMs.store(0, std::memory_order_relaxed);
-    ui.lastCountdownMs.store(0, std::memory_order_relaxed);
-    ui.lastGoalMs.store(0, std::memory_order_relaxed);
-    ui.lastMatchStartMs.store(0, std::memory_order_relaxed);
-}
-
-bool SessionState::startNewSessionLocked(int64_t endedAtUnix, stores::HistoryData& data) {
-    const bool capture = liveMatch ? liveMatch->StartNewSession(endedAtUnix, data) : false;
-    ui.graphOffset.store(0);
-    return capture;
-}
-
-void SessionState::syncSessionMmrChangeLocked(stores::HistoryData& data) {
-    if (!liveMatch) return;
-    auto changes = data.CalculateSessionChanges();
-    const float total = static_cast<float>(CalculateTrackedSessionMmrChange(changes));
-    liveMatch->SyncSessionMmrChange(changes, total);
-}
-
 void SessionState::selectMmrOwnerLocked(const std::string& primaryId, stores::HistoryData& data) {
     if (!liveMatch) {
         data.SelectMmrOwner(primaryId);

@@ -146,7 +146,7 @@ namespace TelemetryReducerDetail {
                         state.ResetTiming();
                     } else {
                         static_cast<MatchTimeline&>(state) = savedTimeline;
-                        state.showMatchSummary = false;
+                        state.summaryMatchGeneration.reset();
                         if (state.lastMatchStartMs <= 0) state.lastMatchStartMs = nowMs;
                     }
 

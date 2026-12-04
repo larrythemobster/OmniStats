@@ -45,7 +45,6 @@ class EffectRouter {
         SelectOwner,
         CloseIdleSession,
         PersistIdentity,
-        UpdateUi,
         PendingHistory,
         ObserveAccount,
         Discord,

@@ -15,12 +15,14 @@
 class SessionCore {
   public:
     explicit SessionCore(SessionState& state) : m_state(state) {}
-    SideEffects Process(SessionMessage message);
+    SideEffects Process(SessionMessage&& message);
 
   private:
     SessionState& m_state;
     ReducerSettings m_settings;
     std::optional<uint64_t> m_configRevision;
+    unsigned m_disconnectCount = 0;
+    bool m_resetAfterDisconnect = false;
 };
 
 class SessionMailbox {

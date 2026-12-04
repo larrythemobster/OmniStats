@@ -141,13 +141,13 @@ namespace TelemetryReducerDetail {
                 state.lastMatchEndMs = nowMs;
             }
             state.inGoalReplay = false;
-            state.showMatchSummary = true;
+            ++state.summarySequence;
+            state.summaryMatchGeneration = match.matchGeneration;
             const int64_t podiumMs = state.lastPodiumMs;
             const int64_t matchStartMs = state.lastMatchStartMs;
             const int64_t summaryStartMs =
                 (podiumMs > 0 && (matchStartMs <= 0 || podiumMs >= matchStartMs)) ? podiumMs : nowMs;
             state.matchSummaryStartMs = summaryStartMs;
-            effects.uiUpdate = UiStateUpdate{.showMatchSummary = true};
             state.ResetTiming();
         }
 
@@ -473,8 +473,6 @@ SideEffects TelemetryReducer::ConfirmPendingDestroyedMatch(
 
     CapturedMatch match = std::move(pendingIt->second);
     state.pendingDestroyedMatches.erase(pendingIt);
-    const bool isCurrentMatch =
-        match.matchGeneration == state.activeMatchGeneration && match.matchGuid == state.matchGuid;
     const int winnerTeam = (match.myTeam == 0 || match.myTeam == 1)
                                ? (won ? match.myTeam : 1 - match.myTeam)
                                : -1;
@@ -486,6 +484,5 @@ SideEffects TelemetryReducer::ConfirmPendingDestroyedMatch(
         false,
         effects,
         context);
-    if (isCurrentMatch) PublishUiTimestamps(state, effects);
     return effects;
 }

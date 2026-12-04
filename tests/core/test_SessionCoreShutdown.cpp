@@ -162,7 +162,7 @@ TEST(SessionCoreShutdown, RejectsDestroyedConfirmationFromInFlightRankFetch) {
     EXPECT_EQ(snap, liveAtCutoff);
     EXPECT_EQ(state->history.GetSnapshot(), historyAtCutoff);
     EXPECT_FALSE(snap->matchFinalized);
-    EXPECT_FALSE(snap->showMatchSummary);
+    EXPECT_EQ(snap->summarySequence, 0u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
     EXPECT_EQ(mailbox->GetMetrics().rejectedPosts, 1u);
 }

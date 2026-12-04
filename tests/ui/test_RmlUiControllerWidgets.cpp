@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "core/reducer/TelemetryReducer.hpp"
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLoadingOrEmpty) {
     auto state = std::make_shared<SessionState>();
@@ -331,7 +332,8 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
 
     // With hideDuringReplay enabled and inGoalReplay active, DemoTracker also hides.
     demoContainer.visibility.hideDuringReplay = true;
-    state->ui.inGoalReplay.store(true);
+    state->liveMatch->Update([](MatchState& ms) { ms.inGoalReplay = true; });
+    controller.Update(config);
     html = RenderOverlayContainer(controller, demoContainer, false);
     EXPECT_TRUE(html.empty());
 }
@@ -339,11 +341,18 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
 TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurrentMatch) {
     auto state = std::make_shared<SessionState>();
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->ui.showMatchSummary.store(true);
-    state->ui.lastMatchStartMs.store(nowMs - 40000);
-    // MatchEnded was 25s ago (would be expired for a 20s window), but PodiumStart was 5s ago.
-    state->ui.matchSummaryStartMs.store(nowMs - 25000);
-    state->ui.lastPodiumMs.store(nowMs - 5000);
+    state->liveMatch->Update([nowMs](MatchState& ms) {
+        ms.inMatch = true;
+        ms.matchGuid = "podium";
+        ms.matchFinalized = true;
+        ms.summarySequence = 1;
+        ms.summaryMatchGeneration = ms.activeMatchGeneration;
+        ms.lastMatchStartMs = nowMs - 40000;
+        ms.matchSummaryStartMs = nowMs - 25000;
+    });
+    ReducerContext context;
+    context.nowMs = nowMs - 5000;
+    state->liveMatch->ApplyEvent(TelemetryEvents::PodiumStartEvent{"podium"}, context);
 
     ConfigData config = Config::Read();
     config.show_match_summary = true;
@@ -351,8 +360,30 @@ TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurre
 
     RmlUiController controller(state, nullptr);
     controller.Update(config, true);
-    EXPECT_TRUE(state->ui.showMatchSummary.load());
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::optional<int64_t>(nowMs - 5000 + 20000));
+}
+
+TEST_F(RmlUiControllerStateTest, SkippedOverlayResetAndStaleSummaryAreConsumedOnce) {
+    auto state = std::make_shared<SessionState>();
+    ConfigData config = Config::Read();
+    config.show_match_summary = true;
+    RmlUiController controller(state, nullptr);
+    state->ui.showOverlay = true;
+    state->liveMatch->Update([](MatchState& match) { match.ResetMatch("previous"); });
+    state->liveMatch->Update([](MatchState& match) { match.ResetMatch("current"); });
+    state->liveMatch->Update([](MatchState& match) {
+        match.summarySequence = 1;
+        match.summaryMatchGeneration = 1;
+        match.activeMatchGeneration = 2;
+        match.matchSummaryStartMs = RmlUiDetail::SteadyNowMs();
+    });
+
+    controller.Update(config, true);
+    EXPECT_FALSE(state->ui.showOverlay.load());
+    EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
+    state->ui.showOverlay = true;
+    controller.Update(config);
+    EXPECT_TRUE(state->ui.showOverlay.load());
 }
 
 TEST_F(RmlUiControllerStateTest, LastGoalSpeedSitsBelowMaxAndFollowsUnitSetting) {

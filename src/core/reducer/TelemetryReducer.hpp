@@ -17,6 +17,7 @@
 
 struct ReducerSettings {
     bool reset_session_on_close;
+    bool show_session_recap_on_close;
     bool enable_mmr_tracking;
     bool custom_api_enabled;
     bool has_account_refresh_token;
@@ -24,6 +25,7 @@ struct ReducerSettings {
     ReducerSettings() : ReducerSettings(ConfigData{}) {}
     ReducerSettings(const ConfigData& config)
         : reset_session_on_close(config.reset_session_on_close),
+          show_session_recap_on_close(config.show_session_recap_on_close),
           enable_mmr_tracking(config.enable_mmr_tracking),
           custom_api_enabled(config.custom_api_enabled),
           has_account_refresh_token(!config.account_refresh_token.empty()) {}

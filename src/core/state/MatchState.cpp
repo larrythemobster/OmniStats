@@ -1,6 +1,7 @@
 #include "core/state/MatchState.hpp"
 
-#include "core/state/SessionState.hpp"
+#include "core/game/Insights.hpp"
+#include "core/state/store/HistoryStore.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,10 +18,8 @@ void MatchState::ResetMatch(const std::string& newArena, const std::string& newA
     matchSummaryMyTeam = -1;
     matchSummaryWinnerTeam = -1;
     matchSummaryOvertimeSeconds = 0.0f;
-    const int64_t savedSummaryStartMs = matchSummaryStartMs;
     static_cast<MatchTimeline&>(*this) = {};
-    matchSummaryStartMs = savedSummaryStartMs;
-    hideOverlayRequested = true;
+    ++hideOverlaySequence;
 }
 
 bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* history) {
@@ -64,13 +63,22 @@ bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* histo
     return captureRecap;
 }
 
+bool MatchState::CloseIdleSession(int64_t nowUnix, stores::HistoryData& history) {
+    if (sessionTotals.wins + sessionTotals.losses <= 0 || lastMatchEndedAtUnix <= 0) return false;
+    if (!Insights::StartsNewSession(lastMatchEndedAtUnix, nowUnix, true)) return false;
+    return StartNewSession(lastMatchEndedAtUnix, &history);
+}
+
 void MatchState::ClearActiveMatchOnDisconnect() {
     static_cast<ActiveMatchState&>(*this) = {};
     departedRoster.clear();
     matchGuid.clear();
     matchSummaryOvertimeSeconds = 0.0f;
     inGoalReplay = false;
-    showMatchSummary = false;
+    firstCountdownOfMatchMs = 0;
+    lastCountdownMs = 0;
+    lastGoalMs = 0;
+    lastMatchStartMs = 0;
     matchEvents.clear();
     ResetTiming();
 }

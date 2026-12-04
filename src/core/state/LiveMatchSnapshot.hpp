@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -51,7 +52,7 @@ struct MatchTimeline {
     int64_t lastMatchEndMs = 0;
     int64_t lastPodiumMs = 0;
     bool inGoalReplay = false;
-    bool showMatchSummary = false;
+    std::optional<uint64_t> summaryMatchGeneration;
     int64_t matchSummaryStartMs = 0;
 };
 
@@ -70,6 +71,9 @@ struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     float matchSummaryOvertimeSeconds = 0.0f;
     SessionRecap lastSessionRecap;
     uint64_t sessionGeneration = 0;
+    uint64_t recapSequence = 0;
+    uint64_t summarySequence = 0;
+    uint64_t hideOverlaySequence = 0;
 };
 
 struct LiveMatchSnapshot : MatchSnapshotData {

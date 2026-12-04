@@ -162,7 +162,7 @@ TEST(ConcurrencyTest, SessionStateConcurrentRoster) {
     }
 }
 
-TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndPreserveEffects) {
+TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndOverlaySequence) {
     LiveMatchStore store;
     store.Update([](MatchState& match) {
         match.inMatch = true;
@@ -171,23 +171,18 @@ TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndPreserveEffe
         match.lastMatchStartMs = 50;
         match.inGoalReplay = true;
         match.roster["Steam|A"] = PlayerData{.primaryId = "Steam|A", .team = 0};
-        match.hideOverlayRequested = true;
+        match.hideOverlaySequence = 1;
     });
     const auto before = store.GetSnapshot();
     ReducerContext context;
     context.nowMs = 1000;
     context.nowSeconds = 1.0;
-    const auto paused = store.ApplyEvent(TelemetryEvents::MatchPausedEvent{"active"}, context);
-    ASSERT_TRUE(paused.uiUpdate);
-    EXPECT_TRUE(paused.uiUpdate->matchReset);
-    EXPECT_EQ(paused.uiUpdate->lastMatchStartMs, 50);
+    store.ApplyEvent(TelemetryEvents::MatchPausedEvent{"active"}, context);
     EXPECT_EQ(store.GetSnapshot(), before);
 
     context.nowMs = 2000;
     context.nowSeconds = 2.0;
-    const auto unpaused = store.ApplyEvent(TelemetryEvents::MatchUnpausedEvent{"active"}, context);
-    ASSERT_TRUE(unpaused.uiUpdate);
-    EXPECT_FALSE(unpaused.uiUpdate->matchReset);
+    store.ApplyEvent(TelemetryEvents::MatchUnpausedEvent{"active"}, context);
     store.ApplyEvent(TelemetryEvents::BoostPickupEvent{
                          .player = {.primaryId = "Steam|A", .team = 0},
                          .boostType = "BoostType_Pill",
@@ -317,6 +312,6 @@ TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
     const auto pruned = store.GetSnapshot();
     EXPECT_EQ(pruned->roster.size(), 1u);
     EXPECT_GT(pruned->rosterMetadataVersion, switched->rosterMetadataVersion);
-    store.ClearActiveMatchOnDisconnect();
+    store.Update([](MatchState& match) { match.ClearActiveMatchOnDisconnect(); });
     EXPECT_GT(store.GetSnapshot()->rosterMetadataVersion, pruned->rosterMetadataVersion);
 }

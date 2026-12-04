@@ -415,7 +415,7 @@ TEST(TelemetryReducerMatchValidation, MatchSummaryResultSurvivesMatchDestroyed) 
     EXPECT_EQ(state->game.matchSummaryWinnerTeam, 0);
     EXPECT_EQ(state->game.matchSummaryScore[0], 3);
     EXPECT_EQ(state->game.matchSummaryScore[1], 2);
-    EXPECT_TRUE(state->ui.showMatchSummary);
+    EXPECT_EQ(state->game.summaryMatchGeneration, state->game.activeMatchGeneration);
 }
 
 TEST(TelemetryReducerMatchValidation, ReturningPlayerCanFinishRankedMatch) {
@@ -555,7 +555,7 @@ TEST(TelemetryReducerMatchValidation, LateDestroyedConfirmationKeepsCurrentOvert
     EXPECT_FLOAT_EQ(game.PausedSecondsWithin(overtimeStartedAt, context.nowMs), 2.0f);
     EXPECT_EQ(game.sessionTotals.losses, 1);
     EXPECT_FALSE(game.matchFinalized);
-    EXPECT_FALSE(game.showMatchSummary);
+    EXPECT_FALSE(game.summaryMatchGeneration);
 }
 
 TEST(TelemetryReducerMatchValidation, MatchEndedFollowedByMatchDestroyedDoesNotDoubleSave) {

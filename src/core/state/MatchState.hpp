@@ -39,7 +39,6 @@ struct CapturedMatch : MatchSaveData {
 struct MatchLedger {
     std::vector<MatchJournalEvent> matchEvents;
     std::unordered_set<std::string> eventNativeKeys;
-    std::string lastEventSignature;
     MatchAnalyticsTracker analytics;
 };
 
@@ -48,10 +47,8 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     std::unordered_map<std::string, PlayerData> departedRoster;
     int64_t currentReducerNowUnixMs = 0;
 
-    std::string lastSavedMatchGuid;
     bool hasObservedMatchClock = false;
     int64_t lastMatchClockSampleAtMs = 0;
-    int64_t lastEventAtMs = 0;
     std::unordered_map<std::string, int> lastPlayerBoost;
     std::unordered_set<std::string> boostRespawnPending;
     std::unordered_map<std::string, CapturedMatch> pendingDestroyedMatches;
@@ -78,13 +75,11 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     };
     std::vector<PauseInterval> pauseIntervals;
 
-    // Set by ResetMatch; the next published UI update hides the held overlay once.
-    bool hideOverlayRequested = false;
-
     void ResetMatch(const std::string& newArena, const std::string& newArenaAsset = "");
     void ClearActiveMatchOnDisconnect();
     // Returns whether a recap was captured.
     bool StartNewSession(int64_t endedAtUnix, stores::HistoryData* history);
+    bool CloseIdleSession(int64_t nowUnix, stores::HistoryData& history);
     void ResetTiming();
     float PausedSecondsWithin(int64_t windowStartMs, int64_t windowEndMs) const;
 };

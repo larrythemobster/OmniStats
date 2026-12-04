@@ -16,9 +16,7 @@ struct SessionTimestamp {
 };
 
 struct TelemetryDisconnected {
-    bool resetSession = false;
-    bool closeIfInactive = false;
-    bool showRecap = false;
+    bool rlRunning = true;
 };
 
 struct SessionMessage {

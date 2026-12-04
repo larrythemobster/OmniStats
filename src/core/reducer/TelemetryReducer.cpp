@@ -319,7 +319,7 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
                 if (state.lastPodiumMs <= 0) {
                     const int64_t nowMs = context.nowMs;
                     state.lastPodiumMs = nowMs;
-                    if (state.showMatchSummary || state.matchFinalized) {
+                    if (state.summaryMatchGeneration || state.matchFinalized) {
                         state.matchSummaryStartMs = nowMs;
                     }
                 }
@@ -369,6 +369,5 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
     },
                event);
 
-    TelemetryReducerDetail::PublishUiTimestamps(state, effects);
     return result;
 }

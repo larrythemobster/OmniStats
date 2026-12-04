@@ -58,20 +58,6 @@ struct ConfirmedLocalAccount {
     std::string name;
 };
 
-struct UiStateUpdate {
-    std::optional<int64_t> lastMatchStartMs;
-    std::optional<int64_t> firstCountdownOfMatchMs;
-    std::optional<int64_t> lastCountdownMs;
-    std::optional<int64_t> lastGoalMs;
-    std::optional<int64_t> lastMatchEndMs;
-    std::optional<int64_t> lastPodiumMs;
-    std::optional<bool> inGoalReplay;
-    std::optional<bool> showMatchSummary;
-    std::optional<int64_t> matchSummaryStartMs;
-    // A new match lifecycle hides the held overlay and the previous match summary.
-    bool matchReset = false;
-};
-
 struct SideEffects {
     bool pushDiscord = false;
     DiscordPresenceSnapshot discordSnapshot;
@@ -93,5 +79,4 @@ struct SideEffects {
     // Identity changes: the saved local id (empty clears it) and the account whose MMR history is shown.
     std::optional<std::string> persistLocalPrimaryId;
     std::optional<std::string> selectMmrOwner;
-    std::optional<UiStateUpdate> uiUpdate;
 };

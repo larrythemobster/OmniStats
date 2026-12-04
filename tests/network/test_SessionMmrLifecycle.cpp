@@ -4,6 +4,7 @@
 #include "core/state/SessionState.hpp"
 #include "core/config/Config.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
+#include "core/session/SessionCore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "core/effects/EffectRouter.hpp"
 #include <map>
@@ -68,7 +69,9 @@ namespace {
         }
 
         void StartNewSession() {
-            state->history.Mutate([&](auto& history) { state->startNewSessionLocked(1700000000, history); });
+            state->history.Mutate([&](auto& history) {
+                state->liveMatch->Update([&](MatchState& match) { match.StartNewSession(1700000000, &history); });
+            });
         }
         void SwitchAccount(const std::string& primaryId) {
             state->history.Mutate([&](auto& history) { state->selectMmrOwnerLocked(primaryId, history); });
@@ -150,7 +153,6 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     PublishRoster({{"2v2", {1200, 50}}, {"3v3", {900, 100}}});
     PlayMatch("s1-g1", "2v2", true, {1200, 50}, {1210, 51});
     PlayMatch("s1-g2", "3v3", true, {900, 100}, {909, 101});
-    state->ui.graphOffset.store(5);
     const uint64_t historyVersion = state->history.GetSnapshot()->version;
 
     StartNewSession();
@@ -159,7 +161,6 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
         EXPECT_TRUE(history->playlists.empty());
     }
     EXPECT_GT(state->history.GetSnapshot()->version, historyVersion);
-    EXPECT_EQ(state->ui.graphOffset.load(), 0);
 
     PublishRoster({{"2v2", {1210, 51}}, {"3v3", {909, 101}}});
     PlayMatch("s2-g1", "2v2", false, {1210, 51}, {1201, 52});
@@ -532,17 +533,21 @@ TEST_F(SessionMmrLifecycleTest, InactivityCloseAfterTwoHoursSavesSessionWithoutR
         ms.sessionStartedAtUnix = 1700000000;
         ms.lastMatchEndedAtUnix = 1700001200;
     });
-    state->history.Mutate([&](auto& history) {
-        EXPECT_FALSE(state->liveMatch->CloseSessionIfInactive(1700001200 + Insights::kSessionGapSeconds, history));
-        EXPECT_TRUE(state->liveMatch->CloseSessionIfInactive(1700001200 + Insights::kSessionGapSeconds + 1, history));
-    });
+    SessionCore core(*state);
+    SessionTimestamp stamp{std::chrono::steady_clock::now(),
+                           std::chrono::system_clock::time_point(std::chrono::seconds(1700001200 + Insights::kSessionGapSeconds))};
+    EXPECT_FALSE(core.Process({TelemetryDisconnected{}, stamp}).persistSession);
+    stamp.wall += std::chrono::seconds(1);
+    auto effects = core.Process({TelemetryDisconnected{}, stamp});
+    ASSERT_TRUE(effects.persistSession);
+    EffectRouter::Route(std::move(effects), db, nullptr, nullptr, nullptr, state);
 
     auto snap = state->liveMatch->GetSnapshot();
     ASSERT_TRUE(snap->lastSessionRecap.valid);
     EXPECT_EQ(snap->lastSessionRecap.endedAtUnix, 1700001200);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
-    const int64_t sid = db->SaveSession(snap->lastSessionRecap);
-    ASSERT_GT(sid, 0);
+    EXPECT_EQ(snap->recapSequence, 0u);
+    db->StopAndDrain();
     const auto sessions = db->ListSessions(kMe, 0, 10);
     ASSERT_EQ(sessions.size(), 1u);
     EXPECT_EQ(sessions[0].totals.wins, 3);

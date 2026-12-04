@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -20,6 +21,7 @@ namespace omnistats::replay {
         nlohmann::json goldenObj;
         std::vector<int64_t> savedMatchEndTimes;
         std::vector<int64_t> observedEventTimes;
+        std::vector<std::array<double, 2>> savedDurations;
     };
 
     class ReplayDriver {

@@ -504,6 +504,13 @@ namespace omnistats::replay {
                 result.observedEventTimes.push_back(sqlite3_column_int64(stmt, 0));
             sqlite3_finalize(stmt);
         }
+        if (sqlite3_prepare_v2(dbManager->GetRawDb(),
+                               "SELECT duration_seconds, overtime_seconds FROM MatchLocalStats WHERE duration_seconds IS NOT NULL ORDER BY match_id",
+                               -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW)
+                result.savedDurations.push_back({sqlite3_column_double(stmt, 0), sqlite3_column_double(stmt, 1)});
+            sqlite3_finalize(stmt);
+        }
         result.goldenObj = BuildCanonicalGolden(dbManager->GetRawDb(), state, emittedEffects);
         if (ctx.hasScriptedRankResults) {
             result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->history.GetSnapshot());

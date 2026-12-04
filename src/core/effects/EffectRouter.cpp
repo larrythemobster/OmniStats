@@ -46,9 +46,11 @@ void EffectRouter::Route(SideEffects&& effects,
     if (effects.closeSessionIfInactiveAtUnix && sessionState && sessionState->liveMatch) {
         const EffectTimer timer(timings, CloseIdleSession);
         sessionState->history.Mutate([&](auto& data) {
-            if (sessionState->liveMatch->CloseSessionBeforeNewMatch(*effects.closeSessionIfInactiveAtUnix, data)) {
-                effects.persistSession = sessionState->liveMatch->GetSnapshot()->lastSessionRecap;
-            }
+            sessionState->liveMatch->Update([&](MatchState& match) {
+                if (match.CloseIdleSession(*effects.closeSessionIfInactiveAtUnix, data)) {
+                    effects.persistSession = match.lastSessionRecap;
+                }
+            });
         });
     }
     if (effects.persistLocalPrimaryId) {
@@ -56,24 +58,6 @@ void EffectRouter::Route(SideEffects&& effects,
         Config::Update([&id = *effects.persistLocalPrimaryId](ConfigData& c) { c.last_primary_id = id; });
         if (dbManager && !draining) dbManager->AccountStatsModel().Invalidate(*effects.persistLocalPrimaryId);
     }
-    if (effects.uiUpdate && sessionState) {
-        const EffectTimer timer(timings, UpdateUi);
-        const auto& ui = *effects.uiUpdate;
-        if (ui.matchReset) {
-            sessionState->ui.showOverlay = false;
-            sessionState->ui.showMatchSummary = false;
-        }
-        if (ui.lastMatchStartMs) sessionState->ui.lastMatchStartMs.store(*ui.lastMatchStartMs, std::memory_order_relaxed);
-        if (ui.firstCountdownOfMatchMs) sessionState->ui.firstCountdownOfMatchMs.store(*ui.firstCountdownOfMatchMs, std::memory_order_relaxed);
-        if (ui.lastCountdownMs) sessionState->ui.lastCountdownMs.store(*ui.lastCountdownMs, std::memory_order_relaxed);
-        if (ui.lastGoalMs) sessionState->ui.lastGoalMs.store(*ui.lastGoalMs, std::memory_order_relaxed);
-        if (ui.lastMatchEndMs) sessionState->ui.lastMatchEndMs.store(*ui.lastMatchEndMs, std::memory_order_relaxed);
-        if (ui.lastPodiumMs) sessionState->ui.lastPodiumMs.store(*ui.lastPodiumMs, std::memory_order_relaxed);
-        if (ui.inGoalReplay) sessionState->ui.inGoalReplay.store(*ui.inGoalReplay, std::memory_order_relaxed);
-        if (ui.showMatchSummary) sessionState->ui.showMatchSummary = *ui.showMatchSummary;
-        if (ui.matchSummaryStartMs) sessionState->ui.matchSummaryStartMs.store(*ui.matchSummaryStartMs, std::memory_order_relaxed);
-    }
-
     if (effects.pendingMatchHistory && sessionState) {
         const EffectTimer timer(timings, PendingHistory);
         sessionState->history.AddPendingRecentMatch(std::move(*effects.pendingMatchHistory));

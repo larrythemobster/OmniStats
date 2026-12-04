@@ -209,7 +209,7 @@ namespace {
             ms.sessionTotals.wins = 2;
             ms.sessionGamemodes["2v2"] = {2, 0, 2};
         });
-        state.history.Mutate([&](auto& history) { state.syncSessionMmrChangeLocked(history); });
+        state.history.Mutate([&](auto& history) { state.selectMmrOwnerLocked("Steam|1", history); });
     }
 
     bool WaitFor(const std::function<bool()>& predicate, std::chrono::milliseconds timeout) {
@@ -222,13 +222,13 @@ namespace {
     }
 } // namespace
 
-TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
+TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     ConfigData backup = Config::Read();
     Config::Update([](ConfigData& c) {
         c.host = "not_an_ip";
         c.reset_session_on_close = true;
         c.last_primary_id.clear();
-        c.show_session_recap_on_close = false;
+        c.show_session_recap_on_close = true;
     },
                    false);
 
@@ -238,6 +238,16 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     ASSERT_TRUE(db->Initialize(":memory:"));
     const auto stamp = SessionTimestamp::Now();
     SeedFinishedSession(*state);
+    state->liveMatch->Update([](MatchState& ms) {
+        ms.inMatch = true;
+        ms.inGoalReplay = true;
+        ms.matchGuid = "disconnected-match";
+        ms.lastMatchStartMs = 10;
+        ms.firstCountdownOfMatchMs = 20;
+        ms.lastCountdownMs = 30;
+        ms.lastGoalMs = 40;
+    });
+    const auto before = state->liveMatch->GetSnapshot();
     ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
         INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
         VALUES (1, '2026-01-01', 1, 'before-session-reset', '2v2');
@@ -250,12 +260,21 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     lifetime.Use(LifetimeMmrKey::View{"Steam|1", "2v2"});
     ASSERT_TRUE(WaitFor([&] { return lifetime.Read().state == database::ReadState::Ready; }, std::chrono::seconds(3)));
 
-    auto effects = core.Process({TelemetryDisconnected{.resetSession = true}, stamp});
+    auto effects = core.Process({TelemetryDisconnected{.rlRunning = false}, stamp});
     EffectRouter::Route(std::move(effects), db, nullptr, nullptr, nullptr, state);
     Config::Update([backup](ConfigData& c) { c = backup; }, false);
 
     db->StopAndDrain();
     auto snap = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(snap->version, before->version + 1);
+    EXPECT_EQ(snap->recapSequence, 1u);
+    EXPECT_FALSE(snap->inMatch);
+    EXPECT_FALSE(snap->inGoalReplay);
+    EXPECT_TRUE(snap->matchGuid.empty());
+    EXPECT_EQ(snap->lastMatchStartMs, 0);
+    EXPECT_EQ(snap->firstCountdownOfMatchMs, 0);
+    EXPECT_EQ(snap->lastCountdownMs, 0);
+    EXPECT_EQ(snap->lastGoalMs, 0);
     EXPECT_EQ(snap->sessionGeneration, 1u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
     EXPECT_TRUE(snap->sessionTotals.mmrChangeByPlaylist.empty());
@@ -266,6 +285,32 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     ASSERT_TRUE(snap->lastSessionRecap.valid);
     EXPECT_EQ(snap->lastSessionRecap.totals.wins, 2);
     EXPECT_EQ(snap->lastSessionRecap.totals.mmrChangeByPlaylist.at("2v2"), 20);
+    EXPECT_EQ(snap->lastSessionRecap.endedAtUnix, std::chrono::duration_cast<std::chrono::seconds>(stamp.wall.time_since_epoch()).count());
+    ASSERT_EQ(db->ListSessions("Steam|1", 0, 10).size(), 1u);
+}
+
+TEST(SessionCoreLifecycle, OnlyFiveConsecutiveErrorsResetWhileGameRuns) {
+    const auto saved = Config::Read();
+    Config::Update([](ConfigData& config) {
+        config.reset_session_on_close = true;
+        config.show_session_recap_on_close = false;
+    },
+                   false);
+    SessionState state;
+    SeedFinishedSession(state);
+    SessionCore core(state);
+    const auto stamp = SessionTimestamp::Now();
+    const auto disconnect = [&] { return core.Process({TelemetryDisconnected{}, stamp}); };
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FALSE(disconnect().persistSession);
+    core.Process({TelemetryEvents::ClockUpdatedSecondsEvent{}, stamp});
+    for (int i = 0; i < 4; ++i)
+        EXPECT_FALSE(disconnect().persistSession);
+    EXPECT_TRUE(disconnect().persistSession);
+    EXPECT_FALSE(disconnect().persistSession);
+    Config::Update([&](ConfigData& config) { config = saved; }, false);
+    EXPECT_EQ(state.liveMatch->GetSnapshot()->sessionGeneration, 1u);
+    EXPECT_EQ(state.liveMatch->GetSnapshot()->recapSequence, 0u);
 }
 
 TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {

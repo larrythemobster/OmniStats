@@ -42,7 +42,6 @@ class LiveMatchStore {
 
     SideEffects ApplyEvent(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context);
     SideEffects ConfirmDestroyedMatch(const std::string& matchGuid, bool won, const ReducerContext& context);
-    void OnTelemetryDisconnected();
 
     void SetLocalPrimaryId(const std::string& primaryId);
     void UpdateRosterMmr(const std::string& primaryId,
@@ -52,13 +51,6 @@ class LiveMatchStore {
     void UpdatePlayerLifetimeData(const std::string& account, const std::string& primaryId,
                                   int winsWith, int lossesWith,
                                   int winsAgainst, int lossesAgainst);
-    void SyncSessionMmrChange(const std::map<std::string, int>& changes, float totalChange);
-    void UpdateLastSessionRecapMmr(const std::map<std::string, int>& changes, float totalChange);
-    bool StartNewSession(int64_t endedAtUnix, stores::HistoryData& history);
-    bool CloseSessionIfInactive(int64_t nowUnix, stores::HistoryData& history);
-    // Routed after the reducer has already reset state for the new match, so it skips the in-match guard.
-    bool CloseSessionBeforeNewMatch(int64_t nowUnix, stores::HistoryData& history);
-    void ClearActiveMatchOnDisconnect();
 
   private:
     void PublishSnapshotLocked(bool rosterMetadataChanged = true);

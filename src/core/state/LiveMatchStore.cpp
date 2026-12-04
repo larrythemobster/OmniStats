@@ -4,7 +4,6 @@
 #include <utility>
 
 #include "core/config/Config.hpp"
-#include "core/game/Insights.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/state/SessionState.hpp"
 
@@ -46,15 +45,10 @@ SideEffects LiveMatchStore::ApplyEvent(const TelemetryEvents::TelemetryEvent& ev
 
 SideEffects LiveMatchStore::ConfirmDestroyedMatch(const std::string& matchGuid, bool won, const ReducerContext& context) {
     std::lock_guard lock(m_stateMutex);
+    const auto summarySequence = m_state.summarySequence;
     SideEffects effects = TelemetryReducer::ConfirmPendingDestroyedMatch(m_state, matchGuid, won, context);
-    PublishSnapshotLocked();
+    if (m_state.summarySequence != summarySequence || effects.updateSession) PublishSnapshotLocked();
     return effects;
-}
-
-void LiveMatchStore::OnTelemetryDisconnected() {
-    std::lock_guard lock(m_stateMutex);
-    TelemetryReducer::OnTelemetryDisconnected(m_state);
-    PublishSnapshotLocked();
 }
 
 void LiveMatchStore::SetLocalPrimaryId(const std::string& primaryId) {
@@ -126,47 +120,4 @@ void LiveMatchStore::UpdatePlayerLifetimeData(const std::string& account, const 
             player.hasLifetimeData = true;
         }
     });
-}
-
-void LiveMatchStore::SyncSessionMmrChange(const std::map<std::string, int>& changes, float totalChange) {
-    Update([&](MatchState& state) {
-        state.sessionTotals.mmrChangeByPlaylist = changes;
-        state.sessionTotals.totalMmrChange = totalChange;
-    });
-}
-
-void LiveMatchStore::UpdateLastSessionRecapMmr(const std::map<std::string, int>& changes, float totalChange) {
-    Update([&](MatchState& state) {
-        if (state.lastSessionRecap.valid) {
-            state.lastSessionRecap.totals.mmrChangeByPlaylist = changes;
-            state.lastSessionRecap.totals.totalMmrChange = totalChange;
-        }
-    });
-}
-
-bool LiveMatchStore::StartNewSession(int64_t endedAtUnix, stores::HistoryData& history) {
-    return Update([&](MatchState& state) { return state.StartNewSession(endedAtUnix, &history); });
-}
-
-namespace {
-    bool CloseIdleSession(MatchState& state, int64_t nowUnix, stores::HistoryData& history) {
-        if (state.sessionTotals.wins + state.sessionTotals.losses <= 0) return false;
-        if (state.lastMatchEndedAtUnix <= 0) return false;
-        if (!Insights::StartsNewSession(state.lastMatchEndedAtUnix, nowUnix, true)) return false;
-        return state.StartNewSession(state.lastMatchEndedAtUnix, &history);
-    }
-} // namespace
-
-bool LiveMatchStore::CloseSessionIfInactive(int64_t nowUnix, stores::HistoryData& history) {
-    return Update([&](MatchState& state) { return !state.inMatch && CloseIdleSession(state, nowUnix, history); });
-}
-
-bool LiveMatchStore::CloseSessionBeforeNewMatch(int64_t nowUnix, stores::HistoryData& history) {
-    return Update([&](MatchState& state) { return CloseIdleSession(state, nowUnix, history); });
-}
-
-void LiveMatchStore::ClearActiveMatchOnDisconnect() {
-    std::lock_guard lock(m_stateMutex);
-    m_state.ClearActiveMatchOnDisconnect();
-    PublishSnapshotLocked();
 }

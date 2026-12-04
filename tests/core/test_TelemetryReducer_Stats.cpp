@@ -3,7 +3,6 @@
 #include "core/state/SessionState.hpp"
 #include "core/config/Constants.hpp"
 #include "utils/Storage.hpp"
-#include "core/effects/EffectRouter.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 #include <nlohmann/json.hpp>
 #include "core/state/LiveMatchSnapshot.hpp"
@@ -35,9 +34,7 @@ namespace {
             }
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
-            SideEffects effects = ::TelemetryReducer::ReduceInPlace(game, *ev, ctx).effects;
-            EffectRouter::Route(SideEffects(effects), nullptr, nullptr, nullptr, nullptr, shared_from_this());
-            return effects;
+            return ::TelemetryReducer::ReduceInPlace(game, *ev, ctx).effects;
         }
     };
 
@@ -343,67 +340,67 @@ TEST(TelemetryReducerStats, LifecycleEventsWriteSteadyClockTimestampsAndGoalRepl
     TelemetryReducer reducer(state);
 
     reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    const int64_t matchStartMs = state->ui.lastMatchStartMs.load();
+    const int64_t matchStartMs = state->game.lastMatchStartMs;
     EXPECT_GT(matchStartMs, 0);
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), 0);
-    EXPECT_EQ(state->ui.lastCountdownMs.load(), 0);
-    EXPECT_EQ(state->ui.lastGoalMs.load(), 0);
-    EXPECT_EQ(state->ui.lastMatchEndMs.load(), 0);
-    EXPECT_EQ(state->ui.lastPodiumMs.load(), 0);
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, 0);
+    EXPECT_EQ(state->game.lastCountdownMs, 0);
+    EXPECT_EQ(state->game.lastGoalMs, 0);
+    EXPECT_EQ(state->game.lastMatchEndMs, 0);
+    EXPECT_EQ(state->game.lastPodiumMs, 0);
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_MATCH_INITIALIZED), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    const int64_t firstCountdownMs = state->ui.firstCountdownOfMatchMs.load();
+    const int64_t firstCountdownMs = state->game.firstCountdownOfMatchMs;
     EXPECT_GE(firstCountdownMs, matchStartMs);
-    EXPECT_EQ(state->ui.lastCountdownMs.load(), firstCountdownMs);
+    EXPECT_EQ(state->game.lastCountdownMs, firstCountdownMs);
 
     // First UpdateState with Arena during initial countdown must preserve UI timestamps.
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
         nlohmann::json{{"Game", {{"Arena", "Stadium_P"}, {"bReplay", false}, {"bSpectator", false}}}});
-    EXPECT_EQ(state->ui.lastMatchStartMs.load(), matchStartMs);
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), firstCountdownMs);
+    EXPECT_EQ(state->game.lastMatchStartMs, matchStartMs);
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, firstCountdownMs);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    const int64_t round1CountdownMs = state->ui.lastCountdownMs.load();
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), firstCountdownMs);
+    const int64_t round1CountdownMs = state->game.lastCountdownMs;
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, firstCountdownMs);
     EXPECT_GE(round1CountdownMs, firstCountdownMs);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), firstCountdownMs);
-    EXPECT_EQ(state->ui.lastCountdownMs.load(), round1CountdownMs);
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, firstCountdownMs);
+    EXPECT_EQ(state->game.lastCountdownMs, round1CountdownMs);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    const int64_t goalMs = state->ui.lastGoalMs.load();
+    const int64_t goalMs = state->game.lastGoalMs;
     EXPECT_GE(goalMs, round1CountdownMs);
 
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
 
     // GoalReplayWillEnd is not a clear.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_WILL_END), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
 
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_END), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(
         std::string(Constants::EVT_MATCH_ENDED),
         nlohmann::json{{"MatchGuid", "vis-guid-1"}, {"WinnerTeamNum", 0}});
-    const int64_t matchEndMs = state->ui.lastMatchEndMs.load();
+    const int64_t matchEndMs = state->game.lastMatchEndMs;
     EXPECT_GE(matchEndMs, goalMs);
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_PODIUM_START), nlohmann::json{{"MatchGuid", "vis-guid-1"}});
-    const int64_t podiumMs = state->ui.lastPodiumMs.load();
+    const int64_t podiumMs = state->game.lastPodiumMs;
     EXPECT_GE(podiumMs, matchEndMs);
-    EXPECT_EQ(state->ui.matchSummaryStartMs.load(), podiumMs);
+    EXPECT_EQ(state->game.matchSummaryStartMs, podiumMs);
 }
 
 TEST(TelemetryReducerStats, SkippedGoalReplayClearsOnCountdownRoundMatchEndDestroyAndNewMatch) {
@@ -415,36 +412,36 @@ TEST(TelemetryReducerStats, SkippedGoalReplayClearsOnCountdownRoundMatchEndDestr
 
     // Skipped replay cleared by next CountdownBegin.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), nlohmann::json{});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     // Cleared by RoundStarted.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     // Cleared by MatchEnded.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED), nlohmann::json{{"MatchGuid", "replay-clear-1"}, {"WinnerTeamNum", 0}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     // Cleared by MatchDestroyed on an active match.
     reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "replay-clear-2"}});
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_MATCH_DESTROYED), nlohmann::json{{"MatchGuid", "replay-clear-2"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), 0);
+    EXPECT_FALSE(state->game.inGoalReplay);
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, 0);
 
     // Cleared by new match while a goal replay is active in the prior match.
     reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "replay-clear-3"}});
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "replay-clear-4"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 }
 
 TEST(TelemetryReducerStats, FirstCountdownFallbacksAndResetPerMatch) {
@@ -455,31 +452,31 @@ TEST(TelemetryReducerStats, FirstCountdownFallbacksAndResetPerMatch) {
     // Fallback 1: no MatchInitialized -> first CountdownBegin sets firstCountdownOfMatchMs.
     reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "fb-guid-1"}});
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), nlohmann::json{{"MatchGuid", "fb-guid-1"}});
-    const int64_t firstCd1 = state->ui.firstCountdownOfMatchMs.load();
+    const int64_t firstCd1 = state->game.firstCountdownOfMatchMs;
     ASSERT_GT(firstCd1, 0);
-    EXPECT_EQ(state->ui.lastCountdownMs.load(), firstCd1);
+    EXPECT_EQ(state->game.lastCountdownMs, firstCd1);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), nlohmann::json{{"MatchGuid", "fb-guid-1"}});
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), firstCd1);
-    EXPECT_GT(state->ui.lastCountdownMs.load(), firstCd1);
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, firstCd1);
+    EXPECT_GT(state->game.lastCountdownMs, firstCd1);
 
     // Fallback 2: new match via MatchDestroyed + RoundStarted with no countdown events.
     reducer.Reduce(std::string(Constants::EVT_MATCH_DESTROYED), nlohmann::json{{"MatchGuid", "fb-guid-1"}});
-    EXPECT_EQ(state->ui.firstCountdownOfMatchMs.load(), 0);
+    EXPECT_EQ(state->game.firstCountdownOfMatchMs, 0);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{{"MatchGuid", "fb-guid-2"}});
-    const int64_t firstCd2 = state->ui.firstCountdownOfMatchMs.load();
+    const int64_t firstCd2 = state->game.firstCountdownOfMatchMs;
     EXPECT_GT(firstCd2, firstCd1);
-    EXPECT_EQ(state->ui.lastCountdownMs.load(), firstCd2);
+    EXPECT_EQ(state->game.lastCountdownMs, firstCd2);
 
     // Reset via new GUID arriving on CountdownBegin without MatchCreated.
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), nlohmann::json{{"MatchGuid", "fb-guid-3"}});
-    const int64_t firstCd3 = state->ui.firstCountdownOfMatchMs.load();
+    const int64_t firstCd3 = state->game.firstCountdownOfMatchMs;
     EXPECT_GT(firstCd3, firstCd2);
-    EXPECT_EQ(state->ui.lastGoalMs.load(), 0);
+    EXPECT_EQ(state->game.lastGoalMs, 0);
 }
 
 TEST(TelemetryReducerStats, RejectedOrDuplicateTerminalEventsDoNotRestartVisibilityWindows) {
@@ -494,26 +491,26 @@ TEST(TelemetryReducerStats, RejectedOrDuplicateTerminalEventsDoNotRestartVisibil
     reducer.Reduce(
         std::string(Constants::EVT_MATCH_ENDED),
         nlohmann::json{{"MatchGuid", "vis-term-1"}, {"WinnerTeamNum", 0}});
-    const int64_t endMs = state->ui.lastMatchEndMs.load();
+    const int64_t endMs = state->game.lastMatchEndMs;
     ASSERT_GT(endMs, 0);
 
     // Match-winning goal replay after MatchEnded (e.g. OT golden goal) still sets inGoalReplay
     // for the current match, while stale/other GUIDs are rejected.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{{"MatchGuid", "other-stale-guid"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_END), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     // PodiumStart also clears an active post-MatchEnded goal replay and stamps lastPodiumMs.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     reducer.Reduce(std::string(Constants::EVT_PODIUM_START), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
-    const int64_t podiumMs = state->ui.lastPodiumMs.load();
+    EXPECT_FALSE(state->game.inGoalReplay);
+    const int64_t podiumMs = state->game.lastPodiumMs;
     ASSERT_GE(podiumMs, endMs);
 
     // Duplicate MatchEnded and PodiumStart for the already-finalized match must not overwrite timestamps.
@@ -521,33 +518,33 @@ TEST(TelemetryReducerStats, RejectedOrDuplicateTerminalEventsDoNotRestartVisibil
     reducer.Reduce(
         std::string(Constants::EVT_MATCH_ENDED),
         nlohmann::json{{"MatchGuid", "vis-term-1"}, {"WinnerTeamNum", 0}});
-    EXPECT_EQ(state->ui.lastMatchEndMs.load(), endMs);
+    EXPECT_EQ(state->game.lastMatchEndMs, endMs);
 
     reducer.Reduce(std::string(Constants::EVT_PODIUM_START), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_EQ(state->ui.lastPodiumMs.load(), podiumMs);
-    EXPECT_EQ(state->ui.matchSummaryStartMs.load(), podiumMs);
+    EXPECT_EQ(state->game.lastPodiumMs, podiumMs);
+    EXPECT_EQ(state->game.matchSummaryStartMs, podiumMs);
 
     // Late GoalScored for the finalized match must still be ignored.
     reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_EQ(state->ui.lastGoalMs.load(), 0);
+    EXPECT_EQ(state->game.lastGoalMs, 0);
 
     // MatchDestroyed clears an active post-MatchEnded goal replay, and once inMatch == false
     // any late GoalReplayStart, MatchEnded, or PodiumStart is rejected.
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_TRUE(state->ui.inGoalReplay.load());
+    EXPECT_TRUE(state->game.inGoalReplay);
     reducer.Reduce(std::string(Constants::EVT_MATCH_DESTROYED), nlohmann::json{{"MatchGuid", "vis-term-1"}});
     ASSERT_FALSE(state->game.inMatch);
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     reducer.Reduce(std::string(Constants::EVT_GOAL_REPLAY_START), nlohmann::json{{"MatchGuid", "vis-term-1"}});
-    EXPECT_FALSE(state->ui.inGoalReplay.load());
+    EXPECT_FALSE(state->game.inGoalReplay);
     reducer.Reduce(
         std::string(Constants::EVT_MATCH_ENDED),
         nlohmann::json{{"MatchGuid", "vis-late-guid"}, {"WinnerTeamNum", 0}});
     reducer.Reduce(std::string(Constants::EVT_PODIUM_START), nlohmann::json{{"MatchGuid", "vis-late-guid"}});
-    EXPECT_EQ(state->ui.lastMatchEndMs.load(), endMs);
-    EXPECT_EQ(state->ui.lastPodiumMs.load(), podiumMs);
+    EXPECT_EQ(state->game.lastMatchEndMs, endMs);
+    EXPECT_EQ(state->game.lastPodiumMs, podiumMs);
 }
 
 TEST(TelemetryReducerStats, AuthoritativeUpdateStateCountersOverrideStatfeedAndAbsentFieldsFallBack) {
@@ -810,7 +807,7 @@ TEST(TelemetryReducerStats, FreeplayGoalSurvivesMatchStartAndReturnToMenu) {
 
     {
         std::unique_lock<std::shared_mutex> lock(state->game.mutex);
-        state->clearActiveMatchOnDisconnect();
+        state->game.ClearActiveMatchOnDisconnect();
     }
     reducer.Reduce(std::string(Constants::EVT_MATCH_CREATED), nlohmann::json{{"MatchGuid", "ranked-guid-2"}});
     std::shared_lock<std::shared_mutex> lock(state->game.mutex);
@@ -1138,7 +1135,8 @@ TEST(MatchStateRestructuring, ResetKeepsLifecycleAndSessionData) {
     state.pendingDestroyedMatches.emplace("pending", CapturedMatch{});
     state.finalizedMatchGuids.insert("finalized");
     state.missingGuidAssociationBlockedByReconnect = true;
-    state.matchSummaryStartMs = 123;
+    state.summaryMatchGeneration = 7;
+    state.summarySequence = 3;
     state.score = {2, 1};
     state.roster["local"] = PlayerData{};
     state.lastGoalMs = 99;
@@ -1150,7 +1148,9 @@ TEST(MatchStateRestructuring, ResetKeepsLifecycleAndSessionData) {
     EXPECT_EQ(snapshot.score[0], 0);
     EXPECT_TRUE(snapshot.roster.empty());
     EXPECT_EQ(snapshot.lastGoalMs, 0);
-    EXPECT_EQ(snapshot.matchSummaryStartMs, 123);
+    EXPECT_FALSE(snapshot.summaryMatchGeneration);
+    EXPECT_EQ(snapshot.summarySequence, 3u);
+    EXPECT_EQ(snapshot.hideOverlaySequence, 1u);
     EXPECT_EQ(snapshot.matchGuid, "active-guid");
     EXPECT_EQ(snapshot.activeMatchGeneration, 7);
     EXPECT_EQ(snapshot.sessionTotals.wins, 3);

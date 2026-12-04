@@ -379,7 +379,10 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_nextUpdateCheckPollMs = nowMs + 60 * 1000;
     }
     RebuildVisibleUi(false, (configChanged && !localConfigEcho) || m_deferredSelectRebuild);
-    if (m_state && m_state->ui.showSessionRecap.exchange(false)) ShowInsights(InsightsView::Tab::Recap, true);
+    if (m_snap.live->recapSequence > m_lastRecapSequence && m_insights.Document()) {
+        m_lastRecapSequence = m_snap.live->recapSequence;
+        ShowInsights(InsightsView::Tab::Recap, true);
+    }
     if (m_sessionRecapDismissAtMs && nowMs >= *m_sessionRecapDismissAtMs) HideInsights();
     if (m_insights.IsVisible()) RefreshInsights(false);
     if (m_history.IsVisible()) RefreshHistory(false);
@@ -436,6 +439,17 @@ void RmlUiController::SnapshotState() {
         if (liveSnap && liveSnap->version != m_lastGameVersion) {
             m_lastGameVersion = liveSnap->version;
             m_snap.live = std::move(liveSnap);
+            if (m_snap.live->hideOverlaySequence > m_lastHideOverlaySequence) {
+                m_lastHideOverlaySequence = m_snap.live->hideOverlaySequence;
+                m_state->ui.showOverlay.store(false, std::memory_order_relaxed);
+            }
+            const bool currentSummary = m_snap.live->summaryMatchGeneration == m_snap.live->activeMatchGeneration;
+            if (m_snap.live->summarySequence > m_lastSummarySequence) {
+                m_lastSummarySequence = m_snap.live->summarySequence;
+                m_showMatchSummary = currentSummary;
+            } else if (!currentSummary) {
+                m_showMatchSummary = false;
+            }
         }
     }
     m_state->ui.UpdateRankCategories(m_config, *m_snap.live);
@@ -579,24 +593,14 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     const bool showMenu = m_state && m_state->ui.showMenu.load(std::memory_order_relaxed);
     const bool showOverlay = m_state && m_state->ui.showOverlay.load(std::memory_order_relaxed);
     const bool showSession = m_state && m_state->ui.showSessionView.load(std::memory_order_relaxed);
-    bool showSummary = m_state && m_state->ui.showMatchSummary.load(std::memory_order_relaxed);
-    int64_t summaryEndMs = 0;
-    if (showSummary && m_state) {
-        const int64_t summaryStartMs = EffectiveMatchSummaryStartMs(*m_state);
-        summaryEndMs = summaryStartMs + MatchSummaryDurationMs(m_config);
-        if (nowMs >= summaryEndMs) {
-            m_state->ui.showMatchSummary.store(false, std::memory_order_relaxed);
-            showSummary = false;
-            summaryEndMs = 0;
-        }
-    }
+    const int64_t summaryEndMs = MatchSummaryEndMs(nowMs);
+    const bool showSummary = summaryEndMs != 0;
     const bool dashboardEdit = m_state && m_state->ui.dashboardLayoutEditMode.load(std::memory_order_relaxed);
     const bool editMode = dashboardEdit;
     const bool showGraphView = m_state && m_state->ui.showGraphView.load(std::memory_order_relaxed);
     const bool h2hExpanded = m_state && m_state->ui.h2hExpanded.load(std::memory_order_relaxed);
     const OverlayLayout::VisibilityState visState =
-        m_state ? OverlayLayout::SnapshotVisibilityState(*m_state, editMode)
-                : OverlayLayout::VisibilityState{.editMode = editMode};
+        OverlayLayout::SnapshotVisibilityState(*m_snap.live, showOverlay, editMode);
 
     m_nextVisibilityWakeMs.reset();
     if (!m_config.second_monitor_mode && !showMenu && !editMode) {

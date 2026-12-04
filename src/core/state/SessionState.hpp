@@ -30,7 +30,6 @@ struct UIState {
     // Visibility & UI Flags controlled by InputManager/Overlay Settings
     std::atomic<bool> showOverlay{false}; // Triggered by Tab/LB
     std::atomic<bool> showMenu{false};    // Triggered by F5
-    std::atomic<bool> mmrEnabled{true};
     MmrCategory rosterMmrCategory = MmrCategory::Best;
     MmrCategory graphMmrCategory = MmrCategory::TwoVTwo;
     MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
@@ -42,21 +41,6 @@ struct UIState {
     std::atomic<bool> showGraphView{false};
     std::atomic<int> graphOffset{0};
     std::atomic<int> lifetimeGraphPointCount{0};
-
-    // Auto match summary popup
-    std::atomic<bool> showMatchSummary{false};
-    std::atomic<int64_t> matchSummaryStartMs{0};
-    // Set when a finished session was captured into lastSessionRecap.
-    std::atomic<bool> showSessionRecap{false};
-
-    // Steady-clock millisecond timestamps for event-driven overlay visibility.
-    std::atomic<int64_t> lastMatchStartMs{0};
-    std::atomic<int64_t> firstCountdownOfMatchMs{0};
-    std::atomic<int64_t> lastCountdownMs{0};
-    std::atomic<int64_t> lastGoalMs{0};
-    std::atomic<int64_t> lastMatchEndMs{0};
-    std::atomic<int64_t> lastPodiumMs{0};
-    std::atomic<bool> inGoalReplay{false};
 
     void UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match);
     void SelectRosterCategory(MmrCategory category, uint64_t matchGeneration);
@@ -121,10 +105,5 @@ class SessionState : public std::enable_shared_from_this<SessionState> {
     std::shared_ptr<LiveMatchStore> liveMatch;
     HistoryState history;
 
-    void clearActiveMatchOnDisconnect();
-
-    // Returns whether a recap was captured.
-    bool startNewSessionLocked(int64_t endedAtUnix, stores::HistoryData& data);
-    void syncSessionMmrChangeLocked(stores::HistoryData& data);
     void selectMmrOwnerLocked(const std::string& primaryId, stores::HistoryData& data);
 };

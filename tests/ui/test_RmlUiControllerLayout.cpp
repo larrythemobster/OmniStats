@@ -420,11 +420,11 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     // Trigger FirstCountdown in match: lobby_ranks (AfterEvent FirstCountdown 8s) becomes visible
     // and schedules a wake deadline at firstCountdownMs + 8000 without rendering extra frames in between.
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->liveMatch->Update([](MatchState& ms) {
+    state->liveMatch->Update([nowMs](MatchState& ms) {
         ms.inMatch = true;
+        ms.lastMatchStartMs = nowMs - 500;
+        ms.firstCountdownOfMatchMs = nowMs;
     });
-    state->ui.lastMatchStartMs.store(nowMs - 500);
-    state->ui.firstCountdownOfMatchMs.store(nowMs);
 
     controller.Update(config, false);
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::optional<int64_t>(nowMs + 8000));
@@ -433,8 +433,10 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     EXPECT_FALSE(controller.ShouldRender());
 
     // Once the 8s window expires, the wake deadline clears and lobby_ranks hides.
-    state->ui.lastMatchStartMs.store(nowMs - 10000);
-    state->ui.firstCountdownOfMatchMs.store(nowMs - 8000);
+    state->liveMatch->Update([nowMs](MatchState& ms) {
+        ms.lastMatchStartMs = nowMs - 10000;
+        ms.firstCountdownOfMatchMs = nowMs - 8000;
+    });
     controller.Update(config, false);
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
     EXPECT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), nullptr);
@@ -448,8 +450,11 @@ TEST_F(RmlUiControllerStateTest, FloatingCardsSavedForLargerDisplayStayOnScreen)
 
     auto state = std::make_shared<SessionState>();
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->ui.showMatchSummary.store(true);
-    state->ui.matchSummaryStartMs.store(nowMs);
+    state->liveMatch->Update([nowMs](MatchState& ms) {
+        ms.summarySequence = 1;
+        ms.summaryMatchGeneration = ms.activeMatchGeneration;
+        ms.matchSummaryStartMs = nowMs;
+    });
     state->ui.showSessionView.store(true);
 
     ConfigData config = Config::Read();
@@ -485,11 +490,11 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->liveMatch->Update([](MatchState& ms) {
+    state->liveMatch->Update([nowMs](MatchState& ms) {
         ms.inMatch = true;
+        ms.lastMatchStartMs = nowMs - 500;
+        ms.firstCountdownOfMatchMs = nowMs;
     });
-    state->ui.lastMatchStartMs.store(nowMs - 500);
-    state->ui.firstCountdownOfMatchMs.store(nowMs);
 
     ConfigData config = Config::Read();
     config.second_monitor_mode = false;
@@ -501,8 +506,10 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
 
     // Start an active drag while the deadline expires in the past.
     SimulateOverlayDragStart(controller, "main_stack", 1490.0f, 0.0f);
-    state->ui.lastMatchStartMs.store(nowMs - 10000);
-    state->ui.firstCountdownOfMatchMs.store(nowMs - 9000);
+    state->liveMatch->Update([nowMs](MatchState& ms) {
+        ms.lastMatchStartMs = nowMs - 10000;
+        ms.firstCountdownOfMatchMs = nowMs - 9000;
+    });
     SetVisibilityWakeMs(controller, nowMs - 1000);
     ASSERT_TRUE(controller.ShouldRender());
 

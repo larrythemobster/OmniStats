@@ -119,8 +119,7 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     const bool expanded = m_state && m_state->ui.h2hExpanded.load();
     const int64_t nowMs = SteadyNowMs();
     const OverlayLayout::VisibilityState visState =
-        m_state ? OverlayLayout::SnapshotVisibilityState(*m_state, editMode)
-                : OverlayLayout::VisibilityState{.editMode = editMode};
+        OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay.load(), editMode);
     const bool replayHidden = container.visibility.hideDuringReplay && visState.inReplay;
     auto visible = [&](DashboardLayout::WidgetId widget) {
         if (editMode) return true;
@@ -288,17 +287,21 @@ std::string RmlUiController::RenderOverlayToolbox(bool editMode) {
     return out.str();
 }
 
+int64_t RmlUiController::MatchSummaryEndMs(int64_t nowMs) {
+    if (!m_showMatchSummary) return 0;
+    const int64_t deadline = m_snap.live->matchSummaryStartMs + MatchSummaryDurationMs(m_config);
+    if (nowMs < deadline) return deadline;
+    m_showMatchSummary = false;
+    return 0;
+}
+
 void RmlUiController::RebuildOverlay() {
     if (m_onboarding.IsVisible() || m_config.second_monitor_mode) return;
     std::ostringstream out;
     if (m_config.show_running_indicator) out << "<div class='running-indicator'><span class='win'>●</span> OmniStats</div>";
 
-    if (m_state && m_state->ui.showMatchSummary.load() && m_config.show_match_summary) {
-        const int64_t elapsed = SteadyNowMs() - EffectiveMatchSummaryStartMs(*m_state);
-        if (elapsed < MatchSummaryDurationMs(m_config))
-            out << "<div class='live-special' data-live-special='match-summary'>" << RenderMatchSummary() << "</div>";
-        else
-            m_state->ui.showMatchSummary.store(false);
+    if (m_config.show_match_summary && MatchSummaryEndMs(SteadyNowMs()) != 0) {
+        out << "<div class='live-special' data-live-special='match-summary'>" << RenderMatchSummary() << "</div>";
     }
     if (m_state && m_state->ui.showSessionView.load())
         out << "<div class='live-special' data-live-special='session-view'>" << RenderSessionView() << "</div>";

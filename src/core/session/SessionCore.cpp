@@ -10,7 +10,7 @@
 #include "core/state/SessionState.hpp"
 #include "network/mmr/MmrService.hpp"
 
-SideEffects SessionCore::Process(SessionMessage message) {
+SideEffects SessionCore::Process(SessionMessage&& message) {
     const auto revision = Config::Revision();
     if (revision != m_configRevision) {
         m_settings = ReducerSettings(Config::Read());
@@ -19,6 +19,8 @@ SideEffects SessionCore::Process(SessionMessage message) {
     const auto context = MakeReducerContext(m_settings, message.postedAt.steady, message.postedAt.wall);
     auto& live = *m_state.liveMatch;
     if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&message.payload)) {
+        m_disconnectCount = 0;
+        m_resetAfterDisconnect = false;
         return live.ApplyEvent(*event, context);
     }
     if (auto* confirmation = std::get_if<DestroyedMatchConfirmed>(&message.payload)) {
@@ -28,19 +30,34 @@ SideEffects SessionCore::Process(SessionMessage message) {
     }
 
     const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
-    live.OnTelemetryDisconnected();
-    SideEffects effects;
-    if (disconnect.resetSession || disconnect.closeIfInactive) {
-        m_state.history.Mutate([&](auto& history) {
-            const bool captured = disconnect.resetSession ? live.StartNewSession(context.nowUnix, history)
-                                                          : live.CloseSessionIfInactive(context.nowUnix, history);
-            if (captured) {
-                if (disconnect.resetSession && disconnect.showRecap) m_state.ui.showSessionRecap = true;
-                effects.persistSession = live.GetSnapshot()->lastSessionRecap;
-            }
-        });
+    if (m_disconnectCount < 5) ++m_disconnectCount;
+    const bool closeIfIdle = !m_settings.reset_session_on_close;
+    const bool reset = !closeIfIdle && !m_resetAfterDisconnect && (!disconnect.rlRunning || m_disconnectCount == 5);
+    if (reset) {
+        m_resetAfterDisconnect = true;
+        std::cout << "[SessionCore] Game closed. Resetting session stats.\n";
     }
-    m_state.clearActiveMatchOnDisconnect();
+
+    SideEffects effects;
+    const auto applyDisconnect = [&](MatchState& match, stores::HistoryData* history) {
+        TelemetryReducer::OnTelemetryDisconnected(match);
+        if (history) {
+            const bool captured = reset ? match.StartNewSession(context.nowUnix, history)
+                                        : !match.inMatch && match.CloseIdleSession(context.nowUnix, *history);
+            if (captured) {
+                if (reset && m_settings.show_session_recap_on_close) ++match.recapSequence;
+                effects.persistSession = match.lastSessionRecap;
+            }
+        }
+        match.ClearActiveMatchOnDisconnect();
+    };
+    if (reset || closeIfIdle) {
+        m_state.history.Mutate([&](auto& history) {
+            live.Update([&](MatchState& match) { applyDisconnect(match, &history); });
+        });
+    } else {
+        live.Update([&](MatchState& match) { applyDisconnect(match, nullptr); });
+    }
     effects.pushDiscord = true;
     return effects;
 }

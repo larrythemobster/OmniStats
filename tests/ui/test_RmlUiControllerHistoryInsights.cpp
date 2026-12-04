@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "core/session/SessionCore.hpp"
 #include <sqlite3.h>
 #include <ctime>
 
@@ -9,8 +10,62 @@ TEST_F(RmlUiControllerStateTest, PendingSessionRecapKeepsOverlayDrawn) {
     auto state = std::make_shared<SessionState>();
     RmlUiController controller(state, nullptr);
     EXPECT_FALSE(controller.WantsAttention());
-    state->ui.showSessionRecap.store(true);
+    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
     EXPECT_TRUE(controller.WantsAttention());
+}
+
+TEST_F(RmlUiControllerStateTest, MissedRecapSnapshotsShowOnlyLatestWhileBothSessionsPersist) {
+    using namespace std::chrono_literals;
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    Config::Update([](ConfigData& config) {
+        config.reset_session_on_close = true;
+        config.show_session_recap_on_close = true;
+        config.enable_auto_updates = true;
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    EXPECT_FALSE(controller.WantsAttention());
+
+    SessionCore core(*state);
+    SessionTimestamp stamp{std::chrono::steady_clock::now(), std::chrono::system_clock::time_point(1700000000s)};
+    const auto closeSession = [&](int wins) {
+        state->liveMatch->Update([&](MatchState& match) {
+            match.myPrimaryId = "Steam|1";
+            match.sessionTotals.wins = wins;
+            match.sessionStartedAtUnix = std::chrono::duration_cast<std::chrono::seconds>(stamp.wall.time_since_epoch()).count() - 60;
+        });
+        core.Process({TelemetryEvents::ClockUpdatedSecondsEvent{}, stamp});
+        auto effects = core.Process({TelemetryDisconnected{.rlRunning = false}, stamp});
+        EffectRouter::Route(std::move(effects), db, nullptr, nullptr, nullptr, state);
+        stamp.wall += 1h;
+    };
+    closeSession(2);
+    closeSession(7);
+    EXPECT_TRUE(controller.WantsAttention());
+    controller.Update(Config::Read());
+    controller.Render();
+    auto* insights = InsightsDocument(controller);
+    ASSERT_TRUE(insights->IsVisible());
+    auto* wins = insights->QuerySelector(".recap-record .win");
+    ASSERT_NE(wins, nullptr);
+    EXPECT_EQ(wins->GetInnerRML(), "7");
+    auto* close = insights->QuerySelector("[data-action='insights-close']");
+    ASSERT_NE(close, nullptr);
+    close->DispatchEvent("click", Rml::Dictionary{});
+    controller.Update(Config::Read());
+    EXPECT_FALSE(insights->IsVisible());
+    EXPECT_FALSE(controller.WantsAttention());
+
+    db->StopAndDrain();
+    const auto sessions = db->ListSessions("Steam|1", 0, 10);
+    ASSERT_EQ(sessions.size(), 2u);
+    EXPECT_EQ(sessions[0].totals.wins, 7);
+    EXPECT_EQ(sessions[1].totals.wins, 2);
 }
 
 TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSavedRecap) {
@@ -27,7 +82,7 @@ TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSa
         });
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-        state->ui.showSessionRecap.store(true);
+        state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
         const int64_t openedAt = RmlUiDetail::SteadyNowMs();
         controller.Update(Config::Read(), false);
         controller.Render();
@@ -67,7 +122,7 @@ TEST_F(RmlUiControllerStateTest, LayoutClicksRestartAutomaticRecapTimeoutButHove
     auto state = std::make_shared<SessionState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    state->ui.showSessionRecap.store(true);
+    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
     controller.Update(Config::Read(), false);
     controller.Render();
 
@@ -106,7 +161,7 @@ TEST_F(RmlUiControllerStateTest, ClosingAutomaticRecapClearsTimeoutBeforeManualR
     auto state = std::make_shared<SessionState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    state->ui.showSessionRecap.store(true);
+    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
     controller.Update(Config::Read(), false);
     controller.Render();
     auto* close = InsightsDocument(controller)->QuerySelector("[data-action='insights-close']");
@@ -121,7 +176,7 @@ TEST_F(RmlUiControllerStateTest, ClosingAutomaticRecapClearsTimeoutBeforeManualR
     EXPECT_TRUE(InsightsDocument(controller)->IsVisible());
     EXPECT_FALSE(RecapDismissAt(controller).has_value());
 
-    state->ui.showSessionRecap.store(true);
+    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
     const int64_t reopenedAt = RmlUiDetail::SteadyNowMs();
     controller.Update(Config::Read(), false);
     ASSERT_TRUE(RecapDismissAt(controller).has_value());
@@ -657,9 +712,10 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
         ms.matchSummaryMyTeam = 0;
         ms.matchSummaryWinnerTeam = 1;
         ms.matchSummaryScore = {1, 2};
+        ++ms.summarySequence;
+        ms.summaryMatchGeneration = ms.activeMatchGeneration;
+        ms.matchSummaryStartMs = RmlUiDetail::SteadyNowMs();
     });
-    state->ui.showMatchSummary.store(true);
-    state->ui.matchSummaryStartMs.store(RmlUiDetail::SteadyNowMs());
     controller.Update(Config::Read(), true);
     controller.Render();
     ASSERT_NE(OverlayRoot(controller), nullptr);

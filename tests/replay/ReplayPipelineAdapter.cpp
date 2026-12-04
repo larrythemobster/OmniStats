@@ -171,10 +171,9 @@ namespace omnistats::replay {
 
         // Test-stream marker for a dropped Stats API connection.
         if (eventName == "TelemetryDisconnected" || eventName == "__Disconnect__") {
-            if (ctx.state) {
-                ctx.state->liveMatch->OnTelemetryDisconnected();
-                ctx.state->clearActiveMatchOnDisconnect();
-            }
+            const bool rlRunning = !data.is_object() || data.value("rlRunning", true);
+            auto effects = ctx.core.Process({TelemetryDisconnected{rlRunning}, ctx.timestamp});
+            EffectRouter::Route(std::move(effects), ctx.dbManager, nullptr, ctx.mmrFetcher, nullptr, ctx.state);
             StepSideEffectsSummary discSummary;
             discSummary.hasEffects = true;
             discSummary.eventName = eventName;
@@ -185,7 +184,7 @@ namespace omnistats::replay {
         }
 
         const std::string dataStr = data.is_string() ? data.get<std::string>() : data.dump();
-        const auto event = TelemetryEvents::ParseEventFromJson(eventName, dataStr);
+        auto event = TelemetryEvents::ParseEventFromJson(eventName, dataStr);
         if (!event || !ctx.state) return {};
 
         auto effects = ctx.core.Process({std::move(*event), ctx.timestamp});

@@ -1,6 +1,5 @@
 #include "ui/config/OverlayLayoutConfig.hpp"
-#include "core/state/SessionState.hpp"
-#include "core/state/LiveMatchStore.hpp"
+#include "core/state/LiveMatchSnapshot.hpp"
 #include <algorithm>
 #include <cctype>
 #include <set>
@@ -269,21 +268,15 @@ namespace OverlayLayout {
         layout.containers = validContainers;
     }
 
-    VisibilityState SnapshotVisibilityState(const SessionState& state, bool editMode) noexcept {
-        VisibilityState snap;
-        snap.timestamps.matchStartMs = state.ui.lastMatchStartMs.load(std::memory_order_relaxed);
-        snap.timestamps.firstCountdownMs = state.ui.firstCountdownOfMatchMs.load(std::memory_order_relaxed);
-        snap.timestamps.countdownMs = state.ui.lastCountdownMs.load(std::memory_order_relaxed);
-        snap.timestamps.goalMs = state.ui.lastGoalMs.load(std::memory_order_relaxed);
-        snap.timestamps.matchEndMs = state.ui.lastMatchEndMs.load(std::memory_order_relaxed);
-        snap.timestamps.podiumMs = state.ui.lastPodiumMs.load(std::memory_order_relaxed);
-        snap.keyHeld = state.ui.showOverlay.load(std::memory_order_relaxed);
-        auto liveSnap = state.liveMatch ? state.liveMatch->GetSnapshot() : nullptr;
-        snap.inMatch = liveSnap ? liveSnap->inMatch : false;
-        snap.inReplay = state.ui.inGoalReplay.load(std::memory_order_relaxed);
-        snap.inMenus = !snap.inMatch && !(liveSnap ? liveSnap->inReplay : false);
-        snap.editMode = editMode;
-        return snap;
+    VisibilityState SnapshotVisibilityState(const LiveMatchSnapshot& match, bool keyHeld, bool editMode) noexcept {
+        return {
+            .timestamps = {match.lastMatchStartMs, match.firstCountdownOfMatchMs, match.lastCountdownMs,
+                           match.lastGoalMs, match.lastMatchEndMs, match.lastPodiumMs},
+            .keyHeld = keyHeld,
+            .inMatch = match.inMatch,
+            .inReplay = match.inGoalReplay,
+            .inMenus = !match.inMatch && !match.inReplay,
+            .editMode = editMode};
     }
 
     bool IsVisibilityActive(const ContainerConfig::Visibility& visibility, const VisibilityState& state, int64_t nowMs) noexcept {

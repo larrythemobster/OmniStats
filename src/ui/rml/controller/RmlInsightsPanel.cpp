@@ -38,14 +38,8 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     if (!m_insights.Document()) return;
     // After a reset the live session is empty; the session that just ended is
     // the useful recap.
-    bool showEnded = endedSession;
-    if (!showEnded && m_state && m_snap.live->sessionTotals.wins + m_snap.live->sessionTotals.losses == 0) {
-        if (m_state->liveMatch) {
-            auto liveSnap = m_state->liveMatch->GetSnapshot();
-            showEnded = liveSnap ? liveSnap->lastSessionRecap.valid : false;
-        }
-    }
-    m_insightsShowsEndedSession = showEnded;
+    m_insightsShowsEndedSession = endedSession ||
+                                  (m_snap.live->sessionTotals.wins + m_snap.live->sessionTotals.losses == 0 && m_snap.live->lastSessionRecap.valid);
     m_sessionRecapDismissAtMs = endedSession ? std::optional<int64_t>(SteadyNowMs() + kSessionRecapIdleTimeoutMs) : std::nullopt;
     m_insights.model.ClearArchivedSelection();
     m_insights.model.SetTab(tab);
@@ -105,15 +99,8 @@ void RmlUiController::RefreshInsights(bool force) {
         RefreshInsightsSeason(force, static_cast<int64_t>(std::time(nullptr)));
     if (force || m_lastRecapGameVersion != m_lastGameVersion) {
         m_lastRecapGameVersion = m_lastGameVersion;
-        SessionRecap endedRecap;
-        if (m_state && m_state->liveMatch) {
-            auto liveSnap = m_state->liveMatch->GetSnapshot();
-            if (liveSnap) {
-                endedRecap = liveSnap->lastSessionRecap;
-            }
-        }
         SessionRecap liveRecap{true, 0, m_snap.live->sessionTotals, m_snap.live->sessionGamemodes};
-        m_insights.model.SetLiveAndEndedSession(liveRecap, endedRecap, m_insightsShowsEndedSession);
+        m_insights.model.SetLiveAndEndedSession(liveRecap, m_snap.live->lastSessionRecap, m_insightsShowsEndedSession);
         m_renderDirty = true;
     }
 

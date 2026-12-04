@@ -38,6 +38,4 @@ namespace TelemetryReducerDetail {
     void RecordTerminalMatchGuid(MatchState& state, const std::string& matchGuid);
     void FinalizeCapturedMatch(MatchState& state, CapturedMatch match, int winnerTeam, TelemetryReducer::MatchFinalizeSource source, bool enqueueMmrRefresh, SideEffects& effects, const ReducerContext& ctx);
     bool BuildPostMatchMmrRefresh(const CapturedMatch& match, bool won, PostMatchMmrRefresh& refresh);
-    // MatchState owns the overlay visibility timestamps; the UI mirror is rewritten from it after every event.
-    void PublishUiTimestamps(MatchState& state, SideEffects& effects);
 }

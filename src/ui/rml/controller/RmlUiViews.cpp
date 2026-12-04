@@ -2,15 +2,13 @@
 
 #include <RmlUi/Core/Context.h>
 
+#include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 bool RmlUiController::WantsAttention() const {
-    // A recap captured when Rocket League closed is only opened by Update(),
-    // and the host skips Update() while the window is hidden, so the pending
-    // flag itself has to keep the window drawn.
-    return m_insights.IsVisible() || m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
-           m_accountPromptPending || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt ||
-           DejaVuPromptReady() ||
-           (m_state && m_state->ui.showSessionRecap.load()) || (m_state && m_state->ui.showMenu.load());
+    if (m_insights.IsVisible() || m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
+        m_accountPromptPending || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt ||
+        DejaVuPromptReady() || (m_state && m_state->ui.showMenu.load())) return true;
+    return m_state && m_state->liveMatch && m_state->liveMatch->GetSnapshot()->recapSequence > m_lastRecapSequence;
 }
 
 void RmlUiController::LoadViewDocuments() {

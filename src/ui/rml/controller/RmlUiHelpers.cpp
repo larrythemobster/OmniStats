@@ -653,15 +653,6 @@ namespace RmlUiDetail {
         return options;
     }
 
-    int64_t EffectiveMatchSummaryStartMs(const SessionState& state) noexcept {
-        const int64_t podiumMs = state.ui.lastPodiumMs.load(std::memory_order_relaxed);
-        const int64_t matchStartMs = state.ui.lastMatchStartMs.load(std::memory_order_relaxed);
-        if (podiumMs > 0 && (matchStartMs <= 0 || podiumMs >= matchStartMs)) {
-            return podiumMs;
-        }
-        return state.ui.matchSummaryStartMs.load(std::memory_order_relaxed);
-    }
-
     int64_t MatchSummaryDurationMs(const ConfigData& config) noexcept {
         return static_cast<int64_t>(std::clamp(config.match_summary_seconds, 5, 60)) * 1000LL;
     }

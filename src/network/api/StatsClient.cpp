@@ -3,7 +3,6 @@
 #include <chrono>
 #include <iostream>
 
-#include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "core/session/SessionCore.hpp"
 #include "core/state/SessionState.hpp"
@@ -33,18 +32,12 @@ void StatsClient::Stop() {
 
 void StatsClient::RunLoop() {
     bool errorLogged = false;
-    int disconnectCount = 0;
-    bool resetAfterDisconnect = false;
     while (m_isRunning) {
         try {
-            m_parser.ConnectAndRead([&](const std::string& line) {
+            m_parser.ConnectAndRead([this](const std::string& line) {
                 if (m_recorder) m_recorder->Record(line);
                 try {
-                    if (auto event = TelemetryEvents::ParseWireLine(line)) {
-                        disconnectCount = 0;
-                        resetAfterDisconnect = false;
-                        m_mailbox->Post(std::move(*event));
-                    }
+                    if (auto event = TelemetryEvents::ParseWireLine(line)) m_mailbox->Post(std::move(*event));
                 } catch (const std::exception& e) {
                     std::cout << "[StatsClient] Error processing line: " << e.what() << "\n";
                 } }, [this] { m_state->ui.statsApiConnected.store(true, std::memory_order_relaxed); });
@@ -56,15 +49,7 @@ void StatsClient::RunLoop() {
                 std::cout << "[StatsClient] Connection error: " << e.what() << " (Suppressing further errors until connected)\n";
                 errorLogged = true;
             }
-            ++disconnectCount;
-            const auto conf = Config::Read();
-            const bool reset = conf.reset_session_on_close && !resetAfterDisconnect &&
-                               (disconnectCount >= 5 || !StatsApiConfig::IsRocketLeagueRunning());
-            if (reset) {
-                resetAfterDisconnect = true;
-                std::cout << "[StatsClient] Game closed. Resetting session stats.\n";
-            }
-            m_mailbox->Post(TelemetryDisconnected{reset, !conf.reset_session_on_close, conf.show_session_recap_on_close});
+            m_mailbox->Post(TelemetryDisconnected{.rlRunning = StatsApiConfig::IsRocketLeagueRunning()});
         }
 
         for (int i = 0; i < 30 && m_isRunning; ++i) {

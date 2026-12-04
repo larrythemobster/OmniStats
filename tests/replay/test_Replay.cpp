@@ -147,14 +147,23 @@ namespace omnistats::replay {
     TEST(ReplayHarness, DelayedCorePreservesRecordedTimes) {
         using namespace std::chrono_literals;
         const auto path = FindFixturesDirectory() / "03_ranked_2v2_overtime.wire";
-        const auto immediate = ReplayDriver().ReplayFile(path);
-        const auto delayed = ReplayDriver({.beforeProcess = [] { std::this_thread::sleep_for(5ms); }}).ReplayFile(path);
+        auto records = ReadRecording(path);
+        ASSERT_GE(records.size(), 4u);
+        auto regulation = nlohmann::json::parse(records[1].line);
+        regulation["Data"]["Game"]["TimeSeconds"] = 300;
+        records.insert(records.begin() + 3, TelemetryRecord{1250, regulation.dump()});
+        const auto immediate = ReplayDriver().ReplayRecords(records);
+        const auto delayed = ReplayDriver({.beforeProcess = [] { std::this_thread::sleep_for(5ms); }}).ReplayRecords(records);
         ASSERT_TRUE(immediate.success) << immediate.errorMessage;
         ASSERT_TRUE(delayed.success) << delayed.errorMessage;
         EXPECT_EQ(immediate.savedMatchEndTimes, (std::vector<int64_t>{1700000001500}));
         EXPECT_EQ(delayed.savedMatchEndTimes, immediate.savedMatchEndTimes);
         ASSERT_FALSE(immediate.observedEventTimes.empty());
         EXPECT_EQ(delayed.observedEventTimes, immediate.observedEventTimes);
+        ASSERT_EQ(immediate.savedDurations.size(), 1u);
+        EXPECT_NEAR(immediate.savedDurations[0][0], 300.2, 0.001);
+        EXPECT_NEAR(immediate.savedDurations[0][1], 0.2, 0.001);
+        EXPECT_EQ(delayed.savedDurations, immediate.savedDurations);
         EXPECT_EQ(delayed.goldenObj, immediate.goldenObj);
     }
 
