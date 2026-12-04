@@ -115,7 +115,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     ASSERT_NE(baselinePos, std::string::npos);
     EXPECT_EQ(html.find(baseline, baselinePos + baseline.size()), std::string::npos);
     EXPECT_EQ(html.find("class='graph-line baseline'"), std::string::npos);
-    InputManager::HandleHotKeyAction(*state, InputManager::HotKeyPanLeft, true, false, nullptr);
+    DispatchGraphHotKey(state, InputManager::HotKeyPanLeft);
     EXPECT_EQ(state->ui.graphOffset.load(), 5);
 }
 
@@ -305,7 +305,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
             EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1280, 900, 0.0f, path.wstring(), error)) << error;
         }
 
-        InputManager::HandleHotKeyAction(*state, InputManager::HotKeyLifetimeGraph, true, true, nullptr);
+        DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
         Config::Update([](ConfigData& c) { c.show_session_goals = !c.show_session_goals; }, false);
         controller.Update(Config::Read(), true);
         EXPECT_TRUE(Config::Read().graph_default_lifetime);
@@ -576,14 +576,14 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
     EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::OneVOne);
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
     EXPECT_NE(RenderGraph(controller).find("1020 MMR"), std::string::npos);
-    InputManager::HandleHotKeyAction(*state, InputManager::HotKeyLifetimeGraph, true, false, nullptr);
+    DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
     controller.Update(Config::Read(), false);
     EXPECT_TRUE(state->history.GetSnapshot()->showLifetimeGraph);
     EXPECT_FALSE(Config::Read().graph_default_lifetime);
     graphCard = DashboardRoot(controller)->QuerySelector("[data-widget='mmr-graph']");
     ASSERT_NE(graphCard, nullptr);
     EXPECT_NE(graphCard->GetInnerRML().find("Lifetime (F9)"), std::string::npos);
-    InputManager::HandleHotKeyAction(*state, InputManager::HotKeyLifetimeGraph, true, false, nullptr);
+    DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
     controller.Update(Config::Read(), false);
     EXPECT_FALSE(state->history.GetSnapshot()->showLifetimeGraph);
     EXPECT_TRUE(Config::Read().graph_follow_current_playlist);

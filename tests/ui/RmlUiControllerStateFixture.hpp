@@ -72,6 +72,15 @@ namespace {
 
 class RmlUiControllerStateTest : public ::testing::Test {
   protected:
+    static void DispatchGraphHotKey(const std::shared_ptr<SessionState>& state, InputManager::HotKeyId id) {
+        InputManager input(state);
+        input.StartMessageWindow();
+        ASSERT_TRUE(InputManager::PostHotKey(*input.m_workers, id));
+        MSG message{};
+        ASSERT_TRUE(PeekMessageW(&message, input.m_window, InputManager::HotKeyMessage, InputManager::HotKeyMessage, PM_REMOVE));
+        DispatchMessageW(&message);
+    }
+
     void SetUp() override {
         Storage::InitializeEnvironment();
         OmniNet::ResetUpdateRequiredForTesting();

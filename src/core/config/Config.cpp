@@ -37,6 +37,7 @@ namespace Config {
     static std::condition_variable s_saverCv;
     static std::atomic<bool> s_pendingSave{false};
     static std::atomic<uint64_t> s_revision{1};
+    static std::atomic<HWND> s_revisionNotificationWindow{nullptr};
     static std::atomic<bool> s_saverRunning{false};
     static std::jthread s_saveThread;
     // Set when config.json exists but cannot be read, so defaults never overwrite it.
@@ -59,6 +60,17 @@ namespace Config {
 
     uint64_t Revision() {
         return s_revision.load(std::memory_order_acquire);
+    }
+
+    void SetRevisionNotificationWindow(HWND window) {
+        s_revisionNotificationWindow.store(window);
+    }
+
+    static void PublishRevision() {
+        s_revision.fetch_add(1, std::memory_order_release);
+        if (const auto window = s_revisionNotificationWindow.load()) {
+            PostMessageW(window, RevisionChangedMessage, 0, 0);
+        }
     }
 
     struct SerializedConfig {
@@ -149,7 +161,7 @@ namespace Config {
         for (auto& container : Current.overlay_layout.containers) {
             OverlayLayout::Sanitize(container.visibility);
         }
-        s_revision.fetch_add(1, std::memory_order_release);
+        PublishRevision();
         if (saveToDisk) {
             MarkPendingSave();
         }
@@ -187,7 +199,7 @@ namespace Config {
             Current = ConfigData{};
             secrets.Reset();
             SaveInternal(secrets);
-            s_revision.fetch_add(1, std::memory_order_release);
+            PublishRevision();
             return;
         }
 
@@ -198,7 +210,7 @@ namespace Config {
             ConfigSchema::ResetPreservedThemes();
             Current = ConfigData{};
             secrets.Reset();
-            s_revision.fetch_add(1, std::memory_order_release);
+            PublishRevision();
             return;
         }
         s_writeBlocked = false;
@@ -331,7 +343,7 @@ namespace Config {
             if (needsSave) {
                 MarkPendingSave();
             }
-            s_revision.fetch_add(1, std::memory_order_release);
+            PublishRevision();
             std::cout << "[Config] Loaded config.json successfully.\n";
 
         } catch (const std::exception& e) {
@@ -341,7 +353,7 @@ namespace Config {
             Current = ConfigData{};
             secrets.Reset();
             SaveInternal(secrets);
-            s_revision.fetch_add(1, std::memory_order_release);
+            PublishRevision();
         }
     }
 

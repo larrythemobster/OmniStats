@@ -159,6 +159,9 @@ namespace Config {
     // ConfigData object every render frame when nothing has changed.
     uint64_t Revision();
 
+    inline constexpr UINT RevisionChangedMessage = WM_APP + 0x200;
+    void SetRevisionNotificationWindow(HWND window);
+
     // Safely updates the configuration under an exclusive lock and saves to disk
     void Update(std::function<void(ConfigData&)> fn, bool saveToDisk = true);
 

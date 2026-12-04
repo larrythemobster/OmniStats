@@ -1,7 +1,6 @@
 #include "platform/InputManager.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/SessionState.hpp"
-#include "platform/OverlayHoldState.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
@@ -15,8 +14,8 @@
 #include <cstring>
 #include <mutex>
 #include <stop_token>
+#include <string>
 #include <system_error>
-#include <vector>
 
 namespace {
     constexpr int STICK_DEADZONE = 20000;
@@ -51,46 +50,12 @@ namespace {
 
     struct BindingSnapshot {
         std::array<Binding, static_cast<size_t>(Action::Count)> bindings{};
-        bool showExtraPlaylists = true;
-        bool graphDefaultLifetime = false;
 
         const Binding& operator[](Action action) const {
             return bindings[static_cast<size_t>(action)];
         }
         Binding& operator[](Action action) {
             return bindings[static_cast<size_t>(action)];
-        }
-    };
-
-    struct OwnerEffect {
-        enum Kind { None,
-                    Save,
-                    CloseToolbox,
-                    SaveCategories,
-                    GraphMilestone } kind = None;
-        MmrCategory roster{};
-        MmrCategory graph{};
-
-        void Apply(TelemetryManager* telemetry) const {
-            switch (kind) {
-            case None:
-                break;
-            case Save:
-                Config::RequestSave();
-                break;
-            case CloseToolbox:
-                Config::Update([](ConfigData& c) { c.overlay_layout.toolboxOpen = false; });
-                break;
-            case SaveCategories:
-                Config::Update([this](ConfigData& config) {
-                    config.mmr_category = MmrCategoryToString(roster);
-                    if (!config.graph_follow_current_playlist) config.graph_mmr_category = MmrCategoryToString(graph);
-                });
-                break;
-            case GraphMilestone:
-                if (telemetry) telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
-                break;
-            }
         }
     };
 
@@ -153,24 +118,28 @@ namespace {
                std::strcmp(windowTitle, "Rocket League") == 0;
     }
 
-    OwnerEffect ToggleDashboardEditMode(SessionState& state) {
+    void ToggleDashboardEditMode(SessionState& state) {
         const bool current = state.ui.dashboardLayoutEditMode.load();
         state.ui.dashboardLayoutEditMode.store(!current);
-        return {current ? OwnerEffect::Save : OwnerEffect::CloseToolbox};
+        if (current) {
+            Config::RequestSave();
+        } else {
+            Config::Update([](ConfigData& c) { c.overlay_layout.toolboxOpen = false; });
+        }
     }
 
-    OwnerEffect ToggleSettingsMenu(SessionState& state) {
+    void ToggleSettingsMenu(SessionState& state) {
         const bool showMenu = !state.ui.showMenu.load();
         state.ui.showMenu = showMenu;
         const bool wasEditing = state.ui.dashboardLayoutEditMode.exchange(false);
-        return {!showMenu && wasEditing ? OwnerEffect::Save : OwnerEffect::None};
+        if (!showMenu && wasEditing) Config::RequestSave();
     }
 
-    OwnerEffect HandleEscape(SessionState& state) {
+    void HandleEscape(SessionState& state) {
         const bool wasEditing = state.ui.dashboardLayoutEditMode.exchange(false);
         state.ui.showMenu = false;
         state.ui.showOverlay = false;
-        return {wasEditing ? OwnerEffect::Save : OwnerEffect::None};
+        if (wasEditing) Config::RequestSave();
     }
 
     MmrCategory NextMmrCategory(MmrCategory current, bool showExtraPlaylists) {
@@ -202,12 +171,15 @@ namespace {
         return next == MmrCategory::Best ? MmrCategory::OneVOne : next;
     }
 
-    OwnerEffect CycleMmrCategory(SessionState& state, bool showExtraPlaylists) {
+    void CycleMmrCategory(SessionState& state, bool showExtraPlaylists) {
         const auto nextRoster = NextMmrCategory(state.ui.rosterMmrCategory.load(), showExtraPlaylists);
         state.ui.rosterMmrCategory.store(nextRoster);
         const auto nextGraph = NextGraphMmrCategory(state.ui.graphMmrCategory.load(), showExtraPlaylists);
         state.SelectGraphPlaylist(nextGraph);
-        return {OwnerEffect::SaveCategories, nextRoster, nextGraph};
+        Config::Update([=](ConfigData& config) {
+            config.mmr_category = MmrCategoryToString(nextRoster);
+            if (!config.graph_follow_current_playlist) config.graph_mmr_category = MmrCategoryToString(nextGraph);
+        });
     }
 
     void PanGraph(SessionState& state, int direction) {
@@ -233,13 +205,13 @@ namespace {
         state.ui.graphOffset.store(newOffset);
     }
 
-    OwnerEffect ExpandActiveView(SessionState& state, bool graphDefaultLifetime) {
+    void ExpandActiveView(SessionState& state, bool graphDefaultLifetime, TelemetryManager* telemetry) {
         if (state.ui.showSessionView.load()) {
             if (!state.ui.showGraphView.load()) {
                 state.ui.showGraphView.store(true);
                 state.history.SetShowLifetimeGraph(graphDefaultLifetime);
                 state.ui.graphOffset.store(0);
-                return {OwnerEffect::GraphMilestone};
+                if (telemetry) telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
             } else if (state.history.GetSnapshot()->showLifetimeGraph == graphDefaultLifetime) {
                 state.history.SetShowLifetimeGraph(!graphDefaultLifetime);
                 state.ui.graphOffset.store(0);
@@ -251,7 +223,6 @@ namespace {
         } else if (state.ui.showOverlay.load()) {
             state.ui.h2hExpanded = !state.ui.h2hExpanded;
         }
-        return {};
     }
 
     void ToggleSessionView(SessionState& state, bool graphDefaultLifetime) {
@@ -270,19 +241,23 @@ namespace {
         state.history.Mutate([](auto& history) { history.showLifetimeGraph = !history.showLifetimeGraph; });
         state.ui.graphOffset.store(0);
     }
-    OwnerEffect PerformHotKeyAction(SessionState& state, int id, const BindingSnapshot& bindings) {
+    void PerformHotKeyAction(SessionState& state, int id, bool showExtraPlaylists,
+                             bool graphDefaultLifetime, TelemetryManager* telemetry) {
         switch (id) {
         case InputManager::HotKeyMenu:
-            return ToggleSettingsMenu(state);
+            ToggleSettingsMenu(state);
+            break;
         case InputManager::HotKeyCycle:
-            return CycleMmrCategory(state, bindings.showExtraPlaylists);
+            CycleMmrCategory(state, showExtraPlaylists);
+            break;
         case InputManager::HotKeyExpand:
-            return ExpandActiveView(state, bindings.graphDefaultLifetime);
+            ExpandActiveView(state, graphDefaultLifetime, telemetry);
+            break;
         case InputManager::HotKeySession:
-            ToggleSessionView(state, bindings.graphDefaultLifetime);
+            ToggleSessionView(state, graphDefaultLifetime);
             break;
         case InputManager::HotKeyDashboardEdit:
-            if (state.ui.showMenu.load()) return ToggleDashboardEditMode(state);
+            if (state.ui.showMenu.load()) ToggleDashboardEditMode(state);
             break;
         case InputManager::HotKeyPanLeft:
             PanGraph(state, -1);
@@ -294,18 +269,18 @@ namespace {
             ToggleLifetimeGraph(state);
             break;
         }
-        return {};
     }
 } // namespace
 
 struct InputManager::WorkerState {
-    WorkerState(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry,
-                std::function<void()> beforeGamepadScan)
-        : state(std::move(state)), telemetry(std::move(telemetry)), beforeGamepadScan(std::move(beforeGamepadScan)) {}
+    WorkerState(std::shared_ptr<SessionState> state, WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan)
+        : state(std::move(state)), beforeKeyboardLoop(std::move(beforeKeyboardLoop)),
+          beforeGamepadScan(std::move(beforeGamepadScan)) {}
 
     const std::shared_ptr<SessionState> state;
-    const std::shared_ptr<TelemetryManager> telemetry;
-    const std::function<void()> beforeGamepadScan;
+    const WorkerHook beforeKeyboardLoop;
+    const WorkerHook beforeGamepadScan;
+    HWND window = nullptr;
     std::shared_ptr<WorkerState> retainedOnTimeout;
     std::stop_source stop;
     std::atomic<DWORD> keyboardThreadId{0};
@@ -315,17 +290,22 @@ struct InputManager::WorkerState {
     BindingSnapshot bindings;
     std::condition_variable_any gamepadWake;
     std::mutex gamepadWakeMutex;
-    std::mutex overlayHoldMutex;
-    OverlayHoldState overlayHolds;
-    std::mutex effectsMutex;
-    std::vector<OwnerEffect> effects;
-    std::atomic<bool> overlayMilestonePending{false};
+    struct ControllerStatus {
+        std::string name;
+        bool mapped = false;
+        bool connected = false;
+    };
+    std::mutex controllerStatusMutex;
+    ControllerStatus controllerStatus;
+    std::atomic<bool> requestedOverlayVisible{false};
+    std::atomic_flag overlayRefreshPending{};
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
     std::atomic<HHOOK> hook{nullptr};
     static inline thread_local WorkerState* hookState = nullptr;
     int hookOverlayKey = -1;
     int hookSessionKey = -1;
     int hookMenuKey = -1;
+    bool hookOverlayHeld = false;
     bool sessionKeyDown = false;
     bool menuKeyDown = false;
 
@@ -339,94 +319,116 @@ struct InputManager::WorkerState {
         return bindings;
     }
 
-    template <class ActionHandler>
-    void DispatchEffect(ActionHandler handle) {
-        std::lock_guard lock(effectsMutex);
-        if (stop.stop_requested()) return;
-        const auto effect = handle();
-        if (effect.kind != OwnerEffect::None) effects.push_back(effect);
+    bool Post(UINT msg, WPARAM wParam = 0, LPARAM lParam = 0) const {
+        return !stop.stop_requested() && PostMessageW(window, msg, wParam, lParam);
     }
 
-    void Dispatch(int id, const BindingSnapshot& snapshot) {
-        DispatchEffect([&] { return PerformHotKeyAction(*state, id, snapshot); });
-    }
-
-    void SetOverlayHeld(OverlayHoldSource source, bool held) {
-        std::lock_guard lock(overlayHoldMutex);
-        if (stop.stop_requested()) return;
-        if (held && telemetry && !telemetry->HasMilestone(TelemetryManager::Milestone::OverlayToggle)) {
-            overlayMilestonePending.store(true, std::memory_order_relaxed);
+    void PostControllerStatus(const char* name, bool mapped, bool connected) {
+        if (!state || stop.stop_requested()) return;
+        {
+            std::lock_guard lock(controllerStatusMutex);
+            controllerStatus = {name ? name : "Unknown", mapped, connected};
         }
-        overlayHolds.Set(source, held);
-        if (state && !state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
-            state->ui.showOverlay.store(overlayHolds.Visible(), std::memory_order_relaxed);
-            if (stop.stop_requested()) state->ui.showOverlay.store(false, std::memory_order_relaxed);
+        Post(ControllerStatusMessage);
+    }
+
+    void PostOverlayHeld(OverlayHoldSource source, bool held, bool& postedHeld) {
+        if (held != postedHeld) {
+            if (Post(OverlayHoldMessage, static_cast<WPARAM>(source), held)) postedHeld = held;
+        } else if (state && !state->ui.inputCaptureActive.load(std::memory_order_relaxed) &&
+                   state->ui.showOverlay.load(std::memory_order_relaxed) != requestedOverlayVisible.load() &&
+                   !overlayRefreshPending.test_and_set()) {
+            // Capture and match reset can leave visibility out of sync without a new hold edge.
+            if (!Post(RefreshOverlayMessage)) overlayRefreshPending.clear();
         }
     }
 };
 
-void InputManager::HandleHotKeyAction(SessionState& state, int hotKeyId, bool showExtraPlaylists,
-                                      bool graphDefaultLifetime, TelemetryManager* telemetry) {
-    PerformHotKeyAction(state, hotKeyId, {.showExtraPlaylists = showExtraPlaylists, .graphDefaultLifetime = graphDefaultLifetime}).Apply(telemetry);
+bool InputManager::PostHotKey(const WorkerState& worker, int id, HotKeyScope scope) {
+    return worker.Post(HotKeyMessage, static_cast<WPARAM>(id), static_cast<LPARAM>(scope));
 }
 
 InputManager::InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry)
-    : InputManager(std::move(state), std::move(telemetry), {}) {}
+    : InputManager(std::move(state), std::move(telemetry), {}, {}) {}
 
 InputManager::InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry,
-                           std::function<void()> beforeGamepadScan)
-    : m_workers(std::make_shared<WorkerState>(std::move(state), std::move(telemetry), std::move(beforeGamepadScan))) {
-    g_instance = this;
-}
+                           WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan)
+    : m_workers(std::make_shared<WorkerState>(std::move(state), std::move(beforeKeyboardLoop), std::move(beforeGamepadScan))),
+      m_telemetry(std::move(telemetry)) {}
 
 InputManager::~InputManager() {
     Stop();
 }
 
 void InputManager::Start() {
-    if (m_ownerTimer || m_stopResult == StopResult::TimedOut) return;
-    m_workers->stop = std::stop_source{};
-    m_workers->overlayHolds = {};
-    PublishBindings();
-
-    // The overlay's message pump dispatches this timer even when its window is hidden.
-    m_ownerTimer = SetTimer(nullptr, 0, USER_TIMER_MINIMUM, OnOwnerTimer);
-    if (!m_ownerTimer) throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "SetTimer for InputManager");
-    g_instance = this;
+    if (m_window || m_stopResult == StopResult::TimedOut) return;
+    StartMessageWindow();
 
     SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_Init(SDL_INPUT_FLAGS);
+    m_sdlStarted = true;
 
     m_keyboardThread = std::thread(KeyboardThreadLoop, m_workers);
     m_gamepadThread = std::thread(GamepadThreadLoop, m_workers);
 }
 
+void InputManager::StartMessageWindow() {
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    static const ATOM windowClass = [instance] {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = WindowProc;
+        wc.hInstance = instance;
+        wc.lpszClassName = L"OmniStats.InputManager";
+        const ATOM atom = RegisterClassW(&wc);
+        if (!atom) throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "RegisterClassW for InputManager");
+        return atom;
+    }();
+    m_window = CreateWindowExW(0, MAKEINTRESOURCEW(windowClass), nullptr, 0, 0, 0, 0, 0,
+                               HWND_MESSAGE, nullptr, instance, nullptr);
+    if (!m_window) throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "CreateWindowExW for InputManager");
+
+    g_instance = this;
+    m_workers->window = m_window;
+    m_workers->stop = std::stop_source{};
+    m_workers->requestedOverlayVisible.store(false);
+    m_workers->overlayRefreshPending.clear();
+    m_overlayHolds = {};
+    Config::SetRevisionNotificationWindow(m_window);
+    PublishBindings();
+}
+
 InputManager::StopResult InputManager::Stop() {
     if (g_instance == this) g_instance = nullptr;
-    if (!m_ownerTimer) return m_stopResult;
+    if (!m_window) return m_stopResult;
     const auto deadline = std::chrono::steady_clock::now() + STOP_TIMEOUT;
-    KillTimer(nullptr, m_ownerTimer);
-    m_ownerTimer = 0;
+    Config::SetRevisionNotificationWindow(nullptr);
 
     auto& workers = *m_workers;
     workers.stop.request_stop();
     if (const DWORD id = workers.keyboardThreadId.exchange(0)) PostThreadMessage(id, WM_QUIT, 0, 0);
+    DestroyWindow(m_window);
+    m_window = nullptr;
 
     const bool keyboardStopped = JoinUntil(m_keyboardThread, deadline, "Keyboard", workers.keyboardCall);
     const bool gamepadStopped = JoinUntil(m_gamepadThread, deadline, "Gamepad", workers.gamepadCall);
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
     workers.Unhook();
 #endif
-    if (workers.state) workers.state->ui.showOverlay.store(false, std::memory_order_relaxed);
+    if (workers.state) {
+        auto& ui = workers.state->ui;
+        ui.showOverlay.store(false, std::memory_order_relaxed);
+        ui.controllerIsGameController.store(false);
+        ui.controllerConnected.store(false);
+    }
 
     if (!keyboardStopped || !gamepadStopped) {
-        // Keep SDL and the worker's entire dependency chain alive during process shutdown.
+        // Leave SDL initialized for a worker that may still be inside it.
         workers.retainedOnTimeout = m_workers;
         m_stopResult = StopResult::TimedOut;
-    } else {
-        ApplyPendingEffects();
+    } else if (m_sdlStarted) {
         SDL_QuitSubSystem(SDL_INPUT_FLAGS);
+        m_sdlStarted = false;
     }
     return m_stopResult;
 }
@@ -445,36 +447,77 @@ void InputManager::PublishBindings() {
     snapshot[Action::PanLeft] = {conf.key_graph_pan_left, conf.gamepad_graph_pan_left, conf.gamepad_graph_pan_left_raw, conf.gamepad_graph_pan_left_raw_button};
     snapshot[Action::PanRight] = {conf.key_graph_pan_right, conf.gamepad_graph_pan_right, conf.gamepad_graph_pan_right_raw, conf.gamepad_graph_pan_right_raw_button};
     snapshot[Action::Lifetime].key = conf.key_lifetime_graph;
-    snapshot.showExtraPlaylists = conf.show_extra_playlists;
-    snapshot.graphDefaultLifetime = conf.graph_default_lifetime;
+    m_showExtraPlaylists = conf.show_extra_playlists;
+    m_graphDefaultLifetime = conf.graph_default_lifetime;
 
     std::lock_guard lock(m_workers->bindingsMutex);
     m_workers->bindings = snapshot;
     m_cachedConfigRevision = revision;
 }
 
-void InputManager::ApplyPendingEffects() {
-    auto& workers = *m_workers;
-    std::vector<OwnerEffect> effects;
-    {
-        std::unique_lock lock(workers.effectsMutex, std::defer_lock);
-        if (!m_ownerTimer)
-            lock.lock();
-        else if (!lock.try_lock())
-            return;
-        effects.swap(workers.effects);
-    }
-    for (const auto& effect : effects)
-        effect.Apply(workers.telemetry.get());
-    if (workers.overlayMilestonePending.exchange(false)) {
-        workers.telemetry->RecordMilestone(TelemetryManager::Milestone::OverlayToggle);
+void InputManager::RefreshOverlay() {
+    if (const auto& state = m_workers->state; state && !state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
+        state->ui.showOverlay.store(m_overlayHolds.Visible(), std::memory_order_relaxed);
     }
 }
 
-void CALLBACK InputManager::OnOwnerTimer(HWND, UINT, UINT_PTR timerId, DWORD) {
-    if (auto* owner = g_instance; owner && timerId == owner->m_ownerTimer) {
-        owner->ApplyPendingEffects();
+LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* owner = g_instance;
+    if (!owner || window != owner->m_window) return DefWindowProcW(window, msg, wParam, lParam);
+
+    auto& worker = *owner->m_workers;
+    switch (msg) {
+    case Config::RevisionChangedMessage:
         owner->PublishBindings();
+        return 0;
+    case OverlayHoldMessage:
+        owner->m_overlayHolds.Set(static_cast<OverlayHoldSource>(wParam), lParam != 0);
+        worker.requestedOverlayVisible.store(owner->m_overlayHolds.Visible());
+        owner->RefreshOverlay();
+        if (lParam && owner->m_telemetry) owner->m_telemetry->RecordMilestone(TelemetryManager::Milestone::OverlayToggle);
+        return 0;
+    case RefreshOverlayMessage:
+        owner->RefreshOverlay();
+        worker.overlayRefreshPending.clear();
+        return 0;
+    case CaptureKeyMessage:
+        if (worker.state && worker.state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
+            worker.state->ui.lastKeyboardKeyPressed.store(static_cast<int>(wParam));
+        }
+        return 0;
+    case ControllerButtonsMessage:
+        if (worker.state && (HIWORD(wParam) || !worker.state->ui.inputCaptureActive.load(std::memory_order_relaxed))) {
+            auto& ui = worker.state->ui;
+            if (const int mapped = LOWORD(wParam)) ui.lastControllerButtonPressed.store(mapped - 1);
+            if (lParam) ui.lastRawControllerButtonPressed.store(static_cast<int>(lParam) - 1);
+        }
+        return 0;
+    case ControllerStatusMessage:
+        if (worker.state) {
+            auto& ui = worker.state->ui;
+            std::scoped_lock lock(worker.controllerStatusMutex, ui.controllerDebugMutex);
+            const auto& status = worker.controllerStatus;
+            ui.controllerDebugName = status.name;
+            ui.controllerIsGameController.store(status.mapped);
+            ui.controllerConnected.store(status.connected);
+        }
+        return 0;
+    case HotKeyMessage:
+        if (worker.state && !worker.state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
+            auto& state = *worker.state;
+            const auto scope = static_cast<HotKeyScope>(lParam);
+            if (scope == HotKeyScope::Overlay && !state.ui.showOverlay.load()) return 0;
+            if (scope == HotKeyScope::Graph && !state.ui.showGraphView.load()) return 0;
+            if (wParam == EscapeHotKey) {
+                HandleEscape(state);
+            } else {
+                PerformHotKeyAction(state, static_cast<int>(wParam), owner->m_showExtraPlaylists,
+                                    owner->m_graphDefaultLifetime, owner->m_telemetry.get());
+            }
+        }
+        return 0;
+    default:
+        return DefWindowProcW(window, msg, wParam, lParam);
     }
 }
 
@@ -493,7 +536,7 @@ bool InputManager::HandleWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     if (msg == WM_KEYDOWN && wParam == VK_ESCAPE && state.ui.showMenu.load()) {
-        HandleEscape(state).Apply(nullptr);
+        HandleEscape(state);
         return true;
     }
 
@@ -504,6 +547,8 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
     auto& w = *workers;
     const auto stop = w.stop.get_token();
     auto& call = w.keyboardCall;
+    if (w.beforeKeyboardLoop) call.Run("keyboard test hook", [&] { w.beforeKeyboardLoop(w, stop); });
+    if (stop.stop_requested()) return;
     MSG msg;
     call.Run("PeekMessage (queue creation)", PeekMessage, &msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
     // Publish only after the message queue exists. The exchange also pairs with Stop if it won the race.
@@ -514,6 +559,8 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
     }
 
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
+    w.hookOverlayKey = w.hookSessionKey = w.hookMenuKey = -1;
+    w.hookOverlayHeld = w.sessionKeyDown = w.menuKeyDown = false;
     WorkerState::hookState = &w;
     const HHOOK hook = call.Run("SetWindowsHookEx", SetWindowsHookEx, WH_KEYBOARD_LL, LowLevelKeyboardProc,
                                 GetModuleHandle(nullptr), 0);
@@ -535,6 +582,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
     int registeredPanRightKey = -1;
     int registeredLifetimeKey = -1;
     bool registeredDashboardEdit = false;
+    bool overlayHeld = false;
     auto unregisterRegisteredHotkeys = [&]() {
         call.Run("UnregisterHotKey", [&] {
             UnregisterHotKey(nullptr, HotKeyMenu);
@@ -631,7 +679,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
             }
             if (msg.message == WM_HOTKEY) {
                 if (w.state && !w.state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
-                    call.Run("hotkey action", [&] { w.Dispatch(static_cast<int>(msg.wParam), bindings); });
+                    call.Run("post hotkey", [&] { PostHotKey(w, static_cast<int>(msg.wParam)); });
                 }
             } else {
                 TranslateMessage(&msg);
@@ -651,7 +699,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
                                       (call.Run("GetAsyncKeyState", GetAsyncKeyState, VK_MENU) & 0x8000) == 0 &&
                                       keyOverlay > 0 && keyOverlay < 256 &&
                                       (call.Run("GetAsyncKeyState", GetAsyncKeyState, keyOverlay) & 0x8000) != 0;
-            call.Run("overlay hold", [&] { w.SetOverlayHeld(OverlayHoldSource::Keyboard, keyboardHeld); });
+            call.Run("post overlay hold", [&] { w.PostOverlayHeld(OverlayHoldSource::Keyboard, keyboardHeld, overlayHeld); });
         }
 
         // The overlay key is polled, so this wait bounds how late a press or release is seen.
@@ -676,14 +724,15 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
         auto& st = *w->state;
         const DWORD vk = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam)->vkCode;
         const bool keyDown = wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN;
-        if (keyDown) st.ui.lastKeyboardKeyPressed.store(static_cast<int>(vk));
+        const bool capturing = st.ui.inputCaptureActive.load(std::memory_order_relaxed);
+        if (keyDown && capturing) w->Post(CaptureKeyMessage, vk);
 
         const auto bindings = w->ReadBindings();
         const auto key = [&](Action action) { return static_cast<DWORD>(bindings[action].key); };
-        const auto dispatch = [&](int id) { w->Dispatch(id, bindings); };
+        const auto dispatch = [&](int id) { PostHotKey(*w, id); };
         const auto keyOverlay = key(Action::Overlay);
         if (static_cast<DWORD>(w->hookOverlayKey) != keyOverlay) {
-            w->SetOverlayHeld(OverlayHoldSource::Keyboard, false);
+            w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
             w->hookOverlayKey = bindings[Action::Overlay].key;
         }
         if (w->hookSessionKey != bindings[Action::Session].key) {
@@ -694,25 +743,23 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
             w->menuKeyDown = false;
             w->hookMenuKey = bindings[Action::Menu].key;
         }
-        if (st.ui.inputCaptureActive.load(std::memory_order_relaxed)) {
+        if (capturing) {
             w->sessionKeyDown = false;
             w->menuKeyDown = false;
-            if (vk == keyOverlay && !keyDown) w->SetOverlayHeld(OverlayHoldSource::Keyboard, false);
+            if (vk == keyOverlay && !keyDown) w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
             return;
         }
         if (vk == keyOverlay) {
             const bool isAltDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
-            w->SetOverlayHeld(OverlayHoldSource::Keyboard, keyDown && !isAltDown);
+            w->PostOverlayHeld(OverlayHoldSource::Keyboard, keyDown && !isAltDown, w->hookOverlayHeld);
             return;
         }
         if (wParam == WM_KEYDOWN) {
             if (vk == key(Action::Cycle)) dispatch(HotKeyCycle);
             if (vk == key(Action::Expand)) dispatch(HotKeyExpand);
             if (vk == key(Action::Lifetime)) dispatch(HotKeyLifetimeGraph);
-            if (st.ui.showGraphView.load()) {
-                if (vk == key(Action::PanLeft)) dispatch(HotKeyPanLeft);
-                if (vk == key(Action::PanRight)) dispatch(HotKeyPanRight);
-            }
+            if (vk == key(Action::PanLeft)) PostHotKey(*w, HotKeyPanLeft, HotKeyScope::Graph);
+            if (vk == key(Action::PanRight)) PostHotKey(*w, HotKeyPanRight, HotKeyScope::Graph);
         }
         if (vk == key(Action::Session)) {
             if (keyDown && !w->sessionKeyDown) dispatch(HotKeySession);
@@ -723,10 +770,10 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
             w->menuKeyDown = keyDown;
         }
         if (wParam == WM_KEYDOWN) {
-            if (vk == 'E' && st.ui.showMenu.load() && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) {
+            if (vk == 'E' && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) {
                 dispatch(HotKeyDashboardEdit);
             }
-            if (vk == VK_ESCAPE) w->DispatchEffect([&] { return HandleEscape(st); });
+            if (vk == VK_ESCAPE) dispatch(EscapeHotKey);
         }
     });
     return w->keyboardCall.Run("CallNextHookEx", CallNextHookEx, nullptr, nCode, wParam, lParam);
@@ -744,23 +791,19 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
     bool prevControllerStates[MAX_TRACKED_BUTTONS] = {false};
     bool prevRawControllerStates[256] = {false};
     bool prevFallbackStates[256] = {false};
+    bool overlayHeld = false;
+    int lastReportedMapped = -1;
+    int lastReportedRaw = -1;
 
     auto resetPreviousStates = [&]() {
         std::fill_n(prevControllerStates, MAX_TRACKED_BUTTONS, false);
         std::fill_n(prevRawControllerStates, 256, false);
         std::fill_n(prevFallbackStates, 256, false);
+        lastReportedMapped = lastReportedRaw = -1;
     };
 
-    auto updateDebugInfo = [&](const char* name, bool isGameController, bool connected) {
-        if (w.state) {
-            auto& ui = w.state->ui;
-            ui.controllerIsGameController.store(isGameController);
-            ui.controllerConnected.store(connected);
-            {
-                std::lock_guard<std::mutex> lock(ui.controllerDebugMutex);
-                ui.controllerDebugName = name ? name : "Unknown";
-            }
-        }
+    auto updateDebugInfo = [&](const char* name, bool mapped, bool connected) {
+        w.PostControllerStatus(name, mapped, connected);
     };
 
     while (!stop.stop_requested()) {
@@ -768,7 +811,7 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
 
         if (controller == nullptr && fallbackJoystick == nullptr && now - lastScan >= std::chrono::seconds(2)) {
             lastScan = now;
-            if (w.beforeGamepadScan) call.Run("simulated joystick scan", [&w] { w.beforeGamepadScan(); });
+            if (w.beforeGamepadScan) call.Run("simulated joystick scan", [&] { w.beforeGamepadScan(w, stop); });
             if (stop.stop_requested()) break;
             // Device indices stay valid only while the joystick list is locked.
             call.Run("SDL_LockJoysticks", SDL_LockJoysticks);
@@ -804,6 +847,18 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
             auto& st = w.state;
             const auto bindings = call.Run("bindings snapshot", [&] { return w.ReadBindings(); });
             const bool inputCaptureActive = st->ui.inputCaptureActive.load(std::memory_order_relaxed);
+            auto reportButtons = [&](int mapped, int raw) {
+                const bool reportMapped = mapped >= 0 && (mapped != lastReportedMapped ||
+                                                          (inputCaptureActive && mapped != st->ui.lastControllerButtonPressed.load()));
+                const bool reportRaw = raw >= 0 && (raw != lastReportedRaw ||
+                                                    (inputCaptureActive && raw != st->ui.lastRawControllerButtonPressed.load()));
+                if ((reportMapped || reportRaw) &&
+                    w.Post(ControllerButtonsMessage, MAKEWPARAM(reportMapped ? mapped + 1 : 0, inputCaptureActive),
+                           reportRaw ? raw + 1 : 0)) {
+                    if (reportMapped) lastReportedMapped = mapped;
+                    if (reportRaw) lastReportedRaw = raw;
+                }
+            };
             auto dispatchButtons = [&](const bool* current, const bool* previous, int count,
                                        const bool* raw, const bool* previousRaw) {
                 auto held = [&](Action action, bool previousState) {
@@ -816,22 +871,17 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     return states[index];
                 };
                 auto pressed = [&](Action action) { return held(action, false) && !held(action, true); };
-                w.SetOverlayHeld(OverlayHoldSource::Gamepad, !inputCaptureActive && held(Action::Overlay, false));
+                w.PostOverlayHeld(OverlayHoldSource::Gamepad, !inputCaptureActive && held(Action::Overlay, false), overlayHeld);
                 if (inputCaptureActive || stop.stop_requested()) return;
-                const bool overlayVisible = st->ui.showOverlay.load();
-                auto dispatch = [&](Action action, int id) {
-                    if (pressed(action)) w.Dispatch(id, bindings);
+                auto dispatch = [&](Action action, int id, HotKeyScope scope = HotKeyScope::Always) {
+                    if (pressed(action)) PostHotKey(w, id, scope);
                 };
-                if (overlayVisible) {
-                    dispatch(Action::Cycle, HotKeyCycle);
-                    dispatch(Action::Expand, HotKeyExpand);
-                    dispatch(Action::Session, HotKeySession);
-                }
+                dispatch(Action::Cycle, HotKeyCycle, HotKeyScope::Overlay);
+                dispatch(Action::Expand, HotKeyExpand, HotKeyScope::Overlay);
+                dispatch(Action::Session, HotKeySession, HotKeyScope::Overlay);
                 dispatch(Action::Menu, HotKeyMenu);
-                if (st->ui.showGraphView.load()) {
-                    dispatch(Action::PanLeft, HotKeyPanLeft);
-                    dispatch(Action::PanRight, HotKeyPanRight);
-                }
+                dispatch(Action::PanLeft, HotKeyPanLeft, HotKeyScope::Graph);
+                dispatch(Action::PanRight, HotKeyPanRight, HotKeyScope::Graph);
             };
 
             if (controller != nullptr) {
@@ -848,11 +898,13 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
 
                     bool currentStates[MAX_TRACKED_BUTTONS] = {false};
                     bool currentRawControllerStates[256] = {false};
+                    int lastMapped = -1;
+                    int lastRaw = -1;
 
                     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && b < MAX_TRACKED_BUTTONS && !stop.stop_requested(); ++b) {
                         currentStates[b] = call.Run("SDL_GameControllerGetButton", SDL_GameControllerGetButton,
                                                     controller, static_cast<SDL_GameControllerButton>(b)) != 0;
-                        if (currentStates[b]) st->ui.lastControllerButtonPressed.store(b);
+                        if (currentStates[b]) lastMapped = b;
                     }
 
                     const auto axis = [&](SDL_GameControllerAxis a) {
@@ -874,7 +926,7 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     currentStates[GAMEPAD_STICK_RS_RIGHT] = rx > STICK_DEADZONE;
 
                     for (int i = GAMEPAD_STICK_LS_UP; i <= GAMEPAD_STICK_RS_RIGHT; ++i) {
-                        if (currentStates[i]) st->ui.lastControllerButtonPressed.store(i);
+                        if (currentStates[i]) lastMapped = i;
                     }
 
                     SDL_Joystick* rawJoystick = call.Run("SDL_GameControllerGetJoystick", SDL_GameControllerGetJoystick, controller);
@@ -884,11 +936,12 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     for (int b = 0; b < rawButtonCount && b < 256 && !stop.stop_requested(); ++b) {
                         if (call.Run("SDL_JoystickGetButton", SDL_JoystickGetButton, rawJoystick, b)) {
                             currentRawControllerStates[b] = true;
-                            st->ui.lastRawControllerButtonPressed.store(b);
+                            lastRaw = b;
                         }
                     }
 
                     if (stop.stop_requested()) break;
+                    reportButtons(lastMapped, lastRaw);
                     call.Run("gamepad action", dispatchButtons, currentStates, prevControllerStates,
                              MAX_TRACKED_BUTTONS, currentRawControllerStates, prevRawControllerStates);
                     std::copy_n(currentStates, MAX_TRACKED_BUTTONS, prevControllerStates);
@@ -908,15 +961,14 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     const int numButtons = call.Run("SDL_JoystickNumButtons", SDL_JoystickNumButtons, fallbackJoystick);
 
                     bool currentStates[256] = {false};
+                    int lastRaw = -1;
                     for (int b = 0; b < numButtons && b < 256 && !stop.stop_requested(); ++b) {
                         currentStates[b] = call.Run("SDL_JoystickGetButton", SDL_JoystickGetButton, fallbackJoystick, b) != 0;
-                        if (currentStates[b]) {
-                            st->ui.lastControllerButtonPressed.store(b);
-                            st->ui.lastRawControllerButtonPressed.store(b);
-                        }
+                        if (currentStates[b]) lastRaw = b;
                     }
 
                     if (stop.stop_requested()) break;
+                    reportButtons(lastRaw, lastRaw);
                     call.Run("gamepad action", dispatchButtons, currentStates, prevFallbackStates,
                              256, currentStates, prevFallbackStates);
                     std::copy_n(currentStates, 256, prevFallbackStates);
@@ -924,7 +976,7 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
             }
         }
         const bool hasController = controller != nullptr || fallbackJoystick != nullptr;
-        if (!hasController) call.Run("overlay hold", [&] { w.SetOverlayHeld(OverlayHoldSource::Gamepad, false); });
+        if (!hasController) call.Run("post overlay hold", [&] { w.PostOverlayHeld(OverlayHoldSource::Gamepad, false, overlayHeld); });
         const auto sleepDuration = hasController ? std::chrono::milliseconds(16) : std::chrono::milliseconds(250);
         std::unique_lock lock(w.gamepadWakeMutex);
         call.Run("gamepad wake wait", [&] { w.gamepadWake.wait_for(lock, stop, sleepDuration, [] { return false; }); });
@@ -932,8 +984,4 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
 
     if (controller) call.Run("SDL_GameControllerClose", SDL_GameControllerClose, controller);
     if (fallbackJoystick) call.Run("SDL_JoystickClose", SDL_JoystickClose, fallbackJoystick);
-    if (w.state) {
-        w.state->ui.controllerIsGameController.store(false);
-        w.state->ui.controllerConnected.store(false);
-    }
 }
