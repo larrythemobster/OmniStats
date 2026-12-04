@@ -1,5 +1,7 @@
 #include "RmlUiControllerStateFixture.hpp"
 
+#include <future>
+
 #include "app/App.hpp"
 #include "core/config/AppVersion.hpp"
 #include "core/session/SessionCore.hpp"
@@ -10,6 +12,19 @@
 #include "network/api/StatsClient.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "ui/Overlay.hpp"
+
+namespace {
+    class CapturePostMatchRequest final : public ITrackerRankProvider {
+      public:
+        TrackerFetchResult FetchProfile(const MMRRequest& req) override {
+            if (req.reason != MMRRequestReason::PostMatch) return {.failure = TrackerFetchFailure::Unsupported};
+            dispatched.set_value(req);
+            return {.failure = TrackerFetchFailure::Http, .statusCode = 429, .retryAfterSeconds = 60};
+        }
+
+        std::promise<MMRRequest> dispatched;
+    };
+}
 
 class ConsentStartupTest : public RmlUiControllerStateTest {
   protected:
@@ -26,10 +41,12 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         app.StartConsentedServicesAsync();
     }
 
-    std::shared_ptr<SessionMailbox> StartLocalServices(App& app) {
+    std::shared_ptr<SessionMailbox> StartLocalServices(App& app, std::shared_ptr<ITrackerRankProvider> tracker) {
         auto& state = app.m_state;
         auto& db = app.m_dbManager;
-        app.m_mmrFetcher = std::make_shared<MmrService>(state, db);
+        MmrTimings timings;
+        timings.postMatchInitialDelay = std::chrono::milliseconds{0};
+        app.m_mmrFetcher = std::make_shared<MmrService>(state, nullptr, nullptr, std::move(tracker), timings);
         app.m_mmrFetcher->Start();
         app.m_accountManager = std::make_shared<AccountManagerService>(db, app.m_mmrFetcher);
         app.m_accountManager->Start();
@@ -38,13 +55,16 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         app.m_sessionCore->Start();
         auto mailbox = app.m_sessionCore->Mailbox();
         app.m_statsClient = std::make_unique<StatsClient>(state, mailbox);
-        app.m_statsClient->Start();
         app.m_inputManager = std::make_unique<InputManager>(state);
         app.m_inputManager->Start();
         app.m_uploader = std::make_unique<ReplayUploader>(state, db, app.m_telemetryManager);
         app.m_uploader->Start();
         app.m_overlay = std::make_unique<Overlay>(state);
         return mailbox;
+    }
+
+    void StartStatsClient(App& app) {
+        app.m_statsClient->Start();
     }
 };
 
@@ -87,7 +107,7 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     using namespace std::chrono_literals;
     Config::Update([](ConfigData& c) {
         c.host = "not_an_ip";
-        c.enable_mmr_tracking = false;
+        c.enable_mmr_tracking = true;
         c.custom_api_enabled = false;
         c.auto_upload_replays = false;
         c.auto_save_replays = false;
@@ -101,16 +121,26 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     App app;
     SetServices(app, state, db);
     StartAfterConsent(app);
-    const auto mailbox = StartLocalServices(app);
-    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
-        INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
-        VALUES (1, '2026-01-01', 1, 'previously-saved-match', '1v1');
-        INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr)
-        VALUES (1, 'Steam|1', 'Hero', 0, 1200);
-    )",
-                           nullptr, nullptr, nullptr),
-              SQLITE_OK);
-    ASSERT_TRUE(mailbox->Post(DestroyedMatchConfirmed{"previously-saved-match", true, {{"previously-saved-match", "Steam|1", 1210, false}}}));
+    constexpr auto account = "Steam|76561198000000001";
+    constexpr auto guid = "destroyed-before-app-shutdown";
+    state->liveMatch->Update([&](MatchState& match) {
+        match.myPrimaryId = account;
+        match.roster[account] = PlayerData{.primaryId = account, .name = "Hero", .team = 0, .playlists = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}};
+    });
+    auto tracker = std::make_shared<CapturePostMatchRequest>();
+    auto dispatched = tracker->dispatched.get_future();
+    const auto mailbox = StartLocalServices(app, tracker);
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchCreatedEvent{guid}));
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::UpdateStateEvent{
+        .arena = "stadium_p", .matchGuid = guid, .playlistId = 10, .teamScores = {2, 2}, .hasTeamScores = true, .teamScorePresent = {true, true}, .players = {{.primaryId = account, .name = "Hero", .team = 0}, {.primaryId = "Epic|opponent", .name = "Opponent", .team = 1}}}));
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::RoundStartedEvent{guid}));
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchDestroyedEvent{.matchGuid = guid}));
+    ASSERT_EQ(dispatched.wait_for(2s), std::future_status::ready);
+    auto request = dispatched.get();
+    ASSERT_EQ(request.previousMmr, 1200);
+    ASSERT_EQ(request.previousMatches, 50);
+    ASSERT_TRUE(mailbox->Post(PostMatchResult{std::move(request), 1210, 51}));
+    StartStatsClient(app);
     db->AsyncSetSetting("app-shutdown-barrier", "persisted");
     const auto started = std::chrono::steady_clock::now();
     app.Stop();
@@ -118,11 +148,14 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
     EXPECT_LT(elapsed, 5s);
     EXPECT_FALSE(mailbox->Post(TelemetryEvents::MatchCreatedEvent{"after-stop"}));
-    EXPECT_EQ(mailbox->GetMetrics().messages[SessionMailbox::DestroyedConfirmationType].count, 1u);
+    EXPECT_EQ(mailbox->GetMetrics().messages[SessionMailbox::PostMatchResultType].count, 1u);
     EXPECT_EQ(db->GetSetting("app-shutdown-barrier"), "persisted");
     sqlite3_stmt* stmt = nullptr;
-    ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(), "SELECT mmr FROM MatchPlayers WHERE match_id = 1", -1, &stmt, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(), "SELECT mmr FROM MatchPlayers WHERE match_id = 1 AND primary_id = ?",
+                                 -1, &stmt, nullptr),
+              SQLITE_OK);
     const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rating(stmt, sqlite3_finalize);
+    sqlite3_bind_text(stmt, 1, account, -1, SQLITE_STATIC);
     ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
     EXPECT_EQ(sqlite3_column_int(stmt, 0), 1210);
     db->AsyncSetSetting("app-shutdown-barrier", "after-stop");

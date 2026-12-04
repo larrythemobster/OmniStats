@@ -21,7 +21,6 @@ namespace MmrPublisher {
         bool won = false;
         bool provisional = false;
         bool valueEstimated = false;
-        bool databaseRowUpdated = false;
         bool inSession = true;
         uint64_t sessionGeneration = 0;
     };
@@ -49,7 +48,6 @@ namespace MmrPublisher {
         int sessionStartMmr = 0;
         int matchesPlayed = -1;
         bool won = false;
-        bool databaseRowUpdated = false;
         bool replaceExisting = false;
     };
 

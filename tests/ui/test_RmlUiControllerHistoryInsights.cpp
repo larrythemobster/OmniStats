@@ -369,7 +369,7 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummar
               TrackedAccountInsertResult::Inserted);
     ASSERT_TRUE(db->SaveTrackedAccountRewards(account, 20, 4, 7, now - 1));
 
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto worker = std::make_shared<WorkQueue>();
     auto accounts = std::make_shared<AccountManagerService>(db, fetcher, [now] { return now; }, worker);
     accounts->Start();
@@ -397,7 +397,6 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummar
     NormalizedProfileResult profile;
     profile.seasonRewards = SeasonRewards{4, 8};
     fetcher->PublishProfileResult(*request, profile);
-    fetcher->FinishRequest(*request);
     worker->Drain();
 
     RefreshSeasonAt(controller, now);

@@ -458,21 +458,19 @@ namespace omnistats::replay {
         }
 
         auto trackerProvider = std::make_shared<TrnRankProvider>(std::make_shared<OfflineHttpClient>());
-        auto mmrFetcher = std::make_shared<MmrService>(state, dbManager, nullptr, nullptr, trackerProvider);
+        auto mmrFetcher = std::make_shared<MmrService>(state, nullptr, nullptr, trackerProvider);
 
         SessionCore core(*state);
+        ScriptedRanks ranks(core, *state);
         ReplayPipelineContext ctx{
             .state = state,
             .dbManager = dbManager,
             .mmrFetcher = mmrFetcher,
             .core = core,
+            .ranks = ranks,
             .timestamp = {}};
 
         std::vector<StepSideEffectsSummary> emittedEffects;
-        mmrFetcher->SetDestroyedMatchConfirmationCallback([&](DestroyedMatchConfirmed confirmation) {
-            auto step = ConfirmDestroyedMatch(ctx, std::move(confirmation));
-            if (step.hasEffects) emittedEffects.push_back(std::move(step));
-        });
 
         int64_t currentClockMs = 0;
         for (const auto& rec : records) {

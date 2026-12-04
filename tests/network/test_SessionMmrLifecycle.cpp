@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "network/mmr/MmrService.hpp"
+#include "ScriptedRanks.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/config/Config.hpp"
@@ -30,13 +31,20 @@ namespace {
         void SetUp() override {
             originalConfig = Config::Read();
             Config::Update([](ConfigData& config) { config.enable_mmr_tracking = true; }, false);
-            state = std::make_shared<SessionState>();
-            fetcher = std::make_shared<MmrService>(state);
-            state->liveMatch->SetLocalPrimaryId(kMe);
+            ResetCore();
         }
 
         void TearDown() override {
             Config::Update([this](ConfigData& config) { config = originalConfig; }, false);
+        }
+
+        void ResetCore() {
+            ranks.reset();
+            core.reset();
+            state = std::make_shared<SessionState>();
+            state->liveMatch->SetLocalPrimaryId(kMe);
+            core.emplace(*state);
+            ranks.emplace(*core, *state);
         }
 
         void PublishRoster(const std::map<std::string, Rating>& playlists,
@@ -53,19 +61,20 @@ namespace {
                 profile.playlistMatches[playlist] = rating.matches;
                 profile.bestMmr = (std::max)(profile.bestMmr, rating.mmr);
             }
-            fetcher->PublishProfileResult(req, profile);
+            core->Process({ProfileResult{std::move(req), std::move(profile)}, SessionTimestamp::Now()});
         }
 
         void EnqueueMatch(const std::string& guid, const std::string& playlist, bool won,
                           Rating pre, const std::string& primaryId = kMe) {
-            fetcher->EnqueuePostMatch(primaryId, "Player", guid, playlist, pre.mmr, pre.matches,
-                                      pre.mmr > 0, won);
+            SideEffects effects;
+            effects.postMatchMmrRefresh = PostMatchMmrRefresh{primaryId, "Player", guid, playlist, pre.mmr, pre.matches, pre.mmr > 0, won};
+            ranks->Prepare(std::move(effects));
         }
 
         void PlayMatch(const std::string& guid, const std::string& playlist, bool won,
                        Rating pre, Rating post, const std::string& primaryId = kMe) {
             EnqueueMatch(guid, playlist, won, pre, primaryId);
-            fetcher->ProcessPostMatchResponse(guid, post.mmr, post.matches);
+            ranks->Reply(guid, post.mmr, post.matches);
         }
 
         void StartNewSession() {
@@ -118,7 +127,8 @@ namespace {
         }
 
         std::shared_ptr<SessionState> state;
-        std::shared_ptr<MmrService> fetcher;
+        std::optional<SessionCore> core;
+        std::optional<ScriptedRanks> ranks;
         ConfigData originalConfig;
     };
 } // namespace
@@ -166,7 +176,7 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     PlayMatch("s2-g1", "2v2", false, {1210, 51}, {1201, 52});
     EXPECT_EQ(Graph("2v2"), (std::vector<float>{1210.0f, 1201.0f}));
     EXPECT_EQ(Graph("3v3"), (std::vector<float>{909.0f}));
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "s2-g1");
     EXPECT_EQ(points[0].historyIndex, 1u);
@@ -213,13 +223,13 @@ TEST_F(SessionMmrLifecycleTest, SwitchingAccountsNeverMixesSessionMmr) {
     SwitchAccount(kMe);
     EXPECT_EQ(SessionChange("2v2"), 11);
     EXPECT_EQ(TotalChange(), 11);
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "me-pending");
     EXPECT_EQ(points[1].mmr, 1211);
     EXPECT_FALSE(points[1].trackerCovered);
 
-    fetcher->ProcessPostMatchResponse("me-pending", 1212, 52);
+    ranks->Reply("me-pending", 1212, 52);
     EXPECT_EQ(SessionChange("2v2"), 12);
 }
 
@@ -249,10 +259,10 @@ TEST_F(SessionMmrLifecycleTest, PreviousSessionMatchConfirmedLateOnlyStartsTheNe
     EXPECT_TRUE(Graph("2v2").empty());
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
 
-    fetcher->ProcessPostMatchResponse("s1-g2", 1220, 52);
+    ranks->Reply("s1-g2", 1220, 52);
     EXPECT_EQ(Baseline("2v2"), 1220);
     EXPECT_EQ(Graph("2v2"), (std::vector<float>{1220.0f}));
-    EXPECT_TRUE(fetcher->PlaylistMatchPoints("2v2").empty());
+    EXPECT_TRUE(PlaylistMatchPoints(*state, "2v2").empty());
     EXPECT_EQ(SessionChange("2v2"), 0);
 
     PlayMatch("s2-g1", "2v2", false, {1220, 52}, {1211, 53});
@@ -266,9 +276,9 @@ TEST_F(SessionMmrLifecycleTest, NewSessionMatchBehindUnpublishedPreviousSessionM
     StartNewSession();
 
     EnqueueMatch("s2-g1", "2v2", false, {1210, 51});
-    fetcher->ProcessPostMatchResponse("s2-g1", 1201, 52);
+    ranks->Reply("s2-g1", 1201, 52);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "s2-g1");
     EXPECT_EQ(Baseline("2v2"), 1210);
@@ -281,9 +291,9 @@ TEST_F(SessionMmrLifecycleTest, StaleSnapshotBehindPreviousSessionMatchIsNotABas
     StartNewSession();
 
     EnqueueMatch("s2-g1", "2v2", false, {1200, 50});
-    fetcher->ProcessPostMatchResponse("s2-g1", 1201, 52);
+    ranks->Reply("s2-g1", 1201, 52);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1201);
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
@@ -293,14 +303,14 @@ TEST_F(SessionMmrLifecycleTest, StaleSnapshotBehindPreviousSessionMatchIsNotABas
 
 TEST_F(SessionMmrLifecycleTest, MissingPreMatchRatingNeverBecomesTheBaseline) {
     EnqueueMatch("no-pre", "2v2", false, {0, -1});
-    fetcher->ProcessPostMatchResponse("no-pre", 1211, 53);
+    ranks->Reply("no-pre", 1211, 53);
 
     EXPECT_EQ(Graph("2v2"), (std::vector<float>{1211.0f}));
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
     EXPECT_EQ(TotalChange(), 0);
 
-    fetcher->ProcessPostMatchResponse("no-pre", 1211, 54);
+    ranks->Reply("no-pre", 1211, 54);
     PublishRoster({{"2v2", {1211, 54}}});
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
@@ -321,10 +331,10 @@ TEST_F(SessionMmrLifecycleTest, BestPlaylistMmrIsNeverUsedAsAPlaylistBaseline) {
         ms.roster[kMe] = PlayerData{.primaryId = kMe, .name = "Player", .mmr = 1500};
     });
     EnqueueMatch("unknown-twos", "2v2", true, {0, -1});
-    fetcher->ProcessPostMatchResponse("unknown-twos", 0, -1);
-    EXPECT_TRUE(fetcher->PlaylistMatchPoints("2v2").empty());
+    ranks->Reply("unknown-twos", 0, -1);
+    EXPECT_TRUE(PlaylistMatchPoints(*state, "2v2").empty());
 
-    fetcher->ProcessPostMatchResponse("unknown-twos", 900, 31);
+    ranks->Reply("unknown-twos", 900, 31);
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
     EXPECT_EQ(TotalChange(), 0);
@@ -335,11 +345,11 @@ TEST_F(SessionMmrLifecycleTest, LastConfirmedProfileReconstructsAMissingPreMatch
     StartNewSession();
 
     EnqueueMatch("s2-g1", "2v2", false, {0, -1});
-    fetcher->ProcessPostMatchResponse("s2-g1", 1211, 53);
+    ranks->Reply("s2-g1", 1211, 53);
 
     EXPECT_EQ(Baseline("2v2"), 1220);
     EXPECT_EQ(SessionChange("2v2"), -9);
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
@@ -350,7 +360,7 @@ TEST_F(SessionMmrLifecycleTest, UntrackedMatchesInvalidateTheReconstructedBaseli
     StartNewSession();
 
     EnqueueMatch("s2-g1", "2v2", false, {0, -1});
-    fetcher->ProcessPostMatchResponse("s2-g1", 1211, 55);
+    ranks->Reply("s2-g1", 1211, 55);
 
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
@@ -362,12 +372,12 @@ TEST_F(SessionMmrLifecycleTest, NewSessionFetchesAFreshProfileInsteadOfTheCached
         ms.roster[kMe] = PlayerData{.primaryId = kMe, .name = "Player"};
     });
     PublishRoster({{"2v2", {1220, 52}}});
-    fetcher->Enqueue(kMe, "Player");
-    EXPECT_EQ(fetcher->PendingRequestCount(), 0u);
+    SideEffects request;
+    request.fetchMmrQueue.emplace_back(kMe, "Player");
+    EXPECT_TRUE(core->PrepareEffects(request).fetchMmrQueue.empty());
 
     StartNewSession();
-    fetcher->Enqueue(kMe, "Player");
-    EXPECT_EQ(fetcher->PendingRequestCount(), 1u);
+    EXPECT_EQ(core->PrepareEffects(std::move(request)).fetchMmrQueue.size(), 1u);
 }
 
 TEST_F(SessionMmrLifecycleTest, RestartedAppStartsTrackingFromItsFirstProfile) {
@@ -375,10 +385,7 @@ TEST_F(SessionMmrLifecycleTest, RestartedAppStartsTrackingFromItsFirstProfile) {
     PlayMatch("run1-g1", "2v2", true, {1200, 50}, {1220, 51});
     ASSERT_EQ(SessionChange("2v2"), 20);
 
-    fetcher.reset();
-    state = std::make_shared<SessionState>();
-    fetcher = std::make_shared<MmrService>(state);
-    state->liveMatch->SetLocalPrimaryId(kMe);
+    ResetCore();
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
     EXPECT_TRUE(Graph("2v2").empty());
 
@@ -400,7 +407,7 @@ TEST_F(SessionMmrLifecycleTest, LateConfirmationFinishesTheEndedSessionRecap) {
     StartNewSession();
     ASSERT_EQ(RecapChange("2v2"), provisional);
 
-    fetcher->ProcessPostMatchResponse("s1-g2", 1222, 52);
+    ranks->Reply("s1-g2", 1222, 52);
     EXPECT_EQ(RecapChange("2v2"), 22);
     EXPECT_EQ(RecapTotal(), 22);
     EXPECT_EQ(Baseline("2v2"), 1222);
@@ -416,12 +423,12 @@ TEST_F(SessionMmrLifecycleTest, RecapAndNewBaselineWaitForTheEndedSessionsLastMa
     const std::optional<int> provisional = RecapChange("2v2");
     ASSERT_TRUE(provisional.has_value());
 
-    fetcher->ProcessPostMatchResponse("s1-g1", 1210, 51);
+    ranks->Reply("s1-g1", 1210, 51);
     EXPECT_EQ(RecapChange("2v2"), provisional);
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_TRUE(Graph("2v2").empty());
 
-    fetcher->ProcessPostMatchResponse("s1-g2", 1201, 52);
+    ranks->Reply("s1-g2", 1201, 52);
     EXPECT_EQ(RecapChange("2v2"), 1);
     EXPECT_EQ(RecapTotal(), 1);
     EXPECT_EQ(Baseline("2v2"), 1201);
@@ -439,7 +446,7 @@ TEST_F(SessionMmrLifecycleTest, OlderSessionConfirmationNeverRewritesANewerRecap
     StartNewSession();
     ASSERT_EQ(RecapChange("3v3"), 9);
 
-    fetcher->ProcessPostMatchResponse("s1-g1", 1210, 51);
+    ranks->Reply("s1-g1", 1210, 51);
     EXPECT_EQ(RecapChange("2v2"), std::nullopt);
     EXPECT_EQ(RecapTotal(), 9);
 }
@@ -447,7 +454,6 @@ TEST_F(SessionMmrLifecycleTest, OlderSessionConfirmationNeverRewritesANewerRecap
 TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAndLinksMatches) {
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    fetcher = std::make_shared<MmrService>(state, db);
 
     PublishRoster({{"2v2", {1200, 50}}});
 
@@ -533,12 +539,11 @@ TEST_F(SessionMmrLifecycleTest, InactivityCloseAfterTwoHoursSavesSessionWithoutR
         ms.sessionStartedAtUnix = 1700000000;
         ms.lastMatchEndedAtUnix = 1700001200;
     });
-    SessionCore core(*state);
     SessionTimestamp stamp{std::chrono::steady_clock::now(),
                            std::chrono::system_clock::time_point(std::chrono::seconds(1700001200 + Insights::kSessionGapSeconds))};
-    EXPECT_FALSE(core.Process({TelemetryDisconnected{}, stamp}).persistSession);
+    EXPECT_FALSE(core->Process({TelemetryDisconnected{}, stamp}).persistSession);
     stamp.wall += std::chrono::seconds(1);
-    auto effects = core.Process({TelemetryDisconnected{}, stamp});
+    auto effects = core->Process({TelemetryDisconnected{}, stamp});
     ASSERT_TRUE(effects.persistSession);
     EffectRouter::Route(std::move(effects), db, nullptr, nullptr, nullptr, state);
 

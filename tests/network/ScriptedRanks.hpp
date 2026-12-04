@@ -1,0 +1,79 @@
+#pragma once
+
+#include <gtest/gtest.h>
+
+#include "core/session/SessionCore.hpp"
+#include "core/state/LiveMatchStore.hpp"
+#include "core/state/SessionState.hpp"
+#include "network/mmr/MmrService.hpp"
+
+class ScriptedRanks {
+  public:
+    ScriptedRanks(SessionCore& core, SessionState& state) : m_core(core), m_state(state) {}
+
+    void Observe(const SideEffects& effects) {
+        if (const auto& request = effects.fetchPostMatch) m_requests.emplace(request->matchGuid, *request);
+    }
+
+    SideEffects Prepare(SideEffects effects) {
+        effects = m_core.PrepareEffects(std::move(effects));
+        Observe(effects);
+        return effects;
+    }
+
+    void Drain(SessionMailbox& mailbox, MmrService* worker = nullptr) {
+        mailbox.Close();
+        while (auto entry = mailbox.Take()) {
+            auto effects = m_core.Process(std::move(entry->message));
+            if (worker && effects.retryPostMatch) {
+                worker->RetryPostMatch(std::move(effects.retryPostMatch->request), effects.retryPostMatch->delay);
+            }
+        }
+    }
+
+    std::vector<std::pair<std::string, bool>> confirmations;
+
+    SideEffects Reply(const std::string& guid, int mmr, int matches, SessionTimestamp stamp = SessionTimestamp::Now(),
+                      bool rosterFollowup = true) {
+        const auto it = m_requests.find(guid);
+        if (it == m_requests.end()) {
+            ADD_FAILURE() << "No post-match request for " << guid;
+            return {};
+        }
+        auto& request = it->second;
+        const auto generation = m_state.liveMatch->GetSnapshot()->sessionGeneration;
+        if (request.retriesRemaining == 0 && rosterFollowup) {
+            NormalizedProfileResult profile;
+            profile.playlistMMRs[request.playlist] = mmr;
+            profile.playlistMatches[request.playlist] = matches;
+            MMRRequest roster{.primaryId = request.primaryId, .name = request.name, .sessionGeneration = generation};
+            return Capture(m_core.Process({ProfileResult{std::move(roster), std::move(profile)}, stamp}));
+        }
+        request.dispatchSessionGeneration = generation;
+        auto reply = request;
+        reply.retriesRemaining = 0;
+        request.retriesRemaining = 0;
+        return Capture(m_core.Process({PostMatchResult{std::move(reply), mmr, matches}, stamp}));
+    }
+
+  private:
+    SideEffects Capture(SideEffects effects) {
+        if (effects.saveMatch) {
+            const auto capture = [&](const auto& match) { confirmations.emplace_back(match.matchGuid, match.winnerTeam == match.myTeam); };
+            capture(effects.saveSnapshot);
+            for (const auto& save : effects.additionalMatchSaves)
+                capture(save);
+        }
+        return effects;
+    }
+
+    SessionCore& m_core;
+    SessionState& m_state;
+    std::unordered_map<std::string, MMRRequest> m_requests;
+};
+
+inline std::vector<SessionMmrPoint> PlaylistMatchPoints(const SessionState& state, const std::string& playlist) {
+    const auto snapshot = state.history.GetSnapshot();
+    const auto* history = snapshot->FindPlaylist(playlist);
+    return history ? history->matches : std::vector<SessionMmrPoint>{};
+}

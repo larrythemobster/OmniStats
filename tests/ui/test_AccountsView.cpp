@@ -129,7 +129,7 @@ TEST_F(AccountsViewTest, EmptyStateRenders) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -165,7 +165,7 @@ TEST_F(AccountsViewTest, SingleAccountRenders) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -199,7 +199,7 @@ TEST_F(AccountsViewTest, DetailUsesDisplayLabelForUnnamedAccount) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
     service->Start();
     worker->Drain();
@@ -231,7 +231,7 @@ TEST_F(AccountsViewTest, ManyAccountsRenderAndScroll) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -269,7 +269,7 @@ TEST_F(AccountsViewTest, LongNicknameBounded) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -327,7 +327,7 @@ TEST_F(AccountsViewTest, SortingByPlaylistDescWithMissingValuesLastAndNickname) 
     rankB.rankTier = "Champion I";
     db->SaveTrackedAccountRanks(pidB, {rankB}, simulatedTime);
 
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -379,7 +379,7 @@ TEST_F(AccountsViewTest, RenameAndRemoveThroughClicks) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -440,7 +440,7 @@ TEST_F(AccountsViewTest, ActiveAccountHighlighting) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -483,7 +483,7 @@ TEST_F(AccountsViewTest, StaleDataLabelAfterClockAdvance) {
     rank.mmr = 1000;
     db->SaveTrackedAccountRanks(pid, {rank}, simulatedTime);
 
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -524,7 +524,7 @@ TEST_F(AccountsViewTest, NoApiBannerWhenProviderUnavailable) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -565,7 +565,7 @@ TEST_F(AccountsViewTest, RefreshFailureStateShowsSavedMmr) {
     rank.rankTier = "Diamond II";
     db->SaveTrackedAccountRanks(pid, {rank}, simulatedTime);
 
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -602,7 +602,7 @@ TEST_F(AccountsViewTest, OpenCloseRepeatedly) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -650,7 +650,7 @@ TEST_F(AccountsViewTest, ReloadUiResourcesPreservesState) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state, db);
+    auto fetcher = std::make_shared<MmrService>(state);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();

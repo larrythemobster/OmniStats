@@ -6,6 +6,7 @@
 #include <cstdint>
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "core/state/DiscordPresenceSnapshot.hpp"
+#include "network/mmr/MmrTypes.hpp"
 
 struct PostMatchMmrRefresh {
     std::string primaryId;
@@ -53,6 +54,11 @@ struct DestroyedMatchConfirmed {
     std::vector<MatchRatingUpdate> ratingUpdates;
 };
 
+struct RetryPostMatch {
+    MMRRequest request;
+    std::chrono::milliseconds delay;
+};
+
 struct ConfirmedLocalAccount {
     std::string primaryId;
     std::string name;
@@ -64,11 +70,14 @@ struct SideEffects {
     std::vector<std::pair<std::string, std::string>> fetchMmrQueue;
     std::optional<PostMatchMmrRefresh> postMatchMmrRefresh;
     std::optional<PendingDestroyedMatchMmrRefresh> pendingDestroyedMatch;
+    std::optional<MMRRequest> fetchPostMatch;
+    std::optional<RetryPostMatch> retryPostMatch;
     std::optional<SessionMatchSummary> pendingMatchHistory;
     std::optional<ResolvedDestroyedMatch> resolvedDestroyedMatch;
     std::vector<std::string> fetchEncounterQueue;
     bool saveMatch = false;
     MatchSaveSnapshot saveSnapshot;
+    std::vector<MatchSaveSnapshot> additionalMatchSaves;
     std::optional<MatchSaveSnapshot> provisionalSaveSnapshot;
     std::optional<SessionRecap> persistSession;
     // Unix time at which a new match lifecycle started; closes the session if it went inactive.

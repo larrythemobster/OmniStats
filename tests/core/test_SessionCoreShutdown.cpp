@@ -127,29 +127,20 @@ TEST(SessionCoreShutdown, StopsBeforeStartAndCannotReopen) {
     EXPECT_EQ(core.Mailbox()->GetMetrics().rejectedPosts, 1u);
     EXPECT_TRUE(state->liveMatch->GetSnapshot()->matchGuid.empty());
 }
-
-TEST(SessionCoreShutdown, RejectsDestroyedConfirmationFromInFlightRankFetch) {
+TEST(SessionCoreShutdown, RejectsResultFromInFlightRankFetch) {
     TrackerConfig config;
     auto state = std::make_shared<SessionState>();
     auto tracker = std::make_shared<PausedRank>();
     MmrTimings timings;
     timings.postMatchInitialDelay = 0ms;
-    auto mmr = std::make_shared<MmrService>(state, nullptr, nullptr, nullptr, tracker, timings);
+    auto mmr = std::make_shared<MmrService>(state, nullptr, nullptr, tracker, timings);
     SessionCoreThread core(state, nullptr, nullptr, mmr);
     const auto& mailbox = core.Mailbox();
-    mmr->SetDestroyedMatchConfirmationCallback([mailbox](DestroyedMatchConfirmed confirmation) {
-        EXPECT_FALSE(mailbox->Post(std::move(confirmation)));
-    });
     SeedBaseline(*state);
-    SessionCore start(*state);
-    for (SessionMessage::Payload event : {SessionMessage::Payload{TelemetryEvents::MatchCreatedEvent{kGuid}},
-                                          SessionMessage::Payload{StateSample()},
-                                          SessionMessage::Payload{TelemetryEvents::RoundStartedEvent{kGuid}}}) {
-        start.Process({std::move(event), SessionTimestamp::Now()});
-    }
-    auto destroyed = start.Process({TelemetryEvents::MatchDestroyedEvent{.matchGuid = kGuid}, SessionTimestamp::Now()});
-    ASSERT_TRUE(destroyed.pendingDestroyedMatch);
-    mmr->EnqueuePendingDestroyedMatch(*destroyed.pendingDestroyedMatch);
+    EXPECT_TRUE(mailbox->Post(TelemetryEvents::MatchCreatedEvent{kGuid}));
+    EXPECT_TRUE(mailbox->Post(StateSample()));
+    EXPECT_TRUE(mailbox->Post(TelemetryEvents::RoundStartedEvent{kGuid}));
+    EXPECT_TRUE(mailbox->Post(TelemetryEvents::MatchDestroyedEvent{.matchGuid = kGuid}));
     core.Start();
     mmr->Start();
     EXPECT_EQ(tracker->gate.entered.get_future().wait_for(2s), std::future_status::ready);
@@ -165,6 +156,28 @@ TEST(SessionCoreShutdown, RejectsDestroyedConfirmationFromInFlightRankFetch) {
     EXPECT_EQ(snap->summarySequence, 0u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
     EXPECT_EQ(mailbox->GetMetrics().rejectedPosts, 1u);
+}
+
+TEST(SessionCoreShutdown, StaleResultWithRetriesDoesNotEstimateDuringDrain) {
+    SessionState state;
+    SeedBaseline(state);
+    SessionCore core(state);
+    auto process = [&](SessionMessage::Payload payload, bool draining = false) {
+        return core.Process({std::move(payload), SessionTimestamp::Now()}, draining);
+    };
+    process(TelemetryEvents::MatchCreatedEvent{kGuid});
+    process(StateSample(3));
+    process(TelemetryEvents::RoundStartedEvent{kGuid});
+    const auto ended = process(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 0});
+    ASSERT_TRUE(ended.fetchPostMatch);
+    ASSERT_GT(ended.fetchPostMatch->retriesRemaining, 0);
+    const auto drained = process(PostMatchResult{*ended.fetchPostMatch, 1200, 50, NormalizedProfileResult{}}, true);
+    EXPECT_FALSE(drained.retryPostMatch);
+    EXPECT_TRUE(drained.ratingUpdates.empty());
+    EXPECT_FALSE(drained.updateSession);
+    const auto history = state.history.GetSnapshot();
+    const auto* drained1v1 = history->FindPlaylist("1v1");
+    EXPECT_TRUE(drained1v1 == nullptr || drained1v1->samples.empty());
 }
 
 TEST(SessionCoreStress, TelemetryBurstBehindSlowEffectPreservesEverySample) {
@@ -195,47 +208,4 @@ TEST(SessionCoreStress, TelemetryBurstBehindSlowEffectPreservesEverySample) {
     RecordProperty("peak_oldest_us", std::chrono::duration_cast<std::chrono::microseconds>(drained.peakOldestAge).count());
     RecordProperty("max_update_us", std::chrono::duration_cast<std::chrono::microseconds>(drained.messages[updateType].max).count());
     RecordProperty("max_presence_us", std::chrono::duration_cast<std::chrono::microseconds>(drained.effects[EffectRouter::Discord].max).count());
-}
-
-class SessionCoreReconciliationTest : public ::testing::Test {
-  protected:
-    static void PauseReconciliation(MmrService& mmr, Gate& gate) {
-        mmr.m_reconciliationEntered = [&gate] { gate.Pause(); };
-    }
-};
-
-TEST_F(SessionCoreReconciliationTest, CoreDoesNotHoldStoreLocksWhileWaitingForRankReconciliation) {
-    TrackerConfig config;
-    auto state = std::make_shared<SessionState>();
-    auto discord = std::make_shared<PausedPresence>(state);
-    auto mmr = std::make_shared<MmrService>(state);
-    SeedBaseline(*state);
-    SessionCore start(*state);
-    start.Process({TelemetryEvents::MatchCreatedEvent{kGuid}, SessionTimestamp::Now()});
-    mmr->EnqueuePostMatch(kMe, "Hero", "previous-match", "1v1", 1200, 50, true, true);
-    Gate applyingRank;
-    PauseReconciliation(*mmr, applyingRank);
-    std::jthread rank([&] { EXPECT_TRUE(mmr->ProcessPostMatchResponse("previous-match", 1209, 51)); });
-    EXPECT_EQ(applyingRank.entered.get_future().wait_for(2s), std::future_status::ready);
-
-    SessionCoreThread core(state, nullptr, discord, mmr);
-    const auto& mailbox = core.Mailbox();
-    core.Start();
-    EXPECT_TRUE(mailbox->Post(StateSample()));
-    EXPECT_EQ(discord->first.entered.get_future().wait_for(2s), std::future_status::ready);
-    const auto before = state->liveMatch->GetSnapshot();
-    EXPECT_EQ(before->matchGuid, kGuid);
-    EXPECT_EQ(before->score[0], 2);
-    EXPECT_TRUE(mmr->PlaylistMatchPoints("1v1").empty());
-    discord->first.release.set_value();
-    EXPECT_TRUE(mailbox->Post(StateSample(3)));
-    applyingRank.release.set_value();
-    EXPECT_EQ(discord->next.get_future().wait_for(2s), std::future_status::ready);
-    rank.join();
-    core.Stop();
-    EXPECT_EQ(state->liveMatch->GetSnapshot()->score[0], 3);
-    const auto points = mmr->PlaylistMatchPoints("1v1");
-    ASSERT_EQ(points.size(), 1u);
-    EXPECT_EQ(points[0].mmr, 1209);
-    EXPECT_TRUE(points[0].trackerCovered);
 }

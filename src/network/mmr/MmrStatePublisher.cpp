@@ -1,5 +1,5 @@
 #include "network/mmr/MmrStatePublisher.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 
 #include <algorithm>

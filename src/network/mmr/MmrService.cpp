@@ -4,7 +4,7 @@
 #include "network/http/CurlImpersonate.hpp"
 #include "network/http/CurlImpersonateHttpClient.hpp"
 #include "network/api/AccountClient.hpp"
-#include "database/DatabaseManager.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -19,14 +19,12 @@
 
 using namespace MmrServiceDetail;
 MmrService::MmrService(std::shared_ptr<SessionState> state,
-                       std::shared_ptr<DatabaseManager> dbManager,
                        std::shared_ptr<AccountClient> accountClient,
                        std::shared_ptr<IBatchRankProvider> customProvider,
                        std::shared_ptr<ITrackerRankProvider> trackerProvider,
                        MmrTimings timings,
                        std::shared_ptr<CurlImpersonate> curl)
     : m_state(std::move(state)),
-      m_dbManager(std::move(dbManager)),
       m_accountClient(std::move(accountClient)),
       m_customProvider(std::move(customProvider)),
       m_trackerProvider(std::move(trackerProvider)),
@@ -85,146 +83,33 @@ void MmrService::Stop() {
     }
 }
 
-void MmrService::StopSessionPublication() {
-    std::lock_guard lock(m_reconciliationMutex);
-    m_sessionPublicationStopped = true;
-}
-
-void MmrService::PublishRosterFailure(const std::string& primaryId) {
-    std::lock_guard lock(m_reconciliationMutex);
-    if (!m_sessionPublicationStopped && m_state) MmrPublisher::PublishRosterFetchFailure(*m_state, primaryId);
+void MmrService::PublishRosterFailure(const MMRRequest& req) {
+    if (const auto mailbox = m_mailbox.lock()) {
+        mailbox->Post(RosterFetchFailed{req.primaryId, req.dispatchSessionGeneration, req.matchGeneration, req.localAccount});
+    }
 }
 
 void MmrService::Enqueue(const std::string& primaryId, const std::string& name) {
     if (CurrentRankProvider() == RankProvider::Unavailable || primaryId.empty() || primaryId.starts_with("Unknown|")) return;
-    if (TrySatisfyLocalRosterRequest(primaryId)) return;
     CustomApiPlayerTarget target;
     if (!TryParseCustomApiTarget(primaryId, target)) {
-        PublishRosterFailure(primaryId);
+        MMRRequest req{.primaryId = primaryId};
+        StampDispatch(req);
+        PublishRosterFailure(req);
         return;
     }
-
-    const auto snapshot = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
-    const uint64_t sessionGen = snapshot ? snapshot->sessionGeneration : 0;
-    if (m_queue.EnqueueRoster(primaryId, name, sessionGen)) {
-        m_cv.notify_one();
-    }
+    if (m_queue.EnqueueRoster(primaryId, name, 0)) m_cv.notify_one();
 }
 
-void MmrService::EnqueuePostMatch(const std::string& primaryId,
-                                  const std::string& name,
-                                  const std::string& matchGuid,
-                                  const std::string& playlist,
-                                  int previousMmr,
-                                  int previousMatches,
-                                  bool previousMmrIsPlaylistSpecific,
-                                  bool won,
-                                  bool provisionalImmediately) {
-    std::lock_guard<std::mutex> reconciliationLock(m_reconciliationMutex);
-    if (primaryId.empty() || matchGuid.empty() || playlist.empty()) return;
-    if (m_reconciler.GetRecord(matchGuid) || m_reconciler.IsCompletedPostMatch(matchGuid)) return;
-    {
-        std::lock_guard<std::mutex> lock(m_cacheMutex);
-        if (m_localProfileCache.primaryId == primaryId) m_localProfileCache.valid = false;
-    }
-
-    const auto snapshot = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
-    const uint64_t sessionGen = snapshot ? snapshot->sessionGeneration : 0;
-    m_reconciler.EnqueuePostMatch(primaryId, matchGuid, playlist, previousMmr, previousMatches,
-                                  previousMmrIsPlaylistSpecific, won, sessionGen);
-
-    MMRRequest req;
-    req.primaryId = primaryId;
-    req.name = name;
-    req.matchGuid = matchGuid;
-    req.playlist = playlist;
-    req.previousMmr = previousMmr;
-    req.previousMatches = previousMatches;
-    req.previousMmrIsPlaylistSpecific = previousMmrIsPlaylistSpecific;
-    req.won = won;
-    req.reason = MMRRequestReason::PostMatch;
+void MmrService::EnqueuePostMatch(MMRRequest req) {
     req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
-    req.sessionGeneration = sessionGen;
-
-    if (provisionalImmediately) ApplyProvisionalMatch(req);
-
-    if (m_queue.EnqueuePostMatch(std::move(req))) {
-        m_cv.notify_one();
-    }
+    if (m_queue.EnqueuePostMatch(std::move(req))) m_cv.notify_one();
 }
 
-void MmrService::ApplyProvisionalMatch(const MMRRequest& req) {
-    if (!m_state) return;
-    std::optional<MatchRatingUpdate> dbUpdate;
-    m_state->history.Mutate([&](stores::HistoryData& data) {
-        if (!m_state->liveMatch) return;
-        m_state->liveMatch->Update([&](MatchState& match) {
-            std::vector<float> historyY;
-            int sessionInitialMmr = 0;
-            if (const auto* account = data.FindAccountHistory(req.primaryId)) {
-                if (const auto* history = account->FindPlaylist(req.playlist)) {
-                    historyY = history->samples;
-                    sessionInitialMmr = history->initialMmr.value_or(0);
-                }
-            }
-            if (req.sessionGeneration != match.sessionGeneration) return;
-            auto provResult = m_reconciler.EnsureProvisionalPoint(
-                req, req.previousMmr, req.previousMmr, req.previousMatches, historyY, sessionInitialMmr);
-            if (provResult.applied) {
-                MmrPublisher::PublishProvisionalPointLocked(data, provResult.publication, match);
-                dbUpdate = provResult.dbUpdate;
-            }
-        });
-    });
-    if (dbUpdate) {
-        if (auto db = m_dbManager.lock()) {
-            db->AsyncUpdateMatchPlayerMmr(dbUpdate->matchGuid, dbUpdate->primaryId, dbUpdate->mmr, true);
-        }
-    }
-}
-
-void MmrService::EnqueuePendingDestroyedMatch(const PendingDestroyedMatchMmrRefresh& pending) {
-    std::lock_guard<std::mutex> reconciliationLock(m_reconciliationMutex);
-    if (pending.primaryId.empty() || pending.matchGuid.empty() || pending.playlist.empty() ||
-        !pending.validCompetitiveMatch || m_reconciler.GetRecord(pending.matchGuid) ||
-        m_reconciler.IsCompletedPostMatch(pending.matchGuid)) return;
-    {
-        std::lock_guard<std::mutex> lock(m_cacheMutex);
-        if (m_localProfileCache.primaryId == pending.primaryId) m_localProfileCache.valid = false;
-    }
-    const auto snapshot = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
-    const uint64_t sessionGen = snapshot ? snapshot->sessionGeneration : 0;
-    m_reconciler.EnqueuePendingDestroyedMatch(pending, sessionGen);
-
-    MMRRequest req;
-    req.primaryId = pending.primaryId;
-    req.name = pending.name;
-    req.matchGuid = pending.matchGuid;
-    req.playlist = pending.playlist;
-    req.previousMmr = pending.previousMmr;
-    req.previousMatches = pending.previousMatches;
-    req.previousMmrIsPlaylistSpecific = pending.previousMmrIsPlaylistSpecific;
-    req.won = false;
-    req.resultKnown = false;
-    req.reason = MMRRequestReason::PostMatch;
-    req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
-    req.sessionGeneration = sessionGen;
-
-    ApplyProvisionalMatch(req);
-
-    if (m_queue.EnqueuePostMatch(std::move(req))) {
-        m_cv.notify_one();
-    }
-}
-
-void MmrService::ResolvePendingDestroyedMatch(const std::string& matchGuid, bool won) {
-    std::lock_guard<std::mutex> reconciliationLock(m_reconciliationMutex);
-    m_reconciler.ResolvePendingDestroyedMatch(matchGuid, won);
-}
-
-void MmrService::SetDestroyedMatchConfirmationCallback(DestroyedMatchConfirmationCallback callback) {
-    std::lock_guard lock(m_sinkMutex);
-    m_destroyedMatchSink = std::move(callback);
+void MmrService::RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay) {
+    --req.retriesRemaining;
+    req.notBefore = std::chrono::steady_clock::now() + delay;
+    if (m_queue.EnqueuePostMatch(std::move(req))) m_cv.notify_one();
 }
 
 TrackedEnqueueResult MmrService::EnqueueTrackedAccount(const std::string& primaryId, const std::string& name) {
@@ -256,235 +141,39 @@ void MmrService::NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent e
     if (sink) sink(event);
 }
 
-bool MmrService::TrySatisfyLocalRosterRequest(const std::string& primaryId) {
-    std::lock_guard<std::mutex> reconciliationLock(m_reconciliationMutex);
-    if (!m_state || !m_state->liveMatch) return false;
-    CachedLocalProfile cached;
-    {
-        std::lock_guard<std::mutex> lock(m_cacheMutex);
-        if (m_localProfileCache.valid &&
-            m_localProfileCache.primaryId == primaryId &&
-            m_localProfileCache.sessionGeneration == m_state->liveMatch->GetSnapshot()->sessionGeneration) {
-            cached = m_localProfileCache;
-        } else {
-            const auto pending = m_reconciler.PendingGuidsForPlayer(primaryId);
-            return std::any_of(pending.begin(), pending.end(), [this](const std::string& guid) {
-                return m_queue.HasPendingPostMatch(guid);
-            });
-        }
-    }
-
-    return MmrPublisher::PublishCachedLocalRoster(
-        *m_state, cached.primaryId, cached.sessionGeneration, cached.playlists, cached.playlistTiers,
-        cached.playlistMatches, cached.bestMmr, cached.bestTier, cached.totalWins);
-}
-
-void MmrService::StoreLocalProfileCache(const MMRRequest& req,
-                                        int bestMmr,
-                                        const std::string& bestTier,
-                                        const std::map<std::string, int>& playlists,
-                                        const std::map<std::string, std::string>& playlistTiers,
-                                        const std::map<std::string, int>& playlistMatches,
-                                        int totalWins,
-                                        bool postMatchConfirmed) {
-    std::lock_guard<std::mutex> reconciliationLock(m_reconciliationMutex);
-    if (m_sessionPublicationStopped || !m_state || !m_state->liveMatch) return;
+void MmrService::StampDispatch(MMRRequest& req) const {
+    if (req.reason == MMRRequestReason::TrackedAccount || !m_state) return;
     const auto snapshot = m_state->liveMatch->GetSnapshot();
-    if (snapshot->myPrimaryId != req.primaryId || req.sessionGeneration != snapshot->sessionGeneration) return;
-    if ((req.reason == MMRRequestReason::PostMatch && !postMatchConfirmed) ||
-        !m_reconciler.PendingRequestsForPlayer(req.primaryId, ~uint64_t{0}).empty()) return;
-    std::lock_guard<std::mutex> lock(m_cacheMutex);
-    m_localProfileCache.valid = true;
-    m_localProfileCache.primaryId = req.primaryId;
-    m_localProfileCache.bestMmr = bestMmr;
-    m_localProfileCache.bestTier = bestTier;
-    m_localProfileCache.playlists = playlists;
-    m_localProfileCache.playlistTiers = playlistTiers;
-    m_localProfileCache.playlistMatches = playlistMatches;
-    if (totalWins >= 0) m_localProfileCache.totalWins = totalWins;
-    m_localProfileCache.sessionGeneration = req.sessionGeneration;
+    req.dispatchSessionGeneration = snapshot->sessionGeneration;
+    if (req.reason != MMRRequestReason::Roster) return;
+    req.sessionGeneration = snapshot->sessionGeneration;
+    req.matchGeneration = snapshot->activeMatchGeneration;
+    req.localAccount = snapshot->myPrimaryId;
 }
 
-bool MmrService::ProcessPostMatchResponse(const std::string& matchGuid, int fetchedMmr, int fetchedMatches,
-                                          bool allowProvisional) {
-    std::unique_lock<std::mutex> reconciliationLock(m_reconciliationMutex);
-    if (m_reconciliationEntered) m_reconciliationEntered();
-    const auto record = m_reconciler.GetRecord(matchGuid);
-    if (!record) return m_reconciler.IsCompletedPostMatch(matchGuid);
-    const bool resolveDestroyed = [&] {
-        std::lock_guard lock(m_sinkMutex);
-        return static_cast<bool>(m_destroyedMatchSink);
-    }();
-
-    MMRRequest req;
-    req.primaryId = record->primaryId;
-    req.matchGuid = matchGuid;
-    req.playlist = record->playlist;
-    req.previousMmr = record->preMatchMmr;
-    req.previousMatches = record->preMatchMatchesPlayed;
-    req.previousMmrIsPlaylistSpecific = record->preMatchMmrIsPlaylistSpecific;
-    req.won = record->won;
-    req.resultKnown = record->resultKnown;
-    req.sessionGeneration = record->sessionGeneration;
-
-    std::vector<float> historyY;
-    std::vector<SessionMmrPoint> points;
-    uint64_t currentGen = 0;
-    std::string myPrimaryId;
-    bool inMatch = false;
-    bool finalized = false;
-    int sessionInitialMmr = 0;
-    int rosterMmr = 0;
-    MmrReconciler::ReconcileResult recResult;
-    std::optional<SessionRecap> updatedRecap;
-    std::optional<MatchRatingUpdate> provisionalDbUpdate;
-    const auto reconcile = [&](stores::HistoryData* history, MatchState* match) {
-        if (history && match) {
-            if (const auto* account = history->FindAccountHistory(req.primaryId)) {
-                if (const auto* playlist = account->FindPlaylist(req.playlist)) {
-                    historyY = playlist->samples;
-                    points = playlist->matches;
-                    sessionInitialMmr = playlist->initialMmr.value_or(0);
-                }
-            }
-            const auto playerIt = match->roster.find(req.primaryId);
-            if (playerIt != match->roster.end()) {
-                const auto playlistIt = playerIt->second.playlists.find(req.playlist);
-                if (playlistIt != playerIt->second.playlists.end()) rosterMmr = playlistIt->second;
-            }
-            currentGen = match->sessionGeneration;
-            myPrimaryId = match->myPrimaryId;
-            inMatch = match->inMatch;
-            finalized = match->matchFinalized;
-        }
-        {
-            std::lock_guard<std::mutex> lock(m_cacheMutex);
-            const auto mmrIt = m_localProfileCache.playlists.find(req.playlist);
-            const auto matchesIt = m_localProfileCache.playlistMatches.find(req.playlist);
-            if (m_localProfileCache.primaryId == req.primaryId &&
-                mmrIt != m_localProfileCache.playlists.end() &&
-                matchesIt != m_localProfileCache.playlistMatches.end()) {
-                m_reconciler.AdoptCachedPreMatchBaseline(
-                    matchGuid, mmrIt->second, matchesIt->second, fetchedMatches);
-            }
-        }
-
-        recResult = m_reconciler.ReconcileTrackerResponse(req, fetchedMmr, fetchedMatches, historyY,
-                                                          currentGen, myPrimaryId, inMatch, finalized,
-                                                          &points, sessionInitialMmr, resolveDestroyed);
-        if (recResult.applied && history && match) {
-            updatedRecap = MmrPublisher::PublishReconciledPointsLocked(*history, recResult.publication, *match);
-            std::lock_guard<std::mutex> lock(m_cacheMutex);
-            if (m_localProfileCache.primaryId == req.primaryId) {
-                if (fetchedMatches >= 0) {
-                    m_localProfileCache.playlists[req.playlist] = fetchedMmr;
-                    m_localProfileCache.playlistMatches[req.playlist] = fetchedMatches;
-                } else {
-                    m_localProfileCache.playlistMatches.erase(req.playlist);
-                }
-            }
-        }
-        if (!recResult.requestConfirmed && allowProvisional && history && match && req.sessionGeneration == currentGen) {
-            const int baselineMmr = req.previousMmr > 0 ? req.previousMmr : rosterMmr;
-            auto provResult = m_reconciler.EnsureProvisionalPoint(req, baselineMmr, fetchedMmr, fetchedMatches, historyY, sessionInitialMmr);
-            if (provResult.applied) {
-                MmrPublisher::PublishProvisionalPointLocked(*history, provResult.publication, *match);
-                provisionalDbUpdate = provResult.dbUpdate;
-            }
-        }
-    };
-    if (!m_sessionPublicationStopped && m_state && m_state->liveMatch) {
-        m_state->history.Mutate([&](stores::HistoryData& data) {
-            m_state->liveMatch->Update([&](MatchState& match) { reconcile(&data, &match); });
-        });
-    } else {
-        reconcile(nullptr, nullptr);
-    }
-    const auto db = m_sessionPublicationStopped ? nullptr : m_dbManager.lock();
-    if (db) {
-        for (auto& u : recResult.dbUpdates) {
-            db->AsyncUpdateMatchPlayerMmr(std::move(u.matchGuid), std::move(u.primaryId), u.mmr, u.estimated);
-        }
-        if (updatedRecap) {
-            const auto live = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
-            auto backfill = CaptureSessionBackfill(live.get());
-            if (updatedRecap->account.empty() && updatedRecap->mmrOwnerPrimaryId.empty())
-                updatedRecap->account = backfill.preferredAccount;
-            db->AsyncUpdateSession(std::move(*updatedRecap), std::move(backfill));
-        }
-        if (provisionalDbUpdate) {
-            db->AsyncUpdateMatchPlayerMmr(provisionalDbUpdate->matchGuid, provisionalDbUpdate->primaryId,
-                                          provisionalDbUpdate->mmr, true);
-        }
-    }
-    reconciliationLock.unlock();
-    if (!recResult.confirmations.empty()) {
-        DestroyedMatchConfirmationCallback publish;
-        {
-            std::lock_guard lock(m_sinkMutex);
-            publish = m_destroyedMatchSink;
-        }
-        if (publish) {
-            for (auto& confirmation : recResult.confirmations)
-                publish(std::move(confirmation));
-        }
-    }
-    return recResult.requestConfirmed;
-}
-
-bool MmrService::PublishProfileResult(const MMRRequest& req, const NormalizedProfileResult& profile) {
+void MmrService::PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile) {
     if (req.reason == MMRRequestReason::TrackedAccount) {
         const bool hasPlaylist = std::any_of(profile.playlistMMRs.begin(), profile.playlistMMRs.end(),
                                              [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
         TrackedAccountFetchEvent event;
         event.primaryId = req.primaryId;
         event.status = hasPlaylist || profile.seasonRewards ? TrackedAccountFetchStatus::Success : TrackedAccountFetchStatus::NoRankedData;
-        event.profile = profile;
+        event.profile = std::move(profile);
         NotifyTracked(req, std::move(event));
-        return false;
+        m_queue.Finish(req);
+        return;
     }
-
-    if (!m_state) return false;
-
-    const auto snapshot = m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
-    const std::string myPrimaryId = snapshot ? snapshot->myPrimaryId : std::string{};
-    bool postMatchConfirmed = false;
-
-    if (req.reason == MMRRequestReason::PostMatch) {
-        const auto mmrIt = profile.playlistMMRs.find(req.playlist);
-        const auto matchesIt = profile.playlistMatches.find(req.playlist);
-        const int fetchedMmr = mmrIt != profile.playlistMMRs.end() ? mmrIt->second : 0;
-        const int fetchedMatches = matchesIt != profile.playlistMatches.end() ? matchesIt->second : -1;
-        postMatchConfirmed = ProcessPostMatchResponse(req.matchGuid, fetchedMmr, fetchedMatches, false);
-        if (!postMatchConfirmed) {
-            if (req.retriesRemaining > 0 &&
-                m_queue.ScheduleRetry(req, m_timings.stalePostMatchRetryDelay,
-                                      "post-match rating not confirmed")) return true;
-            ProcessPostMatchResponse(req.matchGuid, fetchedMmr, fetchedMatches);
-        }
-    } else if (req.primaryId == myPrimaryId) {
-        const auto pendingList = m_reconciler.PendingRequestsForPlayer(req.primaryId, req.sessionGeneration);
-        for (const auto& pendingReq : pendingList) {
-            const auto mmrIt = profile.playlistMMRs.find(pendingReq.playlist);
-            if (mmrIt == profile.playlistMMRs.end()) continue;
-            const auto matchesIt = profile.playlistMatches.find(pendingReq.playlist);
-            const int fetchedMatches = matchesIt != profile.playlistMatches.end() ? matchesIt->second : -1;
-            ProcessPostMatchResponse(pendingReq.matchGuid, mmrIt->second, fetchedMatches);
+    m_queue.Finish(req);
+    if (const auto mailbox = m_mailbox.lock()) {
+        if (req.reason == MMRRequestReason::PostMatch) {
+            const auto rating = profile.playlistMMRs.find(req.playlist);
+            const auto count = profile.playlistMatches.find(req.playlist);
+            mailbox->Post(PostMatchResult{req, rating == profile.playlistMMRs.end() ? 0 : rating->second,
+                                          count == profile.playlistMatches.end() ? -1 : count->second, std::move(profile)});
+        } else {
+            mailbox->Post(ProfileResult{req, std::move(profile)});
         }
     }
-
-    {
-        std::lock_guard<std::mutex> reconciliationLock(m_reconciliationMutex);
-        if (m_sessionPublicationStopped) return false;
-        std::unordered_set<std::string> playlistsAwaitingPostMatch;
-        for (const auto& pendingReq : m_reconciler.PendingRequestsForPlayer(req.primaryId, ~uint64_t{0})) {
-            playlistsAwaitingPostMatch.insert(pendingReq.playlist);
-        }
-        MmrPublisher::PublishProfileResult(*m_state, req, profile, &playlistsAwaitingPostMatch);
-    }
-    StoreLocalProfileCache(req, profile.bestMmr, profile.bestTier, profile.playlistMMRs,
-                           profile.playlistTiers, profile.playlistMatches, profile.totalWins, postMatchConfirmed);
-    return false;
 }
 
 CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req) {
@@ -497,12 +186,12 @@ CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req
     batch.requests.push_back(req);
     auto res = m_customProvider->FetchBatch(batch);
     if (res.httpResult == CustomApiFetchResult::SuccessFinished) {
-        for (const auto& pr : res.playerResults) {
+        for (auto& pr : res.playerResults) {
             if (pr.request.primaryId == req.primaryId &&
                 (req.reason != MMRRequestReason::TrackedAccount || pr.request.trackedGeneration == req.trackedGeneration)) {
                 if (pr.status == BatchPlayerStatus::Success) {
-                    return PublishProfileResult(req, pr.profile) ? CustomApiFetchResult::SuccessRequeued
-                                                                 : CustomApiFetchResult::SuccessFinished;
+                    PublishProfileResult(req, std::move(pr.profile));
+                    return CustomApiFetchResult::SuccessFinished;
                 }
                 return CustomApiFetchResult::UnusableData;
             }
@@ -535,7 +224,7 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
 
     auto reportFailure = [this](const MMRRequest& req, TrackedAccountFetchStatus status, const std::string& detail) {
         if (req.reason == MMRRequestReason::Roster) {
-            PublishRosterFailure(req.primaryId);
+            PublishRosterFailure(req);
         }
         if (req.reason == MMRRequestReason::TrackedAccount) {
             TrackedAccountFetchEvent event;
@@ -557,7 +246,7 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
         } else {
             reportFailure(req, status, detail);
         }
-        m_queue.Finish(req);
+        FinishRequest(req);
     };
 
     if (res.updateRequired || res.httpResult == CustomApiFetchResult::AuthFailure ||
@@ -591,13 +280,13 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
                 reportFailure(req,
                               res.httpCode == 429 ? TrackedAccountFetchStatus::RateLimited : TrackedAccountFetchStatus::Failed,
                               res.httpCode == 429 ? "The rank API is rate limiting requests." : "The rank API is temporarily unavailable.");
-                m_queue.Finish(req);
+                FinishRequest(req);
             }
         }
         return;
     }
 
-    for (const auto& pRes : res.playerResults) {
+    for (auto& pRes : res.playerResults) {
         auto reqIt = std::find_if(batch.requests.begin(), batch.requests.end(), [&](const MMRRequest& r) {
             return r.primaryId == pRes.request.primaryId &&
                    (r.reason != MMRRequestReason::TrackedAccount || r.trackedGeneration == pRes.request.trackedGeneration);
@@ -605,7 +294,7 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
         if (reqIt != batch.requests.end()) {
             if (!m_queue.IsCurrent(*reqIt)) continue;
             if (pRes.status == BatchPlayerStatus::Success) {
-                PublishProfileResult(*reqIt, pRes.profile);
+                PublishProfileResult(*reqIt, std::move(pRes.profile));
             } else {
                 TrackedAccountFetchStatus status = TrackedAccountFetchStatus::Failed;
                 if (pRes.errorCode == "update_required") {
@@ -619,9 +308,7 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
                                             ? "Update OmniStats to keep live ranks."
                                             : pRes.errorMessage;
                 fallbackOrFinish(*reqIt, status, msg, false);
-                continue;
             }
-            m_queue.Finish(*reqIt);
         }
     }
     return;
@@ -629,13 +316,6 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
 
 bool MmrService::FetchProfile(MMRRequest req) {
     if (!m_queue.IsCurrent(req)) return false;
-    if (req.reason == MMRRequestReason::PostMatch) {
-        if (const auto record = m_reconciler.GetRecord(req.matchGuid)) {
-            if (record->reconciliationState == PostMatchReconciliationState::Confirmed) {
-                return false;
-            }
-        }
-    }
 
     const ConfigData config = Config::Read();
     const bool signedIn = m_accountClient ? m_accountClient->IsSignedIn(config) : !config.account_refresh_token.empty();
@@ -644,12 +324,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
     if (signedInPrimary) {
         const auto customResult = FetchProfileFromCustomApi(req);
         if (!m_queue.IsCurrent(req)) return false;
-        if (customResult == CustomApiFetchResult::SuccessFinished) {
-            return false;
-        }
-        if (customResult == CustomApiFetchResult::SuccessRequeued) {
-            return true;
-        }
+        if (customResult == CustomApiFetchResult::SuccessFinished) return true;
         if (customResult == CustomApiFetchResult::AuthFailure) {
             if (req.reason == MMRRequestReason::TrackedAccount && !config.enable_mmr_tracking) {
                 TrackedAccountFetchEvent event;
@@ -671,7 +346,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
                     event.detail = "The rank API is temporarily unavailable.";
                     NotifyTracked(req, std::move(event));
                 } else if (req.reason == MMRRequestReason::Roster) {
-                    PublishRosterFailure(req.primaryId);
+                    PublishRosterFailure(req);
                 }
                 return false;
             } else if (customResult == CustomApiFetchResult::UnusableData) {
@@ -684,7 +359,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
                         event.detail = "The rank API returned no usable data.";
                         NotifyTracked(req, std::move(event));
                     } else if (req.reason == MMRRequestReason::Roster) {
-                        PublishRosterFailure(req.primaryId);
+                        PublishRosterFailure(req);
                     }
                     return false;
                 }
@@ -703,7 +378,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
                     event.detail = "Rank lookups are paused by a rate limit.";
                     NotifyTracked(req, std::move(event));
                 } else if (req.reason == MMRRequestReason::Roster) {
-                    PublishRosterFailure(req.primaryId);
+                    PublishRosterFailure(req);
                 }
                 return false;
             }
@@ -717,16 +392,14 @@ bool MmrService::FetchProfileTracker(MMRRequest req) {
     const ConfigData config = Config::Read();
 
     if (!config.enable_mmr_tracking) {
-        if (req.reason == MMRRequestReason::PostMatch) {
-            ProcessPostMatchResponse(req.matchGuid, 0, -1);
-        } else if (req.reason == MMRRequestReason::TrackedAccount) {
+        if (req.reason == MMRRequestReason::TrackedAccount) {
             TrackedAccountFetchEvent event;
             event.primaryId = req.primaryId;
             event.status = TrackedAccountFetchStatus::ProviderUnavailable;
             event.detail = "Rank lookups are disabled.";
             NotifyTracked(req, std::move(event));
         } else if (req.reason == MMRRequestReason::Roster) {
-            PublishRosterFailure(req.primaryId);
+            PublishRosterFailure(req);
         }
         return false;
     }
@@ -743,7 +416,10 @@ bool MmrService::FetchProfileTracker(MMRRequest req) {
         std::cout << "[MmrService] Tracker.gg requests recovered; circuit breaker reset.\n";
     }
 
-    if (result.success) return PublishProfileResult(req, result.profile);
+    if (result.success) {
+        PublishProfileResult(req, std::move(result.profile));
+        return true;
+    }
     auto& detail = result.detail;
 
     if (result.failure == TrackerFetchFailure::Http) {
@@ -779,9 +455,7 @@ bool MmrService::FetchProfileTracker(MMRRequest req) {
     }
 
     {
-        if (req.reason == MMRRequestReason::PostMatch) {
-            ProcessPostMatchResponse(req.matchGuid, 0, -1);
-        } else if (req.reason == MMRRequestReason::TrackedAccount) {
+        if (req.reason == MMRRequestReason::TrackedAccount) {
             TrackedAccountFetchEvent event;
             event.primaryId = req.primaryId;
             if (result.failure == TrackerFetchFailure::Unsupported) {
@@ -798,19 +472,10 @@ bool MmrService::FetchProfileTracker(MMRRequest req) {
             event.detail = detail;
             NotifyTracked(req, std::move(event));
         } else if (req.reason == MMRRequestReason::Roster) {
-            PublishRosterFailure(req.primaryId);
+            PublishRosterFailure(req);
         }
         return false;
     }
-}
-
-void MmrService::FetchRosterProfile(const std::string& primaryId, const std::string& name) {
-    MMRRequest req;
-    req.primaryId = primaryId;
-    req.name = name;
-    req.reason = MMRRequestReason::Roster;
-    req.sessionGeneration = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot()->sessionGeneration : 0;
-    (void)FetchProfile(std::move(req));
 }
 
 void MmrService::FetchTrackedAccount(const std::string& primaryId, const std::string& name) {
@@ -818,8 +483,7 @@ void MmrService::FetchTrackedAccount(const std::string& primaryId, const std::st
     if (m_queue.EnqueueTrackedAccount(primaryId, name, &generation) != TrackedEnqueueResult::Queued) return;
     auto req = m_queue.TakeTrackedAccount(primaryId, generation);
     if (!req) return;
-    req->sessionGeneration = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot()->sessionGeneration : 0;
-    if (!FetchProfile(*req)) m_queue.Finish(*req);
+    if (!FetchProfile(*req)) FinishRequest(*req);
 }
 
 bool MmrService::IsCustomApiActiveSource() const {
@@ -831,33 +495,26 @@ bool MmrService::IsRateLimited() const {
     return m_queue.IsRateLimited(std::chrono::steady_clock::now());
 }
 
-bool MmrService::HasPendingDestroyedMatch(const std::string& matchGuid) const {
-    return m_reconciler.HasPendingDestroyedMatch(matchGuid);
-}
-
-std::vector<SessionMmrPoint> MmrService::PlaylistMatchPoints(const std::string& playlist) const {
-    if (!m_state) return {};
-    const auto snapshot = m_state->history.GetSnapshot();
-    const auto* history = snapshot->FindPlaylist(playlist);
-    return history ? history->matches : std::vector<SessionMmrPoint>{};
-}
-
 MmrServiceDetail::AssembledBatch MmrService::TakeNextCustomApiBatch() {
     const auto now = std::chrono::steady_clock::now();
     const auto reason = m_queue.NextBatchReason(now);
     if (!reason) return {};
-    const uint64_t sessionGen = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot()->sessionGeneration : 0;
-    return m_queue.DrainBatchForReason(*reason, now, sessionGen, 8);
+    auto batch = m_queue.DrainBatchForReason(*reason, now, 0, 8);
+    for (auto& req : batch.requests)
+        StampDispatch(req);
+    return batch;
 }
 
 std::optional<MMRRequest> MmrService::TakeNextTrackerRequest() {
-    return m_queue.PopNext(std::chrono::steady_clock::now());
+    auto req = m_queue.PopNext(std::chrono::steady_clock::now());
+    if (req) StampDispatch(*req);
+    return req;
 }
 
 void MmrService::FinishRequest(const MMRRequest& req) {
     m_queue.Finish(req);
     if (req.reason == MMRRequestReason::PostMatch) {
-        ProcessPostMatchResponse(req.matchGuid, 0, -1);
+        if (const auto mailbox = m_mailbox.lock()) mailbox->Post(PostMatchResult{req});
     }
 }
 
@@ -915,9 +572,9 @@ void MmrService::DispatchBatch(RankProvider provider) {
         m_cv.wait_until(lock, (std::min)(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(10)));
     }
     if (!m_isRunning || higherPriorityReady()) return;
-    const uint64_t sessionGen = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot()->sessionGeneration : 0;
-    auto batch = m_queue.DrainBatch(*reason, *playlist, std::chrono::steady_clock::now(), sessionGen, kMaxCustomApiBatchSize);
-    for (const auto& req : batch.requests) {
+    auto batch = m_queue.DrainBatch(*reason, *playlist, std::chrono::steady_clock::now(), 0, kMaxCustomApiBatchSize);
+    for (auto& req : batch.requests) {
+        StampDispatch(req);
         if (req.reason != MMRRequestReason::TrackedAccount) continue;
         TrackedAccountFetchEvent event;
         event.primaryId = req.primaryId;
@@ -940,17 +597,14 @@ void MmrService::DispatchSingle(RankProvider /*provider*/) {
     }
 
     MMRRequest req = std::move(*nextReq);
-    req.sessionGeneration = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot()->sessionGeneration : 0;
+    StampDispatch(req);
     if (req.reason == MMRRequestReason::TrackedAccount) {
         TrackedAccountFetchEvent event;
         event.primaryId = req.primaryId;
         event.status = TrackedAccountFetchStatus::Fetching;
         NotifyTracked(req, std::move(event));
     }
-    const bool requeued = FetchProfile(req);
-    if (!requeued) {
-        m_queue.Finish(req);
-    }
+    if (!FetchProfile(req)) FinishRequest(req);
     std::unique_lock<std::mutex> lock(m_cvMutex);
     m_cv.wait_for(lock, m_timings.queueSpacing, [this] { return !m_isRunning; });
 }

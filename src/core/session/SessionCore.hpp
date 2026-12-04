@@ -11,14 +11,30 @@
 #include "core/effects/EffectRouter.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/session/SessionMessage.hpp"
+#include "network/mmr/MmrReconciler.hpp"
 
 class SessionCore {
   public:
-    explicit SessionCore(SessionState& state) : m_state(state) {}
-    SideEffects Process(SessionMessage&& message);
+    explicit SessionCore(SessionState& state, MmrTimings timings = {}) : m_state(state), m_rankTimings(timings) {}
+    SideEffects Process(SessionMessage&& message, bool draining = false);
+    SideEffects PrepareEffects(SideEffects effects);
 
   private:
+    SideEffects ApplyPostMatchResult(PostMatchResult result, const ReducerContext& context, bool draining);
+    void ApplyProfileResult(MMRRequest request, NormalizedProfileResult profile, const ReducerContext& context,
+                            SideEffects& effects);
+    bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches, bool finalPass,
+                   const ReducerContext& context, SideEffects& effects);
+    void ApplyProvisional(const MMRRequest& request, SideEffects& effects);
+
     SessionState& m_state;
+    MmrTimings m_rankTimings;
+    MmrReconciler m_reconciler;
+    std::unordered_map<std::string, int> m_postMatchRetries;
+    NormalizedProfileResult m_localProfile;
+    std::string m_cachedAccount;
+    uint64_t m_cachedSession = 0;
+    bool m_cacheValid = false;
     ReducerSettings m_settings;
     std::optional<uint64_t> m_configRevision;
     unsigned m_disconnectCount = 0;
@@ -29,8 +45,8 @@ class SessionMailbox {
   public:
     static constexpr size_t TelemetryTypeCount = std::variant_size_v<TelemetryEvents::TelemetryEvent>;
     static constexpr size_t MessageTypeCount = TelemetryTypeCount + std::variant_size_v<SessionMessage::Payload> - 1;
-    static constexpr size_t DestroyedConfirmationType = TelemetryTypeCount;
-    static constexpr size_t DisconnectedType = TelemetryTypeCount + 1;
+    static constexpr size_t DisconnectedType = TelemetryTypeCount;
+    static constexpr size_t PostMatchResultType = TelemetryTypeCount + 1;
 
     struct Metrics {
         size_t depth = 0;
@@ -51,6 +67,7 @@ class SessionMailbox {
 
   private:
     friend class SessionCoreThread;
+    friend class ScriptedRanks;
 
     struct Entry {
         SessionMessage message;

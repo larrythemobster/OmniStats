@@ -70,7 +70,6 @@ void MmrReconciler::EnqueuePostMatch(const std::string& primaryId,
                                      bool previousMmrIsPlaylistSpecific,
                                      bool won,
                                      uint64_t sessionGeneration) {
-    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_postMatchRecordsByGuid.count(matchGuid) || m_completedPostMatchGuids.count(matchGuid)) return;
     ResetPublicationBaselineForCounterRollback(primaryId, playlist, previousMatches);
     auto& pendingGuids = m_pendingPostMatchesByPlaylist[PendingPostMatchKey(primaryId, playlist)];
@@ -99,7 +98,6 @@ void MmrReconciler::EnqueuePostMatch(const std::string& primaryId,
 
 void MmrReconciler::EnqueuePendingDestroyedMatch(const PendingDestroyedMatchMmrRefresh& pending,
                                                  uint64_t sessionGeneration) {
-    std::lock_guard<std::mutex> lock(m_mutex);
     if (m_postMatchRecordsByGuid.count(pending.matchGuid) ||
         m_completedPostMatchGuids.count(pending.matchGuid)) return;
     ResetPublicationBaselineForCounterRollback(pending.primaryId, pending.playlist, pending.previousMatches);
@@ -136,7 +134,6 @@ void MmrReconciler::EnqueuePendingDestroyedMatch(const PendingDestroyedMatchMmrR
 }
 
 void MmrReconciler::ResolvePendingDestroyedMatch(const std::string& matchGuid, bool won) {
-    std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_postMatchRecordsByGuid.find(matchGuid);
     if (it != m_postMatchRecordsByGuid.end() && it->second.destroyedMatch) {
         it->second.won = won;
@@ -146,27 +143,23 @@ void MmrReconciler::ResolvePendingDestroyedMatch(const std::string& matchGuid, b
 }
 
 bool MmrReconciler::HasPendingDestroyedMatch(const std::string& matchGuid) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_postMatchRecordsByGuid.find(matchGuid);
     return it != m_postMatchRecordsByGuid.end() && it->second.destroyedMatch &&
            !it->second.databaseMatchFinalized;
 }
 
 size_t MmrReconciler::PendingPlaylistCount(const std::string& primaryId, const std::string& playlist) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_pendingPostMatchesByPlaylist.find(PendingPostMatchKey(primaryId, playlist));
     return it == m_pendingPostMatchesByPlaylist.end() ? 0 : it->second.size();
 }
 
 std::optional<PendingPostMatchRecord> MmrReconciler::GetRecord(const std::string& matchGuid) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_postMatchRecordsByGuid.find(matchGuid);
     if (it == m_postMatchRecordsByGuid.end()) return std::nullopt;
     return it->second;
 }
 
 std::vector<MMRRequest> MmrReconciler::PendingRequestsForPlayer(const std::string& primaryId, uint64_t sessionGeneration) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<MMRRequest> pendingPlaylists;
     for (const auto& [pendingKey, guids] : m_pendingPostMatchesByPlaylist) {
         if (guids.empty()) continue;
@@ -192,7 +185,6 @@ std::vector<MMRRequest> MmrReconciler::PendingRequestsForPlayer(const std::strin
 }
 
 std::vector<std::string> MmrReconciler::PendingGuidsForPlayer(const std::string& primaryId) const {
-    std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<std::string> guids;
     for (const auto& [guid, record] : m_postMatchRecordsByGuid) {
         if (record.primaryId == primaryId) guids.push_back(guid);
@@ -204,7 +196,6 @@ void MmrReconciler::AdoptCachedPreMatchBaseline(const std::string& matchGuid,
                                                 int cachedMmr,
                                                 int cachedMatches,
                                                 int fetchedMatches) {
-    std::lock_guard<std::mutex> lock(m_mutex);
     if (cachedMmr <= 0 || cachedMatches < 0 || fetchedMatches < 0) return;
     const auto requestIt = m_postMatchRecordsByGuid.find(matchGuid);
     if (requestIt == m_postMatchRecordsByGuid.end()) return;
@@ -248,7 +239,6 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                        const std::vector<SessionMmrPoint>* points,
                                                                        int sessionInitialMmr,
                                                                        bool resolveDestroyedMatches) {
-    std::lock_guard<std::mutex> lock(m_mutex);
     ReconcileResult result;
     if (fetchedMmr <= 0 || req.playlist.empty()) return result;
 
@@ -522,15 +512,6 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                 ? record.preMatchMmr
                 : 0;
 
-        record.firstObservedMmr = resolvedMmr;
-        record.firstObservedMatchesPlayed = matchesPlayed;
-        record.provisionalMmr = resolvedMmr;
-        record.graphPointAppended = true;
-        record.databaseRowUpdated = true;
-        record.trackerCovered = true;
-        record.valueEstimated = valueEstimated;
-        record.reconciliationState = PostMatchReconciliationState::Confirmed;
-
         MmrPublisher::ReconciledMatchUpdate update;
         update.matchGuid = guid;
         update.mmr = resolvedMmr;
@@ -538,13 +519,11 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         update.sessionStartMmr = sessionStartMmr;
         update.won = record.won;
         update.valueEstimated = valueEstimated;
-        update.databaseRowUpdated = true;
         update.inSession = inSession;
         update.sessionGeneration = record.sessionGeneration;
         result.publication.updates.push_back(std::move(update));
 
         if (record.destroyedMatch && !record.databaseMatchFinalized) {
-            record.databaseMatchFinalized = true;
             auto& confirmation = result.confirmations.emplace_back(DestroyedMatchConfirmed{guid, record.won, {}});
             confirmation.ratingUpdates.push_back({guid, record.primaryId, resolvedMmr, valueEstimated});
         } else {
@@ -624,7 +603,6 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
                                                                        int fetchedMatches,
                                                                        const std::vector<float>& historyY,
                                                                        int sessionInitialMmr) {
-    std::lock_guard<std::mutex> lock(m_mutex);
     ProvisionalResult result;
     if (req.matchGuid.empty() || req.playlist.empty()) return result;
 
@@ -632,7 +610,7 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     if (recordIt == m_postMatchRecordsByGuid.end()) return result;
     auto& record = recordIt->second;
 
-    if (record.graphPointAppended || record.reconciliationState == PostMatchReconciliationState::Confirmed) return result;
+    if (record.graphPointAppended) return result;
     if (record.firstObservedMmr <= 0 && fetchedMmr > 0) {
         record.firstObservedMmr = fetchedMmr;
     }
@@ -673,12 +651,7 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
         record.preMatchMmrIsPlaylistSpecific = true;
     }
 
-    record.provisionalMmr = provisionalMmr;
     record.graphPointAppended = true;
-    record.databaseRowUpdated = !record.destroyedMatch || record.databaseMatchFinalized;
-    record.trackerCovered = false;
-    record.valueEstimated = true;
-    record.reconciliationState = PostMatchReconciliationState::Provisional;
     m_completedPostMatchGuids.insert(req.matchGuid);
 
     result.publication.primaryId = req.primaryId;
@@ -689,9 +662,8 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     result.publication.sessionStartMmr = sessionStartMmr;
     result.publication.matchesPlayed = record.preMatchMatchesPlayed;
     result.publication.won = record.won;
-    result.publication.databaseRowUpdated = record.databaseRowUpdated;
 
-    if (record.databaseRowUpdated) {
+    if (!record.destroyedMatch || record.databaseMatchFinalized) {
         result.dbUpdate = MatchRatingUpdate{req.matchGuid, req.primaryId, provisionalMmr, true};
     }
     result.applied = true;

@@ -43,14 +43,6 @@ SideEffects LiveMatchStore::ApplyEvent(const TelemetryEvents::TelemetryEvent& ev
     return std::move(result.effects);
 }
 
-SideEffects LiveMatchStore::ConfirmDestroyedMatch(const std::string& matchGuid, bool won, const ReducerContext& context) {
-    std::lock_guard lock(m_stateMutex);
-    const auto summarySequence = m_state.summarySequence;
-    SideEffects effects = TelemetryReducer::ConfirmPendingDestroyedMatch(m_state, matchGuid, won, context);
-    if (m_state.summarySequence != summarySequence || effects.updateSession) PublishSnapshotLocked();
-    return effects;
-}
-
 void LiveMatchStore::SetLocalPrimaryId(const std::string& primaryId) {
     Update([&](MatchState& state) {
         state.myPrimaryId = primaryId;

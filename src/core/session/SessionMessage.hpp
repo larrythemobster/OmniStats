@@ -19,8 +19,28 @@ struct TelemetryDisconnected {
     bool rlRunning = true;
 };
 
+struct PostMatchResult {
+    MMRRequest request;
+    int fetchedMmr = 0;
+    int fetchedMatches = -1;
+    std::optional<NormalizedProfileResult> profile;
+};
+
+struct ProfileResult {
+    MMRRequest request;
+    NormalizedProfileResult result;
+};
+
+struct RosterFetchFailed {
+    std::string playerId;
+    uint64_t sessionGeneration;
+    uint64_t matchGeneration;
+    std::string account;
+};
+
 struct SessionMessage {
-    using Payload = std::variant<TelemetryEvents::TelemetryEvent, DestroyedMatchConfirmed, TelemetryDisconnected>;
+    using Payload = std::variant<TelemetryEvents::TelemetryEvent, TelemetryDisconnected,
+                                 PostMatchResult, ProfileResult, RosterFetchFailed>;
 
     Payload payload;
     SessionTimestamp postedAt;

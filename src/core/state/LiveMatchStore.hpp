@@ -41,7 +41,6 @@ class LiveMatchStore {
     }
 
     SideEffects ApplyEvent(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context);
-    SideEffects ConfirmDestroyedMatch(const std::string& matchGuid, bool won, const ReducerContext& context);
 
     void SetLocalPrimaryId(const std::string& primaryId);
     void UpdateRosterMmr(const std::string& primaryId,

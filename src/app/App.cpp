@@ -131,7 +131,7 @@ int App::Run() {
 
     // Start Backend Threads
     m_curlImpersonate = std::make_shared<CurlImpersonate>();
-    m_mmrFetcher = std::make_shared<MmrService>(m_state, m_dbManager, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
+    m_mmrFetcher = std::make_shared<MmrService>(m_state, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
 
     m_accountManager = std::make_shared<AccountManagerService>(m_dbManager, m_mmrFetcher);
     m_accountManager->Start();
@@ -143,9 +143,6 @@ int App::Run() {
     }
     m_sessionCore = std::make_unique<SessionCoreThread>(m_state, m_dbManager, m_discordManager, m_mmrFetcher, m_accountManager);
     const auto& mailbox = m_sessionCore->Mailbox();
-    m_mmrFetcher->SetDestroyedMatchConfirmationCallback([mailbox](DestroyedMatchConfirmed confirmation) {
-        mailbox->Post(std::move(confirmation));
-    });
     m_sessionCore->Start();
     m_mmrFetcher->Start();
     m_statsClient = std::make_unique<StatsClient>(m_state, mailbox);

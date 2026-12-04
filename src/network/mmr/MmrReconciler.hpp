@@ -1,10 +1,10 @@
 #pragma once
 
+#include "core/effects/SideEffects.hpp"
 #include "network/mmr/MmrServiceDetail.hpp"
 #include "network/mmr/MmrStatePublisher.hpp"
 #include <deque>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -73,7 +73,6 @@ class MmrReconciler {
     std::vector<MMRRequest> PendingRequestsForPlayer(const std::string& primaryId, uint64_t sessionGeneration) const;
     std::vector<std::string> PendingGuidsForPlayer(const std::string& primaryId) const;
     bool IsCompletedPostMatch(const std::string& matchGuid) const {
-        std::lock_guard<std::mutex> lock(m_mutex);
         return m_completedPostMatchGuids.count(matchGuid) > 0;
     }
 
@@ -95,8 +94,6 @@ class MmrReconciler {
     void ResetPublicationBaselineForCounterRollback(const std::string& primaryId,
                                                     const std::string& playlist,
                                                     int previousMatches);
-
-    mutable std::mutex m_mutex;
     std::unordered_map<std::string, PendingPostMatchRecord> m_postMatchRecordsByGuid;
     std::unordered_map<std::string, std::deque<std::string>> m_pendingPostMatchesByPlaylist;
     std::unordered_set<std::string> m_completedPostMatchGuids;

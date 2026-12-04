@@ -4,7 +4,7 @@
 #include "core/config/Config.hpp"
 #include "utils/Storage.hpp"
 #include "core/config/Constants.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "../network/ScriptedRanks.hpp"
 #include "core/effects/EffectRouter.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 #include <nlohmann/json.hpp>
@@ -970,18 +970,12 @@ TEST(TelemetryReducerMatchValidation, OpponentForfeitFinalizesOnceAndOwnsOneGrap
     EXPECT_FALSE(duplicateEffects.postMatchMmrRefresh.has_value());
     EXPECT_EQ(state->game.sessionTotals.wins, 1);
 
-    MmrService fetcher(state);
-    const auto& refresh = *firstEffects.postMatchMmrRefresh;
-    fetcher.EnqueuePostMatch(refresh.primaryId,
-                             refresh.name,
-                             refresh.matchGuid,
-                             refresh.playlist,
-                             refresh.previousMmr,
-                             refresh.previousMatches,
-                             refresh.previousMmrIsPlaylistSpecific,
-                             refresh.won);
-    fetcher.ProcessPostMatchResponse(refresh.matchGuid, 1200, 50);
-    const auto points = fetcher.PlaylistMatchPoints("1v1");
+    SessionCore core(*state);
+    ScriptedRanks ranks(core, *state);
+    const auto guid = firstEffects.postMatchMmrRefresh->matchGuid;
+    ranks.Prepare(std::move(firstEffects));
+    ranks.Reply(guid, 1200, 50);
+    const auto points = PlaylistMatchPoints(*state, "1v1");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "opponent-forfeit-guid");
     EXPECT_EQ(points[0].mmr, 1209);

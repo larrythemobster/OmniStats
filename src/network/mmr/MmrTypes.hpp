@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 #include <array>
-#include "core/effects/SideEffects.hpp"
+#include <nlohmann/json_fwd.hpp>
 #include "core/game/RankProgress.hpp"
 
 enum class MMRRequestReason {
@@ -29,9 +29,12 @@ struct MMRRequest {
     bool resultKnown = true;
     int retriesRemaining = 2;
     std::chrono::steady_clock::time_point notBefore{};
-    // Stamped at dequeue.
+    // Original session for post-match requests; dispatch session for roster requests.
     uint64_t sessionGeneration = 0;
     uint64_t trackedGeneration = 0;
+    uint64_t dispatchSessionGeneration = 0;
+    uint64_t matchGeneration = 0;
+    std::string localAccount;
 };
 
 struct MMRProfileTotals {
@@ -40,7 +43,6 @@ struct MMRProfileTotals {
 
 enum class CustomApiFetchResult {
     SuccessFinished,
-    SuccessRequeued,
     AuthFailure,
     TransientError,
     UnusableData,
@@ -94,12 +96,6 @@ enum class TrackedEnqueueResult {
     InvalidIdentity
 };
 
-enum class PostMatchReconciliationState {
-    AwaitingTracker,
-    Provisional,
-    Confirmed
-};
-
 struct PendingPostMatchRecord {
     std::string matchGuid;
     std::string primaryId;
@@ -119,12 +115,7 @@ struct PendingPostMatchRecord {
     int64_t destroyedAtUnixMs = 0;
     bool validCompetitiveMatch = false;
     bool databaseMatchFinalized = false;
-    int provisionalMmr = 0;
     bool graphPointAppended = false;
-    bool databaseRowUpdated = false;
-    bool trackerCovered = false;
-    bool valueEstimated = true;
-    PostMatchReconciliationState reconciliationState = PostMatchReconciliationState::AwaitingTracker;
     uint64_t sessionGeneration = 0;
     // preMatchMmr may predate an unresolved ended-session match.
     bool followsPreviousSessionMatch = false;

@@ -666,7 +666,6 @@
         {
           "action": "FetchMmrQueue",
           "players": [
-            "steam|76561198000000001",
             "steam|76561198000000002",
             "epic|opp3333",
             "epic|opp4444"

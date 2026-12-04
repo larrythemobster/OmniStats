@@ -54,9 +54,8 @@ class EffectRouter {
         SaveProvisional,
         UpdateSession,
         UpdateRatings,
-        ResolveDestroyed,
-        FetchDestroyedRank,
         FetchPostMatchRank,
+        RetryPostMatchRank,
         FetchEncounters,
         EffectCount
     };

@@ -10,7 +10,7 @@
 #include "core/state/SessionState.hpp"
 #include "network/mmr/MmrService.hpp"
 
-SideEffects SessionCore::Process(SessionMessage&& message) {
+SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     const auto revision = Config::Revision();
     if (revision != m_configRevision) {
         m_settings = ReducerSettings(Config::Read());
@@ -21,12 +21,24 @@ SideEffects SessionCore::Process(SessionMessage&& message) {
     if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&message.payload)) {
         m_disconnectCount = 0;
         m_resetAfterDisconnect = false;
-        return live.ApplyEvent(*event, context);
+        return PrepareEffects(live.ApplyEvent(*event, context));
     }
-    if (auto* confirmation = std::get_if<DestroyedMatchConfirmed>(&message.payload)) {
-        auto effects = live.ConfirmDestroyedMatch(confirmation->matchGuid, confirmation->won, context);
-        effects.ratingUpdates = std::move(confirmation->ratingUpdates);
+    if (auto* rank = std::get_if<PostMatchResult>(&message.payload)) {
+        return ApplyPostMatchResult(std::move(*rank), context, draining);
+    }
+    if (auto* profile = std::get_if<ProfileResult>(&message.payload)) {
+        SideEffects effects;
+        ApplyProfileResult(std::move(profile->request), std::move(profile->result), context, effects);
         return effects;
+    }
+    if (const auto* failed = std::get_if<RosterFetchFailed>(&message.payload)) {
+        live.Update([&](MatchState& match) {
+            const auto player = match.roster.find(failed->playerId);
+            if (player == match.roster.end()) return;
+            player->second.fetched = true;
+            player->second.fetchFailed = true;
+        });
+        return {};
     }
 
     const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
@@ -65,12 +77,31 @@ SideEffects SessionCore::Process(SessionMessage&& message) {
 namespace {
     using Clock = std::chrono::steady_clock;
 
+    template <class Value>
+    size_t MapBytes(const std::map<std::string, Value>& map) {
+        size_t bytes = map.size() * sizeof(typename std::map<std::string, Value>::value_type);
+        for (const auto& [key, value] : map) {
+            bytes += key.capacity();
+            if constexpr (std::is_same_v<Value, std::string>) bytes += value.capacity();
+        }
+        return bytes;
+    }
+
+    size_t ProfileBytes(const NormalizedProfileResult& profile) {
+        return profile.bestTier.capacity() + profile.bestPlaylistName.capacity() + profile.rankVerificationSource.capacity() +
+               profile.displayName.capacity() + MapBytes(profile.playlistMMRs) + MapBytes(profile.playlistMatches) +
+               MapBytes(profile.playlistTiers);
+    }
+
     template <class Event>
     size_t PayloadBytes(const Event& event) {
         size_t bytes = 0;
         if constexpr (requires { event.matchGuid; }) bytes += event.matchGuid.capacity();
         if constexpr (requires { event.primaryId; }) bytes += event.primaryId.capacity();
         if constexpr (requires { event.name; }) bytes += event.name.capacity();
+        if constexpr (requires { event.playlist; }) bytes += event.playlist.capacity();
+        if constexpr (requires { event.localAccount; }) bytes += event.localAccount.capacity();
+        if constexpr (std::is_same_v<Event, RosterFetchFailed>) bytes += event.playerId.capacity() + event.account.capacity();
         if constexpr (requires { event.forfeitScopes; }) {
             bytes += event.forfeitScopes.capacity() * sizeof(TelemetryEvents::ForfeitScope);
         }
@@ -83,10 +114,11 @@ namespace {
             bytes += event.hitters.capacity() * sizeof(TelemetryEvents::PlayerRef);
             for (const auto& player : event.hitters)
                 bytes += PayloadBytes(player);
-        } else if constexpr (std::is_same_v<Event, DestroyedMatchConfirmed>) {
-            bytes += event.ratingUpdates.capacity() * sizeof(MatchRatingUpdate);
-            for (const auto& update : event.ratingUpdates)
-                bytes += PayloadBytes(update);
+        } else if constexpr (std::is_same_v<Event, PostMatchResult>) {
+            bytes += PayloadBytes(event.request);
+            if (event.profile) bytes += ProfileBytes(*event.profile);
+        } else if constexpr (std::is_same_v<Event, ProfileResult>) {
+            bytes += PayloadBytes(event.request) + ProfileBytes(event.result);
         }
         return bytes;
     }
@@ -201,7 +233,9 @@ SessionCoreThread::SessionCoreThread(std::shared_ptr<SessionState> state,
                                      std::shared_ptr<MmrService> mmr,
                                      std::shared_ptr<AccountManagerService> accounts)
     : m_state(std::move(state)), m_db(std::move(db)), m_discord(std::move(discord)),
-      m_mmr(std::move(mmr)), m_accounts(std::move(accounts)) {}
+      m_mmr(std::move(mmr)), m_accounts(std::move(accounts)) {
+    if (m_mmr) m_mmr->SetMailbox(m_mailbox);
+}
 
 SessionCoreThread::~SessionCoreThread() {
     Stop();
@@ -214,7 +248,6 @@ void SessionCoreThread::Start() {
 void SessionCoreThread::Stop() {
     if (m_db) m_db->SuppressReadModelRefreshes();
     m_mailbox->Close();
-    if (m_mmr) m_mmr->StopSessionPublication();
     if (!m_worker.joinable() && m_mailbox->GetMetrics().depth != 0) m_worker = std::jthread(&SessionCoreThread::Run, this);
     if (m_worker.joinable()) {
         const auto started = Clock::now();
@@ -226,11 +259,11 @@ void SessionCoreThread::Stop() {
 }
 
 void SessionCoreThread::Run() {
-    SessionCore core(*m_state);
+    SessionCore core(*m_state, m_mmr ? m_mmr->Timings() : MmrTimings{});
     while (auto entry = m_mailbox->Take()) {
         const auto started = Clock::now();
         const auto type = MessageType(entry->message.payload);
-        auto effects = core.Process(std::move(entry->message));
+        auto effects = core.Process(std::move(entry->message), m_mailbox->IsClosed());
         EffectRouter::Route(std::move(effects), m_db, m_discord, m_mmr, m_accounts, m_state,
                             m_mailbox->IsClosed(), &m_mailbox->m_effectTimes);
         m_mailbox->m_messageTimes[type].Add(Clock::now() - started);

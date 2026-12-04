@@ -1,12 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <future>
+#include <latch>
 
 #include "core/session/SessionCore.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "../network/ScriptedRanks.hpp"
 
 namespace {
     using namespace std::chrono_literals;
@@ -14,6 +16,25 @@ namespace {
     constexpr auto kGuid = "session-core-ordering";
     constexpr SessionTimestamp kStamp{std::chrono::steady_clock::time_point{1s},
                                       std::chrono::system_clock::time_point{1700000000s}};
+
+    PostMatchResult Rank(MMRRequest request, int mmr, int matches) {
+        return {std::move(request), mmr, matches};
+    }
+
+    struct Gate {
+        std::promise<void> entered;
+        std::promise<void> release;
+        std::shared_future<void> open = release.get_future().share();
+    };
+
+    int InstallGate(DatabaseManager& db, Gate& gate, const char* trigger) {
+        const int rc = sqlite3_create_function_v2(db.GetRawDb(), "hold_insert", 0, SQLITE_UTF8, &gate, [](sqlite3_context* ctx, int, sqlite3_value**) {
+                                                      auto& gate = *static_cast<Gate*>(sqlite3_user_data(ctx));
+                                                      gate.entered.set_value();
+                                                      if (gate.open.wait_for(2s) != std::future_status::ready)
+                                                          sqlite3_result_error(ctx, "test gate timed out", -1); }, nullptr, nullptr, nullptr);
+        return rc == SQLITE_OK ? sqlite3_exec(db.GetRawDb(), trigger, nullptr, nullptr, nullptr) : rc;
+    }
 
     class SessionCoreOrdering : public ::testing::Test {
       protected:
@@ -35,6 +56,7 @@ namespace {
         }
 
         void Route(SideEffects effects) {
+            ranks.Observe(effects);
             EffectRouter::Route(std::move(effects), db, nullptr, mmr, nullptr, state);
         }
 
@@ -56,7 +78,7 @@ namespace {
             return Process(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 0});
         }
         SideEffects Confirm() {
-            return Process(DestroyedMatchConfirmed{kGuid, true, {{kGuid, kLocalId, 1209, false}}});
+            return ranks.Reply(kGuid, 1209, 51);
         }
 
         void ExpectSavedRating(int rating) {
@@ -79,39 +101,30 @@ namespace {
 
         std::shared_ptr<SessionState> state = std::make_shared<SessionState>();
         std::shared_ptr<DatabaseManager> db = std::make_shared<DatabaseManager>();
-        std::shared_ptr<MmrService> mmr = std::make_shared<MmrService>(state, db);
+        std::shared_ptr<MmrService> mmr = std::make_shared<MmrService>(state);
         SessionCore core{*state};
+        ScriptedRanks ranks{core, *state};
     };
 }
 
 TEST_F(SessionCoreOrdering, OrdinaryRankResultArrivesBeforeInsertCompletes) {
-    struct Gate {
-        std::promise<void> entered;
-        std::promise<void> release;
-        std::shared_future<void> open = release.get_future().share();
-    } gate;
-    ASSERT_EQ(sqlite3_create_function_v2(db->GetRawDb(), "hold_insert", 0, SQLITE_UTF8, &gate, [](sqlite3_context* ctx, int, sqlite3_value**) {
-            auto& gate = *static_cast<Gate*>(sqlite3_user_data(ctx));
-            gate.entered.set_value();
-            if (gate.open.wait_for(2s) != std::future_status::ready) sqlite3_result_error(ctx, "test gate timed out", -1); }, nullptr, nullptr, nullptr), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(db->GetRawDb(),
-                           "CREATE TEMP TRIGGER block_match_insert BEFORE INSERT ON Matches BEGIN SELECT hold_insert(); END;",
-                           nullptr, nullptr, nullptr),
+    Gate gate;
+    ASSERT_EQ(InstallGate(*db, gate, "CREATE TEMP TRIGGER block_match_insert BEFORE INSERT ON Matches BEGIN SELECT hold_insert(); END;"),
               SQLITE_OK);
     StartMatch();
     Route(End());
     EXPECT_EQ(gate.entered.get_future().wait_for(2s), std::future_status::ready);
-    EXPECT_TRUE(mmr->ProcessPostMatchResponse(kGuid, 1209, 51));
+    Route(ranks.Reply(kGuid, 1209, 51));
     gate.release.set_value();
     ExpectSavedRating(1209);
 }
 
-TEST_F(SessionCoreOrdering, ConfirmationBeforeDestroyCannotFinalizeLiveMatch) {
+TEST_F(SessionCoreOrdering, UnmatchedRankResultCannotFinalizeLiveMatch) {
     StartMatch();
-    auto early = Confirm();
+    MMRRequest request{.primaryId = kLocalId, .reason = MMRRequestReason::PostMatch, .matchGuid = kGuid, .playlist = "1v1"};
+    auto early = Process(Rank(request, 1209, 51));
     EXPECT_FALSE(early.saveMatch);
-    ASSERT_EQ(early.ratingUpdates.size(), 1u);
-    EXPECT_EQ(early.ratingUpdates.front().matchGuid, kGuid);
+    EXPECT_TRUE(early.ratingUpdates.empty());
     Route(std::move(early));
     EXPECT_FALSE(state->liveMatch->GetSnapshot()->matchFinalized);
     auto destroyed = Destroy();
@@ -128,7 +141,12 @@ TEST_F(SessionCoreOrdering, ConfirmationSavesCaptureBeforeRatingAndSuppressesLat
     ASSERT_TRUE(destroyed.pendingDestroyedMatch);
     EXPECT_FALSE(destroyed.provisionalSaveSnapshot);
     Route(std::move(destroyed));
-    Route(Confirm());
+    auto confirmation = Confirm();
+    ASSERT_TRUE(confirmation.saveMatch);
+    EXPECT_EQ(confirmation.saveSnapshot.matchGuid, kGuid);
+    ASSERT_EQ(confirmation.ratingUpdates.size(), 1u);
+    EXPECT_EQ(confirmation.ratingUpdates.front().mmr, 1209);
+    Route(std::move(confirmation));
     EXPECT_FALSE(End().saveMatch);
     ExpectSavedRating(1209);
 }
@@ -142,6 +160,227 @@ TEST_F(SessionCoreOrdering, MatchEndedSavesCaptureBeforeConfirmationRating) {
     Route(End());
     auto confirmation = Confirm();
     EXPECT_FALSE(confirmation.saveMatch);
+    ASSERT_EQ(confirmation.ratingUpdates.size(), 1u);
+    EXPECT_EQ(confirmation.ratingUpdates.front().mmr, 1209);
     Route(std::move(confirmation));
     ExpectSavedRating(1209);
+}
+
+TEST_F(SessionCoreOrdering, DuplicateRankResultDoesNotRepeatCorrections) {
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    const auto result = Rank(*ended.fetchPostMatch, 1209, 51);
+    Route(std::move(ended));
+    auto confirmed = Process(result);
+    ASSERT_EQ(confirmed.ratingUpdates.size(), 1u);
+    Route(std::move(confirmed));
+    const auto duplicate = Process(result);
+    EXPECT_TRUE(duplicate.ratingUpdates.empty());
+    EXPECT_FALSE(duplicate.updateSession);
+    EXPECT_FALSE(duplicate.retryPostMatch);
+    EXPECT_EQ(PlaylistMatchPoints(*state, "1v1").size(), 1u);
+    ExpectSavedRating(1209);
+}
+
+TEST_F(SessionCoreOrdering, AccountSwitchPreservesHistoryCorrectionForOriginalAccount) {
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    const auto result = Rank(*ended.fetchPostMatch, 1209, 51);
+    Route(std::move(ended));
+    state->history.Mutate([&](auto& data) { state->selectMmrOwnerLocked("Epic|alt", data); });
+    Route(Process(result));
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, "Epic|alt");
+    EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
+    const auto history = state->history.GetSnapshot();
+    const auto* original = history->FindAccountHistory(kLocalId);
+    ASSERT_NE(original, nullptr);
+    ASSERT_NE(original->FindPlaylist("1v1"), nullptr);
+    EXPECT_EQ(original->FindPlaylist("1v1")->matches.at(0).mmr, 1209);
+    ExpectSavedRating(1209);
+}
+
+TEST_F(SessionCoreOrdering, PreviousGenerationRatingFollowsRecapInsertOnWriter) {
+    const auto originalConfig = Config::Read();
+    auto restore = std::shared_ptr<void>(nullptr, [&](void*) { Config::Update([&](ConfigData& c) { c = originalConfig; }, false); });
+    Config::Update([](ConfigData& c) { c.reset_session_on_close = true; }, false);
+    MMRRequest roster{.primaryId = kLocalId};
+    NormalizedProfileResult profile;
+    profile.playlistMMRs["1v1"] = 1200;
+    profile.playlistMatches["1v1"] = 50;
+    Route(Process(ProfileResult{std::move(roster), std::move(profile)}));
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    auto result = Rank(*ended.fetchPostMatch, 1209, 51);
+    Route(std::move(ended));
+
+    Gate gate;
+    // Install the trigger after the match insert, before the session is persisted.
+    ASSERT_EQ(InstallGate(*db, gate, "CREATE TEMP TRIGGER block_recap_insert BEFORE INSERT ON Sessions BEGIN SELECT hold_insert(); END;"),
+              SQLITE_OK);
+    auto disconnect = Process(TelemetryDisconnected{false});
+    ASSERT_TRUE(disconnect.persistSession);
+    EXPECT_EQ(disconnect.persistSession->NetMmrChange(), 0);
+    Route(std::move(disconnect));
+    EXPECT_EQ(gate.entered.get_future().wait_for(2s), std::future_status::ready);
+    result.request.dispatchSessionGeneration = state->liveMatch->GetSnapshot()->sessionGeneration;
+    auto corrected = Process(std::move(result));
+    EXPECT_TRUE(corrected.updateSession);
+    EXPECT_TRUE(state->liveMatch->GetSnapshot()->matchGuid.empty());
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
+    EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
+    Route(std::move(corrected));
+    gate.release.set_value();
+    ExpectSavedRating(1209);
+    const auto sessions = db->ListSessions(kLocalId, 0, 10);
+    ASSERT_EQ(sessions.size(), 1u);
+    EXPECT_EQ(sessions.front().NetMmrChange(), 9);
+}
+
+TEST_F(SessionCoreOrdering, PostMatchProfileUsesDispatchSessionAfterReset) {
+    const auto originalConfig = Config::Read();
+    auto restore = std::shared_ptr<void>(nullptr, [&](void*) { Config::Update([&](ConfigData& c) { c = originalConfig; }, false); });
+    Config::Update([](ConfigData& c) { c.reset_session_on_close = true; }, false);
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    auto result = Rank(*ended.fetchPostMatch, 1209, 51);
+    Route(std::move(ended));
+    Route(Process(TelemetryDisconnected{false}));
+
+    const auto current = state->liveMatch->GetSnapshot()->sessionGeneration;
+    ASSERT_GT(current, result.request.sessionGeneration);
+    result.request.dispatchSessionGeneration = current;
+    result.profile = NormalizedProfileResult{.playlistMMRs = {{"1v1", 1209}, {"2v2", 1350}},
+                                             .playlistMatches = {{"1v1", 51}, {"2v2", 52}}};
+    auto corrected = Process(std::move(result));
+    ASSERT_EQ(corrected.ratingUpdates.size(), 1u);
+    Route(std::move(corrected));
+    const auto live = state->liveMatch->GetSnapshot();
+    ASSERT_TRUE(live->roster.contains(kLocalId));
+    EXPECT_EQ(live->roster.at(kLocalId).playlists.at("2v2"), 1350);
+    const auto history = state->history.GetSnapshot();
+    const auto* other = history->FindPlaylist("2v2");
+    ASSERT_NE(other, nullptr);
+    EXPECT_EQ(other->samples, std::vector<float>{1350});
+    EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
+    EXPECT_TRUE(core.PrepareEffects(SideEffects{.fetchMmrQueue = {{kLocalId, "Hero"}}}).fetchMmrQueue.empty());
+    ExpectSavedRating(1209);
+}
+
+TEST_F(SessionCoreOrdering, CoveredRequestPublishesItsOutstandingProfileOnlyOnce) {
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    auto request = *ended.fetchPostMatch;
+    Route(std::move(ended));
+    auto stale = Process(Rank(request, 1200, 50));
+    ASSERT_TRUE(stale.retryPostMatch);
+    request = std::move(stale.retryPostMatch->request);
+    --request.retriesRemaining;
+
+    SideEffects next;
+    next.postMatchMmrRefresh = PostMatchMmrRefresh{kLocalId, "Hero", "later", "1v1", 1200, 50, true, true};
+    next = core.PrepareEffects(std::move(next));
+    ASSERT_TRUE(next.fetchPostMatch);
+    const auto coverage = Process(Rank(*next.fetchPostMatch, 1218, 52));
+    ASSERT_EQ(coverage.ratingUpdates.size(), 2u);
+
+    request.dispatchSessionGeneration = state->liveMatch->GetSnapshot()->sessionGeneration;
+    auto late = Rank(std::move(request), 1218, 52);
+    late.profile = NormalizedProfileResult{.playlistMMRs = {{"1v1", 1218}, {"2v2", 1380}},
+                                           .playlistMatches = {{"1v1", 52}, {"2v2", 40}}};
+    EXPECT_TRUE(Process(late).ratingUpdates.empty());
+    const auto published = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(published->roster.at(kLocalId).playlists.at("2v2"), 1380);
+    EXPECT_TRUE(core.PrepareEffects(SideEffects{.fetchMmrQueue = {{kLocalId, "Hero"}}}).fetchMmrQueue.empty());
+    late.profile->playlistMMRs["2v2"] = 1400;
+    EXPECT_TRUE(Process(std::move(late)).ratingUpdates.empty());
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(kLocalId).playlists.at("2v2"), 1380);
+}
+
+TEST_F(SessionCoreOrdering, RetryBudgetWaitsForConfirmationAndThenEstimates) {
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    auto request = *ended.fetchPostMatch;
+    Route(std::move(ended));
+    const auto staleResult = Rank(request, 1200, 50);
+    const auto stale = Process(staleResult);
+    ASSERT_TRUE(stale.retryPostMatch);
+    EXPECT_EQ(stale.retryPostMatch->delay, MmrTimings{}.stalePostMatchRetryDelay);
+    EXPECT_TRUE(stale.ratingUpdates.empty());
+    EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
+    EXPECT_FALSE(Process(staleResult).retryPostMatch);
+    request = stale.retryPostMatch->request;
+    --request.retriesRemaining;
+    const auto fresh = Process(Rank(request, 1209, 51));
+    ASSERT_EQ(fresh.ratingUpdates.size(), 1u);
+    EXPECT_FALSE(fresh.ratingUpdates.front().estimated);
+    EXPECT_FALSE(fresh.retryPostMatch);
+
+    SideEffects next;
+    next.postMatchMmrRefresh = PostMatchMmrRefresh{kLocalId, "Hero", "next", "1v1", 1209, 51, true, true};
+    next = core.PrepareEffects(std::move(next));
+    ASSERT_TRUE(next.fetchPostMatch);
+    auto exhausted = *next.fetchPostMatch;
+    do {
+        auto result = Process(Rank(exhausted, 1209, 51));
+        if (exhausted.retriesRemaining == 0) {
+            ASSERT_EQ(result.ratingUpdates.size(), 1u);
+            EXPECT_TRUE(result.ratingUpdates.front().estimated);
+            EXPECT_FALSE(result.retryPostMatch);
+            break;
+        }
+        ASSERT_TRUE(result.retryPostMatch);
+        EXPECT_TRUE(result.ratingUpdates.empty());
+    } while (exhausted.retriesRemaining-- > 0);
+}
+
+TEST_F(SessionCoreOrdering, SimultaneousRankResultsKeepAccountsAndMatchesSeparate) {
+    constexpr int accounts = 8;
+    constexpr int matches = 12;
+    SessionMailbox mailbox;
+    std::latch start(accounts);
+    std::vector<std::jthread> producers;
+    for (int account = 0; account < accounts; ++account) {
+        const std::string id = "Epic|rank-stress-" + std::to_string(account);
+        std::vector<PostMatchResult> results;
+        for (int match = 0; match < matches; ++match) {
+            SideEffects pending;
+            const int rating = 1200 + account * 100 + match * 9;
+            const auto guid = id + "-" + std::to_string(match);
+            pending.postMatchMmrRefresh = PostMatchMmrRefresh{id, "Player", guid, "1v1", rating, 50 + match, true, true};
+            auto effects = core.PrepareEffects(std::move(pending));
+            results.push_back(Rank(*effects.fetchPostMatch, rating + 9, 51 + match));
+        }
+        producers.emplace_back([&start, &mailbox, results = std::move(results)]() mutable {
+            start.arrive_and_wait();
+            for (auto& result : results)
+                EXPECT_TRUE(mailbox.Post(std::move(result)));
+        });
+    }
+    producers.clear();
+    ranks.Drain(mailbox);
+    const auto history = state->history.GetSnapshot();
+    for (int account = 0; account < accounts; ++account) {
+        const std::string id = "Epic|rank-stress-" + std::to_string(account);
+        const auto* owner = history->FindAccountHistory(id);
+        ASSERT_NE(owner, nullptr);
+        const auto* playlist = owner->FindPlaylist("1v1");
+        ASSERT_NE(playlist, nullptr);
+        ASSERT_EQ(playlist->matches.size(), matches);
+        for (int match = 0; match < matches; ++match) {
+            const auto& point = playlist->matches[match];
+            EXPECT_EQ(point.matchGuid, id + "-" + std::to_string(match));
+            EXPECT_EQ(point.mmr, 1200 + account * 100 + (match + 1) * 9);
+            EXPECT_TRUE(point.trackerCovered);
+        }
+    }
+    const auto metrics = mailbox.GetMetrics();
+    RecordProperty("peak_depth", metrics.peakDepth);
+    RecordProperty("peak_bytes", metrics.peakQueuedBytes);
+    RecordProperty("peak_oldest_us", std::chrono::duration_cast<std::chrono::microseconds>(metrics.peakOldestAge).count());
 }

@@ -89,9 +89,9 @@ void EffectRouter::Route(SideEffects&& effects,
             auto backfill = prepareSession(*effects.persistSession);
             dbManager->AsyncSaveSession(std::move(*effects.persistSession), std::move(backfill));
         }
-        if (effects.saveMatch) {
+        const auto saveMatch = [&](MatchSaveSnapshot snapshot) {
             const EffectTimer timer(timings, SaveMatch);
-            const auto& guid = effects.saveSnapshot.matchGuid;
+            const auto& guid = snapshot.matchGuid;
             const auto contains = [&](const auto& guids) {
                 return std::find(guids.rbegin(), guids.rend(), guid) != guids.rend();
             };
@@ -100,8 +100,11 @@ void EffectRouter::Route(SideEffects&& effects,
                                                                (live->lastSessionRecap.valid && contains(live->lastSessionRecap.matchGuids)));
             std::optional<SessionBackfillContext> backfill;
             if (!inSession) backfill = CaptureSessionBackfill(live.get());
-            dbManager->AsyncSaveMatch(std::move(effects.saveSnapshot), std::move(backfill));
-        }
+            dbManager->AsyncSaveMatch(std::move(snapshot), std::move(backfill));
+        };
+        if (effects.saveMatch) saveMatch(std::move(effects.saveSnapshot));
+        for (auto& snapshot : effects.additionalMatchSaves)
+            saveMatch(std::move(snapshot));
         if (effects.provisionalSaveSnapshot) {
             const EffectTimer timer(timings, SaveProvisional);
             dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot), std::nullopt);
@@ -120,30 +123,13 @@ void EffectRouter::Route(SideEffects&& effects,
         }
     }
 
-    if (effects.resolvedDestroyedMatch && mmrFetcher) {
-        const EffectTimer timer(timings, ResolveDestroyed);
-        mmrFetcher->ResolvePendingDestroyedMatch(
-            effects.resolvedDestroyedMatch->matchGuid,
-            effects.resolvedDestroyedMatch->won);
-    }
-    if (!draining && effects.pendingDestroyedMatch && mmrFetcher) {
-        const EffectTimer timer(timings, FetchDestroyedRank);
-        mmrFetcher->EnqueuePendingDestroyedMatch(
-            *effects.pendingDestroyedMatch);
-    }
-
-    if (!draining && effects.postMatchMmrRefresh && mmrFetcher) {
+    if (!draining && effects.fetchPostMatch && mmrFetcher) {
         const EffectTimer timer(timings, FetchPostMatchRank);
-        const auto& refresh = *effects.postMatchMmrRefresh;
-        mmrFetcher->EnqueuePostMatch(refresh.primaryId,
-                                     refresh.name,
-                                     refresh.matchGuid,
-                                     refresh.playlist,
-                                     refresh.previousMmr,
-                                     refresh.previousMatches,
-                                     refresh.previousMmrIsPlaylistSpecific,
-                                     refresh.won,
-                                     refresh.provisionalImmediately);
+        mmrFetcher->EnqueuePostMatch(std::move(*effects.fetchPostMatch));
+    }
+    if (!draining && effects.retryPostMatch && mmrFetcher) {
+        const EffectTimer timer(timings, RetryPostMatchRank);
+        mmrFetcher->RetryPostMatch(std::move(effects.retryPostMatch->request), effects.retryPostMatch->delay);
     }
     if (!draining && dbManager && sessionState && sessionState->liveMatch && !effects.fetchEncounterQueue.empty()) {
         const EffectTimer timer(timings, FetchEncounters);

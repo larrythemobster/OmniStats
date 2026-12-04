@@ -5,6 +5,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "core/session/SessionCore.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "../network/ScriptedRanks.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/http/CurlImpersonate.hpp"
 #include "core/config/Config.hpp"
@@ -64,17 +65,23 @@ namespace {
         Pipeline(const std::shared_ptr<SessionState>& state,
                  const std::shared_ptr<MmrService>& mmr,
                  const std::shared_ptr<DatabaseManager>& db)
-            : m_core(*state), m_state(state), m_mmr(mmr), m_db(db) {}
+            : m_core(*state), m_ranks(m_core, *state), m_state(state), m_mmr(mmr), m_db(db) {}
 
         void HandleLine(std::string_view line) {
             auto event = TelemetryEvents::ParseWireLine(line);
             ASSERT_TRUE(event);
-            EffectRouter::Route(m_core.Process({std::move(*event), SessionTimestamp::Now()}),
-                                m_db, nullptr, m_mmr, nullptr, m_state);
+            auto effects = m_core.Process({std::move(*event), SessionTimestamp::Now()});
+            m_ranks.Observe(effects);
+            EffectRouter::Route(std::move(effects), m_db, nullptr, m_mmr, nullptr, m_state);
+        }
+
+        void Reply(const std::string& guid, int mmr, int matches) {
+            EffectRouter::Route(m_ranks.Reply(guid, mmr, matches), m_db, nullptr, m_mmr, nullptr, m_state);
         }
 
       private:
         SessionCore m_core;
+        ScriptedRanks m_ranks;
         const std::shared_ptr<SessionState>& m_state;
         const std::shared_ptr<MmrService>& m_mmr;
         const std::shared_ptr<DatabaseManager>& m_db;
@@ -416,9 +423,6 @@ TEST_F(
     client->HandleLine(
         R"({"Event":"MatchDestroyed","Data":{"MatchGuid":"pipeline-replay-forfeit-guid","bLocalPlayerForfeit":true}})");
 
-    EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
-            "pipeline-replay-forfeit-guid"));
     {
         auto snap = session->liveMatch->GetSnapshot();
         EXPECT_EQ(snap->sessionTotals.wins, 0);
@@ -426,7 +430,7 @@ TEST_F(
     }
     {
         const auto points =
-            fetcher->PlaylistMatchPoints("1v1");
+            PlaylistMatchPoints(*session, "1v1");
         ASSERT_EQ(points.size(), 1u);
         EXPECT_EQ(
             points[0].matchGuid,
@@ -436,7 +440,7 @@ TEST_F(
         EXPECT_TRUE(points[0].valueEstimated);
     }
 
-    fetcher->ProcessPostMatchResponse(
+    client->Reply(
         "pipeline-replay-forfeit-guid", 1191, 51);
     ASSERT_TRUE(WaitForDatabase(
         "pipeline_replay_forfeit_barrier"));
@@ -451,7 +455,7 @@ TEST_F(
     EXPECT_EQ(stats->currentLosses, 1);
     EXPECT_EQ(stats->longestLosses, 1);
     const auto confirmedPoints =
-        fetcher->PlaylistMatchPoints("1v1");
+        PlaylistMatchPoints(*session, "1v1");
     ASSERT_EQ(confirmedPoints.size(), 1u);
     EXPECT_EQ(confirmedPoints[0].mmr, 1191);
     EXPECT_TRUE(confirmedPoints[0].trackerCovered);
@@ -466,7 +470,7 @@ TEST_F(
 
     EXPECT_EQ(ReadStoredRecentMatches(*db, "steam|76561198000000001").size(), 1u);
     EXPECT_EQ(
-        fetcher->PlaylistMatchPoints("1v1").size(),
+        PlaylistMatchPoints(*session, "1v1").size(),
         1u);
     {
         auto snap = session->liveMatch->GetSnapshot();
@@ -486,9 +490,6 @@ TEST_F(
         R"({"Event":"UpdateState","Data":{"Game":{"bReplay":true,"bSpectator":false}}})");
     client->HandleLine(
         R"({"Event":"MatchDestroyed","Data":{"MatchGuid":"pipeline-catch-up-a","bLocalPlayerForfeit":true}})");
-    EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
-            "pipeline-catch-up-a"));
 
     std::this_thread::sleep_for(
         std::chrono::milliseconds(2));
@@ -497,7 +498,7 @@ TEST_F(
     client->HandleLine(
         R"({"Event":"MatchEnded","Data":{"MatchGuid":"pipeline-catch-up-b","WinnerTeamNum":0,"Teams":[{"TeamNum":0,"Score":2},{"TeamNum":1,"Score":1}]}})");
 
-    fetcher->ProcessPostMatchResponse(
+    client->Reply(
         "pipeline-catch-up-b", 1200, 13);
     ASSERT_TRUE(WaitForDatabase(
         "pipeline_cumulative_catch_up_barrier"));
@@ -509,7 +510,7 @@ TEST_F(
     }
 
     const auto points =
-        fetcher->PlaylistMatchPoints("1v1");
+        PlaylistMatchPoints(*session, "1v1");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "pipeline-catch-up-a");
     EXPECT_EQ(points[0].mmr, 1191);
@@ -517,9 +518,6 @@ TEST_F(
     EXPECT_EQ(points[1].mmr, 1200);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_TRUE(points[1].trackerCovered);
-    EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
-            "pipeline-catch-up-a"));
 
     const auto matches = ReadStoredRecentMatches(*db, "steam|76561198000000001");
     ASSERT_EQ(matches.size(), 2u);
@@ -590,7 +588,7 @@ TEST_F(
     client->HandleLine(
         R"({"Event":"MatchDestroyed","Data":{"MatchGuid":"partial-created-pipeline-b"}})");
 
-    fetcher->ProcessPostMatchResponse(
+    client->Reply(
         "partial-created-pipeline-b", 1218, 19);
     ASSERT_TRUE(WaitForDatabase(
         "partial_created_pipeline_barrier"));
@@ -619,7 +617,7 @@ TEST_F(
     sqlite3_finalize(stmt);
 
     const auto points =
-        fetcher->PlaylistMatchPoints("1v1");
+        PlaylistMatchPoints(*session, "1v1");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(
         points[0].matchGuid,
@@ -664,28 +662,16 @@ class DestroyedMatchMmrPersistenceTest : public OmniStatsPipelineTest,
                                          public ::testing::WithParamInterface<std::pair<int, int>> {};
 
 TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedMatch) {
-    // The fixture's fetcher has no database; this case needs the post-match rating written.
-    fetcher = std::make_shared<MmrService>(session, db);
-    SessionCoreThread core(session, db, nullptr, fetcher);
-    const auto& mailbox = core.Mailbox();
-    fetcher->SetDestroyedMatchConfirmationCallback([mailbox](DestroyedMatchConfirmed confirmation) {
-        EXPECT_TRUE(mailbox->Post(std::move(confirmation)));
-    });
-    core.Start();
-
     const std::string heroId = "steam|76561198000000001";
     const std::string guid = "destroyed-mmr-persistence-guid";
     const auto [localScore, opponentScore] = GetParam();
     StartRankedOnesMatch(guid, localScore, opponentScore, 50);
     client->HandleLine(
         nlohmann::json{{"Event", "MatchDestroyed"}, {"Data", {{"MatchGuid", guid}}}}.dump());
-    ASSERT_TRUE(fetcher->HasPendingDestroyedMatch(guid));
 
-    fetcher->ProcessPostMatchResponse(guid, 1209, 51);
-    core.Stop();
+    client->Reply(guid, 1209, 51);
     ASSERT_TRUE(WaitForDatabase("destroyed_mmr_persistence_barrier"));
 
-    EXPECT_FALSE(fetcher->HasPendingDestroyedMatch(guid));
     const SavedLocalMmr saved = ReadSavedLocalMmr(*db, guid, heroId);
     EXPECT_EQ(saved.rows, 1);
     EXPECT_EQ(saved.mmr, 1209);

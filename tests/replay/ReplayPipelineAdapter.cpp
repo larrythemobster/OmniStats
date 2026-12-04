@@ -133,13 +133,10 @@ namespace omnistats::replay {
 
     static StepSideEffectsSummary RouteEffects(ReplayPipelineContext& ctx, const std::string& eventName,
                                                SideEffects effects) {
+        ctx.ranks.Observe(effects);
         auto summary = SummarizeSideEffects(eventName, effects);
         EffectRouter::Route(std::move(effects), ctx.dbManager, nullptr, ctx.mmrFetcher, nullptr, ctx.state);
         return summary;
-    }
-
-    StepSideEffectsSummary ConfirmDestroyedMatch(ReplayPipelineContext& ctx, DestroyedMatchConfirmed confirmation) {
-        return RouteEffects(ctx, "DestroyedMatchConfirmed", ctx.core.Process({std::move(confirmation), ctx.timestamp}));
     }
 
     StepSideEffectsSummary DispatchWireLine(ReplayPipelineContext& ctx, const std::string& rawLine) {
@@ -163,9 +160,11 @@ namespace omnistats::replay {
         // Replay-only response to the recorded match's pending rank request.
         if (eventName == "__RankResult__") {
             ctx.hasScriptedRankResults = true;
-            ctx.mmrFetcher->ProcessPostMatchResponse(data.at("MatchGuid").get<std::string>(),
-                                                     data.at("Mmr").get<int>(),
-                                                     data.at("MatchesPlayed").get<int>());
+            auto effects = ctx.ranks.Reply(data.at("MatchGuid").get<std::string>(), data.at("Mmr").get<int>(),
+                                           data.at("MatchesPlayed").get<int>(), ctx.timestamp, false);
+            const bool confirmedDestroyed = effects.saveMatch;
+            if (confirmedDestroyed) return RouteEffects(ctx, "DestroyedMatchConfirmed", std::move(effects));
+            EffectRouter::Route(std::move(effects), ctx.dbManager, nullptr, ctx.mmrFetcher, nullptr, ctx.state);
             return {};
         }
 

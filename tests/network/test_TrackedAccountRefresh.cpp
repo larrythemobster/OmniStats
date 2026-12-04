@@ -8,6 +8,7 @@
 #include "network/api/AccountClient.hpp"
 #include "network/http/CurlImpersonate.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "ScriptedRanks.hpp"
 #include "MmrTestTimings.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/mmr/MmrServiceDetail.hpp"
@@ -212,7 +213,7 @@ class TrackedAccountRefreshTest : public ::testing::Test {
         state = std::make_shared<SessionState>();
         db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
-        fetcher = std::make_shared<MmrService>(state, db, accountClient, nullptr, nullptr, FastMmrTimings(), curl);
+        fetcher = std::make_shared<MmrService>(state, accountClient, nullptr, nullptr, FastMmrTimings(), curl);
         fetcher->SetTrackedAccountSink([this](const TrackedAccountFetchEvent& event) {
             std::lock_guard<std::mutex> lock(eventsMutex);
             events.push_back(event);
@@ -850,10 +851,14 @@ TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
 TEST_F(TrackedAccountRefreshTest, PostMatchReconciliationIsUnaffectedByQueuedTrackedRefreshes) {
     UseTrackerOnly();
     fetcher->EnqueueTrackedAccount("Steam|76561198000000123", "");
-    fetcher->EnqueuePostMatch("Steam|76561198000000123", "Me", "pm-guid", "2v2", 1200, 50, true, true);
-    fetcher->ProcessPostMatchResponse("pm-guid", 1209, 51);
+    SessionCore core(*state);
+    ScriptedRanks ranks(core, *state);
+    SideEffects pending;
+    pending.postMatchMmrRefresh = PostMatchMmrRefresh{"Steam|76561198000000123", "Me", "pm-guid", "2v2", 1200, 50, true, true};
+    ranks.Prepare(std::move(pending));
+    ranks.Reply("pm-guid", 1209, 51);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "pm-guid");
     EXPECT_EQ(points[0].mmr, 1209);

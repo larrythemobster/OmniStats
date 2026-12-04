@@ -9,6 +9,7 @@
 #include "core/session/SessionCore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "../network/ScriptedRanks.hpp"
 
 namespace omnistats::replay {
 
@@ -17,6 +18,7 @@ namespace omnistats::replay {
         std::shared_ptr<DatabaseManager> dbManager;
         std::shared_ptr<MmrService> mmrFetcher;
         SessionCore& core;
+        ScriptedRanks& ranks;
         SessionTimestamp timestamp;
         bool hasScriptedRankResults = false;
     };
@@ -31,6 +33,5 @@ namespace omnistats::replay {
     // The only coupling to pipeline internals: feeds one recorded wire line through the live match store
     // and effect router the way StatsClient does, on the recording's clock.
     StepSideEffectsSummary DispatchWireLine(ReplayPipelineContext& ctx, const std::string& rawLine);
-    StepSideEffectsSummary ConfirmDestroyedMatch(ReplayPipelineContext& ctx, DestroyedMatchConfirmed confirmation);
 
 } // namespace omnistats::replay

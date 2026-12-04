@@ -3,6 +3,7 @@
 #include "core/game/RankTiers.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "ScriptedRanks.hpp"
 #include "MmrTestTimings.hpp"
 #include "network/http/CurlImpersonate.hpp"
 #include "network/api/AccountClient.hpp"
@@ -11,6 +12,7 @@
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/config/Config.hpp"
+#include "database/DatabaseManager.hpp"
 
 using namespace MmrServiceDetail;
 #include <chrono>
@@ -243,7 +245,11 @@ class MmrServiceTest : public ::testing::Test {
         g_mock_perform_res = 0;
         g_mock_custom_api_perform_res = 0;
         sessionState = std::make_shared<SessionState>();
-        fetcher = std::make_shared<MmrService>(sessionState, nullptr, accountClient, nullptr, nullptr, FastMmrTimings());
+        sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
+        fetcher = std::make_shared<MmrService>(sessionState, accountClient, nullptr, nullptr, FastMmrTimings());
+        core.emplace(*sessionState);
+        ranks.emplace(*core, *sessionState);
+        ResetMailbox();
         OmniNet::SetTransportForTesting([](const OmniNet::Request& req) {
             OmniNet::Response res;
             if (req.op == OmniNet::Op::Ranks) {
@@ -321,15 +327,17 @@ class MmrServiceTest : public ::testing::Test {
                           int previousMatches = 50,
                           const std::string& playlist = "2v2",
                           bool previousMmrIsPlaylistSpecific = true) {
-        fetcher->EnqueuePostMatch(
-            "Steam|123",
-            "Player",
-            guid,
-            playlist,
-            previousMmr,
-            previousMatches,
-            previousMmrIsPlaylistSpecific,
-            won);
+        SideEffects effects;
+        effects.postMatchMmrRefresh = PostMatchMmrRefresh{"Steam|123", "Player", guid, playlist, previousMmr,
+                                                          previousMatches, previousMmrIsPlaylistSpecific, won};
+        auto ready = ranks->Prepare(std::move(effects));
+        if (ready.fetchPostMatch) fetcher->EnqueuePostMatch(std::move(*ready.fetchPostMatch));
+    }
+
+    void RegisterMatch(const PostMatchMmrRefresh& refresh) {
+        SideEffects effects;
+        effects.postMatchMmrRefresh = refresh;
+        ranks->Prepare(std::move(effects));
     }
 
     void EnqueueDestroyedMatch(
@@ -349,12 +357,68 @@ class MmrServiceTest : public ::testing::Test {
         pending.previousMatches = previousMatches;
         pending.previousMmrIsPlaylistSpecific = true;
         pending.validCompetitiveMatch = true;
-        fetcher->EnqueuePendingDestroyedMatch(pending);
+        PrepareDestroyed(pending);
+    }
+
+    void PrepareDestroyed(const PendingDestroyedMatchMmrRefresh& pending) {
+        sessionState->liveMatch->Update([&](MatchState& match) {
+            auto& capture = match.pendingDestroyedMatches[pending.matchGuid];
+            capture.matchGuid = pending.matchGuid;
+            capture.myPrimaryId = pending.primaryId;
+            capture.playlistId = PlaylistMetadata::ApiPlaylistId(pending.playlist);
+            capture.mode = pending.playlist;
+            capture.myTeam = pending.localTeam;
+            capture.roundEverStarted = true;
+            capture.localPlayerWasActive = true;
+            capture.sessionGeneration = match.sessionGeneration;
+        });
+        SideEffects effects;
+        effects.pendingDestroyedMatch = pending;
+        ranks->Prepare(std::move(effects));
+    }
+
+    void ResetMailbox() {
+        mailbox = std::make_shared<SessionMailbox>();
+        fetcher->SetMailbox(mailbox);
+    }
+
+    void DrainRanks() {
+        ranks->Drain(*mailbox, fetcher.get());
+        ResetMailbox();
+    }
+
+    CustomApiFetchResult FetchCustom(const MMRRequest& request) {
+        const auto result = fetcher->FetchProfileFromCustomApi(request);
+        DrainRanks();
+        return result;
+    }
+
+    void ProcessBatch(AssembledBatch batch) {
+        for (auto& request : batch.requests)
+            request.localAccount = sessionState->liveMatch->GetSnapshot()->myPrimaryId;
+        fetcher->ProcessCustomApiBatch(std::move(batch));
+        DrainRanks();
+    }
+
+    void FetchRosterProfile(const std::string& playerId, const std::string& name) {
+        ResetMailbox();
+        fetcher->Enqueue(playerId, name);
+        const auto req = fetcher->TakeNextTrackerRequest();
+        ASSERT_TRUE(req);
+        if (!fetcher->FetchProfile(*req)) fetcher->FinishRequest(*req);
+        DrainRanks();
+    }
+
+    bool HasPendingDestroyedMatch(const std::string& guid) {
+        return sessionState->liveMatch->Update([&](MatchState& match) { return match.pendingDestroyedMatches.contains(guid); });
     }
 
     std::shared_ptr<SessionState> sessionState;
     std::shared_ptr<MmrService> fetcher;
     std::shared_ptr<AccountClient> accountClient;
+    std::optional<SessionCore> core;
+    std::optional<ScriptedRanks> ranks;
+    std::shared_ptr<SessionMailbox> mailbox;
 
     ConfigData originalConfig;
 };
@@ -375,6 +439,7 @@ TEST_F(MmrServiceTest, StopWaitsForInFlightRankResultAndLeavesQueuedFetchUnpubli
     auto cancellationFuture = cancellation.get_future();
     std::latch releaseResponse(1);
     int rankRequests = 0;
+
     OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
         if (request.op != OmniNet::Op::Ranks) return {};
         if (++rankRequests != 1) return {.status = 500};
@@ -408,6 +473,7 @@ TEST_F(MmrServiceTest, StopWaitsForInFlightRankResultAndLeavesQueuedFetchUnpubli
     releaseResponse.count_down();
     const auto elapsed = stopped.get();
     OmniNet::SetTransportForTesting({});
+    DrainRanks();
 
     EXPECT_LT(elapsed, 1s);
     RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
@@ -607,9 +673,9 @@ TEST(MmrServicePostMatchTest, IgnoresCumulativeJumpsAndUsesDefaultDelta) {
 TEST_F(MmrServiceTest, NormalPublishedUpdateCreatesOneConfirmedOwnedPoint) {
     EnqueuePostMatch("normal", true);
 
-    fetcher->ProcessPostMatchResponse("normal", 1209, 51);
+    ranks->Reply("normal", 1209, 51);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "normal");
     EXPECT_EQ(points[0].mmr, 1209);
@@ -621,11 +687,11 @@ TEST_F(MmrServiceTest, NormalPublishedUpdateCreatesOneConfirmedOwnedPoint) {
 TEST_F(MmrServiceTest, CasualPostMatchUsesTheSingleCasualBucket) {
     EnqueuePostMatch("casual-published", true, 900, 30, "casual");
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "casual-published", 912, 31);
 
     const auto points =
-        fetcher->PlaylistMatchPoints("casual");
+        PlaylistMatchPoints(*sessionState, "casual");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "casual-published");
     EXPECT_EQ(points[0].mmr, 912);
@@ -637,9 +703,9 @@ TEST_F(MmrServiceTest, CasualPostMatchUsesTheSingleCasualBucket) {
 TEST_F(MmrServiceTest, StaleResponseStillCreatesOneProvisionalOwnedPoint) {
     EnqueuePostMatch("stale", true);
 
-    fetcher->ProcessPostMatchResponse("stale", 1200, 50);
+    ranks->Reply("stale", 1200, 50);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "stale");
     EXPECT_EQ(points[0].mmr, 1209);
@@ -724,9 +790,9 @@ TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHisto
 TEST_F(MmrServiceTest, FirstObservedZeroCountConfirmsOwnedPointAtOneWithoutMmrChange) {
     EnqueuePostMatch("missing-pre-match", true, 0, -1);
 
-    fetcher->ProcessPostMatchResponse("missing-pre-match", 1200, 0);
+    ranks->Reply("missing-pre-match", 1200, 0);
 
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "missing-pre-match");
     EXPECT_EQ(points[0].mmr, 1200);
@@ -734,8 +800,8 @@ TEST_F(MmrServiceTest, FirstObservedZeroCountConfirmsOwnedPointAtOneWithoutMmrCh
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[0].trackerMatchesPlayed, -1);
 
-    fetcher->ProcessPostMatchResponse("missing-pre-match", 1200, 1);
-    points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("missing-pre-match", 1200, 1);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1200);
     EXPECT_EQ(points[0].trackerMatchesPlayed, 1);
@@ -745,13 +811,13 @@ TEST_F(MmrServiceTest, FirstObservedZeroCountConfirmsOwnedPointAtOneWithoutMmrCh
 
 TEST_F(MmrServiceTest, MissingBaselineRemainsPendingUntilPlaylistInitialMmrExists) {
     EnqueuePostMatch("delayed-baseline", false, 0, -1);
-    fetcher->ProcessPostMatchResponse("delayed-baseline", 0, -1);
-    EXPECT_TRUE(fetcher->PlaylistMatchPoints("2v2").empty());
+    ranks->Reply("delayed-baseline", 0, -1);
+    EXPECT_TRUE(PlaylistMatchPoints(*sessionState, "2v2").empty());
 
     sessionState->history.Mutate([](auto& history) { history.playlists["2v2"].initialMmr = 1200; });
-    fetcher->ProcessPostMatchResponse("delayed-baseline", 0, -1);
+    ranks->Reply("delayed-baseline", 0, -1);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "delayed-baseline");
     EXPECT_EQ(points[0].mmr, 1191);
@@ -761,13 +827,13 @@ TEST_F(MmrServiceTest, MissingBaselineRemainsPendingUntilPlaylistInitialMmrExist
 
 TEST_F(MmrServiceTest, PlaylistReconciliationStateDoesNotCrossContaminate) {
     EnqueuePostMatch("twos-pending", true, 1200, 50, "2v2");
-    fetcher->ProcessPostMatchResponse("twos-pending", 1200, 50);
+    ranks->Reply("twos-pending", 1200, 50);
 
     EnqueuePostMatch("threes-published", true, 900, 100, "3v3");
-    fetcher->ProcessPostMatchResponse("threes-published", 909, 101);
+    ranks->Reply("threes-published", 909, 101);
 
-    auto twos = fetcher->PlaylistMatchPoints("2v2");
-    auto threes = fetcher->PlaylistMatchPoints("3v3");
+    auto twos = PlaylistMatchPoints(*sessionState, "2v2");
+    auto threes = PlaylistMatchPoints(*sessionState, "3v3");
     ASSERT_EQ(twos.size(), 1u);
     ASSERT_EQ(threes.size(), 1u);
     EXPECT_EQ(twos[0].matchGuid, "twos-pending");
@@ -778,8 +844,8 @@ TEST_F(MmrServiceTest, PlaylistReconciliationStateDoesNotCrossContaminate) {
     EXPECT_FALSE(threes[0].valueEstimated);
     EXPECT_TRUE(threes[0].trackerCovered);
 
-    fetcher->ProcessPostMatchResponse("twos-pending", 1209, 51);
-    twos = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("twos-pending", 1209, 51);
+    twos = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(twos.size(), 1u);
     EXPECT_EQ(twos[0].mmr, 1209);
     EXPECT_FALSE(twos[0].valueEstimated);
@@ -788,8 +854,8 @@ TEST_F(MmrServiceTest, PlaylistReconciliationStateDoesNotCrossContaminate) {
 
 TEST_F(MmrServiceTest, MatchesPlayedCounterRollbackStartsNewPublicationEpoch) {
     EnqueuePostMatch("old-season", true, 1200, 100, "2v2");
-    fetcher->ProcessPostMatchResponse("old-season", 1209, 101);
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("old-season", 1209, 101);
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
@@ -798,9 +864,9 @@ TEST_F(MmrServiceTest, MatchesPlayedCounterRollbackStartsNewPublicationEpoch) {
     // unresolved matches from the old epoch, the lower pre-match count is the
     // authoritative baseline for the next reconciliation chain.
     EnqueuePostMatch("new-season", true, 1000, 0, "2v2");
-    fetcher->ProcessPostMatchResponse("new-season", 1009, 1);
+    ranks->Reply("new-season", 1009, 1);
 
-    points = fetcher->PlaylistMatchPoints("2v2");
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "new-season");
     EXPECT_EQ(points[1].mmr, 1009);
@@ -811,12 +877,12 @@ TEST_F(MmrServiceTest, MatchesPlayedCounterRollbackStartsNewPublicationEpoch) {
 
 TEST_F(MmrServiceTest, DelayedCumulativeUpdatePreservesOnePointPerMatch) {
     EnqueuePostMatch("match-a", true);
-    fetcher->ProcessPostMatchResponse("match-a", 1200, 50);
+    ranks->Reply("match-a", 1200, 50);
     EnqueuePostMatch("match-b", true);
 
-    fetcher->ProcessPostMatchResponse("match-b", 1218, 52);
+    ranks->Reply("match-b", 1218, 52);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "match-a");
     EXPECT_EQ(points[0].mmr, 1209);
@@ -831,12 +897,12 @@ TEST_F(MmrServiceTest, DelayedCumulativeUpdatePreservesOnePointPerMatch) {
 
 TEST_F(MmrServiceTest, WinThenLossKeepsDirectionalPointsAndConfirmsNewest) {
     EnqueuePostMatch("win", true);
-    fetcher->ProcessPostMatchResponse("win", 1200, 50);
+    ranks->Reply("win", 1200, 50);
     EnqueuePostMatch("loss", false);
 
-    fetcher->ProcessPostMatchResponse("loss", 1215, 52);
+    ranks->Reply("loss", 1215, 52);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].mmr, 1217);
     EXPECT_LT(points[1].mmr, points[0].mmr);
@@ -851,16 +917,16 @@ TEST_F(MmrServiceTest, WinThenLossKeepsDirectionalPointsAndConfirmsNewest) {
 TEST_F(MmrServiceTest, EarlyForfeitEstimateStaysDirectionalAfterNextWin) {
     EnqueuePostMatch(
         "early-forfeit", false, 1274, 352);
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "early-forfeit", 1274, 352);
     EnqueuePostMatch(
         "next-win", true, 1274, 352);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "next-win", 1273, 354);
 
     const auto points =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "early-forfeit");
     EXPECT_EQ(points[0].mmr, 1265);
@@ -874,15 +940,15 @@ TEST_F(MmrServiceTest, EarlyForfeitEstimateStaysDirectionalAfterNextWin) {
 
 TEST_F(MmrServiceTest, LargeCorrectionDoesNotReverseKnownLoss) {
     EnqueuePostMatch("large-correction-win", true);
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "large-correction-win", 1200, 50);
     EnqueuePostMatch("large-correction-loss", false);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "large-correction-loss", 1220, 52);
 
     const auto points =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_GT(points[0].mmr, 1200);
     EXPECT_EQ(points[1].mmr, 1220);
@@ -893,12 +959,12 @@ TEST_F(MmrServiceTest, LargeCorrectionDoesNotReverseKnownLoss) {
 
 TEST_F(MmrServiceTest, TwoWinsWithSmallCumulativeGainRemainIncreasing) {
     EnqueuePostMatch("small-win-a", true);
-    fetcher->ProcessPostMatchResponse("small-win-a", 1200, 50);
+    ranks->Reply("small-win-a", 1200, 50);
     EnqueuePostMatch("small-win-b", true);
 
-    fetcher->ProcessPostMatchResponse("small-win-b", 1205, 52);
+    ranks->Reply("small-win-b", 1205, 52);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "small-win-a");
     EXPECT_EQ(points[0].mmr, 1202);
@@ -914,16 +980,16 @@ TEST_F(MmrServiceTest, TwoWinsWithSmallCumulativeGainRemainIncreasing) {
 TEST_F(MmrServiceTest, ChangedRatingWithoutMatchAdvanceDoesNotConsumePendingMatch) {
     EnqueuePostMatch("not-published", true);
 
-    fetcher->ProcessPostMatchResponse("not-published", 1209, 50);
+    ranks->Reply("not-published", 1209, 50);
 
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_FALSE(points[0].trackerCovered);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[0].mmr, 1209);
 
-    fetcher->ProcessPostMatchResponse("not-published", 1218, 51);
-    points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("not-published", 1218, 51);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
@@ -934,9 +1000,9 @@ TEST_F(MmrServiceTest, MissingFetchedCountFallsBackToRatingForOnlyOldestMatch) {
     EnqueuePostMatch("missing-count-a", true);
     EnqueuePostMatch("missing-count-b", true);
 
-    fetcher->ProcessPostMatchResponse("missing-count-b", 1209, -1);
+    ranks->Reply("missing-count-b", 1209, -1);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "missing-count-a");
     EXPECT_EQ(points[0].mmr, 1209);
@@ -951,10 +1017,10 @@ TEST_F(MmrServiceTest, RepeatedCountlessResponseRequiresNewRatingForSecondMatch)
     EnqueuePostMatch("countless-a", true);
     EnqueuePostMatch("countless-b", true);
 
-    fetcher->ProcessPostMatchResponse("countless-b", 1209, -1);
-    fetcher->ProcessPostMatchResponse("countless-b", 1209, -1);
+    ranks->Reply("countless-b", 1209, -1);
+    ranks->Reply("countless-b", 1209, -1);
 
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "countless-a");
     EXPECT_TRUE(points[0].trackerCovered);
@@ -964,15 +1030,15 @@ TEST_F(MmrServiceTest, RepeatedCountlessResponseRequiresNewRatingForSecondMatch)
     EXPECT_TRUE(points[1].valueEstimated);
 
     // The count later catching up to match A is not evidence for match B.
-    fetcher->ProcessPostMatchResponse("countless-b", 1209, 51);
-    points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("countless-b", 1209, 51);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_FALSE(points[1].trackerCovered);
     EXPECT_TRUE(points[1].valueEstimated);
 
-    fetcher->ProcessPostMatchResponse("countless-b", 1218, -1);
+    ranks->Reply("countless-b", 1218, -1);
 
-    points = fetcher->PlaylistMatchPoints("2v2");
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "countless-b");
     EXPECT_EQ(points[1].mmr, 1218);
@@ -982,26 +1048,26 @@ TEST_F(MmrServiceTest, RepeatedCountlessResponseRequiresNewRatingForSecondMatch)
 
 TEST_F(MmrServiceTest, SequentialCountlessFallbackCarriesPlaylistBaseline) {
     EnqueuePostMatch("sequential-a", true, 1200, 50);
-    fetcher->ProcessPostMatchResponse("sequential-a", 1209, -1);
+    ranks->Reply("sequential-a", 1209, -1);
 
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "sequential-a");
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
 
     EnqueuePostMatch("sequential-b", true, 1209, 50);
-    fetcher->ProcessPostMatchResponse("sequential-b", 1209, 51);
+    ranks->Reply("sequential-b", 1209, 51);
 
-    points = fetcher->PlaylistMatchPoints("2v2");
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "sequential-b");
     EXPECT_FALSE(points[1].trackerCovered);
     EXPECT_TRUE(points[1].valueEstimated);
 
-    fetcher->ProcessPostMatchResponse("sequential-b", 1218, -1);
+    ranks->Reply("sequential-b", 1218, -1);
 
-    points = fetcher->PlaylistMatchPoints("2v2");
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "sequential-b");
     EXPECT_EQ(points[1].mmr, 1218);
@@ -1026,9 +1092,9 @@ TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedFallsBackToRating) {
         }
     })";
 
-    fetcher->FetchRosterProfile("Steam|123", "Player");
+    FetchRosterProfile("Steam|123", "Player");
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "roster-missing-count");
     EXPECT_EQ(points[0].mmr, 1209);
@@ -1039,16 +1105,16 @@ TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedFallsBackToRating) {
 TEST_F(MmrServiceTest, UnchangedRankedRatingWithMatchAdvanceWaitsForUpdatedRating) {
     EnqueuePostMatch("unchanged", true);
 
-    fetcher->ProcessPostMatchResponse("unchanged", 1200, 51);
+    ranks->Reply("unchanged", 1200, 51);
 
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "unchanged");
     EXPECT_FALSE(points[0].trackerCovered);
     EXPECT_TRUE(points[0].valueEstimated);
 
-    fetcher->ProcessPostMatchResponse("unchanged", 1209, 51);
-    points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("unchanged", 1209, 51);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1209);
     EXPECT_TRUE(points[0].trackerCovered);
@@ -1057,11 +1123,11 @@ TEST_F(MmrServiceTest, UnchangedRankedRatingWithMatchAdvanceWaitsForUpdatedRatin
 
 TEST_F(MmrServiceTest, DelayedRatingAcrossWinAndLossPreservesBothMatches) {
     EnqueuePostMatch("early-win", true, 1200, 50);
-    fetcher->ProcessPostMatchResponse("early-win", 1200, 51);
+    ranks->Reply("early-win", 1200, 51);
     EnqueuePostMatch("quick-loss", false, 1200, 51);
 
-    fetcher->ProcessPostMatchResponse("quick-loss", 1200, 52);
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("quick-loss", 1200, 52);
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "early-win");
     EXPECT_GT(points[0].mmr, 1200);
@@ -1075,9 +1141,9 @@ TEST_F(MmrServiceTest, DelayedRatingAcrossWinAndLossPreservesBothMatches) {
 TEST_F(MmrServiceTest, KnownPreMatchMmrWithUnknownCountUsesFirstRatingChange) {
     EnqueuePostMatch("unknown-pre-count", true, 1200, -1);
 
-    fetcher->ProcessPostMatchResponse("unknown-pre-count", 1209, 51);
+    ranks->Reply("unknown-pre-count", 1209, 51);
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "unknown-pre-count");
     EXPECT_EQ(points[0].mmr, 1209);
@@ -1104,9 +1170,9 @@ TEST_F(MmrServiceTest, RosterRefreshDoesNotApplyResultToBestMmrFallback) {
         }
     })";
 
-    fetcher->FetchRosterProfile("Steam|123", "Player");
+    FetchRosterProfile("Steam|123", "Player");
 
-    const auto points = fetcher->PlaylistMatchPoints("2v2");
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "best-fallback");
     EXPECT_EQ(points[0].mmr, 1200);
@@ -1131,17 +1197,51 @@ TEST_F(MmrServiceTest, WorkerExhaustsThreeStaleResponsesBeforeOneProvisionalPoin
         }
     })";
 
+    struct RatingGate {
+        std::promise<void> estimated;
+        int updates = 0;
+    } rating;
+    auto estimated = rating.estimated.get_future();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_EQ(sqlite3_create_function_v2(db->GetRawDb(), "estimated_rating", 0, SQLITE_UTF8, &rating, [](sqlite3_context* ctx, int, sqlite3_value**) {
+                                            auto& gate = *static_cast<RatingGate*>(sqlite3_user_data(ctx));
+                                            if (++gate.updates == 1) gate.estimated.set_value(); }, nullptr, nullptr, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+        INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
+        VALUES (1, '2026-01-01', 1, 'retry-exhausted', '2v2');
+        INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr)
+        VALUES (1, 'Steam|123', 'Player', 0, 1200);
+        CREATE TEMP TRIGGER observe_estimate AFTER UPDATE OF mmr ON MatchPlayers
+        WHEN NEW.primary_id = 'Steam|123' AND NEW.mmr_estimated = 1 AND NEW.mmr = 1209
+        BEGIN SELECT estimated_rating(); END;
+        )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    SessionCoreThread workerCore(sessionState, db, nullptr, fetcher);
+    const auto& ready = workerCore.Mailbox();
+    const auto event = TelemetryEvents::ParseWireLine(R"({"Event":"UpdateState","Data":{"MatchGuid":"retry-exhausted",
+        "Game":{"PlaylistId":11,"Teams":[{"TeamNum":0,"Score":2},{"TeamNum":1,"Score":1}]},
+        "Players":[{"PrimaryId":"Steam|123","Name":"Player","TeamNum":0}]}})");
+    ASSERT_TRUE(event);
+    sessionState->liveMatch->Update([](MatchState& match) {
+        match.inMatch = true;
+        match.matchGuid = "retry-exhausted";
+        match.playlistId = 11;
+        match.roster["Steam|123"] = PlayerData{.primaryId = "Steam|123", .team = 0, .playlists = {{"2v2", 1200}}, .playlistMatches = {{"2v2", 50}}};
+    });
+    ASSERT_TRUE(ready->Post(*event));
+    ASSERT_TRUE(ready->Post(TelemetryEvents::RoundStartedEvent{"retry-exhausted"}));
+    ASSERT_TRUE(ready->Post(TelemetryEvents::MatchEndedEvent{.matchGuid = "retry-exhausted", .winnerTeam = 0}));
+    workerCore.Start();
     fetcher->Start();
-    EnqueuePostMatch("retry-exhausted", true);
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    std::vector<SessionMmrPoint> points;
-    while (std::chrono::steady_clock::now() < deadline) {
-        points = fetcher->PlaylistMatchPoints("2v2");
-        if (!points.empty() && g_mock_perform_count.load() >= 3) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
+    EXPECT_EQ(estimated.wait_for(std::chrono::seconds(3)), std::future_status::ready);
     fetcher->Stop();
+    workerCore.Stop();
+    db->StopAndDrain();
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    EXPECT_EQ(rating.updates, 1);
 
     EXPECT_EQ(g_mock_perform_count.load(), 3);
     ASSERT_EQ(points.size(), 1u);
@@ -1153,82 +1253,66 @@ TEST_F(MmrServiceTest, WorkerExhaustsThreeStaleResponsesBeforeOneProvisionalPoin
 }
 
 TEST_F(MmrServiceTest, TrackerDecreaseConfirmsDestroyedMatchLossOnce) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            const auto& matchGuid = result.matchGuid;
-            const auto published = fetcher->PlaylistMatchPoints("2v2");
-            ASSERT_EQ(published.size(), 1u);
-            EXPECT_EQ(published[0].matchGuid, matchGuid);
-            EXPECT_TRUE(published[0].trackerCovered);
-            fetcher->ResolvePendingDestroyedMatch(matchGuid, result.won);
-            confirmations.emplace_back(matchGuid, result.won);
-            ASSERT_EQ(result.ratingUpdates.size(), 1u);
-            EXPECT_EQ(result.ratingUpdates.front().mmr, 1191);
-        });
     EnqueueDestroyedMatch("destroyed-loss", 1200, 50);
 
-    fetcher->ProcessPostMatchResponse(
-        "destroyed-loss", 1191, 51);
+    const auto effects = ranks->Reply("destroyed-loss", 1191, 51);
+    ASSERT_TRUE(effects.saveMatch);
+    EXPECT_EQ(effects.saveSnapshot.matchGuid, "destroyed-loss");
+    ASSERT_EQ(effects.ratingUpdates.size(), 1u);
+    EXPECT_EQ(effects.ratingUpdates.front().mmr, 1191);
+    EXPECT_FALSE(effects.ratingUpdates.front().estimated);
 
-    ASSERT_EQ(confirmations.size(), 1u);
-    EXPECT_EQ(confirmations[0].first, "destroyed-loss");
-    EXPECT_FALSE(confirmations[0].second);
+    ASSERT_EQ(ranks->confirmations.size(), 1u);
+    EXPECT_EQ(ranks->confirmations[0].first, "destroyed-loss");
+    EXPECT_FALSE(ranks->confirmations[0].second);
     EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "destroyed-loss"));
     const auto points =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "destroyed-loss");
     EXPECT_EQ(points[0].mmr, 1191);
     EXPECT_TRUE(points[0].trackerCovered);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "destroyed-loss", 1191, 51);
-    EXPECT_EQ(confirmations.size(), 1u);
+    EXPECT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(
-        fetcher->PlaylistMatchPoints("2v2").size(),
+        PlaylistMatchPoints(*sessionState, "2v2").size(),
         1u);
 }
 
 TEST_F(MmrServiceTest, TrackerIncreaseConfirmsDestroyedMatchWin) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch("destroyed-win", 1200, 50);
 
-    fetcher->ProcessPostMatchResponse(
-        "destroyed-win", 1209, 51);
+    const auto effects = ranks->Reply("destroyed-win", 1209, 51);
+    ASSERT_TRUE(effects.saveMatch);
+    EXPECT_EQ(effects.saveSnapshot.matchGuid, "destroyed-win");
+    ASSERT_EQ(effects.ratingUpdates.size(), 1u);
+    EXPECT_EQ(effects.ratingUpdates.front().mmr, 1209);
 
-    ASSERT_EQ(confirmations.size(), 1u);
-    EXPECT_EQ(confirmations[0].first, "destroyed-win");
-    EXPECT_TRUE(confirmations[0].second);
+    ASSERT_EQ(ranks->confirmations.size(), 1u);
+    EXPECT_EQ(ranks->confirmations[0].first, "destroyed-win");
+    EXPECT_TRUE(ranks->confirmations[0].second);
     const auto points =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1209);
 }
 
 TEST_F(MmrServiceTest, UnpublishedDestroyedMatchRemainsUnconfirmed) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch("unconfirmed-disconnect", 1200, 50);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "unconfirmed-disconnect", 1200, 50);
 
-    EXPECT_TRUE(confirmations.empty());
+    EXPECT_TRUE(ranks->confirmations.empty());
     EXPECT_TRUE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "unconfirmed-disconnect"));
     const auto points =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "unconfirmed-disconnect");
     EXPECT_EQ(points[0].mmr, 1200);
@@ -1236,14 +1320,9 @@ TEST_F(MmrServiceTest, UnpublishedDestroyedMatchRemainsUnconfirmed) {
 }
 
 TEST_F(MmrServiceTest, PartialSameBaselinePublicationKeepsDestroyedMatchPending) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch(
         "partial-publication-a", 1200, 50);
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "partial-publication-a", 1200, 50);
     EnqueuePostMatch(
         "partial-publication-b",
@@ -1253,15 +1332,15 @@ TEST_F(MmrServiceTest, PartialSameBaselinePublicationKeepsDestroyedMatchPending)
         "2v2",
         true);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "partial-publication-b", 1209, 51);
 
-    EXPECT_TRUE(confirmations.empty());
+    EXPECT_TRUE(ranks->confirmations.empty());
     EXPECT_TRUE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "partial-publication-a"));
     const auto partialPoints =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(partialPoints.size(), 2u);
     EXPECT_EQ(
         partialPoints[0].matchGuid,
@@ -1272,50 +1351,45 @@ TEST_F(MmrServiceTest, PartialSameBaselinePublicationKeepsDestroyedMatchPending)
     EXPECT_FALSE(partialPoints[0].trackerCovered);
     EXPECT_FALSE(partialPoints[1].trackerCovered);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "partial-publication-a", 1209, 51);
 
-    EXPECT_TRUE(confirmations.empty());
+    EXPECT_TRUE(ranks->confirmations.empty());
     EXPECT_TRUE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "partial-publication-a"));
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "partial-publication-b", 1200, 52);
 
-    ASSERT_EQ(confirmations.size(), 1u);
+    ASSERT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(
-        confirmations[0].first,
+        ranks->confirmations[0].first,
         "partial-publication-a");
-    EXPECT_FALSE(confirmations[0].second);
+    EXPECT_FALSE(ranks->confirmations[0].second);
     EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "partial-publication-a"));
     const auto confirmedPoints =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(confirmedPoints.size(), 2u);
     EXPECT_TRUE(confirmedPoints[0].trackerCovered);
     EXPECT_TRUE(confirmedPoints[1].trackerCovered);
 }
 
 TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch("catch-up-a", 1200, 11);
     EnqueuePostMatch(
         "catch-up-b", true, 1200, 11, "2v2", true);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "catch-up-b", 1200, 13);
 
-    ASSERT_EQ(confirmations.size(), 1u);
-    EXPECT_EQ(confirmations[0].first, "catch-up-a");
-    EXPECT_FALSE(confirmations[0].second);
+    ASSERT_EQ(ranks->confirmations.size(), 1u);
+    EXPECT_EQ(ranks->confirmations[0].first, "catch-up-a");
+    EXPECT_FALSE(ranks->confirmations[0].second);
     const auto points =
-        fetcher->PlaylistMatchPoints("2v2");
+        PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "catch-up-a");
     EXPECT_EQ(points[0].mmr, 1195);
@@ -1324,16 +1398,11 @@ TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_TRUE(points[1].trackerCovered);
     EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "catch-up-a"));
 }
 
 TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch(
         "score-catch-up-a",
         680,
@@ -1343,43 +1412,33 @@ TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
     EnqueuePostMatch(
         "score-catch-up-b", false, 680, 254, "1v1", true);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "score-catch-up-b", 653, 256);
 
-    ASSERT_EQ(confirmations.size(), 1u);
-    EXPECT_EQ(confirmations[0].first, "score-catch-up-a");
-    EXPECT_TRUE(confirmations[0].second);
+    ASSERT_EQ(ranks->confirmations.size(), 1u);
+    EXPECT_EQ(ranks->confirmations[0].first, "score-catch-up-a");
+    EXPECT_TRUE(ranks->confirmations[0].second);
     EXPECT_FALSE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "score-catch-up-a"));
 }
 
 TEST_F(MmrServiceTest, ImpossibleLowMmrPathDoesNotInferDestroyedLoss) {
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch("low-mmr-unknown", 5, 11);
     EnqueuePostMatch(
         "low-mmr-win", true, 5, 11, "2v2", true);
 
-    fetcher->ProcessPostMatchResponse(
+    ranks->Reply(
         "low-mmr-win", 5, 13);
 
-    EXPECT_TRUE(confirmations.empty());
+    EXPECT_TRUE(ranks->confirmations.empty());
     EXPECT_TRUE(
-        fetcher->HasPendingDestroyedMatch(
+        HasPendingDestroyedMatch(
             "low-mmr-unknown"));
 }
 
 TEST_F(MmrServiceTest, ConfirmationDuringNextMatchRefreshesItsPreMatchBaseline) {
     sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
-    std::vector<std::pair<std::string, bool>> confirmations;
-    fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const DestroyedMatchConfirmed& result) {
-            confirmations.emplace_back(result.matchGuid, result.won);
-        });
     EnqueueDestroyedMatch("previous-loss", 1015, 46, "2v2", {1, 2});
     sessionState->liveMatch->Update([](MatchState& ms) {
         ms.inMatch = true;
@@ -1390,10 +1449,10 @@ TEST_F(MmrServiceTest, ConfirmationDuringNextMatchRefreshesItsPreMatchBaseline) 
                 .playlistMatches = {{"2v2", 46}}};
     });
 
-    fetcher->ProcessPostMatchResponse("previous-loss", 1005, 47);
+    ranks->Reply("previous-loss", 1005, 47);
 
-    ASSERT_EQ(confirmations.size(), 1u);
-    EXPECT_FALSE(confirmations[0].second);
+    ASSERT_EQ(ranks->confirmations.size(), 1u);
+    EXPECT_FALSE(ranks->confirmations[0].second);
     const auto snapshot = sessionState->liveMatch->GetSnapshot()->preMatchMmrByGuid.at("next-win");
     EXPECT_EQ(snapshot.playlistMmrs.at("2v2"), 1005);
     EXPECT_EQ(snapshot.playlistMatches.at("2v2"), 47);
@@ -1410,13 +1469,13 @@ TEST_F(MmrServiceTest, ConfirmationDuringNextMatchRefreshesItsPreMatchBaseline) 
     next.previousMatches = snapshot.playlistMatches.at("2v2");
     next.previousMmrIsPlaylistSpecific = true;
     next.validCompetitiveMatch = true;
-    fetcher->EnqueuePendingDestroyedMatch(next);
+    PrepareDestroyed(next);
 
-    fetcher->ProcessPostMatchResponse("next-win", 1014, 48);
+    ranks->Reply("next-win", 1014, 48);
 
-    ASSERT_EQ(confirmations.size(), 2u);
-    EXPECT_EQ(confirmations[1].first, "next-win");
-    EXPECT_TRUE(confirmations[1].second);
+    ASSERT_EQ(ranks->confirmations.size(), 2u);
+    EXPECT_EQ(ranks->confirmations[1].first, "next-win");
+    EXPECT_TRUE(ranks->confirmations[1].second);
 }
 
 TEST(SessionMmrAggregationTest, SumsOnlyTrackedCompetitivePlaylists) {
@@ -1442,8 +1501,9 @@ TEST(MmrServicePostMatchTest, KeepsPostMatchRequestBehindRosterRequest) {
     auto state = std::make_shared<SessionState>();
     MmrService fetcher(state);
     fetcher.Enqueue("Steam|123", "Player");
-    fetcher.EnqueuePostMatch("Steam|123", "Player", "match-guid", "2v2", 1200, 50, true, true);
-    fetcher.EnqueuePostMatch("Steam|123", "Player", "match-guid", "2v2", 1200, 50, true, true);
+    MMRRequest req{.primaryId = "Steam|123", .matchGuid = "match-guid", .playlist = "2v2"};
+    fetcher.EnqueuePostMatch(req);
+    fetcher.EnqueuePostMatch(std::move(req));
 
     EXPECT_EQ(fetcher.PendingRequestCount(), 2u);
 
@@ -1469,7 +1529,7 @@ TEST_F(MmrServiceTest, ConfiguredLegacyKeyAloneCannotAuthorizeRankLookups) {
     MMRRequest req;
     req.primaryId = "Epic|test_epic_id|0";
     req.name = "TestPlayer";
-    EXPECT_EQ(fetcher->FetchProfileFromCustomApi(req), CustomApiFetchResult::DisabledOrNotReady);
+    EXPECT_EQ(FetchCustom(req), CustomApiFetchResult::DisabledOrNotReady);
     EXPECT_EQ(g_mock_perform_count.load(), 0);
 
     Config::Update([](ConfigData& c) {
@@ -1489,7 +1549,7 @@ TEST_F(MmrServiceTest, ConfiguredLegacyKeyAloneCannotAuthorizeRankLookups) {
     g_mock_custom_api_response =
         R"({"players":[{"platform":"Epic","account_id":"test_epic_id","skills":[{"playlist":11,"mmr":1250}]}]})";
 
-    fetcher->FetchRosterProfile("Epic|test_epic_id|0", "TestPlayer");
+    FetchRosterProfile("Epic|test_epic_id|0", "TestPlayer");
 
     for (const auto& h : g_mock_request_headers) {
         EXPECT_TRUE(h.rfind("X-API-Key:", 0) != 0);
@@ -1516,7 +1576,7 @@ TEST_F(MmrServiceTest, CustomApiMultipleSkillsParsesAllAndSetsBest) {
     sessionState->liveMatch->Update([](MatchState& ms) {
         ms.roster["Epic|test_epic_id"] = PlayerData{.primaryId = "Epic|test_epic_id", .name = "TestPlayer"};
     });
-    fetcher->FetchRosterProfile("Epic|test_epic_id", "TestPlayer");
+    FetchRosterProfile("Epic|test_epic_id", "TestPlayer");
 
     auto snap = sessionState->liveMatch->GetSnapshot();
     ASSERT_TRUE(snap->roster.count("Epic|test_epic_id") > 0);
@@ -1555,7 +1615,7 @@ TEST_F(MmrServiceTest, CustomApiSingleSkillParsesCorrectly) {
     MMRRequest req;
     req.primaryId = "Steam|76561198000000000|0";
     req.name = "SteamPlayer";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::SuccessFinished);
 
     auto snap = sessionState->liveMatch->GetSnapshot();
@@ -1583,11 +1643,11 @@ TEST_F(MmrServiceTest, CustomApiEmptySkillsReturnsUnusableDataAndPreventsFalseSu
     MMRRequest req;
     req.primaryId = "XboxOne|2535421607154237|0";
     req.name = "RollrTraks2x";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::UnusableData);
 
     // Now test full path: Tracker 403 followed by custom API fallback
-    fetcher->FetchRosterProfile("XboxOne|2535421607154237|0", "RollrTraks2x");
+    FetchRosterProfile("XboxOne|2535421607154237|0", "RollrTraks2x");
 
     auto snap = sessionState->liveMatch->GetSnapshot();
     if (snap->roster.count("XboxOne|2535421607154237|0")) {
@@ -1613,7 +1673,7 @@ TEST_F(MmrServiceTest, CustomApiUnrecognizedPlaylistIdsReturnsUnusableData) {
     MMRRequest req;
     req.primaryId = "Epic|test_epic_id|0";
     req.name = "TestPlayer";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::UnusableData);
 }
 
@@ -1634,7 +1694,7 @@ TEST_F(MmrServiceTest, CustomApiMissingOrInvalidMmrReturnsUnusableData) {
     MMRRequest req;
     req.primaryId = "Epic|test_epic_id|0";
     req.name = "TestPlayer";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::UnusableData);
 }
 
@@ -1646,7 +1706,7 @@ TEST_F(MmrServiceTest, CustomApiMissingPlayersArrayReturnsUnusableData) {
     MMRRequest req;
     req.primaryId = "Epic|test_epic_id|0";
     req.name = "TestPlayer";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::UnusableData);
 }
 
@@ -1658,7 +1718,7 @@ TEST_F(MmrServiceTest, CustomApiMalformedJsonReturnsUnusableData) {
     MMRRequest req;
     req.primaryId = "Epic|test_epic_id|0";
     req.name = "TestPlayer";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::UnusableData);
 }
 
@@ -1670,7 +1730,7 @@ TEST_F(MmrServiceTest, CustomApiNotFound404ReturnsUnusableData) {
     MMRRequest req;
     req.primaryId = "Epic|test_epic_id|0";
     req.name = "TestPlayer";
-    EXPECT_EQ(fetcher->FetchProfileFromCustomApi(req), CustomApiFetchResult::UnusableData);
+    EXPECT_EQ(FetchCustom(req), CustomApiFetchResult::UnusableData);
 }
 
 TEST_F(MmrServiceTest, CustomApiServerAndNetworkFailureReturnsTransientError) {
@@ -1682,11 +1742,11 @@ TEST_F(MmrServiceTest, CustomApiServerAndNetworkFailureReturnsTransientError) {
 
     g_mock_custom_api_response_code = 500;
     g_mock_custom_api_response = R"({"error": {"code": "server_error", "message": "Internal error"}})";
-    EXPECT_EQ(fetcher->FetchProfileFromCustomApi(req), CustomApiFetchResult::TransientError);
+    EXPECT_EQ(FetchCustom(req), CustomApiFetchResult::TransientError);
 
     g_mock_custom_api_response_code = 200;
     g_mock_custom_api_perform_res = 7; // CURLE_COULDNT_CONNECT
-    EXPECT_EQ(fetcher->FetchProfileFromCustomApi(req), CustomApiFetchResult::TransientError);
+    EXPECT_EQ(FetchCustom(req), CustomApiFetchResult::TransientError);
 }
 
 TEST_F(MmrServiceTest, CustomApiXboxPlayerResponseHandledCorrectly) {
@@ -1708,7 +1768,7 @@ TEST_F(MmrServiceTest, CustomApiXboxPlayerResponseHandledCorrectly) {
     MMRRequest req;
     req.primaryId = "XboxOne|2535421607154237|0";
     req.name = "RollrTraks2x";
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::SuccessFinished);
 
     auto snap = sessionState->liveMatch->GetSnapshot();
@@ -1750,7 +1810,7 @@ TEST_F(MmrServiceTest, CustomApiPlatformMappingsSupported) {
         MMRRequest req;
         req.primaryId = primaryId;
         req.name = "PlatformTestPlayer";
-        const auto res = fetcher->FetchProfileFromCustomApi(req);
+        const auto res = FetchCustom(req);
         EXPECT_EQ(res, CustomApiFetchResult::SuccessFinished);
 
         auto snap = sessionState->liveMatch->GetSnapshot();
@@ -1777,7 +1837,7 @@ TEST_F(MmrServiceTest, CustomApiUpdatesLocalPlayerHistoryAndCache) {
     req.name = "LocalHero";
     req.reason = MMRRequestReason::Roster;
 
-    const auto res = fetcher->FetchProfileFromCustomApi(req);
+    const auto res = FetchCustom(req);
     EXPECT_EQ(res, CustomApiFetchResult::SuccessFinished);
 
     {
@@ -1803,13 +1863,13 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
         MMRRequest req;
         req.primaryId = primaryId;
         req.reason = MMRRequestReason::Roster;
-        return fetcher->FetchProfileFromCustomApi(req);
+        return FetchCustom(req);
     };
 
     sessionState->liveMatch->SetLocalPrimaryId(firstId);
     ASSERT_EQ(fetch(firstId, "first_account", 1425, 63), CustomApiFetchResult::SuccessFinished);
-    fetcher->EnqueuePostMatch(firstId, "First", "first-loss", "2v2", 1425, 63, true, false);
-    fetcher->ProcessPostMatchResponse("first-loss", 1416, 64);
+    RegisterMatch({firstId, "First", "first-loss", "2v2", 1425, 63, true, false});
+    ranks->Reply("first-loss", 1416, 64);
 
     sessionState->liveMatch->SetLocalPrimaryId(secondId);
     sessionState->history.Mutate([&](auto& history) {
@@ -1817,8 +1877,8 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
         EXPECT_TRUE(history.playlists.empty());
     });
     ASSERT_EQ(fetch(secondId, "second_account", 1379, 22), CustomApiFetchResult::SuccessFinished);
-    fetcher->EnqueuePostMatch(firstId, "First", "late-loss", "2v2", 1416, 64, true, false);
-    fetcher->ProcessPostMatchResponse("late-loss", 1407, 65);
+    RegisterMatch({firstId, "First", "late-loss", "2v2", 1416, 64, true, false});
+    ranks->Reply("late-loss", 1407, 65);
     {
         const auto history = sessionState->history.GetSnapshot();
         EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1379.0f}));
@@ -1850,6 +1910,7 @@ TEST_F(MmrServiceTest, RosterAdmissionSkipsBotsAndUnsupportedIdentities) {
     fetcher->Enqueue("Unknown|Merlin", "Merlin");
     fetcher->Enqueue("Stadia|123", "Unsupported");
     fetcher->Enqueue("Epic|   ", "Missing account");
+    DrainRanks();
     EXPECT_EQ(fetcher->PendingRequestCount(), 0u);
     auto snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_TRUE(snapshot->roster.at("Unknown|Merlin").fetched);
@@ -1895,7 +1956,7 @@ TEST_F(MmrServiceTest, CustomApiMixedBatchStillPublishesHumanRank) {
     batch.requests.push_back(human);
     g_mock_custom_api_response_code = 200;
     g_mock_custom_api_response = R"({"players":[{"platform":"Steam","account_id":"76561198000000001","skills":[{"playlist":11,"mmr":1475,"tier":17,"division":1,"matches_played":30}]}]})";
-    fetcher->ProcessCustomApiBatch(batch);
+    ProcessBatch(std::move(batch));
     EXPECT_EQ(g_mock_perform_count.load(), 1);
     const auto payload = nlohmann::json::parse(g_mock_post_fields);
     ASSERT_EQ(payload.at("players").size(), 1u);
@@ -1949,7 +2010,7 @@ TEST_F(MmrServiceTest, SignedInUsesBearerHeadersAndIsPrimaryForAllPlayers) {
         return res;
     });
 
-    fetcher->FetchRosterProfile("Epic|opp_id", "Opponent");
+    FetchRosterProfile("Epic|opp_id", "Opponent");
 
     EXPECT_EQ(g_mock_perform_count.load(), 1);
     EXPECT_EQ(capturedReq.op, OmniNet::Op::Ranks);
@@ -2009,7 +2070,7 @@ TEST_F(MmrServiceTest, SignedIn401RefreshesOnceAndRetriesOnceBeforeSigningOutOnS
     MMRRequest req;
     req.primaryId = "Steam|76561198000000001";
     req.name = "PlayerOne";
-    EXPECT_EQ(fetcher->FetchProfileFromCustomApi(req), CustomApiFetchResult::SuccessFinished);
+    EXPECT_EQ(FetchCustom(req), CustomApiFetchResult::SuccessFinished);
     EXPECT_EQ(refreshCalls, 1);
     EXPECT_EQ(g_mock_perform_count.load(), 2);
     EXPECT_TRUE(account.IsSignedIn());
@@ -2017,7 +2078,7 @@ TEST_F(MmrServiceTest, SignedIn401RefreshesOnceAndRetriesOnceBeforeSigningOutOnS
 
     g_mock_perform_count.store(0);
     g_mock_custom_api_status_sequence = {401, 401};
-    EXPECT_EQ(fetcher->FetchProfileFromCustomApi(req), CustomApiFetchResult::AuthFailure);
+    EXPECT_EQ(FetchCustom(req), CustomApiFetchResult::AuthFailure);
     EXPECT_EQ(refreshCalls, 2);
     EXPECT_EQ(g_mock_perform_count.load(), 2);
     EXPECT_FALSE(account.IsSignedIn());
@@ -2064,7 +2125,7 @@ TEST_F(MmrServiceTest, SignedInCustomApiFailureOnlyFallsBackToTrackerWhenMmrTrac
         ms.roster["Steam|76561198000000099"] =
             PlayerData{.primaryId = "Steam|76561198000000099", .name = "TestTarget"};
     });
-    fetcher->FetchRosterProfile("Steam|76561198000000099", "TestTarget");
+    FetchRosterProfile("Steam|76561198000000099", "TestTarget");
     EXPECT_EQ(g_mock_perform_count.load(), 1);
     {
         auto snap = sessionState->liveMatch->GetSnapshot();
@@ -2073,7 +2134,7 @@ TEST_F(MmrServiceTest, SignedInCustomApiFailureOnlyFallsBackToTrackerWhenMmrTrac
 
     g_mock_perform_count.store(0);
     Config::Update([](ConfigData& c) { c.enable_mmr_tracking = true; }, false);
-    fetcher->FetchRosterProfile("Steam|76561198000000099", "TestTarget");
+    FetchRosterProfile("Steam|76561198000000099", "TestTarget");
     EXPECT_EQ(g_mock_perform_count.load(), 2);
     {
         auto snap = sessionState->liveMatch->GetSnapshot();
@@ -2324,7 +2385,7 @@ TEST_F(MmrServiceTest, CustomApiStalePostMatchKeepsRetryWithoutProvisionalPoint)
     SetUpSignedInDeviceAuth(false);
     fetcher->Queue().SetRunningCheck([] { return true; });
     const std::string playerId = "Steam|76561198000000001";
-    fetcher->EnqueuePostMatch(playerId, "Player", "batch-stale", "2v2", 1200, 50, true, true);
+    RegisterMatch({playerId, "Player", "batch-stale", "2v2", 1200, 50, true, true});
     AssembledBatch batch;
     MMRRequest req;
     req.primaryId = playerId;
@@ -2340,9 +2401,10 @@ TEST_F(MmrServiceTest, CustomApiStalePostMatchKeepsRetryWithoutProvisionalPoint)
     g_mock_custom_api_response_code = 200;
     g_mock_custom_api_response = R"({"players":[{"platform":"Steam","account_id":"76561198000000001","skills":[{"playlist":11,"mmr":1200,"tier":17,"division":1,"matches_played":50}]}]})";
 
-    fetcher->ProcessCustomApiBatch(batch);
+    ProcessBatch(std::move(batch));
 
-    EXPECT_TRUE(fetcher->PlaylistMatchPoints("2v2").empty());
+    EXPECT_TRUE(PlaylistMatchPoints(*sessionState, "2v2").empty());
+    EXPECT_EQ(fetcher->PendingRequestCount(), 1u);
 }
 
 TEST_F(MmrServiceTest, WholeBatchHttpFailureYieldsPerPlayerFailures) {
@@ -2361,7 +2423,7 @@ TEST_F(MmrServiceTest, WholeBatchHttpFailureYieldsPerPlayerFailures) {
     }
 
     g_mock_custom_api_response_code = 500;
-    fetcher->ProcessCustomApiBatch(batch);
+    ProcessBatch(std::move(batch));
 
     auto snap = sessionState->liveMatch->GetSnapshot();
     for (int i = 1; i <= 3; ++i) {
@@ -2396,6 +2458,7 @@ TEST_F(MmrServiceTest, EndToEndCoalescesQueuedRosterRequestsIntoSingleHttpCall) 
     fetcher->Start();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     fetcher->Stop();
+    DrainRanks();
 
     EXPECT_EQ(g_mock_perform_count.load(), 1);
 
@@ -2458,7 +2521,7 @@ TEST_F(MmrServiceTest, UpdateRequiredOnRanksDoesNotSignOutAndFallsBackToTracker)
     sessionState->liveMatch->Update([](MatchState& ms) {
         ms.roster["Epic|test_epic_id|0"] = PlayerData{.primaryId = "Epic|test_epic_id|0", .name = "TrackerPlayer"};
     });
-    fetcher->FetchRosterProfile("Epic|test_epic_id|0", "TrackerPlayer");
+    FetchRosterProfile("Epic|test_epic_id|0", "TrackerPlayer");
 
     EXPECT_TRUE(account.IsSignedIn());
     EXPECT_FALSE(Config::Read().account_refresh_token.empty());
@@ -2488,20 +2551,20 @@ TEST_F(MmrServiceTest, UpdateRequiredOnRanksWithoutTrackerFailsWithUpdateMessage
     sessionState->liveMatch->Update([](MatchState& ms) {
         ms.roster["Epic|test_epic_id|0"] = PlayerData{.primaryId = "Epic|test_epic_id|0", .name = "TestPlayer"};
     });
-    fetcher->FetchRosterProfile("Epic|test_epic_id|0", "TestPlayer");
+    FetchRosterProfile("Epic|test_epic_id|0", "TestPlayer");
 
     EXPECT_TRUE(account.IsSignedIn());
 }
 
 TEST_F(MmrServiceTest, UnchangedRankedLossWaitsForRatingWithSameMatchCounter) {
     EnqueuePostMatch("unchanged-loss", false);
-    fetcher->ProcessPostMatchResponse("unchanged-loss", 1200, 51);
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("unchanged-loss", 1200, 51);
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_FALSE(points[0].trackerCovered);
-    fetcher->ProcessPostMatchResponse("unchanged-loss", 1191, 51);
-    points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("unchanged-loss", 1191, 51);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1191);
     EXPECT_FALSE(points[0].valueEstimated);
@@ -2510,17 +2573,17 @@ TEST_F(MmrServiceTest, UnchangedRankedLossWaitsForRatingWithSameMatchCounter) {
 
 TEST_F(MmrServiceTest, FlatRankedResponseAcrossTwoWinsKeepsBothPending) {
     EnqueuePostMatch("flat-win-a", true, 1200, 50);
-    fetcher->ProcessPostMatchResponse("flat-win-a", 1200, 51);
+    ranks->Reply("flat-win-a", 1200, 51);
     EnqueuePostMatch("flat-win-b", true, 1200, 51);
-    fetcher->ProcessPostMatchResponse("flat-win-b", 1200, 52);
-    auto points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("flat-win-b", 1200, 52);
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_TRUE(points[1].valueEstimated);
     EXPECT_FALSE(points[0].trackerCovered);
     EXPECT_FALSE(points[1].trackerCovered);
-    fetcher->ProcessPostMatchResponse("flat-win-b", 1218, 52);
-    points = fetcher->PlaylistMatchPoints("2v2");
+    ranks->Reply("flat-win-b", 1218, 52);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].mmr, 1209);
     EXPECT_EQ(points[1].mmr, 1218);
