@@ -19,7 +19,7 @@
 TEST(StatsClientTest, Lifecycle) {
     auto state = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     StatsClient client(state, fetcher, db);
@@ -98,7 +98,7 @@ class MockDiscordManager : public DiscordManager {
 TEST(StatsClientTest, MatchEndNonBlockingAndDiscordPush) {
     auto state = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     auto discord = std::make_shared<MockDiscordManager>(state);
@@ -137,7 +137,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
     using namespace std::chrono_literals;
     auto state = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     auto discord = std::make_shared<MockDiscordManager>(state);
@@ -234,7 +234,7 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
 
     auto state = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     StatsClient client(state, fetcher, db);
     SeedFinishedSession(*state);
@@ -282,7 +282,7 @@ TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {
 
     auto state = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto discord = std::make_shared<MockDiscordManager>(state);
     StatsClient client(state, fetcher, db);

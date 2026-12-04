@@ -105,9 +105,9 @@ int App::Run() {
         std::cout << "[StatsApiConfig] Rocket League Stats API config check failed: " << StatsApiConfig::GetStatusMessage(checkRes.status) << "\n";
     }
 
-    m_dbManager = std::make_shared<DatabaseManager>(m_state);
+    m_dbManager = std::make_shared<DatabaseManager>();
     const std::string dbPath = Storage::GetDataDirectory() + Storage::APP_NAME + ".db";
-    if (!m_dbManager->Initialize(dbPath)) {
+    if (!m_dbManager->Initialize(dbPath, startupConf.last_primary_id)) {
         std::cerr << "[Database] Initialization failed. Match recording is unavailable.\n";
         const std::wstring message =
             L"OmniStats could not open your match database, so it cannot record matches.\n\n" +

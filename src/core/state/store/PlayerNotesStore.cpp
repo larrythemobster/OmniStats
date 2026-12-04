@@ -4,28 +4,33 @@
 
 namespace stores {
 
+    void PlayerNotesStore::Publish(std::shared_ptr<PlayerNotesSnapshot> next) {
+        ++next->version;
+        m_snapshot.store(std::move(next), std::memory_order_release);
+    }
+
     void PlayerNotesStore::PublishLoaded(bool inLoadFailed,
                                          std::unordered_map<std::string, PlayerNotes::Note> inNotes,
                                          std::unordered_map<std::string, std::vector<std::string>> inTags) {
-        std::lock_guard lock(m_mutex);
-        m_state.loaded = true;
-        m_state.loadFailed = inLoadFailed;
-        m_state.byKey = std::move(inNotes);
-        m_state.tagsByKey = std::move(inTags);
-        PublishCurrentLocked();
+        auto next = std::make_shared<PlayerNotesSnapshot>(*GetSnapshot());
+        next->loaded = true;
+        next->loadFailed = inLoadFailed;
+        next->byKey = std::move(inNotes);
+        next->tagsByKey = std::move(inTags);
+        Publish(std::move(next));
     }
 
     void PlayerNotesStore::PublishNoteSaved(uint64_t reqId, bool ok, const std::string& err,
                                             const PlayerNotes::Identity& identity,
                                             std::string_view text, std::string_view lastKnownName, int64_t nowUnix) {
-        std::lock_guard lock(m_mutex);
+        auto next = std::make_shared<PlayerNotesSnapshot>(*GetSnapshot());
         const auto key = identity.Key();
         if (ok) {
             std::string norm = PlayerNotes::NormalizeNote(text);
             if (norm.empty()) {
-                m_state.byKey.erase(key);
+                next->byKey.erase(key);
             } else {
-                auto& n = m_state.byKey[key];
+                auto& n = next->byKey[key];
                 n.identity = identity;
                 n.text = std::move(norm);
                 if (!lastKnownName.empty()) n.lastKnownName = std::string(lastKnownName);
@@ -33,39 +38,37 @@ namespace stores {
                 n.updatedAtUnix = nowUnix;
             }
         }
-        m_state.completedRequestId = reqId;
-        m_state.lastRequestOk = ok;
-        m_state.lastRequestError = ok ? std::string{} : err;
-        PublishCurrentLocked();
+        next->completedRequestId = reqId;
+        next->lastRequestOk = ok;
+        next->lastRequestError = ok ? std::string{} : err;
+        Publish(std::move(next));
     }
 
     void PlayerNotesStore::PublishNoteDeleted(uint64_t reqId, bool ok, const std::string& err,
                                               const PlayerNotes::Identity& identity) {
-        std::lock_guard lock(m_mutex);
-        if (ok) {
-            m_state.byKey.erase(identity.Key());
-        }
-        m_state.completedRequestId = reqId;
-        m_state.lastRequestOk = ok;
-        m_state.lastRequestError = ok ? std::string{} : err;
-        PublishCurrentLocked();
+        auto next = std::make_shared<PlayerNotesSnapshot>(*GetSnapshot());
+        if (ok) next->byKey.erase(identity.Key());
+        next->completedRequestId = reqId;
+        next->lastRequestOk = ok;
+        next->lastRequestError = ok ? std::string{} : err;
+        Publish(std::move(next));
     }
 
     void PlayerNotesStore::PublishTagUpdated(uint64_t reqId, bool ok, const std::string& err,
                                              const PlayerNotes::Identity& identity,
                                              std::optional<std::vector<std::string>> newTags) {
-        std::lock_guard lock(m_mutex);
+        auto next = std::make_shared<PlayerNotesSnapshot>(*GetSnapshot());
         if (ok && newTags.has_value()) {
             if (newTags->empty()) {
-                m_state.tagsByKey.erase(identity.Key());
+                next->tagsByKey.erase(identity.Key());
             } else {
-                m_state.tagsByKey[identity.Key()] = std::move(*newTags);
+                next->tagsByKey[identity.Key()] = std::move(*newTags);
             }
         }
-        m_state.completedTagRequestId = reqId;
-        m_state.lastTagRequestOk = ok;
-        m_state.lastTagRequestError = ok ? std::string{} : err;
-        PublishCurrentLocked();
+        next->completedTagRequestId = reqId;
+        next->lastTagRequestOk = ok;
+        next->lastTagRequestError = ok ? std::string{} : err;
+        Publish(std::move(next));
     }
 
 } // namespace stores

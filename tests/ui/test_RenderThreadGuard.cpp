@@ -13,7 +13,7 @@ TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) 
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1200, 900));
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto account = std::make_shared<AccountClient>();
     AccountClient::DeviceKeyPair keyPair;
@@ -107,7 +107,7 @@ TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) 
 TEST(TournamentBracketModelTest, ProvisionalSaveRefreshesTheSameKeyAndConfirmationResolvesIt) {
     using database::ReadState;
     using Tournaments::BracketResult;
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     auto& model = db.TournamentBracketModel();
     const TournamentBracketKey::View key{"Steam|bracket", 1000, 1900, ""};
@@ -175,7 +175,7 @@ TEST(TournamentBracketModelTest, ProvisionalSaveRefreshesTheSameKeyAndConfirmati
 TEST(TournamentBracketModelTest, SqlFailureIsNotAnUnknownResultAndRecovers) {
     using database::ReadState;
     using Tournaments::BracketResult;
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     auto* raw = db.GetRawDb();
     ASSERT_EQ(sqlite3_exec(raw, "ALTER TABLE MatchPlayers RENAME TO UnavailableMatchPlayers", nullptr, nullptr, nullptr), SQLITE_OK);
@@ -192,7 +192,7 @@ TEST(TournamentBracketModelTest, SqlFailureIsNotAnUnknownResultAndRecovers) {
 }
 
 TEST(ReplayUploadRetryTest, QueuedRetryMakesFailedUploadsPending) {
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(db.RecordDiscoveredReplay("failed.replay", "failed.replay", "", "failed", "Upload failed"));
     ASSERT_TRUE(db.RecordDiscoveredReplay("done.replay", "done.replay", "", "done"));

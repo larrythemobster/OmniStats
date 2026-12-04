@@ -2,7 +2,6 @@
 #include "network/telemetry/TelemetryManager.hpp"
 #include "core/config/AppVersion.hpp"
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include <memory>
@@ -46,8 +45,7 @@ TEST(TelemetryManagerTest, UninitializedShutdownDoesNotSendHeartbeat) {
 
 TEST(TelemetryManagerTest, MilestoneDeduplicationAndValidation) {
     Config::Update([](ConfigData& c) { c.client_uuid.clear(); }, false);
-    auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     TelemetryManager tm(db);
@@ -72,8 +70,7 @@ TEST(TelemetryManagerTest, MilestoneDeduplicationAndValidation) {
 TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
     {
         Config::Update([](ConfigData& c) { c.client_uuid.clear(); }, false);
-        auto state = std::make_shared<SessionState>();
-        auto db = std::make_shared<DatabaseManager>(state);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
 
         TelemetryManager tm(db);
@@ -91,8 +88,7 @@ TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
 
     {
         Config::Update([](ConfigData& c) { c.client_uuid.clear(); }, false);
-        auto state = std::make_shared<SessionState>();
-        auto db = std::make_shared<DatabaseManager>(state);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         const std::string existingUuid = "11111111-2222-4333-8444-555555555555";
         ASSERT_TRUE(db->SetSetting("client_uuid", existingUuid));
@@ -111,8 +107,7 @@ TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
     {
         const std::string existingUuid = "22222222-3333-4444-8555-666666666666";
         Config::Update([&](ConfigData& c) { c.client_uuid = existingUuid; }, false);
-        auto state = std::make_shared<SessionState>();
-        auto db = std::make_shared<DatabaseManager>(state);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
 
         TelemetryManager tm(db);

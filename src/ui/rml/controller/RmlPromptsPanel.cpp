@@ -118,24 +118,22 @@ namespace {
 }
 
 bool RmlUiController::DejaVuPromptReady() const {
-    if (m_dejaVuPrompt || !m_state || m_state->ui.dejaVuPlayers.load() <= 0) return false;
-    if (!m_config.onboarding_completed || !Config::HasCurrentConsent(m_config) || m_onboarding.IsVisible()) return false;
-    if (TrackedAccounts::FromPrimaryId(m_config.last_primary_id)) return true;
-    std::lock_guard lock(m_state->ui.dejaVuMutex);
-    return !m_state->ui.dejaVuAccounts.empty();
+    if (m_dejaVuPrompt || !m_dbManager || !m_config.onboarding_completed ||
+        !Config::HasCurrentConsent(m_config) || m_onboarding.IsVisible()) return false;
+    if (!m_dbManager->HasDejaVuOffer(true)) return false;
+    return m_dbManager->HasDejaVuOffer(TrackedAccounts::FromPrimaryId(m_config.last_primary_id).has_value());
 }
 
 void RmlUiController::CheckDejaVuPrompt() {
     if (!DejaVuPromptReady() || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt) return;
+    auto offer = m_dbManager->TakeDejaVuOffer(TrackedAccounts::FromPrimaryId(m_config.last_primary_id).has_value());
+    if (!offer) return;
+    m_dejaVuPath = std::move(offer->path);
+    m_dejaVuPlayers = offer->players;
     m_dejaVuAccounts.clear();
-    {
-        std::lock_guard lock(m_state->ui.dejaVuMutex);
-        m_dejaVuPath = m_state->ui.dejaVuPath;
-        m_dejaVuPlayers = m_state->ui.dejaVuPlayers.exchange(0);
-        for (const auto& [id, name] : m_state->ui.dejaVuAccounts) {
-            const auto identity = TrackedAccounts::FromPrimaryId(id);
-            m_dejaVuAccounts.push_back({id, identity ? name + " (" + TrackedAccounts::PlatformLabel(identity->platform) + ")" : name});
-        }
+    for (const auto& [id, name] : offer->accounts) {
+        const auto identity = TrackedAccounts::FromPrimaryId(id);
+        m_dejaVuAccounts.push_back({id, identity ? name + " (" + TrackedAccounts::PlatformLabel(identity->platform) + ")" : name});
     }
     std::sort(m_dejaVuAccounts.begin(), m_dejaVuAccounts.end(), [](const SelectOption& a, const SelectOption& b) {
         return _stricmp(a.label.c_str(), b.label.c_str()) < 0;

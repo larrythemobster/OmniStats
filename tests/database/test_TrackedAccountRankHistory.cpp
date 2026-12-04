@@ -10,7 +10,6 @@
 
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/accounts/AccountManager.hpp"
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 
 namespace {
@@ -52,7 +51,7 @@ namespace {
 }
 
 TEST(TrackedAccountRankHistory, RecordsOnlyValidSuccessfulSnapshotsWithoutPollingDuplicates) {
-    auto db = DatabaseManager(std::make_shared<SessionState>());
+    auto db = DatabaseManager();
     ASSERT_TRUE(db.Initialize(":memory:"));
     EXPECT_EQ(db.GetSchemaVersion(), 13);
     ASSERT_TRUE(Add(db, kIdA));
@@ -80,7 +79,7 @@ TEST(TrackedAccountRankHistory, RecordsOnlyValidSuccessfulSnapshotsWithoutPollin
 }
 
 TEST(TrackedAccountRankHistory, FiltersPlaylistsAccountsAndDatesWithoutInventingHistory) {
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(Add(db, kIdA));
     ASSERT_TRUE(Add(db, kIdB));
@@ -98,7 +97,7 @@ TEST(TrackedAccountRankHistory, FiltersPlaylistsAccountsAndDatesWithoutInventing
 }
 
 TEST(TrackedAccountRankHistory, DeleteCascadeAndLateObservationDoesNotRegressCurrentRank) {
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(Add(db, kIdA));
     ASSERT_TRUE(Add(db, kIdB));
@@ -118,7 +117,7 @@ TEST(TrackedAccountRankHistory, DeleteCascadeAndLateObservationDoesNotRegressCur
 }
 
 TEST(TrackedAccountRankHistory, DownsamplingPreservesRealEndpointsAndAllTimePeak) {
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(Add(db, kIdA));
     for (int i = 0; i < 750; ++i) {
@@ -139,9 +138,8 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
     TempDirectory tempDir;
     const std::string path = (tempDir.path / "test_rank_history_upgrade.db").string();
     Cleanup(path);
-    auto state = std::make_shared<SessionState>();
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         ASSERT_TRUE(Add(db, kIdA));
         ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1313, 1710001234)}, 1710001234));
@@ -151,7 +149,7 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
                   SQLITE_OK);
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         EXPECT_EQ(db.GetSchemaVersion(), 13);
         auto history = db.GetTrackedAccountRankHistory({kIdA}, "2v2");
@@ -163,7 +161,7 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
         ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1320, 1710004000)}, 1710004000));
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         const auto history = db.GetTrackedAccountRankHistory({kIdA}, "2v2");
         ASSERT_EQ(history.size(), 1u);
@@ -174,8 +172,7 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
 }
 
 TEST(TrackedAccountRankHistory, AsyncAccountHistoryQueryKeepsDataOffTheRenderPath) {
-    auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     ASSERT_TRUE(Add(*db, kIdA));
     ASSERT_TRUE(Add(*db, kIdB));
@@ -211,7 +208,7 @@ TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
     std::error_code ec;
     std::filesystem::remove(path + ".bak-v11", ec);
     {
-        DatabaseManager db(std::make_shared<SessionState>());
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         ASSERT_TRUE(Add(db, kIdA));
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(),
@@ -220,7 +217,7 @@ TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
                   SQLITE_OK);
     }
     {
-        DatabaseManager db(std::make_shared<SessionState>());
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         EXPECT_EQ(db.GetSchemaVersion(), 13);
         EXPECT_TRUE(db.GetTrackedAccount(kIdA));
@@ -232,7 +229,7 @@ TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
 }
 
 TEST(SeasonDatabase, StoresSeasonsRewardsAndDetectsOnlyForwardLocalResets) {
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(Add(db, kIdA));
     ASSERT_TRUE(Add(db, kIdB));
@@ -272,7 +269,7 @@ TEST(SeasonDatabase, StoresSeasonsRewardsAndDetectsOnlyForwardLocalResets) {
 
 TEST(SeasonDatabase, FileBackedReadsObserveCommittedWritesAndRejectedBatchRollsBack) {
     TempDirectory tempDir;
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize((tempDir.path / "seasons.db").string()));
     ASSERT_TRUE(Add(db, kIdA));
     ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}}));
@@ -294,7 +291,7 @@ TEST(SeasonDatabase, FileBackedReadsObserveCommittedWritesAndRejectedBatchRollsB
 
 TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndKeepCalendarForEmptyAccount) {
     using database::ReadState;
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(Add(db, kIdA));
     ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}, {20, 200, 500, "official"}}));
@@ -343,7 +340,7 @@ TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndKeepCalendarForEmptyAcco
 
 TEST(SeasonDatabase, SqlErrorFailsTheSlotAndUseRetriesTheSameAccount) {
     using database::ReadState;
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     auto& model = db.SeasonSummariesModel();
     model.Use("");
@@ -371,7 +368,7 @@ TEST(SeasonDatabase, SqlErrorFailsTheSlotAndUseRetriesTheSameAccount) {
 
 TEST(SeasonDatabase, RankChangesRefreshObservedAccountWithoutWatchingOtherAccounts) {
     using database::ReadState;
-    DatabaseManager db(std::make_shared<SessionState>());
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}}));
     auto& model = db.SeasonSummariesModel();

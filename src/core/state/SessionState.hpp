@@ -14,8 +14,6 @@
 #include <optional>
 #include "core/game/Insights.hpp"
 #include "core/game/MatchAnalytics.hpp"
-#include "core/accounts/PlayerNotes.hpp"
-#include "core/accounts/PlayerScout.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "core/state/SessionTypes.hpp"
 #include "database/DatabaseTypes.hpp"
@@ -23,8 +21,6 @@
 #include "core/state/MatchTypes.hpp"
 #include "core/state/StoreSnapshots.hpp"
 #include "core/state/store/HistoryStore.hpp"
-#include "core/state/store/PlayerNotesStore.hpp"
-#include "core/state/store/PlayerScoutStore.hpp"
 
 struct ConfigData;
 
@@ -92,13 +88,6 @@ struct UIState {
     mutable std::mutex updateMutex;
     std::string updateAvailableVersion;
 
-    // DejaVu history waiting for its one-time import prompt; players > 0 while pending.
-    mutable std::mutex dejaVuMutex;
-    std::string dejaVuPath;
-    // Local accounts with recorded matches, as {primary id, latest name}.
-    std::vector<std::pair<std::string, std::string>> dejaVuAccounts;
-    std::atomic<int> dejaVuPlayers{0};
-
     // Stats API config verification state (set on startup or settings check)
     mutable std::mutex statsApiMutex;
     StatsApiConfig::CheckResult statsApiResult;
@@ -114,8 +103,6 @@ struct UIState {
 };
 
 using HistoryState = stores::HistoryStore;
-using PlayerNotesState = stores::PlayerNotesStore;
-using PlayerScoutState = stores::PlayerScoutStore;
 
 class LiveMatchStore;
 
@@ -127,8 +114,6 @@ class SessionState : public std::enable_shared_from_this<SessionState> {
 
     std::shared_ptr<LiveMatchStore> liveMatch;
     HistoryState history;
-    PlayerNotesState notes;
-    PlayerScoutState scout;
 
     void SelectGraphPlaylist(MmrCategory category);
     void ResumeGraphFollow();

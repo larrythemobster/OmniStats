@@ -1,6 +1,5 @@
 #pragma once
 class TelemetryManager;
-class SessionState;
 
 #include "DatabaseTypes.hpp"
 #include "HistoryReadTypes.hpp"
@@ -14,11 +13,13 @@ class SessionState;
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "core/state/SessionTypes.hpp"
+#include "core/state/store/PlayerNotesStore.hpp"
 #include "core/accounts/PlayerNotes.hpp"
 #include "core/accounts/PlayerScout.hpp"
 #include "database/sqlite/Connection.hpp"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -52,9 +53,21 @@ struct TournamentBracketKey {
     std::string observedMatchGuid;
 };
 
+struct DejaVuOffer {
+    std::string path;
+    int players;
+    std::vector<std::pair<std::string, std::string>> accounts;
+};
+
+struct PlayerScoutKey {
+    std::string account;
+    std::string playerId;
+    bool operator==(const PlayerScoutKey&) const = default;
+};
+
 class DatabaseManager {
   public:
-    explicit DatabaseManager(std::shared_ptr<SessionState> state);
+    DatabaseManager();
     ~DatabaseManager();
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
@@ -63,7 +76,7 @@ class DatabaseManager {
     }
     DatabaseManager(const DatabaseManager&) = delete;
     DatabaseManager& operator=(const DatabaseManager&) = delete;
-    [[nodiscard]] bool Initialize(const std::string& dbPath);
+    [[nodiscard]] bool Initialize(const std::string& dbPath, std::string preferredAccount = {});
     const std::string& InitializationError() const noexcept {
         return m_initializationError;
     }
@@ -72,16 +85,16 @@ class DatabaseManager {
         return m_schemaUpgradeIncomplete;
     }
 
-    void SaveMatch(const MatchSaveSnapshot& snapshot);
-    void AsyncSaveMatch(MatchSaveSnapshot snapshot);
+    void SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
+    void AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill = SessionBackfillContext{});
     bool UpdateMatchPlayerMmr(const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated = false);
     void AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::string primaryId, int mmr, bool estimated = false);
 
-    int64_t SaveSession(const SessionRecap& recap);
-    void AsyncSaveSession(SessionRecap recap);
-    bool UpdateSession(const SessionRecap& recap);
-    void AsyncUpdateSession(SessionRecap recap);
-    int BackfillSessions(int chunkSize = 500);
+    int64_t SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill = {});
+    void AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill);
+    bool UpdateSession(const SessionRecap& recap, const SessionBackfillContext& backfill = {});
+    void AsyncUpdateSession(SessionRecap recap, SessionBackfillContext backfill);
+    int BackfillSessions(const SessionBackfillContext& context, int chunkSize = 500);
     std::vector<SessionRecap> ListSessions(const std::string& account, int offset = 0, int limit = 50);
     SessionRecap GetSession(int64_t id);
 
@@ -95,7 +108,8 @@ class DatabaseManager {
         return m_tournamentBracket;
     }
     std::optional<PersonRecord> GetPlayerEncounterRecord(const std::string& account, const std::string& primaryId);
-    void AsyncGetPlayerEncounterRecord(const std::string& primaryId);
+    void AsyncGetPlayerEncounterRecord(std::string account, std::string primaryId,
+                                       std::function<void(const std::string&, const std::string&, const PersonRecord&)> complete);
     void GetPeopleRecords(const std::string& primaryId, std::vector<PersonRecord>& outPeople);
     auto& InsightsModel() {
         return m_insights;
@@ -116,6 +130,8 @@ class DatabaseManager {
     int CountDejaVuOffer(const std::filesystem::path& playerCounterPath);
     // Names come from match history, so only local accounts that have played on this PC are offered.
     void AsyncOfferDejaVuImport(std::filesystem::path playerCounterPath, std::vector<std::string> localAccounts);
+    bool HasDejaVuOffer(bool allowUnnamedAccount) const;
+    std::optional<DejaVuOffer> TakeDejaVuOffer(bool allowUnnamedAccount);
     DejaVuImportResult ImportDejaVuHistory(const std::filesystem::path& playerCounterPath, const std::string& account);
     bool DeclineDejaVuImport(std::string& error);
     void AsyncDeclineDejaVuImport();
@@ -180,12 +196,17 @@ class DatabaseManager {
                       int64_t nowUnix, std::string* error = nullptr);
     void AsyncSetPlayerTag(PlayerNotes::Identity identity, std::string tag, bool add, uint64_t requestId);
     std::optional<PlayerScoutProfile> GetPlayerScoutProfile(const std::string& account, const std::string& playerId);
-    void AsyncGetPlayerScout(std::string account, std::string playerId, uint64_t requestId);
+    auto& PlayerScoutModel() {
+        return m_playerScout;
+    }
     std::optional<PlayerNotes::Note> GetPlayerNote(const PlayerNotes::Identity& identity);
     bool SavePlayerNote(const PlayerNotes::Identity& identity, std::string_view text, std::string_view lastKnownName,
                         int64_t nowUnix, std::string* error = nullptr);
     bool DeletePlayerNote(const PlayerNotes::Identity& identity, std::string* error = nullptr);
     void AsyncLoadPlayerNotes();
+    std::shared_ptr<const stores::PlayerNotesSnapshot> GetPlayerNotesSnapshot() const {
+        return m_playerNotes.GetSnapshot();
+    }
     void AsyncSavePlayerNote(PlayerNotes::Identity identity, std::string text, std::string lastKnownName, uint64_t requestId);
     void AsyncDeletePlayerNote(PlayerNotes::Identity identity, uint64_t requestId);
 
@@ -233,11 +254,7 @@ class DatabaseManager {
     using DbJobPriority = database::DatabaseJobQueue::Priority;
 
     void InvalidateHistoryStats();
-    void QueueSessionBackfill();
     void InvalidateSessionInsights(const SessionRecap& recap);
-    std::string LiveAccount() const;
-
-    std::shared_ptr<SessionState> m_state;
 
     database::sqlite::Connection m_db; // writer connection
     database::ReaderPool m_readerPool; // 2-4 read-only connections
@@ -248,6 +265,9 @@ class DatabaseManager {
     std::mutex m_writeMutex;
 
     std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>> m_sessionIdByGeneration;
+    mutable std::mutex m_dejaVuMutex;
+    std::optional<DejaVuOffer> m_dejaVuOffer;
+    stores::PlayerNotesStore m_playerNotes;
 
     std::shared_ptr<TelemetryManager> m_telemetry;
     database::DatabaseJobQueue m_jobQueue;
@@ -260,4 +280,5 @@ class DatabaseManager {
     database::ReadModel<MatchDetailKey, MatchDetail> m_matchDetail;
     database::ReadModel<RecentMatchesKey, std::vector<SessionMatchSummary>> m_recentMatches;
     database::ReadModel<LifetimeMmrKey, LifetimeMmrSeries> m_lifetimeMmr;
+    database::ReadModel<PlayerScoutKey, std::optional<PlayerScoutProfile>> m_playerScout;
 };

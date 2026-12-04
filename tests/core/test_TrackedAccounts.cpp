@@ -158,7 +158,7 @@ class TrackedAccountDiscoveryTest : public ::testing::Test {
         },
                        false);
         state = std::make_shared<SessionState>();
-        db = std::make_shared<DatabaseManager>(state);
+        db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         fetcher = std::make_shared<MmrService>(state, db);
         service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return clock; }, worker);

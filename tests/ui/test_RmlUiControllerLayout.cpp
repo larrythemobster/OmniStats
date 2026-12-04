@@ -84,7 +84,7 @@ TEST_F(RmlUiControllerStateTest, DashboardWidgetsSpanFullWidthWithoutCollapsing)
 
 TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelector) {
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const char* seed = R"(
         INSERT INTO Matches (id, timestamp, win, gamemode) VALUES

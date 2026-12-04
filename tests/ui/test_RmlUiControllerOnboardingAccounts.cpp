@@ -519,7 +519,7 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
     },
                    false);
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto worker = std::make_shared<WorkQueue>();
     auto accounts = std::make_shared<AccountManagerService>(db, nullptr, nullptr, worker);

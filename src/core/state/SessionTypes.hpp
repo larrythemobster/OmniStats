@@ -142,6 +142,11 @@ struct SessionRecap {
     }
 };
 
+struct SessionBackfillContext {
+    std::string preferredAccount;
+    std::vector<std::string> activeMatchGuids;
+};
+
 struct MatchQuery {
     enum Sort {
         Newest = 0,

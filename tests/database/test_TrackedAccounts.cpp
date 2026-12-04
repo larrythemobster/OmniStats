@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include <sqlite3.h>
 #include <memory>
@@ -33,13 +32,11 @@ static void RemoveTestDbFiles(const std::string& base) {
 class TrackedAccountsDbTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        sessionState = std::make_shared<SessionState>();
-        dbManager = std::make_shared<DatabaseManager>(sessionState);
+        dbManager = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(dbManager->Initialize(":memory:"));
     }
 
     TempDirectory tempDir;
-    std::shared_ptr<SessionState> sessionState;
     std::shared_ptr<DatabaseManager> dbManager;
 };
 
@@ -58,7 +55,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
     std::filesystem::remove(backupPath, ec);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
 
         MatchSaveSnapshot snap;
@@ -71,7 +68,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
         snap.score[1] = 1;
         snap.myPrimaryId = "Steam|76561198000000001";
         snap.roster["Steam|76561198000000001"] = PlayerData{.primaryId = "Steam|76561198000000001", .name = "Player1", .team = 0, .mmr = 1000};
-        db->SaveMatch(snap);
+        db->SaveMatch(snap, std::nullopt);
 
         SessionRecap recap;
         recap.account = "Steam|76561198000000001";
@@ -80,6 +77,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
         recap.totals.wins = 1;
         recap.totals.losses = 0;
         recap.source = "live";
+        recap.matchGuids = {snap.matchGuid};
         const int64_t sessId = db->SaveSession(recap);
         ASSERT_GT(sessId, 0);
 
@@ -87,7 +85,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
     }
 
     {
-        auto db2 = std::make_shared<DatabaseManager>(sessionState);
+        auto db2 = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db2->Initialize(path));
         EXPECT_EQ(db2->GetSchemaVersion(), 13);
         EXPECT_EQ(QueryIntScalar(db2->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TrackedAccounts';"), 1);
@@ -144,7 +142,7 @@ TEST_F(TrackedAccountsDbTest, RestartPersistenceRoundTripsAllFieldsAndRanks) {
     RemoveTestDbFiles(path);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
 
         const auto idOpt = TrackedAccounts::FromPrimaryId("Steam|76561198000000001");
@@ -167,7 +165,7 @@ TEST_F(TrackedAccountsDbTest, RestartPersistenceRoundTripsAllFieldsAndRanks) {
     }
 
     {
-        auto db2 = std::make_shared<DatabaseManager>(sessionState);
+        auto db2 = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db2->Initialize(path));
 
         const auto loaded = db2->GetTrackedAccount("Steam|76561198000000001");

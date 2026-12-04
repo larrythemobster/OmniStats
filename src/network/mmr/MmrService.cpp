@@ -395,7 +395,13 @@ bool MmrService::ProcessPostMatchResponse(const std::string& matchGuid, int fetc
         for (const auto& u : recResult.dbUpdates) {
             if (!awaitsConfirmedSave(u)) db->AsyncUpdateMatchPlayerMmr(u.matchGuid, u.primaryId, u.mmr, u.estimated);
         }
-        if (updatedRecap) db->AsyncUpdateSession(*updatedRecap);
+        if (updatedRecap) {
+            const auto live = m_state && m_state->liveMatch ? m_state->liveMatch->GetSnapshot() : nullptr;
+            auto backfill = CaptureSessionBackfill(live.get());
+            if (updatedRecap->account.empty() && updatedRecap->mmrOwnerPrimaryId.empty())
+                updatedRecap->account = backfill.preferredAccount;
+            db->AsyncUpdateSession(std::move(*updatedRecap), std::move(backfill));
+        }
         if (provisionalDbUpdate) {
             db->AsyncUpdateMatchPlayerMmr(provisionalDbUpdate->matchGuid, provisionalDbUpdate->primaryId,
                                           provisionalDbUpdate->mmr, true);

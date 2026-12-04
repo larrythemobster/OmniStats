@@ -452,7 +452,7 @@ namespace omnistats::replay {
         state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
         state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
 
-        auto dbManager = std::make_shared<DatabaseManager>(state);
+        auto dbManager = std::make_shared<DatabaseManager>();
         if (!dbManager->Initialize(dbPath.string())) {
             result.errorMessage = "Failed to initialize DatabaseManager at " + dbPath.string();
             std::filesystem::remove_all(tempDir, ec);

@@ -1,14 +1,12 @@
 #include <benchmark/benchmark.h>
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
-#include "core/state/SessionState.hpp"
 #include <memory>
 #include <sqlite3.h>
 #include <filesystem>
 
 static void BM_SingleInserts(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto dbManager = std::make_shared<DatabaseManager>(session);
+    auto dbManager = std::make_shared<DatabaseManager>();
     std::string db_path = "bench_single.db";
     std::filesystem::remove(db_path);
     (void)dbManager->Initialize(db_path);
@@ -26,8 +24,7 @@ static void BM_SingleInserts(benchmark::State& state) {
 BENCHMARK(BM_SingleInserts)->Unit(benchmark::kMillisecond);
 
 static void BM_BatchInserts(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto dbManager = std::make_shared<DatabaseManager>(session);
+    auto dbManager = std::make_shared<DatabaseManager>();
     std::string db_path = "bench_batch.db";
     std::filesystem::remove(db_path);
     (void)dbManager->Initialize(db_path);
@@ -47,8 +44,7 @@ static void BM_BatchInserts(benchmark::State& state) {
 BENCHMARK(BM_BatchInserts)->Unit(benchmark::kMillisecond);
 
 static void BM_QueryMmrHistory(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto dbManager = std::make_shared<DatabaseManager>(session);
+    auto dbManager = std::make_shared<DatabaseManager>();
     std::string db_path = "bench_query.db";
     std::filesystem::remove(db_path);
     (void)dbManager->Initialize(db_path);
@@ -85,8 +81,7 @@ static void BM_QueryMmrHistory(benchmark::State& state) {
 BENCHMARK(BM_QueryMmrHistory)->Unit(benchmark::kMicrosecond);
 
 static void BM_SaveMatch6PlayersOn10kDb(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto dbManager = std::make_shared<DatabaseManager>(session);
+    auto dbManager = std::make_shared<DatabaseManager>();
     std::string dbPath = "bench_save_10k.db";
     std::error_code ec;
     std::filesystem::remove(dbPath, ec);
@@ -156,8 +151,7 @@ static void BM_SaveMatch6PlayersOn10kDb(benchmark::State& state) {
 BENCHMARK(BM_SaveMatch6PlayersOn10kDb)->Unit(benchmark::kMillisecond);
 
 static void BM_QueryMatchesFirstPageOn10kDb(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto dbManager = std::make_shared<DatabaseManager>(session);
+    auto dbManager = std::make_shared<DatabaseManager>();
     std::string dbPath = "bench_query_matches_10k.db";
     std::error_code ec;
     std::filesystem::remove(dbPath, ec);

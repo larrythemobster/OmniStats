@@ -304,7 +304,7 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummar
     const std::string account = "Steam|76561198000000001";
     auto state = std::make_shared<SessionState>();
     state->liveMatch->Update([&](MatchState& game) { game.myPrimaryId = account; });
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + 86400 * 30, "rocket_league"}}));
     const auto identity = TrackedAccounts::FromPrimaryId(account);
@@ -357,7 +357,7 @@ TEST_F(RmlUiControllerStateTest, SeasonCalendarChangesUpdateTheChipAndOpenHistor
     const auto now = static_cast<int64_t>(std::time(nullptr));
     auto state = std::make_shared<SessionState>();
     state->liveMatch->Update([](MatchState& game) { game.myPrimaryId = "Steam|season-history"; });
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + 86400, "rocket_league"}}));
     auto config = Config::Read();
@@ -395,7 +395,7 @@ TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComp
 
     const std::string pid = "Steam|sessions-ui";
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     // Seed 6 archived sessions (enough for top/bottom 10% best/worst badges) plus 1 backfilled session without MMR.
@@ -531,7 +531,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string me = "Steam|76561198000000001|0";
@@ -682,7 +682,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrit
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string me = "Steam|hist_more_user";
@@ -750,7 +750,7 @@ TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const auto save = [&](const char* guid) {
         MatchSaveSnapshot match;
@@ -801,7 +801,7 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
         WarpDevice warp;
         if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
         auto state = std::make_shared<SessionState>();
-        auto db = std::make_shared<DatabaseManager>(state);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
             INSERT INTO Matches (id, timestamp, arena, match_guid, gamemode, win)
@@ -1097,7 +1097,7 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const char* seed = R"(
         INSERT INTO Matches(id,timestamp,match_guid,gamemode,win,result_pending)

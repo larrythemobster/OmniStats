@@ -74,17 +74,36 @@ void EffectRouter::Route(SideEffects&& effects,
     for (const auto& [pid, name] : effects.fetchMmrQueue) {
         if (mmrFetcher) mmrFetcher->Enqueue(pid, name);
     }
-    if (effects.persistSession && dbManager) {
-        dbManager->AsyncSaveSession(std::move(*effects.persistSession));
-    }
-    if (effects.saveMatch) {
-        if (dbManager) dbManager->AsyncSaveMatch(std::move(effects.saveSnapshot));
-    }
-    if (effects.provisionalSaveSnapshot && dbManager) {
-        dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot));
-    }
-    if (effects.updateSession && dbManager) {
-        dbManager->AsyncUpdateSession(std::move(*effects.updateSession));
+    if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot || effects.updateSession)) {
+        const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;
+        const auto prepareSession = [&](SessionRecap& recap) {
+            auto context = CaptureSessionBackfill(live.get());
+            if (recap.account.empty() && recap.mmrOwnerPrimaryId.empty()) recap.account = context.preferredAccount;
+            return context;
+        };
+        if (effects.persistSession) {
+            auto backfill = prepareSession(*effects.persistSession);
+            dbManager->AsyncSaveSession(std::move(*effects.persistSession), std::move(backfill));
+        }
+        if (effects.saveMatch) {
+            const auto& guid = effects.saveSnapshot.matchGuid;
+            const auto contains = [&](const auto& guids) {
+                return std::find(guids.rbegin(), guids.rend(), guid) != guids.rend();
+            };
+            const bool inSession = live && (guid.empty() ? live->sessionTotals.wins + live->sessionTotals.losses > 0
+                                                         : contains(live->sessionMatchGuids) ||
+                                                               (live->lastSessionRecap.valid && contains(live->lastSessionRecap.matchGuids)));
+            std::optional<SessionBackfillContext> backfill;
+            if (!inSession) backfill = CaptureSessionBackfill(live.get());
+            dbManager->AsyncSaveMatch(std::move(effects.saveSnapshot), std::move(backfill));
+        }
+        if (effects.provisionalSaveSnapshot) {
+            dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot), std::nullopt);
+        }
+        if (effects.updateSession) {
+            auto backfill = prepareSession(*effects.updateSession);
+            dbManager->AsyncUpdateSession(std::move(*effects.updateSession), std::move(backfill));
+        }
     }
 
     if (effects.resolvedDestroyedMatch && mmrFetcher) {
@@ -109,9 +128,15 @@ void EffectRouter::Route(SideEffects&& effects,
                                      refresh.won,
                                      refresh.provisionalImmediately);
     }
-    if (dbManager) {
-        for (const auto& pid : effects.fetchEncounterQueue) {
-            dbManager->AsyncGetPlayerEncounterRecord(pid);
+    if (dbManager && sessionState && sessionState->liveMatch && !effects.fetchEncounterQueue.empty()) {
+        const auto live = sessionState->liveMatch;
+        const auto snapshot = live->GetSnapshot();
+        for (auto& pid : effects.fetchEncounterQueue) {
+            dbManager->AsyncGetPlayerEncounterRecord(snapshot->myPrimaryId, std::move(pid),
+                                                     [live](const std::string& account, const std::string& playerId, const PersonRecord& record) {
+                                                         live->UpdatePlayerLifetimeData(account, playerId, record.winsWith, record.lossesWith,
+                                                                                        record.winsAgainst, record.lossesAgainst);
+                                                     });
         }
     }
 }

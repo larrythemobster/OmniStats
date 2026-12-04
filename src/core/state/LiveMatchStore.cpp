@@ -3,9 +3,19 @@
 #include <algorithm>
 #include <utility>
 
+#include "core/config/Config.hpp"
 #include "core/game/Insights.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/state/SessionState.hpp"
+
+SessionBackfillContext CaptureSessionBackfill(const LiveMatchSnapshot* live) {
+    SessionBackfillContext context;
+    context.preferredAccount = live && !live->myPrimaryId.empty() ? live->myPrimaryId : Config::Read().last_primary_id;
+    if (live && live->sessionTotals.wins + live->sessionTotals.losses > 0) {
+        context.activeMatchGuids = live->sessionMatchGuids;
+    }
+    return context;
+}
 
 LiveMatchStore::LiveMatchStore()
     : m_state() {

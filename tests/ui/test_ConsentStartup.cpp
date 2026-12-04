@@ -35,7 +35,7 @@ TEST_F(ConsentStartupTest, AcceptingTermsStartsDatabaseWorkOffRenderThread) {
         c.enable_auto_updates = true;
     });
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     App app;
     SetServices(app, state, db);

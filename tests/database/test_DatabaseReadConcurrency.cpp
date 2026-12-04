@@ -2,7 +2,6 @@
 #include "../TestWait.hpp"
 
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -19,7 +18,7 @@ namespace {
             directory = std::filesystem::temp_directory_path() /
                         ("omnistats_read_concurrency_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             std::filesystem::create_directory(directory);
-            database = std::make_unique<DatabaseManager>(std::make_shared<SessionState>());
+            database = std::make_unique<DatabaseManager>();
             ASSERT_TRUE(database->Initialize((directory / "history.db").string()));
         }
 

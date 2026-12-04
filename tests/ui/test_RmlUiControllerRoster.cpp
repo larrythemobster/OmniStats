@@ -403,16 +403,15 @@ TEST_F(RmlUiControllerStateTest, RosterShowsEscapedNoteBadgeOnlyForStableIdentit
             ms.roster[id] = p;
         }
     });
-    {
-        PlayerNotes::Note note;
-        note.identity = *PlayerNotes::IdentityFromPrimaryId(kRivalId);
-        note.text = "Toxic <b>{{match_saves}}</b>\nreports";
-        std::unordered_map<std::string, PlayerNotes::Note> notesMap;
-        notesMap[note.identity.Key()] = note;
-        state->notes.PublishLoaded(false, std::move(notesMap), {});
-    }
-
-    RmlUiController controller(state, nullptr);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(db->SavePlayerNote(*PlayerNotes::IdentityFromPrimaryId(kRivalId), "Toxic <b>{{match_saves}}</b>\nreports", "Rival", 1));
+    db->AsyncLoadPlayerNotes();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = db->GetPlayerNotesSnapshot();
+        return notes && notes->loaded;
+    }));
+    RmlUiController controller(state, db);
     controller.Update(Config::Read());
     const std::string html = RenderRoster(controller);
 
@@ -451,14 +450,19 @@ TEST_F(RmlUiControllerStateTest, RosterShowsEscapedTagChipsWithOverflow) {
             ms.roster[id] = p;
         }
     });
-    {
-        std::unordered_map<std::string, std::vector<std::string>> tagsMap;
-        tagsMap[PlayerNotes::IdentityFromPrimaryId(kRivalId)->Key()] = {"Fast <b>{{x}}</b>", "Ball chaser", "Tilts"};
-        tagsMap[PlayerNotes::IdentityFromPrimaryId(kSelfId)->Key()] = {"Me tag"};
-        state->notes.PublishLoaded(false, {}, std::move(tagsMap));
-    }
-
-    RmlUiController controller(state, nullptr);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    const auto rivalIdentity = *PlayerNotes::IdentityFromPrimaryId(kRivalId);
+    ASSERT_TRUE(db->SetPlayerTag(rivalIdentity, "Fast <b>{{x}}</b>", true, 1));
+    ASSERT_TRUE(db->SetPlayerTag(rivalIdentity, "Ball chaser", true, 2));
+    ASSERT_TRUE(db->SetPlayerTag(rivalIdentity, "Tilts", true, 3));
+    ASSERT_TRUE(db->SetPlayerTag(*PlayerNotes::IdentityFromPrimaryId(kSelfId), "Me tag", true, 1));
+    db->AsyncLoadPlayerNotes();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = db->GetPlayerNotesSnapshot();
+        return notes && notes->loaded;
+    }));
+    RmlUiController controller(state, db);
     controller.Update(Config::Read());
     const std::string html = RenderRoster(controller);
 
@@ -497,15 +501,15 @@ TEST_F(RmlUiControllerStateTest, OverlayNoteBadgeOpensTheEditorInsteadOfMovingTh
         rival.fetched = true;
         ms.roster[kRivalId] = rival;
     });
-    {
-        PlayerNotes::Note note;
-        note.identity = *PlayerNotes::IdentityFromPrimaryId(kRivalId);
-        note.text = "Rotates well";
-        std::unordered_map<std::string, PlayerNotes::Note> notesMap;
-        notesMap[note.identity.Key()] = note;
-        state->notes.PublishLoaded(false, std::move(notesMap), {});
-    }
-    RmlUiController controller(state, nullptr);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(db->SavePlayerNote(*PlayerNotes::IdentityFromPrimaryId(kRivalId), "Rotates well", "Rival", 1));
+    db->AsyncLoadPlayerNotes();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = db->GetPlayerNotesSnapshot();
+        return notes && notes->loaded;
+    }));
+    RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(hwnd, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
     controller.Update(Config::Read());
     controller.Render();
@@ -538,7 +542,7 @@ TEST_F(RmlUiControllerStateTest, PlayerNoteEditorSavesEditsDeletesAndGuardsUnsav
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     state->liveMatch->Update([&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;

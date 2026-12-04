@@ -34,7 +34,7 @@ TEST_F(RmlUiControllerStateTest, DynamicRmlTextEscapesMarkupAndSanitizesInvalidU
 
 TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndLifetimeHistory) {
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto& stats = db->AccountStatsModel();
     auto& lifetime = db->LifetimeMmrModel();

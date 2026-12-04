@@ -207,7 +207,7 @@ TEST_F(ServiceShutdownTest, TelemetrySendsOnlyOneShutdownHeartbeat) {
         config.crash_reports_enabled = false;
     },
                    false);
-    auto db = std::make_shared<DatabaseManager>(std::make_shared<SessionState>());
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize((directory.path / "telemetry.db").string()));
     std::promise<void> entered;
     auto started = entered.get_future();

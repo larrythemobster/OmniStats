@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../TestWait.hpp"
 #include "TempDirectory.hpp"
 
 #include <chrono>
@@ -7,7 +8,6 @@
 #include <string>
 #include <thread>
 
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 
 namespace {
@@ -56,11 +56,9 @@ namespace {
 class PlayerNotesDbTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        state = std::make_shared<SessionState>();
-        db = std::make_shared<DatabaseManager>(state);
+        db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
     }
-    std::shared_ptr<SessionState> state;
     std::shared_ptr<DatabaseManager> db;
 };
 
@@ -118,11 +116,14 @@ TEST_F(PlayerNotesDbTest, MaximumLengthIsEnforcedInCodePoints) {
     EXPECT_EQ(PlayerNotes::CodePointCount(db->GetPlayerNote(Id(kEpicA))->text), PlayerNotes::kMaxNoteCodePoints);
 }
 
-TEST_F(PlayerNotesDbTest, AsyncOperationsPublishResultsToSessionState) {
+TEST_F(PlayerNotesDbTest, AsyncOperationsPublishNotesAndAcknowledgeWrites) {
     db->AsyncLoadPlayerNotes();
-    Drain(*db, "barrier_load");
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = db->GetPlayerNotesSnapshot();
+        return notes && notes->loaded;
+    }));
     {
-        auto snap = state->notes.GetSnapshot();
+        auto snap = db->GetPlayerNotesSnapshot();
         ASSERT_NE(snap, nullptr);
         EXPECT_TRUE(snap->loaded);
         EXPECT_TRUE(snap->byKey.empty());
@@ -131,7 +132,7 @@ TEST_F(PlayerNotesDbTest, AsyncOperationsPublishResultsToSessionState) {
     db->AsyncSavePlayerNote(Id(kEpicA), "  Rotates well  ", "Mate", 7);
     Drain(*db, "barrier_save");
     {
-        auto snap = state->notes.GetSnapshot();
+        auto snap = db->GetPlayerNotesSnapshot();
         ASSERT_NE(snap, nullptr);
         EXPECT_EQ(snap->completedRequestId, 7u);
         EXPECT_TRUE(snap->lastRequestOk);
@@ -143,7 +144,7 @@ TEST_F(PlayerNotesDbTest, AsyncOperationsPublishResultsToSessionState) {
     db->AsyncSavePlayerNote(Id(kEpicA), "  ", "Mate", 8);
     Drain(*db, "barrier_clear");
     {
-        auto snap = state->notes.GetSnapshot();
+        auto snap = db->GetPlayerNotesSnapshot();
         ASSERT_NE(snap, nullptr);
         EXPECT_EQ(snap->completedRequestId, 8u);
         EXPECT_TRUE(snap->lastRequestOk);
@@ -155,7 +156,7 @@ TEST_F(PlayerNotesDbTest, AsyncOperationsPublishResultsToSessionState) {
     db->AsyncDeletePlayerNote(Id(kSteam), 9);
     Drain(*db, "barrier_delete");
     {
-        auto snap = state->notes.GetSnapshot();
+        auto snap = db->GetPlayerNotesSnapshot();
         ASSERT_NE(snap, nullptr);
         EXPECT_EQ(snap->completedRequestId, 9u);
         EXPECT_TRUE(snap->lastRequestOk);
@@ -164,12 +165,16 @@ TEST_F(PlayerNotesDbTest, AsyncOperationsPublishResultsToSessionState) {
 }
 
 TEST_F(PlayerNotesDbTest, SaveFailureIsReportedWithoutTouchingTheCache) {
-    state->notes.PublishLoaded(false, {}, {});
+    db->AsyncLoadPlayerNotes();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = db->GetPlayerNotesSnapshot();
+        return notes && notes->loaded;
+    }));
     ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "DROP TABLE PlayerNotes;", nullptr, nullptr, nullptr), SQLITE_OK);
     db->AsyncSavePlayerNote(Id(kEpicA), "Will not persist", "Name", 11);
     Drain(*db, "barrier_fail");
     {
-        auto snap = state->notes.GetSnapshot();
+        auto snap = db->GetPlayerNotesSnapshot();
         ASSERT_NE(snap, nullptr);
         EXPECT_EQ(snap->completedRequestId, 11u);
         EXPECT_FALSE(snap->lastRequestOk);
@@ -180,14 +185,13 @@ TEST_F(PlayerNotesDbTest, SaveFailureIsReportedWithoutTouchingTheCache) {
 
 TEST(PlayerNotesPersistenceTest, NotesSurviveARestart) {
     TempDb file("omnistats_notes_restart.db");
-    auto state = std::make_shared<SessionState>();
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.path.string()));
         ASSERT_TRUE(db.SavePlayerNote(Id(kEpicA), "Good mechanics, poor game sense", "ExamplePlayer", 42));
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.path.string()));
         const auto notes = db.ListPlayerNotes();
         ASSERT_TRUE(notes);
@@ -200,9 +204,8 @@ TEST(PlayerNotesPersistenceTest, NotesSurviveARestart) {
 
 TEST(PlayerNotesPersistenceTest, MigratesAVersion5DatabaseWithoutTouchingHistory) {
     TempDb file("omnistats_notes_v5.db");
-    auto state = std::make_shared<SessionState>();
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.path.string()));
         MatchSaveSnapshot snap;
         snap.arenaName = "DFH Stadium";
@@ -218,7 +221,7 @@ TEST(PlayerNotesPersistenceTest, MigratesAVersion5DatabaseWithoutTouchingHistory
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(), "DROP TABLE PlayerNotes; PRAGMA user_version = 5;", nullptr, nullptr, nullptr), SQLITE_OK);
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.path.string()));
         EXPECT_EQ(db.GetSchemaVersion(), 13);
         EXPECT_TRUE(std::filesystem::exists(file.path.string() + ".bak-v5"));

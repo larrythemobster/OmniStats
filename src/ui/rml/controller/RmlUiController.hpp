@@ -377,7 +377,6 @@ class RmlUiController final : public Rml::EventListener {
     ModalView<PlayerNoteView> m_playerNote{"res://player_note.rml"};
     uint64_t m_nextPlayerNoteRequestId = 0;
     uint64_t m_nextPlayerTagRequestId = 0;
-    uint64_t m_nextScoutRequestId = 0;
     uint64_t m_lastScoutViewVersion = std::numeric_limits<uint64_t>::max();
     bool m_playerNotesRequested = false;
     uint64_t m_lastViewNotesVersion = std::numeric_limits<uint64_t>::max();

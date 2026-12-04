@@ -223,7 +223,7 @@ TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
     auto state = std::make_shared<SessionState>();
     state->liveMatch->Update(SeedMatch);
     const auto live = state->liveMatch->GetSnapshot();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     for (int i = 0; i < 4; ++i) {
         MatchSaveSnapshot snap;

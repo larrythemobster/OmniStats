@@ -5,8 +5,6 @@
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
-#include "core/state/SessionState.hpp"
-#include "core/state/LiveMatchStore.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include <memory>
 #include <filesystem>
@@ -20,8 +18,7 @@
 class DatabaseManagerTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        sessionState = std::make_shared<SessionState>();
-        dbManager = std::make_shared<DatabaseManager>(sessionState);
+        dbManager = std::make_shared<DatabaseManager>();
         // Initialize in-memory database to avoid disk I/O
         ASSERT_TRUE(dbManager->Initialize(":memory:"));
     }
@@ -34,7 +31,6 @@ class DatabaseManagerTest : public ::testing::Test {
     }
 
     TempDirectory tempDir;
-    std::shared_ptr<SessionState> sessionState;
     std::shared_ptr<DatabaseManager> dbManager;
 };
 
@@ -292,11 +288,11 @@ TEST_F(DatabaseManagerTest, StartupBackfillsUnlinkedMatchesBeforeInsightsLoads) 
     )";
     const auto path = (tempDir.path / "unlinked.sqlite").string();
     {
-        DatabaseManager oldDatabase(nullptr);
+        DatabaseManager oldDatabase;
         ASSERT_TRUE(oldDatabase.Initialize(path));
         ASSERT_EQ(sqlite3_exec(oldDatabase.GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
     }
-    dbManager = std::make_shared<DatabaseManager>(sessionState);
+    dbManager = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(dbManager->Initialize(path));
     const auto snapshot = LoadInsights(account);
     ASSERT_TRUE(snapshot);
@@ -312,7 +308,7 @@ TEST_F(DatabaseManagerTest, StartupBackfillsUnlinkedMatchesBeforeInsightsLoads) 
 }
 
 TEST_F(DatabaseManagerTest, SessionReadsAndInsightsDoNotWaitForFileBackedWriter) {
-    dbManager = std::make_shared<DatabaseManager>(sessionState);
+    dbManager = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(dbManager->Initialize((tempDir.path / "reader-lock.sqlite").string()));
     const std::string account = "Steam|reader";
     SessionRecap recap;
@@ -619,7 +615,7 @@ TEST_F(DatabaseManagerTest, SeasonReadModelTracksCommittedMatchesForEveryPartici
 
     const auto sourcePath = (tempDir.path / "season-merge.db").string();
     {
-        DatabaseManager source(std::make_shared<SessionState>());
+        DatabaseManager source;
         ASSERT_TRUE(source.Initialize(sourcePath));
         match.endedAtUnixMs = 151'000;
         match.matchGuid = "season-imported";
@@ -653,7 +649,7 @@ TEST_F(DatabaseManagerTest, MergeKeepsProvisionalResultHiddenUntilConfirmation) 
     match.roster[match.myPrimaryId] = PlayerData{
         .primaryId = match.myPrimaryId, .name = "Player", .team = 0};
     {
-        DatabaseManager source(std::make_shared<SessionState>());
+        DatabaseManager source;
         ASSERT_TRUE(source.Initialize(path.string()));
         source.SaveMatch(match);
     }
@@ -736,7 +732,7 @@ TEST_F(DatabaseManagerTest, QueueShutdownAndSnapshotCorrectness) {
     }
 
     {
-        auto fileDb = std::make_shared<DatabaseManager>(sessionState);
+        auto fileDb = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(fileDb->Initialize(testDbPath));
 
         MatchSaveSnapshot snap;
@@ -757,7 +753,7 @@ TEST_F(DatabaseManagerTest, QueueShutdownAndSnapshotCorrectness) {
 
     // Now verify the data was saved correctly
     {
-        auto fileDb = std::make_shared<DatabaseManager>(sessionState);
+        auto fileDb = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(fileDb->Initialize(testDbPath));
 
         int wins = 0, losses = 0, games = 0;
@@ -960,15 +956,10 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     snap.rosterMmrCategory = MmrCategory::OneVOne;
     snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1200};
     snap.roster["Steam|opponent"] = PlayerData{.primaryId = "Steam|opponent", .name = "Player2", .team = 1, .mmr = 1180};
-    sessionState->liveMatch->Update([&](MatchState& match) {
-        match.myPrimaryId = pid;
-        match.sessionTotals.wins = 1;
-        match.sessionMatchGuids.push_back(snap.matchGuid);
-    });
     const auto before = LoadInsights("Steam|opponent");
     ASSERT_TRUE(before);
     ASSERT_TRUE(before->mmrContext.empty());
-    dbManager->SaveMatch(snap);
+    dbManager->SaveMatch(snap, std::nullopt);
     const auto inserted = LoadInsights("Steam|opponent");
     ASSERT_TRUE(inserted);
     EXPECT_TRUE(inserted->sessions.empty());
@@ -1351,7 +1342,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseRejectsSelfMerge) {
     RemoveTestDbFiles(testPath);
 
     {
-        auto fileDb = std::make_shared<DatabaseManager>(sessionState);
+        auto fileDb = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(fileDb->Initialize(testPath));
         auto result = fileDb->MergeDatabase(testPath);
         EXPECT_FALSE(result.success);
@@ -1367,7 +1358,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseImportsMatchesAndPlayers) {
 
     const std::string pid = "Steam|merge_user";
     {
-        auto sourceDb = std::make_shared<DatabaseManager>(sessionState);
+        auto sourceDb = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(sourceDb->Initialize(sourcePath));
 
         MatchSaveSnapshot match1;
@@ -1470,7 +1461,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseDeduplicatesMatches) {
 
     // Source has match1 AND match2
     {
-        auto sourceDb = std::make_shared<DatabaseManager>(sessionState);
+        auto sourceDb = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(sourceDb->Initialize(sourcePath));
         sourceDb->SaveMatch(match1);
         sourceDb->SaveMatch(match2);
@@ -1495,7 +1486,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseRollsBackWhenReplayCopyFails) {
     RemoveTestDbFiles(sourcePath);
     const std::string pid = "Steam|rollback_user";
     {
-        auto sourceDb = std::make_shared<DatabaseManager>(sessionState);
+        auto sourceDb = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(sourceDb->Initialize(sourcePath));
         MatchSaveSnapshot match;
         match.arenaName = "DFH Stadium";
@@ -1769,7 +1760,7 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
         sqlite3_close(raw);
 
         {
-            auto db = std::make_shared<DatabaseManager>(sessionState);
+            auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
             EXPECT_EQ(db->GetSchemaVersion(), 13) << tc.label;
             EXPECT_FALSE(db->SchemaUpgradeIncomplete()) << tc.label;
@@ -1790,7 +1781,7 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
 
         // Re-running Initialize on an already-migrated v2 DB is idempotent.
         {
-            auto db = std::make_shared<DatabaseManager>(sessionState);
+            auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
             EXPECT_EQ(db->GetSchemaVersion(), 13) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2) << tc.label;
@@ -1806,7 +1797,7 @@ TEST_F(DatabaseManagerTest, LegacyArenaNamesAreRepairedOnceWithoutCascading) {
     const std::string path = (tempDir.path / "test_arena_names.db").string();
     RemoveTestDbFiles(path);
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
         ASSERT_EQ(sqlite3_exec(db->GetRawDb(),
                                "INSERT INTO Matches (arena, our_score, their_score, win, match_guid) VALUES "
@@ -1827,7 +1818,7 @@ TEST_F(DatabaseManagerTest, LegacyArenaNamesAreRepairedOnceWithoutCascading) {
         return arena;
     };
     for (int open = 0; open < 2; ++open) {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
         auto* raw = db->GetRawDb();
         EXPECT_EQ(arenaFor(raw, "a"), "Mannfield (Stormy)") << open;
@@ -1877,7 +1868,7 @@ TEST_F(DatabaseManagerTest, MigrationV2FailureRollsBackAndKeepsRunningOnV1Tables
     sqlite3_close(raw);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
         // Migration v1 committed, migration v2 rolled back completely.
         EXPECT_EQ(db->GetSchemaVersion(), 1);
@@ -1920,7 +1911,7 @@ TEST_F(DatabaseManagerTest, ExistingForeignKeyViolationsAreRepairedAfterBackup) 
     removeBackups();
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
         MatchSaveSnapshot snap;
         snap.arenaName = "DFH Stadium";
@@ -1948,7 +1939,7 @@ TEST_F(DatabaseManagerTest, ExistingForeignKeyViolationsAreRepairedAfterBackup) 
     sqlite3_close(raw);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path)) << db->InitializationError();
         sqlite3* repaired = db->GetRawDb();
         EXPECT_EQ(QueryIntScalar(repaired, "SELECT COUNT(*) FROM MatchPlayerStats WHERE match_id = 999;"), 0);
@@ -2195,7 +2186,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
 
     // 2. Create a v2 source DB with detailed stats
     {
-        auto v2Source = std::make_shared<DatabaseManager>(sessionState);
+        auto v2Source = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(v2Source->Initialize(v2SourcePath));
         MatchSaveSnapshot snap;
         snap.arenaName = "Mannfield";
@@ -2482,7 +2473,9 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
         VALUES ('2026-01-10 18:00:00', 'DFH Stadium', 3, 1, 1, 'v2-m1', 11, '2v2', 0, 0),
                ('2026-01-10 18:10:00', 'Mannfield', 1, 2, 0, 'v2-m2', 11, '2v2', 0, 0);
         INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr, mmr_estimated, is_opponent)
-        VALUES (1, 'Steam|v2user', 'Hero', 0, 1100, 0, 0),
+        VALUES (1, 'Steam|v2mate', 'Mate', 0, 1100, 0, 0),
+               (2, 'Steam|v2mate', 'Mate', 0, 1091, 0, 0),
+               (1, 'Steam|v2user', 'Hero', 0, 1100, 0, 0),
                (2, 'Steam|v2user', 'Hero', 0, 1091, 0, 0);
     )",
                            nullptr, nullptr, nullptr),
@@ -2490,8 +2483,8 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
     sqlite3_close(raw);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
-        ASSERT_TRUE(db->Initialize(path));
+        auto db = std::make_shared<DatabaseManager>();
+        ASSERT_TRUE(db->Initialize(path, "Steam|v2user"));
         EXPECT_EQ(db->GetSchemaVersion(), 13);
         EXPECT_TRUE(std::filesystem::exists(backupPath));
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Sessions';"), 1);
@@ -2540,12 +2533,12 @@ TEST_F(DatabaseManagerTest, BackfillStopsWhenLinkingFailsAndLeavesNoOrphanSessio
                            nullptr, nullptr, nullptr),
               SQLITE_OK);
 
-    EXPECT_EQ(dbManager->BackfillSessions(2), 0);
+    EXPECT_EQ(dbManager->BackfillSessions({.preferredAccount = pid}, 2), 0);
     EXPECT_EQ(QueryIntScalar(db, "SELECT COUNT(*) FROM Sessions;"), 0);
     EXPECT_EQ(QueryIntScalar(db, "SELECT COUNT(*) FROM Matches WHERE session_id IS NULL;"), 3);
 
     ASSERT_EQ(sqlite3_exec(db, "DROP TRIGGER block_session_link;", nullptr, nullptr, nullptr), SQLITE_OK);
-    EXPECT_EQ(dbManager->BackfillSessions(2), 1);
+    EXPECT_EQ(dbManager->BackfillSessions({.preferredAccount = pid}, 2), 1);
     EXPECT_EQ(QueryIntScalar(db, "SELECT COUNT(*) FROM Matches WHERE session_id IS NULL;"), 0);
 }
 
@@ -2591,11 +2584,11 @@ TEST_F(DatabaseManagerTest, BackfillMatchesComputeTrendsSittingCountAndIsIdempot
     const TrendsReport trends = Insights::ComputeTrends(insights->outcomes);
     ASSERT_EQ(trends.sessions, 3);
 
-    const int createdFirst = dbManager->BackfillSessions(2); // chunk size 2 tests cross-chunk sitting merge
-    EXPECT_EQ(createdFirst, trends.sessions);
-
-    const int createdSecond = dbManager->BackfillSessions(2);
-    EXPECT_EQ(createdSecond, 0);
+    const SessionBackfillContext active{.preferredAccount = pid, .activeMatchGuids = {"bf-guid-5"}};
+    EXPECT_EQ(dbManager->BackfillSessions(active, 2), trends.sessions - 1);
+    EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM Matches WHERE session_id IS NULL AND match_guid = 'bf-guid-5';"), 1);
+    EXPECT_EQ(dbManager->BackfillSessions({.preferredAccount = pid}, 2), 1);
+    EXPECT_EQ(dbManager->BackfillSessions({.preferredAccount = pid}, 2), 0);
 
     const auto sessions = dbManager->ListSessions(pid, 0, 20);
     ASSERT_EQ(static_cast<int>(sessions.size()), trends.sessions);
@@ -2663,6 +2656,8 @@ TEST_F(DatabaseManagerTest, LateConfirmationUpdatesStoredSessionTotals) {
     recap.totals.goals = 5;
     recap.totals.mmrChangeByPlaylist["2v2"] = 11;
     recap.gamemodes["2v2"] = {2, 1, 3};
+    recap.mmrOwnerPrimaryId = recap.account;
+    recap.account.clear();
     ASSERT_TRUE(dbManager->UpdateSession(recap));
 
     const auto updated = LoadInsights(pid);
@@ -3275,7 +3270,7 @@ TEST_F(DatabaseManagerTest, MigrationV3ToV4CreatesReplayUploadsTable) {
     sqlite3_close(raw);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
         EXPECT_EQ(db->GetSchemaVersion(), 13);
         EXPECT_TRUE(std::filesystem::exists(backupPath));
@@ -3703,7 +3698,7 @@ TEST_F(DatabaseManagerTest, EnsureStepCreatesTableWhenUserVersionAboveLatest) {
     sqlite3_close(raw);
 
     {
-        auto db = std::make_shared<DatabaseManager>(sessionState);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
         EXPECT_EQ(db->GetSchemaVersion(), 99);
         EXPECT_FALSE(db->SchemaUpgradeIncomplete());

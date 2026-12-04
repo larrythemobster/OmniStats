@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include "../TestWait.hpp"
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 
 #include <array>
@@ -52,7 +51,7 @@ namespace {
         }
 
         QueryGate gate;
-        DatabaseManager db{std::make_shared<SessionState>()};
+        DatabaseManager db;
     };
 }
 

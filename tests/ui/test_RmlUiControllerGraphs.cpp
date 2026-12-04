@@ -33,7 +33,7 @@ namespace {
 
 TEST_F(RmlUiControllerStateTest, GraphCategoryChangeClearsThePreviousLifetimeSeries) {
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1200};
     SeedLifetimeGraph(*db, ratings);
@@ -88,7 +88,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     auto state = std::make_shared<SessionState>();
     state->history.SetShowLifetimeGraph(true);
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     std::vector<int> ratings;
     for (int mmr = 1200; mmr < 1250; ++mmr)
@@ -262,7 +262,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         auto state = std::make_shared<SessionState>();
         state->ui.showMenu.store(true);
         state->liveMatch->SetLocalPrimaryId("Steam|graph");
-        auto db = std::make_shared<DatabaseManager>(state);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         const int ratings[] = {1500, 1510};
         SeedLifetimeGraph(*db, ratings);
@@ -326,7 +326,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
 TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     auto state = std::make_shared<SessionState>();
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1200};
     SeedLifetimeGraph(*db, ratings);
@@ -515,7 +515,7 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
         h.playlists["2v2"].samples = {1500.0f, 1510.0f};
         h.SelectMmrOwner("Steam|A");
     });
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto& lifetime = db->LifetimeMmrModel();
     RmlUiController controller(state, db);
@@ -595,7 +595,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConf
     state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
     state->history.SetShowLifetimeGraph(true);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1236, 1227, 1236, 1244};
     SeedLifetimeGraph(*db, ratings, {false, true, false, false});

@@ -127,7 +127,7 @@ TEST_F(AccountsViewTest, EmptyStateRenders) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -163,7 +163,7 @@ TEST_F(AccountsViewTest, SingleAccountRenders) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -197,7 +197,7 @@ TEST_F(AccountsViewTest, DetailUsesDisplayLabelForUnnamedAccount) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -229,7 +229,7 @@ TEST_F(AccountsViewTest, ManyAccountsRenderAndScroll) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -267,7 +267,7 @@ TEST_F(AccountsViewTest, LongNicknameBounded) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -300,7 +300,7 @@ TEST_F(AccountsViewTest, SortingByPlaylistDescWithMissingValuesLastAndNickname) 
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string pidA = "Steam|76561198000000001";
@@ -377,7 +377,7 @@ TEST_F(AccountsViewTest, RenameAndRemoveThroughClicks) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -438,7 +438,7 @@ TEST_F(AccountsViewTest, ActiveAccountHighlighting) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -472,7 +472,7 @@ TEST_F(AccountsViewTest, StaleDataLabelAfterClockAdvance) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string pid = "Steam|76561198000000001";
@@ -522,7 +522,7 @@ TEST_F(AccountsViewTest, NoApiBannerWhenProviderUnavailable) {
                    true);
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -553,7 +553,7 @@ TEST_F(AccountsViewTest, RefreshFailureStateShowsSavedMmr) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string pid = "Steam|76561198000000001";
@@ -600,7 +600,7 @@ TEST_F(AccountsViewTest, OpenCloseRepeatedly) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
@@ -648,7 +648,7 @@ TEST_F(AccountsViewTest, ReloadUiResourcesPreservesState) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto fetcher = std::make_shared<MmrService>(state, db);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);

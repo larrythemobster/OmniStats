@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include "HistoryTestQueries.hpp"
-#include "core/state/SessionState.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -64,12 +63,10 @@ namespace {
 class DatabasePlaylistPersistenceTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        state = std::make_shared<SessionState>();
-        db = std::make_shared<DatabaseManager>(state);
+        db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
     }
 
-    std::shared_ptr<SessionState> state;
     std::shared_ptr<DatabaseManager> db;
 };
 
@@ -216,8 +213,7 @@ TEST(DatabasePlaylistMigrationTest, AddsPlaylistIdWithoutBreakingLegacyRows) {
     sqlite3_close(raw);
 
     {
-        auto state = std::make_shared<SessionState>();
-        auto db = std::make_shared<DatabaseManager>(state);
+        auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path.string()));
 
         bool foundPlaylistColumn = false;

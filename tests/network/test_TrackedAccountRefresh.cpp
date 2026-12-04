@@ -210,7 +210,7 @@ class TrackedAccountRefreshTest : public ::testing::Test {
         });
 
         state = std::make_shared<SessionState>();
-        db = std::make_shared<DatabaseManager>(state);
+        db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         fetcher = std::make_shared<MmrService>(state, db, accountClient, nullptr, nullptr, FastMmrTimings(), curl);
         fetcher->SetTrackedAccountSink([this](const TrackedAccountFetchEvent& event) {

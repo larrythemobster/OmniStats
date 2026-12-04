@@ -444,7 +444,7 @@ TEST_F(SessionMmrLifecycleTest, OlderSessionConfirmationNeverRewritesANewerRecap
 }
 
 TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAndLinksMatches) {
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     fetcher = std::make_shared<MmrService>(state, db);
 
@@ -480,7 +480,7 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
             ms.lastMatchEndedAtUnix = tsSec;
             ms.sessionMatchGuids.push_back(guid);
         });
-        db->SaveMatch(snap);
+        db->SaveMatch(snap, std::nullopt);
         PlayMatch(guid, "2v2", won, pre, post);
     };
 
@@ -523,7 +523,7 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
 
 TEST_F(SessionMmrLifecycleTest, InactivityCloseAfterTwoHoursSavesSessionWithoutResetOnClose) {
     Config::Update([](ConfigData& config) { config.reset_session_on_close = false; }, false);
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     state->liveMatch->Update([](MatchState& ms) {

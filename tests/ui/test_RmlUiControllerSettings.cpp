@@ -287,7 +287,14 @@ TEST_F(RmlUiControllerStateTest, FontRolesApplyIndependentlyAndFallBack) {
 
     Config::Update([](ConfigData& c) { c.ResetFonts(); }, true);
     auto state = std::make_shared<SessionState>();
-    RmlUiController controller(state, nullptr);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    db->AsyncLoadPlayerNotes();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto notes = db->GetPlayerNotesSnapshot();
+        return notes && notes->loaded;
+    }));
+    RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1280, 720, 1.0f));
 
     Rml::Element* probe = Document(controller)->AppendChild(Document(controller)->CreateElement("div"));
@@ -325,7 +332,6 @@ TEST_F(RmlUiControllerStateTest, FontRolesApplyIndependentlyAndFallBack) {
     EXPECT_EQ(family("fp-mono"), "jetbrains mono");
     EXPECT_EQ(family("fp-header"), "omnistats-system arial");
     EXPECT_EQ(family("fp-title"), "jetbrains mono");
-    state->notes.PublishLoaded(false, {}, {});
     OpenNote(controller, "Steam|font-note", "Font Note");
     controller.Render();
     RmlContext(controller)->Update();
@@ -568,7 +574,7 @@ TEST_F(RmlUiControllerStateTest, SettingsDataShowsDetailedStatsRecordedSummary) 
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     state->ui.showMenu.store(true);
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, db);

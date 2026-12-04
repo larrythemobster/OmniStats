@@ -69,7 +69,7 @@ class OmniStatsPipelineTest : public ::testing::Test {
             false);
         session = std::make_shared<SessionState>();
         fetcher = std::make_shared<MmrService>(session);
-        db = std::make_shared<DatabaseManager>(session);
+        db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         client = std::make_shared<StatsClient>(session, fetcher, db);
 
@@ -284,8 +284,11 @@ TEST_F(OmniStatsPipelineTest, FullLifecycleMatchFlow) {
         EXPECT_EQ(snap->sessionTotals.wins, 1);
     }
 
-    // 8. Verify the match was successfully written to SQLite
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto live = session->liveMatch->GetSnapshot();
+        const auto opponent = live->roster.find("epic|opponent2222");
+        return opponent != live->roster.end() && opponent->second.lifetimeWinsAgainst == 1;
+    }));
     const auto record = db->GetPlayerEncounterRecord("steam|76561198000000001", "epic|opponent2222");
     ASSERT_TRUE(record.has_value());
     // We were team 0, the opponent team 1, and we won.

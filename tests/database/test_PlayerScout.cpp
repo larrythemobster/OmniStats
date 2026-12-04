@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <memory>
 
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 
 namespace {
@@ -41,8 +40,7 @@ namespace {
 }
 
 TEST(PlayerScout, TagsAreLocalUniqueNormalizedAndIndependentOfNotes) {
-    auto state = std::make_shared<SessionState>();
-    DatabaseManager db(state);
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     EXPECT_EQ(db.GetSchemaVersion(), 13);
     EXPECT_EQ(PlayerNotes::NormalizeTag("   Fast   aerials\n\t "), "Fast aerials");
@@ -68,8 +66,7 @@ TEST(PlayerScout, TagsAreLocalUniqueNormalizedAndIndependentOfNotes) {
 }
 
 TEST(PlayerScout, TagLimitAndHostileTextAreHandledAsData) {
-    auto state = std::make_shared<SessionState>();
-    DatabaseManager db(state);
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     const auto id = Id(rival);
     for (size_t i = 0; i < PlayerNotes::kMaxTagsPerPlayer; ++i)
@@ -85,8 +82,7 @@ TEST(PlayerScout, TagLimitAndHostileTextAreHandledAsData) {
 }
 
 TEST(PlayerScout, EncountersDifferentiateTeamsRecentMatchesAndUnknowns) {
-    auto state = std::make_shared<SessionState>();
-    DatabaseManager db(state);
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     Save(db, "rival-win-1", 0, 0, rival, 1);
     Save(db, "rival-win-2", 0, 0, rival, 0);
@@ -112,43 +108,33 @@ TEST(PlayerScout, EncountersDifferentiateTeamsRecentMatchesAndUnknowns) {
 }
 
 TEST(PlayerScout, AsyncTagsAndProfilesCompleteOnWorker) {
-    auto state = std::make_shared<SessionState>();
-    DatabaseManager db(state);
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     Save(db, "async-scout", 0, 0, rival, 1);
     db.AsyncLoadPlayerNotes();
     // A critical settings barrier can run ahead of these normal-priority loads, so wait for their results instead.
     ASSERT_TRUE(WaitForTestCondition([&] {
-        const auto notes = state->notes.GetSnapshot();
+        const auto notes = db.GetPlayerNotesSnapshot();
         return notes && notes->loaded;
     }));
-    {
-        auto notesSnap = state->notes.GetSnapshot();
-        ASSERT_NE(notesSnap, nullptr);
-        EXPECT_TRUE(notesSnap->loaded);
-    }
     db.AsyncSetPlayerTag(Id(rival), "Defensive", true, 42);
-    db.AsyncGetPlayerScout(me, rival, 101);
+    auto& scout = db.PlayerScoutModel();
+    scout.Use(PlayerScoutKey{me, rival});
     ASSERT_TRUE(WaitForTestCondition([&] {
-        const auto notes = state->notes.GetSnapshot();
-        const auto scout = state->scout.GetSnapshot();
-        return notes && notes->completedTagRequestId == 42u && scout && scout->requestId == 101u && scout->loaded;
+        const auto notes = db.GetPlayerNotesSnapshot();
+        return notes && notes->completedTagRequestId == 42u && scout.Read().state == database::ReadState::Ready;
     }));
     {
-        auto notesSnap = state->notes.GetSnapshot();
+        auto notesSnap = db.GetPlayerNotesSnapshot();
         ASSERT_NE(notesSnap, nullptr);
         EXPECT_EQ(notesSnap->completedTagRequestId, 42u);
         EXPECT_TRUE(notesSnap->lastTagRequestOk);
         ASSERT_EQ(notesSnap->tagsByKey.at(Id(rival).Key()).size(), 1u);
     }
-    {
-        auto scoutSnap = state->scout.GetSnapshot();
-        ASSERT_NE(scoutSnap, nullptr);
-        EXPECT_EQ(scoutSnap->requestId, 101u);
-        EXPECT_TRUE(scoutSnap->loaded);
-        EXPECT_TRUE(scoutSnap->success);
-        EXPECT_EQ(scoutSnap->profile.recent.size(), 1u);
-    }
+    const auto profile = scout.Read().value;
+    ASSERT_TRUE(profile && *profile);
+    ASSERT_EQ((*profile)->recent.size(), 1u);
+    EXPECT_TRUE((*profile)->recent.front().opponent);
 }
 
 TEST(PlayerScout, VersionNineMigrationPreservesNotesAndMatches) {
@@ -157,16 +143,15 @@ TEST(PlayerScout, VersionNineMigrationPreservesNotesAndMatches) {
     std::error_code ec;
     for (const char* suffix : {"", "-wal", "-shm", ".bak-v9"})
         std::filesystem::remove(file.string() + suffix, ec);
-    auto state = std::make_shared<SessionState>();
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.string()));
         ASSERT_TRUE(db.SavePlayerNote(Id(rival), "Known player", "Rival", 100));
         Save(db, "before-scout", 0, 0, rival, 1);
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(), "DROP TABLE PlayerTags; PRAGMA user_version=9;", nullptr, nullptr, nullptr), SQLITE_OK);
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.string()));
         EXPECT_EQ(db.GetSchemaVersion(), 13);
         EXPECT_EQ(db.GetPlayerNote(Id(rival))->text, "Known player");
@@ -175,7 +160,7 @@ TEST(PlayerScout, VersionNineMigrationPreservesNotesAndMatches) {
         ASSERT_TRUE(db.SetPlayerTag(Id(rival), "Good teammate", true, 11));
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.string()));
         EXPECT_EQ(db.GetPlayerTags(Id(rival))->at(0), "Good teammate");
     }

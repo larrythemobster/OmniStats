@@ -26,8 +26,8 @@ void RmlUiController::CloseViewDocuments() {
 }
 
 void RmlUiController::SnapshotNotes() {
-    if (!m_state) return;
-    auto snap = m_state->notes.GetSnapshot();
+    if (!m_dbManager) return;
+    auto snap = m_dbManager->GetPlayerNotesSnapshot();
     if (!snap) return;
     const uint64_t version = snap->version;
     if (version == m_snap.notesVersion) return;

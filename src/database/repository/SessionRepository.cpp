@@ -1,5 +1,4 @@
 #include "SessionRepository.hpp"
-#include "core/config/Config.hpp"
 #include "core/game/GamemodeUtils.hpp"
 #include "core/game/Insights.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -266,18 +265,11 @@ namespace database::repository {
     }
 
     int64_t SessionRepository::SaveSession(sqlite::Connection& db, const SessionRecap& recap,
-                                           std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration,
-                                           const std::string& liveAccount) {
+                                           std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration) {
         if (!db.IsOpen() || !HasSessionsTable(db)) return 0;
         if (recap.totals.wins + recap.totals.losses <= 0 && !recap.valid) return 0;
 
-        std::string account = !recap.account.empty() ? recap.account : recap.mmrOwnerPrimaryId;
-        if (account.empty() && !liveAccount.empty()) {
-            account = liveAccount;
-        }
-        if (account.empty()) {
-            account = Config::Read().last_primary_id;
-        }
+        const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
 
         const std::string source = !recap.source.empty() ? recap.source : "live";
         const auto genKey = std::make_pair(account, recap.sessionGeneration);
@@ -289,7 +281,7 @@ namespace database::repository {
                 SessionRecap withId = recap;
                 withId.id = it->second.first;
                 withId.account = account;
-                if (!UpdateSession(db, withId, sessionIdByGeneration, liveAccount)) return 0;
+                if (!UpdateSession(db, withId, sessionIdByGeneration)) return 0;
                 return it->second.first;
             }
         }
@@ -345,17 +337,10 @@ namespace database::repository {
     }
 
     bool SessionRepository::UpdateSession(sqlite::Connection& db, const SessionRecap& recap,
-                                          const std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration,
-                                          const std::string& liveAccount) {
+                                          std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration) {
         if (!db.IsOpen() || !HasSessionsTable(db)) return false;
 
-        std::string account = !recap.account.empty() ? recap.account : recap.mmrOwnerPrimaryId;
-        if (account.empty() && !liveAccount.empty()) {
-            account = liveAccount;
-        }
-        if (account.empty()) {
-            account = Config::Read().last_primary_id;
-        }
+        const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
         int64_t sessionId = recap.id;
         if (sessionId <= 0 && sessionIdByGeneration) {
             const auto it = sessionIdByGeneration->find(std::make_pair(account, recap.sessionGeneration));
@@ -376,7 +361,7 @@ namespace database::repository {
             }
         }
         if (sessionId <= 0) {
-            return SaveSession(db, recap, const_cast<std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>*>(sessionIdByGeneration), liveAccount) > 0;
+            return SaveSession(db, recap, sessionIdByGeneration) > 0;
         }
 
         const std::string mmrJson = SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist);

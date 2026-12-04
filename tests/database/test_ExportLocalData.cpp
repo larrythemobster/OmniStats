@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 #include "utils/Storage.hpp"
 
@@ -17,7 +16,7 @@ namespace {
         void SetUp() override {
             previousDataDirectory = Storage::GetDataDirectory();
             Storage::SetDataDirectoryOverride(directory.path.string() + "\\");
-            db = std::make_unique<DatabaseManager>(std::make_shared<SessionState>());
+            db = std::make_unique<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(":memory:"));
             ASSERT_EQ(sqlite3_exec(db->GetRawDb(),
                                    "INSERT INTO Matches (match_guid) VALUES ('export-failure');",

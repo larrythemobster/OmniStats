@@ -16,6 +16,7 @@
 #include "network/telemetry/TelemetryEvents.hpp"
 
 struct ReducerContext;
+SessionBackfillContext CaptureSessionBackfill(const LiveMatchSnapshot* live);
 
 // When both stores are needed, lock HistoryStore before LiveMatchStore.
 class LiveMatchStore {

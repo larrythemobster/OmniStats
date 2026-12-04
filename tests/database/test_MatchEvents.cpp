@@ -5,7 +5,6 @@
 #include <string>
 #include <sqlite3.h>
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
 
 namespace {
     int Count(sqlite3* db, const char* sql) {
@@ -46,8 +45,7 @@ namespace {
 }
 
 TEST(MatchEvents, RoundTripChronologyNullsAndDuplicateMatch) {
-    auto state = std::make_shared<SessionState>();
-    DatabaseManager db(state);
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     EXPECT_EQ(db.GetSchemaVersion(), 13);
     auto snap = MakeMatch();
@@ -78,8 +76,7 @@ TEST(MatchEvents, RoundTripChronologyNullsAndDuplicateMatch) {
 }
 
 TEST(MatchEvents, ForeignKeyCascadeAndFullDeletion) {
-    auto state = std::make_shared<SessionState>();
-    DatabaseManager db(state);
+    DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
     auto snap = MakeMatch();
     snap.events.push_back(MakeEvent("save", 1234));
@@ -98,9 +95,8 @@ TEST(MatchEvents, MigrationFromSevenPreservesMatchHistoryAndNewEventsAcrossResta
     TempDirectory tempDir;
     const std::string path = (tempDir.path / "test_match_events_upgrade.db").string();
     Cleanup(path);
-    auto state = std::make_shared<SessionState>();
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         db.SaveMatch(MakeMatch("preupgrade"));
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(),
@@ -108,7 +104,7 @@ TEST(MatchEvents, MigrationFromSevenPreservesMatchHistoryAndNewEventsAcrossResta
                   SQLITE_OK);
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         EXPECT_EQ(db.GetSchemaVersion(), 13);
         EXPECT_EQ(Count(db.GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 1);
@@ -121,7 +117,7 @@ TEST(MatchEvents, MigrationFromSevenPreservesMatchHistoryAndNewEventsAcrossResta
         EXPECT_EQ(Count(db.GetRawDb(), "SELECT COUNT(*) FROM MatchEvents;"), 1);
     }
     {
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         MatchDetail detail;
         ASSERT_TRUE(db.GetMatchDetailByGuid("postupgrade", detail, "Steam|1"));
@@ -135,9 +131,8 @@ TEST(MatchEvents, ImportPreservesOriginalMatchAssociation) {
     TempDirectory tempDir;
     const std::string path = (tempDir.path / "test_journal_merge_source.db").string();
     Cleanup(path);
-    auto state = std::make_shared<SessionState>();
     {
-        DatabaseManager source(state);
+        DatabaseManager source;
         ASSERT_TRUE(source.Initialize(path));
         auto snap = MakeMatch("import-source-guid");
         // Same-second timestamp + arena + score would hit the merge's legacy duplicate fallback.
@@ -146,7 +141,7 @@ TEST(MatchEvents, ImportPreservesOriginalMatchAssociation) {
         source.SaveMatch(snap);
     }
     {
-        DatabaseManager target(state);
+        DatabaseManager target;
         ASSERT_TRUE(target.Initialize(":memory:"));
         target.SaveMatch(MakeMatch("import-existing-guid"));
         auto result = target.MergeDatabase(path);

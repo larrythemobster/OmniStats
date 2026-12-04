@@ -50,7 +50,7 @@ TEST_F(RmlUiControllerStateTest, DejaVuPromptImportsIntoTheChosenAccountOnce) {
     },
                    true);
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     SaveSoloMatch(*db, "main", kMain, "MainName");
     SaveSoloMatch(*db, "alt", kAlt, "AltName");
@@ -62,7 +62,7 @@ TEST_F(RmlUiControllerStateTest, DejaVuPromptImportsIntoTheChosenAccountOnce) {
     EXPECT_FALSE(controller.WantsAttention());
 
     db->AsyncOfferDejaVuImport(file, Config::Read().known_primary_ids);
-    ASSERT_TRUE(WaitFor([&] { return state->ui.dejaVuPlayers.load() == 2; }));
+    ASSERT_TRUE(WaitFor([&] { return db->HasDejaVuOffer(true); }));
     EXPECT_TRUE(controller.WantsAttention());
     controller.Update(Config::Read(), false);
     controller.Render();
@@ -107,13 +107,13 @@ TEST_F(RmlUiControllerStateTest, DeclinedDejaVuPromptIsNotAskedAgain) {
     },
                    true);
     auto state = std::make_shared<SessionState>();
-    auto db = std::make_shared<DatabaseManager>(state);
+    auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
 
     db->AsyncOfferDejaVuImport(file, {kMain, kNeverPlayed});
-    ASSERT_TRUE(WaitFor([&] { return state->ui.dejaVuPlayers.load() == 2; }));
+    ASSERT_TRUE(WaitFor([&] { return db->HasDejaVuOffer(true); }));
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-setting='dejavu_account']"), nullptr);

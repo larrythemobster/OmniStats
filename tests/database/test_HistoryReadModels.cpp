@@ -29,7 +29,7 @@ namespace {
                       SQLITE_OK);
         }
 
-        DatabaseManager db{nullptr};
+        DatabaseManager db;
     };
 
     class PauseReads {
@@ -270,7 +270,7 @@ TEST_F(HistoryReadModels, ReplayOnlyMergeReloadsHistoryEvenWithoutNewMatches) {
     const auto path = (temp.path / "history.db").string();
     constexpr auto url = "https://ballchasing.com/replay/import";
     {
-        DatabaseManager source{nullptr};
+        DatabaseManager source;
         ASSERT_TRUE(source.Initialize(path));
         ASSERT_TRUE(source.RecordDiscoveredReplay("import.replay", "import.replay", "second"));
         const auto replay = source.GetReplayUploadByPath("import.replay");

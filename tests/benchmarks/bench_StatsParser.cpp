@@ -9,7 +9,7 @@
 static void BM_ParseUpdateState(benchmark::State& state) {
     auto session = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(session);
-    auto db = std::make_shared<DatabaseManager>(session);
+    auto db = std::make_shared<DatabaseManager>();
     (void)db->Initialize(":memory:");
     StatsClient client(session, fetcher, db);
 
@@ -52,7 +52,7 @@ BENCHMARK(BM_ParseUpdateState)->Unit(benchmark::kMicrosecond);
 static void BM_ParseStatFeed(benchmark::State& state) {
     auto session = std::make_shared<SessionState>();
     auto fetcher = std::make_shared<MmrService>(session);
-    auto db = std::make_shared<DatabaseManager>(session);
+    auto db = std::make_shared<DatabaseManager>();
     (void)db->Initialize(":memory:");
     StatsClient client(session, fetcher, db);
 

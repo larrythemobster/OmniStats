@@ -28,7 +28,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
     std::optional<PlayerNotes::Note> saved;
     std::vector<std::string> tags;
     {
-        auto snap = m_state->notes.GetSnapshot();
+        const auto snap = m_dbManager ? m_dbManager->GetPlayerNotesSnapshot() : nullptr;
         if (!snap || !snap->loaded) {
             ShowToast((snap && snap->loadFailed) ? "Player notes could not be read from the local database." : "Player notes are still loading.",
                       snap ? snap->loadFailed : true);
@@ -68,10 +68,12 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
         }
     }
     m_playerNote.model.SetScoutLoading(currentRank, rankColor);
-    ++m_nextScoutRequestId;
-    if (m_dbManager && identity) {
-        const std::string ownId = EffectivePrimaryId();
-        m_dbManager->AsyncGetPlayerScout(ownId, primaryId, m_nextScoutRequestId);
+    if (identity) {
+        auto& scout = m_dbManager->PlayerScoutModel();
+        const PlayerScoutKey key{EffectivePrimaryId(), primaryId};
+        scout.Invalidate(key);
+        scout.Use(key);
+        m_lastScoutViewVersion = std::numeric_limits<uint64_t>::max();
     } else {
         m_playerNote.model.SetScoutResult(std::nullopt);
     }
@@ -95,8 +97,8 @@ void RmlUiController::RequestClosePlayerNote() {
 }
 
 void RmlUiController::RefreshPlayerNote() {
-    if (!m_state) return;
-    auto notesSnap = m_state->notes.GetSnapshot();
+    if (!m_dbManager) return;
+    auto notesSnap = m_dbManager->GetPlayerNotesSnapshot();
     if (notesSnap && notesSnap->version != m_lastViewNotesVersion) {
         m_lastViewNotesVersion = notesSnap->version;
         std::unordered_set<std::string> notedKeys;
@@ -125,12 +127,12 @@ void RmlUiController::RefreshPlayerNote() {
         m_insights.model.SetNotedPlayers(notedKeys, notesSnap->loaded);
         m_renderDirty = true;
     }
-    auto scoutSnap = m_state->scout.GetSnapshot();
-    if (scoutSnap && m_playerNote.IsVisible() && scoutSnap->version != m_lastScoutViewVersion) {
-        m_lastScoutViewVersion = scoutSnap->version;
-        if (scoutSnap->loaded && scoutSnap->requestId == m_nextScoutRequestId &&
-            m_playerNote.model.PrimaryId() == scoutSnap->playerId) {
-            m_playerNote.model.SetScoutResult(scoutSnap->success ? std::optional{scoutSnap->profile} : std::nullopt);
+    if (m_playerNote.IsVisible() && m_playerNote.model.Identity()) {
+        const auto scout = m_dbManager->PlayerScoutModel().Read();
+        if (scout.revision != m_lastScoutViewVersion &&
+            (scout.state == database::ReadState::Ready || scout.state == database::ReadState::Failed)) {
+            m_lastScoutViewVersion = scout.revision;
+            m_playerNote.model.SetScoutResult(scout.state == database::ReadState::Ready ? *scout.value : std::nullopt);
             m_renderDirty = true;
         }
     }

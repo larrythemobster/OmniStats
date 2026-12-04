@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include "core/state/SessionState.hpp"
 #include "database/DatabaseManager.hpp"
 
 namespace {
@@ -26,8 +25,7 @@ namespace {
 class EncounterRecordsTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        state = std::make_shared<SessionState>();
-        db = std::make_shared<DatabaseManager>(state);
+        db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
     }
 
@@ -55,7 +53,6 @@ class EncounterRecordsTest : public ::testing::Test {
         return record.value_or(PersonRecord{});
     }
 
-    std::shared_ptr<SessionState> state;
     std::shared_ptr<DatabaseManager> db;
     int saved = 0;
 };
@@ -93,7 +90,7 @@ TEST_F(EncounterRecordsTest, ConfirmedZeroIsDistinctFromUnavailable) {
     EXPECT_EQ(none->GamesWith() + none->GamesAgainst(), 0);
 
     EXPECT_FALSE(db->GetPlayerEncounterRecord("", "Epic|44444444444444444444444444444444|0"));
-    DatabaseManager closed(state);
+    DatabaseManager closed;
     EXPECT_FALSE(closed.GetPlayerEncounterRecord(kMe, "Epic|44444444444444444444444444444444|0"));
 }
 
@@ -348,8 +345,7 @@ TEST(EncounterRecordsMigrationTest, RecoversBothRelationshipsFromVersion1History
     sqlite3_close(raw);
 
     {
-        auto state = std::make_shared<SessionState>();
-        DatabaseManager db(state);
+        DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path.string()));
         const auto record = db.GetPlayerEncounterRecord(kMe, "Epic|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|0");
         ASSERT_TRUE(record);
