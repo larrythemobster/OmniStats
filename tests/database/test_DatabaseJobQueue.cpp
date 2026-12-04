@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "database/DatabaseJobQueue.hpp"
+#include "database/ReadModel.hpp"
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -11,6 +12,22 @@
 
 using database::DatabaseJobQueue;
 using Priority = DatabaseJobQueue::Priority;
+
+namespace {
+    // Releases the gated job when the drain watchdog flushes its warning.
+    struct DrainWarning : std::stringbuf {
+        explicit DrainWarning(std::promise<void>& release) : release(release) {}
+        int sync() override {
+            if (!released) {
+                released = true;
+                release.set_value();
+            }
+            return 0;
+        }
+        std::promise<void>& release;
+        bool released = false;
+    };
+}
 
 TEST(DatabaseJobQueueTest, PreservesPriorityAndFifoWhileCoalescingPendingJobs) {
     DatabaseJobQueue queue;
@@ -98,21 +115,41 @@ TEST(DatabaseJobQueueTest, DrainWarnsWithoutAbandoningPendingWrites) {
     entered.get_future().wait();
     EXPECT_TRUE(queue.Enqueue([&] { ++committed; }, Priority::Critical));
 
-    struct Warning : std::stringbuf {
-        explicit Warning(std::promise<void>& release) : release(release) {}
-        int sync() override {
-            if (!released) {
-                released = true;
-                release.set_value();
-            }
-            return 0;
-        }
-        std::promise<void>& release;
-        bool released = false;
-    } warning(release);
+    DrainWarning warning(release);
     auto* previous = std::cerr.rdbuf(&warning);
     queue.StopAndDrain(0ms);
     std::cerr.rdbuf(previous);
     EXPECT_NE(warning.str().find("Writer is still draining"), std::string::npos);
     EXPECT_EQ(committed, 2);
+}
+
+TEST(DatabaseJobQueueTest, DrainWarnsDuringReadModelLoadAndPreservesPendingWrites) {
+    using namespace std::chrono_literals;
+    DatabaseJobQueue queue;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    int committed = 0;
+    database::ReadModel<int, int> model(queue, "shutdown-read", [&](int key) {
+        entered.set_value();
+        EXPECT_EQ(gate.wait_for(3s), std::future_status::ready);
+        return key * 10;
+    });
+    EXPECT_EQ(model.Use(4).state, database::ReadState::Loading);
+    EXPECT_EQ(entered.get_future().wait_for(2s), std::future_status::ready);
+    EXPECT_TRUE(queue.Enqueue([&] { ++committed; }, Priority::Critical));
+    EXPECT_TRUE(queue.Enqueue([&] { ++committed; }, Priority::Critical));
+    queue.SuppressRefreshes();
+    model.InvalidateAll();
+
+    DrainWarning warning(release);
+    auto* previous = std::cerr.rdbuf(&warning);
+    queue.StopAndDrain(0ms);
+    std::cerr.rdbuf(previous);
+    EXPECT_NE(warning.str().find("Writer is still draining"), std::string::npos);
+    EXPECT_EQ(committed, 2);
+    const auto loaded = model.Read();
+    EXPECT_EQ(loaded.state, database::ReadState::Ready);
+    ASSERT_TRUE(loaded.value);
+    EXPECT_EQ(*loaded.value, 40);
 }

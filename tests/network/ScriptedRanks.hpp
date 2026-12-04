@@ -27,12 +27,17 @@ class ScriptedRanks {
     }
 
     void Pump(SessionMailbox& mailbox, MmrService* worker = nullptr) {
-        for (size_t count = mailbox.GetMetrics().depth; count > 0; --count) {
-            auto entry = mailbox.Take();
-            auto effects = m_core.Process(std::move(entry->message));
+        PumpEffects(mailbox, [&](SideEffects effects) {
             if (worker && effects.retryPostMatch) {
                 worker->RetryPostMatch(std::move(effects.retryPostMatch->request), effects.retryPostMatch->delay);
             }
+        });
+    }
+
+    void PumpEffects(SessionMailbox& mailbox, auto&& consume) {
+        for (size_t count = mailbox.GetMetrics().depth; count > 0; --count) {
+            auto entry = mailbox.Take();
+            consume(m_core.Process(std::move(entry->message)));
         }
     }
 

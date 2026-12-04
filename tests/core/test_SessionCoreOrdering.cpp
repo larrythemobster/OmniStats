@@ -365,6 +365,72 @@ TEST_F(SessionCoreOrdering, RetryBudgetWaitsForConfirmationAndThenEstimates) {
     } while (exhausted.retriesRemaining-- > 0);
 }
 
+TEST_F(SessionCoreOrdering, RankResultAndNextMatchCreatedCanPostTogether) {
+    StartMatch();
+    auto ended = End();
+    ASSERT_TRUE(ended.fetchPostMatch);
+    const auto result = Rank(*ended.fetchPostMatch, 1209, 51);
+    Route(std::move(ended));
+    const auto old = state->liveMatch->GetSnapshot();
+
+    SessionMailbox mailbox;
+    std::latch go(2);
+    {
+        std::jthread rank([&] {
+            go.arrive_and_wait();
+            EXPECT_TRUE(mailbox.Post(result));
+        });
+        std::jthread telemetry([&] {
+            go.arrive_and_wait();
+            EXPECT_TRUE(mailbox.Post(TelemetryEvents::MatchCreatedEvent{"next-match"}));
+        });
+    }
+    mailbox.Close();
+    ranks.PumpEffects(mailbox, [&](SideEffects effects) { Route(std::move(effects)); });
+
+    const auto live = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(live->matchGuid, "next-match");
+    EXPECT_EQ(live->activeMatchGeneration, old->activeMatchGeneration + 1);
+    EXPECT_EQ(live->summarySequence, old->summarySequence);
+    EXPECT_FALSE(live->matchFinalized);
+    const auto points = PlaylistMatchPoints(*state, "1v1");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points.front().matchGuid, kGuid);
+    EXPECT_EQ(points.front().mmr, 1209);
+    ExpectSavedRating(1209);
+}
+
+TEST_F(SessionCoreOrdering, TelemetryBurstUsesIdentitySelectedBeforeMatchEnd) {
+    StartMatch();
+    SessionMailbox mailbox;
+    const auto postSample = [&](int score) {
+        return mailbox.Post(TelemetryEvents::UpdateStateEvent{
+            .arena = "stadium_p", .matchGuid = kGuid, .playlistId = 10, .teamScores = {score, 1}, .hasTeamScores = true, .teamScorePresent = {true, true}, .players = {{.primaryId = kLocalId, .name = "Hero", .team = 0}, {.primaryId = "Epic|opponent", .name = "Opponent", .team = 1}}});
+    };
+    for (int i = 0; i < 32; ++i)
+        ASSERT_TRUE(postSample(2));
+    ASSERT_TRUE(mailbox.Post(SelectIdentity{"Epic|opponent"}));
+    for (int i = 0; i < 32; ++i)
+        ASSERT_TRUE(postSample(3));
+    ASSERT_TRUE(mailbox.Post(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 0}));
+    ASSERT_TRUE(mailbox.Post(ClearLocalIdentity{}));
+    mailbox.Close();
+
+    std::optional<MatchSaveSnapshot> saved;
+    ranks.PumpEffects(mailbox, [&](SideEffects effects) {
+        if (effects.saveMatch) {
+            ASSERT_FALSE(saved);
+            saved = std::move(effects.saveSnapshot);
+        }
+    });
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved->myPrimaryId, "Epic|opponent");
+    EXPECT_EQ(saved->myTeam, 1);
+    EXPECT_EQ(saved->winnerTeam, 0);
+    EXPECT_EQ(saved->score[0], 3);
+    EXPECT_TRUE(state->liveMatch->GetSnapshot()->myPrimaryId.empty());
+}
+
 TEST_F(SessionCoreOrdering, SimultaneousRankResultsKeepAccountsAndMatchesSeparate) {
     constexpr int accounts = 8;
     constexpr int matches = 12;
