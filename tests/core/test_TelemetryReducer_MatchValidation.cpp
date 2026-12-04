@@ -525,6 +525,39 @@ TEST(TelemetryReducerMatchValidation, TiedDestructionWaitsForTrackerThenSavesLos
     EXPECT_EQ(state->game.sessionTotals.losses, 1);
 }
 
+TEST(TelemetryReducerMatchValidation, LateDestroyedConfirmationKeepsCurrentOvertimeAndPause) {
+    auto state = std::make_shared<SessionState>();
+    TelemetryReducer reducer(state);
+    StartRankedOnesMatch(reducer, state, "previous-destroyed", 1, 1);
+    const auto destroyed = reducer.Reduce(
+        std::string(Constants::EVT_MATCH_DESTROYED), CurrentMatchEvent(state, nlohmann::json{}));
+    ASSERT_TRUE(destroyed.pendingDestroyedMatch);
+
+    StartRankedOnesMatch(reducer, state, "current-overtime", 2, 2);
+    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE),
+                   CurrentMatchEvent(state, nlohmann::json{
+                                                {"Game", {{"TimeSeconds", 0}, {"bOvertime", true}}}}));
+    auto& game = state->game;
+    ASSERT_TRUE(game.overtimeStartedAtMs);
+    const auto overtimeStartedAt = *game.overtimeStartedAtMs;
+    auto context = state->ctx;
+    context.nowMs = overtimeStartedAt + 1000;
+    ::TelemetryReducer::ReduceInPlace(
+        game, TelemetryEvents::MatchPausedEvent{.matchGuid = game.matchGuid}, context);
+    context.nowMs += 2000;
+    ::TelemetryReducer::ReduceInPlace(
+        game, TelemetryEvents::MatchUnpausedEvent{.matchGuid = game.matchGuid}, context);
+
+    const auto confirmed = reducer.ConfirmPendingDestroyedMatch("previous-destroyed", false, context);
+    ASSERT_TRUE(confirmed.saveMatch);
+    EXPECT_EQ(confirmed.saveSnapshot.matchGuid, "previous-destroyed");
+    EXPECT_EQ(game.overtimeStartedAtMs, overtimeStartedAt);
+    EXPECT_FLOAT_EQ(game.PausedSecondsWithin(overtimeStartedAt, context.nowMs), 2.0f);
+    EXPECT_EQ(game.sessionTotals.losses, 1);
+    EXPECT_FALSE(game.matchFinalized);
+    EXPECT_FALSE(game.showMatchSummary);
+}
+
 TEST(TelemetryReducerMatchValidation, MatchEndedFollowedByMatchDestroyedDoesNotDoubleSave) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();

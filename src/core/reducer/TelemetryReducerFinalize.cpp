@@ -148,6 +148,7 @@ namespace TelemetryReducerDetail {
                 (podiumMs > 0 && (matchStartMs <= 0 || podiumMs >= matchStartMs)) ? podiumMs : nowMs;
             state.matchSummaryStartMs = summaryStartMs;
             effects.uiUpdate = UiStateUpdate{.showMatchSummary = true};
+            state.ResetTiming();
         }
 
         if (!decision.shouldPersist) {
@@ -158,7 +159,6 @@ namespace TelemetryReducerDetail {
                 effects.pushDiscord = true;
                 effects.discordSnapshot = TelemetryReducer::BuildDiscordSnapshot(state);
             }
-            state.ResetTiming();
             return;
         }
 
@@ -224,7 +224,6 @@ namespace TelemetryReducerDetail {
             effects.pushDiscord = true;
             effects.discordSnapshot = TelemetryReducer::BuildDiscordSnapshot(state);
         }
-        state.ResetTiming();
     }
 
     void HandleMatchEnded(MatchState& state,
@@ -474,6 +473,8 @@ SideEffects TelemetryReducer::ConfirmPendingDestroyedMatch(
 
     CapturedMatch match = std::move(pendingIt->second);
     state.pendingDestroyedMatches.erase(pendingIt);
+    const bool isCurrentMatch =
+        match.matchGeneration == state.activeMatchGeneration && match.matchGuid == state.matchGuid;
     const int winnerTeam = (match.myTeam == 0 || match.myTeam == 1)
                                ? (won ? match.myTeam : 1 - match.myTeam)
                                : -1;
@@ -485,6 +486,6 @@ SideEffects TelemetryReducer::ConfirmPendingDestroyedMatch(
         false,
         effects,
         context);
-    PublishUiTimestamps(state, effects);
+    if (isCurrentMatch) PublishUiTimestamps(state, effects);
     return effects;
 }
