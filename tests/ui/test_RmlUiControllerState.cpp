@@ -13,6 +13,42 @@ TEST_F(RmlUiControllerStateTest, ExpiredToastClearsInsteadOfBecomingPermanent) {
     EXPECT_EQ(ToastDeadline(controller), 0);
 }
 
+TEST_F(RmlUiControllerStateTest, DismissedUpdatePromptReopensForDifferentAvailableVersion) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    Config::Update([](ConfigData& config) {
+        config.second_monitor_mode = true;
+        config.enable_auto_updates = false;
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    const auto publishVersion = [&](std::string version) {
+        {
+            std::lock_guard lock(state->ui.updateMutex);
+            state->ui.updateAvailable.store(!version.empty());
+            state->ui.updateAvailableVersion = std::move(version);
+        }
+        RebuildVisibleUi(controller);
+    };
+    auto* dashboard = DashboardRoot(controller);
+    ASSERT_NE(dashboard, nullptr);
+    publishVersion("2.7.1");
+    auto* later = dashboard->QuerySelector("[data-action='dismiss-update']");
+    ASSERT_NE(later, nullptr);
+    Click(controller, later);
+    EXPECT_EQ(dashboard->QuerySelector(".update-dialog"), nullptr);
+
+    publishVersion("");
+    publishVersion("2.7.1");
+    EXPECT_EQ(dashboard->QuerySelector(".update-dialog"), nullptr);
+    publishVersion("2.7.2");
+    auto* prompt = dashboard->QuerySelector(".update-dialog");
+    ASSERT_NE(prompt, nullptr);
+    EXPECT_NE(prompt->GetInnerRML().find("v2.7.2"), std::string::npos);
+}
+
 TEST_F(RmlUiControllerStateTest, HeadlessControllerDoesNotClearForeignRmlInterfaces) {
     RmlSystemInterfaceWin32 sentinel;
     Rml::SystemInterface* previous = Rml::GetSystemInterface();

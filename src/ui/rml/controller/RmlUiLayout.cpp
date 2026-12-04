@@ -376,14 +376,19 @@ void RmlUiController::RebuildDashboard() {
     bool updateDownloading = false;
     bool updateAvailable = false;
     if (m_state) {
-        updateAvailable = m_state->ui.updateAvailable.load();
         updateDownloading = m_state->ui.updateDownloading.load();
         updateFailed = m_state->ui.updateDownloadFailed.load();
-        if (updateAvailable) {
+        {
             std::lock_guard lock(m_state->ui.updateMutex);
-            updateVersion = m_state->ui.updateAvailableVersion;
+            updateAvailable = m_state->ui.updateAvailable.load();
+            if (updateAvailable) updateVersion = m_state->ui.updateAvailableVersion;
         }
-        if (updateAvailable && !m_config.enable_auto_updates && !m_state->ui.updatePromptShown.exchange(true)) m_showUpdatePrompt = true;
+        if (!updateAvailable) {
+            m_showUpdatePrompt = false;
+        } else if (!m_config.enable_auto_updates && m_promptedUpdateVersion != updateVersion) {
+            m_promptedUpdateVersion = updateVersion;
+            m_showUpdatePrompt = true;
+        }
     }
     const bool dashboardHasVisibleWidgets = !zoneWidgets(DashboardLayout::Zone::Top).empty() ||
                                             !zoneWidgets(DashboardLayout::Zone::Left).empty() ||

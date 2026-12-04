@@ -349,16 +349,14 @@ namespace ExternalUpdaterLauncher {
 
                 if (result != UpdateCheckResult::Failed) {
                     g_lastSuccessfulUpdateCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
+                    const bool updateAvailable = result == UpdateCheckResult::UpdateAvailable;
                     {
                         std::lock_guard<std::mutex> lock(state->ui.updateMutex);
-                        state->ui.updateAvailableVersion =
-                            result == UpdateCheckResult::UpdateAvailable ? latestVersion : std::string{};
+                        state->ui.updateAvailableVersion = updateAvailable ? latestVersion : std::string{};
+                        state->ui.updateAvailable.store(updateAvailable);
                     }
-                    const bool updateAvailable = result == UpdateCheckResult::UpdateAvailable;
-                    state->ui.updateAvailable.store(updateAvailable);
                     state->ui.updateChecked.store(true);
                     if (!updateAvailable) {
-                        state->ui.updatePromptShown.store(false);
                         state->ui.updateDownloadFailed.store(false);
                     }
                 }

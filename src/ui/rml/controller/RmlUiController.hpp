@@ -453,6 +453,7 @@ class RmlUiController final : public Rml::EventListener {
     bool m_confirmReplayUploads = false;
     bool m_confirmDeleteHistory = false;
     bool m_showUpdatePrompt = false;
+    std::optional<std::string> m_promptedUpdateVersion;
     bool m_accountPromptPending = false;
     StatsApiPrompt m_statsApiPrompt = StatsApiPrompt::Hidden;
     bool m_sessionExpired = false;
