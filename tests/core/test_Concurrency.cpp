@@ -35,7 +35,7 @@ TEST(LiveMatchStoreTest, SessionMmrSnapshotKeepsItsSeriesAndTotalsAcrossIdentity
     EXPECT_TRUE(current->sessionTotals.mmrChangeByPlaylist.empty());
 }
 
-TEST(LiveMatchStoreTest, EncountersRequireTheRequestAccount) {
+TEST(LiveMatchStoreTest, EncountersRequireTheRequestMatchAndAccount) {
     SessionState state("player");
     SessionCore core(state);
     state.liveMatch->Update([](MatchState& match) {
@@ -46,6 +46,7 @@ TEST(LiveMatchStoreTest, EncountersRequireTheRequestAccount) {
     PersonRecord record;
     record.winsAgainst = 3;
     core.Process({EncounterRecord{"old", "opponent", record, 2}, SessionTimestamp::Now()});
+    core.Process({EncounterRecord{"player", "opponent", record, 1}, SessionTimestamp::Now()});
     EXPECT_EQ(state.liveMatch->GetSnapshot(), before);
     core.Process({EncounterRecord{"player", "opponent", record, 2}, SessionTimestamp::Now()});
     EXPECT_FALSE(before->roster.at("opponent").hasLifetimeData);

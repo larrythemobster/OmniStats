@@ -45,7 +45,8 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     }
     if (const auto* encounter = std::get_if<EncounterRecord>(&message.payload)) {
         const auto current = live.GetSnapshot();
-        if (current->myPrimaryId == encounter->account && current->roster.contains(encounter->playerId)) {
+        if (current->myPrimaryId == encounter->account && current->activeMatchGeneration == encounter->matchGeneration &&
+            current->roster.contains(encounter->playerId)) {
             live.Update([&](MatchState& match) {
                 auto& player = match.roster.at(encounter->playerId);
                 player.lifetimeWinsWith = encounter->record.winsWith;
