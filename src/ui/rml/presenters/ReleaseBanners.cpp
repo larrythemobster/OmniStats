@@ -3,13 +3,14 @@
 #include "core/config/AppVersion.hpp"
 #include "network/api/RemoteConfig.hpp"
 #include "network/omninet/OmniNet.hpp"
+#include "ui/UiState.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
-std::string RenderReleaseBanners(const std::shared_ptr<SessionState>& state, const RemoteConfig* remoteConfig) {
+std::string RenderReleaseBanners(const std::shared_ptr<UiState>& state, const RemoteConfig* remoteConfig) {
     const RemoteConfigData remoteSnap = remoteConfig ? remoteConfig->GetSnapshot() : RemoteConfigData{};
     const bool belowMin = RemoteConfig::IsVersionBelowMinimum(AppVersion::Current, remoteSnap.min_supported_version);
     const bool wireUpdateRequired = OmniNet::UpdateRequired();
     const auto announcements = remoteConfig ? remoteConfig->ActiveAnnouncements() : std::vector<RemoteAnnouncement>{};
-    const bool dbUpgradeIncomplete = state && state->ui.databaseUpgradeIncomplete.load(std::memory_order_relaxed);
+    const bool dbUpgradeIncomplete = state && state->ui.databaseUpgradeIncomplete;
     if (!belowMin && !wireUpdateRequired && announcements.empty() && !dbUpgradeIncomplete) {
         return {};
     }
@@ -17,8 +18,8 @@ std::string RenderReleaseBanners(const std::shared_ptr<SessionState>& state, con
     bool updateDownloading = false;
     bool updateFailed = false;
     if (state) {
-        updateDownloading = state->ui.updateDownloading.load();
-        updateFailed = state->ui.updateDownloadFailed.load();
+        updateDownloading = state->ui.updateDownloading;
+        updateFailed = state->status->updateDownloadFailed.load();
     }
 
     std::ostringstream out;

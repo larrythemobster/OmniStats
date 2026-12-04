@@ -8,7 +8,7 @@
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "ui/Formatting.hpp"

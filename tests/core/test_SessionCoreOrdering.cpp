@@ -101,7 +101,7 @@ namespace {
 
         std::shared_ptr<SessionState> state = std::make_shared<SessionState>();
         std::shared_ptr<DatabaseManager> db = std::make_shared<DatabaseManager>();
-        std::shared_ptr<MmrService> mmr = std::make_shared<MmrService>(state);
+        std::shared_ptr<MmrService> mmr = std::make_shared<MmrService>(state->liveMatch);
         SessionCore core{*state};
         ScriptedRanks ranks{core, *state};
     };

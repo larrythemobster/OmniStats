@@ -1,7 +1,7 @@
 #include "RmlUiControllerStateFixture.hpp"
 
 TEST_F(RmlUiControllerStateTest, ExpiredToastClearsInsteadOfBecomingPermanent) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
 
     SeedExpiredToast(controller);
@@ -21,14 +21,14 @@ TEST_F(RmlUiControllerStateTest, DismissedUpdatePromptReopensForDifferentAvailab
         config.enable_auto_updates = false;
     },
                    false);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     const auto publishVersion = [&](std::string version) {
         {
-            std::lock_guard lock(state->ui.updateMutex);
-            state->ui.updateAvailable.store(!version.empty());
-            state->ui.updateAvailableVersion = std::move(version);
+            std::lock_guard lock(state->status->updateMutex);
+            state->status->updateAvailable.store(!version.empty());
+            state->status->updateAvailableVersion = std::move(version);
         }
         RebuildVisibleUi(controller);
     };
@@ -54,7 +54,7 @@ TEST_F(RmlUiControllerStateTest, HeadlessControllerDoesNotClearForeignRmlInterfa
     Rml::SystemInterface* previous = Rml::GetSystemInterface();
     Rml::SetSystemInterface(&sentinel);
     {
-        auto state = std::make_shared<SessionState>();
+        auto state = std::make_shared<UiState>();
         RmlUiController controller(state, nullptr);
     }
     EXPECT_EQ(Rml::GetSystemInterface(), &sentinel);
@@ -69,7 +69,7 @@ TEST_F(RmlUiControllerStateTest, DynamicRmlTextEscapesMarkupAndSanitizesInvalidU
 }
 
 TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndLifetimeHistory) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto& stats = db->AccountStatsModel();
@@ -103,7 +103,7 @@ TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndLifetimeH
 }
 
 TEST_F(RmlUiControllerStateTest, InvalidDpiScaleFallsBackSafely) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
 
     controller.SetDpiScale(std::numeric_limits<float>::quiet_NaN());
@@ -115,7 +115,7 @@ TEST_F(RmlUiControllerStateTest, InvalidDpiScaleFallsBackSafely) {
 }
 
 TEST_F(RmlUiControllerStateTest, DependentCardDetailControlsStayDisabledWithParentCards) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ConfigData config = Config::Read();
     config.show_previous_games_summary = false;
@@ -136,7 +136,7 @@ TEST_F(RmlUiControllerStateTest, HotReloadAppliesEditedStylesheet) {
     std::filesystem::copy(source, dev);
     SetEnvironmentVariableA("OMNISTATS_RML_DIR", dev.string().c_str());
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     {
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 800, 600, 1.0f));
@@ -157,8 +157,8 @@ TEST_F(RmlUiControllerStateTest, DeferredSelectRebuildSurvivesBlockedUpdateUntil
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
 
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));

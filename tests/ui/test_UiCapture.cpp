@@ -13,7 +13,7 @@
 
 #include "../TestWait.hpp"
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
@@ -107,7 +107,7 @@ namespace {
         game.sessionGamemodes["2v2"] = {5, 2, 7};
     }
 
-    void SeedCaptureFixtureState(SessionState& state) {
+    void SeedCaptureFixtureState(UiState& state) {
         state.liveMatch->Update(SeedMatch);
         SeedSessionMmr(state, [](auto& history) {
             history.playlists["2v2"].samples = {1200.0f, 1215.0f, 1205.0f, 1220.0f, 1235.0f, 1250.0f};
@@ -144,7 +144,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SeedCaptureFixtureState(*state);
 
     // 1. Capture Overlay view
@@ -152,7 +152,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         ConfigData config = Config::Read();
         config.second_monitor_mode = false;
         config.show_running_indicator = false;
-        state->ui.showOverlay.store(true);
+        state->SetOverlayVisible(true);
 
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
@@ -174,7 +174,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         ConfigData config = Config::Read();
         config.second_monitor_mode = true;
         config.show_running_indicator = false;
-        state->ui.showOverlay.store(false);
+        state->SetOverlayVisible(false);
 
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
@@ -221,7 +221,7 @@ TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
                    true);
     const auto config = Config::Read();
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update(SeedMatch);
     const auto live = state->liveMatch->GetSnapshot();
     auto db = std::make_shared<DatabaseManager>();

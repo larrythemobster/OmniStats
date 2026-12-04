@@ -7,7 +7,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchSnapshot.hpp"
 #include "database/HistoryReadTypes.hpp"
 #include "database/ReadModel.hpp"
@@ -34,7 +33,6 @@ struct RmlRenderSnapshot {
     std::string graphAccount;
     std::string graphAccountLabel;
 
-    // Identity key -> single-line preview, refreshed when SessionState::notes changes.
     std::unordered_map<std::string, std::string> notePreviews;
     std::unordered_map<std::string, std::vector<std::string>> noteTags;
     bool notesLoaded = false;

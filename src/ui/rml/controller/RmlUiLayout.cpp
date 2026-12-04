@@ -115,11 +115,11 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
 }
 
 std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode) {
-    const bool settingsOpen = m_state && m_state->ui.showMenu.load();
-    const bool expanded = m_state && m_state->ui.h2hExpanded.load();
+    const bool settingsOpen = m_state && m_state->ui.showMenu;
+    const bool expanded = m_state && m_state->ui.h2hExpanded;
     const int64_t nowMs = SteadyNowMs();
     const OverlayLayout::VisibilityState visState =
-        OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay.load(), editMode);
+        OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode);
     const bool replayHidden = container.visibility.hideDuringReplay && visState.inReplay;
     auto visible = [&](DashboardLayout::WidgetId widget) {
         if (editMode) return true;
@@ -247,7 +247,7 @@ std::string RmlUiController::RenderRosterFooter() const {
     const std::string expand = m_config.key_expand > 0 ? GetKeyDisplayName(m_config.key_expand) : "Unbound";
     const std::string session = m_config.key_session > 0 ? GetKeyDisplayName(m_config.key_session) : "Unbound";
     return "<div class='roster-footer'><span><b>" + Escape(cycle) + "</b> cycle MMR</span><span><b>" + Escape(expand) + "</b> " +
-           (m_state && m_state->ui.h2hExpanded.load() ? "shrink" : "expand") + "</span><span><b>" + Escape(session) + "</b> session</span></div>";
+           (m_state && m_state->ui.h2hExpanded ? "shrink" : "expand") + "</span><span><b>" + Escape(session) + "</b> session</span></div>";
 }
 
 std::string RmlUiController::RenderOverlayToolbox(bool editMode) {
@@ -303,10 +303,10 @@ void RmlUiController::RebuildOverlay() {
     if (m_config.show_match_summary && MatchSummaryEndMs(SteadyNowMs()) != 0) {
         out << "<div class='live-special' data-live-special='match-summary'>" << RenderMatchSummary() << "</div>";
     }
-    if (m_state && m_state->ui.showSessionView.load())
+    if (m_state && m_state->ui.showSessionView)
         out << "<div class='live-special' data-live-special='session-view'>" << RenderSessionView() << "</div>";
 
-    const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode.load();
+    const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     for (const auto& container : m_config.overlay_layout.containers)
         out << RenderOverlayContainer(container, editMode);
     out << RenderOverlayToolbox(editMode);
@@ -323,7 +323,7 @@ void RmlUiController::RebuildOverlay() {
 
 void RmlUiController::RebuildDashboard() {
     if (m_onboarding.IsVisible() || !m_config.second_monitor_mode) return;
-    const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode.load();
+    const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     DashboardLayout::LayoutConfig layout = m_config.dashboard_layout;
     DashboardLayout::Sanitize(layout);
 
@@ -376,12 +376,12 @@ void RmlUiController::RebuildDashboard() {
     bool updateDownloading = false;
     bool updateAvailable = false;
     if (m_state) {
-        updateDownloading = m_state->ui.updateDownloading.load();
-        updateFailed = m_state->ui.updateDownloadFailed.load();
+        updateDownloading = m_state->ui.updateDownloading;
+        updateFailed = m_state->status->updateDownloadFailed.load();
         {
-            std::lock_guard lock(m_state->ui.updateMutex);
-            updateAvailable = m_state->ui.updateAvailable.load();
-            if (updateAvailable) updateVersion = m_state->ui.updateAvailableVersion;
+            std::lock_guard lock(m_state->status->updateMutex);
+            updateAvailable = m_state->status->updateAvailable.load();
+            if (updateAvailable) updateVersion = m_state->status->updateAvailableVersion;
         }
         if (!updateAvailable) {
             m_showUpdatePrompt = false;

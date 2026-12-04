@@ -35,7 +35,7 @@
 #include "core/accounts/AccountManager.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "ui/config/WidgetSettings.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "utils/Storage.hpp"
 #include "platform/InputManager.hpp"
 #include "database/DatabaseManager.hpp"
@@ -73,7 +73,7 @@ namespace {
 
 class RmlUiControllerStateTest : public ::testing::Test {
   protected:
-    static void DispatchGraphHotKey(const std::shared_ptr<SessionState>& state, InputManager::HotKeyId id,
+    static void DispatchGraphHotKey(const std::shared_ptr<UiState>& state, InputManager::HotKeyId id,
                                     std::shared_ptr<TelemetryManager> telemetry = nullptr) {
         InputManager input(state, std::move(telemetry));
         input.StartMessageWindow();
@@ -165,9 +165,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
     void BeginSaveReplayKeyCapture(RmlUiController& controller) {
         controller.BeginBindCapture(RmlUiController::BindCaptureTarget::KeySaveReplay);
     }
-    void CaptureMenuKey(RmlUiController& controller, const std::shared_ptr<SessionState>& state, int key) {
+    void CaptureMenuKey(RmlUiController& controller, const std::shared_ptr<UiState>& state, int key) {
         controller.BeginBindCapture(RmlUiController::BindCaptureTarget::KeyMenu);
-        state->ui.lastKeyboardKeyPressed.store(key);
+        state->ui.lastKeyboardKeyPressed = key;
         controller.UpdateInputCapture();
     }
     int ConfiguredMenuKey(const RmlUiController& controller) const {
@@ -416,7 +416,7 @@ namespace {
 }
 
 namespace {
-    void SeedGraph(SessionState& state, const std::string& playlist, std::vector<float> points, int rosterMmr, const std::string& rosterTier) {
+    void SeedGraph(UiState& state, const std::string& playlist, std::vector<float> points, int rosterMmr, const std::string& rosterTier) {
         state.liveMatch->Update([&](MatchState& ms) {
             ms.myPrimaryId = kSelfId;
             PlayerData self;

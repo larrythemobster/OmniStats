@@ -7,7 +7,7 @@
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "ui/Formatting.hpp"
@@ -20,7 +20,7 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget) {
+std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget) {
     auto bindTarget = [](BindCaptureTarget target) { return std::to_string(static_cast<int>(target)); };
     auto bindRow = [&](const char* label, BindCaptureTarget target, const std::string& name, const char* prompt, bool canClear) {
         std::ostringstream html;
@@ -43,15 +43,11 @@ std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::
     for (const auto& binding : ShortcutBindings::Controller)
         out << bindRow(binding.label, binding.target, GamepadBindName(config.*binding.button, config.*binding.raw, config.*binding.rawButton), "Press a button...", true);
     out << "<div class='controller-debug'><div class='setting-help'>Controller diagnostics</div>";
-    if (state && state->ui.controllerConnected.load()) {
-        std::string controllerName;
-        {
-            std::lock_guard lock(state->ui.controllerDebugMutex);
-            controllerName = state->ui.controllerDebugName;
-        }
-        const bool mapped = state->ui.controllerIsGameController.load();
-        const int lastMapped = mapped ? state->ui.lastControllerButtonPressed.load() : -1;
-        const int lastRaw = state->ui.lastRawControllerButtonPressed.load();
+    if (state && state->ui.controllerConnected) {
+        const auto& controllerName = state->ui.controllerDebugName;
+        const bool mapped = state->ui.controllerIsGameController;
+        const int lastMapped = mapped ? state->status->lastControllerButtonPressed.load() : -1;
+        const int lastRaw = state->status->lastRawControllerButtonPressed.load();
         out << "<div class='debug-grid'><div class='debug-row'><span class='debug-label'>Device</span><span class='debug-value'>" << Escape(controllerName.empty() ? "connected" : controllerName) << "</span></div>"
             << "<div class='debug-row'><span class='debug-label'>SDL GameController</span><span class='debug-value'>" << (mapped ? "yes" : "no · fallback joystick") << "</span></div>"
             << "<div class='debug-row'><span class='debug-label'>Overlay bind</span><span class='debug-value'>" << Escape(GamepadBindName(config.gamepad_overlay, config.gamepad_overlay_raw, config.gamepad_overlay_raw_button)) << "</span></div>"

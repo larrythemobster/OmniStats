@@ -8,7 +8,7 @@
 #include "network/api/DeviceAuthFlow.hpp"
 #include "ui/rml/services/InputCaptureService.hpp"
 
-class SessionState;
+class UiState;
 struct DetailedStatsSummary;
 struct RmlRenderSnapshot;
 namespace Tournaments {
@@ -28,9 +28,9 @@ namespace SettingsPages {
     std::string RenderReminders(const ConfigData& config, bool signedIn, const Tournaments::ScheduleSnapshot& tournaments);
     std::string RenderAccounts(const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback);
     std::string RenderReplays(const ConfigData& config, const std::string& pendingToken, bool showToken,
-                              const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget);
-    std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<SessionState>& state, const std::string& statsApiPathError);
+                              const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget);
+    std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError);
     std::string RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy);
-    std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget);
+    std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget);
     std::string RenderRanks(const ConfigData& config, const RmlRenderSnapshot& snap);
 }

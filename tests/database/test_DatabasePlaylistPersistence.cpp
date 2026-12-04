@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include "HistoryTestQueries.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include <chrono>
 #include <filesystem>
@@ -75,7 +75,7 @@ TEST_F(DatabasePlaylistPersistenceTest, SavedPlaylistAndRatingIgnoreMidMatchDisp
         for (int playlistId : {10, 6}) {
             const auto guid = std::to_string(playlistId) + (overrideDisplay ? "-manual" : "-follow");
             ConfigData config;
-            UIState ui;
+            UiPresentation ui;
             TelemetryReducer reducer;
             reducer.State().myPrimaryId = primaryId;
             auto reduce = [&](const TelemetryEvents::TelemetryEvent& event) {

@@ -9,7 +9,7 @@
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "ui/Formatting.hpp"
@@ -32,7 +32,7 @@ namespace {
         float baseline = -1.0f;
     };
 
-    GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, const std::shared_ptr<SessionState>& state) {
+    GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, const std::shared_ptr<UiState>& state) {
         GraphSeriesData data;
         if (snap.showLifetimeGraph) {
             data.playlist = MmrCategoryToString(state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo);
@@ -66,10 +66,10 @@ namespace {
     }
 }
 
-std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, const RmlRenderSnapshot& snap, const ConfigData& config, const std::shared_ptr<SessionState>& state, float height) {
+std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, const RmlRenderSnapshot& snap, const ConfigData& config, const std::shared_ptr<UiState>& state, float height) {
     const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
     const auto series = ResolveGraphSeries(snap, state);
-    const int offset = state ? state->ui.graphOffset.load() : 0;
+    const int offset = state ? state->ui.graphOffset : 0;
     const auto window = ComputeGraphWindow(static_cast<int>(series.ratings.size()), offset, kVisibleGraphMatches);
     const auto rankTable = RankTiers::RankThresholdsForPlaylist(series.playlist);
 
@@ -259,7 +259,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
 
 std::string RmlUiController::RenderGraphPanControls() const {
     const auto series = ResolveGraphSeries(m_snap, m_state);
-    const int offset = m_state ? m_state->ui.graphOffset.load() : 0;
+    const int offset = m_state ? m_state->ui.graphOffset : 0;
     return RenderGraphPanControlsImpl(ComputeGraphWindow(static_cast<int>(series.ratings.size()), offset, kVisibleGraphMatches));
 }
 
@@ -278,9 +278,9 @@ void RmlUiController::PanGraph(int direction) {
     if (total <= kVisibleGraphMatches) return;
     constexpr int step = 5;
     const int maxOffset = total - kVisibleGraphMatches;
-    const int currentOffset = m_state->ui.graphOffset.load();
+    const int currentOffset = m_state->ui.graphOffset;
     const int newOffset = std::clamp(currentOffset - direction * step, 0, maxOffset);
     if (newOffset == currentOffset) return;
-    m_state->ui.graphOffset.store(newOffset);
+    m_state->ui.graphOffset = newOffset;
     RebuildVisibleUi(false);
 }

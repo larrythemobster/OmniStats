@@ -180,7 +180,7 @@ TEST_F(RemoteConfigTestFixture, MinVersionIsWarningOnly) {
     OmniNet::SetTransportForTesting({});
     Config::Update([](ConfigData& c) { c.enable_mmr_tracking = true; }, false);
     auto state = std::make_shared<SessionState>();
-    MmrService fetcher(state);
+    MmrService fetcher(state->liveMatch);
     fetcher.Enqueue("Steam|76561198000000001|0", "TestPlayer");
     EXPECT_EQ(fetcher.PendingRequestCount(), 1u);
 }

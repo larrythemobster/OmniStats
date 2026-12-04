@@ -7,7 +7,7 @@
 // while hidden. The pending recap must keep the window drawn, or the recap
 // is never opened.
 TEST_F(RmlUiControllerStateTest, PendingSessionRecapKeepsOverlayDrawn) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     EXPECT_FALSE(controller.WantsAttention());
     state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
@@ -24,7 +24,7 @@ TEST_F(RmlUiControllerStateTest, MissedRecapSnapshotsShowOnlyLatestWhileBothSess
         config.enable_auto_updates = true;
     },
                    false);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, nullptr);
@@ -74,7 +74,7 @@ TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSa
         Config::Update([&](ConfigData& c) { c.second_monitor_mode = dashboard; }, true);
         WarpDevice warp;
         if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-        auto state = std::make_shared<SessionState>();
+        auto state = std::make_shared<UiState>();
         state->liveMatch->Update([](MatchState& ms) {
             ms.lastSessionRecap.valid = true;
             ms.lastSessionRecap.totals.wins = 4;
@@ -119,7 +119,7 @@ TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSa
 TEST_F(RmlUiControllerStateTest, LayoutClicksRestartAutomaticRecapTimeoutButHoverDoesNot) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
@@ -158,7 +158,7 @@ TEST_F(RmlUiControllerStateTest, LayoutClicksRestartAutomaticRecapTimeoutButHove
 TEST_F(RmlUiControllerStateTest, ClosingAutomaticRecapClearsTimeoutBeforeManualReopen) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
@@ -186,7 +186,7 @@ TEST_F(RmlUiControllerStateTest, ClosingAutomaticRecapClearsTimeoutBeforeManualR
 TEST_F(RmlUiControllerStateTest, InsightsButtonShowsEndedSessionAfterReset) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.lastSessionRecap.valid = true;
         ms.lastSessionRecap.totals.wins = 4;
@@ -213,7 +213,7 @@ TEST_F(RmlUiControllerStateTest, InsightsButtonShowsEndedSessionAfterReset) {
 TEST_F(RmlUiControllerStateTest, RecapCardRendersAndCapturesToPng) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.sessionTotals.wins = 3;
         ms.sessionTotals.losses = 1;
@@ -294,7 +294,7 @@ TEST_F(RmlUiControllerStateTest, BuildTrendSectionsIncludesLobbyStrengthSection)
 TEST_F(RmlUiControllerStateTest, SeasonTabRendersSummaryRewardAndPreviousSeason) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
@@ -357,7 +357,7 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummar
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     const auto now = static_cast<int64_t>(std::time(nullptr));
     const std::string account = "Steam|76561198000000001";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([&](MatchState& game) { game.myPrimaryId = account; });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -369,7 +369,7 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummar
               TrackedAccountInsertResult::Inserted);
     ASSERT_TRUE(db->SaveTrackedAccountRewards(account, 20, 4, 7, now - 1));
 
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto worker = std::make_shared<WorkQueue>();
     auto accounts = std::make_shared<AccountManagerService>(db, fetcher, [now] { return now; }, worker);
     accounts->Start();
@@ -409,7 +409,7 @@ TEST_F(RmlUiControllerStateTest, SeasonCalendarChangesUpdateTheChipAndOpenHistor
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     const auto now = static_cast<int64_t>(std::time(nullptr));
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& game) { game.myPrimaryId = "Steam|season-history"; });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -448,7 +448,7 @@ TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComp
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
     const std::string pid = "Steam|sessions-ui";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
@@ -584,7 +584,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
@@ -736,7 +736,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrit
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
@@ -804,7 +804,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrit
 TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const auto save = [&](const char* guid) {
@@ -855,7 +855,7 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
         SCOPED_TRACE(rejectDetail);
         WarpDevice warp;
         if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-        auto state = std::make_shared<SessionState>();
+        auto state = std::make_shared<UiState>();
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
@@ -908,7 +908,7 @@ TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRot
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.imperial_units = false; }, true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), false);
@@ -1090,7 +1090,7 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
     for (const auto [width, height] : {std::pair{960, 1032}, std::pair{800, 600}}) {
         WarpDevice warp;
         if (!warp.Create(width, height)) GTEST_SKIP() << "WARP not available.";
-        auto state = std::make_shared<SessionState>();
+        auto state = std::make_shared<UiState>();
         state->liveMatch->Update([](MatchState& ms) { ms.myPrimaryId = "Steam|badges"; });
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
@@ -1151,7 +1151,7 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
 TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChanges) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const char* seed = R"(

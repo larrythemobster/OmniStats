@@ -122,7 +122,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         m_drag.startX = it->x;
         m_drag.startY = it->y;
         m_drag.geometry = {it->x, it->y, it->w, it->h};
-        m_drag.allowDock = m_owner.m_state && m_owner.m_state->ui.dashboardLayoutEditMode.load();
+        m_drag.allowDock = m_owner.m_state && m_owner.m_state->ui.dashboardLayoutEditMode;
         const auto [resolvedWidth, resolvedHeight] = OverlayContainerSize(*it, m_owner.m_dpiScale, &m_owner.m_config);
         m_drag.startW = resolvedWidth;
         m_drag.startH = resolvedHeight;

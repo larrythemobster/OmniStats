@@ -3,7 +3,8 @@
 #include <memory>
 #include <thread>
 
-class SessionState;
+class UiState;
+struct UiStatus;
 class DatabaseManager;
 class MmrService;
 class CurlImpersonate;
@@ -35,10 +36,10 @@ class App {
   private:
     friend class ConsentStartupTest;
 
-    void StartConsentedServices();
+    void StartConsentedServices(const std::shared_ptr<UiStatus>& status);
     void StartConsentedServicesAsync();
 
-    std::shared_ptr<SessionState> m_state;
+    std::shared_ptr<UiState> m_state;
     std::shared_ptr<DatabaseManager> m_dbManager;
     std::shared_ptr<RemoteConfig> m_remoteConfig;
     std::shared_ptr<Tournaments::TournamentScheduleService> m_tournamentService;

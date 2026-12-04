@@ -102,7 +102,7 @@ class OmniStatsPipelineTest : public ::testing::Test {
             },
             false);
         session = std::make_shared<SessionState>();
-        fetcher = std::make_shared<MmrService>(session);
+        fetcher = std::make_shared<MmrService>(session->liveMatch);
         db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         client.emplace(session, fetcher, db);

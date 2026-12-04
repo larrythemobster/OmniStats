@@ -20,7 +20,7 @@ using namespace RmlUiDetail;
 void RmlUiController::ShowOnboarding() {
     if (!m_onboarding.Document()) return;
     m_onboarding.model.SetStep(0);
-    if (m_state && !m_state->ui.statsApiChecked.load()) CheckStatsApi(false, false);
+    if (m_state && !m_state->status->statsApiChecked.load()) CheckStatsApi(false, false);
     RefreshOnboarding();
     m_onboarding.Show();
     m_onboarding.Raise();
@@ -44,10 +44,10 @@ void RmlUiController::RefreshOnboarding() {
     bool checked = false;
     bool connected = false;
     if (m_state) {
-        std::lock_guard lock(m_state->ui.statsApiMutex);
-        result = m_state->ui.statsApiResult;
-        checked = m_state->ui.statsApiChecked.load();
-        connected = m_state->ui.statsApiConnected.load(std::memory_order_relaxed);
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        result = m_state->status->statsApiResult;
+        checked = m_state->status->statsApiChecked.load();
+        connected = m_state->status->statsApiConnected.load(std::memory_order_relaxed);
     }
     m_lastStatsApiConnected = connected;
     m_onboarding.model.Refresh(m_config, result, checked, connected, !m_snap.myPrimaryId.empty(), m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{});
@@ -92,7 +92,7 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
             RefreshOnboarding();
         }
     } else if (action == "onboarding-exit") {
-        if (m_state) m_state->ui.appExitRequested.store(true);
+        if (m_state) m_state->ui.appExitRequested = true;
     } else if (action == "open-legal-link") {
         const std::string url = Attribute(target, "data-url");
         if (url == "https://omnistats.org/privacy" || url == "https://omnistats.org/terms") {
@@ -111,21 +111,21 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
         RefreshOnboarding();
     } else if (action == "account-sign-in") {
         if (m_accountClient) m_accountClient->BeginSignInAsync(true);
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
         if (m_onboarding.IsVisible()) RefreshOnboarding();
     } else if (action == "account-retry-migration") {
         if (m_accountClient) m_accountClient->RetryKeyMigrationAsync();
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
         if (m_onboarding.IsVisible()) RefreshOnboarding();
     } else if (action == "account-cancel") {
         if (m_accountClient) m_accountClient->CancelAuthorization();
         m_onboarding.model.SetShowFallback(false);
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
         if (m_onboarding.IsVisible()) RefreshOnboarding();
     } else if (action == "account-sign-out") {
         if (m_accountClient) m_accountClient->LogoutAsync();
         m_config = Config::Read();
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
         if (m_onboarding.IsVisible()) RefreshOnboarding();
     } else if (action == "account-open-verify") {
         if (m_accountClient) m_accountClient->OpenVerificationBrowser();
@@ -144,7 +144,7 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
     } else if (action == "account-toggle-fallback") {
         m_onboarding.model.ToggleFallback();
         if (m_onboarding.IsVisible()) RefreshOnboarding();
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
     } else if (action == "account-manage-devices") {
         if (m_accountClient) m_accountClient->OpenManageDevicesBrowser();
     } else {

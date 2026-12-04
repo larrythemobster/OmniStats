@@ -458,7 +458,7 @@ namespace omnistats::replay {
         }
 
         auto trackerProvider = std::make_shared<TrnRankProvider>(std::make_shared<OfflineHttpClient>());
-        auto mmrFetcher = std::make_shared<MmrService>(state, nullptr, nullptr, trackerProvider);
+        auto mmrFetcher = std::make_shared<MmrService>(state->liveMatch, nullptr, nullptr, trackerProvider);
 
         SessionCore core(*state);
         ScriptedRanks ranks(core, *state);

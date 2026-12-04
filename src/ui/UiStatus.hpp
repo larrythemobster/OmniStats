@@ -1,0 +1,36 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+
+#include "core/config/StatsApiConfig.hpp"
+#include "core/state/SessionTypes.hpp"
+
+struct UiStatus {
+    enum InputView : unsigned { OverlayHeldView = 1,
+                                GraphView = 2 };
+    std::atomic<unsigned> inputView{0};
+    std::atomic<bool> inputCaptureActive{false};
+    std::atomic<int> lastControllerButtonPressed{-1};
+    std::atomic<int> lastRawControllerButtonPressed{-1};
+
+    std::atomic<bool> updateChecked{false};
+    std::atomic<bool> updateAvailable{false};
+    std::atomic<bool> updateDownloadFailed{false};
+    mutable std::mutex updateMutex;
+    std::string updateAvailableVersion;
+
+    mutable std::mutex statsApiMutex;
+    StatsApiConfig::CheckResult statsApiResult;
+    std::atomic<bool> statsApiChecked{false};
+    std::atomic<bool> statsApiConnected{false};
+
+    std::atomic<bool> ballchasingTokenRejected{false};
+    mutable std::mutex replayUploadMutex;
+    ReplayUploadStatus replayUploadStatus;
+    std::string lastBallchasingMatchGuid;
+    std::string lastBallchasingUrl;
+    std::atomic<uint64_t> replayUploadVersion{0};
+};

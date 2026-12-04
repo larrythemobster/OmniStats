@@ -3,7 +3,7 @@
 #include "platform/KeyPressSimulator.hpp"
 #include "utils/PrivacyLog.hpp"
 #include "utils/Storage.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiStatus.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
@@ -121,8 +121,9 @@ ReplayFilterResult EvaluateReplayFilter(const ReplayFilterContext& ctx) {
     return ReplayFilterResult::Upload;
 }
 
-ReplayUploader::ReplayUploader(std::shared_ptr<SessionState> state, std::shared_ptr<DatabaseManager> db, std::shared_ptr<TelemetryManager> telemetry)
-    : m_state(std::move(state)), m_db(std::move(db)), m_telemetry(std::move(telemetry)) {
+ReplayUploader::ReplayUploader(std::shared_ptr<const LiveMatchStore> live, std::shared_ptr<UiStatus> status,
+                               std::shared_ptr<DatabaseManager> db, std::shared_ptr<TelemetryManager> telemetry)
+    : m_live(std::move(live)), m_status(std::move(status)), m_db(std::move(db)), m_telemetry(std::move(telemetry)) {
     if (m_db) {
         m_db->RecoverStuckUploadingReplays();
     }
@@ -166,20 +167,13 @@ bool ReplayUploader::IsFileReady(const std::string& path) {
 }
 
 void ReplayUploader::CheckAndSaveReplay() {
-    if (!m_state) return;
+    if (!m_live) return;
     const ConfigData conf = Config::Read();
 
-    bool inMatch = false;
-    int myTeam = -1;
-    std::string guid;
-    if (m_state && m_state->liveMatch) {
-        auto liveSnap = m_state->liveMatch->GetSnapshot();
-        if (liveSnap) {
-            inMatch = liveSnap->inMatch;
-            myTeam = liveSnap->myTeam;
-            guid = liveSnap->matchGuid;
-        }
-    }
+    const auto liveSnap = m_live->GetSnapshot();
+    const bool inMatch = liveSnap->inMatch;
+    const int myTeam = liveSnap->myTeam;
+    const auto& guid = liveSnap->matchGuid;
     const auto now = std::chrono::steady_clock::now();
 
     if (!m_expectingReplayGuid.empty() && !m_expectingReplayUntil && (!inMatch || guid != m_expectingReplayGuid)) {
@@ -276,7 +270,7 @@ void ReplayUploader::ProcessPendingUploads() {
     ConfigData conf = Config::Read();
     if (!conf.auto_upload_replays) return;
     if (conf.ballchasing_token.empty()) return;
-    if (m_state && m_state->ui.ballchasingTokenRejected.load()) return;
+    if (m_status && m_status->ballchasingTokenRejected.load()) return;
 
     auto pending = m_db->GetPendingReplayUploads(5);
     for (const auto& rec : pending) {
@@ -357,9 +351,9 @@ void ReplayUploader::UploadReplayRecord(int64_t id, const std::string& path, con
 
     auto decision = EvaluateUploadResponse(http_code, response.body, currentAttempts, 5, static_cast<int>(response.retryAfterSeconds), jitter);
 
-    if (decision.tokenInvalid && m_state) {
-        m_state->ui.ballchasingTokenRejected.store(true);
-        m_state->ui.replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
+    if (decision.tokenInvalid && m_status) {
+        m_status->ballchasingTokenRejected.store(true);
+        m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
     }
 
     int64_t nextAttemptAt = 0;
@@ -372,12 +366,12 @@ void ReplayUploader::UploadReplayRecord(int64_t id, const std::string& path, con
         m_db->UpdateReplayUploadState(id, decision.newState, attempts, nextAttemptAt, http_code, decision.errorMessage, decision.ballchasingId, decision.ballchasingUrl);
     }
 
-    if (m_state && !matchGuid.empty() && !decision.ballchasingUrl.empty() &&
+    if (m_status && !matchGuid.empty() && !decision.ballchasingUrl.empty() &&
         (decision.newState == "done" || decision.newState == "duplicate")) {
-        std::lock_guard lock(m_state->ui.replayUploadMutex);
-        m_state->ui.lastBallchasingMatchGuid = matchGuid;
-        m_state->ui.lastBallchasingUrl = decision.ballchasingUrl;
-        m_state->ui.replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard lock(m_status->replayUploadMutex);
+        m_status->lastBallchasingMatchGuid = matchGuid;
+        m_status->lastBallchasingUrl = decision.ballchasingUrl;
+        m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
         if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::ReplayUploadBallchasing);
     }
 
@@ -386,12 +380,12 @@ void ReplayUploader::UploadReplayRecord(int64_t id, const std::string& path, con
 }
 
 void ReplayUploader::PublishUploadState() {
-    if (!m_db || !m_state) return;
+    if (!m_db || !m_status) return;
     const ReplayUploadStatus status = m_db->GetReplayUploadStatus();
-    std::lock_guard lock(m_state->ui.replayUploadMutex);
-    if (status == m_state->ui.replayUploadStatus) return;
-    m_state->ui.replayUploadStatus = status;
-    m_state->ui.replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
+    std::lock_guard lock(m_status->replayUploadMutex);
+    if (status == m_status->replayUploadStatus) return;
+    m_status->replayUploadStatus = status;
+    m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
 void ReplayUploader::WorkerLoop() {

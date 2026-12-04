@@ -2,7 +2,7 @@
 
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/MatchStory.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 
 TEST(MatchStoryTest, EmptyWhenNoNotableEvents) {
     MatchDetail detail;

@@ -1,20 +1,20 @@
 #include "ui/rml/services/InputCaptureService.hpp"
 #include <windows.h>
 #include "ui/rml/services/ShortcutBindings.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 
-void InputCaptureService::BeginCapture(std::shared_ptr<SessionState> state, BindCaptureTarget target) {
+void InputCaptureService::BeginCapture(std::shared_ptr<UiState> state, BindCaptureTarget target) {
     if (!state) return;
     m_target = target;
-    state->ui.inputCaptureActive.store(true);
-    state->ui.lastKeyboardKeyPressed.store(-1);
-    state->ui.lastControllerButtonPressed.store(-1);
-    state->ui.lastRawControllerButtonPressed.store(-1);
+    state->status->inputCaptureActive.store(true);
+    state->ui.lastKeyboardKeyPressed = -1;
+    state->status->lastControllerButtonPressed.store(-1);
+    state->status->lastRawControllerButtonPressed.store(-1);
 }
 
-void InputCaptureService::FinishCapture(std::shared_ptr<SessionState> state) {
+void InputCaptureService::FinishCapture(std::shared_ptr<UiState> state) {
     m_target = BindCaptureTarget::None;
-    if (state) state->ui.inputCaptureActive.store(false);
+    if (state) state->status->inputCaptureActive.store(false);
 }
 
 void InputCaptureService::ClearBind(BindCaptureTarget target) {
@@ -32,9 +32,9 @@ void InputCaptureService::ClearBind(BindCaptureTarget target) {
     });
 }
 
-bool InputCaptureService::Update(std::shared_ptr<SessionState> state) {
+bool InputCaptureService::Update(std::shared_ptr<UiState> state) {
     if (!state || m_target == BindCaptureTarget::None) return false;
-    const int vk = state->ui.lastKeyboardKeyPressed.load();
+    const int vk = state->ui.lastKeyboardKeyPressed;
     if (vk == VK_ESCAPE) {
         FinishCapture(state);
         return true;
@@ -42,9 +42,9 @@ bool InputCaptureService::Update(std::shared_ptr<SessionState> state) {
 
     const bool controllerTarget = m_target >= BindCaptureTarget::GamepadOverlay;
     if (controllerTarget) {
-        const bool mapped = state->ui.controllerIsGameController.load();
-        const int mappedButton = state->ui.lastControllerButtonPressed.load();
-        const int rawButton = state->ui.lastRawControllerButtonPressed.load();
+        const bool mapped = state->ui.controllerIsGameController;
+        const int mappedButton = state->status->lastControllerButtonPressed.load();
+        const int rawButton = state->status->lastRawControllerButtonPressed.load();
         if ((mapped && mappedButton >= 0) || rawButton >= 0) {
             const auto target = m_target;
             Config::Update([=](ConfigData& c) {

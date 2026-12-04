@@ -49,7 +49,7 @@ TEST_F(RmlUiControllerStateTest, DejaVuPromptImportsIntoTheChosenAccountOnce) {
         c.known_primary_ids = {kMain, kAlt, kNeverPlayed};
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     SaveSoloMatch(*db, "main", kMain, "MainName");
@@ -106,7 +106,7 @@ TEST_F(RmlUiControllerStateTest, DeclinedDejaVuPromptIsNotAskedAgain) {
         c.known_primary_ids = {kMain};
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, db);

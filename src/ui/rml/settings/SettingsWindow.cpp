@@ -205,14 +205,14 @@ void RmlUiController::RebuildSettings() {
     out << "<div class='settings-window' style='left:" << settingsLeftDp
         << "dp;top:" << settingsTopDp << "dp'><div class='settings-header row' data-action='settings-drag'>"
         << "<div class='grow'><div class='brand-title'>Settings</div><div class='label'>Theme previews need Apply. Other settings save automatically.</div></div>";
-    if (m_state && m_state->ui.updateAvailable.load()) {
+    if (m_state && m_state->status->updateAvailable.load()) {
         std::string ver;
         {
-            std::lock_guard lock(m_state->ui.updateMutex);
-            ver = m_state->ui.updateAvailableVersion;
+            std::lock_guard lock(m_state->status->updateMutex);
+            ver = m_state->status->updateAvailableVersion;
         }
-        const bool failed = m_state->ui.updateDownloadFailed.load();
-        const bool downloading = m_state->ui.updateDownloading.load();
+        const bool failed = m_state->status->updateDownloadFailed.load();
+        const bool downloading = m_state->ui.updateDownloading;
         std::string label = downloading ? (ver.empty() ? "Starting updater..." : "Starting v" + ver + "...")
                             : failed    ? (ver.empty() ? "Retry update" : "Retry update v" + ver)
                                         : (ver.empty() ? "Update available" : "Update to v" + ver);

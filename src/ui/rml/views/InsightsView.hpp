@@ -15,7 +15,6 @@
 #include "core/game/PlaystyleInsights.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "database/DatabaseTypes.hpp"
-#include "core/state/SessionState.hpp"
 
 namespace Rml {
     class Context;

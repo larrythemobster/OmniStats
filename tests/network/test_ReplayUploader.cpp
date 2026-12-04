@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include "network/api/ReplayUploader.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include <condition_variable>
@@ -16,8 +16,8 @@ class ReplayUploaderTestAccess {
 };
 
 TEST(ReplayUploaderTest, Lifecycle) {
-    auto state = std::make_shared<SessionState>();
-    ReplayUploader uploader(state);
+    auto state = std::make_shared<UiState>();
+    ReplayUploader uploader(state->liveMatch, state->status);
 
     EXPECT_NO_THROW(uploader.Start());
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -35,9 +35,8 @@ TEST(ReplayUploaderTest, SaveRequestRunsWhileUploadIsBlocked) {
     },
                    false);
 
-    auto state = std::make_shared<SessionState>();
-    state->liveMatch = std::make_shared<LiveMatchStore>();
-    ReplayUploader uploader(state);
+    auto state = std::make_shared<UiState>();
+    ReplayUploader uploader(state->liveMatch, state->status);
     std::mutex mutex;
     std::condition_variable cv;
     bool uploadEntered = false;

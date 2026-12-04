@@ -7,7 +7,7 @@
 #include <stop_token>
 #include <thread>
 
-class SessionState;
+class UiState;
 
 #ifndef OMNISTATS_ENABLE_LOW_LEVEL_HOOK
 #define OMNISTATS_ENABLE_LOW_LEVEL_HOOK 0
@@ -28,7 +28,7 @@ class InputManager {
         HotKeyLifetimeGraph = 8,
     };
 
-    InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry = nullptr);
+    InputManager(std::shared_ptr<UiState> state, std::shared_ptr<TelemetryManager> telemetry = nullptr);
     ~InputManager();
 
     enum class StopResult { Stopped,
@@ -59,7 +59,7 @@ class InputManager {
                              Graph };
     static constexpr int EscapeHotKey = 0;
 
-    InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry,
+    InputManager(std::shared_ptr<UiState> state, std::shared_ptr<TelemetryManager> telemetry,
                  WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan);
 
     static void KeyboardThreadLoop(std::shared_ptr<WorkerState> workers);
@@ -74,6 +74,7 @@ class InputManager {
     void RefreshOverlay();
 
     std::shared_ptr<WorkerState> m_workers;
+    std::shared_ptr<UiState> m_state;
     std::shared_ptr<TelemetryManager> m_telemetry;
     std::thread m_keyboardThread;
     std::thread m_gamepadThread;

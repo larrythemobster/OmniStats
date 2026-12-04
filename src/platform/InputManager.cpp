@@ -1,7 +1,7 @@
 #include "platform/InputManager.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
@@ -119,9 +119,9 @@ namespace {
                std::strcmp(windowTitle, "Rocket League") == 0;
     }
 
-    void ToggleDashboardEditMode(SessionState& state) {
-        const bool current = state.ui.dashboardLayoutEditMode.load();
-        state.ui.dashboardLayoutEditMode.store(!current);
+    void ToggleDashboardEditMode(UiState& state) {
+        const bool current = state.ui.dashboardLayoutEditMode;
+        state.ui.dashboardLayoutEditMode = !current;
         if (current) {
             Config::RequestSave();
         } else {
@@ -129,17 +129,17 @@ namespace {
         }
     }
 
-    void ToggleSettingsMenu(SessionState& state) {
-        const bool showMenu = !state.ui.showMenu.load();
+    void ToggleSettingsMenu(UiState& state) {
+        const bool showMenu = !state.ui.showMenu;
         state.ui.showMenu = showMenu;
-        const bool wasEditing = state.ui.dashboardLayoutEditMode.exchange(false);
+        const bool wasEditing = std::exchange(state.ui.dashboardLayoutEditMode, false);
         if (!showMenu && wasEditing) Config::RequestSave();
     }
 
-    void HandleEscape(SessionState& state) {
-        const bool wasEditing = state.ui.dashboardLayoutEditMode.exchange(false);
+    void HandleEscape(UiState& state) {
+        const bool wasEditing = std::exchange(state.ui.dashboardLayoutEditMode, false);
         state.ui.showMenu = false;
-        state.ui.showOverlay = false;
+        state.SetOverlayVisible(false);
         if (wasEditing) Config::RequestSave();
     }
 
@@ -172,7 +172,7 @@ namespace {
         return next == MmrCategory::Best ? MmrCategory::OneVOne : next;
     }
 
-    void CycleMmrCategory(SessionState& state) {
+    void CycleMmrCategory(UiState& state) {
         const auto config = Config::Read();
         const auto match = state.liveMatch->GetSnapshot();
         auto& ui = state.ui;
@@ -187,11 +187,11 @@ namespace {
         });
     }
 
-    void PanGraph(SessionState& state, int direction) {
+    void PanGraph(UiState& state, int direction) {
         if (direction == 0) return;
         int total = 0;
         if (state.ui.showLifetimeGraph) {
-            total = state.ui.lifetimeGraphPointCount.load(std::memory_order_relaxed);
+            total = state.ui.lifetimeGraphPointCount;
         } else {
             const auto playlist = MmrCategoryToString(state.ui.graphMmrCategory);
             const auto history = state.liveMatch->GetSnapshot()->sessionMmr;
@@ -206,48 +206,48 @@ namespace {
         if (total <= kVisibleMatches) return;
         const int maxOffset = total - kVisibleMatches;
         constexpr int step = 5;
-        const int currentOffset = state.ui.graphOffset.load();
+        const int currentOffset = state.ui.graphOffset;
         const int newOffset = std::clamp(currentOffset - direction * step, 0, maxOffset);
-        state.ui.graphOffset.store(newOffset);
+        state.ui.graphOffset = newOffset;
     }
 
-    void ExpandActiveView(SessionState& state, bool graphDefaultLifetime, TelemetryManager* telemetry) {
-        if (state.ui.showSessionView.load()) {
-            if (!state.ui.showGraphView.load()) {
-                state.ui.showGraphView.store(true);
+    void ExpandActiveView(UiState& state, bool graphDefaultLifetime, TelemetryManager* telemetry) {
+        if (state.ui.showSessionView) {
+            if (!state.ui.showGraphView) {
+                state.SetGraphVisible(true);
                 state.ui.showLifetimeGraph = graphDefaultLifetime;
-                state.ui.graphOffset.store(0);
+                state.ui.graphOffset = 0;
                 if (telemetry) telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
             } else if (state.ui.showLifetimeGraph == graphDefaultLifetime) {
                 state.ui.showLifetimeGraph = !graphDefaultLifetime;
-                state.ui.graphOffset.store(0);
+                state.ui.graphOffset = 0;
             } else {
-                state.ui.showGraphView.store(false);
+                state.SetGraphVisible(false);
                 state.ui.showLifetimeGraph = graphDefaultLifetime;
-                state.ui.graphOffset.store(0);
+                state.ui.graphOffset = 0;
             }
-        } else if (state.ui.showOverlay.load()) {
+        } else if (state.ui.showOverlay) {
             state.ui.h2hExpanded = !state.ui.h2hExpanded;
         }
     }
 
-    void ToggleSessionView(SessionState& state, bool graphDefaultLifetime) {
-        const bool showSessionView = !state.ui.showSessionView.load();
-        state.ui.showSessionView.store(showSessionView);
+    void ToggleSessionView(UiState& state, bool graphDefaultLifetime) {
+        const bool showSessionView = !state.ui.showSessionView;
+        state.ui.showSessionView = showSessionView;
         if (!showSessionView) {
-            state.ui.showGraphView.store(false);
+            state.SetGraphVisible(false);
             state.ui.showLifetimeGraph = graphDefaultLifetime;
-            state.ui.graphOffset.store(0);
+            state.ui.graphOffset = 0;
         }
     }
 
     // Switches every graph between this session and lifetime history without
     // opening or closing any card.
-    void ToggleLifetimeGraph(SessionState& state) {
+    void ToggleLifetimeGraph(UiState& state) {
         state.ui.showLifetimeGraph = !state.ui.showLifetimeGraph;
-        state.ui.graphOffset.store(0);
+        state.ui.graphOffset = 0;
     }
-    void PerformHotKeyAction(SessionState& state, int id, bool graphDefaultLifetime, TelemetryManager* telemetry) {
+    void PerformHotKeyAction(UiState& state, int id, bool graphDefaultLifetime, TelemetryManager* telemetry) {
         switch (id) {
         case InputManager::HotKeyMenu:
             ToggleSettingsMenu(state);
@@ -262,7 +262,7 @@ namespace {
             ToggleSessionView(state, graphDefaultLifetime);
             break;
         case InputManager::HotKeyDashboardEdit:
-            if (state.ui.showMenu.load()) ToggleDashboardEditMode(state);
+            if (state.ui.showMenu) ToggleDashboardEditMode(state);
             break;
         case InputManager::HotKeyPanLeft:
             PanGraph(state, -1);
@@ -278,11 +278,11 @@ namespace {
 } // namespace
 
 struct InputManager::WorkerState {
-    WorkerState(std::shared_ptr<SessionState> state, WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan)
-        : state(std::move(state)), beforeKeyboardLoop(std::move(beforeKeyboardLoop)),
+    WorkerState(std::shared_ptr<UiStatus> status, WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan)
+        : status(std::move(status)), beforeKeyboardLoop(std::move(beforeKeyboardLoop)),
           beforeGamepadScan(std::move(beforeGamepadScan)) {}
 
-    const std::shared_ptr<SessionState> state;
+    const std::shared_ptr<UiStatus> status;
     const WorkerHook beforeKeyboardLoop;
     const WorkerHook beforeGamepadScan;
     HWND window = nullptr;
@@ -329,7 +329,7 @@ struct InputManager::WorkerState {
     }
 
     void PostControllerStatus(const char* name, bool mapped, bool connected) {
-        if (!state || stop.stop_requested()) return;
+        if (!status || stop.stop_requested()) return;
         {
             std::lock_guard lock(controllerStatusMutex);
             controllerStatus = {name ? name : "Unknown", mapped, connected};
@@ -340,8 +340,8 @@ struct InputManager::WorkerState {
     void PostOverlayHeld(OverlayHoldSource source, bool held, bool& postedHeld) {
         if (held != postedHeld) {
             if (Post(OverlayHoldMessage, static_cast<WPARAM>(source), held)) postedHeld = held;
-        } else if (state && !state->ui.inputCaptureActive.load(std::memory_order_relaxed) &&
-                   state->ui.showOverlay.load(std::memory_order_relaxed) != requestedOverlayVisible.load() &&
+        } else if (status && !status->inputCaptureActive.load(std::memory_order_relaxed) &&
+                   ((status->inputView.load(std::memory_order_relaxed) & UiStatus::OverlayHeldView) != 0) != requestedOverlayVisible.load() &&
                    !overlayRefreshPending.test_and_set()) {
             // Capture and match reset can leave visibility out of sync without a new hold edge.
             if (!Post(RefreshOverlayMessage)) overlayRefreshPending.clear();
@@ -353,12 +353,13 @@ bool InputManager::PostHotKey(const WorkerState& worker, int id, HotKeyScope sco
     return worker.Post(HotKeyMessage, static_cast<WPARAM>(id), static_cast<LPARAM>(scope));
 }
 
-InputManager::InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry)
+InputManager::InputManager(std::shared_ptr<UiState> state, std::shared_ptr<TelemetryManager> telemetry)
     : InputManager(std::move(state), std::move(telemetry), {}, {}) {}
 
-InputManager::InputManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry,
+InputManager::InputManager(std::shared_ptr<UiState> state, std::shared_ptr<TelemetryManager> telemetry,
                            WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan)
-    : m_workers(std::make_shared<WorkerState>(std::move(state), std::move(beforeKeyboardLoop), std::move(beforeGamepadScan))),
+    : m_workers(std::make_shared<WorkerState>(state ? state->status : nullptr, std::move(beforeKeyboardLoop), std::move(beforeGamepadScan))),
+      m_state(std::move(state)),
       m_telemetry(std::move(telemetry)) {}
 
 InputManager::~InputManager() {
@@ -420,11 +421,10 @@ InputManager::StopResult InputManager::Stop() {
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
     workers.Unhook();
 #endif
-    if (workers.state) {
-        auto& ui = workers.state->ui;
-        ui.showOverlay.store(false, std::memory_order_relaxed);
-        ui.controllerIsGameController.store(false);
-        ui.controllerConnected.store(false);
+    if (m_state) {
+        m_state->SetOverlayVisible(false);
+        m_state->ui.controllerIsGameController = false;
+        m_state->ui.controllerConnected = false;
     }
 
     if (!keyboardStopped || !gamepadStopped) {
@@ -460,8 +460,8 @@ void InputManager::PublishBindings() {
 }
 
 void InputManager::RefreshOverlay() {
-    if (const auto& state = m_workers->state; state && !state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
-        state->ui.showOverlay.store(m_overlayHolds.Visible(), std::memory_order_relaxed);
+    if (m_state && !m_state->status->inputCaptureActive.load(std::memory_order_relaxed)) {
+        m_state->SetOverlayVisible(m_overlayHolds.Visible());
     }
 }
 
@@ -470,6 +470,7 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
     if (!owner || window != owner->m_window) return DefWindowProcW(window, msg, wParam, lParam);
 
     auto& worker = *owner->m_workers;
+    const auto& uiState = owner->m_state;
     switch (msg) {
     case Config::RevisionChangedMessage:
         owner->PublishBindings();
@@ -485,33 +486,32 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
         worker.overlayRefreshPending.clear();
         return 0;
     case CaptureKeyMessage:
-        if (worker.state && worker.state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
-            worker.state->ui.lastKeyboardKeyPressed.store(static_cast<int>(wParam));
+        if (uiState && worker.status->inputCaptureActive.load(std::memory_order_relaxed)) {
+            uiState->ui.lastKeyboardKeyPressed = static_cast<int>(wParam);
         }
         return 0;
     case ControllerButtonsMessage:
-        if (worker.state && (HIWORD(wParam) || !worker.state->ui.inputCaptureActive.load(std::memory_order_relaxed))) {
-            auto& ui = worker.state->ui;
-            if (const int mapped = LOWORD(wParam)) ui.lastControllerButtonPressed.store(mapped - 1);
-            if (lParam) ui.lastRawControllerButtonPressed.store(static_cast<int>(lParam) - 1);
+        if (worker.status && (HIWORD(wParam) || !worker.status->inputCaptureActive.load(std::memory_order_relaxed))) {
+            if (const int mapped = LOWORD(wParam)) worker.status->lastControllerButtonPressed.store(mapped - 1);
+            if (lParam) worker.status->lastRawControllerButtonPressed.store(static_cast<int>(lParam) - 1);
         }
         return 0;
     case ControllerStatusMessage:
-        if (worker.state) {
-            auto& ui = worker.state->ui;
-            std::scoped_lock lock(worker.controllerStatusMutex, ui.controllerDebugMutex);
+        if (uiState) {
+            auto& ui = uiState->ui;
+            std::lock_guard lock(worker.controllerStatusMutex);
             const auto& status = worker.controllerStatus;
             ui.controllerDebugName = status.name;
-            ui.controllerIsGameController.store(status.mapped);
-            ui.controllerConnected.store(status.connected);
+            ui.controllerIsGameController = status.mapped;
+            ui.controllerConnected = status.connected;
         }
         return 0;
     case HotKeyMessage:
-        if (worker.state && !worker.state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
-            auto& state = *worker.state;
+        if (uiState && !worker.status->inputCaptureActive.load(std::memory_order_relaxed)) {
+            auto& state = *uiState;
             const auto scope = static_cast<HotKeyScope>(lParam);
-            if (scope == HotKeyScope::Overlay && !state.ui.showOverlay.load()) return 0;
-            if (scope == HotKeyScope::Graph && !state.ui.showGraphView.load()) return 0;
+            if (scope == HotKeyScope::Overlay && !state.ui.showOverlay) return 0;
+            if (scope == HotKeyScope::Graph && !state.ui.showGraphView) return 0;
             if (wParam == EscapeHotKey) {
                 HandleEscape(state);
             } else {
@@ -527,18 +527,18 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
 bool InputManager::HandleWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     (void)lParam;
     const auto* owner = g_instance;
-    if (!owner || !owner->m_workers->state) {
+    if (!owner || !owner->m_state) {
         return false;
     }
 
-    auto& state = *owner->m_workers->state;
+    auto& state = *owner->m_state;
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) &&
-        state.ui.inputCaptureActive.load(std::memory_order_relaxed)) {
-        state.ui.lastKeyboardKeyPressed.store(static_cast<int>(wParam));
+        state.status->inputCaptureActive.load(std::memory_order_relaxed)) {
+        state.ui.lastKeyboardKeyPressed = static_cast<int>(wParam);
         return false;
     }
 
-    if (msg == WM_KEYDOWN && wParam == VK_ESCAPE && state.ui.showMenu.load()) {
+    if (msg == WM_KEYDOWN && wParam == VK_ESCAPE && state.ui.showMenu) {
         HandleEscape(state);
         return true;
     }
@@ -649,7 +649,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
     while (!stop.stop_requested()) {
         const auto bindings = call.Run("bindings snapshot", [&] { return w.ReadBindings(); });
         const auto key = [&](Action action) { return bindings[action].key; };
-        const bool inputCaptureActive = w.state && w.state->ui.inputCaptureActive.load(std::memory_order_relaxed);
+        const bool inputCaptureActive = w.status && w.status->inputCaptureActive.load(std::memory_order_relaxed);
 
         if (inputCaptureActive) {
             unregisterRegisteredHotkeys();
@@ -660,7 +660,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
             registerHotKeyIfNeeded(HotKeySession, key(Action::Session), registeredSessionKey);
             registerHotKeyIfNeeded(HotKeyLifetimeGraph, key(Action::Lifetime), registeredLifetimeKey);
             registerDashboardEditIfNeeded();
-            if (w.state && w.state->ui.showGraphView.load(std::memory_order_relaxed)) {
+            if (w.status && (w.status->inputView.load(std::memory_order_relaxed) & UiStatus::GraphView) != 0) {
                 registerHotKeyIfNeeded(HotKeyPanLeft, key(Action::PanLeft), registeredPanLeftKey);
                 registerHotKeyIfNeeded(HotKeyPanRight, key(Action::PanRight), registeredPanRightKey);
             } else {
@@ -681,7 +681,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
                 break;
             }
             if (msg.message == WM_HOTKEY) {
-                if (w.state && !w.state->ui.inputCaptureActive.load(std::memory_order_relaxed)) {
+                if (w.status && !w.status->inputCaptureActive.load(std::memory_order_relaxed)) {
                     call.Run("post hotkey", [&] { PostHotKey(w, static_cast<int>(msg.wParam)); });
                 }
             } else {
@@ -694,7 +694,7 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
             break;
         }
 
-        if (w.state) {
+        if (w.status) {
             const int keyOverlay = key(Action::Overlay);
             const bool keyboardHeld = !inputCaptureActive &&
                                       call.Run("foreground window query (SendMessageTimeout)", IsRocketLeagueForeground) &&
@@ -719,15 +719,14 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
 LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
     auto* w = WorkerState::hookState;
-    if (!w || w->stop.stop_requested() || nCode != HC_ACTION || !w->state) {
+    if (!w || w->stop.stop_requested() || nCode != HC_ACTION || !w->status) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
     w->keyboardCall.Run("low-level keyboard callback", [&] {
-        auto& st = *w->state;
         const DWORD vk = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam)->vkCode;
         const bool keyDown = wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN;
-        const bool capturing = st.ui.inputCaptureActive.load(std::memory_order_relaxed);
+        const bool capturing = w->status->inputCaptureActive.load(std::memory_order_relaxed);
         if (keyDown && capturing) w->Post(CaptureKeyMessage, vk);
 
         const auto bindings = w->ReadBindings();
@@ -846,15 +845,15 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
         }
 
         if (stop.stop_requested()) break;
-        if (w.state) {
-            auto& st = w.state;
+        if (w.status) {
+            const auto& status = *w.status;
             const auto bindings = call.Run("bindings snapshot", [&] { return w.ReadBindings(); });
-            const bool inputCaptureActive = st->ui.inputCaptureActive.load(std::memory_order_relaxed);
+            const bool inputCaptureActive = status.inputCaptureActive.load(std::memory_order_relaxed);
             auto reportButtons = [&](int mapped, int raw) {
                 const bool reportMapped = mapped >= 0 && (mapped != lastReportedMapped ||
-                                                          (inputCaptureActive && mapped != st->ui.lastControllerButtonPressed.load()));
+                                                          (inputCaptureActive && mapped != status.lastControllerButtonPressed.load()));
                 const bool reportRaw = raw >= 0 && (raw != lastReportedRaw ||
-                                                    (inputCaptureActive && raw != st->ui.lastRawControllerButtonPressed.load()));
+                                                    (inputCaptureActive && raw != status.lastRawControllerButtonPressed.load()));
                 if ((reportMapped || reportRaw) &&
                     w.Post(ControllerButtonsMessage, MAKEWPARAM(reportMapped ? mapped + 1 : 0, inputCaptureActive),
                            reportRaw ? raw + 1 : 0)) {

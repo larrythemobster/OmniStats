@@ -1,0 +1,69 @@
+#pragma once
+
+#include <optional>
+
+#include "core/game/MmrCategories.hpp"
+#include "core/state/SessionState.hpp"
+#include "ui/UiStatus.hpp"
+
+struct ConfigData;
+struct LiveMatchSnapshot;
+
+struct UiPresentation {
+    bool showOverlay = false;
+    bool showMenu = false;
+    bool h2hExpanded = false;
+    bool showSessionView = false;
+    bool showGraphView = false;
+    bool dashboardLayoutEditMode = false;
+    int graphOffset = 0;
+    int lifetimeGraphPointCount = 0;
+    bool showLifetimeGraph = false;
+    std::string graphAccount;
+    MmrCategory rosterMmrCategory = MmrCategory::Best;
+    MmrCategory graphMmrCategory = MmrCategory::TwoVTwo;
+    MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
+
+    int lastKeyboardKeyPressed = -1;
+    bool controllerIsGameController = false;
+    bool controllerConnected = false;
+    std::string controllerDebugName;
+
+    bool updateDownloading = false;
+    bool appExitRequested = false;
+    bool databaseUpgradeIncomplete = false;
+
+    void UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match);
+    void SelectRosterCategory(MmrCategory category, uint64_t matchGeneration);
+    void SelectGraphCategory(MmrCategory category, uint64_t matchGeneration);
+
+  private:
+    std::optional<uint64_t> m_rosterOverride;
+    std::optional<uint64_t> m_graphOverride;
+    bool m_rankCategoriesInitialized = false;
+};
+
+class UiState : public SessionState {
+  public:
+    using SessionState::SessionState;
+
+    UiPresentation ui;
+    const std::shared_ptr<UiStatus> status = std::make_shared<UiStatus>();
+
+    void SetOverlayVisible(bool visible) {
+        ui.showOverlay = visible;
+        PublishInputView();
+    }
+
+    void SetGraphVisible(bool visible) {
+        ui.showGraphView = visible;
+        PublishInputView();
+    }
+
+  private:
+    void PublishInputView() {
+        status->inputView.store((ui.showOverlay ? UiStatus::OverlayHeldView : 0u) |
+                                    (ui.showGraphView ? UiStatus::GraphView : 0u),
+                                std::memory_order_relaxed);
+    }
+};

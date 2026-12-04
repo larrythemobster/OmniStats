@@ -3,8 +3,8 @@
 TEST_F(RmlUiControllerStateTest, CameraPresetSearchOpensAccountsWithImportAndExportControls) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(Config::Read(), true);
@@ -42,14 +42,14 @@ TEST_F(RmlUiControllerStateTest, CameraPresetSearchOpensAccountsWithImportAndExp
 }
 
 TEST_F(RmlUiControllerStateTest, ExternalSettingsCloseClearsSensitiveTransientUiState) {
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
 
     SetSettingsTransientState(controller);
     ASSERT_TRUE(HasSettingsTransientState(controller));
-    state->ui.showMenu.store(false);
+    state->ui.showMenu = false;
     controller.Update(Config::Read());
 
     EXPECT_FALSE(HasSettingsTransientState(controller));
@@ -59,9 +59,9 @@ TEST_F(RmlUiControllerStateTest, SettingsOpenKeepsLegacyOverlayMoveWithoutEnabli
     ConfigData config = Config::Read();
     ASSERT_FALSE(config.overlay_layout.containers.empty());
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
-    state->ui.dashboardLayoutEditMode.store(false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    state->ui.dashboardLayoutEditMode = false;
     RmlUiController controller(state, nullptr);
     controller.Update(config);
 
@@ -73,9 +73,9 @@ TEST_F(RmlUiControllerStateTest, SettingsOpenKeepsLegacyOverlayMoveWithoutEnabli
 TEST_F(RmlUiControllerStateTest, LiveTelemetryDoesNotInvalidateOpenSettingsDom) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     ConfigData config = Config::Read();
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
 
     state->liveMatch->Update([](MatchState& ms) {
         PlayerData local;
@@ -112,8 +112,8 @@ TEST_F(RmlUiControllerStateTest, LiveTelemetryDoesNotInvalidateOpenSettingsDom) 
 }
 
 TEST_F(RmlUiControllerStateTest, ChangingUiScaleSelectDoesNotCrashOrCorruptState) {
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
 
     ConfigData config = Config::Read();
@@ -162,9 +162,9 @@ TEST_F(RmlUiControllerStateTest, OverlayCardGeometryFollowsUiScale) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showOverlay.store(true);
-    state->ui.dashboardLayoutEditMode.store(true);
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
+    state->ui.dashboardLayoutEditMode = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
 
@@ -218,9 +218,9 @@ TEST_F(RmlUiControllerStateTest, DpiChangeRebuildsOverlayGeometry) {
         c.overlay_layout.containers.push_back(container);
     },
                    true);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showOverlay.store(true);
-    state->ui.dashboardLayoutEditMode.store(true);
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
+    state->ui.dashboardLayoutEditMode = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
     controller.Render();
@@ -250,8 +250,8 @@ TEST_F(RmlUiControllerStateTest, DeferredScaleChangeUpdatesContextRatio) {
                                 GetModuleHandle(nullptr), nullptr);
     ASSERT_NE(hwnd, nullptr);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
 
@@ -286,7 +286,7 @@ TEST_F(RmlUiControllerStateTest, FontRolesApplyIndependentlyAndFallBack) {
     ASSERT_NE(hwnd, nullptr);
 
     Config::Update([](ConfigData& c) { c.ResetFonts(); }, true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     db->AsyncLoadPlayerNotes();
@@ -359,8 +359,8 @@ TEST_F(RmlUiControllerStateTest, SettingsWindowStaysInsideClientAreaAfterResize)
                                 GetModuleHandle(nullptr), nullptr);
     ASSERT_NE(hwnd, nullptr);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
     controller.Update(Config::Read());
@@ -392,12 +392,12 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
     HWND hwnd = CreateWindowExA(0, "STATIC", "test", WS_POPUP, 0, 0, 1920, 1080, nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
     ASSERT_TRUE(hwnd != nullptr);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
 
     // The footer must remain reachable on every page, including Cards.
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     controller.Update(Config::Read());
     controller.Render();
 
@@ -444,7 +444,7 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
     }
 
     // 3. Close settings (like pressing F5 or Escape again)
-    state->ui.showMenu.store(false);
+    state->ui.showMenu = false;
     controller.Update(Config::Read());
     controller.Render();
 
@@ -465,10 +465,10 @@ TEST_F(RmlUiControllerStateTest, SettingsRefreshPreservesSelectOptionsAndUpdates
     ASSERT_TRUE(hwnd != nullptr);
     Config::Update([](ConfigData& c) { c.season_reminder_days = 3; }, true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     controller.Update(Config::Read());
     controller.Render();
 
@@ -512,8 +512,8 @@ TEST_F(RmlUiControllerStateTest, SettingsDisclosureRetainsFontOptionsAndPageLabe
                                 GetModuleHandle(nullptr), nullptr);
     ASSERT_NE(hwnd, nullptr);
     Config::Update([](ConfigData& c) { c.font_ui.clear(); c.ui_scale = 1.0f; }, true);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
     controller.Update(Config::Read());
@@ -573,9 +573,9 @@ TEST_F(RmlUiControllerStateTest, SettingsDisclosureRetainsFontOptionsAndPageLabe
 TEST_F(RmlUiControllerStateTest, SettingsDataShowsDetailedStatsRecordedSummary) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, db);
 
@@ -618,8 +618,8 @@ TEST_F(RmlUiControllerStateTest, DisplaySettingsPersistsReplayVisibilityWithoutE
         c.show_lobby_ranks_overlay = true;
     },
                    false);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
 
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
@@ -644,7 +644,7 @@ TEST_F(RmlUiControllerStateTest, DisplaySettingsPersistsReplayVisibilityWithoutE
     const ConfigData updated = Config::Read();
     const auto vis = OverlayLayout::GetWidgetVisibility(updated.overlay_layout, DashboardLayout::WidgetId::LobbyRanks);
     EXPECT_TRUE(vis.hideDuringReplay);
-    EXPECT_FALSE(state->ui.dashboardLayoutEditMode.load());
+    EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
 }
 
 TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisplayModes) {
@@ -673,9 +673,9 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
-    state->ui.showOverlay.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    state->SetOverlayVisible(true);
     state->liveMatch->Update([](MatchState& match) {
         match.inMatch = true;
         PlayerData player;
@@ -762,7 +762,7 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
     Config::Load();
     auto dashboard = Config::Read();
     dashboard.second_monitor_mode = true;
-    state->ui.showMenu.store(false);
+    state->ui.showMenu = false;
     controller.Update(dashboard);
     controller.Render();
     ASSERT_NE(lobbyText(DashboardRoot(controller)), nullptr);
@@ -772,8 +772,8 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
 TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSectionsReachable) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), true);
@@ -847,8 +847,8 @@ TEST_F(RmlUiControllerStateTest, PageResetPreservesIdentityAndOtherPreferences) 
         c.previous_games_limit = 50;
     },
                    false);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     SetSettingsPage(controller, 11);
@@ -869,8 +869,8 @@ TEST_F(RmlUiControllerStateTest, FixedHeightButtonsHaveCenteredLineBoxes) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
     Config::Update([](ConfigData& c) { c.ui_scale = 1.0f; }, false);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), true);

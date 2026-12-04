@@ -5,7 +5,6 @@
 #include "network/http/CurlImpersonateHttpClient.hpp"
 #include "network/api/AccountClient.hpp"
 #include "core/session/SessionCore.hpp"
-#include "core/state/SessionState.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -18,13 +17,13 @@
 #include <unordered_set>
 
 using namespace MmrServiceDetail;
-MmrService::MmrService(std::shared_ptr<SessionState> state,
+MmrService::MmrService(std::shared_ptr<const LiveMatchStore> live,
                        std::shared_ptr<AccountClient> accountClient,
                        std::shared_ptr<IBatchRankProvider> customProvider,
                        std::shared_ptr<ITrackerRankProvider> trackerProvider,
                        MmrTimings timings,
                        std::shared_ptr<CurlImpersonate> curl)
-    : m_state(std::move(state)),
+    : m_live(std::move(live)),
       m_accountClient(std::move(accountClient)),
       m_customProvider(std::move(customProvider)),
       m_trackerProvider(std::move(trackerProvider)),
@@ -142,8 +141,8 @@ void MmrService::NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent e
 }
 
 void MmrService::StampDispatch(MMRRequest& req) const {
-    if (req.reason == MMRRequestReason::TrackedAccount || !m_state) return;
-    const auto snapshot = m_state->liveMatch->GetSnapshot();
+    if (req.reason == MMRRequestReason::TrackedAccount || !m_live) return;
+    const auto snapshot = m_live->GetSnapshot();
     req.dispatchSessionGeneration = snapshot->sessionGeneration;
     if (req.reason != MMRRequestReason::Roster) return;
     req.sessionGeneration = snapshot->sessionGeneration;

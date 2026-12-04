@@ -12,8 +12,8 @@ TEST_F(RmlUiControllerStateTest, OverlayRenderSelfRepairsPersistedUndersizedCont
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showOverlay.store(true);
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
     controller.Update(config);
@@ -34,7 +34,7 @@ TEST_F(RmlUiControllerStateTest, OverlayRenderSelfRepairsPersistedUndersizedCont
 }
 
 TEST_F(RmlUiControllerStateTest, DashboardAndOverlaySessionCardsKeepCompactLegacySemantics) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.sessionTotals.wins = 2;
         ms.sessionTotals.losses = 1;
@@ -63,7 +63,7 @@ TEST_F(RmlUiControllerStateTest, DashboardWidgetsSpanFullWidthWithoutCollapsing)
                                  &device, &featureLevel, &context))) {
         GTEST_SKIP() << "WARP not available.";
     }
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     Config::Update([](ConfigData& c) {
         c.second_monitor_mode = true;
     },
@@ -83,7 +83,7 @@ TEST_F(RmlUiControllerStateTest, DashboardWidgetsSpanFullWidthWithoutCollapsing)
 }
 
 TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelector) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const char* seed = R"(
@@ -119,8 +119,8 @@ TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelec
 }
 
 TEST_F(RmlUiControllerStateTest, ActiveOverlayDragPreservesCoordinatesAndPreventsRebuilds) {
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ConfigData config = Config::Read();
     ASSERT_FALSE(config.overlay_layout.containers.empty());
@@ -145,9 +145,9 @@ TEST_F(RmlUiControllerStateTest, ActiveOverlayDragPreservesCoordinatesAndPrevent
 }
 
 TEST_F(RmlUiControllerStateTest, OverlayContainerResizeHandleVisibleInEditMode) {
-    auto state = std::make_shared<SessionState>();
-    state->ui.showOverlay.store(true);
-    state->ui.dashboardLayoutEditMode.store(true);
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
+    state->ui.dashboardLayoutEditMode = true;
     RmlUiController controller(state, nullptr);
 
     OverlayLayout::ContainerConfig container;
@@ -188,8 +188,8 @@ TEST_F(RmlUiControllerStateTest, OverlayCardStaysOnScreenAfterScaleIncrease) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showOverlay.store(true);
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
 
@@ -223,9 +223,9 @@ TEST_F(RmlUiControllerStateTest, OverlayControlsStayClickableWhileTelemetryUpdat
     ASSERT_NE(hwnd, nullptr);
 
     Config::Update([](ConfigData& c) { c.overlay_layout.toolboxOpen = false; }, true);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
-    state->ui.dashboardLayoutEditMode.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    state->ui.dashboardLayoutEditMode = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
     controller.Update(Config::Read());
@@ -291,8 +291,8 @@ TEST_F(RmlUiControllerStateTest, ShortOverlayCardCanBeDraggedToTheBottomOfTheScr
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     state->liveMatch->Update([](MatchState& ms) {
         PlayerData player;
         player.primaryId = "Epic|drag";
@@ -358,8 +358,8 @@ TEST_F(RmlUiControllerStateTest, DockedOverlayWidgetCanBeDraggedOutInEditMode) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
-    state->ui.dashboardLayoutEditMode.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.dashboardLayoutEditMode = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(hwnd, device.Get(), context.Get(), 1920, 1080, 1.0f));
     controller.Update(Config::Read());
@@ -403,7 +403,7 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
@@ -448,14 +448,14 @@ TEST_F(RmlUiControllerStateTest, FloatingCardsSavedForLargerDisplayStayOnScreen)
     WarpDevice warp;
     if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
     state->liveMatch->Update([nowMs](MatchState& ms) {
         ms.summarySequence = 1;
         ms.summaryMatchGeneration = ms.activeMatchGeneration;
         ms.matchSummaryStartMs = nowMs;
     });
-    state->ui.showSessionView.store(true);
+    state->ui.showSessionView = true;
 
     ConfigData config = Config::Read();
     config.second_monitor_mode = false;
@@ -485,7 +485,7 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
@@ -529,8 +529,8 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.overlay_layout.containers.clear(); }, false);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read());
@@ -543,18 +543,18 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     parameters["checked"] = true;
     toggle->DispatchEvent("change", parameters);
     controller.Update(Config::Read());
-    EXPECT_FALSE(state->ui.dashboardLayoutEditMode.load());
+    EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
     ASSERT_TRUE(WidgetSettings::Enabled(Config::Read(), DashboardLayout::WidgetId::MmrGraph, false));
     const auto saved = Config::Read().overlay_layout.containers.front();
     auto* position = SettingsRoot(controller)->QuerySelector("[data-action='overlay-edit-toggle']");
     ASSERT_NE(position, nullptr);
     Click(controller, position);
-    EXPECT_TRUE(state->ui.dashboardLayoutEditMode.load());
+    EXPECT_TRUE(state->ui.dashboardLayoutEditMode);
     auto* done = OverlayRoot(controller)->QuerySelector("[data-action='finish-position']");
     ASSERT_NE(done, nullptr);
     Click(controller, done);
-    EXPECT_FALSE(state->ui.dashboardLayoutEditMode.load());
-    state->ui.showMenu.store(true);
+    EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
+    state->ui.showMenu = true;
     controller.Update(Config::Read());
     toggle = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:mmr-graph']");
     ASSERT_NE(toggle, nullptr);
@@ -564,5 +564,5 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     EXPECT_FALSE(WidgetSettings::Enabled(Config::Read(), DashboardLayout::WidgetId::MmrGraph, false));
     EXPECT_EQ(Config::Read().overlay_layout.containers.front().id, saved.id);
     EXPECT_FLOAT_EQ(Config::Read().overlay_layout.containers.front().x, saved.x);
-    EXPECT_FALSE(state->ui.dashboardLayoutEditMode.load());
+    EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
 }

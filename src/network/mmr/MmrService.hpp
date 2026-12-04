@@ -3,7 +3,6 @@
 #include "network/mmr/MmrRequestQueue.hpp"
 #include "network/mmr/IRankProvider.hpp"
 #include "core/game/RankProgress.hpp"
-#include "core/state/SessionState.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -15,6 +14,7 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+class LiveMatchStore;
 class SessionMailbox;
 class AccountClient;
 class CurlImpersonate;
@@ -22,7 +22,7 @@ class MmrService {
   public:
     using TrackedAccountSink = std::function<void(const TrackedAccountFetchEvent&)>;
 
-    explicit MmrService(std::shared_ptr<SessionState> state,
+    explicit MmrService(std::shared_ptr<const LiveMatchStore> live,
                         std::shared_ptr<AccountClient> accountClient = nullptr,
                         std::shared_ptr<IBatchRankProvider> customProvider = nullptr,
                         std::shared_ptr<ITrackerRankProvider> trackerProvider = nullptr,
@@ -93,7 +93,7 @@ class MmrService {
     bool FetchProfileTracker(MMRRequest req);
     void StampDispatch(MMRRequest& request) const;
 
-    std::shared_ptr<SessionState> m_state;
+    std::shared_ptr<const LiveMatchStore> m_live;
     std::weak_ptr<SessionMailbox> m_mailbox;
     std::shared_ptr<AccountClient> m_accountClient;
     std::shared_ptr<IBatchRankProvider> m_customProvider;

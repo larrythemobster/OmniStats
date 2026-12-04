@@ -87,7 +87,7 @@ TEST(SessionCoreShutdown, DrainsAcceptedMessagesAndSkipsOptionalEffects) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto discord = std::make_shared<PausedPresence>(state);
+    auto discord = std::make_shared<PausedPresence>();
     SessionCoreThread core(state, db, discord);
     const auto& mailbox = core.Mailbox();
     core.Start();
@@ -133,7 +133,7 @@ TEST(SessionCoreShutdown, RejectsResultFromInFlightRankFetch) {
     auto tracker = std::make_shared<PausedRank>();
     MmrTimings timings;
     timings.postMatchInitialDelay = 0ms;
-    auto mmr = std::make_shared<MmrService>(state, nullptr, nullptr, tracker, timings);
+    auto mmr = std::make_shared<MmrService>(state->liveMatch, nullptr, nullptr, tracker, timings);
     SessionCoreThread core(state, nullptr, nullptr, mmr);
     const auto& mailbox = core.Mailbox();
     SeedBaseline(*state);
@@ -182,7 +182,7 @@ TEST(SessionCoreShutdown, StaleResultWithRetriesDoesNotEstimateDuringDrain) {
 TEST(SessionCoreStress, TelemetryBurstBehindSlowEffectPreservesEverySample) {
     constexpr int kBurst = 1024;
     auto state = std::make_shared<SessionState>();
-    auto discord = std::make_shared<PausedPresence>(state);
+    auto discord = std::make_shared<PausedPresence>();
     SessionCoreThread core(state, nullptr, discord);
     const auto& mailbox = core.Mailbox();
     core.Start();

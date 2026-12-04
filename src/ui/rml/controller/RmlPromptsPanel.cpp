@@ -26,9 +26,9 @@ void RmlUiController::OpenStatsApiFixIfNeeded() {
     bool needsFix = false;
     bool hasPath = false;
     {
-        std::lock_guard lock(m_state->ui.statsApiMutex);
-        needsFix = m_state->ui.statsApiChecked.load() && m_state->ui.statsApiResult.status != StatsApiConfig::Status::Valid;
-        hasPath = !m_state->ui.statsApiResult.path.empty();
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        needsFix = m_state->status->statsApiChecked.load() && m_state->status->statsApiResult.status != StatsApiConfig::Status::Valid;
+        hasPath = !m_state->status->statsApiResult.path.empty();
     }
     if (needsFix) SetStatsApiPrompt(hasPath ? StatsApiPrompt::Asking : StatsApiPrompt::NotFound);
 }
@@ -57,8 +57,8 @@ void RmlUiController::RebuildPromptRoot() {
     }
     StatsApiConfig::CheckResult result;
     if (m_state) {
-        std::lock_guard lock(m_state->ui.statsApiMutex);
-        result = m_state->ui.statsApiResult;
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        result = m_state->status->statsApiResult;
     }
     std::string title;
     std::string body;
@@ -191,8 +191,8 @@ void RmlUiController::CheckAccountLinkPrompt() {
     m_settingsPage = SettingsPage::Accounts;
     m_settingsSearch.clear();
     if (m_state) {
-        m_state->ui.showMenu.store(true);
-        m_state->ui.dashboardLayoutEditMode.store(false);
+        m_state->ui.showMenu = true;
+        m_state->ui.dashboardLayoutEditMode = false;
     }
     RebuildSettings();
     Config::Update([](ConfigData& c) { c.account_link_prompt_shown = true; });
@@ -217,7 +217,7 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         SetStatsApiPrompt(StatsApiPrompt::Hidden);
         m_settingsPage = SettingsPage::Troubleshooting;
         m_settingsSearch.clear();
-        if (m_state) m_state->ui.showMenu.store(true);
+        if (m_state) m_state->ui.showMenu = true;
         m_renderDirty = true;
         return true;
     } else if (action == "session-prompt-close") {
@@ -231,8 +231,8 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         m_settingsPage = SettingsPage::Accounts;
         m_settingsSearch.clear();
         if (m_state) {
-            m_state->ui.showMenu.store(true);
-            m_state->ui.dashboardLayoutEditMode.store(false);
+            m_state->ui.showMenu = true;
+            m_state->ui.dashboardLayoutEditMode = false;
         }
         if (m_accountClient) m_accountClient->BeginSignInAsync(true);
         RebuildSettings();
@@ -241,7 +241,7 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
     } else if (action == "open-rank-settings") {
         m_settingsPage = SettingsPage::Accounts;
         m_settingsSearch.clear();
-        if (m_state) m_state->ui.showMenu.store(true);
+        if (m_state) m_state->ui.showMenu = true;
         m_renderDirty = true;
         return true;
     } else if (action == "dejavu-prompt-import") {

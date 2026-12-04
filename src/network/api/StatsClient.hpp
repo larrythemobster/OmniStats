@@ -10,12 +10,12 @@
 #include "network/telemetry/TelemetryRecorder.hpp"
 
 class SessionMailbox;
-class SessionState;
+struct UiStatus;
 class TelemetryManager;
 
 class StatsClient {
   public:
-    StatsClient(std::shared_ptr<SessionState> state, std::shared_ptr<SessionMailbox> mailbox);
+    StatsClient(std::shared_ptr<UiStatus> status, std::shared_ptr<SessionMailbox> mailbox);
     ~StatsClient();
 
     void Start();
@@ -27,7 +27,7 @@ class StatsClient {
   private:
     void RunLoop();
 
-    std::shared_ptr<SessionState> m_state;
+    std::shared_ptr<UiStatus> m_status;
     std::shared_ptr<SessionMailbox> m_mailbox;
     TelemetryParser m_parser;
     std::jthread m_workerThread;

@@ -290,7 +290,7 @@ void RmlUiController::ReloadUiResources() {
     if (m_accounts.IsVisible()) RefreshAccounts(true);
     UpdateThemeProperties();
     RebuildVisibleUi(true, true);
-    if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+    if (m_state && m_state->ui.showMenu) RebuildSettings();
     ShowToast("Reloaded UI resources from " + m_fileInterface.OverrideDirectory());
 }
 

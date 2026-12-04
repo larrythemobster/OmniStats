@@ -5,7 +5,6 @@
 
 #include "core/config/Config.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
-#include "core/state/SessionState.hpp"
 
 SessionBackfillContext CaptureSessionBackfill(const LiveMatchSnapshot* live) {
     SessionBackfillContext context;

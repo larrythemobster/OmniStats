@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
+#include "core/state/SessionTypes.hpp"
 #include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "ui/config/DashboardLayoutConfig.hpp"

@@ -7,7 +7,7 @@
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "ui/Formatting.hpp"
@@ -19,11 +19,11 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<SessionState>& state, const std::string& statsApiPathError) {
+std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError) {
     StatsApiConfig::CheckResult result;
     if (state) {
-        std::lock_guard lock(state->ui.statsApiMutex);
-        result = state->ui.statsApiResult;
+        std::lock_guard lock(state->status->statsApiMutex);
+        result = state->status->statsApiResult;
     }
     std::ostringstream out;
     out << SectionStart("Rocket League connection")

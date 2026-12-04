@@ -214,7 +214,7 @@ class TrackedAccountRefreshTest : public ::testing::Test {
         state = std::make_shared<SessionState>();
         db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
-        fetcher = std::make_shared<MmrService>(state, accountClient, nullptr, nullptr, FastMmrTimings(), curl);
+        fetcher = std::make_shared<MmrService>(state->liveMatch, accountClient, nullptr, nullptr, FastMmrTimings(), curl);
         fetcher->SetTrackedAccountSink([this](const TrackedAccountFetchEvent& event) {
             std::lock_guard<std::mutex> lock(eventsMutex);
             events.push_back(event);

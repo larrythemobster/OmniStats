@@ -12,7 +12,7 @@ using RenderThreadGuardTest = RmlUiControllerStateTest;
 TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1200, 900));
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto account = std::make_shared<AccountClient>();
@@ -68,11 +68,11 @@ TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) 
     ASSERT_NE(DashboardRoot(controller), nullptr);
     ASSERT_FALSE(DashboardRoot(controller)->GetInnerRML().empty());
     Config::Update([](ConfigData& c) { c.second_monitor_mode = false; });
-    state->ui.showOverlay.store(true);
+    state->SetOverlayVisible(true);
     update();
     ASSERT_NE(OverlayRoot(controller), nullptr);
 
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     for (int page = 0; page < 12; ++page) {
         SetSettingsPage(controller, page);
         update();
@@ -80,7 +80,7 @@ TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) 
     SelectDataSettings(controller);
     update();
     ASSERT_NE(SettingsRoot(controller)->QuerySelector("[data-action='delete-history']"), nullptr);
-    state->ui.showMenu.store(false);
+    state->ui.showMenu = false;
     update();
     controller.OpenHistory();
     update();

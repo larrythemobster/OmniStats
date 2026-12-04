@@ -123,8 +123,8 @@ std::string RmlUiController::RenderMatchSummary() {
         if (state && !snap.live->matchGuid.empty()) {
             std::string bcUrl;
             {
-                std::lock_guard lock(state->ui.replayUploadMutex);
-                if (state->ui.lastBallchasingMatchGuid == snap.live->matchGuid) bcUrl = state->ui.lastBallchasingUrl;
+                std::lock_guard lock(state->status->replayUploadMutex);
+                if (state->status->lastBallchasingMatchGuid == snap.live->matchGuid) bcUrl = state->status->lastBallchasingUrl;
             }
             if (bcUrl.rfind("https://ballchasing.com/", 0) == 0) {
                 out << "<button class='ghost compact' data-action='open-ballchasing-url' data-url='"
@@ -138,7 +138,7 @@ std::string RmlUiController::RenderMatchSummary() {
 }
 
 std::string RmlUiController::RenderSessionView() {
-    if (m_telemetry && m_state && m_state->ui.showGraphView.load()) {
+    if (m_telemetry && m_state && m_state->ui.showGraphView) {
         m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
     }
     const auto& snap = m_snap;
@@ -149,7 +149,7 @@ std::string RmlUiController::RenderSessionView() {
     const float viewportWidth = static_cast<float>(m_width);
     const float viewportHeight = static_cast<float>(m_height);
     const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
-    const bool graph = state && state->ui.showGraphView.load();
+    const bool graph = state && state->ui.showGraphView;
     const bool lifetime = graph && snap.showLifetimeGraph;
     std::ostringstream out;
     out << "<div class='card match-summary" << FloatingCardClassHelper(interactive) << "' data-action='floating-card-drag' data-card='session-view'"

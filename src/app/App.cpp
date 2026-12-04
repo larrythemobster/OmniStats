@@ -4,7 +4,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "core/game/SeasonCalendar.hpp"
 #include "core/session/SessionCore.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/DatabaseManager.hpp"
@@ -67,7 +67,7 @@ int App::Run() {
     m_saverStarted = true;
 
     ConfigData startupConf = Config::Read();
-    m_state = std::make_shared<SessionState>(startupConf.last_primary_id);
+    m_state = std::make_shared<UiState>(startupConf.last_primary_id);
     m_state->ui.showLifetimeGraph = startupConf.graph_default_lifetime;
 
     // Stats API config check
@@ -77,9 +77,9 @@ int App::Run() {
     }
     StatsApiConfig::CheckResult checkRes = StatsApiConfig::VerifyConfig(apiPath, startupConf.port);
     {
-        std::lock_guard<std::mutex> lock(m_state->ui.statsApiMutex);
-        m_state->ui.statsApiResult = checkRes;
-        m_state->ui.statsApiChecked.store(true);
+        std::lock_guard<std::mutex> lock(m_state->status->statsApiMutex);
+        m_state->status->statsApiResult = checkRes;
+        m_state->status->statsApiChecked.store(true);
     }
     if (checkRes.status == StatsApiConfig::Status::Valid) {
         std::cout << "[StatsApiConfig] Rocket League Stats API config is valid.\n";
@@ -101,7 +101,7 @@ int App::Run() {
     }
     if (m_dbManager->SchemaUpgradeIncomplete()) {
         std::cerr << "[Database] Schema upgrade incomplete; running on the older schema until the next launch retries it.\n";
-        m_state->ui.databaseUpgradeIncomplete.store(true);
+        m_state->ui.databaseUpgradeIncomplete = true;
     }
     {
         const ConfigData conf = Config::Read();
@@ -123,32 +123,32 @@ int App::Run() {
     m_accountClient->SetTelemetryManager(m_telemetryManager);
     m_tournamentService->SetAccountClient(m_accountClient);
 
-    if (consentedAtStartup) StartConsentedServices();
+    if (consentedAtStartup) StartConsentedServices(m_state->status);
 
     // Start Backend Threads
     m_curlImpersonate = std::make_shared<CurlImpersonate>();
-    m_mmrFetcher = std::make_shared<MmrService>(m_state, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
+    m_mmrFetcher = std::make_shared<MmrService>(m_state->liveMatch, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
 
     m_accountManager = std::make_shared<AccountManagerService>(m_dbManager, m_mmrFetcher);
     m_accountManager->Start();
     m_accountManager->QueueStartupRefresh();
 
     if (Config::ReadFlag(&ConfigData::discord_rpc_enabled)) {
-        m_discordManager = std::make_shared<DiscordManager>(m_state, m_telemetryManager);
+        m_discordManager = std::make_shared<DiscordManager>(m_telemetryManager);
         m_discordManager->Initialize();
     }
     m_sessionCore = std::make_unique<SessionCoreThread>(m_state, m_dbManager, m_discordManager, m_mmrFetcher, m_accountManager);
     const auto& mailbox = m_sessionCore->Mailbox();
     m_sessionCore->Start();
     m_mmrFetcher->Start();
-    m_statsClient = std::make_unique<StatsClient>(m_state, mailbox);
+    m_statsClient = std::make_unique<StatsClient>(m_state->status, mailbox);
     m_statsClient->SetTelemetryManager(m_telemetryManager);
     m_statsClient->Start();
 
     m_inputManager = std::make_unique<InputManager>(m_state, m_telemetryManager);
     m_inputManager->Start();
 
-    m_uploader = std::make_unique<ReplayUploader>(m_state, m_dbManager, m_telemetryManager);
+    m_uploader = std::make_unique<ReplayUploader>(m_state->liveMatch, m_state->status, m_dbManager, m_telemetryManager);
     m_uploader->Start();
 
     m_overlay = std::make_unique<Overlay>(m_state, m_dbManager, m_accountManager, m_remoteConfig, m_tournamentService, m_telemetryManager, m_accountClient);
@@ -166,28 +166,28 @@ int App::Run() {
     return 0;
 }
 
-void App::StartConsentedServices() {
+void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
     if (!Config::ReadFlag(&ConfigData::enable_auto_updates)) {
         ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
-            m_state, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
+            status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
     }
     m_telemetryManager->Initialize(m_dbManager);
     if (m_dbManager->SchemaUpgradeIncomplete()) {
         m_telemetryManager->RecordMilestone(TelemetryManager::Milestone::DatabaseUpgradeFailed);
     }
-    if (m_state->ui.statsApiChecked.load()) {
-        std::lock_guard<std::mutex> lock(m_state->ui.statsApiMutex);
-        m_telemetryManager->RecordStatsApiCheck(m_state->ui.statsApiResult.status);
+    if (status->statsApiChecked.load()) {
+        std::lock_guard<std::mutex> lock(status->statsApiMutex);
+        m_telemetryManager->RecordStatsApiCheck(status->statsApiResult.status);
     }
     m_remoteConfig->Start();
     m_tournamentService->Start();
 }
 
 void App::StartConsentedServicesAsync() {
-    m_consentStartup = std::jthread([this] {
+    m_consentStartup = std::jthread([this, status = m_state->status] {
         try {
             m_accountClient->SyncFromConfig();
-            StartConsentedServices();
+            StartConsentedServices(status);
         } catch (const std::exception& e) {
             std::cerr << "[Main] Could not start consented services: " << e.what() << "\n";
         }

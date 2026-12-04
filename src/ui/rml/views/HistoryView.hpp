@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "core/game/SeasonCalendar.hpp"
-#include "core/state/SessionState.hpp"
+#include "core/state/SessionTypes.hpp"
 
 namespace Rml {
     class Context;

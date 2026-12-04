@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 
-class SessionState;
+class UiState;
 class RemoteConfig;
 
-std::string RenderReleaseBanners(const std::shared_ptr<SessionState>& state, const RemoteConfig* remoteConfig);
+std::string RenderReleaseBanners(const std::shared_ptr<UiState>& state, const RemoteConfig* remoteConfig);

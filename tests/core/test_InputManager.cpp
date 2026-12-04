@@ -2,7 +2,7 @@
 #include "platform/InputManager.hpp"
 #include "platform/KeyPressSimulator.hpp"
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
@@ -102,59 +102,59 @@ class InputManagerActionTest : public ::testing::Test {
     }
 
     ConfigData m_originalConfig = Config::Read();
-    std::shared_ptr<SessionState> m_state = std::make_shared<SessionState>();
+    std::shared_ptr<UiState> m_state = std::make_shared<UiState>();
     std::shared_ptr<TelemetryManager> m_telemetry = std::make_shared<TelemetryManager>();
     std::unique_ptr<InputManager> m_manager;
 };
 
 TEST_F(InputManagerActionTest, SessionPanelTogglesWithoutOverlayActivation) {
-    m_state->ui.showOverlay.store(false);
+    m_state->SetOverlayVisible(false);
 
     Dispatch(InputManager::HotKeySession);
-    EXPECT_TRUE(m_state->ui.showSessionView.load());
-    EXPECT_FALSE(m_state->ui.showMenu.load());
+    EXPECT_TRUE(m_state->ui.showSessionView);
+    EXPECT_FALSE(m_state->ui.showMenu);
 
     Dispatch(InputManager::HotKeySession);
-    EXPECT_FALSE(m_state->ui.showSessionView.load());
+    EXPECT_FALSE(m_state->ui.showSessionView);
 }
 
 TEST_F(InputManagerActionTest, ClosingSessionPanelAlsoClosesGraphSubview) {
-    m_state->ui.showOverlay.store(false);
-    m_state->ui.showSessionView.store(true);
-    m_state->ui.showGraphView.store(true);
+    m_state->SetOverlayVisible(false);
+    m_state->ui.showSessionView = true;
+    m_state->SetGraphVisible(true);
 
     Dispatch(InputManager::HotKeySession);
-    EXPECT_FALSE(m_state->ui.showSessionView.load());
-    EXPECT_FALSE(m_state->ui.showGraphView.load());
+    EXPECT_FALSE(m_state->ui.showSessionView);
+    EXPECT_FALSE(m_state->ui.showGraphView);
 }
 
 TEST_F(InputManagerActionTest, OverlayRemainsVisibleUntilBothSourcesRelease) {
     ASSERT_TRUE(PostHold(OverlayHoldSource::Keyboard, true));
     ASSERT_TRUE(PostHold(OverlayHoldSource::Gamepad, true));
-    EXPECT_FALSE(m_state->ui.showOverlay.load());
+    EXPECT_FALSE(m_state->ui.showOverlay);
     EXPECT_FALSE(m_telemetry->HasMilestone(TelemetryManager::Milestone::OverlayToggle));
     PumpMessages();
-    EXPECT_TRUE(m_state->ui.showOverlay.load());
+    EXPECT_TRUE(m_state->ui.showOverlay);
     EXPECT_TRUE(m_telemetry->HasMilestone(TelemetryManager::Milestone::OverlayToggle));
 
     Dispatch(InputManager::HotKeySession);
     ASSERT_TRUE(PostHold(OverlayHoldSource::Keyboard, false));
     PumpMessages();
-    EXPECT_TRUE(m_state->ui.showOverlay.load());
+    EXPECT_TRUE(m_state->ui.showOverlay);
     ASSERT_TRUE(PostHold(OverlayHoldSource::Gamepad, false));
     PumpMessages();
-    EXPECT_FALSE(m_state->ui.showOverlay.load());
-    EXPECT_TRUE(m_state->ui.showSessionView.load());
+    EXPECT_FALSE(m_state->ui.showOverlay);
+    EXPECT_TRUE(m_state->ui.showSessionView);
 }
 
 TEST_F(InputManagerActionTest, HiddenWindowAppliesPostedHotkeyOnceWithoutTakingFocus) {
     EXPECT_FALSE(IsWindowVisible(Window()));
     const HWND before = GetFocus();
     ASSERT_TRUE(PostHotKey(InputManager::HotKeySession));
-    EXPECT_FALSE(m_state->ui.showSessionView.load());
+    EXPECT_FALSE(m_state->ui.showSessionView);
 
     ASSERT_TRUE(PumpOneHotKey());
-    EXPECT_TRUE(m_state->ui.showSessionView.load());
+    EXPECT_TRUE(m_state->ui.showSessionView);
     EXPECT_FALSE(PumpOneHotKey());
     EXPECT_EQ(GetFocus(), before);
 }
@@ -163,41 +163,41 @@ TEST_F(InputManagerActionTest, GamepadActionUsesAnEarlierHoldFromTheSamePoll) {
     ASSERT_TRUE(PostHotKey(InputManager::HotKeySession, HotKeyScope::Overlay));
     ASSERT_TRUE(PostHold(OverlayHoldSource::Gamepad, true));
     ASSERT_TRUE(PumpOneHotKey());
-    EXPECT_FALSE(m_state->ui.showSessionView.load());
+    EXPECT_FALSE(m_state->ui.showSessionView);
     ASSERT_TRUE(PostHotKey(InputManager::HotKeySession, HotKeyScope::Overlay));
     PumpMessages();
-    EXPECT_TRUE(m_state->ui.showSessionView.load());
+    EXPECT_TRUE(m_state->ui.showSessionView);
 }
 
 TEST_F(InputManagerActionTest, CaptureReceivesKeyAndSuppressesQueuedHotkeyAndEscape) {
-    m_state->ui.showMenu.store(true);
-    m_state->ui.dashboardLayoutEditMode.store(true);
+    m_state->ui.showMenu = true;
+    m_state->ui.dashboardLayoutEditMode = true;
     ASSERT_TRUE(PostHotKey(InputManager::HotKeyMenu));
-    m_state->ui.inputCaptureActive.store(true);
+    m_state->status->inputCaptureActive.store(true);
     ASSERT_TRUE(PostCapturedKey(VK_F10));
     ASSERT_TRUE(PostControllerButtons(4, 9, true));
-    EXPECT_EQ(m_state->ui.lastControllerButtonPressed.load(), -1);
+    EXPECT_EQ(m_state->status->lastControllerButtonPressed.load(), -1);
 
     PumpMessages();
-    EXPECT_TRUE(m_state->ui.showMenu.load());
-    EXPECT_TRUE(m_state->ui.dashboardLayoutEditMode.load());
-    EXPECT_EQ(m_state->ui.lastKeyboardKeyPressed.load(), VK_F10);
-    EXPECT_EQ(m_state->ui.lastControllerButtonPressed.load(), 4);
-    EXPECT_EQ(m_state->ui.lastRawControllerButtonPressed.load(), 9);
+    EXPECT_TRUE(m_state->ui.showMenu);
+    EXPECT_TRUE(m_state->ui.dashboardLayoutEditMode);
+    EXPECT_EQ(m_state->ui.lastKeyboardKeyPressed, VK_F10);
+    EXPECT_EQ(m_state->status->lastControllerButtonPressed.load(), 4);
+    EXPECT_EQ(m_state->status->lastRawControllerButtonPressed.load(), 9);
 
     ASSERT_TRUE(PostControllerButtons(5, 10, false));
     PumpMessages();
-    EXPECT_EQ(m_state->ui.lastControllerButtonPressed.load(), 4);
-    EXPECT_EQ(m_state->ui.lastRawControllerButtonPressed.load(), 9);
+    EXPECT_EQ(m_state->status->lastControllerButtonPressed.load(), 4);
+    EXPECT_EQ(m_state->status->lastRawControllerButtonPressed.load(), 9);
 
     EXPECT_FALSE(InputManager::HandleWindowMessage(WM_KEYDOWN, VK_ESCAPE, 0));
-    EXPECT_EQ(m_state->ui.lastKeyboardKeyPressed.load(), VK_ESCAPE);
-    EXPECT_TRUE(m_state->ui.showMenu.load());
+    EXPECT_EQ(m_state->ui.lastKeyboardKeyPressed, VK_ESCAPE);
+    EXPECT_TRUE(m_state->ui.showMenu);
 
-    m_state->ui.inputCaptureActive.store(false);
+    m_state->status->inputCaptureActive.store(false);
     EXPECT_TRUE(InputManager::HandleWindowMessage(WM_KEYDOWN, VK_ESCAPE, 0));
-    EXPECT_FALSE(m_state->ui.showMenu.load());
-    EXPECT_FALSE(m_state->ui.dashboardLayoutEditMode.load());
+    EXPECT_FALSE(m_state->ui.showMenu);
+    EXPECT_FALSE(m_state->ui.dashboardLayoutEditMode);
 }
 
 TEST_F(InputManagerActionTest, BothWorkersApplyAnOrderedBurstExactlyOnce) {
@@ -229,21 +229,21 @@ TEST_F(InputManagerActionTest, BothWorkersApplyAnOrderedBurstExactlyOnce) {
     };
     auto keyboardPosted = burst->keyboardPosted.get_future();
     auto gamepadPosted = burst->gamepadPosted.get_future();
-    m_state->ui.showGraphView.store(true);
+    m_state->SetGraphVisible(true);
     m_state->ui.showLifetimeGraph = true;
-    m_state->ui.lifetimeGraphPointCount.store(40);
+    m_state->ui.lifetimeGraphPointCount = 40;
     StartWorkers([run](const WorkerState& w, std::stop_token stop) { run(true, w, stop); },
                  [run](const WorkerState& w, std::stop_token stop) { run(false, w, stop); });
     ASSERT_EQ(keyboardPosted.wait_for(2s), std::future_status::ready);
     ASSERT_EQ(gamepadPosted.wait_for(2s), std::future_status::ready);
     ASSERT_TRUE(keyboardPosted.get());
     ASSERT_TRUE(gamepadPosted.get());
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
+    EXPECT_EQ(m_state->ui.graphOffset, 0);
 
     for (int i = 0; i < pairs * 2; ++i) {
         SCOPED_TRACE(i);
         ASSERT_TRUE(PumpOneHotKey());
-        EXPECT_EQ(m_state->ui.graphOffset.load(), i % 2 == 0 ? 5 : 0);
+        EXPECT_EQ(m_state->ui.graphOffset, i % 2 == 0 ? 5 : 0);
     }
     EXPECT_FALSE(PumpOneHotKey());
 }
@@ -257,53 +257,53 @@ TEST_F(InputManagerActionTest, ClosingSessionPanelRestoresPreferredGraphAfterSho
         Dispatch(InputManager::HotKeyExpand);
         Dispatch(InputManager::HotKeyLifetimeGraph);
         EXPECT_EQ(m_state->ui.showLifetimeGraph, !lifetime);
-        m_state->ui.graphOffset.store(10);
+        m_state->ui.graphOffset = 10;
 
         Dispatch(InputManager::HotKeySession);
-        EXPECT_FALSE(m_state->ui.showSessionView.load());
-        EXPECT_FALSE(m_state->ui.showGraphView.load());
+        EXPECT_FALSE(m_state->ui.showSessionView);
+        EXPECT_FALSE(m_state->ui.showGraphView);
         EXPECT_EQ(m_state->ui.showLifetimeGraph, lifetime);
-        EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
+        EXPECT_EQ(m_state->ui.graphOffset, 0);
     }
 }
 
 TEST_F(InputManagerActionTest, LifetimeHotkeySwitchesTheGraphWithoutOpeningCards) {
-    m_state->ui.graphOffset.store(10);
+    m_state->ui.graphOffset = 10;
 
     Dispatch(InputManager::HotKeyLifetimeGraph);
     EXPECT_TRUE(m_state->ui.showLifetimeGraph);
-    EXPECT_FALSE(m_state->ui.showSessionView.load());
-    EXPECT_FALSE(m_state->ui.showGraphView.load());
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
+    EXPECT_FALSE(m_state->ui.showSessionView);
+    EXPECT_FALSE(m_state->ui.showGraphView);
+    EXPECT_EQ(m_state->ui.graphOffset, 0);
 
     // An open graph card stays open while it switches back.
-    m_state->ui.showSessionView.store(true);
-    m_state->ui.showGraphView.store(true);
-    m_state->ui.graphOffset.store(5);
+    m_state->ui.showSessionView = true;
+    m_state->SetGraphVisible(true);
+    m_state->ui.graphOffset = 5;
     Dispatch(InputManager::HotKeyLifetimeGraph);
     EXPECT_FALSE(m_state->ui.showLifetimeGraph);
-    EXPECT_TRUE(m_state->ui.showSessionView.load());
-    EXPECT_TRUE(m_state->ui.showGraphView.load());
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
+    EXPECT_TRUE(m_state->ui.showSessionView);
+    EXPECT_TRUE(m_state->ui.showGraphView);
+    EXPECT_EQ(m_state->ui.graphOffset, 0);
 }
 
 TEST_F(InputManagerActionTest, PanHotkeysScrollGraphWindow) {
-    m_state->ui.showSessionView.store(true);
-    m_state->ui.showGraphView.store(true);
+    m_state->ui.showSessionView = true;
+    m_state->SetGraphVisible(true);
     m_state->ui.showLifetimeGraph = true;
-    m_state->ui.lifetimeGraphPointCount.store(40);
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
+    m_state->ui.lifetimeGraphPointCount = 40;
+    EXPECT_EQ(m_state->ui.graphOffset, 0);
 
     // Pan older (left)
     Dispatch(InputManager::HotKeyPanLeft);
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 5);
+    EXPECT_EQ(m_state->ui.graphOffset, 5);
 
     Dispatch(InputManager::HotKeyPanLeft);
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 10);
+    EXPECT_EQ(m_state->ui.graphOffset, 10);
 
     // Pan newer (right)
     Dispatch(InputManager::HotKeyPanRight);
-    EXPECT_EQ(m_state->ui.graphOffset.load(), 5);
+    EXPECT_EQ(m_state->ui.graphOffset, 5);
 }
 
 TEST_F(InputManagerActionTest, WindowHotkeyMessagesAreNotAnInputPath) {
@@ -311,7 +311,7 @@ TEST_F(InputManagerActionTest, WindowHotkeyMessagesAreNotAnInputPath) {
         WM_HOTKEY,
         InputManager::HotKeySession,
         0));
-    EXPECT_FALSE(m_state->ui.showSessionView.load());
+    EXPECT_FALSE(m_state->ui.showSessionView);
 }
 
 TEST_F(InputManagerActionTest, F6TemporarilyOverridesFollowedGraphPlaylist) {
@@ -322,8 +322,8 @@ TEST_F(InputManagerActionTest, F6TemporarilyOverridesFollowedGraphPlaylist) {
         config.graph_follow_current_playlist = true;
     },
                    false);
-    m_state->ui.showOverlay.store(false);
-    m_state->ui.showSessionView.store(true);
+    m_state->SetOverlayVisible(false);
+    m_state->ui.showSessionView = true;
 
     Dispatch(InputManager::HotKeyCycle);
 
@@ -348,8 +348,8 @@ TEST_F(InputManagerActionTest, F6CyclesRosterAndManualGraphWhenFollowIsOff) {
         config.graph_follow_current_playlist = false;
     },
                    false);
-    m_state->ui.showOverlay.store(false);
-    m_state->ui.showSessionView.store(false);
+    m_state->SetOverlayVisible(false);
+    m_state->ui.showSessionView = false;
 
     Dispatch(InputManager::HotKeyCycle);
 
@@ -387,7 +387,7 @@ TEST_F(InputManagerActionTest, F6PreservesHiddenExtraPlaylistRules) {
 
 class InputManagerShutdownTest : public ::testing::Test {
   protected:
-    static std::unique_ptr<InputManager> MakeManager(std::shared_ptr<SessionState> state,
+    static std::unique_ptr<InputManager> MakeManager(std::shared_ptr<UiState> state,
                                                      InputManager::WorkerHook beforeGamepadScan) {
         return std::unique_ptr<InputManager>(new InputManager(std::move(state), nullptr, {}, std::move(beforeGamepadScan)));
     }
@@ -414,39 +414,39 @@ class InputManagerShutdownTest : public ::testing::Test {
 };
 
 TEST_F(InputManagerShutdownTest, StopBeforeStartIsAnIdempotentNoOp) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     InputManager manager(state);
-    state->ui.showOverlay.store(true);
+    state->SetOverlayVisible(true);
 
     EXPECT_EQ(manager.Stop(), InputManager::StopResult::Stopped);
     EXPECT_EQ(manager.Stop(), InputManager::StopResult::Stopped);
-    EXPECT_TRUE(state->ui.showOverlay.load());
+    EXPECT_TRUE(state->ui.showOverlay);
 }
 
 TEST_F(InputManagerShutdownTest, ImmediateStopDoesNotNeedAPublishedKeyboardThreadId) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     InputManager manager(state);
-    state->ui.showOverlay.store(true);
+    state->SetOverlayVisible(true);
 
     manager.Start();
     EXPECT_EQ(manager.Stop(), InputManager::StopResult::Stopped);
     EXPECT_EQ(manager.Stop(), InputManager::StopResult::Stopped);
-    EXPECT_FALSE(state->ui.showOverlay.load());
+    EXPECT_FALSE(state->ui.showOverlay);
 
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     EXPECT_FALSE(InputManager::HandleWindowMessage(WM_KEYDOWN, VK_ESCAPE, 0));
-    EXPECT_TRUE(state->ui.showMenu.load());
+    EXPECT_TRUE(state->ui.showMenu);
 }
 
 TEST_F(InputManagerShutdownTest, MessageDispatchedAfterStopDoesNothing) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     InputManager manager(state);
     manager.Start();
 
     MSG delivered{};
     ASSERT_TRUE(TakeMenuMessage(manager, delivered));
     DispatchMessageW(&delivered);
-    ASSERT_TRUE(state->ui.showMenu.load());
+    ASSERT_TRUE(state->ui.showMenu);
 
     MSG late{};
     ASSERT_TRUE(TakeMenuMessage(manager, late));
@@ -454,7 +454,7 @@ TEST_F(InputManagerShutdownTest, MessageDispatchedAfterStopDoesNothing) {
     EXPECT_FALSE(IsWindow(late.hwnd));
     EXPECT_FALSE(PostMessageW(late.hwnd, late.message, late.wParam, late.lParam));
     DispatchMessageW(&late);
-    EXPECT_TRUE(state->ui.showMenu.load());
+    EXPECT_TRUE(state->ui.showMenu);
 }
 
 TEST_F(InputManagerShutdownTest, TimedOutGamepadWorkerCanFinishAfterManagerDestruction) {
@@ -467,8 +467,8 @@ TEST_F(InputManagerShutdownTest, TimedOutGamepadWorkerCanFinishAfterManagerDestr
     auto gate = std::make_shared<Gate>();
     auto entered = gate->entered.get_future();
     auto latePost = gate->latePost.get_future();
-    auto state = std::make_shared<SessionState>();
-    std::weak_ptr<SessionState> observed = state;
+    auto state = std::make_shared<UiState>();
+    std::weak_ptr<UiState> observed = state;
     auto manager = MakeManager(std::move(state), [gate](const auto& worker, std::stop_token) {
         gate->entered.set_value();
         // Bound the test even if Stop regresses to an unbounded join.
@@ -483,24 +483,20 @@ TEST_F(InputManagerShutdownTest, TimedOutGamepadWorkerCanFinishAfterManagerDestr
 
     auto runningState = observed.lock();
     ASSERT_TRUE(runningState);
-    runningState->ui.controllerConnected.store(true);
+    runningState->ui.controllerConnected = true;
     const auto start = std::chrono::steady_clock::now();
     ASSERT_EQ(manager->Stop(), InputManager::StopResult::TimedOut);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, 2500ms);
     EXPECT_EQ(manager->Stop(), InputManager::StopResult::TimedOut);
     manager.reset();
-    EXPECT_FALSE(runningState->ui.controllerConnected.load());
+    EXPECT_FALSE(runningState->ui.controllerConnected);
     runningState.reset();
-    EXPECT_FALSE(observed.expired());
+    EXPECT_TRUE(observed.expired());
 
     release.reset();
     ASSERT_EQ(WaitForSingleObject(worker.get(), 2000), WAIT_OBJECT_0);
     ASSERT_EQ(latePost.wait_for(0s), std::future_status::ready);
     EXPECT_FALSE(latePost.get());
-    const auto stoppedState = observed.lock();
-    ASSERT_TRUE(stoppedState);
-    EXPECT_FALSE(stoppedState->ui.controllerConnected.load());
-    EXPECT_FALSE(stoppedState->ui.showMenu.load());
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK);
 }

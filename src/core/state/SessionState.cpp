@@ -13,5 +13,3 @@ namespace {
 SessionState::SessionState(std::string initialPrimaryId)
     : liveMatch(std::make_shared<LiveMatchStore>(InitialMatch(std::move(initialPrimaryId)))),
       mailbox(std::make_shared<SessionMailbox>()) {}
-
-SessionState::~SessionState() = default;

@@ -13,7 +13,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "core/config/StatsApiIni.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "network/mmr/MmrService.hpp"
@@ -28,7 +28,7 @@
 
 using namespace RmlUiDetail;
 
-RmlUiController::RmlUiController(std::shared_ptr<SessionState> state,
+RmlUiController::RmlUiController(std::shared_ptr<UiState> state,
                                  std::shared_ptr<DatabaseManager> dbManager,
                                  std::shared_ptr<AccountManagerService> accounts,
                                  std::shared_ptr<RemoteConfig> remoteConfig,
@@ -38,7 +38,7 @@ RmlUiController::RmlUiController(std::shared_ptr<SessionState> state,
     : m_state(std::move(state)), m_dbManager(std::move(dbManager)), m_accountsService(std::move(accounts)),
       m_accountClient(std::move(accountClient)), m_remoteConfig(std::move(remoteConfig)), m_tournamentService(std::move(tournamentService)), m_telemetry(std::move(telemetry)),
       m_systemInterface(nullptr) {
-    if (m_state) m_lastShowMenu = m_state->ui.showMenu.load();
+    if (m_state) m_lastShowMenu = m_state->ui.showMenu;
 }
 
 RmlUiController::~RmlUiController() {
@@ -186,7 +186,7 @@ void RmlUiController::Resize(int width, int height, float dpiScale) {
     if (sizeChanged) {
         m_renderDirty = true;
         m_settingsPositioned = false;
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
     }
 }
 
@@ -319,7 +319,7 @@ bool RmlUiController::WantsInteraction() const {
     // becomes interactive while Settings/layout editing is open; otherwise
     // mouse input must continue through to Rocket League. Second-monitor mode
     // is a normal interactive window. RmlUi hover state must not override this.
-    return m_state->ui.showMenu.load() || m_state->ui.dashboardLayoutEditMode.load() ||
+    return m_state->ui.showMenu || m_state->ui.dashboardLayoutEditMode ||
            m_config.second_monitor_mode || m_layoutDrag.m_drag.kind != DragKind::None || WantsAttention();
 }
 
@@ -347,10 +347,10 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
 
     SnapshotState();
 
-    const bool settingsOpen = m_state && m_state->ui.showMenu.load();
+    const bool settingsOpen = m_state && m_state->ui.showMenu;
     if (!m_lastShowMenu && settingsOpen) {
         ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
-            m_state, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::SettingsOpened);
+            m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::SettingsOpened);
         CheckStatsApi(false, false);
         UpdateInputCapture();
     } else if (m_lastShowMenu && !settingsOpen) {
@@ -374,7 +374,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     const int64_t nowMs = SteadyNowMs();
     if (m_state && nowMs >= m_nextUpdateCheckPollMs && Config::HasCurrentConsent(m_config)) {
         ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
-            m_state, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Periodic);
+            m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Periodic);
         // The launcher applies the one-hour success interval and a shorter retry
         // delay after failures. Poll the gate once per minute instead of every frame.
         m_nextUpdateCheckPollMs = nowMs + 60 * 1000;
@@ -442,7 +442,7 @@ void RmlUiController::SnapshotState() {
             m_snap.live = std::move(liveSnap);
             if (m_snap.live->hideOverlaySequence > m_lastHideOverlaySequence) {
                 m_lastHideOverlaySequence = m_snap.live->hideOverlaySequence;
-                m_state->ui.showOverlay.store(false, std::memory_order_relaxed);
+                m_state->SetOverlayVisible(false);
             }
             const bool currentSummary = m_snap.live->summaryMatchGeneration == m_snap.live->activeMatchGeneration;
             if (m_snap.live->summarySequence > m_lastSummarySequence) {
@@ -538,7 +538,7 @@ void RmlUiController::SnapshotState() {
         auto lifetime = m_dbManager->LifetimeMmrModel().Use(LifetimeMmrKey::View{graphOwner, playlist});
         if (lifetime.revision != m_snap.lifetimeMmr.revision) {
             const auto count = lifetime.value ? static_cast<int>(lifetime.value->ratings.size()) : 0;
-            m_state->ui.lifetimeGraphPointCount.store(count, std::memory_order_relaxed);
+            m_state->ui.lifetimeGraphPointCount = count;
             m_snap.lifetimeMmr = std::move(lifetime);
         }
         if (!m_playerNotesRequested) {
@@ -590,7 +590,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         }
     }
     if (m_onboarding.IsVisible() && m_state &&
-        m_state->ui.statsApiConnected.load(std::memory_order_relaxed) != m_lastStatsApiConnected) {
+        m_state->status->statsApiConnected.load(std::memory_order_relaxed) != m_lastStatsApiConnected) {
         RefreshOnboarding();
     }
     // Do not replace DOM while a pointer target is active, but keep safe leaf
@@ -607,15 +607,15 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     m_deferredSelectRebuild = false;
 
     const int64_t nowMs = SteadyNowMs();
-    const bool showMenu = m_state && m_state->ui.showMenu.load(std::memory_order_relaxed);
-    const bool showOverlay = m_state && m_state->ui.showOverlay.load(std::memory_order_relaxed);
-    const bool showSession = m_state && m_state->ui.showSessionView.load(std::memory_order_relaxed);
+    const bool showMenu = m_state && m_state->ui.showMenu;
+    const bool showOverlay = m_state && m_state->ui.showOverlay;
+    const bool showSession = m_state && m_state->ui.showSessionView;
     const int64_t summaryEndMs = MatchSummaryEndMs(nowMs);
     const bool showSummary = summaryEndMs != 0;
-    const bool dashboardEdit = m_state && m_state->ui.dashboardLayoutEditMode.load(std::memory_order_relaxed);
+    const bool dashboardEdit = m_state && m_state->ui.dashboardLayoutEditMode;
     const bool editMode = dashboardEdit;
-    const bool showGraphView = m_state && m_state->ui.showGraphView.load(std::memory_order_relaxed);
-    const bool h2hExpanded = m_state && m_state->ui.h2hExpanded.load(std::memory_order_relaxed);
+    const bool showGraphView = m_state && m_state->ui.showGraphView;
+    const bool h2hExpanded = m_state && m_state->ui.h2hExpanded;
     const OverlayLayout::VisibilityState visState =
         OverlayLayout::SnapshotVisibilityState(*m_snap.live, showOverlay, editMode);
 
@@ -639,7 +639,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showSession));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showSummary));
     if (showSummary && m_state) {
-        HashAppend(runtimeStructuralHash, m_state->ui.replayUploadVersion.load(std::memory_order_relaxed));
+        HashAppend(runtimeStructuralHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
     }
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(dashboardEdit));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showGraphView));
@@ -660,13 +660,13 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     }
     if (m_state && m_config.second_monitor_mode) {
         HashAppend(runtimeStructuralHash, m_remoteConfig ? m_remoteConfig->Version() : 0);
-        const bool updateAvailable = m_state->ui.updateAvailable.load(std::memory_order_relaxed);
+        const bool updateAvailable = m_state->status->updateAvailable.load(std::memory_order_relaxed);
         HashAppend(runtimeStructuralHash, static_cast<uint64_t>(updateAvailable));
-        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->ui.updateDownloading.load(std::memory_order_relaxed)));
-        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->ui.updateDownloadFailed.load(std::memory_order_relaxed)));
+        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->ui.updateDownloading));
+        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->status->updateDownloadFailed.load(std::memory_order_relaxed)));
         if (updateAvailable) {
-            std::lock_guard lock(m_state->ui.updateMutex);
-            HashAppend(runtimeStructuralHash, m_state->ui.updateAvailableVersion);
+            std::lock_guard lock(m_state->status->updateMutex);
+            HashAppend(runtimeStructuralHash, m_state->status->updateAvailableVersion);
         }
     }
 
@@ -762,33 +762,32 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         HashAppend(settingsHash, m_themeEditor.m_editColorKey);
         HashAppend(settingsHash, m_statsApiPathError);
         if (m_state) {
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.updateChecked.load(std::memory_order_relaxed)));
-            const bool updateAvailable = m_state->ui.updateAvailable.load(std::memory_order_relaxed);
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateChecked.load(std::memory_order_relaxed)));
+            const bool updateAvailable = m_state->status->updateAvailable.load(std::memory_order_relaxed);
             HashAppend(settingsHash, static_cast<uint64_t>(updateAvailable));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.updateDownloading.load(std::memory_order_relaxed)));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.updateDownloadFailed.load(std::memory_order_relaxed)));
-            const bool controllerConnected = m_state->ui.controllerConnected.load(std::memory_order_relaxed);
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.updateDownloading));
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateDownloadFailed.load(std::memory_order_relaxed)));
+            const bool controllerConnected = m_state->ui.controllerConnected;
             HashAppend(settingsHash, static_cast<uint64_t>(controllerConnected));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.controllerIsGameController.load(std::memory_order_relaxed)));
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.controllerIsGameController));
             const bool capturing = m_inputCaptureService.IsCapturing();
             if (capturing)
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastKeyboardKeyPressed.load(std::memory_order_relaxed))));
+                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastKeyboardKeyPressed)));
             if (capturing || (controllerConnected && m_settingsPage == SettingsPage::Controls)) {
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastControllerButtonPressed.load(std::memory_order_relaxed))));
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastRawControllerButtonPressed.load(std::memory_order_relaxed))));
+                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastControllerButtonPressed.load())));
+                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastRawControllerButtonPressed.load())));
             }
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.statsApiChecked.load(std::memory_order_relaxed)));
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiChecked.load(std::memory_order_relaxed)));
             if (updateAvailable) {
-                std::lock_guard lock(m_state->ui.updateMutex);
-                HashAppend(settingsHash, m_state->ui.updateAvailableVersion);
+                std::lock_guard lock(m_state->status->updateMutex);
+                HashAppend(settingsHash, m_state->status->updateAvailableVersion);
             }
             if (controllerConnected) {
-                std::lock_guard lock(m_state->ui.controllerDebugMutex);
                 HashAppend(settingsHash, m_state->ui.controllerDebugName);
             }
             {
-                std::lock_guard lock(m_state->ui.statsApiMutex);
-                const auto& result = m_state->ui.statsApiResult;
+                std::lock_guard lock(m_state->status->statsApiMutex);
+                const auto& result = m_state->status->statsApiResult;
                 HashAppend(settingsHash, static_cast<uint64_t>(result.status));
                 HashAppend(settingsHash, result.path);
                 HashAppend(settingsHash, result.message);
@@ -802,8 +801,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
             HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
         }
         if (m_settingsPage == SettingsPage::Replays && m_state) {
-            HashAppend(settingsHash, m_state->ui.replayUploadVersion.load(std::memory_order_relaxed));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.ballchasingTokenRejected.load(std::memory_order_relaxed)));
+            HashAppend(settingsHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->ballchasingTokenRejected.load(std::memory_order_relaxed)));
         }
         if (m_settingsPage == SettingsPage::Accounts || m_settingsPage == SettingsPage::Ranks) {
             HashAppend(settingsHash, m_accountsService ? m_accountsService->Version() : 0);
@@ -878,7 +877,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
     const bool recentMatchesChanged = force || m_lastRenderedRecentMatchesRevision != m_snap.recentMatchesRevision;
     const bool accountStatsChanged = force || m_lastRenderedAccountStatsRevision != accountStatsRevision;
-    const int graphOffset = m_state->ui.graphOffset.load(std::memory_order_relaxed);
+    const int graphOffset = m_state->ui.graphOffset;
     const auto rosterCategory = m_state->ui.rosterMmrCategory;
     const auto graphCategory = m_state->ui.graphMmrCategory;
     const auto rankProgressCategory = m_state->ui.rankProgressMmrCategory;
@@ -1083,8 +1082,8 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         // A graph shown inside the floating session card is not one of the normal
         // layout widgets. It changes only on graph/history navigation, never on each
         // telemetry packet.
-        const bool sessionViewVisible = m_state->ui.showSessionView.load(std::memory_order_relaxed);
-        const bool sessionGraphVisible = m_state->ui.showGraphView.load(std::memory_order_relaxed);
+        const bool sessionViewVisible = m_state->ui.showSessionView;
+        const bool sessionGraphVisible = m_state->ui.showGraphView;
         const bool sessionViewStructureChanged = graphCategoryChanged ||
                                                  (sessionGraphVisible && (historyChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged));
         if (sessionViewVisible && (m_liveDomNeedsPrime || sessionViewStructureChanged)) {
@@ -1293,7 +1292,7 @@ void RmlUiController::RefreshTournaments(bool force) {
         m_lastTournamentWinAt = 0;
         m_tournamentAdvancedSlot = 0;
     }
-    m_tournamentReminder.Observe(now, m_state && !m_tournamentPlayer.empty() && m_state->ui.statsApiConnected.load(std::memory_order_relaxed), officialMatch,
+    m_tournamentReminder.Observe(now, m_state && !m_tournamentPlayer.empty() && m_state->status->statsApiConnected.load(std::memory_order_relaxed), officialMatch,
                                  officialMatch ? std::string_view(live->matchGuid) : std::string_view{});
     if (officialMatch && live->matchFinalized && live->localPlayerWasActive &&
         (live->matchSummaryMyTeam == 0 || live->matchSummaryMyTeam == 1) &&
@@ -1454,8 +1453,8 @@ bool RmlUiController::CheckStatsApi(bool repair, bool showToast) {
     if (!m_state) return false;
     StatsApiConfig::CheckResult oldResult;
     {
-        std::lock_guard lock(m_state->ui.statsApiMutex);
-        oldResult = m_state->ui.statsApiResult;
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        oldResult = m_state->status->statsApiResult;
     }
     std::string path = m_config.rocket_league_stats_api_config_path;
     if (path.empty()) {
@@ -1472,10 +1471,10 @@ bool RmlUiController::CheckStatsApi(bool repair, bool showToast) {
             }
             return [this, result = std::move(result), showToast] {
                 {
-                    std::lock_guard lock(m_state->ui.statsApiMutex);
-                    m_state->ui.statsApiResult = result;
+                    std::lock_guard lock(m_state->status->statsApiMutex);
+                    m_state->status->statsApiResult = result;
                 }
-                m_state->ui.statsApiChecked.store(true);
+                m_state->status->statsApiChecked.store(true);
                 if (m_telemetry) {
                     if (result.status != StatsApiConfig::Status::Valid) {
                         m_telemetry->RecordSetupFriction(TelemetryManager::Milestone::SetupStatsApiRepairFailed);
@@ -1485,7 +1484,7 @@ bool RmlUiController::CheckStatsApi(bool repair, bool showToast) {
                     }
                 }
                 if (showToast) ShowToast(StatsApiConfig::GetStatusMessage(result.status), result.status != StatsApiConfig::Status::Valid);
-                if (m_state->ui.showMenu.load()) RebuildSettings();
+                if (m_state->ui.showMenu) RebuildSettings();
                 if (m_onboarding.IsVisible()) RefreshOnboarding();
                 if (m_statsApiPrompt == StatsApiPrompt::Repairing) {
                     SetStatsApiPrompt(result.status == StatsApiConfig::Status::Valid ? StatsApiPrompt::Repaired
@@ -1494,17 +1493,17 @@ bool RmlUiController::CheckStatsApi(bool repair, bool showToast) {
             };
         });
         if (started) {
-            std::lock_guard lock(m_state->ui.statsApiMutex);
-            m_state->ui.statsApiResult.message = "Repairing the Stats API config. Approve the Windows prompt if it appears.";
+            std::lock_guard lock(m_state->status->statsApiMutex);
+            m_state->status->statsApiResult.message = "Repairing the Stats API config. Approve the Windows prompt if it appears.";
         }
         return started;
     }
     auto result = StatsApiConfig::VerifyConfig(path, m_config.port);
     {
-        std::lock_guard lock(m_state->ui.statsApiMutex);
-        m_state->ui.statsApiResult = result;
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        m_state->status->statsApiResult = result;
     }
-    m_state->ui.statsApiChecked.store(true);
+    m_state->status->statsApiChecked.store(true);
     if (m_telemetry) m_telemetry->RecordStatsApiCheck(result.status);
     if (showToast) {
         ShowToast(StatsApiConfig::GetStatusMessage(result.status), result.status != StatsApiConfig::Status::Valid);

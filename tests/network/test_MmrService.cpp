@@ -247,7 +247,7 @@ class MmrServiceTest : public ::testing::Test {
         g_mock_custom_api_perform_res = 0;
         sessionState = std::make_shared<SessionState>();
         sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
-        fetcher = std::make_shared<MmrService>(sessionState, accountClient, nullptr, nullptr, FastMmrTimings());
+        fetcher = std::make_shared<MmrService>(sessionState->liveMatch, accountClient, nullptr, nullptr, FastMmrTimings());
         core.emplace(*sessionState);
         ranks.emplace(*core, *sessionState);
         ResetMailbox();
@@ -1500,7 +1500,7 @@ TEST(MmrServicePostMatchTest, KeepsPostMatchRequestBehindRosterRequest) {
     Config::Update([](ConfigData& config) { config.enable_mmr_tracking = true; }, false);
 
     auto state = std::make_shared<SessionState>();
-    MmrService fetcher(state);
+    MmrService fetcher(state->liveMatch);
     fetcher.Enqueue("Steam|123", "Player");
     MMRRequest req{.primaryId = "Steam|123", .matchGuid = "match-guid", .playlist = "2v2"};
     fetcher.EnqueuePostMatch(req);

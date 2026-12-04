@@ -25,7 +25,7 @@ class AccountClient;
 
 #include "core/config/Config.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/game/StatsScope.hpp"
 #include "database/HistoryReadTypes.hpp"
 #include "ui/rml/backend/RmlFileInterface.hpp"
@@ -62,7 +62,7 @@ class RmlUiController final : public Rml::EventListener {
     friend class AccountsViewTest;
 
   public:
-    RmlUiController(std::shared_ptr<SessionState> state,
+    RmlUiController(std::shared_ptr<UiState> state,
                     std::shared_ptr<DatabaseManager> dbManager,
                     std::shared_ptr<AccountManagerService> accounts = nullptr,
                     std::shared_ptr<RemoteConfig> remoteConfig = nullptr,
@@ -349,7 +349,7 @@ class RmlUiController final : public Rml::EventListener {
     bool HandlePromptsAction(const std::string& action, Rml::Element* target);
     bool HandleOnboardingAction(const std::string& action, Rml::Element* target);
 
-    std::shared_ptr<SessionState> m_state;
+    std::shared_ptr<UiState> m_state;
     std::shared_ptr<DatabaseManager> m_dbManager;
     std::shared_ptr<AccountManagerService> m_accountsService;
     std::shared_ptr<AccountClient> m_accountClient;

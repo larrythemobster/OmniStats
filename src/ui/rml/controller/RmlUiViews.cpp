@@ -7,7 +7,7 @@
 bool RmlUiController::WantsAttention() const {
     if (m_insights.IsVisible() || m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
         m_accountPromptPending || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt ||
-        DejaVuPromptReady() || (m_state && m_state->ui.showMenu.load())) return true;
+        DejaVuPromptReady() || (m_state && m_state->ui.showMenu)) return true;
     return m_state && m_state->liveMatch && m_state->liveMatch->GetSnapshot()->recapSequence > m_lastRecapSequence;
 }
 

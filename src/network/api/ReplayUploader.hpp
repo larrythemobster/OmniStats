@@ -10,7 +10,8 @@
 #include <functional>
 #include <optional>
 
-class SessionState;
+class LiveMatchStore;
+struct UiStatus;
 class DatabaseManager;
 class TelemetryManager;
 
@@ -53,7 +54,8 @@ inline constexpr auto kSaveReplayDelay = std::chrono::seconds(3);
 
 class ReplayUploader {
   public:
-    ReplayUploader(std::shared_ptr<SessionState> state = nullptr,
+    ReplayUploader(std::shared_ptr<const LiveMatchStore> live = nullptr,
+                   std::shared_ptr<UiStatus> status = nullptr,
                    std::shared_ptr<DatabaseManager> db = nullptr,
                    std::shared_ptr<TelemetryManager> telemetry = nullptr);
     ~ReplayUploader();
@@ -81,7 +83,8 @@ class ReplayUploader {
     std::function<void()> m_uploadTaskForTests;
     std::function<bool(int, int)> m_saveReplayKeyForTests;
 
-    std::shared_ptr<SessionState> m_state;
+    std::shared_ptr<const LiveMatchStore> m_live;
+    std::shared_ptr<UiStatus> m_status;
     std::shared_ptr<DatabaseManager> m_db;
 
     std::shared_ptr<TelemetryManager> m_telemetry;

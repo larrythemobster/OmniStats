@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 #include "network/DiscordManager.hpp"
-#include "core/state/SessionState.hpp"
-#include <memory>
 
 TEST(DiscordActivityClockTest, ElapsedTimerSurvivesScoreUpdatesAndRestartsOnTransitions) {
     DiscordActivityClock clock;

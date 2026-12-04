@@ -5,7 +5,7 @@ TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersi
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.ResetThemeColors(); c.custom_themes.clear(); c.second_monitor_mode = true; }, false);
     const auto saved = Themes::Read(Config::Read());
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& match) {
         match.myPrimaryId = "Steam|theme";
         match.myTeam = 0;
@@ -19,7 +19,7 @@ TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersi
         player.playlistTiers["2v2"] = player.rankTier;
         match.roster[player.primaryId] = player;
     });
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     SetSettingsPage(controller, 2);
@@ -50,7 +50,7 @@ TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersi
     action("[data-action='theme-revert']");
     EXPECT_TRUE(Themes::Equal(PreviewTheme(controller), light));
     action("[data-theme-id='green']");
-    state->ui.showMenu.store(false);
+    state->ui.showMenu = false;
     controller.Update(Config::Read(), false);
     EXPECT_TRUE(Themes::Equal(PreviewTheme(controller), light));
     EXPECT_TRUE(Themes::Equal(Themes::Read(Config::Read()), light));
@@ -61,8 +61,8 @@ TEST_F(RmlUiControllerStateTest, ThemeImportResetAndSavedThemesPreserveAppliedCo
     if (!warp.Create(800, 600)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.ResetThemeColors(); c.custom_themes.clear(); }, false);
     const auto applied = Themes::Read(Config::Read());
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 800, 600, 1.0f));
     SetSettingsPage(controller, 2);
@@ -124,8 +124,8 @@ TEST_F(RmlUiControllerStateTest, StandardButtonColorsAndIndependentControlStates
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& config) { config.ResetThemeColors(); }, false);
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1));
     SetSettingsPage(controller, 2);
@@ -192,8 +192,8 @@ TEST_F(RmlUiControllerStateTest, AdvancedColorTabsStayHorizontalAndHoverDoesNotD
             config.second_monitor_mode = true;
         },
                        false);
-        auto state = std::make_shared<SessionState>();
-        state->ui.showMenu.store(true);
+        auto state = std::make_shared<UiState>();
+        state->ui.showMenu = true;
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1));
         SetSettingsPage(controller, 2);
@@ -241,7 +241,7 @@ TEST_F(RmlUiControllerStateTest, SharedSurfacesFollowHexSlidersAndPickerWithoutC
     },
                    false);
     const auto saved = Themes::Read(Config::Read());
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& match) {
         match.myPrimaryId = "Steam|theme";
         match.myTeam = 0;
@@ -255,7 +255,7 @@ TEST_F(RmlUiControllerStateTest, SharedSurfacesFollowHexSlidersAndPickerWithoutC
         player.playlistTiers["2v2"] = player.rankTier;
         match.roster[player.primaryId] = player;
     });
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1));
     SetSettingsPage(controller, 2);

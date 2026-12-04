@@ -1,105 +1,15 @@
 #pragma once
-#include "core/state/MatchEvent.hpp"
-#include <string>
-#include <unordered_map>
-#include <mutex>
-#include <shared_mutex>
-#include <atomic>
-#include <vector>
-#include <map>
-#include <array>
+
 #include <memory>
-#include <cstdint>
-#include <cstddef>
-#include <optional>
-#include "core/game/Insights.hpp"
-#include "core/game/MatchAnalytics.hpp"
-#include "core/config/StatsApiConfig.hpp"
-#include "core/state/SessionTypes.hpp"
-#include "database/DatabaseTypes.hpp"
-
-#include "core/state/MatchTypes.hpp"
-
-struct ConfigData;
-struct LiveMatchSnapshot;
-
-// Decomposed state sections
-struct UIState {
-    // Visibility & UI Flags controlled by InputManager/Overlay Settings
-    std::atomic<bool> showOverlay{false}; // Triggered by Tab/LB
-    std::atomic<bool> showMenu{false};    // Triggered by F5
-    MmrCategory rosterMmrCategory = MmrCategory::Best;
-    MmrCategory graphMmrCategory = MmrCategory::TwoVTwo;
-    MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
-
-    // F7 while F8 is active toggles the lifetime MMR graph. It always shows the
-    // latest 25 matches, preserving per-match dots at the overlay's card width.
-    std::atomic<bool> h2hExpanded{false};     // F7: Show live match stats
-    std::atomic<bool> showSessionView{false}; // F8: Show session stats/graph instead of H2H
-    std::atomic<bool> showGraphView{false};
-    std::atomic<int> graphOffset{0};
-    std::atomic<int> lifetimeGraphPointCount{0};
-    bool showLifetimeGraph = false;
-    std::string graphAccount;
-
-    void UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match);
-    void SelectRosterCategory(MmrCategory category, uint64_t matchGeneration);
-    void SelectGraphCategory(MmrCategory category, uint64_t matchGeneration);
-
-    // Dashboard layout edit mode
-    std::atomic<bool> dashboardLayoutEditMode{false};
-
-    // Input debug/capture state (written by InputManager, read by the UI controller)
-    std::atomic<int> lastKeyboardKeyPressed{-1};
-    std::atomic<int> lastControllerButtonPressed{-1};
-    std::atomic<int> lastRawControllerButtonPressed{-1};
-    std::atomic<bool> inputCaptureActive{false};
-    std::atomic<bool> controllerIsGameController{false};
-    std::atomic<bool> controllerConnected{false};
-    // Protected by a simple mutex since std::string isn't atomic
-    mutable std::mutex controllerDebugMutex;
-    std::string controllerDebugName;
-
-    // Background update discovery status. Checks run at startup, periodically,
-    // and when Settings is opened; installing an update remains user-controlled
-    // while the app is already running.
-    std::atomic<bool> updateChecked{false};
-    std::atomic<bool> updateAvailable{false};
-    std::atomic<bool> updateDownloading{false};
-    std::atomic<bool> updateDownloadFailed{false};
-    std::atomic<bool> appExitRequested{false};
-    std::atomic<bool> databaseUpgradeIncomplete{false};
-    mutable std::mutex updateMutex;
-    std::string updateAvailableVersion;
-
-    // Stats API config verification state (set on startup or settings check)
-    mutable std::mutex statsApiMutex;
-    StatsApiConfig::CheckResult statsApiResult;
-    std::atomic<bool> statsApiChecked{false};
-    // True while OmniStats holds an open connection to Rocket League's Stats API socket.
-    std::atomic<bool> statsApiConnected{false};
-    std::atomic<bool> ballchasingTokenRejected{false};
-    mutable std::mutex replayUploadMutex;
-    ReplayUploadStatus replayUploadStatus;
-    std::string lastBallchasingMatchGuid;
-    std::string lastBallchasingUrl;
-    std::atomic<uint64_t> replayUploadVersion{0};
-
-  private:
-    std::optional<uint64_t> m_rosterOverride;
-    std::optional<uint64_t> m_graphOverride;
-    bool m_rankCategoriesInitialized = false;
-};
+#include <string>
 
 class LiveMatchStore;
 class SessionMailbox;
 
-class SessionState : public std::enable_shared_from_this<SessionState> {
+class SessionState {
   public:
-    UIState ui;
     explicit SessionState(std::string initialPrimaryId = {});
-    ~SessionState();
 
-    std::shared_ptr<LiveMatchStore> liveMatch;
+    const std::shared_ptr<LiveMatchStore> liveMatch;
     const std::shared_ptr<SessionMailbox> mailbox;
 };

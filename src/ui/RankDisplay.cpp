@@ -1,9 +1,9 @@
 #include "core/config/Config.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/state/LiveMatchSnapshot.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 
-void UIState::UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match) {
+void UiPresentation::UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match) {
     const auto previousGraph = graphMmrCategory;
     if (!m_rankCategoriesInitialized) {
         if (!m_rosterOverride) rosterMmrCategory = StringToMmrCategory(config.mmr_category);
@@ -35,16 +35,16 @@ void UIState::UpdateRankCategories(const ConfigData& config, const LiveMatchSnap
         if (IsExtraMmrCategory(rankProgressMmrCategory)) rankProgressMmrCategory = MmrCategory::TwoVTwo;
     }
     if (graphMmrCategory == MmrCategory::Best) graphMmrCategory = MmrCategory::TwoVTwo;
-    if (graphMmrCategory != previousGraph) graphOffset.store(0);
+    if (graphMmrCategory != previousGraph) graphOffset = 0;
 }
 
-void UIState::SelectRosterCategory(MmrCategory category, uint64_t matchGeneration) {
+void UiPresentation::SelectRosterCategory(MmrCategory category, uint64_t matchGeneration) {
     rosterMmrCategory = category;
     m_rosterOverride = matchGeneration;
 }
 
-void UIState::SelectGraphCategory(MmrCategory category, uint64_t matchGeneration) {
+void UiPresentation::SelectGraphCategory(MmrCategory category, uint64_t matchGeneration) {
     graphMmrCategory = category;
     m_graphOverride = matchGeneration;
-    graphOffset.store(0);
+    graphOffset = 0;
 }

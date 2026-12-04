@@ -2,7 +2,7 @@
 #include "ui/rml/services/ShortcutBindings.hpp"
 
 TEST_F(RmlUiControllerStateTest, ReplaySavingKeepsInlineLegacySaveReplayBindControl) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     ConfigData config = Config::Read();
     config.auto_save_replays = true;
     config.key_save_replay = 0x52;
@@ -26,7 +26,7 @@ TEST_F(RmlUiControllerStateTest, ReplaySavingKeepsInlineLegacySaveReplayBindCont
 }
 
 TEST_F(RmlUiControllerStateTest, MenuKeyCaptureUpdatesConfigAndControllerSnapshot) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     Config::Update([](ConfigData& c) { c.key_menu = 0x41; });
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
@@ -35,62 +35,62 @@ TEST_F(RmlUiControllerStateTest, MenuKeyCaptureUpdatesConfigAndControllerSnapsho
 
     EXPECT_EQ(Config::Read().key_menu, 0x42);
     EXPECT_EQ(ConfiguredMenuKey(controller), 0x42);
-    EXPECT_FALSE(state->ui.inputCaptureActive.load());
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
 TEST_F(RmlUiControllerStateTest, CapturedKeyChangesOnlySelectedShortcut) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const ConfigData before = Config::Read();
 
     BeginOverlayKeyCapture(controller);
-    EXPECT_TRUE(state->ui.inputCaptureActive.load());
-    state->ui.lastKeyboardKeyPressed.store(VK_F10);
+    EXPECT_TRUE(state->status->inputCaptureActive.load());
+    state->ui.lastKeyboardKeyPressed = VK_F10;
     controller.Update(Config::Read());
 
     const ConfigData after = Config::Read();
     EXPECT_EQ(after.key_overlay, VK_F10);
     EXPECT_EQ(after.key_menu, before.key_menu);
-    EXPECT_FALSE(state->ui.inputCaptureActive.load());
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
 TEST_F(RmlUiControllerStateTest, EscapeCancelsShortcutCaptureWithoutChangingBinding) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const int previous = Config::Read().key_overlay;
 
     BeginOverlayKeyCapture(controller);
-    state->ui.lastKeyboardKeyPressed.store(VK_ESCAPE);
+    state->ui.lastKeyboardKeyPressed = VK_ESCAPE;
     controller.Update(Config::Read());
 
     EXPECT_EQ(Config::Read().key_overlay, previous);
-    EXPECT_FALSE(state->ui.inputCaptureActive.load());
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
 TEST_F(RmlUiControllerStateTest, ClosingSettingsCancelsPendingShortcutWithoutChangingBinding) {
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     const int previous = Config::Read().key_overlay;
 
     BeginOverlayKeyCapture(controller);
-    ASSERT_TRUE(state->ui.inputCaptureActive.load());
-    state->ui.showMenu.store(false);
-    state->ui.lastKeyboardKeyPressed.store(VK_F10);
+    ASSERT_TRUE(state->status->inputCaptureActive.load());
+    state->ui.showMenu = false;
+    state->ui.lastKeyboardKeyPressed = VK_F10;
     controller.Update(Config::Read());
 
-    EXPECT_FALSE(state->ui.inputCaptureActive.load());
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
     EXPECT_EQ(Config::Read().key_overlay, previous);
 }
 
 TEST_F(RmlUiControllerStateTest, RawControllerFallbackOnlyUpdatesSelectedBinding) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const ConfigData before = Config::Read();
 
-    state->ui.controllerIsGameController.store(false);
+    state->ui.controllerIsGameController = false;
     BeginCycleControllerCapture(controller);
-    state->ui.lastRawControllerButtonPressed.store(9);
+    state->status->lastRawControllerButtonPressed.store(9);
     controller.Update(Config::Read());
 
     const ConfigData after = Config::Read();
@@ -98,14 +98,14 @@ TEST_F(RmlUiControllerStateTest, RawControllerFallbackOnlyUpdatesSelectedBinding
     EXPECT_EQ(after.gamepad_cycle_raw_button, 9);
     EXPECT_EQ(after.gamepad_overlay, before.gamepad_overlay);
     EXPECT_EQ(after.gamepad_overlay_raw, before.gamepad_overlay_raw);
-    EXPECT_FALSE(state->ui.inputCaptureActive.load());
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
 TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidateSettings) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
-    state->ui.showMenu.store(true);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
@@ -114,16 +114,16 @@ TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidat
     auto* before = SettingsRoot(controller)->QuerySelector("[data-setting='require_rl_focus']");
     ASSERT_NE(before, nullptr);
 
-    state->ui.lastKeyboardKeyPressed.store('Q');
-    state->ui.lastControllerButtonPressed.store(3);
-    state->ui.lastRawControllerButtonPressed.store(8);
+    state->ui.lastKeyboardKeyPressed = 'Q';
+    state->status->lastControllerButtonPressed.store(3);
+    state->status->lastRawControllerButtonPressed.store(8);
     controller.Update(config, false);
     controller.Render();
     EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-setting='require_rl_focus']"), before);
 
-    state->ui.lastKeyboardKeyPressed.store('Z');
-    state->ui.lastControllerButtonPressed.store(12);
-    state->ui.lastRawControllerButtonPressed.store(20);
+    state->ui.lastKeyboardKeyPressed = 'Z';
+    state->status->lastControllerButtonPressed.store(12);
+    state->status->lastRawControllerButtonPressed.store(20);
     controller.Update(config, false);
     controller.Render();
     EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-setting='require_rl_focus']"), before);
@@ -135,36 +135,36 @@ TEST_F(RmlUiControllerStateTest, EscapeNeutralizesDataBindingBraces) {
 }
 
 TEST_F(RmlUiControllerStateTest, EveryShortcutCanBeCapturedAndClearedAccordingToItsDefinition) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     InputCaptureService capture;
     for (const auto& binding : ShortcutBindings::Keyboard) {
         SCOPED_TRACE(binding.label);
         const auto before = Config::Read();
         capture.BeginCapture(state, binding.target);
-        state->ui.lastKeyboardKeyPressed.store(VK_F10);
+        state->ui.lastKeyboardKeyPressed = VK_F10;
         ASSERT_TRUE(capture.Update(state));
         const auto after = Config::Read();
         for (const auto& other : ShortcutBindings::Keyboard)
             EXPECT_EQ(after.*other.key, other.target == binding.target ? VK_F10 : before.*other.key);
         capture.ClearBind(binding.target);
         EXPECT_EQ(Config::Read().*binding.key, binding.canClear ? -1 : VK_F10);
-        EXPECT_FALSE(state->ui.inputCaptureActive.load());
+        EXPECT_FALSE(state->status->inputCaptureActive.load());
     }
     for (const auto& binding : ShortcutBindings::Controller) {
         SCOPED_TRACE(binding.label);
         const auto before = Config::Read();
         capture.BeginCapture(state, binding.target);
-        state->ui.controllerIsGameController.store(true);
-        state->ui.lastControllerButtonPressed.store(3);
-        state->ui.lastRawControllerButtonPressed.store(9);
+        state->ui.controllerIsGameController = true;
+        state->status->lastControllerButtonPressed.store(3);
+        state->status->lastRawControllerButtonPressed.store(9);
         ASSERT_TRUE(capture.Update(state));
         auto after = Config::Read();
         EXPECT_EQ(after.*binding.button, 3);
         EXPECT_FALSE(after.*binding.raw);
         EXPECT_EQ(after.*binding.rawButton, before.*binding.rawButton);
         capture.BeginCapture(state, binding.target);
-        state->ui.controllerIsGameController.store(false);
-        state->ui.lastRawControllerButtonPressed.store(7);
+        state->ui.controllerIsGameController = false;
+        state->status->lastRawControllerButtonPressed.store(7);
         ASSERT_TRUE(capture.Update(state));
         after = Config::Read();
         EXPECT_TRUE(after.*binding.raw);
@@ -181,6 +181,6 @@ TEST_F(RmlUiControllerStateTest, EveryShortcutCanBeCapturedAndClearedAccordingTo
             EXPECT_EQ(after.*other.raw, before.*other.raw);
             EXPECT_EQ(after.*other.rawButton, before.*other.rawButton);
         }
-        EXPECT_FALSE(state->ui.inputCaptureActive.load());
+        EXPECT_FALSE(state->status->inputCaptureActive.load());
     }
 }

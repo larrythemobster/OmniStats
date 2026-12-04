@@ -5,10 +5,10 @@
 
 #include "core/config/StatsApiConfig.hpp"
 #include "core/session/SessionCore.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiStatus.hpp"
 
-StatsClient::StatsClient(std::shared_ptr<SessionState> state, std::shared_ptr<SessionMailbox> mailbox)
-    : m_state(std::move(state)), m_mailbox(std::move(mailbox)) {
+StatsClient::StatsClient(std::shared_ptr<UiStatus> status, std::shared_ptr<SessionMailbox> mailbox)
+    : m_status(std::move(status)), m_mailbox(std::move(mailbox)) {
     if (auto recPath = TelemetryRecorder::PathFromEnvironment()) m_recorder.emplace(std::move(*recPath));
 }
 
@@ -40,10 +40,10 @@ void StatsClient::RunLoop() {
                     if (auto event = TelemetryEvents::ParseWireLine(line)) m_mailbox->Post(std::move(*event));
                 } catch (const std::exception& e) {
                     std::cout << "[StatsClient] Error processing line: " << e.what() << "\n";
-                } }, [this] { m_state->ui.statsApiConnected.store(true, std::memory_order_relaxed); });
+                } }, [this] { m_status->statsApiConnected.store(true, std::memory_order_relaxed); });
             errorLogged = false;
         } catch (const std::exception& e) {
-            m_state->ui.statsApiConnected.store(false, std::memory_order_relaxed);
+            m_status->statsApiConnected.store(false, std::memory_order_relaxed);
             if (!m_isRunning) break;
             if (!errorLogged) {
                 std::cout << "[StatsClient] Connection error: " << e.what() << " (Suppressing further errors until connected)\n";

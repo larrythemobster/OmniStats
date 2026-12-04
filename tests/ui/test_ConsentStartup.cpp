@@ -28,7 +28,7 @@ namespace {
 
 class ConsentStartupTest : public RmlUiControllerStateTest {
   protected:
-    void SetServices(App& app, const std::shared_ptr<SessionState>& state, const std::shared_ptr<DatabaseManager>& db) {
+    void SetServices(App& app, const std::shared_ptr<UiState>& state, const std::shared_ptr<DatabaseManager>& db) {
         app.m_state = state;
         app.m_dbManager = db;
         app.m_accountClient = std::make_shared<AccountClient>();
@@ -46,18 +46,18 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         auto& db = app.m_dbManager;
         MmrTimings timings;
         timings.postMatchInitialDelay = std::chrono::milliseconds{0};
-        app.m_mmrFetcher = std::make_shared<MmrService>(state, nullptr, nullptr, std::move(tracker), timings);
+        app.m_mmrFetcher = std::make_shared<MmrService>(state->liveMatch, nullptr, nullptr, std::move(tracker), timings);
         app.m_mmrFetcher->Start();
         app.m_accountManager = std::make_shared<AccountManagerService>(db, app.m_mmrFetcher);
         app.m_accountManager->Start();
-        app.m_discordManager = std::make_shared<DiscordManager>(state);
+        app.m_discordManager = std::make_shared<DiscordManager>();
         app.m_sessionCore = std::make_unique<SessionCoreThread>(state, db, app.m_discordManager, app.m_mmrFetcher, app.m_accountManager);
         app.m_sessionCore->Start();
         auto mailbox = app.m_sessionCore->Mailbox();
-        app.m_statsClient = std::make_unique<StatsClient>(state, mailbox);
+        app.m_statsClient = std::make_unique<StatsClient>(state->status, mailbox);
         app.m_inputManager = std::make_unique<InputManager>(state);
         app.m_inputManager->Start();
-        app.m_uploader = std::make_unique<ReplayUploader>(state, db, app.m_telemetryManager);
+        app.m_uploader = std::make_unique<ReplayUploader>(state->liveMatch, state->status, db, app.m_telemetryManager);
         app.m_uploader->Start();
         app.m_overlay = std::make_unique<Overlay>(state);
         return mailbox;
@@ -80,7 +80,7 @@ TEST_F(ConsentStartupTest, AcceptingTermsStartsDatabaseWorkOffRenderThread) {
         // Skip the fallback updater check, which only runs when auto-updates are off.
         c.enable_auto_updates = true;
     });
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     App app;
@@ -115,7 +115,7 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     },
                    false);
     OmniNet::SetTransportForTesting([](const OmniNet::Request&) -> OmniNet::Response { return {.status = 503}; });
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     App app;

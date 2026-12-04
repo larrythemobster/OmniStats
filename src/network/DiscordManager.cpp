@@ -11,8 +11,8 @@
 
 static constexpr uint64_t DISCORD_APP_ID = 1501709499168194590ULL;
 
-DiscordManager::DiscordManager(std::shared_ptr<SessionState> state, std::shared_ptr<TelemetryManager> telemetry)
-    : m_state(std::move(state)), m_telemetry(std::move(telemetry)) {}
+DiscordManager::DiscordManager(std::shared_ptr<TelemetryManager> telemetry)
+    : m_telemetry(std::move(telemetry)) {}
 
 DiscordManager::~DiscordManager() {
     Shutdown();

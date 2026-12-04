@@ -208,7 +208,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-Overlay::Overlay(std::shared_ptr<SessionState> state,
+Overlay::Overlay(std::shared_ptr<UiState> state,
                  std::shared_ptr<DatabaseManager> dbManager,
                  std::shared_ptr<AccountManagerService> accounts,
                  std::shared_ptr<RemoteConfig> remoteConfig,
@@ -277,7 +277,7 @@ void Overlay::UpdateWindowStyle() {
         return;
     }
     const bool interactiveOverlay = m_rmlUi && m_rmlUi->WantsInteraction();
-    m_window->UpdateStyle(m_frameConfig.second_monitor_mode, m_state->ui.showMenu.load() || interactiveOverlay, compositionEnabled);
+    m_window->UpdateStyle(m_frameConfig.second_monitor_mode, m_state->ui.showMenu || interactiveOverlay, compositionEnabled);
 }
 
 int Overlay::SetupWindowPixels(float dp) const {
@@ -308,17 +308,17 @@ void Overlay::RunLoop() {
     bool configDirty = false;
     const auto inputSignature = [this] {
         const auto& ui = m_state->ui;
-        return static_cast<unsigned>(ui.showOverlay.load(std::memory_order_relaxed)) |
-               static_cast<unsigned>(ui.showMenu.load(std::memory_order_relaxed)) << 1 |
-               static_cast<unsigned>(ui.showSessionView.load(std::memory_order_relaxed)) << 2 |
-               static_cast<unsigned>(ui.showGraphView.load(std::memory_order_relaxed)) << 3 |
-               static_cast<unsigned>(ui.h2hExpanded.load(std::memory_order_relaxed)) << 4 |
-               static_cast<unsigned>(ui.dashboardLayoutEditMode.load(std::memory_order_relaxed)) << 5;
+        return static_cast<unsigned>(ui.showOverlay) |
+               static_cast<unsigned>(ui.showMenu) << 1 |
+               static_cast<unsigned>(ui.showSessionView) << 2 |
+               static_cast<unsigned>(ui.showGraphView) << 3 |
+               static_cast<unsigned>(ui.h2hExpanded) << 4 |
+               static_cast<unsigned>(ui.dashboardLayoutEditMode) << 5;
     };
     unsigned lastInputSignature = inputSignature();
 
     while (!done) {
-        if (m_state->ui.appExitRequested.load()) {
+        if (m_state->ui.appExitRequested) {
             std::cout << "[Overlay] Exit requested by external updater.\n";
             break;
         }

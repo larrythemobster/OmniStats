@@ -1,5 +1,5 @@
 #include "ExternalUpdaterLauncher.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/config/AppVersion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include <atomic>
@@ -314,8 +314,8 @@ namespace ExternalUpdaterLauncher {
         return true;
     }
 
-    bool StartBackgroundUpdateCheck(std::shared_ptr<SessionState> state, BackgroundUpdateCheckReason reason) {
-        if (!state) {
+    bool StartBackgroundUpdateCheck(std::shared_ptr<UiStatus> status, BackgroundUpdateCheckReason reason) {
+        if (!status) {
             return false;
         }
 
@@ -343,7 +343,7 @@ namespace ExternalUpdaterLauncher {
             g_updateThread.join();
         }
         try {
-            g_updateThread = std::thread([state = std::move(state)]() {
+            g_updateThread = std::thread([status = std::move(status)]() {
                 std::string latestVersion;
                 const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion);
 
@@ -351,13 +351,13 @@ namespace ExternalUpdaterLauncher {
                     g_lastSuccessfulUpdateCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
                     const bool updateAvailable = result == UpdateCheckResult::UpdateAvailable;
                     {
-                        std::lock_guard<std::mutex> lock(state->ui.updateMutex);
-                        state->ui.updateAvailableVersion = updateAvailable ? latestVersion : std::string{};
-                        state->ui.updateAvailable.store(updateAvailable);
+                        std::lock_guard<std::mutex> lock(status->updateMutex);
+                        status->updateAvailableVersion = updateAvailable ? latestVersion : std::string{};
+                        status->updateAvailable.store(updateAvailable);
                     }
-                    state->ui.updateChecked.store(true);
+                    status->updateChecked.store(true);
                     if (!updateAvailable) {
-                        state->ui.updateDownloadFailed.store(false);
+                        status->updateDownloadFailed.store(false);
                     }
                 }
 
@@ -375,32 +375,24 @@ namespace ExternalUpdaterLauncher {
         return true;
     }
 
-    void StartInteractiveUpdate(std::shared_ptr<SessionState> state) {
-        if (!state) {
-            return;
-        }
-
-        bool expected = false;
-        if (!state->ui.updateDownloading.compare_exchange_strong(expected, true)) {
-            std::cout << "[UpdaterLauncher] Update request ignored because one is already active.\n";
-            return;
-        }
-        state->ui.updateDownloadFailed.store(false);
+    void StartInteractiveUpdate(UiState& state) {
+        if (std::exchange(state.ui.updateDownloading, true)) return;
+        state.status->updateDownloadFailed.store(false);
 
         std::string targetVersion;
         {
-            std::lock_guard<std::mutex> lock(state->ui.updateMutex);
-            targetVersion = state->ui.updateAvailableVersion;
+            std::lock_guard<std::mutex> lock(state.status->updateMutex);
+            targetVersion = state.status->updateAvailableVersion;
         }
 
         if (!LaunchUpdateForCurrentApp(targetVersion)) {
-            state->ui.updateDownloading.store(false);
-            state->ui.updateDownloadFailed.store(true);
+            state.ui.updateDownloading = false;
+            state.status->updateDownloadFailed.store(true);
             ShowUpdaterMissingMessage();
             return;
         }
 
-        state->ui.appExitRequested.store(true);
+        state.ui.appExitRequested = true;
     }
 
     bool RepairStatsApiConfig(const std::string& filePath, int expectedPort, std::stop_token stop) {

@@ -3,11 +3,11 @@
 TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalidation) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
 
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
@@ -18,16 +18,16 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
     ASSERT_EQ(SettingsRoot(controller)->GetInnerRML().find("Port does not match OmniStats."), std::string::npos);
 
     {
-        std::lock_guard lock(state->ui.statsApiMutex);
-        state->ui.statsApiResult.status = StatsApiConfig::Status::WrongPort;
-        state->ui.statsApiResult.path = "C:/Games/Rocket League/TAGame/Config/DefaultStatsAPI.ini";
-        state->ui.statsApiResult.message = "Port does not match OmniStats.";
-        state->ui.statsApiResult.expectedPort = 49123;
-        state->ui.statsApiResult.actualPort = 7777;
-        state->ui.statsApiResult.packetSendRate = 30.0f;
-        state->ui.statsApiResult.rlRunning = true;
+        std::lock_guard lock(state->status->statsApiMutex);
+        state->status->statsApiResult.status = StatsApiConfig::Status::WrongPort;
+        state->status->statsApiResult.path = "C:/Games/Rocket League/TAGame/Config/DefaultStatsAPI.ini";
+        state->status->statsApiResult.message = "Port does not match OmniStats.";
+        state->status->statsApiResult.expectedPort = 49123;
+        state->status->statsApiResult.actualPort = 7777;
+        state->status->statsApiResult.packetSendRate = 30.0f;
+        state->status->statsApiResult.rlRunning = true;
     }
-    state->ui.statsApiChecked.store(true);
+    state->status->statsApiChecked.store(true);
 
     controller.Update(config);
     controller.Render();
@@ -66,24 +66,24 @@ TEST_F(RmlUiControllerStateTest, StatsApiRepairRunsOffRenderThreadAndPublishesRe
         c.port = 49123;
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read(), true);
 
     RunStatsApiCheck(controller, true);
     {
-        std::lock_guard lock(state->ui.statsApiMutex);
-        EXPECT_EQ(state->ui.statsApiResult.message.rfind("Repairing the Stats API config", 0), 0u);
+        std::lock_guard lock(state->status->statsApiMutex);
+        EXPECT_EQ(state->status->statsApiResult.message.rfind("Repairing the Stats API config", 0), 0u);
     }
     for (int i = 0; i < 200 && StatsApiRepairRunning(controller); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     ASSERT_FALSE(StatsApiRepairRunning(controller));
     controller.Update(Config::Read(), false);
     {
-        std::lock_guard lock(state->ui.statsApiMutex);
-        EXPECT_EQ(state->ui.statsApiResult.status, StatsApiConfig::Status::Valid);
+        std::lock_guard lock(state->status->statsApiMutex);
+        EXPECT_EQ(state->status->statsApiResult.status, StatsApiConfig::Status::Valid);
     }
-    EXPECT_TRUE(state->ui.statsApiChecked.load());
+    EXPECT_TRUE(state->status->statsApiChecked.load());
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
@@ -104,18 +104,18 @@ TEST_F(RmlUiControllerStateTest, StartupStatsApiPromptAsksBeforeRepairingAndRepo
         c.check_stats_api_config_on_startup = true;
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     {
-        std::lock_guard lock(state->ui.statsApiMutex);
-        state->ui.statsApiResult = StatsApiConfig::VerifyConfig(ini.string(), 49123);
+        std::lock_guard lock(state->status->statsApiMutex);
+        state->status->statsApiResult = StatsApiConfig::VerifyConfig(ini.string(), 49123);
     }
-    state->ui.statsApiChecked.store(true);
+    state->status->statsApiChecked.store(true);
 
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
     controller.Render();
-    EXPECT_FALSE(state->ui.showMenu.load());
+    EXPECT_FALSE(state->ui.showMenu);
     EXPECT_TRUE(controller.WantsAttention());
 
     auto* fix = PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-fix']");
@@ -146,13 +146,13 @@ TEST_F(RmlUiControllerStateTest, StartupStatsApiPromptCanBeTurnedOff) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.check_stats_api_config_on_startup = true; }, true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     {
-        std::lock_guard lock(state->ui.statsApiMutex);
-        state->ui.statsApiResult.status = StatsApiConfig::Status::DisabledPacketSendRate;
-        state->ui.statsApiResult.path = "C:\\Rocket League\\TAGame\\Config\\DefaultStatsAPI.ini";
+        std::lock_guard lock(state->status->statsApiMutex);
+        state->status->statsApiResult.status = StatsApiConfig::Status::DisabledPacketSendRate;
+        state->status->statsApiResult.path = "C:\\Rocket League\\TAGame\\Config\\DefaultStatsAPI.ini";
     }
-    state->ui.statsApiChecked.store(true);
+    state->status->statsApiChecked.store(true);
 
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));

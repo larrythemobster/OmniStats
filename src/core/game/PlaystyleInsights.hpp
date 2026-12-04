@@ -5,7 +5,8 @@
 #include <string>
 #include <vector>
 
-#include "core/state/SessionState.hpp"
+#include "core/game/Insights.hpp"
+#include "core/state/SessionTypes.hpp"
 
 namespace Playstyle {
 

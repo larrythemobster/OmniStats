@@ -113,8 +113,8 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "position-widget" || action == "overlay-edit-toggle" || action == "finish-position") {
         if (m_state) {
             const bool editing = action != "finish-position";
-            m_state->ui.dashboardLayoutEditMode.store(editing);
-            m_state->ui.showMenu.store(false);
+            m_state->ui.dashboardLayoutEditMode = editing;
+            m_state->ui.showMenu = false;
             if (!editing) Config::RequestSave();
         }
         SetRootRml("settings-root", "");
@@ -239,15 +239,15 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "close-settings") {
         FinishBindCapture();
         if (m_state) {
-            m_state->ui.showMenu.store(false);
+            m_state->ui.showMenu = false;
         }
         SetRootRml("settings-root", "");
         RebuildOverlay();
         if (m_config.second_monitor_mode) RebuildDashboard();
     } else if (action == "open-settings") {
         if (m_state) {
-            m_state->ui.showMenu.store(true);
-            m_state->ui.dashboardLayoutEditMode.store(false);
+            m_state->ui.showMenu = true;
+            m_state->ui.dashboardLayoutEditMode = false;
         }
         RebuildSettings();
         RebuildOverlay();
@@ -270,15 +270,15 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             m_dbManager->AsyncRetryFailedReplayUploads();
         }
         if (m_state) {
-            m_state->ui.ballchasingTokenRejected.store(false);
+            m_state->status->ballchasingTokenRejected.store(false);
         }
         ShowToast("Retrying failed replay uploads.");
         RebuildSettings();
     } else if (action == "update-app") {
         m_showUpdatePrompt = false;
-        if (m_state && !m_state->ui.updateDownloading.load()) ExternalUpdaterLauncher::StartInteractiveUpdate(m_state);
+        if (m_state && !m_state->ui.updateDownloading) ExternalUpdaterLauncher::StartInteractiveUpdate(*m_state);
         if (m_config.second_monitor_mode) RebuildDashboard();
-        if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+        if (m_state && m_state->ui.showMenu) RebuildSettings();
     } else if (action == "dismiss-update") {
         m_showUpdatePrompt = false;
         RebuildDashboard();
@@ -292,12 +292,12 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (!id.empty()) {
             if (m_remoteConfig) m_remoteConfig->DismissAnnouncement(id);
             if (m_config.second_monitor_mode) RebuildDashboard();
-            if (m_state && m_state->ui.showMenu.load()) RebuildSettings();
+            if (m_state && m_state->ui.showMenu) RebuildSettings();
         }
     } else if (action == "dashboard-edit") {
         if (m_state) {
-            const bool enabling = !m_state->ui.dashboardLayoutEditMode.load();
-            m_state->ui.dashboardLayoutEditMode.store(enabling);
+            const bool enabling = !m_state->ui.dashboardLayoutEditMode;
+            m_state->ui.dashboardLayoutEditMode = enabling;
             if (!enabling) Config::RequestSave();
         }
         RebuildDashboard();
@@ -501,7 +501,7 @@ void RmlUiController::HandleInput(Rml::Element* target) {
     if (key == "ballchasing_token") {
         m_pendingBallchasingToken = value;
         Config::Update([&](ConfigData& c) { c.ballchasing_token = value; });
-        if (m_state) m_state->ui.ballchasingTokenRejected.store(false);
+        if (m_state) m_state->status->ballchasingTokenRejected.store(false);
     } else if (key == "statsapi_path") {
         // Validate the completed path on blur, not after each character.
         return;
@@ -550,7 +550,7 @@ void RmlUiController::SelectIdentity(const std::string& primaryId) {
         m_state->mailbox->Post(::SelectIdentity{primaryId});
         m_state->ui.graphAccount.clear();
         if (changed) m_state->ui.showLifetimeGraph = true;
-        m_state->ui.graphOffset.store(0);
+        m_state->ui.graphOffset = 0;
     }
     m_deferredSelectRebuild = true;
 }
@@ -634,7 +634,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         else if (key == "ballchasing_token") {
             c.ballchasing_token = value;
             m_pendingBallchasingToken = value;
-            if (m_state) m_state->ui.ballchasingTokenRejected.store(false);
+            if (m_state) m_state->status->ballchasingTokenRejected.store(false);
         } else if (key == "statsapi_path")
             c.rocket_league_stats_api_config_path = value;
         else if (key.rfind("widget_vis_", 0) == 0 || key.rfind("overlay_vis_", 0) == 0) {
@@ -687,7 +687,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
     if (key == "graph_default_lifetime" && m_state) {
         m_state->ui.showLifetimeGraph = checked;
-        m_state->ui.graphOffset.store(0);
+        m_state->ui.graphOffset = 0;
     }
     m_config = Config::Read();
     if (m_state) m_state->ui.UpdateRankCategories(m_config, *m_state->liveMatch->GetSnapshot());
@@ -706,7 +706,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
 
 void RmlUiController::BeginBindCapture(BindCaptureTarget target) {
     if (!m_state) return;
-    if (m_state->ui.showMenu.load()) m_lastShowMenu = true;
+    if (m_state->ui.showMenu) m_lastShowMenu = true;
     m_inputCaptureService.BeginCapture(m_state, target);
 }
 

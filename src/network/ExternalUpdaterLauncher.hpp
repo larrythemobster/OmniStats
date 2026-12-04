@@ -5,7 +5,8 @@
 
 class TelemetryManager;
 
-class SessionState;
+class UiState;
+struct UiStatus;
 
 namespace ExternalUpdaterLauncher {
 
@@ -17,9 +18,9 @@ namespace ExternalUpdaterLauncher {
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm);
     bool RunStartupUpdateCheck();
-    bool StartBackgroundUpdateCheck(std::shared_ptr<SessionState> state,
+    bool StartBackgroundUpdateCheck(std::shared_ptr<UiStatus> status,
                                     BackgroundUpdateCheckReason reason = BackgroundUpdateCheckReason::Initial);
-    void StartInteractiveUpdate(std::shared_ptr<SessionState> state);
+    void StartInteractiveUpdate(UiState& state);
     // Waits for the elevated updater; returns false if it fails, times out, or `stop` is requested.
     bool RepairStatsApiConfig(const std::string& filePath, int expectedPort, std::stop_token stop);
     bool WaitForRepairProcess(void* processHandle, std::stop_token stop, unsigned long timeoutMs, unsigned long& exitCode);

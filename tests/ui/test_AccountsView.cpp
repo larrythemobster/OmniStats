@@ -13,7 +13,7 @@
 
 #include "core/accounts/AccountManager.hpp"
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "utils/Storage.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
@@ -126,10 +126,10 @@ TEST_F(AccountsViewTest, EmptyStateRenders) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -162,10 +162,10 @@ TEST_F(AccountsViewTest, SingleAccountRenders) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -196,10 +196,10 @@ TEST_F(AccountsViewTest, DetailUsesDisplayLabelForUnnamedAccount) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
     service->Start();
     worker->Drain();
@@ -228,10 +228,10 @@ TEST_F(AccountsViewTest, ManyAccountsRenderAndScroll) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -266,10 +266,10 @@ TEST_F(AccountsViewTest, LongNicknameBounded) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -299,7 +299,7 @@ TEST_F(AccountsViewTest, SortingByPlaylistDescWithMissingValuesLastAndNickname) 
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
@@ -327,7 +327,7 @@ TEST_F(AccountsViewTest, SortingByPlaylistDescWithMissingValuesLastAndNickname) 
     rankB.rankTier = "Champion I";
     db->SaveTrackedAccountRanks(pidB, {rankB}, simulatedTime);
 
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -376,10 +376,10 @@ TEST_F(AccountsViewTest, RenameAndRemoveThroughClicks) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -437,10 +437,10 @@ TEST_F(AccountsViewTest, ActiveAccountHighlighting) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -471,7 +471,7 @@ TEST_F(AccountsViewTest, StaleDataLabelAfterClockAdvance) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
@@ -483,7 +483,7 @@ TEST_F(AccountsViewTest, StaleDataLabelAfterClockAdvance) {
     rank.mmr = 1000;
     db->SaveTrackedAccountRanks(pid, {rank}, simulatedTime);
 
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -521,10 +521,10 @@ TEST_F(AccountsViewTest, NoApiBannerWhenProviderUnavailable) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -543,7 +543,7 @@ TEST_F(AccountsViewTest, NoApiBannerWhenProviderUnavailable) {
     ASSERT_NE(openSettingsBtn, nullptr);
     Click(controller, openSettingsBtn);
 
-    EXPECT_TRUE(state->ui.showMenu.load());
+    EXPECT_TRUE(state->ui.showMenu);
 
     service->Stop();
 }
@@ -552,7 +552,7 @@ TEST_F(AccountsViewTest, RefreshFailureStateShowsSavedMmr) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
@@ -565,7 +565,7 @@ TEST_F(AccountsViewTest, RefreshFailureStateShowsSavedMmr) {
     rank.rankTier = "Diamond II";
     db->SaveTrackedAccountRanks(pid, {rank}, simulatedTime);
 
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -599,10 +599,10 @@ TEST_F(AccountsViewTest, OpenCloseRepeatedly) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();
@@ -647,10 +647,10 @@ TEST_F(AccountsViewTest, ReloadUiResourcesPreservesState) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto fetcher = std::make_shared<MmrService>(state);
+    auto fetcher = std::make_shared<MmrService>(state->liveMatch);
     auto service = std::make_shared<AccountManagerService>(db, fetcher, [this]() { return simulatedTime; }, worker);
 
     service->Start();

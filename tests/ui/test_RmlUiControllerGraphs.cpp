@@ -35,7 +35,7 @@ namespace {
 }
 
 TEST_F(RmlUiControllerStateTest, FollowFlagsSelectIndependentRankCategories) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ConfigData config = Config::Read();
     config.mmr_category = "best";
@@ -78,7 +78,7 @@ TEST_F(RmlUiControllerStateTest, CycleOverridesRosterAndGraphUntilTheNextMatch) 
         c.rank_progress_follow_current_playlist = true;
     },
                    false);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const auto ctx = MakeReducerContext();
     state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "first"}, ctx);
@@ -91,12 +91,12 @@ TEST_F(RmlUiControllerStateTest, CycleOverridesRosterAndGraphUntilTheNextMatch) 
     EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
 
-    state->ui.graphOffset.store(5);
+    state->ui.graphOffset = 5;
     state->liveMatch->ApplyEvent(update, ctx);
     controller.Update(Config::Read());
     EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::ThreeVThree);
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
-    EXPECT_EQ(state->ui.graphOffset.load(), 5);
+    EXPECT_EQ(state->ui.graphOffset, 5);
 
     state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "second"}, ctx);
     update.matchGuid = "second";
@@ -104,7 +104,7 @@ TEST_F(RmlUiControllerStateTest, CycleOverridesRosterAndGraphUntilTheNextMatch) 
     controller.Update(Config::Read());
     EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::TwoVTwo);
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::TwoVTwo);
-    EXPECT_EQ(state->ui.graphOffset.load(), 0);
+    EXPECT_EQ(state->ui.graphOffset, 0);
 }
 
 TEST_F(RmlUiControllerStateTest, OnlyPlayableVisiblePlaylistsChangeFollowedCategories) {
@@ -117,7 +117,7 @@ TEST_F(RmlUiControllerStateTest, OnlyPlayableVisiblePlaylistsChangeFollowedCateg
     for (const auto [playlistId, spectator, replay, savedReplay] : {Case{6}, Case{9}, Case{999}, Case{27},
                                                                     Case{11, true}, Case{11, false, true}, Case{11, false, false, true}}) {
         SCOPED_TRACE(playlistId);
-        auto state = std::make_shared<SessionState>();
+        auto state = std::make_shared<UiState>();
         RmlUiController controller(state, nullptr);
         ConfigData config = Config::Read();
         config.graph_mmr_category = "3v3";
@@ -140,7 +140,7 @@ TEST_F(RmlUiControllerStateTest, OnlyPlayableVisiblePlaylistsChangeFollowedCateg
 }
 
 TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ConfigData config = Config::Read();
     config.auto_switch_mmr_category = true;
@@ -159,21 +159,21 @@ TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
 }
 
 TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto telemetry = std::make_shared<TelemetryManager>();
-    state->ui.showSessionView.store(true);
+    state->ui.showSessionView = true;
     RmlUiController controller(state, nullptr);
     for (bool lifetime : {false, true}) {
         SCOPED_TRACE(lifetime);
         Config::Update([=](ConfigData& c) { c.graph_default_lifetime = lifetime; }, false);
-        state->ui.graphOffset.store(10);
+        state->ui.graphOffset = 10;
         const auto expand = [&] {
             DispatchGraphHotKey(state, InputManager::HotKeyExpand, telemetry);
             controller.Update(Config::Read());
             return RenderSessionView(controller);
         };
         EXPECT_NE(expand().find(lifetime ? "LIFETIME MMR" : "SESSION MMR"), std::string::npos);
-        EXPECT_EQ(state->ui.graphOffset.load(), 0);
+        EXPECT_EQ(state->ui.graphOffset, 0);
         EXPECT_TRUE(telemetry->HasMilestone(TelemetryManager::Milestone::MmrGraphView));
         EXPECT_NE(expand().find(lifetime ? "SESSION MMR" : "LIFETIME MMR"), std::string::npos);
         const auto stats = expand();
@@ -184,7 +184,7 @@ TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
 }
 
 TEST_F(RmlUiControllerStateTest, GraphCategoryChangeClearsThePreviousLifetimeSeries) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1200};
@@ -211,7 +211,7 @@ TEST_F(RmlUiControllerStateTest, GraphCategoryChangeClearsThePreviousLifetimeSer
 }
 
 TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNavigationControls) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
 
     // Session Graph empty state
@@ -236,7 +236,7 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatchesWithPanButtonsOnly) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->ui.showLifetimeGraph = true;
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
     auto db = std::make_shared<DatabaseManager>();
@@ -267,11 +267,11 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     EXPECT_EQ(html.find(baseline, baselinePos + baseline.size()), std::string::npos);
     EXPECT_EQ(html.find("class='graph-line baseline'"), std::string::npos);
     DispatchGraphHotKey(state, InputManager::HotKeyPanLeft);
-    EXPECT_EQ(state->ui.graphOffset.load(), 5);
+    EXPECT_EQ(state->ui.graphOffset, 5);
 }
 
 TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlaylist) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f}, 1200, "Champion II Div I");
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
@@ -297,7 +297,7 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
 }
 
 TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SeedGraph(*state, "2v2", {1009.0f}, 1009, "");
     SeedSessionMmr(*state, [](auto& history) { history.playlists["2v2"].initialMmr = 1000; });
     RmlUiController controller(state, nullptr);
@@ -328,7 +328,7 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
 }
 
 TEST_F(RmlUiControllerStateTest, MmrGraphOmitsRankLinesWithoutATableAndExplainsEmptyHistory) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SeedGraph(*state, "casual", {900.0f, 910.0f}, 910, "");
     state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     RmlUiController controller(state, nullptr);
@@ -351,7 +351,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         config.dashboard_layout = DashboardLayout::DefaultLayout();
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     std::vector<float> ratings;
     for (int i = 0; i < 40; ++i)
         ratings.push_back(800.0f + i * 2.0f);
@@ -378,7 +378,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     ASSERT_NE(newer, nullptr);
     EXPECT_TRUE(newer->HasAttribute("disabled"));
     Click(controller, newer);
-    EXPECT_EQ(state->ui.graphOffset.load(), 0);
+    EXPECT_EQ(state->ui.graphOffset, 0);
 
     for (int offset : {5, 10, 15}) {
         auto* older = DashboardRoot(controller)->QuerySelector("[data-action='graph-pan-older']");
@@ -387,13 +387,13 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         Click(controller, older);
         controller.Update(Config::Read());
         controller.Render();
-        EXPECT_EQ(state->ui.graphOffset.load(), offset);
+        EXPECT_EQ(state->ui.graphOffset, offset);
     }
     auto* older = DashboardRoot(controller)->QuerySelector("[data-action='graph-pan-older']");
     ASSERT_NE(older, nullptr);
     EXPECT_TRUE(older->HasAttribute("disabled"));
     Click(controller, older);
-    EXPECT_EQ(state->ui.graphOffset.load(), 15);
+    EXPECT_EQ(state->ui.graphOffset, 15);
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllowsTemporaryOverride) {
@@ -408,8 +408,8 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
             WidgetSettings::SetEnabled(c, DashboardLayout::WidgetId::MmrGraph, dashboard, true, 1280, 900);
         },
                        false);
-        auto state = std::make_shared<SessionState>();
-        state->ui.showMenu.store(true);
+        auto state = std::make_shared<UiState>();
+        state->ui.showMenu = true;
         state->liveMatch->SetLocalPrimaryId("Steam|graph");
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
@@ -430,14 +430,14 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
 
         auto* toggle = SettingsRoot(controller)->QuerySelector("[data-setting='graph_default_lifetime']");
         ASSERT_NE(toggle, nullptr);
-        state->ui.graphOffset.store(10);
+        state->ui.graphOffset = 10;
         Rml::Dictionary parameters;
         parameters["checked"] = true;
         toggle->DispatchEvent("change", parameters);
         controller.Update(Config::Read());
         controller.Render();
         EXPECT_TRUE(Config::Read().graph_default_lifetime);
-        EXPECT_EQ(state->ui.graphOffset.load(), 0);
+        EXPECT_EQ(state->ui.graphOffset, 0);
         EXPECT_NE(graphRoot()->GetInnerRML().find("1510 MMR"), std::string::npos);
         EXPECT_EQ(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);
 
@@ -473,7 +473,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
 }
 
 TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -499,7 +499,7 @@ TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
 TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1100, 620));
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1100, 620, 1.0f));
     ConfigData config = Config::Read();
@@ -595,7 +595,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
         c.dashboard_layout = DashboardLayout::DefaultLayout();
     },
                    false);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f}, 1200, "Champion II Div I");
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 1000, 1.0f));
@@ -653,7 +653,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
 }
 
 TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdentity) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|A"; }, false);
     state->liveMatch->SetLocalPrimaryId("Steam|A");
     SeedSessionMmr(*state, [](auto& h) {
@@ -699,7 +699,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
         c.dashboard_layout = DashboardLayout::DefaultLayout();
     },
                    false);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SeedGraph(*state, "2v2", {1180.0f, 1190.0f}, 1190, "");
     SeedGraph(*state, "1v1", {1010.0f, 1020.0f}, 1020, "");
     RmlUiController controller(state, nullptr);
@@ -740,7 +740,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConfirmedRecovery) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
     state->ui.showLifetimeGraph = true;
     auto db = std::make_shared<DatabaseManager>();

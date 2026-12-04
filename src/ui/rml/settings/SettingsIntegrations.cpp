@@ -7,7 +7,7 @@
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "network/api/AccountClient.hpp"
@@ -101,7 +101,7 @@ std::string SettingsPages::RenderAccounts(
 
 std::string SettingsPages::RenderReplays(
     const ConfigData& config, const std::string& pendingToken, bool showToken,
-    const std::shared_ptr<SessionState>& state, BindCaptureTarget bindCaptureTarget) {
+    const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget) {
     const std::string tokenToUse = pendingToken.empty() && !config.ballchasing_token.empty() ? config.ballchasing_token : pendingToken;
     std::ostringstream out;
     out << SectionStart("Ballchasing uploads")
@@ -109,7 +109,7 @@ std::string SettingsPages::RenderReplays(
         << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>API token</div></div><div class='row gap-sm'><input type='" << (showToken ? "text" : "password") << "' class='text' data-setting='ballchasing_token' value='" << Escape(tokenToUse) << "'/><button class='ghost' data-action='toggle-token'>" << (showToken ? "Hide" : "Show") << "</button></div></div>";
     if (config.auto_upload_replays && config.ballchasing_token.empty()) {
         out << "<div class='setting-help loss'>Add an API token to start uploading replays.</div>";
-    } else if (config.auto_upload_replays && state && state->ui.ballchasingTokenRejected.load()) {
+    } else if (config.auto_upload_replays && state && state->status->ballchasingTokenRejected.load()) {
         out << "<div class='setting-help loss'>Ballchasing rejected this token. Uploads are paused until you enter a valid one.</div>";
     }
 
@@ -123,8 +123,8 @@ std::string SettingsPages::RenderReplays(
     if (state) {
         ReplayUploadStatus status;
         {
-            std::lock_guard lock(state->ui.replayUploadMutex);
-            status = state->ui.replayUploadStatus;
+            std::lock_guard lock(state->status->replayUploadMutex);
+            status = state->status->replayUploadStatus;
         }
         if (config.auto_upload_replays || status.uploadedToday > 0 || status.retrying > 0 || status.failed > 0) {
             out << "<div class='setting-row'><div class='setting-info'>"

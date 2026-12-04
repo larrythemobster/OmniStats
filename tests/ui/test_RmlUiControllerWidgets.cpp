@@ -2,7 +2,7 @@
 #include "core/reducer/TelemetryReducer.hpp"
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLoadingOrEmpty) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.sessionTotals.wins = 3;
         ms.sessionTotals.losses = 2;
@@ -24,7 +24,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWithTheSavedRating) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     state->liveMatch->SetLocalPrimaryId("Steam|A");
@@ -77,7 +77,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
 }
 
 TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     ConfigData config = Config::Read();
     config.show_session_mmr_change = true;
     state->liveMatch->Update([](MatchState& ms) {
@@ -93,7 +93,7 @@ TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {
 }
 
 TEST_F(RmlUiControllerStateTest, CompactSessionUsesFinalizedDemoTotalsOnly) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.sessionTotals.demos = 3;
         ms.currentMatch.demosSelf = 2;
@@ -126,7 +126,7 @@ TEST_F(RmlUiControllerStateTest, TelemetryUpdatesBoundTextWithoutRebuildingWidge
             if (widget.id == DashboardLayout::WidgetId::DemoTracker) widget.zone = DashboardLayout::Zone::Right;
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.currentMatch.demosSelf = 2;
         ms.currentMatch.demoedSelf = 1;
@@ -172,7 +172,7 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     EXPECT_STREQ(RmlUiController::DemoKdClass(1, 0), "muted");
 
     // 2. A 0-0 game reads as a losing K/D.
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
     controller.Update(config);
@@ -203,7 +203,7 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
             if (widget.id == DashboardLayout::WidgetId::LiveMatchStats) widget.zone = DashboardLayout::Zone::Left;
     },
                    true);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), false);
@@ -242,7 +242,7 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
 TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), false);
@@ -303,11 +303,11 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
 }
 
 TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabAndHonorsReplayHide) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& ms) {
         ms.inMatch = true;
     });
-    state->ui.showOverlay.store(false);
+    state->SetOverlayVisible(false);
 
     ConfigData config = Config::Read();
     config.show_demo_tracker_overlay = true;
@@ -339,7 +339,7 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
 }
 
 TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurrentMatch) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
     state->liveMatch->Update([nowMs](MatchState& ms) {
         ms.inMatch = true;
@@ -364,7 +364,7 @@ TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurre
 }
 
 TEST_F(RmlUiControllerStateTest, SkippedOverlayResetAndStaleSummaryAreConsumedOnce) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     ConfigData config = Config::Read();
     config.show_match_summary = true;
     RmlUiController controller(state, nullptr);
@@ -379,15 +379,15 @@ TEST_F(RmlUiControllerStateTest, SkippedOverlayResetAndStaleSummaryAreConsumedOn
     });
 
     controller.Update(config, true);
-    EXPECT_FALSE(state->ui.showOverlay.load());
+    EXPECT_FALSE(state->ui.showOverlay);
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
     state->ui.showOverlay = true;
     controller.Update(config);
-    EXPECT_TRUE(state->ui.showOverlay.load());
+    EXPECT_TRUE(state->ui.showOverlay);
 }
 
 TEST_F(RmlUiControllerStateTest, LastGoalSpeedSitsBelowMaxAndFollowsUnitSetting) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ConfigData config = Config::Read();
     config.imperial_units = false;
@@ -413,7 +413,7 @@ TEST_F(RmlUiControllerStateTest, LastGoalSpeedSitsBelowMaxAndFollowsUnitSetting)
 TEST_F(RmlUiControllerStateTest, CompactTournamentCountdownFitsBothSurfaces) {
     WarpDevice warp;
     if (!warp.Create(1000, 500)) GTEST_SKIP() << "WARP not available.";
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1000, 500, 1.0f));
     Tournaments::ScheduleSnapshot snapshot;
@@ -454,7 +454,7 @@ TEST_F(RmlUiControllerStateTest, CompactTournamentCountdownFitsBothSurfaces) {
 }
 
 TEST_F(RmlUiControllerStateTest, RenderFrameRetainsPublishedLiveStateUntilNextUpdate) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     state->liveMatch->Update([](MatchState& match) {
         match.myPrimaryId = "Steam|render";
         match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Player", .team = 0, .mmr = 1200};

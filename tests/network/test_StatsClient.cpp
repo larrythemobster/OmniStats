@@ -3,7 +3,7 @@
 #include "core/session/SessionCore.hpp"
 #include "network/DiscordManager.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/config/Config.hpp"
 #include "core/config/Constants.hpp"
@@ -18,8 +18,8 @@
 #include <thread>
 
 TEST(StatsClientTest, Lifecycle) {
-    auto state = std::make_shared<SessionState>();
-    StatsClient client(state, std::make_shared<SessionMailbox>());
+    auto state = std::make_shared<UiState>();
+    StatsClient client(state->status, std::make_shared<SessionMailbox>());
     client.Start();
     client.Stop();
 }
@@ -81,7 +81,6 @@ TEST(TelemetryEventsTest, IntegerFieldsRejectOutOfRangeValues) {
 
 class MockDiscordManager : public DiscordManager {
   public:
-    MockDiscordManager(std::shared_ptr<SessionState> s) : DiscordManager(s) {}
     void PushPresenceUpdate(const DiscordPresenceSnapshot&) override {
         pushCount++;
         if (onPush) onPush();
@@ -91,15 +90,15 @@ class MockDiscordManager : public DiscordManager {
 };
 
 TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     using namespace std::chrono_literals;
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
-    auto discord = std::make_shared<MockDiscordManager>(state);
+    auto discord = std::make_shared<MockDiscordManager>();
 
     SessionCoreThread core(state, db, discord);
-    StatsClient client(state, core.Mailbox());
+    StatsClient client(state->status, core.Mailbox());
 
     // Setup state
     state->liveMatch->Update([](MatchState& ms) {
@@ -141,9 +140,9 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
 
 TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
     using namespace std::chrono_literals;
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
 
-    auto discord = std::make_shared<MockDiscordManager>(state);
+    auto discord = std::make_shared<MockDiscordManager>();
     SessionCoreThread core(state, nullptr, discord);
 
     const ConfigData backup = Config::Read();
@@ -159,7 +158,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
         disconnectCv.notify_one();
     };
 
-    StatsClient client(state, core.Mailbox());
+    StatsClient client(state->status, core.Mailbox());
 
     // Seed active-match state that must not leak across a socket reconnect.
     state->liveMatch->Update([](MatchState& ms) {
@@ -198,7 +197,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
 }
 
 namespace {
-    void SeedFinishedSession(SessionState& state) {
+    void SeedFinishedSession(UiState& state) {
         state.liveMatch->Update([](MatchState& match) {
             match.sessionTotals.wins = 2;
             match.sessionGamemodes["2v2"] = {2, 0, 2};
@@ -230,7 +229,7 @@ TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     },
                    false);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     SessionCore core(*state);
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -294,7 +293,7 @@ TEST(SessionCoreLifecycle, OnlyFiveConsecutiveErrorsResetWhileGameRuns) {
         config.show_session_recap_on_close = false;
     },
                    false);
-    SessionState state;
+    UiState state;
     SeedFinishedSession(state);
     SessionCore core(state);
     const auto stamp = SessionTimestamp::Now();
@@ -320,12 +319,12 @@ TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {
     },
                    false);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    auto discord = std::make_shared<MockDiscordManager>(state);
+    auto discord = std::make_shared<MockDiscordManager>();
     SessionCoreThread core(state, db, discord);
-    StatsClient client(state, core.Mailbox());
+    StatsClient client(state->status, core.Mailbox());
     SeedFinishedSession(*state);
 
     core.Start();

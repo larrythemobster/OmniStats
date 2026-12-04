@@ -7,7 +7,7 @@
 #include <windows.h>
 
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "ui/window/D3D11Device.hpp"
 #include "ui/window/OverlayWindow.hpp"
 #include "ui/window/TrayIcon.hpp"
@@ -27,7 +27,7 @@ class Overlay {
   public:
     friend LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-    Overlay(std::shared_ptr<SessionState> state,
+    Overlay(std::shared_ptr<UiState> state,
             std::shared_ptr<DatabaseManager> dbManager = nullptr,
             std::shared_ptr<AccountManagerService> accounts = nullptr,
             std::shared_ptr<RemoteConfig> remoteConfig = nullptr,
@@ -60,7 +60,7 @@ class Overlay {
     bool RecreateD3DDevice();
     bool HandleDeviceLost(const char* reason, HRESULT hr);
 
-    std::shared_ptr<SessionState> m_state;
+    std::shared_ptr<UiState> m_state;
     std::shared_ptr<DatabaseManager> m_dbManager;
     std::shared_ptr<AccountManagerService> m_accounts;
     std::shared_ptr<AccountClient> m_accountClient;

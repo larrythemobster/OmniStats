@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include "core/state/SessionState.hpp"
+#include "core/state/SessionTypes.hpp"
 
 namespace OmniStats::MatchCard {
 

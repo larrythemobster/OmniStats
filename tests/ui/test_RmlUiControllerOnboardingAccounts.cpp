@@ -6,7 +6,7 @@ TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.onboarding_completed = false; }, true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -33,7 +33,7 @@ TEST_F(RmlUiControllerStateTest, FirstRunRequiresConsentBeforeSetupCanFinish) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -62,7 +62,7 @@ TEST_F(RmlUiControllerStateTest, ReturningUserReacceptsUpdatedTermsWithoutRerunn
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) { c.terms_accepted_version = "2000-01-01"; }, true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -90,11 +90,11 @@ TEST_F(RmlUiControllerStateTest, AccountLinkPrompt_EligibleExistingUserShowsMenu
                    true);
 
     OmniNet::SetTransportForTesting([](const OmniNet::Request&) { return OmniNet::Response{}; });
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
-    EXPECT_TRUE(state->ui.showMenu.load());
+    EXPECT_TRUE(state->ui.showMenu);
     EXPECT_TRUE(controller.WantsAttention());
     EXPECT_TRUE(controller.WantsInteraction());
     EXPECT_TRUE(Config::Read().account_link_prompt_shown);
@@ -119,11 +119,11 @@ TEST_F(RmlUiControllerStateTest, AccountLinkPrompt_AlreadyLinkedUserIsNotPrompte
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
-    EXPECT_FALSE(state->ui.showMenu.load());
+    EXPECT_FALSE(state->ui.showMenu);
     EXPECT_FALSE(controller.WantsAttention());
     EXPECT_FALSE(Config::Read().account_link_prompt_shown);
 }
@@ -139,11 +139,11 @@ TEST_F(RmlUiControllerStateTest, AccountLinkPrompt_AlreadySeenPromptIsNotPrompte
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
-    EXPECT_FALSE(state->ui.showMenu.load());
+    EXPECT_FALSE(state->ui.showMenu);
     EXPECT_FALSE(controller.WantsAttention());
 }
 
@@ -177,26 +177,26 @@ TEST_F(RmlUiControllerStateTest, AccountLinkPromptWaitsForMigrationAndOffersReco
         c.custom_api_key = "oms_legacy_key";
     });
     account->SyncFromConfig();
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr, nullptr, nullptr, nullptr, nullptr, account);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    EXPECT_FALSE(state->ui.showMenu.load());
+    EXPECT_FALSE(state->ui.showMenu);
     EXPECT_FALSE(Config::Read().account_link_prompt_shown);
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     SetSettingsPage(controller, 4);
     controller.Update(Config::Read(), false);
     controller.Render();
     auto* root = SettingsRoot(controller);
     ASSERT_NE(root, nullptr);
     EXPECT_EQ(root->QuerySelector("[data-action='account-sign-in']"), nullptr);
-    state->ui.showMenu.store(false);
+    state->ui.showMenu = false;
     release.set_value();
     released = true;
-    for (int i = 0; i < 700 && !state->ui.showMenu.load(); ++i) {
+    for (int i = 0; i < 700 && !state->ui.showMenu; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         controller.Update(Config::Read(), false);
     }
-    EXPECT_TRUE(state->ui.showMenu.load());
+    EXPECT_TRUE(state->ui.showMenu);
     EXPECT_TRUE(Config::Read().account_link_prompt_shown);
     controller.Render();
     root = SettingsRoot(controller);
@@ -236,7 +236,7 @@ TEST_F(RmlUiControllerStateTest, RejectedSessionPromptsUntilUserStartsSignIn) {
                    true);
     auto account = std::make_shared<AccountClient>();
     account->SetOpenUrlForTests([](const std::string&) {});
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr, nullptr, nullptr, nullptr, nullptr, account);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), false);
@@ -261,7 +261,7 @@ TEST_F(RmlUiControllerStateTest, RejectedSessionPromptsUntilUserStartsSignIn) {
     CaptureKickoffView(warp, controller, "session-expired-hint.png");
 
     Click(controller, hintSignIn);
-    EXPECT_TRUE(state->ui.showMenu.load());
+    EXPECT_TRUE(state->ui.showMenu);
     for (int i = 0; i < 100 && account->GetStatus().state != AccountAuthState::AwaitingApproval; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     EXPECT_EQ(account->GetStatus().state, AccountAuthState::AwaitingApproval);
@@ -289,7 +289,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_StepsTransitionAndSkip) {
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr, nullptr, nullptr, nullptr, nullptr, account);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -363,7 +363,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_StubBuildHasFourStepsAndSkipsL
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -430,7 +430,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_ConnectLiveRanks_FlowAndFallba
     },
                    true);
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr, nullptr, nullptr, nullptr, nullptr, account);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
@@ -490,7 +490,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_ConnectLiveRanks_SuccessAndExp
     account->SyncFromConfig();
     EXPECT_TRUE(account->IsSignedIn());
 
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr, nullptr, nullptr, nullptr, nullptr, account);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
@@ -519,7 +519,7 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
         c.known_primary_ids = {savedId, liveId};
     },
                    false);
-    auto state = std::make_shared<SessionState>();
+    auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto worker = std::make_shared<WorkQueue>();
@@ -546,7 +546,7 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
     RmlUiController controller(state, nullptr, accounts);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     SetSettingsPage(controller, 4);
-    state->ui.showMenu.store(true);
+    state->ui.showMenu = true;
     controller.Update(Config::Read());
     controller.Render();
 

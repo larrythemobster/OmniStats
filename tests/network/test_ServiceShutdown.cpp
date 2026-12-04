@@ -3,7 +3,7 @@
 #include "../database/TempDirectory.hpp"
 #include "core/accounts/AccountManager.hpp"
 #include "core/config/Config.hpp"
-#include "core/state/SessionState.hpp"
+#include "ui/UiState.hpp"
 #include "core/session/SessionCore.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/DatabaseManager.hpp"
@@ -59,7 +59,7 @@ namespace {
 }
 
 TEST(ServiceShutdown, OverlayDiscardsCompletionWhenStoppingBackgroundWork) {
-    Overlay overlay(std::make_shared<SessionState>());
+    Overlay overlay(std::make_shared<UiState>());
     overlay.ShutdownBackgroundTasks();
     overlay.ShutdownBackgroundTasks();
 
@@ -94,10 +94,10 @@ TEST(ServiceShutdown, UpdaterCanStopWithoutStartingAProcess) {
 }
 
 TEST(ServiceShutdown, StatsAndMmrCanStopBeforeStart) {
-    auto state = std::make_shared<SessionState>();
-    auto mmr = std::make_shared<MmrService>(state);
+    auto state = std::make_shared<UiState>();
+    auto mmr = std::make_shared<MmrService>(state->liveMatch);
     SessionCoreThread core(state, nullptr, nullptr, mmr);
-    StatsClient stats(state, core.Mailbox());
+    StatsClient stats(state->status, core.Mailbox());
     stats.Stop();
     stats.Stop();
     core.Stop();
@@ -126,7 +126,7 @@ TEST(ServiceShutdown, AccountManagerStopsItsQueueBeforeStartAndAfterWork) {
 }
 
 TEST(ServiceShutdown, DiscordCanStopWithoutOpeningSdkIpc) {
-    DiscordManager discord(std::make_shared<SessionState>());
+    DiscordManager discord;
     MeasureStop([&] { discord.Shutdown(); });
     discord.Shutdown();
 }
