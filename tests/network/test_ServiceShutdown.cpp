@@ -4,6 +4,7 @@
 #include "core/accounts/AccountManager.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/SessionState.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/ReaderPool.hpp"
@@ -95,9 +96,12 @@ TEST(ServiceShutdown, UpdaterCanStopWithoutStartingAProcess) {
 TEST(ServiceShutdown, StatsAndMmrCanStopBeforeStart) {
     auto state = std::make_shared<SessionState>();
     auto mmr = std::make_shared<MmrService>(state);
-    StatsClient stats(state, mmr, nullptr);
+    SessionCoreThread core(state, nullptr, nullptr, mmr);
+    StatsClient stats(state, core.Mailbox());
     stats.Stop();
     stats.Stop();
+    core.Stop();
+    core.Stop();
     mmr->Stop();
     mmr->Stop();
 }

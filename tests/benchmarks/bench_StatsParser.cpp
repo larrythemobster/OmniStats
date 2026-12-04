@@ -1,18 +1,7 @@
 #include <benchmark/benchmark.h>
-#include "network/api/StatsClient.hpp"
-#include "core/state/LiveMatchStore.hpp"
-#include "core/state/SessionState.hpp"
-#include "network/mmr/MmrService.hpp"
-#include "database/DatabaseManager.hpp"
-#include <memory>
+#include "network/telemetry/TelemetryEvents.hpp"
 
 static void BM_ParseUpdateState(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(session);
-    auto db = std::make_shared<DatabaseManager>();
-    (void)db->Initialize(":memory:");
-    StatsClient client(session, fetcher, db);
-
     // Simulated Rocket League state update JSON line
     std::string line = R"({
         "Event": "UpdateState",
@@ -44,25 +33,12 @@ static void BM_ParseUpdateState(benchmark::State& state) {
     })";
 
     for (auto _ : state) {
-        client.HandleLine(line);
+        benchmark::DoNotOptimize(TelemetryEvents::ParseWireLine(line));
     }
 }
 BENCHMARK(BM_ParseUpdateState)->Unit(benchmark::kMicrosecond);
 
 static void BM_ParseStatFeed(benchmark::State& state) {
-    auto session = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(session);
-    auto db = std::make_shared<DatabaseManager>();
-    (void)db->Initialize(":memory:");
-    StatsClient client(session, fetcher, db);
-
-    // Preset player in roster
-    session->liveMatch->Update([](MatchState& ms) {
-        ms.roster["steam|123456789"] = PlayerData{
-            .primaryId = "steam|123456789",
-            .name = "Player1",
-            .team = 0};
-    });
 
     std::string line = R"({
         "Event": "StatfeedEvent",
@@ -76,7 +52,7 @@ static void BM_ParseStatFeed(benchmark::State& state) {
     })";
 
     for (auto _ : state) {
-        client.HandleLine(line);
+        benchmark::DoNotOptimize(TelemetryEvents::ParseWireLine(line));
     }
 }
 BENCHMARK(BM_ParseStatFeed)->Unit(benchmark::kMicrosecond);

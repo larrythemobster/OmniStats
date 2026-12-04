@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -22,7 +24,13 @@ namespace database {
         DatabaseJobQueue& operator=(const DatabaseJobQueue&) = delete;
 
         [[nodiscard]] bool Enqueue(std::function<void()> job, Priority priority = Priority::Normal, std::string coalesceKey = {});
-        void StopAndDrain();
+        void StopAndDrain(std::chrono::steady_clock::duration warningAfter = std::chrono::seconds(10));
+        void SuppressRefreshes() {
+            m_suppressRefreshes.store(true, std::memory_order_relaxed);
+        }
+        bool RefreshesSuppressed() const {
+            return m_suppressRefreshes.load(std::memory_order_relaxed);
+        }
 
       private:
         struct Job {
@@ -38,6 +46,8 @@ namespace database {
         std::mutex m_mutex;
         std::condition_variable m_cv;
         bool m_stopping = false;
+        bool m_drained = false;
+        std::atomic<bool> m_suppressRefreshes{false};
         std::jthread m_worker;
     };
 

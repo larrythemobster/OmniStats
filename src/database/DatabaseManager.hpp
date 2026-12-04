@@ -69,6 +69,12 @@ class DatabaseManager {
   public:
     DatabaseManager();
     ~DatabaseManager();
+    void SuppressReadModelRefreshes() {
+        m_jobQueue.SuppressRefreshes();
+    }
+    void StopAndDrain() {
+        m_jobQueue.StopAndDrain();
+    }
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
         auto lock = LockWriter();

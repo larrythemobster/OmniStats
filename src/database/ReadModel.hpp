@@ -64,11 +64,13 @@ namespace database {
 
         template <class Lookup = Key>
         void Invalidate(const Lookup& key) {
+            if (m_queue.RefreshesSuppressed()) return;
             std::lock_guard lock(m_mutex);
             if (m_key && *m_key == key) InvalidateObserved();
         }
 
         void InvalidateAll() {
+            if (m_queue.RefreshesSuppressed()) return;
             std::lock_guard lock(m_mutex);
             if (m_key) InvalidateObserved();
         }

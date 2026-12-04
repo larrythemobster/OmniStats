@@ -3,7 +3,7 @@
 #include "../database/HistoryTestQueries.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
-#include "network/api/StatsClient.hpp"
+#include "core/session/SessionCore.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/http/CurlImpersonate.hpp"
@@ -58,6 +58,29 @@ static CURL* int_mock_easy_init() {
     return reinterpret_cast<CURL*>(1);
 }
 
+namespace {
+    class Pipeline {
+      public:
+        Pipeline(const std::shared_ptr<SessionState>& state,
+                 const std::shared_ptr<MmrService>& mmr,
+                 const std::shared_ptr<DatabaseManager>& db)
+            : m_core(*state), m_state(state), m_mmr(mmr), m_db(db) {}
+
+        void HandleLine(std::string_view line) {
+            auto event = TelemetryEvents::ParseWireLine(line);
+            ASSERT_TRUE(event);
+            EffectRouter::Route(m_core.Process({std::move(*event), SessionTimestamp::Now()}),
+                                m_db, nullptr, m_mmr, nullptr, m_state);
+        }
+
+      private:
+        SessionCore m_core;
+        const std::shared_ptr<SessionState>& m_state;
+        const std::shared_ptr<MmrService>& m_mmr;
+        const std::shared_ptr<DatabaseManager>& m_db;
+    };
+}
+
 class OmniStatsPipelineTest : public ::testing::Test {
   protected:
     void SetUp() override {
@@ -71,7 +94,7 @@ class OmniStatsPipelineTest : public ::testing::Test {
         fetcher = std::make_shared<MmrService>(session);
         db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
-        client = std::make_shared<StatsClient>(session, fetcher, db);
+        client.emplace(session, fetcher, db);
 
         auto curl = fetcher->GetCurlImpersonate();
         ASSERT_NE(curl, nullptr);
@@ -184,7 +207,7 @@ class OmniStatsPipelineTest : public ::testing::Test {
     std::shared_ptr<SessionState> session;
     std::shared_ptr<MmrService> fetcher;
     std::shared_ptr<DatabaseManager> db;
-    std::shared_ptr<StatsClient> client;
+    std::optional<Pipeline> client;
 };
 
 TEST_F(OmniStatsPipelineTest, FullLifecycleMatchFlow) {
@@ -643,7 +666,12 @@ class DestroyedMatchMmrPersistenceTest : public OmniStatsPipelineTest,
 TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedMatch) {
     // The fixture's fetcher has no database; this case needs the post-match rating written.
     fetcher = std::make_shared<MmrService>(session, db);
-    client = std::make_shared<StatsClient>(session, fetcher, db);
+    SessionCoreThread core(session, db, nullptr, fetcher);
+    const auto& mailbox = core.Mailbox();
+    fetcher->SetDestroyedMatchConfirmationCallback([mailbox](DestroyedMatchConfirmed confirmation) {
+        EXPECT_TRUE(mailbox->Post(std::move(confirmation)));
+    });
+    core.Start();
 
     const std::string heroId = "steam|76561198000000001";
     const std::string guid = "destroyed-mmr-persistence-guid";
@@ -654,6 +682,7 @@ TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedM
     ASSERT_TRUE(fetcher->HasPendingDestroyedMatch(guid));
 
     fetcher->ProcessPostMatchResponse(guid, 1209, 51);
+    core.Stop();
     ASSERT_TRUE(WaitForDatabase("destroyed_mmr_persistence_barrier"));
 
     EXPECT_FALSE(fetcher->HasPendingDestroyedMatch(guid));

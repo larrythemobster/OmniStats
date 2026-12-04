@@ -40,6 +40,19 @@ struct ResolvedDestroyedMatch {
     bool won = false;
 };
 
+struct MatchRatingUpdate {
+    std::string matchGuid;
+    std::string primaryId;
+    int mmr = 0;
+    bool estimated = false;
+};
+
+struct DestroyedMatchConfirmed {
+    std::string matchGuid;
+    bool won = false;
+    std::vector<MatchRatingUpdate> ratingUpdates;
+};
+
 struct ConfirmedLocalAccount {
     std::string primaryId;
     std::string name;
@@ -75,6 +88,7 @@ struct SideEffects {
     // Unix time at which a new match lifecycle started; closes the session if it went inactive.
     std::optional<int64_t> closeSessionIfInactiveAtUnix;
     std::optional<SessionRecap> updateSession;
+    std::vector<MatchRatingUpdate> ratingUpdates;
     std::optional<ConfirmedLocalAccount> confirmedLocalAccount;
     // Identity changes: the saved local id (empty clears it) and the account whose MMR history is shown.
     std::optional<std::string> persistLocalPrimaryId;

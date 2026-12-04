@@ -3,7 +3,9 @@
 #include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "core/game/SeasonCalendar.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/state/SessionState.hpp"
+#include "core/state/LiveMatchStore.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/DejaVuImporter.hpp"
@@ -98,6 +100,9 @@ int App::Run() {
         MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_OK | MB_ICONERROR);
         return 1;
     }
+    if (!startupConf.last_primary_id.empty()) {
+        m_state->liveMatch->SetLocalPrimaryId(startupConf.last_primary_id);
+    }
     if (m_dbManager->SchemaUpgradeIncomplete()) {
         std::cerr << "[Database] Schema upgrade incomplete; running on the older schema until the next launch retries it.\n";
         m_state->ui.databaseUpgradeIncomplete.store(true);
@@ -127,21 +132,24 @@ int App::Run() {
     // Start Backend Threads
     m_curlImpersonate = std::make_shared<CurlImpersonate>();
     m_mmrFetcher = std::make_shared<MmrService>(m_state, m_dbManager, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
-    m_mmrFetcher->Start();
 
     m_accountManager = std::make_shared<AccountManagerService>(m_dbManager, m_mmrFetcher);
     m_accountManager->Start();
     m_accountManager->QueueStartupRefresh();
 
-    m_statsClient = std::make_unique<StatsClient>(m_state, m_mmrFetcher, m_dbManager);
-    m_statsClient->SetAccountManager(m_accountManager);
-    m_statsClient->SetTelemetryManager(m_telemetryManager);
-
     if (Config::ReadFlag(&ConfigData::discord_rpc_enabled)) {
         m_discordManager = std::make_shared<DiscordManager>(m_state, m_telemetryManager);
         m_discordManager->Initialize();
-        m_statsClient->SetDiscordManager(m_discordManager);
     }
+    m_sessionCore = std::make_unique<SessionCoreThread>(m_state, m_dbManager, m_discordManager, m_mmrFetcher, m_accountManager);
+    const auto& mailbox = m_sessionCore->Mailbox();
+    m_mmrFetcher->SetDestroyedMatchConfirmationCallback([mailbox](DestroyedMatchConfirmed confirmation) {
+        mailbox->Post(std::move(confirmation));
+    });
+    m_sessionCore->Start();
+    m_mmrFetcher->Start();
+    m_statsClient = std::make_unique<StatsClient>(m_state, mailbox);
+    m_statsClient->SetTelemetryManager(m_telemetryManager);
     m_statsClient->Start();
 
     m_inputManager = std::make_unique<InputManager>(m_state, m_telemetryManager);
@@ -212,6 +220,7 @@ void App::Stop() {
         m_statsClient->Stop();
         std::cout << "[Main] StatsClient stopped.\n";
     }
+    if (m_sessionCore) m_sessionCore->Stop();
     if (m_mmrFetcher) {
         m_mmrFetcher->Stop();
         std::cout << "[Main] MmrService stopped.\n";
@@ -235,6 +244,7 @@ void App::Stop() {
     if (m_remoteConfig) {
         m_remoteConfig->Shutdown();
     }
+    if (m_dbManager) m_dbManager->StopAndDrain();
     if (m_telemetryManager) {
         m_telemetryManager->Shutdown();
         std::cout << "[Main] TelemetryManager stopped.\n";

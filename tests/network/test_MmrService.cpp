@@ -1155,13 +1155,16 @@ TEST_F(MmrServiceTest, WorkerExhaustsThreeStaleResponsesBeforeOneProvisionalPoin
 TEST_F(MmrServiceTest, TrackerDecreaseConfirmsDestroyedMatchLossOnce) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
+        [&](const DestroyedMatchConfirmed& result) {
+            const auto& matchGuid = result.matchGuid;
             const auto published = fetcher->PlaylistMatchPoints("2v2");
             ASSERT_EQ(published.size(), 1u);
             EXPECT_EQ(published[0].matchGuid, matchGuid);
             EXPECT_TRUE(published[0].trackerCovered);
-            fetcher->ResolvePendingDestroyedMatch(matchGuid, won);
-            confirmations.emplace_back(matchGuid, won);
+            fetcher->ResolvePendingDestroyedMatch(matchGuid, result.won);
+            confirmations.emplace_back(matchGuid, result.won);
+            ASSERT_EQ(result.ratingUpdates.size(), 1u);
+            EXPECT_EQ(result.ratingUpdates.front().mmr, 1191);
         });
     EnqueueDestroyedMatch("destroyed-loss", 1200, 50);
 
@@ -1192,8 +1195,8 @@ TEST_F(MmrServiceTest, TrackerDecreaseConfirmsDestroyedMatchLossOnce) {
 TEST_F(MmrServiceTest, TrackerIncreaseConfirmsDestroyedMatchWin) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch("destroyed-win", 1200, 50);
 
@@ -1212,8 +1215,8 @@ TEST_F(MmrServiceTest, TrackerIncreaseConfirmsDestroyedMatchWin) {
 TEST_F(MmrServiceTest, UnpublishedDestroyedMatchRemainsUnconfirmed) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch("unconfirmed-disconnect", 1200, 50);
 
@@ -1235,8 +1238,8 @@ TEST_F(MmrServiceTest, UnpublishedDestroyedMatchRemainsUnconfirmed) {
 TEST_F(MmrServiceTest, PartialSameBaselinePublicationKeepsDestroyedMatchPending) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch(
         "partial-publication-a", 1200, 50);
@@ -1298,8 +1301,8 @@ TEST_F(MmrServiceTest, PartialSameBaselinePublicationKeepsDestroyedMatchPending)
 TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch("catch-up-a", 1200, 11);
     EnqueuePostMatch(
@@ -1328,8 +1331,8 @@ TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
 TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch(
         "score-catch-up-a",
@@ -1354,8 +1357,8 @@ TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
 TEST_F(MmrServiceTest, ImpossibleLowMmrPathDoesNotInferDestroyedLoss) {
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch("low-mmr-unknown", 5, 11);
     EnqueuePostMatch(
@@ -1374,8 +1377,8 @@ TEST_F(MmrServiceTest, ConfirmationDuringNextMatchRefreshesItsPreMatchBaseline) 
     sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
     std::vector<std::pair<std::string, bool>> confirmations;
     fetcher->SetDestroyedMatchConfirmationCallback(
-        [&](const std::string& matchGuid, bool won) {
-            confirmations.emplace_back(matchGuid, won);
+        [&](const DestroyedMatchConfirmed& result) {
+            confirmations.emplace_back(result.matchGuid, result.won);
         });
     EnqueueDestroyedMatch("previous-loss", 1015, 46, "2v2", {1, 2});
     sessionState->liveMatch->Update([](MatchState& ms) {

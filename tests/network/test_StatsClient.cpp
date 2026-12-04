@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "network/api/StatsClient.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "core/session/SessionCore.hpp"
+#include "network/DiscordManager.hpp"
 #include "database/DatabaseManager.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -18,15 +19,9 @@
 
 TEST(StatsClientTest, Lifecycle) {
     auto state = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>();
-    ASSERT_TRUE(db->Initialize(":memory:"));
-
-    StatsClient client(state, fetcher, db);
-
-    EXPECT_NO_THROW(client.Start());
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    EXPECT_NO_THROW(client.Stop());
+    StatsClient client(state, std::make_shared<SessionMailbox>());
+    client.Start();
+    client.Stop();
 }
 
 TEST(TelemetryParserTest, StopInterruptsIdleConnectionAndPreventsLateStart) {
@@ -95,16 +90,16 @@ class MockDiscordManager : public DiscordManager {
     std::atomic<int> pushCount{0};
 };
 
-TEST(StatsClientTest, MatchEndNonBlockingAndDiscordPush) {
+TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     auto state = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(state);
+    using namespace std::chrono_literals;
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     auto discord = std::make_shared<MockDiscordManager>(state);
 
-    StatsClient client(state, fetcher, db);
-    client.SetDiscordManager(discord);
+    SessionCoreThread core(state, db, discord);
+    StatsClient client(state, core.Mailbox());
 
     // Setup state
     state->liveMatch->Update([](MatchState& ms) {
@@ -116,31 +111,40 @@ TEST(StatsClientTest, MatchEndNonBlockingAndDiscordPush) {
         ms.roster["Steam|123"] = PlayerData{.primaryId = "Steam|123", .name = "Me", .team = 0, .mmr = 1000};
     });
 
-    // Send match ended event
-    std::string matchEndedJson = R"({"Event": "MatchEnded", "Data": {"MatchGuid": "test_guid", "WinnerTeamNum": 0}})";
-
-    auto tStart = std::chrono::steady_clock::now();
-    client.HandleLine(matchEndedJson);
-    auto duration = std::chrono::steady_clock::now() - tStart;
-
-    // Verify it returned extremely fast (non-blocking)
-    EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(duration).count(), 50);
-
-    // Verify discord push count is exactly 1
-    EXPECT_EQ(discord->pushCount.load(), 1);
-
-    // Stop client to drain side effects queue
+    asio::io_context io;
+    asio::ip::tcp::acceptor acceptor(io, {asio::ip::address_v4::loopback(), 0});
+    asio::ip::tcp::socket peer(io);
+    static constexpr std::string_view wire =
+        "{\"Event\":\"MatchEnded\",\"Data\":{\"MatchGuid\":\"test_guid\",\"WinnerTeamNum\":0}}\n";
+    acceptor.async_accept(peer, [&](const asio::error_code& error) {
+        if (!error) asio::write(peer, asio::buffer(wire));
+    });
+    std::jthread server([&] { io.run(); });
+    const auto backup = Config::Read();
+    Config::Update([&](ConfigData& c) {
+        c.host = "127.0.0.1";
+        c.port = acceptor.local_endpoint().port();
+    },
+                   false);
+    std::promise<void> pushed;
+    auto completed = pushed.get_future();
+    discord->onPush = [&] { pushed.set_value(); };
+    core.Start();
+    client.Start();
+    EXPECT_EQ(completed.wait_for(2s), std::future_status::ready);
     client.Stop();
+    core.Stop();
+    io.stop();
+    Config::Update([&](ConfigData& c) { c = backup; }, false);
+    EXPECT_TRUE(state->liveMatch->GetSnapshot()->matchFinalized);
 }
 
 TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
     using namespace std::chrono_literals;
     auto state = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(state);
-    auto db = std::make_shared<DatabaseManager>();
-    ASSERT_TRUE(db->Initialize(":memory:"));
 
     auto discord = std::make_shared<MockDiscordManager>(state);
+    SessionCoreThread core(state, nullptr, discord);
 
     const ConfigData backup = Config::Read();
     Config::Update([](ConfigData& c) {
@@ -155,8 +159,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
         disconnectCv.notify_one();
     };
 
-    StatsClient client(state, fetcher, db);
-    client.SetDiscordManager(discord);
+    StatsClient client(state, core.Mailbox());
 
     // Seed active-match state that must not leak across a socket reconnect.
     state->liveMatch->Update([](MatchState& ms) {
@@ -169,6 +172,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
             .primaryId = "Steam|1", .name = "Me", .team = 0};
     });
 
+    core.Start();
     client.Start();
     {
         std::unique_lock lock(disconnectMutex);
@@ -177,6 +181,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
     }
     const auto start = std::chrono::steady_clock::now();
     client.Stop();
+    core.Stop();
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, 500ms);
     RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
@@ -228,10 +233,10 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
                    false);
 
     auto state = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(state);
+    SessionCore core(*state);
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    StatsClient client(state, fetcher, db);
+    const auto stamp = SessionTimestamp::Now();
     SeedFinishedSession(*state);
     ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
         INSERT INTO Matches (id, timestamp, win, match_guid, gamemode)
@@ -245,14 +250,11 @@ TEST(StatsClientTest, ClosingTheGameStartsANewSessionWhenResetIsEnabled) {
     lifetime.Use(LifetimeMmrKey::View{"Steam|1", "2v2"});
     ASSERT_TRUE(WaitFor([&] { return lifetime.Read().state == database::ReadState::Ready; }, std::chrono::seconds(3)));
 
-    client.Start();
-    // With Rocket League running, the reset waits for the fifth disconnect.
-    const bool reset = WaitFor([&] { return state->liveMatch->GetSnapshot()->sessionGeneration != 0; },
-                               std::chrono::seconds(25));
-    client.Stop();
+    auto effects = core.Process({TelemetryDisconnected{.resetSession = true}, stamp});
+    EffectRouter::Route(std::move(effects), db, nullptr, nullptr, nullptr, state);
     Config::Update([backup](ConfigData& c) { c = backup; }, false);
 
-    ASSERT_TRUE(reset);
+    db->StopAndDrain();
     auto snap = state->liveMatch->GetSnapshot();
     EXPECT_EQ(snap->sessionGeneration, 1u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
@@ -276,18 +278,19 @@ TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {
                    false);
 
     auto state = std::make_shared<SessionState>();
-    auto fetcher = std::make_shared<MmrService>(state);
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto discord = std::make_shared<MockDiscordManager>(state);
-    StatsClient client(state, fetcher, db);
-    client.SetDiscordManager(discord);
+    SessionCoreThread core(state, db, discord);
+    StatsClient client(state, core.Mailbox());
     SeedFinishedSession(*state);
 
+    core.Start();
     client.Start();
     const bool disconnected = WaitFor([&] { return discord->pushCount.load() > 0; },
                                       std::chrono::seconds(5));
     client.Stop();
+    core.Stop();
     Config::Update([backup](ConfigData& c) { c = backup; }, false);
 
     ASSERT_TRUE(disconnected);

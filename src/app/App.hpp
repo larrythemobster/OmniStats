@@ -10,6 +10,7 @@ class CurlImpersonate;
 class AccountClient;
 class AccountManagerService;
 class StatsClient;
+class SessionCoreThread;
 class DiscordManager;
 class InputManager;
 class ReplayUploader;
@@ -46,6 +47,7 @@ class App {
     std::shared_ptr<CurlImpersonate> m_curlImpersonate;
     std::shared_ptr<AccountClient> m_accountClient;
     std::shared_ptr<AccountManagerService> m_accountManager;
+    std::unique_ptr<SessionCoreThread> m_sessionCore;
     std::unique_ptr<StatsClient> m_statsClient;
     std::shared_ptr<DiscordManager> m_discordManager;
     std::unique_ptr<InputManager> m_inputManager;

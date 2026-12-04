@@ -220,6 +220,7 @@ namespace TelemetryEvents {
         ClockUpdatedSecondsEvent>;
 
     std::optional<TelemetryEvent> ParseEventFromJson(std::string_view eventName, const std::string& jsonStr);
+    std::optional<TelemetryEvent> ParseWireLine(std::string_view line);
 
 } // namespace TelemetryEvents
 

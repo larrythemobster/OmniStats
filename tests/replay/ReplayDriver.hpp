@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,6 +18,8 @@ namespace omnistats::replay {
         std::string errorMessage;
         std::string goldenJson;
         nlohmann::json goldenObj;
+        std::vector<int64_t> savedMatchEndTimes;
+        std::vector<int64_t> observedEventTimes;
     };
 
     class ReplayDriver {
@@ -30,6 +33,8 @@ namespace omnistats::replay {
             bool resetSessionOnClose = false;
             bool enableMmrTracking = true;
             std::filesystem::path tempDbDirectory;
+            int64_t wallEpochMs = 1700000000000;
+            std::function<void()> beforeProcess;
         };
 
         explicit ReplayDriver(Options options = {});

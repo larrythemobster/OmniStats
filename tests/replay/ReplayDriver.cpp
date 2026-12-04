@@ -460,14 +460,17 @@ namespace omnistats::replay {
         auto trackerProvider = std::make_shared<TrnRankProvider>(std::make_shared<OfflineHttpClient>());
         auto mmrFetcher = std::make_shared<MmrService>(state, dbManager, nullptr, nullptr, trackerProvider);
 
+        SessionCore core(*state);
         ReplayPipelineContext ctx{
             .state = state,
             .dbManager = dbManager,
-            .mmrFetcher = mmrFetcher};
+            .mmrFetcher = mmrFetcher,
+            .core = core,
+            .timestamp = {}};
 
         std::vector<StepSideEffectsSummary> emittedEffects;
-        mmrFetcher->SetDestroyedMatchConfirmationCallback([&](const std::string& matchGuid, bool won) {
-            auto step = ConfirmDestroyedMatch(ctx, matchGuid, won);
+        mmrFetcher->SetDestroyedMatchConfirmationCallback([&](DestroyedMatchConfirmed confirmation) {
+            auto step = ConfirmDestroyedMatch(ctx, std::move(confirmation));
             if (step.hasEffects) emittedEffects.push_back(std::move(step));
         });
 
@@ -478,7 +481,9 @@ namespace omnistats::replay {
             } else {
                 currentClockMs += 100;
             }
-            ctx.currentClockMs = currentClockMs;
+            ctx.timestamp = {std::chrono::steady_clock::time_point(std::chrono::milliseconds(currentClockMs)),
+                             std::chrono::system_clock::time_point(std::chrono::milliseconds(m_options.wallEpochMs + currentClockMs))};
+            if (m_options.beforeProcess) m_options.beforeProcess();
 
             auto step = DispatchWireLine(ctx, rec.line);
             if (step.hasEffects) {
@@ -490,6 +495,15 @@ namespace omnistats::replay {
             std::cerr << "[ReplayDriver] Warning: Database queue drain timed out.\n";
         }
 
+        for (const auto& step : emittedEffects) {
+            if (step.endedAtUnixMs != 0) result.savedMatchEndTimes.push_back(step.endedAtUnixMs);
+        }
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(dbManager->GetRawDb(), "SELECT observed_at_ms FROM MatchEvents ORDER BY id", -1, &stmt, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW)
+                result.observedEventTimes.push_back(sqlite3_column_int64(stmt, 0));
+            sqlite3_finalize(stmt);
+        }
         result.goldenObj = BuildCanonicalGolden(dbManager->GetRawDb(), state, emittedEffects);
         if (ctx.hasScriptedRankResults) {
             result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->history.GetSnapshot());

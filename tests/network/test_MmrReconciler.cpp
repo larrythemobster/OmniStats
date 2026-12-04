@@ -103,10 +103,6 @@ TEST(MmrReconcilerTest, ReconciliationAndPublicationShareOneHistoryMutation) {
 
 TEST(MmrReconcilerTest, DestroyedMatchLossConfirmedByRatingDecrease) {
     MmrReconciler reconciler;
-    std::vector<std::pair<std::string, bool>> callbacks;
-    reconciler.SetDestroyedMatchConfirmationCallback([&](const std::string& guid, bool won) {
-        callbacks.emplace_back(guid, won);
-    });
 
     PendingDestroyedMatchMmrRefresh pending;
     pending.matchGuid = "dest-loss-guid";
@@ -124,27 +120,19 @@ TEST(MmrReconcilerTest, DestroyedMatchLossConfirmedByRatingDecrease) {
 
     const auto req = MakeRequest("dest-loss-guid", "2v2", 1200, 50, false);
     auto recResult = reconciler.ReconcileTrackerResponse(req, 1191, 51, {}, 1, "Steam|123", false, false);
-    EXPECT_TRUE(callbacks.empty());
-    ASSERT_TRUE(recResult.confirmationCallback);
-    for (const auto& [guid, won] : recResult.confirmations)
-        recResult.confirmationCallback(guid, won);
 
     EXPECT_TRUE(recResult.applied);
-    ASSERT_EQ(callbacks.size(), 1u);
-    EXPECT_EQ(callbacks[0].first, "dest-loss-guid");
-    EXPECT_FALSE(callbacks[0].second); // Loss confirmed
     ASSERT_EQ(recResult.confirmations.size(), 1u);
-    EXPECT_EQ(recResult.confirmations[0].first, "dest-loss-guid");
-    EXPECT_FALSE(recResult.confirmations[0].second);
+    EXPECT_EQ(recResult.confirmations[0].matchGuid, "dest-loss-guid");
+    EXPECT_FALSE(recResult.confirmations[0].won);
+    EXPECT_TRUE(recResult.dbUpdates.empty());
+    ASSERT_EQ(recResult.confirmations[0].ratingUpdates.size(), 1u);
+    EXPECT_EQ(recResult.confirmations[0].ratingUpdates[0].mmr, 1191);
     EXPECT_FALSE(reconciler.HasPendingDestroyedMatch("dest-loss-guid"));
 }
 
 TEST(MmrReconcilerTest, DestroyedMatchWinConfirmedByRatingIncrease) {
     MmrReconciler reconciler;
-    std::vector<std::pair<std::string, bool>> callbacks;
-    reconciler.SetDestroyedMatchConfirmationCallback([&](const std::string& guid, bool won) {
-        callbacks.emplace_back(guid, won);
-    });
 
     PendingDestroyedMatchMmrRefresh pending;
     pending.matchGuid = "dest-win-guid";
@@ -160,15 +148,11 @@ TEST(MmrReconcilerTest, DestroyedMatchWinConfirmedByRatingIncrease) {
 
     const auto req = MakeRequest("dest-win-guid", "2v2", 1200, 50, true);
     auto recResult = reconciler.ReconcileTrackerResponse(req, 1209, 51, {}, 1, "Steam|123", false, false);
-    EXPECT_TRUE(callbacks.empty());
-    ASSERT_TRUE(recResult.confirmationCallback);
-    for (const auto& [guid, won] : recResult.confirmations)
-        recResult.confirmationCallback(guid, won);
 
     EXPECT_TRUE(recResult.applied);
-    ASSERT_EQ(callbacks.size(), 1u);
-    EXPECT_EQ(callbacks[0].first, "dest-win-guid");
-    EXPECT_TRUE(callbacks[0].second); // Win confirmed
+    ASSERT_EQ(recResult.confirmations.size(), 1u);
+    EXPECT_EQ(recResult.confirmations[0].matchGuid, "dest-win-guid");
+    EXPECT_TRUE(recResult.confirmations[0].won);
     EXPECT_FALSE(reconciler.HasPendingDestroyedMatch("dest-win-guid"));
 }
 
@@ -213,10 +197,6 @@ TEST(MmrReconcilerTest, CumulativeCatchUpReplacesMultipleProvisionalPoints) {
 
 TEST(MmrReconcilerTest, AmbiguousDestroyedMatchResolvedByScore) {
     MmrReconciler reconciler;
-    std::vector<std::pair<std::string, bool>> callbacks;
-    reconciler.SetDestroyedMatchConfirmationCallback([&](const std::string& guid, bool won) {
-        callbacks.emplace_back(guid, won);
-    });
 
     PendingDestroyedMatchMmrRefresh pending;
     pending.matchGuid = "ambig-guid";
@@ -232,15 +212,11 @@ TEST(MmrReconcilerTest, AmbiguousDestroyedMatchResolvedByScore) {
     reconciler.EnqueuePendingDestroyedMatch(pending, 1);
     const auto req = MakeRequest("ambig-guid", "2v2", 650, 254, false);
     auto recResult = reconciler.ReconcileTrackerResponse(req, 659, 255, {}, 1, "Steam|123", false, false);
-    EXPECT_TRUE(callbacks.empty());
-    ASSERT_TRUE(recResult.confirmationCallback);
-    for (const auto& [guid, won] : recResult.confirmations)
-        recResult.confirmationCallback(guid, won);
 
     EXPECT_TRUE(recResult.applied);
-    ASSERT_EQ(callbacks.size(), 1u);
-    EXPECT_EQ(callbacks[0].first, "ambig-guid");
-    EXPECT_TRUE(callbacks[0].second); // Win derived from score
+    ASSERT_EQ(recResult.confirmations.size(), 1u);
+    EXPECT_EQ(recResult.confirmations[0].matchGuid, "ambig-guid");
+    EXPECT_TRUE(recResult.confirmations[0].won);
 }
 
 TEST(MmrReconcilerTest, CounterRollbackResetsBaseline) {

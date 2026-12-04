@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <thread>
 
 namespace omnistats::replay {
     namespace {
@@ -141,6 +142,20 @@ namespace omnistats::replay {
 
     TEST(ReplayHarness, Ranked2v2Overtime) {
         RunAndVerifyFixture("03_ranked_2v2_overtime.wire");
+    }
+
+    TEST(ReplayHarness, DelayedCorePreservesRecordedTimes) {
+        using namespace std::chrono_literals;
+        const auto path = FindFixturesDirectory() / "03_ranked_2v2_overtime.wire";
+        const auto immediate = ReplayDriver().ReplayFile(path);
+        const auto delayed = ReplayDriver({.beforeProcess = [] { std::this_thread::sleep_for(5ms); }}).ReplayFile(path);
+        ASSERT_TRUE(immediate.success) << immediate.errorMessage;
+        ASSERT_TRUE(delayed.success) << delayed.errorMessage;
+        EXPECT_EQ(immediate.savedMatchEndTimes, (std::vector<int64_t>{1700000001500}));
+        EXPECT_EQ(delayed.savedMatchEndTimes, immediate.savedMatchEndTimes);
+        ASSERT_FALSE(immediate.observedEventTimes.empty());
+        EXPECT_EQ(delayed.observedEventTimes, immediate.observedEventTimes);
+        EXPECT_EQ(delayed.goldenObj, immediate.goldenObj);
     }
 
     TEST(ReplayHarness, Ranked2v2Forfeit) {

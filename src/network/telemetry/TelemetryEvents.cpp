@@ -229,13 +229,7 @@ namespace TelemetryEvents {
         return false;
     }
 
-    std::optional<TelemetryEvent> ParseEventFromJson(std::string_view eventName, const std::string& jsonStr) {
-        nlohmann::json data;
-        try {
-            data = nlohmann::json::parse(jsonStr);
-        } catch (...) {
-            return std::nullopt;
-        }
+    static std::optional<TelemetryEvent> ParseEvent(std::string_view eventName, const nlohmann::json& data) {
 
         if (eventName == Constants::EVT_MATCH_CREATED) {
             return MatchCreatedEvent{ExtractGuid(data)};
@@ -447,6 +441,21 @@ namespace TelemetryEvents {
         }
 
         return std::nullopt;
+    }
+
+    std::optional<TelemetryEvent> ParseEventFromJson(std::string_view eventName, const std::string& jsonStr) {
+        const auto data = nlohmann::json::parse(jsonStr, nullptr, false);
+        if (data.is_discarded()) return std::nullopt;
+        return ParseEvent(eventName, data);
+    }
+
+    std::optional<TelemetryEvent> ParseWireLine(std::string_view line) {
+        const auto wire = nlohmann::json::parse(line);
+        const auto* event = Child(wire, "Event");
+        const auto* data = Child(wire, "Data");
+        if (!event || !event->is_string() || !data) return std::nullopt;
+        const auto& name = event->get_ref<const std::string&>();
+        return data->is_string() ? ParseEventFromJson(name, data->get_ref<const std::string&>()) : ParseEvent(name, *data);
     }
 
 } // namespace TelemetryEvents

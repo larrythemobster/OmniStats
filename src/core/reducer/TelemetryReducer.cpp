@@ -12,9 +12,9 @@
 
 using namespace TelemetryReducerDetail;
 
-ReducerContext MakeReducerContext(const ReducerSettings& settings) {
-    const auto steadyNow = std::chrono::steady_clock::now();
-    const auto systemNow = std::chrono::system_clock::now();
+ReducerContext MakeReducerContext(const ReducerSettings& settings,
+                                  std::chrono::steady_clock::time_point steadyNow,
+                                  std::chrono::system_clock::time_point systemNow) {
     const int64_t nowUnixMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(systemNow.time_since_epoch()).count();
     const int64_t nowMs =

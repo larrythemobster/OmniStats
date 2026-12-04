@@ -1,58 +1,16 @@
 #include "network/api/StatsClient.hpp"
 
 #include <chrono>
-#include <ctime>
 #include <iostream>
-#include <nlohmann/json.hpp>
 
 #include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
-#include "core/reducer/TelemetryReducerDetail.hpp"
-#include "database/DatabaseManager.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/state/SessionState.hpp"
-#include "network/DiscordManager.hpp"
-#include "network/mmr/MmrService.hpp"
-#include "network/telemetry/TelemetryRecorder.hpp"
 
-static void ConfigureFromSavedIdentity(const std::shared_ptr<SessionState>& state,
-                                       const std::shared_ptr<DatabaseManager>& dbManager,
-                                       const ConfigData& conf) {
-    if (state && !conf.last_primary_id.empty()) {
-        if (state->liveMatch) {
-            state->liveMatch->SetLocalPrimaryId(conf.last_primary_id);
-        }
-        if (dbManager) {
-            dbManager->AccountStatsModel().Invalidate(conf.last_primary_id);
-        }
-    }
-}
-
-StatsClient::StatsClient(std::shared_ptr<SessionState> state,
-                         std::shared_ptr<MmrService> mmrFetcher,
-                         std::shared_ptr<DatabaseManager> dbManager)
-    : m_state(state), m_mmrFetcher(mmrFetcher), m_dbManager(dbManager) {
-    const uint64_t revision = Config::Revision();
-    const ConfigData config = Config::Read();
-    m_reducerSettings = ReducerSettings(config);
-    m_configRevision = revision;
-    ConfigureFromSavedIdentity(state, dbManager, config);
-    m_confirmationCallbackGuard = std::make_shared<ConfirmationCallbackGuard>();
-    m_confirmationCallbackGuard->owner = this;
-    if (m_mmrFetcher) {
-        std::weak_ptr<ConfirmationCallbackGuard> weakGuard = m_confirmationCallbackGuard;
-        m_mmrFetcher->SetDestroyedMatchConfirmationCallback(
-            [weakGuard](const std::string& matchGuid, bool won) {
-                const auto guard = weakGuard.lock();
-                if (!guard) return;
-                std::lock_guard<std::mutex> lock(guard->mutex);
-                if (guard->owner) {
-                    guard->owner->HandleDestroyedMatchConfirmation(matchGuid, won);
-                }
-            });
-    }
-    if (auto recPath = TelemetryRecorder::PathFromEnvironment()) {
-        m_recorder.emplace(std::move(*recPath));
-    }
+StatsClient::StatsClient(std::shared_ptr<SessionState> state, std::shared_ptr<SessionMailbox> mailbox)
+    : m_state(std::move(state)), m_mailbox(std::move(mailbox)) {
+    if (auto recPath = TelemetryRecorder::PathFromEnvironment()) m_recorder.emplace(std::move(*recPath));
 }
 
 StatsClient::~StatsClient() {
@@ -70,150 +28,47 @@ void StatsClient::Start() {
 void StatsClient::Stop() {
     m_isRunning = false;
     m_parser.Stop();
-    if (m_mmrFetcher) {
-        m_mmrFetcher->SetDestroyedMatchConfirmationCallback({});
-    }
-    if (m_confirmationCallbackGuard) {
-        std::lock_guard<std::mutex> lock(m_confirmationCallbackGuard->mutex);
-        m_confirmationCallbackGuard->owner = nullptr;
-    }
     if (m_workerThread.joinable()) m_workerThread.join();
-}
-
-ReducerContext StatsClient::MakeContext() {
-    std::lock_guard<std::mutex> lock(m_reducerSettingsMutex);
-    const uint64_t revision = Config::Revision();
-    if (revision != m_configRevision) {
-        m_reducerSettings = ReducerSettings(Config::Read());
-        m_configRevision = revision;
-    }
-    return MakeReducerContext(m_reducerSettings);
-}
-
-void StatsClient::OnEvent(const TelemetryEvents::TelemetryEvent& event) {
-    m_disconnectCount = 0;
-    m_resetAfterDisconnect = false;
-    if (!m_state || !m_state->liveMatch) return;
-
-    ReducerContext ctx = MakeContext();
-    SideEffects effects = m_state->liveMatch->ApplyEvent(event, ctx);
-    EffectRouter::Route(std::move(effects),
-                        m_dbManager,
-                        m_discordManager,
-                        m_mmrFetcher,
-                        m_accountManager,
-                        m_state);
-}
-
-void StatsClient::HandleEvent(const TelemetryEvents::TelemetryEvent& event) {
-    OnEvent(event);
-}
-
-void StatsClient::HandleLine(const std::string& line) {
-    if (m_recorder) m_recorder->Record(line);
-    try {
-        nlohmann::json msg = nlohmann::json::parse(line);
-        if (msg.contains("Event") && msg["Event"].is_string() && msg.contains("Data")) {
-            std::string eventName = msg["Event"].get<std::string>();
-            std::string dataStr;
-            if (msg["Data"].is_string()) {
-                dataStr = msg["Data"].get<std::string>();
-            } else {
-                dataStr = msg["Data"].dump();
-            }
-            auto ev = TelemetryEvents::ParseEventFromJson(eventName, dataStr);
-            if (ev) {
-                OnEvent(*ev);
-            }
-        }
-    } catch (const std::exception& e) {
-        std::cout << "[StatsClient] Error processing line: " << e.what() << "\n";
-    }
-}
-
-void StatsClient::HandleDestroyedMatchConfirmation(const std::string& matchGuid, bool won) {
-    if (!m_state || !m_state->liveMatch) return;
-    ReducerContext ctx = MakeContext();
-    SideEffects effects = m_state->liveMatch->ConfirmDestroyedMatch(matchGuid, won, ctx);
-    EffectRouter::Route(std::move(effects),
-                        m_dbManager,
-                        m_discordManager,
-                        m_mmrFetcher,
-                        m_accountManager,
-                        m_state);
 }
 
 void StatsClient::RunLoop() {
     bool errorLogged = false;
+    int disconnectCount = 0;
+    bool resetAfterDisconnect = false;
     while (m_isRunning) {
         try {
-            m_parser.ConnectAndRead([this](const std::string& message) { HandleLine(message); },
-                                    [this] {
-                                        if (m_state) m_state->ui.statsApiConnected.store(true, std::memory_order_relaxed);
-                                    });
+            m_parser.ConnectAndRead([&](const std::string& line) {
+                if (m_recorder) m_recorder->Record(line);
+                try {
+                    if (auto event = TelemetryEvents::ParseWireLine(line)) {
+                        disconnectCount = 0;
+                        resetAfterDisconnect = false;
+                        m_mailbox->Post(std::move(*event));
+                    }
+                } catch (const std::exception& e) {
+                    std::cout << "[StatsClient] Error processing line: " << e.what() << "\n";
+                } }, [this] { m_state->ui.statsApiConnected.store(true, std::memory_order_relaxed); });
             errorLogged = false;
         } catch (const std::exception& e) {
-            if (m_state) m_state->ui.statsApiConnected.store(false, std::memory_order_relaxed);
+            m_state->ui.statsApiConnected.store(false, std::memory_order_relaxed);
+            if (!m_isRunning) break;
             if (!errorLogged) {
                 std::cout << "[StatsClient] Connection error: " << e.what() << " (Suppressing further errors until connected)\n";
                 errorLogged = true;
             }
-
-            m_disconnectCount++;
-
-            ConfigData conf = Config::Read();
-            bool resetSessionAfterDisconnect = false;
-            if (conf.reset_session_on_close && !m_resetAfterDisconnect &&
-                (m_disconnectCount >= 5 || !StatsApiConfig::IsRocketLeagueRunning())) {
-                m_resetAfterDisconnect = true;
-                resetSessionAfterDisconnect = true;
+            ++disconnectCount;
+            const auto conf = Config::Read();
+            const bool reset = conf.reset_session_on_close && !resetAfterDisconnect &&
+                               (disconnectCount >= 5 || !StatsApiConfig::IsRocketLeagueRunning());
+            if (reset) {
+                resetAfterDisconnect = true;
                 std::cout << "[StatsClient] Game closed. Resetting session stats.\n";
             }
-
-            if (m_state && m_state->liveMatch) {
-                m_state->liveMatch->OnTelemetryDisconnected();
-            }
-
-            SideEffects disconnectEffects;
-            if (m_state && m_state->liveMatch) {
-                const int64_t nowUnix = static_cast<int64_t>(std::time(nullptr));
-                if (resetSessionAfterDisconnect) {
-                    m_state->history.Mutate([&](auto& history) {
-                        if (m_state->liveMatch->StartNewSession(nowUnix, history)) {
-                            if (conf.show_session_recap_on_close) {
-                                m_state->ui.showSessionRecap.store(true);
-                            }
-                            disconnectEffects.persistSession = m_state->liveMatch->GetSnapshot()->lastSessionRecap;
-                        }
-                    });
-                } else if (!conf.reset_session_on_close) {
-                    m_state->history.Mutate([&](auto& history) {
-                        if (m_state->liveMatch->CloseSessionIfInactive(nowUnix, history)) {
-                            disconnectEffects.persistSession = m_state->liveMatch->GetSnapshot()->lastSessionRecap;
-                        }
-                    });
-                }
-                m_state->clearActiveMatchOnDisconnect();
-            }
-
-            if (disconnectEffects.persistSession) {
-                EffectRouter::Route(std::move(disconnectEffects),
-                                    m_dbManager,
-                                    m_discordManager,
-                                    m_mmrFetcher,
-                                    m_accountManager,
-                                    m_state);
-            }
-
-            if (m_discordManager) {
-                m_discordManager->PushPresenceUpdate(DiscordPresenceSnapshot{});
-            }
+            m_mailbox->Post(TelemetryDisconnected{reset, !conf.reset_session_on_close, conf.show_session_recap_on_close});
         }
 
-        if (m_isRunning) {
-            for (int i = 0; i < 30 && m_isRunning; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }
+        for (int i = 0; i < 30 && m_isRunning; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
 }

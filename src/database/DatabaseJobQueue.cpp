@@ -44,7 +44,11 @@ namespace database {
             {
                 std::unique_lock lock(m_mutex);
                 m_cv.wait(lock, [this] { return m_stopping || !m_critical.empty() || !m_normal.empty(); });
-                if (m_critical.empty() && m_normal.empty()) return;
+                if (m_critical.empty() && m_normal.empty()) {
+                    m_drained = true;
+                    m_cv.notify_all();
+                    return;
+                }
 
                 auto& queue = m_critical.empty() ? m_normal : m_critical;
                 job = std::move(queue.front());
@@ -62,13 +66,18 @@ namespace database {
         }
     }
 
-    void DatabaseJobQueue::StopAndDrain() {
+    void DatabaseJobQueue::StopAndDrain(std::chrono::steady_clock::duration warningAfter) {
+        if (!m_worker.joinable()) return;
         {
-            std::lock_guard lock(m_mutex);
+            std::unique_lock lock(m_mutex);
             m_stopping = true;
+            m_cv.notify_all();
+            if (!m_cv.wait_for(lock, warningAfter, [this] { return m_drained; })) {
+                std::cerr << "[Database] Writer is still draining after "
+                          << std::chrono::duration_cast<std::chrono::milliseconds>(warningAfter).count() << " ms.\n";
+            }
         }
-        m_cv.notify_all();
-        if (m_worker.joinable()) m_worker.join();
+        m_worker.join();
     }
 
 } // namespace database

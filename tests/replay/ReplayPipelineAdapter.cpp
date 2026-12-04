@@ -18,6 +18,7 @@ namespace omnistats::replay {
         if (effects.saveMatch) {
             summary.hasEffects = true;
             const auto& snap = effects.saveSnapshot;
+            summary.endedAtUnixMs = snap.endedAtUnixMs;
             actions.push_back({{"action", "SaveMatch"},
                                {"matchGuid", snap.matchGuid},
                                {"arena", snap.arenaName},
@@ -130,13 +131,6 @@ namespace omnistats::replay {
         return summary;
     }
 
-    static ReducerContext MakeReplayReducerContext(const ReplayPipelineContext& ctx) {
-        ReducerContext reducerContext = MakeReducerContext();
-        reducerContext.nowMs = ctx.currentClockMs > 0 ? ctx.currentClockMs : 1;
-        reducerContext.nowSeconds = static_cast<double>(ctx.currentClockMs) / 1000.0;
-        return reducerContext;
-    }
-
     static StepSideEffectsSummary RouteEffects(ReplayPipelineContext& ctx, const std::string& eventName,
                                                SideEffects effects) {
         auto summary = SummarizeSideEffects(eventName, effects);
@@ -144,9 +138,8 @@ namespace omnistats::replay {
         return summary;
     }
 
-    StepSideEffectsSummary ConfirmDestroyedMatch(ReplayPipelineContext& ctx, const std::string& matchGuid, bool won) {
-        return RouteEffects(ctx, "DestroyedMatchConfirmed",
-                            ctx.state->liveMatch->ConfirmDestroyedMatch(matchGuid, won, MakeReplayReducerContext(ctx)));
+    StepSideEffectsSummary ConfirmDestroyedMatch(ReplayPipelineContext& ctx, DestroyedMatchConfirmed confirmation) {
+        return RouteEffects(ctx, "DestroyedMatchConfirmed", ctx.core.Process({std::move(confirmation), ctx.timestamp}));
     }
 
     StepSideEffectsSummary DispatchWireLine(ReplayPipelineContext& ctx, const std::string& rawLine) {
@@ -191,22 +184,11 @@ namespace omnistats::replay {
             return discSummary;
         }
 
-        // Recordings compress idle gaps; age the last match end so inactivity rules see the recorded gap.
-        const int64_t elapsedMs = ctx.lastMatchEndedClockMs > 0 ? (ctx.currentClockMs - ctx.lastMatchEndedClockMs) : 0;
-        if (eventName == "MatchCreated" && elapsedMs >= 7200 * 1000 && ctx.state) {
-            ctx.state->liveMatch->Update([elapsedMs](MatchState& match) {
-                if (match.lastMatchEndedAtUnix > 0) match.lastMatchEndedAtUnix -= elapsedMs / 1000;
-            });
-        }
-
         const std::string dataStr = data.is_string() ? data.get<std::string>() : data.dump();
         const auto event = TelemetryEvents::ParseEventFromJson(eventName, dataStr);
         if (!event || !ctx.state) return {};
 
-        auto effects = ctx.state->liveMatch->ApplyEvent(*event, MakeReplayReducerContext(ctx));
-        if (effects.saveMatch || eventName == "MatchEnded") {
-            ctx.lastMatchEndedClockMs = ctx.currentClockMs;
-        }
+        auto effects = ctx.core.Process({std::move(*event), ctx.timestamp});
         return RouteEffects(ctx, eventName, std::move(effects));
     }
 

@@ -3,7 +3,6 @@
 #include "network/mmr/MmrServiceDetail.hpp"
 #include "network/mmr/MmrStatePublisher.hpp"
 #include <deque>
-#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -14,22 +13,11 @@
 
 class MmrReconciler {
   public:
-    using DestroyedMatchConfirmationCallback =
-        std::function<void(const std::string& matchGuid, bool won)>;
-
-    struct DbUpdate {
-        std::string matchGuid;
-        std::string primaryId;
-        int mmr = 0;
-        bool estimated = false;
-    };
-
     struct ReconcileResult {
         bool applied = false;
         MmrPublisher::ReconcilePublication publication;
-        std::vector<DbUpdate> dbUpdates;
-        std::vector<std::pair<std::string, bool>> confirmations;
-        DestroyedMatchConfirmationCallback confirmationCallback;
+        std::vector<MatchRatingUpdate> dbUpdates;
+        std::vector<DestroyedMatchConfirmed> confirmations;
         bool allPendingCovered = false;
         bool requestConfirmed = false;
     };
@@ -37,7 +25,7 @@ class MmrReconciler {
     struct ProvisionalResult {
         bool applied = false;
         MmrPublisher::ProvisionalPublication publication;
-        std::optional<DbUpdate> dbUpdate;
+        std::optional<MatchRatingUpdate> dbUpdate;
     };
 
     MmrReconciler() = default;
@@ -45,11 +33,6 @@ class MmrReconciler {
 
     MmrReconciler(const MmrReconciler&) = delete;
     MmrReconciler& operator=(const MmrReconciler&) = delete;
-
-    void SetDestroyedMatchConfirmationCallback(DestroyedMatchConfirmationCallback cb) {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_destroyedMatchConfirmationCallback = std::move(cb);
-    }
 
     void EnqueuePostMatch(const std::string& primaryId,
                           const std::string& matchGuid,
@@ -74,7 +57,8 @@ class MmrReconciler {
                                              bool inMatch,
                                              bool matchFinalized,
                                              const std::vector<SessionMmrPoint>* points = nullptr,
-                                             int sessionInitialMmr = 0);
+                                             int sessionInitialMmr = 0,
+                                             bool resolveDestroyedMatches = true);
 
     ProvisionalResult EnsureProvisionalPoint(const MMRRequest& req,
                                              int baselineMmr,
@@ -117,5 +101,4 @@ class MmrReconciler {
     std::unordered_map<std::string, std::deque<std::string>> m_pendingPostMatchesByPlaylist;
     std::unordered_set<std::string> m_completedPostMatchGuids;
     std::unordered_map<std::string, int> m_trackerPublicationBaselineByPlaylist;
-    DestroyedMatchConfirmationCallback m_destroyedMatchConfirmationCallback;
 };

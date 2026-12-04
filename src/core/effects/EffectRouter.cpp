@@ -12,18 +12,39 @@
 
 #include <utility>
 
+namespace {
+    using Clock = std::chrono::steady_clock;
+
+    class EffectTimer {
+      public:
+        EffectTimer(EffectRouter::Timings* timings, EffectRouter::Effect effect)
+            : m_timer(timings ? &(*timings)[effect] : nullptr), m_started(m_timer ? Clock::now() : Clock::time_point{}) {}
+        ~EffectTimer() {
+            if (m_timer) m_timer->Add(Clock::now() - m_started);
+        }
+
+      private:
+        WorkTimer* m_timer;
+        Clock::time_point m_started;
+    };
+}
+
 void EffectRouter::Route(SideEffects&& effects,
-                         std::shared_ptr<DatabaseManager> dbManager,
-                         std::shared_ptr<DiscordManager> discordManager,
-                         std::shared_ptr<MmrService> mmrFetcher,
-                         std::shared_ptr<AccountManagerService> accountManager,
-                         std::shared_ptr<SessionState> sessionState) {
+                         const std::shared_ptr<DatabaseManager>& dbManager,
+                         const std::shared_ptr<DiscordManager>& discordManager,
+                         const std::shared_ptr<MmrService>& mmrFetcher,
+                         const std::shared_ptr<AccountManagerService>& accountManager,
+                         const std::shared_ptr<SessionState>& sessionState,
+                         bool draining,
+                         Timings* timings) {
     if (effects.selectMmrOwner && sessionState) {
+        const EffectTimer timer(timings, SelectOwner);
         sessionState->history.Mutate([&](auto& data) {
             sessionState->selectMmrOwnerLocked(*effects.selectMmrOwner, data);
         });
     }
     if (effects.closeSessionIfInactiveAtUnix && sessionState && sessionState->liveMatch) {
+        const EffectTimer timer(timings, CloseIdleSession);
         sessionState->history.Mutate([&](auto& data) {
             if (sessionState->liveMatch->CloseSessionBeforeNewMatch(*effects.closeSessionIfInactiveAtUnix, data)) {
                 effects.persistSession = sessionState->liveMatch->GetSnapshot()->lastSessionRecap;
@@ -31,10 +52,12 @@ void EffectRouter::Route(SideEffects&& effects,
         });
     }
     if (effects.persistLocalPrimaryId) {
+        const EffectTimer timer(timings, PersistIdentity);
         Config::Update([&id = *effects.persistLocalPrimaryId](ConfigData& c) { c.last_primary_id = id; });
-        if (dbManager) dbManager->AccountStatsModel().Invalidate(*effects.persistLocalPrimaryId);
+        if (dbManager && !draining) dbManager->AccountStatsModel().Invalidate(*effects.persistLocalPrimaryId);
     }
     if (effects.uiUpdate && sessionState) {
+        const EffectTimer timer(timings, UpdateUi);
         const auto& ui = *effects.uiUpdate;
         if (ui.matchReset) {
             sessionState->ui.showOverlay = false;
@@ -52,18 +75,23 @@ void EffectRouter::Route(SideEffects&& effects,
     }
 
     if (effects.pendingMatchHistory && sessionState) {
+        const EffectTimer timer(timings, PendingHistory);
         sessionState->history.AddPendingRecentMatch(std::move(*effects.pendingMatchHistory));
     }
 
     if (effects.confirmedLocalAccount && accountManager) {
+        const EffectTimer timer(timings, ObserveAccount);
         accountManager->ObserveLocalAccount(effects.confirmedLocalAccount->primaryId,
                                             effects.confirmedLocalAccount->name);
     }
-    if (effects.pushDiscord && discordManager) {
+    if (!draining && effects.pushDiscord && discordManager) {
+        const EffectTimer timer(timings, Discord);
         discordManager->PushPresenceUpdate(effects.discordSnapshot);
     }
-    for (const auto& [pid, name] : effects.fetchMmrQueue) {
-        if (mmrFetcher) mmrFetcher->Enqueue(pid, name);
+    if (!draining && mmrFetcher && !effects.fetchMmrQueue.empty()) {
+        const EffectTimer timer(timings, FetchRanks);
+        for (const auto& [pid, name] : effects.fetchMmrQueue)
+            mmrFetcher->Enqueue(pid, name);
     }
     if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot || effects.updateSession)) {
         const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;
@@ -73,10 +101,12 @@ void EffectRouter::Route(SideEffects&& effects,
             return context;
         };
         if (effects.persistSession) {
+            const EffectTimer timer(timings, SaveSession);
             auto backfill = prepareSession(*effects.persistSession);
             dbManager->AsyncSaveSession(std::move(*effects.persistSession), std::move(backfill));
         }
         if (effects.saveMatch) {
+            const EffectTimer timer(timings, SaveMatch);
             const auto& guid = effects.saveSnapshot.matchGuid;
             const auto contains = [&](const auto& guids) {
                 return std::find(guids.rbegin(), guids.rend(), guid) != guids.rend();
@@ -89,25 +119,37 @@ void EffectRouter::Route(SideEffects&& effects,
             dbManager->AsyncSaveMatch(std::move(effects.saveSnapshot), std::move(backfill));
         }
         if (effects.provisionalSaveSnapshot) {
+            const EffectTimer timer(timings, SaveProvisional);
             dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot), std::nullopt);
         }
         if (effects.updateSession) {
+            const EffectTimer timer(timings, UpdateSession);
             auto backfill = prepareSession(*effects.updateSession);
             dbManager->AsyncUpdateSession(std::move(*effects.updateSession), std::move(backfill));
         }
     }
+    if (dbManager && !effects.ratingUpdates.empty()) {
+        const EffectTimer timer(timings, UpdateRatings);
+        for (auto& update : effects.ratingUpdates) {
+            dbManager->AsyncUpdateMatchPlayerMmr(std::move(update.matchGuid), std::move(update.primaryId),
+                                                 update.mmr, update.estimated);
+        }
+    }
 
     if (effects.resolvedDestroyedMatch && mmrFetcher) {
+        const EffectTimer timer(timings, ResolveDestroyed);
         mmrFetcher->ResolvePendingDestroyedMatch(
             effects.resolvedDestroyedMatch->matchGuid,
             effects.resolvedDestroyedMatch->won);
     }
-    if (effects.pendingDestroyedMatch && mmrFetcher) {
+    if (!draining && effects.pendingDestroyedMatch && mmrFetcher) {
+        const EffectTimer timer(timings, FetchDestroyedRank);
         mmrFetcher->EnqueuePendingDestroyedMatch(
             *effects.pendingDestroyedMatch);
     }
 
-    if (effects.postMatchMmrRefresh && mmrFetcher) {
+    if (!draining && effects.postMatchMmrRefresh && mmrFetcher) {
+        const EffectTimer timer(timings, FetchPostMatchRank);
         const auto& refresh = *effects.postMatchMmrRefresh;
         mmrFetcher->EnqueuePostMatch(refresh.primaryId,
                                      refresh.name,
@@ -119,7 +161,8 @@ void EffectRouter::Route(SideEffects&& effects,
                                      refresh.won,
                                      refresh.provisionalImmediately);
     }
-    if (dbManager && sessionState && sessionState->liveMatch && !effects.fetchEncounterQueue.empty()) {
+    if (!draining && dbManager && sessionState && sessionState->liveMatch && !effects.fetchEncounterQueue.empty()) {
+        const EffectTimer timer(timings, FetchEncounters);
         const auto live = sessionState->liveMatch;
         const auto snapshot = live->GetSnapshot();
         for (auto& pid : effects.fetchEncounterQueue) {

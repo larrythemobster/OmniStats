@@ -22,7 +22,7 @@ class AccountClient;
 class CurlImpersonate;
 class MmrService {
   public:
-    using DestroyedMatchConfirmationCallback = MmrReconciler::DestroyedMatchConfirmationCallback;
+    using DestroyedMatchConfirmationCallback = std::function<void(DestroyedMatchConfirmed)>;
     using TrackedAccountSink = std::function<void(const TrackedAccountFetchEvent&)>;
 
     explicit MmrService(std::shared_ptr<SessionState> state,
@@ -40,6 +40,7 @@ class MmrService {
     std::shared_ptr<CurlImpersonate> GetCurlImpersonate() const;
     void Start();
     void Stop();
+    void StopSessionPublication();
 
     void Enqueue(const std::string& primaryId, const std::string& name);
 
@@ -102,6 +103,8 @@ class MmrService {
     }
 
   private:
+    friend class SessionCoreReconciliationTest;
+
     struct CachedLocalProfile {
         bool valid = false;
         std::string primaryId;
@@ -118,6 +121,7 @@ class MmrService {
     void WorkerLoop();
     void DispatchBatch(RankProvider provider);
     void DispatchSingle(RankProvider provider);
+    void PublishRosterFailure(const std::string& primaryId);
     void NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event);
     bool FetchProfileTracker(MMRRequest req);
     bool TrySatisfyLocalRosterRequest(const std::string& primaryId);
@@ -140,12 +144,15 @@ class MmrService {
     MmrRequestQueue m_queue;
     MmrReconciler m_reconciler;
     mutable std::mutex m_reconciliationMutex;
+    bool m_sessionPublicationStopped = false;
+    std::function<void()> m_reconciliationEntered;
 
     mutable std::mutex m_cacheMutex;
     CachedLocalProfile m_localProfileCache;
 
     mutable std::mutex m_sinkMutex;
     TrackedAccountSink m_trackedSink;
+    DestroyedMatchConfirmationCallback m_destroyedMatchSink;
 
     std::mutex m_cvMutex;
     std::condition_variable m_cv;

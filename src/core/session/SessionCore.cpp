@@ -1,0 +1,221 @@
+#include "core/session/SessionCore.hpp"
+
+#include <algorithm>
+#include <iostream>
+#include <syncstream>
+#include <type_traits>
+#include "database/DatabaseManager.hpp"
+
+#include "core/state/LiveMatchStore.hpp"
+#include "core/state/SessionState.hpp"
+#include "network/mmr/MmrService.hpp"
+
+SideEffects SessionCore::Process(SessionMessage message) {
+    const auto revision = Config::Revision();
+    if (revision != m_configRevision) {
+        m_settings = ReducerSettings(Config::Read());
+        m_configRevision = revision;
+    }
+    const auto context = MakeReducerContext(m_settings, message.postedAt.steady, message.postedAt.wall);
+    auto& live = *m_state.liveMatch;
+    if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&message.payload)) {
+        return live.ApplyEvent(*event, context);
+    }
+    if (auto* confirmation = std::get_if<DestroyedMatchConfirmed>(&message.payload)) {
+        auto effects = live.ConfirmDestroyedMatch(confirmation->matchGuid, confirmation->won, context);
+        effects.ratingUpdates = std::move(confirmation->ratingUpdates);
+        return effects;
+    }
+
+    const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
+    live.OnTelemetryDisconnected();
+    SideEffects effects;
+    if (disconnect.resetSession || disconnect.closeIfInactive) {
+        m_state.history.Mutate([&](auto& history) {
+            const bool captured = disconnect.resetSession ? live.StartNewSession(context.nowUnix, history)
+                                                          : live.CloseSessionIfInactive(context.nowUnix, history);
+            if (captured) {
+                if (disconnect.resetSession && disconnect.showRecap) m_state.ui.showSessionRecap = true;
+                effects.persistSession = live.GetSnapshot()->lastSessionRecap;
+            }
+        });
+    }
+    m_state.clearActiveMatchOnDisconnect();
+    effects.pushDiscord = true;
+    return effects;
+}
+
+namespace {
+    using Clock = std::chrono::steady_clock;
+
+    template <class Event>
+    size_t PayloadBytes(const Event& event) {
+        size_t bytes = 0;
+        if constexpr (requires { event.matchGuid; }) bytes += event.matchGuid.capacity();
+        if constexpr (requires { event.primaryId; }) bytes += event.primaryId.capacity();
+        if constexpr (requires { event.name; }) bytes += event.name.capacity();
+        if constexpr (requires { event.forfeitScopes; }) {
+            bytes += event.forfeitScopes.capacity() * sizeof(TelemetryEvents::ForfeitScope);
+        }
+        if constexpr (std::is_same_v<Event, TelemetryEvents::UpdateStateEvent>) {
+            bytes += event.arena.capacity() + event.arenaAsset.capacity() + event.cameraTargetPlayerId.capacity();
+            bytes += event.players.capacity() * sizeof(TelemetryEvents::UpdatePlayerState);
+            for (const auto& player : event.players)
+                bytes += PayloadBytes(player);
+        } else if constexpr (std::is_same_v<Event, TelemetryEvents::BallHitEvent>) {
+            bytes += event.hitters.capacity() * sizeof(TelemetryEvents::PlayerRef);
+            for (const auto& player : event.hitters)
+                bytes += PayloadBytes(player);
+        } else if constexpr (std::is_same_v<Event, DestroyedMatchConfirmed>) {
+            bytes += event.ratingUpdates.capacity() * sizeof(MatchRatingUpdate);
+            for (const auto& update : event.ratingUpdates)
+                bytes += PayloadBytes(update);
+        }
+        return bytes;
+    }
+
+    size_t MessageType(const SessionMessage::Payload& payload) {
+        if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&payload)) return event->index();
+        return SessionMailbox::TelemetryTypeCount + payload.index() - 1;
+    }
+}
+
+bool SessionMailbox::Post(SessionMessage::Payload payload, SessionTimestamp postedAt) {
+    std::optional<Watermark> watermark;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_closed) {
+            ++m_rejectedPosts;
+            return false;
+        }
+        const size_t bytes = sizeof(Entry) + std::visit([](const auto& event) {
+                                 using T = std::decay_t<decltype(event)>;
+                                 if constexpr (std::is_same_v<T, TelemetryEvents::TelemetryEvent>) {
+                                     return std::visit([](const auto& ev) { return PayloadBytes(ev); }, event);
+                                 } else {
+                                     return PayloadBytes(event);
+                                 }
+                             },
+                                                        payload);
+        m_queue.push_back({{std::move(payload), postedAt}, bytes});
+        m_queuedBytes += bytes;
+        m_peakDepth = (std::max)(m_peakDepth, m_queue.size());
+        m_peakQueuedBytes = (std::max)(m_peakQueuedBytes, m_queuedBytes);
+        watermark = CheckWatermarkLocked();
+    }
+    m_ready.notify_one();
+    LogWatermark(watermark);
+    return true;
+}
+
+void SessionMailbox::Close() {
+    {
+        std::lock_guard lock(m_mutex);
+        m_closed = true;
+    }
+    m_ready.notify_one();
+}
+
+bool SessionMailbox::IsClosed() const {
+    std::lock_guard lock(m_mutex);
+    return m_closed;
+}
+
+std::chrono::steady_clock::duration SessionMailbox::OldestAgeLocked() const {
+    return m_queue.empty() ? Clock::duration{} : (std::max)(Clock::duration{}, Clock::now() - m_queue.front().message.postedAt.steady);
+}
+
+SessionMailbox::Metrics SessionMailbox::GetMetrics() const {
+    Metrics metrics;
+    {
+        std::lock_guard lock(m_mutex);
+        metrics.depth = m_queue.size();
+        metrics.peakDepth = m_peakDepth;
+        metrics.queuedBytes = m_queuedBytes;
+        metrics.peakQueuedBytes = m_peakQueuedBytes;
+        metrics.oldestAge = OldestAgeLocked();
+        metrics.peakOldestAge = (std::max)(m_peakOldestAge, metrics.oldestAge);
+        metrics.rejectedPosts = m_rejectedPosts;
+    }
+    for (size_t i = 0; i < m_messageTimes.size(); ++i)
+        metrics.messages[i] = m_messageTimes[i].Read();
+    for (size_t i = 0; i < m_effectTimes.size(); ++i)
+        metrics.effects[i] = m_effectTimes[i].Read();
+    return metrics;
+}
+
+std::optional<SessionMailbox::Watermark> SessionMailbox::CheckWatermarkLocked() {
+    const auto age = OldestAgeLocked();
+    m_peakOldestAge = (std::max)(m_peakOldestAge, age);
+    const auto depth = m_queue.size();
+    if (depth < m_nextDepthWarning && age < m_nextAgeWarning) return std::nullopt;
+    if (depth >= m_nextDepthWarning) m_nextDepthWarning *= 2;
+    if (age >= m_nextAgeWarning) {
+        do {
+            m_nextAgeWarning *= 2;
+        } while (age >= m_nextAgeWarning);
+    }
+    return Watermark{depth, m_queuedBytes, age};
+}
+
+void SessionMailbox::LogWatermark(const std::optional<Watermark>& watermark) {
+    if (!watermark) return;
+    std::osyncstream(std::cerr) << "[SessionCore] Mailbox depth=" << watermark->depth
+                                << " oldest_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(watermark->oldest).count()
+                                << " queued_bytes~=" << watermark->bytes << '\n';
+}
+
+std::optional<SessionMailbox::Entry> SessionMailbox::Take() {
+    std::unique_lock lock(m_mutex);
+    m_ready.wait(lock, [this] { return m_closed || !m_queue.empty(); });
+    if (m_queue.empty()) return std::nullopt;
+    const auto watermark = CheckWatermarkLocked();
+    auto entry = std::move(m_queue.front());
+    m_queue.pop_front();
+    m_queuedBytes -= entry.bytes;
+    lock.unlock();
+    LogWatermark(watermark);
+    return entry;
+}
+
+SessionCoreThread::SessionCoreThread(std::shared_ptr<SessionState> state,
+                                     std::shared_ptr<DatabaseManager> db,
+                                     std::shared_ptr<DiscordManager> discord,
+                                     std::shared_ptr<MmrService> mmr,
+                                     std::shared_ptr<AccountManagerService> accounts)
+    : m_state(std::move(state)), m_db(std::move(db)), m_discord(std::move(discord)),
+      m_mmr(std::move(mmr)), m_accounts(std::move(accounts)) {}
+
+SessionCoreThread::~SessionCoreThread() {
+    Stop();
+}
+
+void SessionCoreThread::Start() {
+    if (!m_worker.joinable() && !m_mailbox->IsClosed()) m_worker = std::jthread(&SessionCoreThread::Run, this);
+}
+
+void SessionCoreThread::Stop() {
+    if (m_db) m_db->SuppressReadModelRefreshes();
+    m_mailbox->Close();
+    if (m_mmr) m_mmr->StopSessionPublication();
+    if (!m_worker.joinable() && m_mailbox->GetMetrics().depth != 0) m_worker = std::jthread(&SessionCoreThread::Run, this);
+    if (m_worker.joinable()) {
+        const auto started = Clock::now();
+        m_worker.join();
+        if (Clock::now() - started >= std::chrono::seconds(5)) {
+            std::cerr << "[SessionCore] Shutdown drain exceeded 5 seconds.\n";
+        }
+    }
+}
+
+void SessionCoreThread::Run() {
+    SessionCore core(*m_state);
+    while (auto entry = m_mailbox->Take()) {
+        const auto started = Clock::now();
+        const auto type = MessageType(entry->message.payload);
+        auto effects = core.Process(std::move(entry->message));
+        EffectRouter::Route(std::move(effects), m_db, m_discord, m_mmr, m_accounts, m_state,
+                            m_mailbox->IsClosed(), &m_mailbox->m_effectTimes);
+        m_mailbox->m_messageTimes[type].Add(Clock::now() - started);
+    }
+}

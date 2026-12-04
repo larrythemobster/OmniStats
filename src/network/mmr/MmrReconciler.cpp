@@ -246,7 +246,8 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                        bool inMatch,
                                                                        bool matchFinalized,
                                                                        const std::vector<SessionMmrPoint>* points,
-                                                                       int sessionInitialMmr) {
+                                                                       int sessionInitialMmr,
+                                                                       bool resolveDestroyedMatches) {
     std::lock_guard<std::mutex> lock(m_mutex);
     ReconcileResult result;
     if (fetchedMmr <= 0 || req.playlist.empty()) return result;
@@ -327,7 +328,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     }
 
     if (!unknownResultIndexes.empty() &&
-        m_destroyedMatchConfirmationCallback &&
+        resolveDestroyedMatches &&
         oldestRecord.preMatchMmrIsPlaylistSpecific &&
         oldestRecord.preMatchMmr > 0 &&
         fetchedMmr > 0 &&
@@ -384,7 +385,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     for (const size_t index : unknownResultIndexes) {
         auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[index]);
         if (recordIt == m_postMatchRecordsByGuid.end() || recordIt->second.resultKnown ||
-            !m_destroyedMatchConfirmationCallback) {
+            !resolveDestroyedMatches) {
             continue;
         }
 
@@ -542,10 +543,12 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         update.sessionGeneration = record.sessionGeneration;
         result.publication.updates.push_back(std::move(update));
 
-        result.dbUpdates.push_back({guid, record.primaryId, resolvedMmr, valueEstimated});
         if (record.destroyedMatch && !record.databaseMatchFinalized) {
             record.databaseMatchFinalized = true;
-            result.confirmations.emplace_back(guid, record.won);
+            auto& confirmation = result.confirmations.emplace_back(DestroyedMatchConfirmed{guid, record.won, {}});
+            confirmation.ratingUpdates.push_back({guid, record.primaryId, resolvedMmr, valueEstimated});
+        } else {
+            result.dbUpdates.push_back({guid, record.primaryId, resolvedMmr, valueEstimated});
         }
 
         if (guid == req.matchGuid) {
@@ -612,7 +615,6 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         }
     }
     result.applied = true;
-    result.confirmationCallback = m_destroyedMatchConfirmationCallback;
     return result;
 }
 
@@ -690,7 +692,7 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     result.publication.databaseRowUpdated = record.databaseRowUpdated;
 
     if (record.databaseRowUpdated) {
-        result.dbUpdate = DbUpdate{req.matchGuid, req.primaryId, provisionalMmr, true};
+        result.dbUpdate = MatchRatingUpdate{req.matchGuid, req.primaryId, provisionalMmr, true};
     }
     result.applied = true;
     return result;

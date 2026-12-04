@@ -3,6 +3,8 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -78,4 +80,39 @@ TEST(DatabaseJobQueueTest, OverloadPreservesCriticalWritesAndWorkerSurvivesExcep
     release.set_value();
     queue.StopAndDrain();
     EXPECT_EQ(runs, 102);
+}
+
+TEST(DatabaseJobQueueTest, DrainWarnsWithoutAbandoningPendingWrites) {
+    using namespace std::chrono_literals;
+    DatabaseJobQueue queue;
+    std::promise<void> entered;
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    int committed = 0;
+    ASSERT_TRUE(queue.Enqueue([&] {
+        entered.set_value();
+        gate.wait();
+        ++committed;
+    },
+                              Priority::Critical));
+    entered.get_future().wait();
+    EXPECT_TRUE(queue.Enqueue([&] { ++committed; }, Priority::Critical));
+
+    struct Warning : std::stringbuf {
+        explicit Warning(std::promise<void>& release) : release(release) {}
+        int sync() override {
+            if (!released) {
+                released = true;
+                release.set_value();
+            }
+            return 0;
+        }
+        std::promise<void>& release;
+        bool released = false;
+    } warning(release);
+    auto* previous = std::cerr.rdbuf(&warning);
+    queue.StopAndDrain(0ms);
+    std::cerr.rdbuf(previous);
+    EXPECT_NE(warning.str().find("Writer is still draining"), std::string::npos);
+    EXPECT_EQ(committed, 2);
 }

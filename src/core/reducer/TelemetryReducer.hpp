@@ -41,7 +41,10 @@ struct ReducerContext {
     ReducerSettings config{};
 };
 
-ReducerContext MakeReducerContext(const ReducerSettings& settings = ReducerSettings(Config::Read()));
+ReducerContext MakeReducerContext(
+    const ReducerSettings& settings = ReducerSettings(Config::Read()),
+    std::chrono::steady_clock::time_point steadyNow = std::chrono::steady_clock::now(),
+    std::chrono::system_clock::time_point systemNow = std::chrono::system_clock::now());
 
 struct ReducerResult {
     MatchState state;
