@@ -35,12 +35,16 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         return effects;
     }
     if (const auto* failed = std::get_if<RosterFetchFailed>(&message.payload)) {
-        live.Update([&](MatchState& match) {
-            const auto player = match.roster.find(failed->playerId);
-            if (player == match.roster.end()) return;
-            player->second.fetched = true;
-            player->second.fetchFailed = true;
-        });
+        const auto current = live.GetSnapshot();
+        if (current->sessionGeneration == failed->sessionGeneration &&
+            current->activeMatchGeneration == failed->matchGeneration &&
+            current->myPrimaryId == failed->account && current->roster.contains(failed->playerId)) {
+            live.Update([&](MatchState& match) {
+                auto& player = match.roster.at(failed->playerId);
+                player.fetched = true;
+                player.fetchFailed = true;
+            });
+        }
         return {};
     }
     if (const auto* encounter = std::get_if<EncounterRecord>(&message.payload)) {
