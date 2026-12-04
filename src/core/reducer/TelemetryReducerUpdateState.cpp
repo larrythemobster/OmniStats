@@ -156,10 +156,7 @@ namespace TelemetryReducerDetail {
                         state.matchGuid.clear();
                     }
 
-                    if (!startsNewLifecycle && !ev.playlistId.has_value() &&
-                        PlaylistMetadata::HasAuthoritativeId(previousPlaylistId)) {
-                        state.playlistId = previousPlaylistId;
-                    }
+                    if (!startsNewLifecycle) state.playlistId = previousPlaylistId;
 
                     state.roundActive = false;
                     state.lastPlayerBoost.clear();
@@ -170,12 +167,12 @@ namespace TelemetryReducerDetail {
             }
         }
 
-        if (ev.playlistId.has_value()) {
-            const int newPlaylistId = *ev.playlistId;
+        const int newPlaylistId = ev.playlistId.value_or(-1);
+        if (PlaylistMetadata::HasAuthoritativeId(newPlaylistId)) {
             const int currentPlaylistId = state.playlistId;
             const bool latchCurrentMatchPlaylist =
                 state.inMatch && state.roundEverStarted && !state.matchFinalized &&
-                PlaylistMetadata::IsKnown(currentPlaylistId) &&
+                PlaylistMetadata::HasAuthoritativeId(currentPlaylistId) &&
                 !PlaylistMetadata::IsNonRecordable(currentPlaylistId) &&
                 newPlaylistId != currentPlaylistId;
 

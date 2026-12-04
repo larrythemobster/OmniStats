@@ -102,7 +102,7 @@ TEST(TelemetryReducerPlaylistAuthority, PlaylistIdOverridesArenaAndContextFlags)
     EXPECT_EQ(effects.postMatchMmrRefresh->playlist, "1v1");
 }
 
-TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSavesRawIdWithoutRankReconciliation) {
+TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSurvivesIntermissionAndSavesWithoutRankReconciliation) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<TestState>();
     TestTelemetryReducer reducer(state);
@@ -111,7 +111,9 @@ TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSavesRawIdWithoutRankReco
     reducer.Reduce(
         std::string(Constants::EVT_UPDATE_STATE),
         Update(999, 2, 2));
+    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), Update(-1, 2, 2));
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
+    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), Update(-2, 2, 2));
 
     EXPECT_EQ(state->game.playlistId, 999);
     SideEffects effects = EndMatch(reducer, state);
