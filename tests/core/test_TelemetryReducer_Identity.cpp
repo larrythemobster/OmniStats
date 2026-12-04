@@ -22,13 +22,12 @@ namespace {
 
     struct Fixture {
         TelemetryReducer reducer;
-        UIState ui;
         ReducerContext ctx;
         Fixture() {
             Storage::InitializeEnvironment();
             Config::Update([](ConfigData& c) { c.last_primary_id.clear(); });
             reducer.State().myPrimaryId.clear();
-            ctx = MakeReducerContext(ui);
+            ctx = MakeReducerContext();
         }
         void SendUpdate(const nlohmann::json& json) {
             auto ev = TelemetryEvents::ParseEventFromJson(Constants::EVT_UPDATE_STATE, json.dump());

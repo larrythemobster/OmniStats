@@ -1,5 +1,7 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "core/game/RankTiers.hpp"
+#include "core/reducer/TelemetryReducer.hpp"
+#include "network/telemetry/TelemetryManager.hpp"
 #include <span>
 
 namespace {
@@ -31,13 +33,161 @@ namespace {
     }
 }
 
+TEST_F(RmlUiControllerStateTest, FollowFlagsSelectIndependentRankCategories) {
+    auto state = std::make_shared<SessionState>();
+    RmlUiController controller(state, nullptr);
+    ConfigData config = Config::Read();
+    config.mmr_category = "best";
+    config.graph_mmr_category = "3v3";
+    config.rank_progress_mmr_category = "2v2";
+    config.auto_switch_mmr_category = false;
+    config.graph_follow_current_playlist = true;
+    config.rank_progress_follow_current_playlist = false;
+    const auto ctx = MakeReducerContext();
+    state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "ones"}, ctx);
+    state->liveMatch->ApplyEvent(TelemetryEvents::MatchInitializedEvent{.matchGuid = "ones"}, ctx);
+    controller.Update(config);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
+
+    state->liveMatch->ApplyEvent(TelemetryEvents::UpdateStateEvent{.matchGuid = "ones", .playlistId = 10}, ctx);
+    controller.Update(config);
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Best);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::OneVOne);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
+
+    config.graph_follow_current_playlist = false;
+    config.rank_progress_follow_current_playlist = true;
+    config.auto_switch_mmr_category = true;
+    controller.Update(config);
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::OneVOne);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::OneVOne);
+
+    config.rank_progress_follow_current_playlist = false;
+    config.graph_follow_current_playlist = true;
+    controller.Update(config);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::OneVOne);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
+}
+
+TEST_F(RmlUiControllerStateTest, CycleOverridesRosterAndGraphUntilTheNextMatch) {
+    Config::Update([](ConfigData& c) {
+        c.auto_switch_mmr_category = true;
+        c.graph_follow_current_playlist = true;
+        c.rank_progress_follow_current_playlist = true;
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    RmlUiController controller(state, nullptr);
+    const auto ctx = MakeReducerContext();
+    state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "first"}, ctx);
+    TelemetryEvents::UpdateStateEvent update{.matchGuid = "first", .playlistId = 11};
+    state->liveMatch->ApplyEvent(update, ctx);
+    DispatchGraphHotKey(state, InputManager::HotKeyCycle);
+    controller.Update(Config::Read());
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
+
+    state->ui.graphOffset.store(5);
+    state->liveMatch->ApplyEvent(update, ctx);
+    controller.Update(Config::Read());
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(state->ui.graphOffset.load(), 5);
+
+    state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "second"}, ctx);
+    update.matchGuid = "second";
+    state->liveMatch->ApplyEvent(update, ctx);
+    controller.Update(Config::Read());
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(state->ui.graphOffset.load(), 0);
+}
+
+TEST_F(RmlUiControllerStateTest, OnlyPlayableVisiblePlaylistsChangeFollowedCategories) {
+    struct Case {
+        int playlistId;
+        bool spectator = false;
+        bool replay = false;
+        bool savedReplay = false;
+    };
+    for (const auto [playlistId, spectator, replay, savedReplay] : {Case{6}, Case{9}, Case{999}, Case{27},
+                                                                    Case{11, true}, Case{11, false, true}, Case{11, false, false, true}}) {
+        SCOPED_TRACE(playlistId);
+        auto state = std::make_shared<SessionState>();
+        RmlUiController controller(state, nullptr);
+        ConfigData config = Config::Read();
+        config.graph_mmr_category = "3v3";
+        config.rank_progress_mmr_category = "1v1";
+        config.mmr_category = "best";
+        config.auto_switch_mmr_category = true;
+        config.rank_progress_follow_current_playlist = true;
+        config.show_extra_playlists = false;
+        const auto ctx = MakeReducerContext();
+        state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "lobby"}, ctx);
+        if (savedReplay) state->liveMatch->ApplyEvent(TelemetryEvents::ReplayCreatedEvent{}, ctx);
+        state->liveMatch->ApplyEvent(TelemetryEvents::UpdateStateEvent{
+                                         .matchGuid = "lobby", .playlistId = playlistId, .bReplay = replay, .bSpectator = spectator},
+                                     ctx);
+        controller.Update(config);
+        EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Best);
+        EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
+        EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::OneVOne);
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
+    auto state = std::make_shared<SessionState>();
+    RmlUiController controller(state, nullptr);
+    ConfigData config = Config::Read();
+    config.auto_switch_mmr_category = true;
+    config.rank_progress_follow_current_playlist = true;
+    config.show_extra_playlists = true;
+    const auto ctx = MakeReducerContext();
+    for (const auto [id, category] : {std::pair{2, MmrCategory::Casual}, std::pair{27, MmrCategory::Hoops}}) {
+        const auto guid = std::to_string(id);
+        state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = guid}, ctx);
+        state->liveMatch->ApplyEvent(TelemetryEvents::UpdateStateEvent{.matchGuid = guid, .playlistId = id}, ctx);
+        controller.Update(config);
+        EXPECT_EQ(state->ui.rosterMmrCategory, category);
+        EXPECT_EQ(state->ui.graphMmrCategory, category);
+        EXPECT_EQ(state->ui.rankProgressMmrCategory, category);
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
+    auto state = std::make_shared<SessionState>();
+    auto telemetry = std::make_shared<TelemetryManager>();
+    state->ui.showSessionView.store(true);
+    RmlUiController controller(state, nullptr);
+    for (bool lifetime : {false, true}) {
+        SCOPED_TRACE(lifetime);
+        Config::Update([=](ConfigData& c) { c.graph_default_lifetime = lifetime; }, false);
+        state->ui.graphOffset.store(10);
+        const auto expand = [&] {
+            DispatchGraphHotKey(state, InputManager::HotKeyExpand, telemetry);
+            controller.Update(Config::Read());
+            return RenderSessionView(controller);
+        };
+        EXPECT_NE(expand().find(lifetime ? "LIFETIME MMR" : "SESSION MMR"), std::string::npos);
+        EXPECT_EQ(state->ui.graphOffset.load(), 0);
+        EXPECT_TRUE(telemetry->HasMilestone(TelemetryManager::Milestone::MmrGraphView));
+        EXPECT_NE(expand().find(lifetime ? "SESSION MMR" : "LIFETIME MMR"), std::string::npos);
+        const auto stats = expand();
+        EXPECT_EQ(stats.find("SESSION MMR"), std::string::npos);
+        EXPECT_EQ(stats.find("LIFETIME MMR"), std::string::npos);
+        EXPECT_EQ(state->history.GetSnapshot()->showLifetimeGraph, lifetime);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, GraphCategoryChangeClearsThePreviousLifetimeSeries) {
     auto state = std::make_shared<SessionState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1200};
     SeedLifetimeGraph(*db, ratings);
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|graph"; }, true);
     ConfigData config = Config::Read();
 
@@ -48,7 +198,7 @@ TEST_F(RmlUiControllerStateTest, GraphCategoryChangeClearsThePreviousLifetimeSer
     ASSERT_TRUE(Snapshot(controller).lifetimeMmr.value);
     EXPECT_EQ(Snapshot(controller).lifetimeMmr.value->ratings, std::vector<float>{1200.0f});
 
-    state->ui.graphMmrCategory.store(MmrCategory::OneVOne);
+    state->ui.SelectGraphCategory(MmrCategory::OneVOne, 0);
     controller.Update(config);
     EXPECT_EQ(db->LifetimeMmrModel().ObservedKey(), LifetimeMmrKey({"Steam|graph", "1v1"}));
     EXPECT_EQ(Snapshot(controller).lifetimeMmr.state, database::ReadState::Loading);
@@ -122,7 +272,6 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
 TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlaylist) {
     auto state = std::make_shared<SessionState>();
     SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f}, 1200, "Champion II Div I");
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
 
@@ -137,7 +286,7 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
 
     // Switching playlists swaps the table.
     SeedGraph(*state, "3v3", {1180.0f, 1190.0f, 1200.0f}, 0, "");
-    state->ui.graphMmrCategory.store(MmrCategory::ThreeVThree);
+    state->ui.SelectGraphCategory(MmrCategory::ThreeVThree, 0);
     controller.Update(Config::Read());
     const auto standard = RankProgress::Compute(RankTiers::RankThresholdsForPlaylist("3v3"), 1200, "");
     ASSERT_TRUE(standard.next);
@@ -150,7 +299,6 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     auto state = std::make_shared<SessionState>();
     SeedGraph(*state, "2v2", {1009.0f}, 1009, "");
     state->history.Mutate([](auto& history) { history.playlists["2v2"].initialMmr = 1000; });
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
     std::string html = RenderGraph(controller);
@@ -171,7 +319,7 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
 
     // Without a rank table the generic value gridlines come back and no bands are drawn.
     SeedGraph(*state, "casual", {900.0f, 910.0f}, 910, "");
-    state->ui.graphMmrCategory.store(MmrCategory::Casual);
+    state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     controller.Update(Config::Read());
     html = RenderGraph(controller);
     EXPECT_EQ(html.find("graph-band"), std::string::npos);
@@ -181,14 +329,14 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
 TEST_F(RmlUiControllerStateTest, MmrGraphOmitsRankLinesWithoutATableAndExplainsEmptyHistory) {
     auto state = std::make_shared<SessionState>();
     SeedGraph(*state, "casual", {900.0f, 910.0f}, 910, "");
-    state->ui.graphMmrCategory.store(MmrCategory::Casual);
+    state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
     std::string html = RenderGraph(controller);
     EXPECT_EQ(html.find("graph-rank-line"), std::string::npos);
 
     SeedGraph(*state, "2v2", {}, 0, "");
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
+    state->ui.SelectGraphCategory(MmrCategory::TwoVTwo, 0);
     controller.Update(Config::Read());
     html = RenderGraph(controller);
     EXPECT_NE(html.find("No MMR data"), std::string::npos);
@@ -207,7 +355,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     for (int i = 0; i < 40; ++i)
         ratings.push_back(800.0f + i * 2.0f);
     SeedGraph(*state, "casual", std::move(ratings), 878, "");
-    state->ui.graphMmrCategory.store(MmrCategory::Casual);
+    state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     state->history.Mutate([](auto& history) { history.playlists["casual"].initialMmr = 100; });
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1000, 1.0f));
@@ -448,7 +596,6 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
                    false);
     auto state = std::make_shared<SessionState>();
     SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f}, 1200, "Champion II Div I");
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 1000, 1.0f));
     controller.Update(Config::Read(), true);
@@ -573,7 +720,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
     select("graph_playlist")->SetValue("1v1");
     controller.Update(Config::Read(), false);
     controller.Render();
-    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::OneVOne);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::OneVOne);
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
     EXPECT_NE(RenderGraph(controller).find("1020 MMR"), std::string::npos);
     DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
@@ -592,7 +739,6 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConfirmedRecovery) {
     auto state = std::make_shared<SessionState>();
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
     state->history.SetShowLifetimeGraph(true);
     auto db = std::make_shared<DatabaseManager>();

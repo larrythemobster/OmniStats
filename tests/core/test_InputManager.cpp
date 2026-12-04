@@ -248,30 +248,6 @@ TEST_F(InputManagerActionTest, BothWorkersApplyAnOrderedBurstExactlyOnce) {
     EXPECT_FALSE(PumpOneHotKey());
 }
 
-TEST_F(InputManagerActionTest, F7CyclesPreferredGraphOtherGraphAndStats) {
-    m_state->ui.showOverlay.store(false);
-    m_state->ui.showSessionView.store(true);
-
-    for (const bool lifetime : {false, true}) {
-        SCOPED_TRACE(lifetime);
-        SetGraphPreferences(true, lifetime);
-        m_state->ui.graphOffset.store(10);
-        Dispatch(InputManager::HotKeyExpand);
-        EXPECT_TRUE(m_state->ui.showGraphView.load());
-        EXPECT_EQ(m_state->history.GetSnapshot()->showLifetimeGraph, lifetime);
-        EXPECT_TRUE(m_telemetry->HasMilestone(TelemetryManager::Milestone::MmrGraphView));
-        EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
-
-        Dispatch(InputManager::HotKeyExpand);
-        EXPECT_TRUE(m_state->ui.showGraphView.load());
-        EXPECT_EQ(m_state->history.GetSnapshot()->showLifetimeGraph, !lifetime);
-
-        Dispatch(InputManager::HotKeyExpand);
-        EXPECT_FALSE(m_state->ui.showGraphView.load());
-        EXPECT_EQ(m_state->history.GetSnapshot()->showLifetimeGraph, lifetime);
-    }
-}
-
 TEST_F(InputManagerActionTest, ClosingSessionPanelRestoresPreferredGraphAfterShortcutOverride) {
     for (const bool lifetime : {false, true}) {
         SCOPED_TRACE(lifetime);
@@ -348,16 +324,14 @@ TEST_F(InputManagerActionTest, F6TemporarilyOverridesFollowedGraphPlaylist) {
                    false);
     m_state->ui.showOverlay.store(false);
     m_state->ui.showSessionView.store(true);
-    m_state->ui.rosterMmrCategory.store(MmrCategory::Best);
-    m_state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
 
     Dispatch(InputManager::HotKeyCycle);
 
     EXPECT_EQ(
-        m_state->ui.rosterMmrCategory.load(),
+        m_state->ui.rosterMmrCategory,
         MmrCategory::OneVOne);
     EXPECT_EQ(
-        m_state->ui.graphMmrCategory.load(),
+        m_state->ui.graphMmrCategory,
         MmrCategory::ThreeVThree);
     const ConfigData changed = Config::Read();
     EXPECT_EQ(changed.mmr_category, "1v1");
@@ -376,16 +350,14 @@ TEST_F(InputManagerActionTest, F6CyclesRosterAndManualGraphWhenFollowIsOff) {
                    false);
     m_state->ui.showOverlay.store(false);
     m_state->ui.showSessionView.store(false);
-    m_state->ui.rosterMmrCategory.store(MmrCategory::Best);
-    m_state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
 
     Dispatch(InputManager::HotKeyCycle);
 
     EXPECT_EQ(
-        m_state->ui.rosterMmrCategory.load(),
+        m_state->ui.rosterMmrCategory,
         MmrCategory::OneVOne);
     EXPECT_EQ(
-        m_state->ui.graphMmrCategory.load(),
+        m_state->ui.graphMmrCategory,
         MmrCategory::ThreeVThree);
     const ConfigData changed = Config::Read();
     EXPECT_EQ(changed.mmr_category, "1v1");
@@ -402,16 +374,14 @@ TEST_F(InputManagerActionTest, F6PreservesHiddenExtraPlaylistRules) {
         config.show_extra_playlists = false;
     },
                    false);
-    m_state->ui.rosterMmrCategory.store(MmrCategory::ThreeVThree);
-    m_state->ui.graphMmrCategory.store(MmrCategory::ThreeVThree);
 
     Dispatch(InputManager::HotKeyCycle);
 
     EXPECT_EQ(
-        m_state->ui.rosterMmrCategory.load(),
+        m_state->ui.rosterMmrCategory,
         MmrCategory::Casual);
     EXPECT_EQ(
-        m_state->ui.graphMmrCategory.load(),
+        m_state->ui.graphMmrCategory,
         MmrCategory::Casual);
 }
 

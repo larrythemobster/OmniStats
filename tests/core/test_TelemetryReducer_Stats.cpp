@@ -14,7 +14,7 @@ namespace {
             mutable std::shared_mutex mutex;
         };
         GameProxy game;
-        ReducerContext ctx = MakeReducerContext(ui);
+        ReducerContext ctx = MakeReducerContext();
         bool clockOverridden = false;
 
         bool startNewSessionLocked(int64_t endedAtUnix) {
@@ -27,11 +27,11 @@ namespace {
             if (clockOverridden) {
                 const int64_t nowMs = ctx.nowMs;
                 const double nowSeconds = ctx.nowSeconds;
-                ctx = MakeReducerContext(ui);
+                ctx = MakeReducerContext();
                 ctx.nowMs = nowMs;
                 ctx.nowSeconds = nowSeconds;
             } else {
-                ctx = MakeReducerContext(ui);
+                ctx = MakeReducerContext();
             }
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
@@ -188,7 +188,6 @@ TEST(TelemetryReducerStats, AddsDemoedSelfToSessionTotalsOnMatchEnd) {
             .name = "P2",
             .team = 1};
     }
-    state->ui.rosterMmrCategory.store(MmrCategory::OneVOne);
 
     nlohmann::json statFeedData;
     statFeedData["EventName"] = "Demolish";
@@ -243,7 +242,6 @@ TEST(TelemetryReducerStats, SessionDemolitionsDoNotDoubleCountFinalizedMatch) {
         EXPECT_EQ(liveCounts.demos, 8);
         EXPECT_EQ(liveCounts.demoed, 6);
     }
-    state->ui.rosterMmrCategory.store(MmrCategory::OneVOne);
 
     nlohmann::json matchEndedData;
     matchEndedData["WinnerTeamNum"] = 0;
@@ -291,7 +289,6 @@ TEST(TelemetryReducerStats, SessionBoostUsesOnlyLocalPlayerAndFinalizesOnce) {
                 false),
             35);
     }
-    state->ui.rosterMmrCategory.store(MmrCategory::OneVOne);
 
     SideEffects effects = reducer.Reduce(
         std::string(Constants::EVT_MATCH_ENDED),

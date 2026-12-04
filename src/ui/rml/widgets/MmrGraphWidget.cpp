@@ -35,7 +35,7 @@ namespace {
     GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, const std::shared_ptr<SessionState>& state) {
         GraphSeriesData data;
         if (snap.showLifetimeGraph) {
-            data.playlist = MmrCategoryToString(state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo);
+            data.playlist = MmrCategoryToString(state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo);
             if (const auto& lifetime = snap.lifetimeMmr.value) {
                 data.ratings = lifetime->ratings;
                 data.times = lifetime->timestamps;
@@ -43,7 +43,7 @@ namespace {
                 if (!data.ratings.empty()) data.baseline = data.ratings.front();
             }
         } else {
-            const auto category = state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
+            const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
             data.playlist = MmrCategoryToString(category);
             if (auto it = snap.playlistGraphs.find(data.playlist); it != snap.playlistGraphs.end()) {
                 data.ratings = it->second.samples;
@@ -67,7 +67,7 @@ namespace {
 }
 
 std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, const RmlRenderSnapshot& snap, const ConfigData& config, const std::shared_ptr<SessionState>& state, float height) {
-    const auto category = state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
+    const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
     const auto series = ResolveGraphSeries(snap, state);
     const int offset = state ? state->ui.graphOffset.load() : 0;
     const auto window = ComputeGraphWindow(static_cast<int>(series.ratings.size()), offset, kVisibleGraphMatches);
@@ -271,7 +271,7 @@ void RmlUiController::PanGraph(int direction) {
     if (!m_state || direction == 0) return;
     size_t sampleCount = m_snap.showLifetimeGraph && m_snap.lifetimeMmr.value ? m_snap.lifetimeMmr.value->ratings.size() : 0;
     if (!m_snap.showLifetimeGraph) {
-        const auto playlist = MmrCategoryToString(m_state->ui.graphMmrCategory.load());
+        const auto playlist = MmrCategoryToString(m_state->ui.graphMmrCategory);
         if (const auto it = m_snap.playlistGraphs.find(playlist); it != m_snap.playlistGraphs.end()) sampleCount = it->second.samples.size();
     }
     const int total = static_cast<int>(sampleCount);

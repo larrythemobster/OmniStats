@@ -72,8 +72,9 @@ namespace {
 
 class RmlUiControllerStateTest : public ::testing::Test {
   protected:
-    static void DispatchGraphHotKey(const std::shared_ptr<SessionState>& state, InputManager::HotKeyId id) {
-        InputManager input(state);
+    static void DispatchGraphHotKey(const std::shared_ptr<SessionState>& state, InputManager::HotKeyId id,
+                                    std::shared_ptr<TelemetryManager> telemetry = nullptr) {
+        InputManager input(state, std::move(telemetry));
         input.StartMessageWindow();
         ASSERT_TRUE(InputManager::PostHotKey(*input.m_workers, id));
         MSG message{};
@@ -89,6 +90,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
         Config::Update([](ConfigData& c) {
             c.last_primary_id.clear();
             c.graph_mmr_category = "2v2";
+            c.graph_follow_current_playlist = true;
             c.graph_default_lifetime = false;
             c.show_running_indicator = false;
             c.second_monitor_mode = false;

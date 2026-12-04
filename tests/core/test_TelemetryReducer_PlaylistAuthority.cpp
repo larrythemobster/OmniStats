@@ -1,22 +1,12 @@
 #include <gtest/gtest.h>
-#include "core/config/Config.hpp"
 #include "core/config/Constants.hpp"
-#include "core/state/SessionState.hpp"
 #include "utils/Storage.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
-#include "core/effects/EffectRouter.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 #include <nlohmann/json.hpp>
 #include <memory>
 
 namespace {
-    struct ScopedConfigRestore {
-        ConfigData original = Config::Read();
-        ~ScopedConfigRestore() {
-            Config::Update([this](ConfigData& c) { c = original; }, false);
-        }
-    };
-
     nlohmann::json PlayersForTeams(int blue, int orange) {
         nlohmann::json players = nlohmann::json::array();
         int id = 1;
@@ -51,20 +41,12 @@ namespace {
 
     struct TestState {
         TelemetryReducer reducer;
-        std::shared_ptr<SessionState> session = std::make_shared<SessionState>();
-        MatchState& game;
-        UIState& ui;
-        ReducerContext ctx;
-
-        TestState() : game(reducer.State()), ui(session->ui), ctx(MakeReducerContext(session->ui)) {}
+        MatchState& game = reducer.State();
 
         SideEffects Reduce(const std::string& eventName, const nlohmann::json& data) {
-            ctx = MakeReducerContext(ui);
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
-            SideEffects effects = reducer.Reduce(*ev, ctx);
-            EffectRouter::Route(SideEffects(effects), nullptr, nullptr, nullptr, nullptr, session);
-            return effects;
+            return reducer.Reduce(*ev, MakeReducerContext());
         }
     };
 
@@ -95,18 +77,9 @@ namespace {
     }
 } // namespace
 
-TEST(TelemetryReducerPlaylistAuthority, PlaylistIdOverridesUiArenaAndCasualFlag) {
+TEST(TelemetryReducerPlaylistAuthority, PlaylistIdOverridesArenaAndContextFlags) {
     Storage::InitializeEnvironment();
-    ScopedConfigRestore restore;
-    Config::Update([](ConfigData& c) {
-        c.auto_switch_mmr_category = false;
-        c.graph_follow_current_playlist = false;
-    },
-                   false);
-
     auto state = std::make_shared<TestState>();
-    state->ui.rosterMmrCategory.store(MmrCategory::Rumble);
-    state->ui.graphMmrCategory.store(MmrCategory::Rumble);
     TestTelemetryReducer reducer(state);
 
     CreateMatch(reducer, state, "authoritative-ranked-ones");
@@ -131,17 +104,7 @@ TEST(TelemetryReducerPlaylistAuthority, PlaylistIdOverridesUiArenaAndCasualFlag)
 
 TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSavesRawIdWithoutRankReconciliation) {
     Storage::InitializeEnvironment();
-    ScopedConfigRestore restore;
-    Config::Update([](ConfigData& c) {
-        c.auto_switch_mmr_category = true;
-        c.graph_follow_current_playlist = true;
-        c.show_extra_playlists = true;
-    },
-                   false);
-
     auto state = std::make_shared<TestState>();
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-    state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
     TestTelemetryReducer reducer(state);
 
     CreateMatch(reducer, state, "unknown-playlist");
@@ -151,9 +114,6 @@ TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSavesRawIdWithoutRankReco
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
 
     EXPECT_EQ(state->game.playlistId, 999);
-    EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::TwoVTwo);
-    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::TwoVTwo);
-
     SideEffects effects = EndMatch(reducer, state);
     ASSERT_TRUE(effects.saveMatch);
     EXPECT_EQ(effects.saveSnapshot.playlistId, 999);
@@ -166,13 +126,6 @@ TEST(TelemetryReducerPlaylistAuthority, UnknownPlaylistSavesRawIdWithoutRankReco
 
 TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesCasualRatingKey) {
     Storage::InitializeEnvironment();
-    ScopedConfigRestore restore;
-    Config::Update([](ConfigData& c) {
-        c.auto_switch_mmr_category = true;
-        c.graph_follow_current_playlist = true;
-        c.show_extra_playlists = true;
-    },
-                   false);
     auto state = std::make_shared<TestState>();
     TestTelemetryReducer reducer(state);
 
@@ -181,9 +134,6 @@ TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesCasualRatingKey) {
         std::string(Constants::EVT_UPDATE_STATE),
         Update(2, 2, 1));
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
-
-    EXPECT_EQ(state->ui.rosterMmrCategory.load(), MmrCategory::Casual);
-    EXPECT_EQ(state->ui.graphMmrCategory.load(), MmrCategory::Casual);
 
     state->game.roster["Steam|1"].playlists["casual"] = 900;
     state->game.roster["Steam|1"].playlistMatches["casual"] = 30;

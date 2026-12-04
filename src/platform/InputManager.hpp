@@ -80,7 +80,6 @@ class InputManager {
     HWND m_window = nullptr;
     bool m_sdlStarted = false;
     OverlayHoldState m_overlayHolds;
-    bool m_showExtraPlaylists = true;
     bool m_graphDefaultLifetime = false;
     uint64_t m_cachedConfigRevision = UINT64_MAX;
     StopResult m_stopResult = StopResult::Stopped;

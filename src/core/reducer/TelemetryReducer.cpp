@@ -7,17 +7,12 @@
 #include "core/config/Constants.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
-#include "core/state/SessionState.hpp"
 
 #include <ctime>
 
 using namespace TelemetryReducerDetail;
 
-ReducerContext MakeReducerContext(const UIState& ui) {
-    return MakeReducerContext(ui, ReducerSettings(Config::Read()));
-}
-
-ReducerContext MakeReducerContext(const UIState& ui, const ReducerSettings& settings) {
+ReducerContext MakeReducerContext(const ReducerSettings& settings) {
     const auto steadyNow = std::chrono::steady_clock::now();
     const auto systemNow = std::chrono::system_clock::now();
     const int64_t nowUnixMs =
@@ -29,10 +24,7 @@ ReducerContext MakeReducerContext(const UIState& ui, const ReducerSettings& sett
         .nowSeconds = std::chrono::duration<double>(steadyNow.time_since_epoch()).count(),
         .nowUnix = nowUnixMs / 1000,
         .nowUnixMs = nowUnixMs,
-        .config = settings,
-        .rosterMmrCategory = ui.rosterMmrCategory.load(std::memory_order_relaxed),
-        .rankProgressMmrCategory = ui.rankProgressMmrCategory.load(std::memory_order_relaxed),
-        .graphManualMatchGeneration = ui.graphManualMatchGeneration.load(std::memory_order_relaxed)};
+        .config = settings};
 }
 
 namespace TelemetryReducerDetail {
@@ -204,8 +196,6 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
                     state.preMatchMmrByGuid.emplace(incomingGuid, std::move(*initialMmrSnapshot));
                 }
                 state.roundActive = false;
-                state.autoSwitchedPlaylistCategory = MmrCategory::Best;
-                state.followedGraphPlaylistCategory = MmrCategory::Best;
                 static_cast<MatchLedger&>(state) = {};
                 state.lastPlayerBoost.clear();
                 state.boostRespawnPending.clear();

@@ -559,7 +559,7 @@ TEST_F(SessionMmrLifecycleTest, NewMatchAfterIdleGapClosesPreviousSessionWhileCo
     });
     const uint64_t generation = state->liveMatch->GetSnapshot()->sessionGeneration;
 
-    ReducerContext ctx = MakeReducerContext(state->ui);
+    ReducerContext ctx = MakeReducerContext();
     ctx.nowUnix = 1700001200 + Insights::kSessionGapSeconds + 60;
     SideEffects effects = state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "after-gap"}, ctx);
     EffectRouter::Route(std::move(effects), nullptr, nullptr, nullptr, nullptr, state);

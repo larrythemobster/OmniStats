@@ -103,7 +103,7 @@ TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncou
 
 TEST_F(RmlUiControllerStateTest, RosterSortFallsBackToBestMmrWhenSelectedPlaylistIsMissing) {
     auto state = std::make_shared<SessionState>();
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
+    state->ui.SelectRosterCategory(MmrCategory::TwoVTwo, 0);
     {
         state->liveMatch->Update([](MatchState& ms) {
             PlayerData fallback;
@@ -364,7 +364,7 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksContainerWidthGrowsWithEnabledColumns
 
 TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) {
     auto state = std::make_shared<SessionState>();
-    state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
+    state->ui.SelectRosterCategory(MmrCategory::TwoVTwo, 0);
     state->liveMatch->Update([](MatchState& ms) {
         PlayerData player;
         player.primaryId = "Epic|test1";

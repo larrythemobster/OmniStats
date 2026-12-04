@@ -49,7 +49,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
 
     switch (id) {
     case DashboardLayout::WidgetId::LiveRoster: {
-        const auto rosterCategory = m_state ? m_state->ui.rosterMmrCategory.load() : MmrCategory::Best;
+        const auto rosterCategory = m_state ? m_state->ui.rosterMmrCategory : MmrCategory::Best;
         std::ostringstream html;
         if (dashboard) {
             html << controlRow("Rank view", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists), MmrCategoryToString(rosterCategory), "compact-select"));
@@ -72,7 +72,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
         std::string controls;
         if (dashboard) {
-            const auto graphCategory = m_state ? m_state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
+            const auto graphCategory = m_state ? m_state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
             std::string mode = m_snap.showLifetimeGraph ? "Lifetime" : "Session";
             if (m_config.key_lifetime_graph > 0) mode += " (" + GetKeyDisplayName(m_config.key_lifetime_graph) + ")";
             controls = "<div class='row widget-controls'><span class='label grow'>" + Escape(mode) + "</span>" +

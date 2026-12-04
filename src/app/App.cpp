@@ -66,27 +66,8 @@ int App::Run() {
 
     m_state = std::make_shared<SessionState>();
 
-    // Remember the selected MMR category from previous session
     ConfigData startupConf = Config::Read();
-    MmrCategory liveCategory = StringToMmrCategory(startupConf.mmr_category);
-    if (!startupConf.show_extra_playlists && IsExtraMmrCategory(liveCategory)) {
-        liveCategory = MmrCategory::Best;
-    }
-    m_state->ui.rosterMmrCategory.store(liveCategory);
-
-    MmrCategory graphCategory = StringToMmrCategory(startupConf.graph_mmr_category);
-    if (graphCategory == MmrCategory::Best ||
-        (!startupConf.show_extra_playlists && IsExtraMmrCategory(graphCategory))) {
-        graphCategory = MmrCategory::TwoVTwo;
-    }
-    m_state->ui.graphMmrCategory.store(graphCategory);
     m_state->history.SetShowLifetimeGraph(startupConf.graph_default_lifetime);
-
-    MmrCategory rankProgressCategory = StringToMmrCategory(startupConf.rank_progress_mmr_category);
-    if (!startupConf.show_extra_playlists && IsExtraMmrCategory(rankProgressCategory)) {
-        rankProgressCategory = MmrCategory::TwoVTwo;
-    }
-    m_state->ui.rankProgressMmrCategory.store(rankProgressCategory);
 
     // Stats API config check
     std::string apiPath = startupConf.rocket_league_stats_api_config_path;

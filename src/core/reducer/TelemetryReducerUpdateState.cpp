@@ -6,9 +6,7 @@
 #include <string>
 #include <utility>
 
-#include "core/config/Config.hpp"
 #include "core/game/ArenaNames.hpp"
-#include "core/game/GamemodeUtils.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
 #include "utils/PrivacyLog.hpp"
@@ -85,9 +83,8 @@ namespace TelemetryReducerDetail {
             (void)AcceptsUiMatchEvent(state, ev.matchGuid, nowMs);
         }
 
-        bool gameReplayActive = ev.bReplay;
-        bool isSpectator = ev.bSpectator;
-        state.inReplay = gameReplayActive;
+        const bool gameReplayActive = ev.bReplay;
+        const bool isSpectator = ev.bSpectator;
 
         if (ev.bOvertime) {
             state.bOvertime = true;
@@ -165,8 +162,6 @@ namespace TelemetryReducerDetail {
                     }
 
                     state.roundActive = false;
-                    state.autoSwitchedPlaylistCategory = MmrCategory::Best;
-                    state.followedGraphPlaylistCategory = MmrCategory::Best;
                     state.lastPlayerBoost.clear();
                     state.lastPlayerSeenMs.clear();
                     effects.pushDiscord = true;
@@ -209,8 +204,6 @@ namespace TelemetryReducerDetail {
                     state.ResetTiming();
                     state.roundActive = false;
                     state.countdownSeenThisRound = false;
-                    state.autoSwitchedPlaylistCategory = MmrCategory::Best;
-                    state.followedGraphPlaylistCategory = MmrCategory::Best;
                     state.lastPlayerBoost.clear();
                     state.lastPlayerSeenMs.clear();
                 }
@@ -222,6 +215,8 @@ namespace TelemetryReducerDetail {
             state.score = ev.teamScores;
         }
 
+        state.inReplay = gameReplayActive;
+        state.spectating = isSpectator;
         if (TelemetryEvents::HasExplicitLocalForfeitSignal(ev.forfeitScopes, state.myTeam)) {
             state.explicitLocalForfeit = true;
         }
@@ -407,70 +402,6 @@ namespace TelemetryReducerDetail {
                         state.lastConfirmedLocalAccount = std::move(key);
                         effects.confirmedLocalAccount = ConfirmedLocalAccount{confirmedId, confirmedName};
                     }
-                }
-            }
-
-            const MmrCategory inferredPlaylistCat = PlaylistMetadata::Category(state.playlistId);
-            const bool inferredCategoryIsHiddenExtra =
-                IsExtraMmrCategory(inferredPlaylistCat) &&
-                !ctx.config.show_extra_playlists;
-
-            const MmrCategory lastAutoCat = state.autoSwitchedPlaylistCategory;
-            const bool liveCategoryChangedAfterAutoSwitch =
-                lastAutoCat != MmrCategory::Best && ctx.rosterMmrCategory != lastAutoCat;
-            if (ctx.config.auto_switch_mmr_category &&
-                !inferredCategoryIsHiddenExtra &&
-                !liveCategoryChangedAfterAutoSwitch &&
-                inferredPlaylistCat != MmrCategory::Best &&
-                inferredPlaylistCat != lastAutoCat) {
-                state.autoSwitchedPlaylistCategory = inferredPlaylistCat;
-                if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
-                effects.uiUpdate->rosterMmrCategory = inferredPlaylistCat;
-            }
-
-            if (ctx.config.graph_follow_current_playlist) {
-                if (ctx.graphManualMatchGeneration != state.activeMatchGeneration &&
-                    !state.nonLiveReplayActive &&
-                    !inferredCategoryIsHiddenExtra &&
-                    inferredPlaylistCat != MmrCategory::Best &&
-                    inferredPlaylistCat != state.followedGraphPlaylistCategory) {
-                    state.followedGraphPlaylistCategory = inferredPlaylistCat;
-                    if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
-                    effects.uiUpdate->graphMmrCategory = inferredPlaylistCat;
-                }
-            } else {
-                state.followedGraphPlaylistCategory = MmrCategory::Best;
-                MmrCategory fallbackCategory = StringToMmrCategory(ctx.config.graph_mmr_category);
-                if (fallbackCategory == MmrCategory::Best ||
-                    (!ctx.config.show_extra_playlists && IsExtraMmrCategory(fallbackCategory))) {
-                    fallbackCategory = MmrCategory::TwoVTwo;
-                }
-                if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
-                effects.uiUpdate->graphMmrCategory = fallbackCategory;
-            }
-
-            if (ctx.config.rank_progress_follow_current_playlist) {
-                MmrCategory shown = ctx.rankProgressMmrCategory;
-                if (!ctx.config.show_extra_playlists && IsExtraMmrCategory(shown)) {
-                    shown = MmrCategory::TwoVTwo;
-                }
-                if (!state.nonLiveReplayActive &&
-                    !inferredCategoryIsHiddenExtra &&
-                    inferredPlaylistCat != MmrCategory::Best) {
-                    shown = inferredPlaylistCat;
-                }
-                if (shown != ctx.rankProgressMmrCategory) {
-                    if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
-                    effects.uiUpdate->rankProgressMmrCategory = shown;
-                }
-            } else {
-                MmrCategory fallbackCategory = StringToMmrCategory(ctx.config.rank_progress_mmr_category);
-                if (!ctx.config.show_extra_playlists && IsExtraMmrCategory(fallbackCategory)) {
-                    fallbackCategory = MmrCategory::TwoVTwo;
-                }
-                if (fallbackCategory != ctx.rankProgressMmrCategory) {
-                    if (!effects.uiUpdate) effects.uiUpdate = UiStateUpdate{};
-                    effects.uiUpdate->rankProgressMmrCategory = fallbackCategory;
                 }
             }
         }

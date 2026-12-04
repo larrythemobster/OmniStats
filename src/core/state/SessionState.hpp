@@ -23,6 +23,7 @@
 #include "core/state/store/HistoryStore.hpp"
 
 struct ConfigData;
+struct LiveMatchSnapshot;
 
 // Decomposed state sections
 struct UIState {
@@ -30,10 +31,9 @@ struct UIState {
     std::atomic<bool> showOverlay{false}; // Triggered by Tab/LB
     std::atomic<bool> showMenu{false};    // Triggered by F5
     std::atomic<bool> mmrEnabled{true};
-    std::atomic<MmrCategory> rosterMmrCategory{MmrCategory::Best};
-    std::atomic<MmrCategory> graphMmrCategory{MmrCategory::TwoVTwo};
-    std::atomic<uint64_t> graphManualMatchGeneration{UINT64_MAX};
-    std::atomic<MmrCategory> rankProgressMmrCategory{MmrCategory::TwoVTwo};
+    MmrCategory rosterMmrCategory = MmrCategory::Best;
+    MmrCategory graphMmrCategory = MmrCategory::TwoVTwo;
+    MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
 
     // F7 while F8 is active toggles the lifetime MMR graph. It always shows the
     // latest 25 matches, preserving per-match dots at the overlay's card width.
@@ -58,8 +58,9 @@ struct UIState {
     std::atomic<int64_t> lastPodiumMs{0};
     std::atomic<bool> inGoalReplay{false};
 
-    // Initial applies the pinned rank-progress playlist; later revisions only drop hidden extra playlists.
-    void ApplyRankProgressConfig(const ConfigData& config, bool initial);
+    void UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match);
+    void SelectRosterCategory(MmrCategory category, uint64_t matchGeneration);
+    void SelectGraphCategory(MmrCategory category, uint64_t matchGeneration);
 
     // Dashboard layout edit mode
     std::atomic<bool> dashboardLayoutEditMode{false};
@@ -100,6 +101,11 @@ struct UIState {
     std::string lastBallchasingMatchGuid;
     std::string lastBallchasingUrl;
     std::atomic<uint64_t> replayUploadVersion{0};
+
+  private:
+    std::optional<uint64_t> m_rosterOverride;
+    std::optional<uint64_t> m_graphOverride;
+    bool m_rankCategoriesInitialized = false;
 };
 
 using HistoryState = stores::HistoryStore;
@@ -115,8 +121,6 @@ class SessionState : public std::enable_shared_from_this<SessionState> {
     std::shared_ptr<LiveMatchStore> liveMatch;
     HistoryState history;
 
-    void SelectGraphPlaylist(MmrCategory category);
-    void ResumeGraphFollow();
     void clearActiveMatchOnDisconnect();
 
     // Returns whether a recap was captured.

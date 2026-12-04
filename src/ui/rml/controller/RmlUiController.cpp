@@ -438,6 +438,7 @@ void RmlUiController::SnapshotState() {
             m_snap.live = std::move(liveSnap);
         }
     }
+    m_state->ui.UpdateRankCategories(m_config, *m_snap.live);
     const auto& account = m_snap.live->myPrimaryId.empty() ? m_config.last_primary_id : m_snap.live->myPrimaryId;
     const bool accountChanged = m_snap.myPrimaryId != account;
     if (accountChanged) m_snap.myPrimaryId = account;
@@ -502,7 +503,7 @@ void RmlUiController::SnapshotState() {
     }
     if (m_dbManager) {
         const auto& graphOwner = m_snap.graphAccount.empty() ? account : m_snap.graphAccount;
-        const auto playlist = PlaylistMetadata::RatingModeFor(m_state->ui.graphMmrCategory.load()).key;
+        const auto playlist = PlaylistMetadata::RatingModeFor(m_state->ui.graphMmrCategory).key;
         auto lifetime = m_dbManager->LifetimeMmrModel().Use(LifetimeMmrKey::View{graphOwner, playlist});
         if (lifetime.revision != m_snap.lifetimeMmr.revision) {
             const auto count = lifetime.value ? static_cast<int>(lifetime.value->ratings.size()) : 0;
@@ -857,9 +858,9 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool recentMatchesChanged = force || m_lastRenderedRecentMatchesRevision != m_snap.recentMatchesRevision;
     const bool accountStatsChanged = force || m_lastRenderedAccountStatsRevision != accountStatsRevision;
     const int graphOffset = m_state->ui.graphOffset.load(std::memory_order_relaxed);
-    const MmrCategory rosterCategory = m_state->ui.rosterMmrCategory.load(std::memory_order_relaxed);
-    const MmrCategory graphCategory = m_state->ui.graphMmrCategory.load(std::memory_order_relaxed);
-    const MmrCategory rankProgressCategory = m_state ? m_state->ui.rankProgressMmrCategory.load(std::memory_order_relaxed) : MmrCategory::TwoVTwo;
+    const auto rosterCategory = m_state->ui.rosterMmrCategory;
+    const auto graphCategory = m_state->ui.graphMmrCategory;
+    const auto rankProgressCategory = m_state->ui.rankProgressMmrCategory;
     const bool showLifetimeGraph = m_snap.showLifetimeGraph;
     const bool lifetimeMmrChanged = showLifetimeGraph && (force || m_lastRenderedLifetimeMmrRevision != m_snap.lifetimeMmr.revision);
     const bool rosterCategoryChanged = force || m_lastRosterMmrCategory != rosterCategory;

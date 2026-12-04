@@ -55,9 +55,6 @@ struct UiStateUpdate {
     std::optional<bool> inGoalReplay;
     std::optional<bool> showMatchSummary;
     std::optional<int64_t> matchSummaryStartMs;
-    std::optional<MmrCategory> rosterMmrCategory;
-    std::optional<MmrCategory> graphMmrCategory;
-    std::optional<MmrCategory> rankProgressMmrCategory;
     // A new match lifecycle hides the held overlay and the previous match summary.
     bool matchReset = false;
 };

@@ -449,8 +449,6 @@ namespace omnistats::replay {
                 .playlists = {{m_options.initialPlaylist, m_options.initialMmr}},
                 .playlistMatches = {{m_options.initialPlaylist, m_options.initialMatchesPlayed}}};
         });
-        state->ui.rosterMmrCategory.store(MmrCategory::TwoVTwo);
-        state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
 
         auto dbManager = std::make_shared<DatabaseManager>();
         if (!dbManager->Initialize(dbPath.string())) {

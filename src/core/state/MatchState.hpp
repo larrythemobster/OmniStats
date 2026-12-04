@@ -10,10 +10,8 @@
 #include <vector>
 
 #include "core/state/LiveMatchSnapshot.hpp"
-#include "core/game/GamemodeUtils.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/MatchAnalyticsTracker.hpp"
-#include "core/game/PlaylistMetadata.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 
@@ -60,7 +58,6 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     std::unordered_set<std::string> finalizedMatchGuids;
     uint64_t nextMatchGeneration = 0;
     bool missingGuidAssociationBlockedByReconnect = false;
-    bool nonLiveReplayActive = false;
     std::unordered_map<std::string, int64_t> lastPlayerSeenMs;
 
     bool roundActive = true;
@@ -70,8 +67,6 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     int missedMyIdCount = 0;
     std::string lastKnownMyId;
     std::string lastConfirmedLocalAccount;
-    MmrCategory autoSwitchedPlaylistCategory = MmrCategory::Best;
-    MmrCategory followedGraphPlaylistCategory = MmrCategory::Best;
     std::optional<float> regulationClockStart;
     float regulationClockLatest = 0.0f;
     std::optional<int64_t> overtimeStartedAtMs;

@@ -47,7 +47,7 @@ class StatsClient {
     void RunLoop();
     void OnEvent(const TelemetryEvents::TelemetryEvent& event);
     void HandleDestroyedMatchConfirmation(const std::string& matchGuid, bool won);
-    ReducerContext MakeContext(bool updateUiConfig);
+    ReducerContext MakeContext();
 
     struct ConfirmationCallbackGuard {
         std::mutex mutex;
@@ -72,5 +72,4 @@ class StatsClient {
     std::mutex m_reducerSettingsMutex;
     ReducerSettings m_reducerSettings;
     uint64_t m_configRevision{0};
-    uint64_t m_uiConfigRevision{0};
 };

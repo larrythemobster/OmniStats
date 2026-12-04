@@ -1,5 +1,6 @@
 #include "platform/InputManager.hpp"
 #include "core/config/Config.hpp"
+#include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #define SDL_MAIN_HANDLED
@@ -171,11 +172,15 @@ namespace {
         return next == MmrCategory::Best ? MmrCategory::OneVOne : next;
     }
 
-    void CycleMmrCategory(SessionState& state, bool showExtraPlaylists) {
-        const auto nextRoster = NextMmrCategory(state.ui.rosterMmrCategory.load(), showExtraPlaylists);
-        state.ui.rosterMmrCategory.store(nextRoster);
-        const auto nextGraph = NextGraphMmrCategory(state.ui.graphMmrCategory.load(), showExtraPlaylists);
-        state.SelectGraphPlaylist(nextGraph);
+    void CycleMmrCategory(SessionState& state) {
+        const auto config = Config::Read();
+        const auto match = state.liveMatch->GetSnapshot();
+        auto& ui = state.ui;
+        ui.UpdateRankCategories(config, *match);
+        const auto nextRoster = NextMmrCategory(ui.rosterMmrCategory, config.show_extra_playlists);
+        const auto nextGraph = NextGraphMmrCategory(ui.graphMmrCategory, config.show_extra_playlists);
+        ui.SelectRosterCategory(nextRoster, match->activeMatchGeneration);
+        ui.SelectGraphCategory(nextGraph, match->activeMatchGeneration);
         Config::Update([=](ConfigData& config) {
             config.mmr_category = MmrCategoryToString(nextRoster);
             if (!config.graph_follow_current_playlist) config.graph_mmr_category = MmrCategoryToString(nextGraph);
@@ -189,7 +194,7 @@ namespace {
         if (history->showLifetimeGraph) {
             total = state.ui.lifetimeGraphPointCount.load(std::memory_order_relaxed);
         } else {
-            const auto playlist = MmrCategoryToString(state.ui.graphMmrCategory.load());
+            const auto playlist = MmrCategoryToString(state.ui.graphMmrCategory);
             const auto* account = history->graphAccount.empty() ? history.get() : history->FindAccountHistory(history->graphAccount);
             if (account && (history->graphAccount.empty() || !history->mmrOwnerPrimaryId.empty())) {
                 if (const auto* series = account->FindPlaylist(playlist))
@@ -241,14 +246,13 @@ namespace {
         state.history.Mutate([](auto& history) { history.showLifetimeGraph = !history.showLifetimeGraph; });
         state.ui.graphOffset.store(0);
     }
-    void PerformHotKeyAction(SessionState& state, int id, bool showExtraPlaylists,
-                             bool graphDefaultLifetime, TelemetryManager* telemetry) {
+    void PerformHotKeyAction(SessionState& state, int id, bool graphDefaultLifetime, TelemetryManager* telemetry) {
         switch (id) {
         case InputManager::HotKeyMenu:
             ToggleSettingsMenu(state);
             break;
         case InputManager::HotKeyCycle:
-            CycleMmrCategory(state, showExtraPlaylists);
+            CycleMmrCategory(state);
             break;
         case InputManager::HotKeyExpand:
             ExpandActiveView(state, graphDefaultLifetime, telemetry);
@@ -447,7 +451,6 @@ void InputManager::PublishBindings() {
     snapshot[Action::PanLeft] = {conf.key_graph_pan_left, conf.gamepad_graph_pan_left, conf.gamepad_graph_pan_left_raw, conf.gamepad_graph_pan_left_raw_button};
     snapshot[Action::PanRight] = {conf.key_graph_pan_right, conf.gamepad_graph_pan_right, conf.gamepad_graph_pan_right_raw, conf.gamepad_graph_pan_right_raw_button};
     snapshot[Action::Lifetime].key = conf.key_lifetime_graph;
-    m_showExtraPlaylists = conf.show_extra_playlists;
     m_graphDefaultLifetime = conf.graph_default_lifetime;
 
     std::lock_guard lock(m_workers->bindingsMutex);
@@ -511,8 +514,7 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
             if (wParam == EscapeHotKey) {
                 HandleEscape(state);
             } else {
-                PerformHotKeyAction(state, static_cast<int>(wParam), owner->m_showExtraPlaylists,
-                                    owner->m_graphDefaultLifetime, owner->m_telemetry.get());
+                PerformHotKeyAction(state, static_cast<int>(wParam), owner->m_graphDefaultLifetime, owner->m_telemetry.get());
             }
         }
         return 0;

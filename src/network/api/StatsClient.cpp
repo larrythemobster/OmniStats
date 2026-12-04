@@ -35,10 +35,6 @@ StatsClient::StatsClient(std::shared_ptr<SessionState> state,
     const ConfigData config = Config::Read();
     m_reducerSettings = ReducerSettings(config);
     m_configRevision = revision;
-    if (m_state) {
-        m_state->ui.ApplyRankProgressConfig(config, true);
-        m_uiConfigRevision = revision;
-    }
     ConfigureFromSavedIdentity(state, dbManager, config);
     m_confirmationCallbackGuard = std::make_shared<ConfirmationCallbackGuard>();
     m_confirmationCallbackGuard->owner = this;
@@ -84,21 +80,14 @@ void StatsClient::Stop() {
     if (m_workerThread.joinable()) m_workerThread.join();
 }
 
-ReducerContext StatsClient::MakeContext(bool updateUiConfig) {
+ReducerContext StatsClient::MakeContext() {
     std::lock_guard<std::mutex> lock(m_reducerSettingsMutex);
     const uint64_t revision = Config::Revision();
-    if (revision != m_configRevision || (updateUiConfig && revision != m_uiConfigRevision)) {
-        const ConfigData config = Config::Read();
-        if (revision != m_configRevision) {
-            m_reducerSettings = ReducerSettings(config);
-            m_configRevision = revision;
-        }
-        if (updateUiConfig && revision != m_uiConfigRevision) {
-            m_state->ui.ApplyRankProgressConfig(config, false);
-            m_uiConfigRevision = revision;
-        }
+    if (revision != m_configRevision) {
+        m_reducerSettings = ReducerSettings(Config::Read());
+        m_configRevision = revision;
     }
-    return MakeReducerContext(m_state->ui, m_reducerSettings);
+    return MakeReducerContext(m_reducerSettings);
 }
 
 void StatsClient::OnEvent(const TelemetryEvents::TelemetryEvent& event) {
@@ -106,7 +95,7 @@ void StatsClient::OnEvent(const TelemetryEvents::TelemetryEvent& event) {
     m_resetAfterDisconnect = false;
     if (!m_state || !m_state->liveMatch) return;
 
-    ReducerContext ctx = MakeContext(true);
+    ReducerContext ctx = MakeContext();
     SideEffects effects = m_state->liveMatch->ApplyEvent(event, ctx);
     EffectRouter::Route(std::move(effects),
                         m_dbManager,
@@ -144,7 +133,7 @@ void StatsClient::HandleLine(const std::string& line) {
 
 void StatsClient::HandleDestroyedMatchConfirmation(const std::string& matchGuid, bool won) {
     if (!m_state || !m_state->liveMatch) return;
-    ReducerContext ctx = MakeContext(false);
+    ReducerContext ctx = MakeContext();
     SideEffects effects = m_state->liveMatch->ConfirmDestroyedMatch(matchGuid, won, ctx);
     EffectRouter::Route(std::move(effects),
                         m_dbManager,

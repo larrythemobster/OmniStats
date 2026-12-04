@@ -75,11 +75,11 @@ TEST_F(DatabasePlaylistPersistenceTest, SavedPlaylistAndRatingIgnoreMidMatchDisp
         for (int playlistId : {10, 6}) {
             const auto guid = std::to_string(playlistId) + (overrideDisplay ? "-manual" : "-follow");
             ConfigData config;
-            auto state = std::make_shared<SessionState>();
+            UIState ui;
             TelemetryReducer reducer;
             reducer.State().myPrimaryId = primaryId;
             auto reduce = [&](const TelemetryEvents::TelemetryEvent& event) {
-                return reducer.Reduce(event, MakeReducerContext(state->ui, ReducerSettings(config)));
+                return reducer.Reduce(event, MakeReducerContext(ReducerSettings(config)));
             };
             reduce(TelemetryEvents::MatchCreatedEvent{.matchGuid = guid});
             TelemetryEvents::UpdateStateEvent update{
@@ -89,13 +89,16 @@ TEST_F(DatabasePlaylistPersistenceTest, SavedPlaylistAndRatingIgnoreMidMatchDisp
             auto& self = reducer.State().roster.at(primaryId);
             self.mmr = 1800;
             self.playlists = {{"1v1", 1250}, {"hoops", 1100}, {"casual", 800}};
+            ui.UpdateRankCategories(config, LiveMatchSnapshot(reducer.State()));
             if (overrideDisplay) {
-                state->ui.rosterMmrCategory.store(MmrCategory::Hoops);
-                state->SelectGraphPlaylist(MmrCategory::Casual);
-                state->ui.rankProgressMmrCategory.store(MmrCategory::ThreeVThree);
-                config.auto_switch_mmr_category = false;
-                config.graph_follow_current_playlist = false;
+                ui.SelectRosterCategory(MmrCategory::Hoops, reducer.State().activeMatchGeneration);
+                ui.SelectGraphCategory(MmrCategory::Casual, reducer.State().activeMatchGeneration);
+                config.rank_progress_mmr_category = "3v3";
                 config.rank_progress_follow_current_playlist = false;
+                ui.UpdateRankCategories(config, LiveMatchSnapshot(reducer.State()));
+                EXPECT_EQ(ui.rosterMmrCategory, MmrCategory::Hoops);
+                EXPECT_EQ(ui.graphMmrCategory, MmrCategory::Casual);
+                EXPECT_EQ(ui.rankProgressMmrCategory, MmrCategory::ThreeVThree);
                 reduce(update);
             }
 

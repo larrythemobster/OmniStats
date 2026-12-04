@@ -131,8 +131,6 @@ class OmniStatsPipelineTest : public ::testing::Test {
                 .playlists = {{"1v1", 1200}},
                 .playlistMatches = {{"1v1", previousMatches}}};
         });
-        session->ui.rosterMmrCategory.store(MmrCategory::OneVOne);
-        session->ui.graphMmrCategory.store(MmrCategory::OneVOne);
         client->HandleLine(
             nlohmann::json{
                 {"Event", "MatchCreated"},

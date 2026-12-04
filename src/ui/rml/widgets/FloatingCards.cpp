@@ -148,7 +148,7 @@ std::string RmlUiController::RenderSessionView() {
     const float dpiScale = m_dpiScale;
     const float viewportWidth = static_cast<float>(m_width);
     const float viewportHeight = static_cast<float>(m_height);
-    const auto category = state ? state->ui.graphMmrCategory.load() : MmrCategory::TwoVTwo;
+    const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
     const bool graph = state && state->ui.showGraphView.load();
     const bool lifetime = graph && snap.showLifetimeGraph;
     std::ostringstream out;

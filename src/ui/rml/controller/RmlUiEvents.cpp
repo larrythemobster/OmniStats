@@ -12,6 +12,7 @@
 #include "core/game/RocketLeagueCameraPresets.hpp"
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
+#include "core/state/LiveMatchStore.hpp"
 #include "utils/SupportBundle.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
@@ -588,7 +589,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
     if (key == "graph_playlist") {
         if (!m_state) return;
-        m_state->SelectGraphPlaylist(StringToMmrCategory(value));
+        m_state->ui.SelectGraphCategory(StringToMmrCategory(value), m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
         if (!m_config.graph_follow_current_playlist) {
             Config::Update([&](ConfigData& c) { c.graph_mmr_category = value; });
             m_config = Config::Read();
@@ -688,26 +689,15 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
 
     if (key == "run_on_startup") Config::SetWindowsAutoStart(checked);
-    if (key == "mmr_category" && m_state) m_state->ui.rosterMmrCategory.store(StringToMmrCategory(value));
-    if (key == "graph_mmr_category" && m_state) m_state->SelectGraphPlaylist(StringToMmrCategory(value));
-    if (key == "graph_follow_current_playlist" && m_state) {
-        if (checked)
-            m_state->ResumeGraphFollow();
-        else
-            m_state->SelectGraphPlaylist(StringToMmrCategory(Config::Read().graph_mmr_category));
+    if (key == "mmr_category" && m_state) {
+        m_state->ui.SelectRosterCategory(StringToMmrCategory(value), m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
     }
     if (key == "graph_default_lifetime" && m_state) {
         m_state->history.SetShowLifetimeGraph(checked);
         m_state->ui.graphOffset.store(0);
     }
-    if (key == "rank_progress_mmr_category" && m_state) m_state->ui.rankProgressMmrCategory.store(StringToMmrCategory(value));
-    if (key == "rank_progress_follow_current_playlist" && !checked && m_state) m_state->ui.rankProgressMmrCategory.store(StringToMmrCategory(m_config.rank_progress_mmr_category));
-    if (key == "show_extra_playlists" && !checked && m_state) {
-        if (IsExtraMmrCategory(m_state->ui.rosterMmrCategory.load())) m_state->ui.rosterMmrCategory.store(MmrCategory::Best);
-        if (IsExtraMmrCategory(m_state->ui.graphMmrCategory.load())) m_state->ui.graphMmrCategory.store(MmrCategory::TwoVTwo);
-        if (IsExtraMmrCategory(m_state->ui.rankProgressMmrCategory.load())) m_state->ui.rankProgressMmrCategory.store(MmrCategory::TwoVTwo);
-    }
     m_config = Config::Read();
+    if (m_state) m_state->ui.UpdateRankCategories(m_config, *m_state->liveMatch->GetSnapshot());
     if (key == "statsapi_path") CheckStatsApi(false);
     if (target && target->GetTagName() == "select") {
         // Changing a <select> in settings dispatches a synchronous `change`

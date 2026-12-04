@@ -12,6 +12,7 @@
 struct ActiveMatchState {
     bool inMatch = false;
     bool inReplay = false;
+    bool spectating = false;
     int myTeam = -1;
     std::string arenaName;
     std::string arenaAsset;
@@ -60,6 +61,7 @@ struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     std::string myPrimaryId;
     std::string matchGuid;
     uint64_t activeMatchGeneration = 0;
+    bool nonLiveReplayActive = false;
     bool lastMatchWasVoid = false;
     std::string lastMatchVoidReason;
     std::array<int, 2> matchSummaryScore{};

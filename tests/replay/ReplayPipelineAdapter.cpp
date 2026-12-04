@@ -131,7 +131,7 @@ namespace omnistats::replay {
     }
 
     static ReducerContext MakeReplayReducerContext(const ReplayPipelineContext& ctx) {
-        ReducerContext reducerContext = MakeReducerContext(ctx.state->ui);
+        ReducerContext reducerContext = MakeReducerContext();
         reducerContext.nowMs = ctx.currentClockMs > 0 ? ctx.currentClockMs : 1;
         reducerContext.nowSeconds = static_cast<double>(ctx.currentClockMs) / 1000.0;
         return reducerContext;
