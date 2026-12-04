@@ -199,17 +199,15 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
 
 namespace {
     void SeedFinishedSession(SessionState& state) {
-        state.history.Mutate([](auto& history) {
-            history.SelectMmrOwner("Steam|1");
-            history.playlists["2v2"].initialMmr = 1200;
-            history.playlists["2v2"].samples = {1200.0f, 1210.0f, 1220.0f};
+        state.liveMatch->Update([](MatchState& match) {
+            match.sessionTotals.wins = 2;
+            match.sessionGamemodes["2v2"] = {2, 0, 2};
+            match.mmrHistory.SelectMmrOwner("Steam|1");
+            auto& series = match.mmrHistory.playlists["2v2"];
+            series.initialMmr = 1200;
+            series.samples = {1200.0f, 1210.0f, 1220.0f};
+            match.SelectLocalIdentity("Steam|1");
         });
-        state.liveMatch->Update([](MatchState& ms) {
-            ms.myPrimaryId = "Steam|1";
-            ms.sessionTotals.wins = 2;
-            ms.sessionGamemodes["2v2"] = {2, 0, 2};
-        });
-        state.history.Mutate([&](auto& history) { state.selectMmrOwnerLocked("Steam|1", history); });
     }
 
     bool WaitFor(const std::function<bool()>& predicate, std::chrono::milliseconds timeout) {
@@ -278,7 +276,7 @@ TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     EXPECT_EQ(snap->sessionGeneration, 1u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
     EXPECT_TRUE(snap->sessionTotals.mmrChangeByPlaylist.empty());
-    const auto history = state->history.GetSnapshot();
+    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_TRUE(history->playlists.empty());
     ASSERT_TRUE(lifetime.Read().value);
     EXPECT_EQ(lifetime.Read().value->ratings, std::vector<float>{1100.0f});
@@ -343,7 +341,7 @@ TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {
     EXPECT_EQ(snap->sessionGeneration, 0u);
     EXPECT_EQ(snap->sessionTotals.wins, 2);
     EXPECT_EQ(snap->sessionTotals.mmrChangeByPlaylist.at("2v2"), 20);
-    const auto history = state->history.GetSnapshot();
+    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1200.0f, 1210.0f, 1220.0f}));
     EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1200);
     EXPECT_FALSE(snap->lastSessionRecap.valid);

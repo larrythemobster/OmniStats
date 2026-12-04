@@ -30,16 +30,15 @@ std::shared_ptr<const LiveMatchSnapshot> LiveMatchStore::GetSnapshot() const {
     return m_snapshot.load(std::memory_order_acquire);
 }
 
-void LiveMatchStore::PublishSnapshotLocked(bool rosterMetadataChanged) {
+void LiveMatchStore::PublishSnapshot(bool rosterMetadataChanged) {
     m_state.version++;
     if (rosterMetadataChanged) ++m_state.rosterMetadataVersion;
     m_snapshot.store(std::make_shared<LiveMatchSnapshot>(m_state), std::memory_order_release);
 }
 
 SideEffects LiveMatchStore::ApplyEvent(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context) {
-    std::lock_guard lock(m_stateMutex);
     auto result = TelemetryReducer::ReduceInPlace(m_state, event, context);
-    if (result.snapshotChanged) PublishSnapshotLocked(result.rosterMetadataChanged);
+    if (result.snapshotChanged) PublishSnapshot(result.rosterMetadataChanged);
     return std::move(result.effects);
 }
 
@@ -52,64 +51,6 @@ void LiveMatchStore::SetLocalPrimaryId(const std::string& primaryId) {
             if (it != state.roster.end()) {
                 state.myTeam = it->second.team;
             }
-        }
-    });
-}
-
-void LiveMatchStore::UpdateRosterMmr(const std::string& primaryId,
-                                     const std::map<std::string, int>& playlists,
-                                     const std::map<std::string, int>& playlistMatches) {
-    Update([&](MatchState& state) {
-        auto it = state.roster.find(primaryId);
-        if (it != state.roster.end()) {
-            it->second.playlists = playlists;
-            it->second.playlistMatches = playlistMatches;
-            it->second.fetched = true;
-            it->second.fetchFailed = false;
-        }
-        if (state.inMatch && !state.matchGuid.empty() &&
-            state.preMatchMmrByGuid.count(state.matchGuid) == 0 &&
-            state.myPrimaryId == primaryId) {
-            bool hasPlaylistMmr = false;
-            for (const auto& [pl, mmr] : playlists) {
-                if (pl != "best" && mmr > 0) {
-                    hasPlaylistMmr = true;
-                    break;
-                }
-            }
-            if (hasPlaylistMmr) {
-                state.preMatchMmrByGuid.emplace(
-                    state.matchGuid,
-                    LocalPreMatchMmrSnapshot{.playlistMmrs = playlists,
-                                             .playlistMatches = playlistMatches});
-            }
-        }
-    });
-}
-
-void LiveMatchStore::SetRosterFetchFailed(const std::string& primaryId) {
-    Update([&](MatchState& state) {
-        auto it = state.roster.find(primaryId);
-        if (it != state.roster.end()) {
-            it->second.fetched = true;
-            it->second.fetchFailed = true;
-        }
-    });
-}
-
-void LiveMatchStore::UpdatePlayerLifetimeData(const std::string& account, const std::string& primaryId,
-                                              int winsWith, int lossesWith,
-                                              int winsAgainst, int lossesAgainst) {
-    Update([&](MatchState& state) {
-        if (state.myPrimaryId != account) return;
-        auto it = state.roster.find(primaryId);
-        if (it != state.roster.end()) {
-            auto& player = it->second;
-            player.lifetimeWinsWith = winsWith;
-            player.lifetimeLossesWith = lossesWith;
-            player.lifetimeWinsAgainst = winsAgainst;
-            player.lifetimeLossesAgainst = lossesAgainst;
-            player.hasLifetimeData = true;
         }
     });
 }

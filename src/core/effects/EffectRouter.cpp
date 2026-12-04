@@ -5,6 +5,7 @@
 #include "network/DiscordManager.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "core/accounts/AccountManager.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include <algorithm>
@@ -37,30 +38,16 @@ void EffectRouter::Route(SideEffects&& effects,
                          const std::shared_ptr<SessionState>& sessionState,
                          bool draining,
                          Timings* timings) {
-    if (effects.selectMmrOwner && sessionState) {
-        const EffectTimer timer(timings, SelectOwner);
-        sessionState->history.Mutate([&](auto& data) {
-            sessionState->selectMmrOwnerLocked(*effects.selectMmrOwner, data);
-        });
-    }
-    if (effects.closeSessionIfInactiveAtUnix && sessionState && sessionState->liveMatch) {
-        const EffectTimer timer(timings, CloseIdleSession);
-        sessionState->history.Mutate([&](auto& data) {
-            sessionState->liveMatch->Update([&](MatchState& match) {
-                if (match.CloseIdleSession(*effects.closeSessionIfInactiveAtUnix, data)) {
-                    effects.persistSession = match.lastSessionRecap;
-                }
-            });
-        });
-    }
     if (effects.persistLocalPrimaryId) {
         const EffectTimer timer(timings, PersistIdentity);
-        Config::Update([&id = *effects.persistLocalPrimaryId](ConfigData& c) { c.last_primary_id = id; });
+        Config::Update([&id = *effects.persistLocalPrimaryId, clear = effects.clearKnownPrimaryIds](ConfigData& c) {
+            c.last_primary_id = id;
+            if (clear)
+                c.known_primary_ids.clear();
+            else if (!id.empty() && std::find(c.known_primary_ids.begin(), c.known_primary_ids.end(), id) == c.known_primary_ids.end())
+                c.known_primary_ids.push_back(id);
+        });
         if (dbManager && !draining) dbManager->AccountStatsModel().Invalidate(*effects.persistLocalPrimaryId);
-    }
-    if (effects.pendingMatchHistory && sessionState) {
-        const EffectTimer timer(timings, PendingHistory);
-        sessionState->history.AddPendingRecentMatch(std::move(*effects.pendingMatchHistory));
     }
 
     if (effects.confirmedLocalAccount && accountManager) {
@@ -133,13 +120,14 @@ void EffectRouter::Route(SideEffects&& effects,
     }
     if (!draining && dbManager && sessionState && sessionState->liveMatch && !effects.fetchEncounterQueue.empty()) {
         const EffectTimer timer(timings, FetchEncounters);
-        const auto live = sessionState->liveMatch;
-        const auto snapshot = live->GetSnapshot();
+        const auto snapshot = sessionState->liveMatch->GetSnapshot();
+        const std::weak_ptr<SessionMailbox> mailbox = sessionState->mailbox;
         for (auto& pid : effects.fetchEncounterQueue) {
             dbManager->AsyncGetPlayerEncounterRecord(snapshot->myPrimaryId, std::move(pid),
-                                                     [live](const std::string& account, const std::string& playerId, const PersonRecord& record) {
-                                                         live->UpdatePlayerLifetimeData(account, playerId, record.winsWith, record.lossesWith,
-                                                                                        record.winsAgainst, record.lossesAgainst);
+                                                     [mailbox, generation = snapshot->activeMatchGeneration](
+                                                         const std::string& account, const std::string& playerId, const PersonRecord& record) {
+                                                         if (const auto inbox = mailbox.lock())
+                                                             inbox->Post(EncounterRecord{account, playerId, record, generation});
                                                      });
         }
     }

@@ -189,11 +189,11 @@ TEST_F(SessionCoreOrdering, AccountSwitchPreservesHistoryCorrectionForOriginalAc
     ASSERT_TRUE(ended.fetchPostMatch);
     const auto result = Rank(*ended.fetchPostMatch, 1209, 51);
     Route(std::move(ended));
-    state->history.Mutate([&](auto& data) { state->selectMmrOwnerLocked("Epic|alt", data); });
+    Process(SelectIdentity{"Epic|alt"});
     Route(Process(result));
     EXPECT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, "Epic|alt");
     EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
-    const auto history = state->history.GetSnapshot();
+    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
     const auto* original = history->FindAccountHistory(kLocalId);
     ASSERT_NE(original, nullptr);
     ASSERT_NE(original->FindPlaylist("1v1"), nullptr);
@@ -261,8 +261,7 @@ TEST_F(SessionCoreOrdering, PostMatchProfileUsesDispatchSessionAfterReset) {
     const auto live = state->liveMatch->GetSnapshot();
     ASSERT_TRUE(live->roster.contains(kLocalId));
     EXPECT_EQ(live->roster.at(kLocalId).playlists.at("2v2"), 1350);
-    const auto history = state->history.GetSnapshot();
-    const auto* other = history->FindPlaylist("2v2");
+    const auto* other = live->sessionMmr->FindPlaylist("2v2");
     ASSERT_NE(other, nullptr);
     EXPECT_EQ(other->samples, std::vector<float>{1350});
     EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
@@ -364,7 +363,7 @@ TEST_F(SessionCoreOrdering, SimultaneousRankResultsKeepAccountsAndMatchesSeparat
     }
     producers.clear();
     ranks.Drain(mailbox);
-    const auto history = state->history.GetSnapshot();
+    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
     for (int account = 0; account < accounts; ++account) {
         const std::string id = "Epic|rank-stress-" + std::to_string(account);
         const auto* owner = history->FindAccountHistory(id);

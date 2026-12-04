@@ -133,7 +133,8 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
             }
         if (action == "accounts-view-graph") {
             if (!m_state) return true;
-            m_state->history.SetGraphAccount(selectedId == EffectivePrimaryId() ? "" : selectedId, true);
+            m_state->ui.graphAccount = selectedId == EffectivePrimaryId() ? "" : selectedId;
+            m_state->ui.showLifetimeGraph = true;
             m_state->ui.graphOffset.store(0);
             if (!m_config.second_monitor_mode) {
                 m_state->ui.showMenu.store(false);

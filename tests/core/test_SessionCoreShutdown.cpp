@@ -146,12 +146,12 @@ TEST(SessionCoreShutdown, RejectsResultFromInFlightRankFetch) {
     EXPECT_EQ(tracker->gate.entered.get_future().wait_for(2s), std::future_status::ready);
     core.Stop();
     const auto liveAtCutoff = state->liveMatch->GetSnapshot();
-    const auto historyAtCutoff = state->history.GetSnapshot();
+    const auto historyAtCutoff = state->liveMatch->GetSnapshot()->sessionMmr;
     tracker->gate.release.set_value();
     mmr->Stop();
     const auto snap = state->liveMatch->GetSnapshot();
     EXPECT_EQ(snap, liveAtCutoff);
-    EXPECT_EQ(state->history.GetSnapshot(), historyAtCutoff);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionMmr, historyAtCutoff);
     EXPECT_FALSE(snap->matchFinalized);
     EXPECT_EQ(snap->summarySequence, 0u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
@@ -171,13 +171,12 @@ TEST(SessionCoreShutdown, StaleResultWithRetriesDoesNotEstimateDuringDrain) {
     const auto ended = process(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 0});
     ASSERT_TRUE(ended.fetchPostMatch);
     ASSERT_GT(ended.fetchPostMatch->retriesRemaining, 0);
+    const auto history = state.liveMatch->GetSnapshot()->sessionMmr;
     const auto drained = process(PostMatchResult{*ended.fetchPostMatch, 1200, 50, NormalizedProfileResult{}}, true);
     EXPECT_FALSE(drained.retryPostMatch);
     EXPECT_TRUE(drained.ratingUpdates.empty());
     EXPECT_FALSE(drained.updateSession);
-    const auto history = state.history.GetSnapshot();
-    const auto* drained1v1 = history->FindPlaylist("1v1");
-    EXPECT_TRUE(drained1v1 == nullptr || drained1v1->samples.empty());
+    EXPECT_EQ(state.liveMatch->GetSnapshot()->sessionMmr, history);
 }
 
 TEST(SessionCoreStress, TelemetryBurstBehindSlowEffectPreservesEverySample) {

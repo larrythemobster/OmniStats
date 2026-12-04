@@ -190,13 +190,14 @@ namespace {
     void PanGraph(SessionState& state, int direction) {
         if (direction == 0) return;
         int total = 0;
-        const auto history = state.history.GetSnapshot();
-        if (history->showLifetimeGraph) {
+        if (state.ui.showLifetimeGraph) {
             total = state.ui.lifetimeGraphPointCount.load(std::memory_order_relaxed);
         } else {
             const auto playlist = MmrCategoryToString(state.ui.graphMmrCategory);
-            const auto* account = history->graphAccount.empty() ? history.get() : history->FindAccountHistory(history->graphAccount);
-            if (account && (history->graphAccount.empty() || !history->mmrOwnerPrimaryId.empty())) {
+            const auto history = state.liveMatch->GetSnapshot()->sessionMmr;
+            const auto& graphAccount = state.ui.graphAccount;
+            const auto* account = graphAccount.empty() ? history.get() : (!history->mmrOwnerPrimaryId.empty() ? history->FindAccountHistory(graphAccount) : nullptr);
+            if (account) {
                 if (const auto* series = account->FindPlaylist(playlist))
                     total = static_cast<int>(series->samples.size());
             }
@@ -214,15 +215,15 @@ namespace {
         if (state.ui.showSessionView.load()) {
             if (!state.ui.showGraphView.load()) {
                 state.ui.showGraphView.store(true);
-                state.history.SetShowLifetimeGraph(graphDefaultLifetime);
+                state.ui.showLifetimeGraph = graphDefaultLifetime;
                 state.ui.graphOffset.store(0);
                 if (telemetry) telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
-            } else if (state.history.GetSnapshot()->showLifetimeGraph == graphDefaultLifetime) {
-                state.history.SetShowLifetimeGraph(!graphDefaultLifetime);
+            } else if (state.ui.showLifetimeGraph == graphDefaultLifetime) {
+                state.ui.showLifetimeGraph = !graphDefaultLifetime;
                 state.ui.graphOffset.store(0);
             } else {
                 state.ui.showGraphView.store(false);
-                state.history.SetShowLifetimeGraph(graphDefaultLifetime);
+                state.ui.showLifetimeGraph = graphDefaultLifetime;
                 state.ui.graphOffset.store(0);
             }
         } else if (state.ui.showOverlay.load()) {
@@ -235,7 +236,7 @@ namespace {
         state.ui.showSessionView.store(showSessionView);
         if (!showSessionView) {
             state.ui.showGraphView.store(false);
-            state.history.SetShowLifetimeGraph(graphDefaultLifetime);
+            state.ui.showLifetimeGraph = graphDefaultLifetime;
             state.ui.graphOffset.store(0);
         }
     }
@@ -243,7 +244,7 @@ namespace {
     // Switches every graph between this session and lifetime history without
     // opening or closing any card.
     void ToggleLifetimeGraph(SessionState& state) {
-        state.history.Mutate([](auto& history) { history.showLifetimeGraph = !history.showLifetimeGraph; });
+        state.ui.showLifetimeGraph = !state.ui.showLifetimeGraph;
         state.ui.graphOffset.store(0);
     }
     void PerformHotKeyAction(SessionState& state, int id, bool graphDefaultLifetime, TelemetryManager* telemetry) {

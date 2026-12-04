@@ -1,7 +1,7 @@
 #include "core/state/MatchState.hpp"
 
 #include "core/game/Insights.hpp"
-#include "core/state/store/HistoryStore.hpp"
+#include "core/game/RankProgress.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,23 +22,45 @@ void MatchState::ResetMatch(const std::string& newArena, const std::string& newA
     ++hideOverlaySequence;
 }
 
-bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* history) {
+void MatchState::PublishMmrHistory() {
+    ++mmrHistory.version;
+    sessionMmr = std::make_shared<const SessionMmrHistory>(mmrHistory);
+}
+
+void MatchState::SyncSessionMmrChange() {
+    sessionTotals.mmrChangeByPlaylist = mmrHistory.CalculateSessionChanges();
+    sessionTotals.totalMmrChange = static_cast<float>(CalculateTrackedSessionMmrChange(sessionTotals.mmrChangeByPlaylist));
+}
+
+void MatchState::SelectLocalIdentity(const std::string& primaryId) {
+    mmrHistory.SelectMmrOwner(primaryId);
+    myPrimaryId = primaryId;
+    const auto local = roster.find(primaryId);
+    myTeam = primaryId.empty() || local == roster.end() ? -1 : local->second.team;
+    SyncSessionMmrChange();
+    PublishMmrHistory();
+}
+
+void MatchState::AddPendingMatchNotice(SessionMatchSummary match) {
+    auto notices = pendingMatchNotices ? std::make_shared<std::vector<PendingMatchNotice>>(*pendingMatchNotices)
+                                       : std::make_shared<std::vector<PendingMatchNotice>>();
+    const uint64_t sequence = notices->empty() ? 1 : notices->back().sequence + 1;
+    if (notices->size() == static_cast<size_t>(kPreviousGamesMaxLimit)) notices->erase(notices->begin());
+    notices->push_back({sequence, std::move(match)});
+    pendingMatchNotices = std::move(notices);
+}
+
+bool MatchState::StartNewSession(int64_t endedAtUnix) {
     const bool captureRecap = sessionTotals.wins + sessionTotals.losses > 0;
     if (captureRecap) {
-        std::vector<std::string> matchGuids = std::move(sessionMatchGuids);
-        if (history) {
-            for (const auto& [playlist, playlistHistory] : history->playlists) {
-                for (const auto& pt : playlistHistory.matches) {
-                    if (!pt.matchGuid.empty() &&
-                        std::find(matchGuids.begin(), matchGuids.end(), pt.matchGuid) == matchGuids.end()) {
-                        matchGuids.push_back(pt.matchGuid);
-                    }
-                }
+        auto matchGuids = std::move(sessionMatchGuids);
+        for (const auto& [playlist, history] : mmrHistory.playlists) {
+            for (const auto& point : history.matches) {
+                if (!point.matchGuid.empty() && std::find(matchGuids.begin(), matchGuids.end(), point.matchGuid) == matchGuids.end())
+                    matchGuids.push_back(point.matchGuid);
             }
         }
-        const std::string account = !myPrimaryId.empty()
-                                        ? myPrimaryId
-                                        : (history ? history->mmrOwnerPrimaryId : std::string{});
+        const auto& account = myPrimaryId.empty() ? mmrHistory.mmrOwnerPrimaryId : myPrimaryId;
         const int64_t startedAt = sessionStartedAtUnix > 0 ? (std::min)(sessionStartedAtUnix, endedAtUnix) : 0;
         lastSessionRecap = {
             .valid = true,
@@ -46,8 +68,8 @@ bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* histo
             .totals = std::move(sessionTotals),
             .gamemodes = std::move(sessionGamemodes),
             .sessionGeneration = sessionGeneration,
-            .mmrOwnerPrimaryId = (history && !history->mmrOwnerPrimaryId.empty()) ? history->mmrOwnerPrimaryId : account,
-            .playlistInitialMmr = history ? history->PlaylistBaselines() : std::map<std::string, int>{},
+            .mmrOwnerPrimaryId = mmrHistory.mmrOwnerPrimaryId.empty() ? account : mmrHistory.mmrOwnerPrimaryId,
+            .playlistInitialMmr = mmrHistory.PlaylistBaselines(),
             .id = 0,
             .account = account,
             .startedAtUnix = startedAt,
@@ -57,16 +79,15 @@ bool MatchState::StartNewSession(int64_t endedAtUnix, stores::HistoryData* histo
 
     static_cast<MatchSessionState&>(*this) = {};
     sessionGeneration++;
-    if (history) {
-        history->ResetSessionMmr();
-    }
+    mmrHistory.ResetSessionMmr();
+    PublishMmrHistory();
     return captureRecap;
 }
 
-bool MatchState::CloseIdleSession(int64_t nowUnix, stores::HistoryData& history) {
+bool MatchState::CloseIdleSession(int64_t nowUnix) {
     if (sessionTotals.wins + sessionTotals.losses <= 0 || lastMatchEndedAtUnix <= 0) return false;
     if (!Insights::StartsNewSession(lastMatchEndedAtUnix, nowUnix, true)) return false;
-    return StartNewSession(lastMatchEndedAtUnix, &history);
+    return StartNewSession(lastMatchEndedAtUnix);
 }
 
 void MatchState::ClearActiveMatchOnDisconnect() {

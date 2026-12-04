@@ -4,6 +4,7 @@
 #include <variant>
 
 #include "core/effects/SideEffects.hpp"
+#include "database/DatabaseTypes.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 
 struct SessionTimestamp {
@@ -38,9 +39,23 @@ struct RosterFetchFailed {
     std::string account;
 };
 
+struct EncounterRecord {
+    std::string account;
+    std::string playerId;
+    PersonRecord record;
+    uint64_t matchGeneration;
+};
+
+struct SelectIdentity {
+    std::string primaryId;
+};
+
+struct ClearLocalIdentity {};
+
 struct SessionMessage {
     using Payload = std::variant<TelemetryEvents::TelemetryEvent, TelemetryDisconnected,
-                                 PostMatchResult, ProfileResult, RosterFetchFailed>;
+                                 PostMatchResult, ProfileResult, RosterFetchFailed, EncounterRecord,
+                                 SelectIdentity, ClearLocalIdentity>;
 
     Payload payload;
     SessionTimestamp postedAt;

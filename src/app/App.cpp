@@ -66,10 +66,9 @@ int App::Run() {
     Config::InitSaver();
     m_saverStarted = true;
 
-    m_state = std::make_shared<SessionState>();
-
     ConfigData startupConf = Config::Read();
-    m_state->history.SetShowLifetimeGraph(startupConf.graph_default_lifetime);
+    m_state = std::make_shared<SessionState>(startupConf.last_primary_id);
+    m_state->ui.showLifetimeGraph = startupConf.graph_default_lifetime;
 
     // Stats API config check
     std::string apiPath = startupConf.rocket_league_stats_api_config_path;
@@ -99,9 +98,6 @@ int App::Run() {
             L"The renamed file keeps your existing history.";
         MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_OK | MB_ICONERROR);
         return 1;
-    }
-    if (!startupConf.last_primary_id.empty()) {
-        m_state->liveMatch->SetLocalPrimaryId(startupConf.last_primary_id);
     }
     if (m_dbManager->SchemaUpgradeIncomplete()) {
         std::cerr << "[Database] Schema upgrade incomplete; running on the older schema until the next launch retries it.\n";

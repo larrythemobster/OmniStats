@@ -69,36 +69,33 @@ TEST(MmrReconcilerTest, TrackerLagCreatesProvisionalThenReplacesWithConfirmed) {
     EXPECT_EQ(confirmedResult.dbUpdates[0].mmr, 1211);
 }
 
-TEST(MmrReconcilerTest, ReconciliationAndPublicationShareOneHistoryMutation) {
-    SessionState state;
-    state.liveMatch->Update([](MatchState& match) {
-        match.myPrimaryId = "Steam|123";
-        match.sessionGeneration = 1;
-    });
+TEST(MmrReconcilerTest, ConfirmedRatingReplacesTheProvisionalMatchPoint) {
+    MatchState match;
+    match.myPrimaryId = "Steam|123";
+    match.sessionGeneration = 1;
     MmrReconciler reconciler;
-    const std::string matchGuid = "locked-match";
+    const std::string matchGuid = "provisional-match";
     const auto req = MakeRequest(matchGuid);
     reconciler.EnqueuePostMatch(req.primaryId, matchGuid, req.playlist, 1200, 50, true, true, 1);
 
-    state.history.Mutate([&](auto& history) {
-        auto provisional = reconciler.EnsureProvisionalPoint(req, 1200, 1200, 50, {}, 1200);
-        ASSERT_TRUE(provisional.applied);
-        MmrPublisher::PublishProvisionalPointLocked(state, history, provisional.publication);
-        ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);
-        EXPECT_EQ(history.playlists["2v2"].matches[0].mmr, 1209);
-        EXPECT_FALSE(history.playlists["2v2"].matches[0].trackerCovered);
+    auto& history = match.mmrHistory;
+    const auto provisional = reconciler.EnsureProvisionalPoint(req, 1200, 1200, 50, {}, 1200);
+    ASSERT_TRUE(provisional.applied);
+    MmrPublisher::PublishProvisionalPoint(match, provisional.publication);
+    ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);
+    EXPECT_EQ(history.playlists["2v2"].matches[0].mmr, 1209);
+    EXPECT_FALSE(history.playlists["2v2"].matches[0].trackerCovered);
 
-        const auto confirmed = reconciler.ReconcileTrackerResponse(
-            req, 1211, 51, history.playlists["2v2"].samples, 1, req.primaryId, false, false,
-            &history.playlists["2v2"].matches, 1200);
-        ASSERT_TRUE(confirmed.applied);
-        MmrPublisher::PublishReconciledPointsLocked(state, history, confirmed.publication);
-        ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);
-        EXPECT_EQ(history.playlists["2v2"].matches[0].mmr, 1211);
-        EXPECT_TRUE(history.playlists["2v2"].matches[0].trackerCovered);
-        ASSERT_EQ(history.playlists["2v2"].samples.size(), 1u);
-        EXPECT_FLOAT_EQ(history.playlists["2v2"].samples[0], 1211.0f);
-    });
+    const auto confirmed = reconciler.ReconcileTrackerResponse(
+        req, 1211, 51, history.playlists["2v2"].samples, 1, req.primaryId, false, false,
+        &history.playlists["2v2"].matches, 1200);
+    ASSERT_TRUE(confirmed.applied);
+    MmrPublisher::PublishReconciledPoints(match, confirmed.publication);
+    ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);
+    EXPECT_EQ(history.playlists["2v2"].matches[0].mmr, 1211);
+    EXPECT_TRUE(history.playlists["2v2"].matches[0].trackerCovered);
+    ASSERT_EQ(history.playlists["2v2"].samples.size(), 1u);
+    EXPECT_FLOAT_EQ(history.playlists["2v2"].samples[0], 1211.0f);
 }
 
 TEST(MmrReconcilerTest, DestroyedMatchLossConfirmedByRatingDecrease) {

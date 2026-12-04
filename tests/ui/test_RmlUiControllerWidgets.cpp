@@ -32,10 +32,10 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     pending.account = "Steam|A";
     pending.matchGuid = "pending-card";
     pending.pendingTrackerConfirmation = true;
-    state->history.AddPendingRecentMatch(pending);
+    state->liveMatch->Update([&](MatchState& match) { match.AddPendingMatchNotice(pending); });
     pending.account = "Steam|B";
     pending.matchGuid = "other-card";
-    state->history.AddPendingRecentMatch(pending);
+    state->liveMatch->Update([&](MatchState& match) { match.AddPendingMatchNotice(pending); });
     ConfigData config = Config::Read();
     config.previous_games_limit = 2;
     RmlUiController controller(state, db);

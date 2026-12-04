@@ -87,5 +87,6 @@ struct SideEffects {
     std::optional<ConfirmedLocalAccount> confirmedLocalAccount;
     // Identity changes: the saved local id (empty clears it) and the account whose MMR history is shown.
     std::optional<std::string> persistLocalPrimaryId;
+    bool clearKnownPrimaryIds = false;
     std::optional<std::string> selectMmrOwner;
 };

@@ -3,81 +3,55 @@
 #include "utils/Storage.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include "database/DatabaseManager.hpp"
 #include <thread>
 #include <vector>
 #include <atomic>
 
-TEST(HistoryStoreTest, MutationPublishesSnapshotAndPreservesPreviousSnapshot) {
-    stores::HistoryStore history;
-    const auto before = history.GetSnapshot();
-
-    const int result = history.Mutate([](stores::HistoryData& data) {
-        data.playlists["2v2"].initialMmr = 1200;
-        data.playlists["2v2"].samples = {1200.0f, 1210.0f};
-        data.showLifetimeGraph = true;
-        return data.playlists.at("2v2").initialMmr.value_or(0) + 10;
-    });
-
-    const auto after = history.GetSnapshot();
-    EXPECT_EQ(result, 1210);
-    EXPECT_EQ(after->playlists.at("2v2").initialMmr, 1200);
-    ASSERT_EQ(after->playlists.at("2v2").samples.size(), 2u);
-    EXPECT_FLOAT_EQ(after->playlists.at("2v2").samples.back(), 1210.0f);
-    EXPECT_TRUE(after->showLifetimeGraph);
-    EXPECT_GT(after->version, before->version);
-    EXPECT_TRUE(before->playlists.empty());
-    EXPECT_FALSE(before->showLifetimeGraph);
-
-    history.SetShowLifetimeGraph(false);
-    const auto toggled = history.GetSnapshot();
-    EXPECT_FALSE(toggled->showLifetimeGraph);
-    EXPECT_GT(toggled->version, after->version);
-    EXPECT_TRUE(after->showLifetimeGraph);
+TEST(LiveMatchStoreTest, SessionMmrSnapshotKeepsItsSeriesAndTotalsAcrossIdentityChanges) {
+    SessionState state("player");
+    SessionCore core(state);
+    const auto before = state.liveMatch->GetSnapshot();
+    auto profile = [](int mmr) {
+        NormalizedProfileResult result;
+        result.playlistMMRs["2v2"] = mmr;
+        return ProfileResult{MMRRequest{.primaryId = "player"}, std::move(result)};
+    };
+    core.Process({profile(1200), SessionTimestamp::Now()});
+    core.Process({profile(1210), SessionTimestamp::Now()});
+    const auto previous = state.liveMatch->GetSnapshot();
+    core.Process({SelectIdentity{"other"}, SessionTimestamp::Now()});
+    const auto current = state.liveMatch->GetSnapshot();
+    EXPECT_TRUE(before->sessionMmr->playlists.empty());
+    EXPECT_EQ(previous->myPrimaryId, "player");
+    EXPECT_EQ(previous->sessionMmr->mmrOwnerPrimaryId, "player");
+    EXPECT_EQ(previous->sessionMmr->playlists.at("2v2").samples, (std::vector<float>{1200.0f, 1210.0f}));
+    EXPECT_EQ(previous->sessionTotals.mmrChangeByPlaylist.at("2v2"), 10);
+    EXPECT_EQ(current->myPrimaryId, "other");
+    EXPECT_EQ(current->sessionMmr->mmrOwnerPrimaryId, "other");
+    EXPECT_TRUE(current->sessionMmr->playlists.empty());
+    EXPECT_TRUE(current->sessionTotals.mmrChangeByPlaylist.empty());
 }
 
-TEST(ConcurrencyTest, LiveWritersPublishWhileTelemetryIsRunning) {
-    LiveMatchStore store;
-    store.Update([](MatchState& state) {
-        state.inMatch = true;
-        state.matchGuid = "active";
-        state.roster["player"] = PlayerData{.primaryId = "player", .team = 1};
+TEST(LiveMatchStoreTest, EncountersRequireTheRequestAccount) {
+    SessionState state("player");
+    SessionCore core(state);
+    state.liveMatch->Update([](MatchState& match) {
+        match.activeMatchGeneration = 2;
+        match.roster["opponent"] = PlayerData{.primaryId = "opponent", .team = 1};
     });
-    const auto before = store.GetSnapshot();
-    std::atomic<bool> started{false};
-    std::atomic<bool> stop{false};
-    std::thread telemetry([&] {
-        ReducerContext context;
-        store.ApplyEvent(TelemetryEvents::ClockUpdatedSecondsEvent{42.0f}, context);
-        started.store(true);
-        while (!stop.load()) {
-            store.ApplyEvent(TelemetryEvents::ClockUpdatedSecondsEvent{42.0f}, context);
-        }
-    });
-    while (!started.load())
-        std::this_thread::yield();
-
-    store.SetLocalPrimaryId("player");
-    store.UpdateRosterMmr("player", {{"2v2", 1200}}, {{"2v2", 50}});
-    store.UpdatePlayerLifetimeData("previous-account", "player", 9, 9, 9, 9);
-    const auto rejected = store.GetSnapshot();
-    store.UpdatePlayerLifetimeData("player", "player", 1, 2, 3, 4);
-    const auto published = store.GetSnapshot();
-    stop.store(true);
-    telemetry.join();
-
-    EXPECT_EQ(published->myPrimaryId, "player");
-    EXPECT_EQ(published->myTeam, 1);
-    ASSERT_TRUE(published->roster.count("player"));
-    EXPECT_FALSE(rejected->roster.at("player").hasLifetimeData);
-    EXPECT_EQ(published->roster.at("player").playlists.at("2v2"), 1200);
-    EXPECT_TRUE(published->roster.at("player").hasLifetimeData);
-    EXPECT_EQ(published->roster.at("player").lifetimeWinsAgainst, 3);
-    ASSERT_TRUE(published->preMatchMmrByGuid.count("active"));
-    EXPECT_EQ(published->preMatchMmrByGuid.at("active").playlistMatches.at("2v2"), 50);
-    EXPECT_TRUE(before->myPrimaryId.empty());
-    EXPECT_TRUE(before->preMatchMmrByGuid.empty());
+    const auto before = state.liveMatch->GetSnapshot();
+    PersonRecord record;
+    record.winsAgainst = 3;
+    core.Process({EncounterRecord{"old", "opponent", record, 2}, SessionTimestamp::Now()});
+    EXPECT_EQ(state.liveMatch->GetSnapshot(), before);
+    core.Process({EncounterRecord{"player", "opponent", record, 2}, SessionTimestamp::Now()});
+    EXPECT_FALSE(before->roster.at("opponent").hasLifetimeData);
+    const auto after = state.liveMatch->GetSnapshot();
+    EXPECT_TRUE(after->roster.at("opponent").hasLifetimeData);
+    EXPECT_EQ(after->roster.at("opponent").lifetimeWinsAgainst, 3);
 }
 
 TEST(ConcurrencyTest, ConfigConcurrentReadWrite) {
@@ -282,7 +256,7 @@ TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
         {.primaryId = "Steam|other", .name = "Other", .team = 1, .score = 100}};
     store.ApplyEvent(update, ctx);
     const auto initial = store.GetSnapshot();
-    store.UpdateRosterMmr("Steam|other", {{"2v2", 1200}}, {});
+    store.Update([](MatchState& match) { match.roster.at("Steam|other").playlists["2v2"] = 1200; });
     const auto ranked = store.GetSnapshot();
     EXPECT_GT(ranked->rosterMetadataVersion, initial->rosterMetadataVersion);
     for (int i = 0; i < 30; ++i) {

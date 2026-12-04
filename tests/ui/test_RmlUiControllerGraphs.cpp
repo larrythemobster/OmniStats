@@ -1,3 +1,4 @@
+#include "../SessionTestState.hpp"
 #include "RmlUiControllerStateFixture.hpp"
 #include "core/game/RankTiers.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
@@ -178,7 +179,7 @@ TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
         const auto stats = expand();
         EXPECT_EQ(stats.find("SESSION MMR"), std::string::npos);
         EXPECT_EQ(stats.find("LIFETIME MMR"), std::string::npos);
-        EXPECT_EQ(state->history.GetSnapshot()->showLifetimeGraph, lifetime);
+        EXPECT_EQ(state->ui.showLifetimeGraph, lifetime);
     }
 }
 
@@ -214,7 +215,7 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
     RmlUiController controller(state, nullptr);
 
     // Session Graph empty state
-    state->history.Mutate([](auto& history) { history.showLifetimeGraph = false; });
+    state->ui.showLifetimeGraph = false;
     controller.Update(Config::Read());
     const std::string sessionHtml = RenderGraph(controller);
     EXPECT_EQ(sessionHtml.find("data-action='graph-pan"), std::string::npos);
@@ -224,7 +225,7 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
     EXPECT_NE(sessionHtml.find("Play a match to start plotting!"), std::string::npos);
 
     // Lifetime Graph empty state
-    state->history.Mutate([](auto& history) { history.showLifetimeGraph = true; });
+    state->ui.showLifetimeGraph = true;
     controller.Update(Config::Read());
     const std::string lifetimeHtml = RenderGraph(controller);
     EXPECT_EQ(lifetimeHtml.find("data-action='graph-pan"), std::string::npos);
@@ -236,7 +237,7 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatchesWithPanButtonsOnly) {
     auto state = std::make_shared<SessionState>();
-    state->history.SetShowLifetimeGraph(true);
+    state->ui.showLifetimeGraph = true;
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -298,7 +299,7 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
 TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     auto state = std::make_shared<SessionState>();
     SeedGraph(*state, "2v2", {1009.0f}, 1009, "");
-    state->history.Mutate([](auto& history) { history.playlists["2v2"].initialMmr = 1000; });
+    SeedSessionMmr(*state, [](auto& history) { history.playlists["2v2"].initialMmr = 1000; });
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
     std::string html = RenderGraph(controller);
@@ -356,7 +357,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         ratings.push_back(800.0f + i * 2.0f);
     SeedGraph(*state, "casual", std::move(ratings), 878, "");
     state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
-    state->history.Mutate([](auto& history) { history.playlists["casual"].initialMmr = 100; });
+    SeedSessionMmr(*state, [](auto& history) { history.playlists["casual"].initialMmr = 100; });
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1000, 1.0f));
     controller.Update(Config::Read());
@@ -414,7 +415,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         ASSERT_TRUE(db->Initialize(":memory:"));
         const int ratings[] = {1500, 1510};
         SeedLifetimeGraph(*db, ratings);
-        state->history.Mutate([](auto& history) {
+        SeedSessionMmr(*state, [](auto& history) {
             history.playlists["2v2"].samples = {1200.0f, 1210.0f};
         });
         RmlUiController controller(state, db);
@@ -484,7 +485,7 @@ TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     controller.Update(Config::Read());
     const auto before = Snapshot(controller).lifetimeMmr.value;
     ASSERT_TRUE(before);
-    state->history.SetShowLifetimeGraph(true);
+    state->ui.showLifetimeGraph = true;
     controller.Update(Config::Read());
     EXPECT_EQ(Snapshot(controller).lifetimeMmr.value, before);
     ASSERT_TRUE(db->UpdateMatchPlayerMmr("lifetime-ui-0", "Steam|graph", 1210));
@@ -510,7 +511,7 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
     for (const auto& [name, ratings] : examples) {
         SCOPED_TRACE(name);
         SeedGraph(*state, "2v2", ratings, static_cast<int>(ratings.back()), "");
-        state->history.Mutate([&](auto& history) { history.playlists["2v2"].initialMmr = static_cast<int>(ratings.front()) - 10; });
+        SeedSessionMmr(*state, [&](auto& history) { history.playlists["2v2"].initialMmr = static_cast<int>(ratings.front()) - 10; });
         controller.Update(config, true);
         auto* root = OverlayRoot(controller);
         root->SetInnerRML("<div id='rank-graph-preview' class='card' style='position:absolute;left:20dp;top:20dp;width:390dp;padding:12dp'>"
@@ -655,7 +656,7 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
     auto state = std::make_shared<SessionState>();
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|A"; }, false);
     state->liveMatch->SetLocalPrimaryId("Steam|A");
-    state->history.Mutate([](auto& h) {
+    SeedSessionMmr(*state, [](auto& h) {
         h.SelectMmrOwner("Steam|A");
         h.playlists["2v2"].samples = {1000.0f, 1010.0f};
         h.SelectMmrOwner("Steam|B");
@@ -668,18 +669,19 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
     RmlUiController controller(state, db);
     controller.Update(Config::Read());
     EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|A", "2v2"}));
-    state->history.SetGraphAccount("Steam|B", true);
+    state->ui.graphAccount = "Steam|B";
+    state->ui.showLifetimeGraph = true;
     controller.Update(Config::Read());
     EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|B", "2v2"}));
     EXPECT_EQ(Snapshot(controller).lifetimeMmr.state, database::ReadState::Loading);
     EXPECT_EQ(Config::Read().last_primary_id, "Steam|A");
     EXPECT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, "Steam|A");
     EXPECT_TRUE(Snapshot(controller).showLifetimeGraph);
-    state->history.SetShowLifetimeGraph(false);
+    state->ui.showLifetimeGraph = false;
     controller.Update(Config::Read());
     EXPECT_NE(RenderGraph(controller).find("1510 MMR"), std::string::npos);
     EXPECT_EQ(RenderGraph(controller).find("1010 MMR"), std::string::npos);
-    state->history.SetGraphAccount("");
+    state->ui.graphAccount.clear();
     controller.Update(Config::Read());
     EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|A", "2v2"}));
     EXPECT_NE(RenderGraph(controller).find("1010 MMR"), std::string::npos);
@@ -725,14 +727,14 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
     EXPECT_NE(RenderGraph(controller).find("1020 MMR"), std::string::npos);
     DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
     controller.Update(Config::Read(), false);
-    EXPECT_TRUE(state->history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_TRUE(state->ui.showLifetimeGraph);
     EXPECT_FALSE(Config::Read().graph_default_lifetime);
     graphCard = DashboardRoot(controller)->QuerySelector("[data-widget='mmr-graph']");
     ASSERT_NE(graphCard, nullptr);
     EXPECT_NE(graphCard->GetInnerRML().find("Lifetime (F9)"), std::string::npos);
     DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
     controller.Update(Config::Read(), false);
-    EXPECT_FALSE(state->history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_FALSE(state->ui.showLifetimeGraph);
     EXPECT_TRUE(Config::Read().graph_follow_current_playlist);
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
 }
@@ -740,7 +742,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConfirmedRecovery) {
     auto state = std::make_shared<SessionState>();
     state->liveMatch->SetLocalPrimaryId("Steam|graph");
-    state->history.SetShowLifetimeGraph(true);
+    state->ui.showLifetimeGraph = true;
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1236, 1227, 1236, 1244};

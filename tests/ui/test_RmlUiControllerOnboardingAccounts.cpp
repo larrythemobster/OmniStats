@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "core/session/SessionCore.hpp"
 
 TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
     WarpDevice warp;
@@ -540,6 +541,8 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
         player.name = "Current player";
         ms.roster[liveId] = player;
     });
+    SessionCoreThread core(state);
+    core.Start();
     RmlUiController controller(state, nullptr, accounts);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     SetSettingsPage(controller, 4);
@@ -565,6 +568,7 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
     ASSERT_NE(use, nullptr);
     ASSERT_TRUE(use->IsVisible());
     Click(controller, use);
+    ASSERT_TRUE(WaitForTestCondition([&] { return Config::Read().last_primary_id == liveId; }));
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(Config::Read().last_primary_id, liveId);
@@ -581,6 +585,7 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
     auto* autoDetect = AccountsDocument(controller)->QuerySelector("[data-action='accounts-auto-detect']");
     ASSERT_NE(autoDetect, nullptr);
     Click(controller, autoDetect);
+    ASSERT_TRUE(WaitForTestCondition([&] { return Config::Read().last_primary_id.empty(); }));
     controller.Update(Config::Read(), false);
     EXPECT_TRUE(Config::Read().last_primary_id.empty());
     EXPECT_TRUE(state->liveMatch->GetSnapshot()->myPrimaryId.empty());

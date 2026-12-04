@@ -42,10 +42,7 @@ class WorkTimer {
 class EffectRouter {
   public:
     enum Effect : size_t {
-        SelectOwner,
-        CloseIdleSession,
         PersistIdentity,
-        PendingHistory,
         ObserveAccount,
         Discord,
         FetchRanks,

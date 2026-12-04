@@ -2,6 +2,7 @@
 #include "ui/rml/widgets/TournamentWidget.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "core/state/LiveMatchStore.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/accounts/AccountManager.hpp"
 #include <mmsystem.h>
 #include <shobjidl.h>
@@ -457,20 +458,38 @@ void RmlUiController::SnapshotState() {
     const bool accountChanged = m_snap.myPrimaryId != account;
     if (accountChanged) m_snap.myPrimaryId = account;
 
-    auto snap = m_state->history.GetSnapshot();
+    const auto& mmr = *m_snap.live->sessionMmr;
+    if (const auto& notices = m_snap.live->pendingMatchNotices) {
+        for (const auto& notice : *notices) {
+            if (notice.sequence <= m_lastPendingMatchNotice) continue;
+            m_lastPendingMatchNotice = notice.sequence;
+            if (std::any_of(m_pendingRecentMatches.begin(), m_pendingRecentMatches.end(), [&](const auto& match) {
+                    return match.matchGuid == notice.match.matchGuid;
+                })) continue;
+            if (m_pendingRecentMatches.size() == static_cast<size_t>(kPreviousGamesMaxLimit)) m_pendingRecentMatches.pop_back();
+            m_pendingRecentMatches.insert(m_pendingRecentMatches.begin(), notice.match);
+            m_pendingRecentDirty = true;
+        }
+    }
     database::ReadSnapshot<std::vector<SessionMatchSummary>> recent;
     if (m_dbManager) {
         const int limit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
         recent = m_dbManager->RecentMatchesModel().Use(RecentMatchesKey::View{account, limit});
     }
-    if (accountChanged || snap->version != m_lastHistoryVersion || recent.revision != m_snap.recentMatchesRevision) {
+    if (accountChanged || m_pendingRecentDirty || recent.revision != m_snap.recentMatchesRevision) {
+        if (std::exchange(m_pendingRecentDirty, false)) ++m_lastHistoryVersion;
         m_snap.recentMatchesRevision = recent.revision;
-        if (recent.value && !recent.value->empty() && !snap->pendingRecentMatches.empty()) {
-            snap = m_state->history.ReconcilePendingRecentMatches(account, *recent.value);
+        if (recent.value) {
+            std::erase_if(m_pendingRecentMatches, [&](const auto& pending) {
+                return (pending.account.empty() || pending.account == account) && !pending.matchGuid.empty() &&
+                       std::any_of(recent.value->begin(), recent.value->end(), [&](const auto& saved) {
+                           return saved.matchGuid == pending.matchGuid;
+                       });
+            });
         }
         auto& matches = m_snap.recentSavedMatches;
         matches.clear();
-        for (const auto& pending : snap->pendingRecentMatches) {
+        for (const auto& pending : m_pendingRecentMatches) {
             if (pending.account.empty() || pending.account == account) matches.push_back(pending);
         }
         const bool hasPending = !matches.empty();
@@ -482,36 +501,34 @@ void RmlUiController::SnapshotState() {
         }
         m_snap.recentSavedMatchesLoaded = recent.value || hasPending;
     }
-    {
-        if (snap) {
-            m_snap.showLifetimeGraph = snap->showLifetimeGraph;
-            if (m_snap.graphAccount != snap->graphAccount) {
-                m_snap.graphAccount = snap->graphAccount;
-                m_snap.graphAccountLabel = snap->graphAccount;
-                if (m_accountsService && !snap->graphAccount.empty()) {
-                    const auto canonical = TrackedAccounts::CanonicalPrimaryId(snap->graphAccount);
-                    for (const auto& entry : m_accountsService->GetSnapshot().accounts)
-                        if (entry.record.primaryId == canonical) {
-                            m_snap.graphAccountLabel = TrackedAccounts::DisplayLabel(entry.record);
-                            break;
-                        }
-                }
+    m_snap.showLifetimeGraph = m_state->ui.showLifetimeGraph;
+    const auto& graphAccount = m_state->ui.graphAccount;
+    const bool graphAccountChanged = m_snap.graphAccount != graphAccount;
+    if (graphAccountChanged) {
+        m_snap.graphAccount = graphAccount;
+        m_snap.graphAccountLabel = graphAccount;
+        if (m_accountsService && !graphAccount.empty()) {
+            const auto canonical = TrackedAccounts::CanonicalPrimaryId(graphAccount);
+            for (const auto& entry : m_accountsService->GetSnapshot().accounts) {
+                if (entry.record.primaryId != canonical) continue;
+                m_snap.graphAccountLabel = TrackedAccounts::DisplayLabel(entry.record);
+                break;
             }
-            const auto version = snap->version;
-            if (version != m_lastHistoryVersion) {
-                m_lastHistoryVersion = version;
-                m_snap.playlistGraphs.clear();
-                const auto* graphHistory = snap->graphAccount.empty() ? static_cast<const AccountMmrHistory*>(snap.get())
-                                                                      : (!snap->mmrOwnerPrimaryId.empty() ? snap->FindAccountHistory(snap->graphAccount) : nullptr);
-                if (graphHistory)
-                    for (const auto& [playlist, history] : graphHistory->playlists) {
-                        auto& graph = m_snap.playlistGraphs[playlist];
-                        graph.samples = history.samples;
-                        graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
-                        graph.estimated.assign(graph.samples.size(), false);
-                        for (const auto& point : history.matches)
-                            if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
-                    }
+        }
+    }
+    if (graphAccountChanged || mmr.version != m_lastSessionMmrVersion) {
+        m_lastSessionMmrVersion = mmr.version;
+        ++m_lastHistoryVersion;
+        m_snap.playlistGraphs.clear();
+        const auto* graphHistory = graphAccount.empty() ? &mmr : (!mmr.mmrOwnerPrimaryId.empty() ? mmr.FindAccountHistory(graphAccount) : nullptr);
+        if (graphHistory) {
+            for (const auto& [playlist, history] : graphHistory->playlists) {
+                auto& graph = m_snap.playlistGraphs[playlist];
+                graph.samples = history.samples;
+                graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
+                graph.estimated.assign(graph.samples.size(), false);
+                for (const auto& point : history.matches)
+                    if (point.historyIndex < graph.estimated.size()) graph.estimated[point.historyIndex] = point.valueEstimated;
             }
         }
     }
@@ -1371,10 +1388,12 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
 
 void RmlUiController::ResetHistoryOverlay(bool clearGraphAccount) {
     if (!m_state) return;
-    m_state->history.Mutate([clearGraphAccount](auto& data) {
-        if (clearGraphAccount) data.graphAccount.clear();
-        data.pendingRecentMatches.clear();
-    });
+    if (clearGraphAccount) m_state->ui.graphAccount.clear();
+    const auto snapshot = m_state->liveMatch->GetSnapshot();
+    if (const auto& notices = snapshot->pendingMatchNotices; notices && !notices->empty())
+        m_lastPendingMatchNotice = notices->back().sequence;
+    m_pendingRecentMatches.clear();
+    m_pendingRecentDirty = true;
 }
 
 void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
@@ -1413,10 +1432,8 @@ void RmlUiController::DeleteLocalHistory() {
                 RebuildSettings();
                 return;
             }
-            if (m_state && m_state->liveMatch) m_state->liveMatch->SetLocalPrimaryId("");
+            if (m_state) m_state->mailbox->Post(ClearLocalIdentity{});
             ResetHistoryOverlay(true);
-            Config::Update([](ConfigData& c) { c.last_primary_id.clear(); c.known_primary_ids.clear(); });
-            m_config = Config::Read();
             SnapshotState();
             RebuildSettings();
             RebuildVisibleUi(true);

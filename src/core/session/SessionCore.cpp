@@ -21,7 +21,10 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&message.payload)) {
         m_disconnectCount = 0;
         m_resetAfterDisconnect = false;
-        return PrepareEffects(live.ApplyEvent(*event, context));
+        auto result = TelemetryReducer::ReduceInPlace(live.m_state, *event, context);
+        const bool enriched = PrepareEffects(live.m_state, result.effects);
+        if (result.snapshotChanged || enriched) live.PublishSnapshot(result.rosterMetadataChanged || enriched);
+        return std::move(result.effects);
     }
     if (auto* rank = std::get_if<PostMatchResult>(&message.payload)) {
         return ApplyPostMatchResult(std::move(*rank), context, draining);
@@ -40,6 +43,31 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         });
         return {};
     }
+    if (const auto* encounter = std::get_if<EncounterRecord>(&message.payload)) {
+        const auto current = live.GetSnapshot();
+        if (current->myPrimaryId == encounter->account && current->roster.contains(encounter->playerId)) {
+            live.Update([&](MatchState& match) {
+                auto& player = match.roster.at(encounter->playerId);
+                player.lifetimeWinsWith = encounter->record.winsWith;
+                player.lifetimeLossesWith = encounter->record.lossesWith;
+                player.lifetimeWinsAgainst = encounter->record.winsAgainst;
+                player.lifetimeLossesAgainst = encounter->record.lossesAgainst;
+                player.hasLifetimeData = true;
+            });
+        }
+        return {};
+    }
+    if (auto* selection = std::get_if<SelectIdentity>(&message.payload)) {
+        live.Update([&](MatchState& match) { match.SelectLocalIdentity(selection->primaryId); });
+        return {.persistLocalPrimaryId = std::move(selection->primaryId)};
+    }
+    if (std::holds_alternative<ClearLocalIdentity>(message.payload)) {
+        live.Update([](MatchState& match) {
+            match.myPrimaryId.clear();
+            match.myTeam = -1;
+        });
+        return {.persistLocalPrimaryId = std::string{}, .clearKnownPrimaryIds = true};
+    }
 
     const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
     if (m_disconnectCount < 5) ++m_disconnectCount;
@@ -51,25 +79,16 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     }
 
     SideEffects effects;
-    const auto applyDisconnect = [&](MatchState& match, stores::HistoryData* history) {
+    live.Update([&](MatchState& match) {
         TelemetryReducer::OnTelemetryDisconnected(match);
-        if (history) {
-            const bool captured = reset ? match.StartNewSession(context.nowUnix, history)
-                                        : !match.inMatch && match.CloseIdleSession(context.nowUnix, *history);
-            if (captured) {
-                if (reset && m_settings.show_session_recap_on_close) ++match.recapSequence;
-                effects.persistSession = match.lastSessionRecap;
-            }
+        const bool captured = reset ? match.StartNewSession(context.nowUnix)
+                                    : closeIfIdle && !match.inMatch && match.CloseIdleSession(context.nowUnix);
+        if (captured) {
+            if (reset && m_settings.show_session_recap_on_close) ++match.recapSequence;
+            effects.persistSession = match.lastSessionRecap;
         }
         match.ClearActiveMatchOnDisconnect();
-    };
-    if (reset || closeIfIdle) {
-        m_state.history.Mutate([&](auto& history) {
-            live.Update([&](MatchState& match) { applyDisconnect(match, &history); });
-        });
-    } else {
-        live.Update([&](MatchState& match) { applyDisconnect(match, nullptr); });
-    }
+    });
     effects.pushDiscord = true;
     return effects;
 }
@@ -101,7 +120,8 @@ namespace {
         if constexpr (requires { event.name; }) bytes += event.name.capacity();
         if constexpr (requires { event.playlist; }) bytes += event.playlist.capacity();
         if constexpr (requires { event.localAccount; }) bytes += event.localAccount.capacity();
-        if constexpr (std::is_same_v<Event, RosterFetchFailed>) bytes += event.playerId.capacity() + event.account.capacity();
+        if constexpr (std::is_same_v<Event, RosterFetchFailed> || std::is_same_v<Event, EncounterRecord>)
+            bytes += event.playerId.capacity() + event.account.capacity();
         if constexpr (requires { event.forfeitScopes; }) {
             bytes += event.forfeitScopes.capacity() * sizeof(TelemetryEvents::ForfeitScope);
         }
@@ -232,7 +252,7 @@ SessionCoreThread::SessionCoreThread(std::shared_ptr<SessionState> state,
                                      std::shared_ptr<DiscordManager> discord,
                                      std::shared_ptr<MmrService> mmr,
                                      std::shared_ptr<AccountManagerService> accounts)
-    : m_state(std::move(state)), m_db(std::move(db)), m_discord(std::move(discord)),
+    : m_mailbox(state->mailbox), m_state(std::move(state)), m_db(std::move(db)), m_discord(std::move(discord)),
       m_mmr(std::move(mmr)), m_accounts(std::move(accounts)) {
     if (m_mmr) m_mmr->SetMailbox(m_mailbox);
 }

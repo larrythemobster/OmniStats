@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "core/session/SessionCore.hpp"
 #include "network/api/AccountClient.hpp"
 #include <windows.h>
 #include <shellapi.h>
@@ -545,20 +546,12 @@ void RmlUiController::HandleInput(Rml::Element* target) {
 
 void RmlUiController::SelectIdentity(const std::string& primaryId) {
     const bool changed = primaryId != EffectivePrimaryId();
-    Config::Update([&](ConfigData& c) {
-        c.last_primary_id = primaryId;
-        if (!primaryId.empty() && std::find(c.known_primary_ids.begin(), c.known_primary_ids.end(), primaryId) == c.known_primary_ids.end())
-            c.known_primary_ids.push_back(primaryId);
-    });
     if (m_state) {
-        m_state->history.Mutate([&](auto& data) {
-            m_state->selectMmrOwnerLocked(primaryId, data);
-            data.graphAccount.clear();
-            if (changed) data.showLifetimeGraph = true;
-        });
+        m_state->mailbox->Post(::SelectIdentity{primaryId});
+        m_state->ui.graphAccount.clear();
+        if (changed) m_state->ui.showLifetimeGraph = true;
         m_state->ui.graphOffset.store(0);
     }
-    m_config = Config::Read();
     m_deferredSelectRebuild = true;
 }
 
@@ -693,7 +686,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         m_state->ui.SelectRosterCategory(StringToMmrCategory(value), m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
     }
     if (key == "graph_default_lifetime" && m_state) {
-        m_state->history.SetShowLifetimeGraph(checked);
+        m_state->ui.showLifetimeGraph = checked;
         m_state->ui.graphOffset.store(0);
     }
     m_config = Config::Read();

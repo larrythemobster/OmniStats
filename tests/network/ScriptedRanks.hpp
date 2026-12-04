@@ -23,7 +23,12 @@ class ScriptedRanks {
 
     void Drain(SessionMailbox& mailbox, MmrService* worker = nullptr) {
         mailbox.Close();
-        while (auto entry = mailbox.Take()) {
+        Pump(mailbox, worker);
+    }
+
+    void Pump(SessionMailbox& mailbox, MmrService* worker = nullptr) {
+        for (size_t count = mailbox.GetMetrics().depth; count > 0; --count) {
+            auto entry = mailbox.Take();
             auto effects = m_core.Process(std::move(entry->message));
             if (worker && effects.retryPostMatch) {
                 worker->RetryPostMatch(std::move(effects.retryPostMatch->request), effects.retryPostMatch->delay);
@@ -73,7 +78,7 @@ class ScriptedRanks {
 };
 
 inline std::vector<SessionMmrPoint> PlaylistMatchPoints(const SessionState& state, const std::string& playlist) {
-    const auto snapshot = state.history.GetSnapshot();
+    const auto snapshot = state.liveMatch->GetSnapshot()->sessionMmr;
     const auto* history = snapshot->FindPlaylist(playlist);
     return history ? history->matches : std::vector<SessionMmrPoint>{};
 }

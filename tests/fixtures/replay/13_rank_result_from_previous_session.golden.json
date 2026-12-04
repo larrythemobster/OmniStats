@@ -756,6 +756,13 @@
     {
       "actions": [
         {
+          "account": "steam|76561198000000001",
+          "action": "PersistSession",
+          "losses": 1,
+          "matchCount": 2,
+          "wins": 1
+        },
+        {
           "action": "DiscordPresence",
           "arenaName": "",
           "inMatch": true,

@@ -1,3 +1,4 @@
+#include "../SessionTestState.hpp"
 #include <gtest/gtest.h>
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
@@ -728,24 +729,24 @@ TEST_F(MmrServiceTest, ProfilePublicationRejectsStaleGenerationAndNonlocalIdenti
     profile.bestMmr = 1300;
     profile.playlistMMRs["2v2"] = 1300;
 
-    MmrPublisher::PublishProfileResult(*sessionState, request, profile);
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile); });
     auto snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_FALSE(snapshot->roster.at("other").fetched);
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
-    EXPECT_TRUE(sessionState->history.GetSnapshot()->playlists.empty());
+    EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
 
     request.primaryId = "current";
-    MmrPublisher::PublishProfileResult(*sessionState, request, profile);
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile); });
     snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
-    EXPECT_TRUE(sessionState->history.GetSnapshot()->playlists.empty());
+    EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
 
     request.sessionGeneration = 7;
-    MmrPublisher::PublishProfileResult(*sessionState, request, profile);
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile); });
     snapshot = sessionState->liveMatch->GetSnapshot();
     ASSERT_TRUE(snapshot->preMatchMmrByGuid.count("active"));
     EXPECT_EQ(snapshot->preMatchMmrByGuid.at("active").playlistMmrs.at("2v2"), 1300);
-    EXPECT_EQ(sessionState->history.GetSnapshot()->mmrOwnerPrimaryId, "current");
+    EXPECT_EQ(sessionState->liveMatch->GetSnapshot()->sessionMmr->mmrOwnerPrimaryId, "current");
 }
 
 TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHistoriesSeparate) {
@@ -753,7 +754,7 @@ TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHisto
         match.myPrimaryId = "current";
         match.sessionGeneration = 7;
     });
-    sessionState->history.Mutate([](auto& history) {
+    SeedSessionMmr(*sessionState, [](auto& history) {
         history.SelectMmrOwner("current");
         history.playlists["2v2"].samples = {1400.0f};
         history.playlists["2v2"].initialMmr = 1400;
@@ -765,17 +766,17 @@ TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHisto
     publication.sessionGeneration = 6;
     publication.provisionalMmr = 1209;
     publication.sessionStartMmr = 1200;
-    MmrPublisher::PublishProvisionalPoint(*sessionState, publication);
-    auto history = sessionState->history.GetSnapshot();
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
+    auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_EQ(history->mmrOwnerPrimaryId, "current");
     EXPECT_TRUE(history->inactiveMmrHistories.empty());
     EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1400.0f}));
 
     publication.sessionGeneration = 7;
     publication.matchGuid = "other-match";
-    MmrPublisher::PublishProvisionalPoint(*sessionState, publication);
-    MmrPublisher::PublishProvisionalPoint(*sessionState, publication);
-    history = sessionState->history.GetSnapshot();
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
+    history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_EQ(history->mmrOwnerPrimaryId, "current");
     EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1400.0f}));
     ASSERT_TRUE(history->inactiveMmrHistories.count("other"));
@@ -814,7 +815,7 @@ TEST_F(MmrServiceTest, MissingBaselineRemainsPendingUntilPlaylistInitialMmrExist
     ranks->Reply("delayed-baseline", 0, -1);
     EXPECT_TRUE(PlaylistMatchPoints(*sessionState, "2v2").empty());
 
-    sessionState->history.Mutate([](auto& history) { history.playlists["2v2"].initialMmr = 1200; });
+    SeedSessionMmr(*sessionState, [](auto& history) { history.playlists["2v2"].initialMmr = 1200; });
     ranks->Reply("delayed-baseline", 0, -1);
 
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
@@ -892,7 +893,7 @@ TEST_F(MmrServiceTest, DelayedCumulativeUpdatePreservesOnePointPerMatch) {
     EXPECT_EQ(points[1].mmr, 1218);
     EXPECT_TRUE(points[1].trackerCovered);
     EXPECT_FALSE(points[1].valueEstimated);
-    ASSERT_EQ(sessionState->history.GetSnapshot()->playlists.at("2v2").samples.size(), 2u);
+    ASSERT_EQ(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.at("2v2").samples.size(), 2u);
 }
 
 TEST_F(MmrServiceTest, WinThenLossKeepsDirectionalPointsAndConfirmsNewest) {
@@ -1841,7 +1842,7 @@ TEST_F(MmrServiceTest, CustomApiUpdatesLocalPlayerHistoryAndCache) {
     EXPECT_EQ(res, CustomApiFetchResult::SuccessFinished);
 
     {
-        const auto history = sessionState->history.GetSnapshot();
+        const auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
         EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1250);
         ASSERT_FALSE(history->playlists.at("2v2").samples.empty());
         EXPECT_EQ(static_cast<int>(history->playlists.at("2v2").samples.back()), 1250);
@@ -1872,7 +1873,7 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
     ranks->Reply("first-loss", 1416, 64);
 
     sessionState->liveMatch->SetLocalPrimaryId(secondId);
-    sessionState->history.Mutate([&](auto& history) {
+    SeedSessionMmr(*sessionState, [&](auto& history) {
         history.SelectMmrOwner(secondId);
         EXPECT_TRUE(history.playlists.empty());
     });
@@ -1880,19 +1881,19 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
     RegisterMatch({firstId, "First", "late-loss", "2v2", 1416, 64, true, false});
     ranks->Reply("late-loss", 1407, 65);
     {
-        const auto history = sessionState->history.GetSnapshot();
+        const auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
         EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1379.0f}));
     }
 
     sessionState->liveMatch->SetLocalPrimaryId(firstId);
-    sessionState->history.Mutate([&](auto& history) {
+    SeedSessionMmr(*sessionState, [&](auto& history) {
         history.SelectMmrOwner(firstId);
         EXPECT_EQ(history.playlists.at("2v2").samples,
                   (std::vector<float>{1425.0f, 1416.0f, 1407.0f}));
     });
     ASSERT_EQ(fetch(firstId, "first_account", 1407, 65), CustomApiFetchResult::SuccessFinished);
 
-    const auto history = sessionState->history.GetSnapshot();
+    const auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_EQ(history->playlists.at("2v2").samples,
               (std::vector<float>{1425.0f, 1416.0f, 1407.0f}));
     ASSERT_EQ(history->playlists.at("2v2").matches.size(), 2u);

@@ -79,6 +79,10 @@ namespace {
             EffectRouter::Route(m_ranks.Reply(guid, mmr, matches), m_db, nullptr, m_mmr, nullptr, m_state);
         }
 
+        void ApplyEncounters() {
+            m_ranks.Pump(*m_state->mailbox);
+        }
+
       private:
         SessionCore m_core;
         ScriptedRanks m_ranks;
@@ -315,6 +319,7 @@ TEST_F(OmniStatsPipelineTest, FullLifecycleMatchFlow) {
     }
 
     ASSERT_TRUE(WaitForTestCondition([&] {
+        client->ApplyEncounters();
         const auto live = session->liveMatch->GetSnapshot();
         const auto opponent = live->roster.find("epic|opponent2222");
         return opponent != live->roster.end() && opponent->second.lifetimeWinsAgainst == 1;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/state/MatchTypes.hpp"
+#include "core/state/SessionMmrHistory.hpp"
 
 #include <array>
 #include <cstdint>
@@ -56,6 +57,11 @@ struct MatchTimeline {
     int64_t matchSummaryStartMs = 0;
 };
 
+struct PendingMatchNotice {
+    uint64_t sequence;
+    SessionMatchSummary match;
+};
+
 struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     uint64_t version = 1;
     uint64_t rosterMetadataVersion = 1;
@@ -74,6 +80,8 @@ struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     uint64_t recapSequence = 0;
     uint64_t summarySequence = 0;
     uint64_t hideOverlaySequence = 0;
+    std::shared_ptr<const SessionMmrHistory> sessionMmr = EmptySessionMmrHistory();
+    std::shared_ptr<const std::vector<PendingMatchNotice>> pendingMatchNotices;
 };
 
 struct LiveMatchSnapshot : MatchSnapshotData {

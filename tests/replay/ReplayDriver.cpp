@@ -53,7 +53,7 @@ namespace omnistats::replay {
             return std::round(v * 10.0f) / 10.0f;
         }
 
-        nlohmann::json BuildSessionMmrSeries(const stores::HistorySnapshot& history) {
+        nlohmann::json BuildSessionMmrSeries(const SessionMmrHistory& history) {
             auto series = nlohmann::json::object();
             for (const auto& [playlist, historyForPlaylist] : history.playlists) {
                 auto points = nlohmann::json::array();
@@ -511,7 +511,7 @@ namespace omnistats::replay {
         }
         result.goldenObj = BuildCanonicalGolden(dbManager->GetRawDb(), state, emittedEffects);
         if (ctx.hasScriptedRankResults) {
-            result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->history.GetSnapshot());
+            result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->liveMatch->GetSnapshot()->sessionMmr);
         }
         result.goldenJson = result.goldenObj.dump(2);
         result.success = true;

@@ -1,3 +1,4 @@
+#include "../SessionTestState.hpp"
 #include <gtest/gtest.h>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -108,7 +109,7 @@ namespace {
 
     void SeedCaptureFixtureState(SessionState& state) {
         state.liveMatch->Update(SeedMatch);
-        state.history.Mutate([](auto& history) {
+        SeedSessionMmr(state, [](auto& history) {
             history.playlists["2v2"].samples = {1200.0f, 1215.0f, 1205.0f, 1220.0f, 1235.0f, 1250.0f};
             history.playlists["2v2"].initialMmr = 1200;
         });

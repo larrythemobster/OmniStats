@@ -18,9 +18,7 @@ namespace {
         ReducerContext ctx = MakeReducerContext();
 
         bool startNewSessionLocked(int64_t endedAtUnix) {
-            bool result = false;
-            history.Mutate([&](auto& data) { result = game.StartNewSession(endedAtUnix, &data); });
-            return result;
+            return game.StartNewSession(endedAtUnix);
         }
 
         SideEffects Reduce(const std::string& eventName, const nlohmann::json& data) {
@@ -28,7 +26,7 @@ namespace {
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
             SideEffects effects = ::TelemetryReducer::ReduceInPlace(game, *ev, ctx).effects;
-            EffectRouter::Route(SideEffects(effects), nullptr, nullptr, nullptr, nullptr, shared_from_this());
+            if (effects.pendingMatchHistory) game.AddPendingMatchNotice(*effects.pendingMatchHistory);
             return effects;
         }
     };
@@ -714,9 +712,9 @@ TEST(TelemetryReducerMatchValidation, DestroyedCompetitiveMatchAppearsInHistoryW
         CurrentMatchEvent(state, nlohmann::json{}));
 
     ASSERT_TRUE(effects.pendingDestroyedMatch.has_value());
-    const auto history = state->history.GetSnapshot();
-    ASSERT_EQ(history->pendingRecentMatches.size(), 1u);
-    const auto& summary = history->pendingRecentMatches.front();
+    ASSERT_TRUE(state->game.pendingMatchNotices);
+    ASSERT_EQ(state->game.pendingMatchNotices->size(), 1u);
+    const auto& summary = state->game.pendingMatchNotices->front().match;
     EXPECT_EQ(summary.matchGuid, "pending-history-guid");
     EXPECT_EQ(summary.mode, "Duel");
     EXPECT_EQ(summary.ourScore, 4);
@@ -751,7 +749,8 @@ TEST(TelemetryReducerMatchValidation, DuplicateMatchDestroyedKeepsOnePendingReco
     EXPECT_FALSE(second.pendingDestroyedMatch.has_value());
     EXPECT_FALSE(first.saveMatch);
     EXPECT_FALSE(second.saveMatch);
-    EXPECT_EQ(state->history.GetSnapshot()->pendingRecentMatches.size(), 1u);
+    ASSERT_TRUE(state->game.pendingMatchNotices);
+    EXPECT_EQ(state->game.pendingMatchNotices->size(), 1u);
 
     SideEffects confirmed =
         reducer.ConfirmPendingDestroyedMatch(

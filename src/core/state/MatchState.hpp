@@ -15,10 +15,6 @@
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 
-namespace stores {
-    struct HistoryData;
-}
-
 struct CapturedMatch : MatchSaveData {
     uint64_t matchGeneration = 0;
     uint64_t sessionGeneration = 0;
@@ -73,13 +69,19 @@ struct MatchState : MatchSnapshotData, MatchLedger {
         int64_t startMs = 0;
         int64_t endMs = 0;
     };
+    SessionMmrHistory mmrHistory;
+
+    void PublishMmrHistory();
+    void SelectLocalIdentity(const std::string& primaryId);
+    void SyncSessionMmrChange();
+    void AddPendingMatchNotice(SessionMatchSummary match);
     std::vector<PauseInterval> pauseIntervals;
 
     void ResetMatch(const std::string& newArena, const std::string& newArenaAsset = "");
     void ClearActiveMatchOnDisconnect();
     // Returns whether a recap was captured.
-    bool StartNewSession(int64_t endedAtUnix, stores::HistoryData* history);
-    bool CloseIdleSession(int64_t nowUnix, stores::HistoryData& history);
+    bool StartNewSession(int64_t endedAtUnix);
+    bool CloseIdleSession(int64_t nowUnix);
     void ResetTiming();
     float PausedSecondsWithin(int64_t windowStartMs, int64_t windowEndMs) const;
 };

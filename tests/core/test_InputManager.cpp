@@ -230,7 +230,7 @@ TEST_F(InputManagerActionTest, BothWorkersApplyAnOrderedBurstExactlyOnce) {
     auto keyboardPosted = burst->keyboardPosted.get_future();
     auto gamepadPosted = burst->gamepadPosted.get_future();
     m_state->ui.showGraphView.store(true);
-    m_state->history.SetShowLifetimeGraph(true);
+    m_state->ui.showLifetimeGraph = true;
     m_state->ui.lifetimeGraphPointCount.store(40);
     StartWorkers([run](const WorkerState& w, std::stop_token stop) { run(true, w, stop); },
                  [run](const WorkerState& w, std::stop_token stop) { run(false, w, stop); });
@@ -252,17 +252,17 @@ TEST_F(InputManagerActionTest, ClosingSessionPanelRestoresPreferredGraphAfterSho
     for (const bool lifetime : {false, true}) {
         SCOPED_TRACE(lifetime);
         SetGraphPreferences(true, lifetime);
-        m_state->history.SetShowLifetimeGraph(lifetime);
+        m_state->ui.showLifetimeGraph = lifetime;
         Dispatch(InputManager::HotKeySession);
         Dispatch(InputManager::HotKeyExpand);
         Dispatch(InputManager::HotKeyLifetimeGraph);
-        EXPECT_EQ(m_state->history.GetSnapshot()->showLifetimeGraph, !lifetime);
+        EXPECT_EQ(m_state->ui.showLifetimeGraph, !lifetime);
         m_state->ui.graphOffset.store(10);
 
         Dispatch(InputManager::HotKeySession);
         EXPECT_FALSE(m_state->ui.showSessionView.load());
         EXPECT_FALSE(m_state->ui.showGraphView.load());
-        EXPECT_EQ(m_state->history.GetSnapshot()->showLifetimeGraph, lifetime);
+        EXPECT_EQ(m_state->ui.showLifetimeGraph, lifetime);
         EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
     }
 }
@@ -271,7 +271,7 @@ TEST_F(InputManagerActionTest, LifetimeHotkeySwitchesTheGraphWithoutOpeningCards
     m_state->ui.graphOffset.store(10);
 
     Dispatch(InputManager::HotKeyLifetimeGraph);
-    EXPECT_TRUE(m_state->history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_TRUE(m_state->ui.showLifetimeGraph);
     EXPECT_FALSE(m_state->ui.showSessionView.load());
     EXPECT_FALSE(m_state->ui.showGraphView.load());
     EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
@@ -281,7 +281,7 @@ TEST_F(InputManagerActionTest, LifetimeHotkeySwitchesTheGraphWithoutOpeningCards
     m_state->ui.showGraphView.store(true);
     m_state->ui.graphOffset.store(5);
     Dispatch(InputManager::HotKeyLifetimeGraph);
-    EXPECT_FALSE(m_state->history.GetSnapshot()->showLifetimeGraph);
+    EXPECT_FALSE(m_state->ui.showLifetimeGraph);
     EXPECT_TRUE(m_state->ui.showSessionView.load());
     EXPECT_TRUE(m_state->ui.showGraphView.load());
     EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
@@ -290,7 +290,7 @@ TEST_F(InputManagerActionTest, LifetimeHotkeySwitchesTheGraphWithoutOpeningCards
 TEST_F(InputManagerActionTest, PanHotkeysScrollGraphWindow) {
     m_state->ui.showSessionView.store(true);
     m_state->ui.showGraphView.store(true);
-    m_state->history.SetShowLifetimeGraph(true);
+    m_state->ui.showLifetimeGraph = true;
     m_state->ui.lifetimeGraphPointCount.store(40);
     EXPECT_EQ(m_state->ui.graphOffset.load(), 0);
 

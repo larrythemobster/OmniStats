@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/state/SessionState.hpp"
 #include "core/state/MatchState.hpp"
 #include <map>
 #include <optional>
@@ -51,39 +50,13 @@ namespace MmrPublisher {
         bool replaceExisting = false;
     };
 
-    void PublishRosterFetchFailure(SessionState& state, const std::string& primaryId);
+    bool PublishCachedLocalRoster(MatchState& match, const std::string& primaryId, uint64_t sessionGeneration,
+                                  const NormalizedProfileResult& profile);
 
-    bool PublishCachedLocalRoster(SessionState& state,
-                                  const std::string& primaryId,
-                                  uint64_t sessionGeneration,
-                                  const std::map<std::string, int>& playlists,
-                                  const std::map<std::string, std::string>& playlistTiers,
-                                  const std::map<std::string, int>& playlistMatches,
-                                  int bestMmr,
-                                  const std::string& bestTier,
-                                  int totalWins);
+    void PublishProfileResult(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
+                              const std::unordered_set<std::string>& playlistsAwaitingPostMatch = {});
 
-    bool PublishProfileResult(SessionState& state,
-                              const MMRRequest& req,
-                              const NormalizedProfileResult& profile,
-                              const std::unordered_set<std::string>* playlistsAwaitingPostMatch = nullptr);
-
-    std::optional<SessionRecap> PublishReconciledPoints(SessionState& state,
-                                                        const ReconcilePublication& pub);
-
-    // Caller holds the exclusive history lock.
-    std::optional<SessionRecap> PublishReconciledPointsLocked(SessionState& state, stores::HistoryData& data,
-                                                              const ReconcilePublication& pub);
-    std::optional<SessionRecap> PublishReconciledPointsLocked(stores::HistoryData& data,
-                                                              const ReconcilePublication& pub, MatchState& match);
-
-    void PublishProvisionalPoint(SessionState& state,
-                                 const ProvisionalPublication& pub);
-
-    // Caller holds the exclusive history lock.
-    void PublishProvisionalPointLocked(SessionState& state, stores::HistoryData& data,
-                                       const ProvisionalPublication& pub);
-    void PublishProvisionalPointLocked(stores::HistoryData& data,
-                                       const ProvisionalPublication& pub, MatchState& match);
+    std::optional<SessionRecap> PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub);
+    void PublishProvisionalPoint(MatchState& match, const ProvisionalPublication& pub);
 
 } // namespace MmrPublisher

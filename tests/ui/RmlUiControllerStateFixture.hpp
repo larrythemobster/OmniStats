@@ -1,3 +1,4 @@
+#include "../SessionTestState.hpp"
 #pragma once
 #include "../TestWait.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
@@ -427,7 +428,7 @@ namespace {
             if (!rosterTier.empty()) self.playlistTiers[playlist] = rosterTier;
             ms.roster[kSelfId] = self;
         });
-        state.history.Mutate([&](auto& history) {
+        SeedSessionMmr(state, [&](auto& history) {
             if (!points.empty()) history.playlists[playlist].samples = std::move(points);
         });
     }

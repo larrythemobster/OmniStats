@@ -19,8 +19,6 @@
 #include "database/DatabaseTypes.hpp"
 
 #include "core/state/MatchTypes.hpp"
-#include "core/state/StoreSnapshots.hpp"
-#include "core/state/store/HistoryStore.hpp"
 
 struct ConfigData;
 struct LiveMatchSnapshot;
@@ -41,6 +39,8 @@ struct UIState {
     std::atomic<bool> showGraphView{false};
     std::atomic<int> graphOffset{0};
     std::atomic<int> lifetimeGraphPointCount{0};
+    bool showLifetimeGraph = false;
+    std::string graphAccount;
 
     void UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match);
     void SelectRosterCategory(MmrCategory category, uint64_t matchGeneration);
@@ -91,18 +91,15 @@ struct UIState {
     bool m_rankCategoriesInitialized = false;
 };
 
-using HistoryState = stores::HistoryStore;
-
 class LiveMatchStore;
+class SessionMailbox;
 
 class SessionState : public std::enable_shared_from_this<SessionState> {
   public:
     UIState ui;
-    SessionState();
+    explicit SessionState(std::string initialPrimaryId = {});
     ~SessionState();
 
     std::shared_ptr<LiveMatchStore> liveMatch;
-    HistoryState history;
-
-    void selectMmrOwnerLocked(const std::string& primaryId, stores::HistoryData& data);
+    const std::shared_ptr<SessionMailbox> mailbox;
 };

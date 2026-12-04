@@ -25,7 +25,7 @@ class SessionCore {
                             SideEffects& effects);
     bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches, bool finalPass,
                    const ReducerContext& context, SideEffects& effects);
-    void ApplyProvisional(const MMRRequest& request, SideEffects& effects);
+    bool PrepareEffects(MatchState& match, SideEffects& effects);
 
     SessionState& m_state;
     MmrTimings m_rankTimings;
@@ -118,7 +118,7 @@ class SessionCoreThread {
   private:
     void Run();
 
-    std::shared_ptr<SessionMailbox> m_mailbox = std::make_shared<SessionMailbox>();
+    std::shared_ptr<SessionMailbox> m_mailbox;
     std::shared_ptr<SessionState> m_state;
     std::shared_ptr<DatabaseManager> m_db;
     std::shared_ptr<DiscordManager> m_discord;

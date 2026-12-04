@@ -17,9 +17,7 @@ namespace {
         bool clockOverridden = false;
 
         bool startNewSessionLocked(int64_t endedAtUnix) {
-            bool result = false;
-            history.Mutate([&](auto& data) { result = game.StartNewSession(endedAtUnix, &data); });
-            return result;
+            return game.StartNewSession(endedAtUnix);
         }
 
         SideEffects Reduce(const std::string& eventName, const nlohmann::json& data) {

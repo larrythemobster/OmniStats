@@ -78,12 +78,10 @@ namespace {
         }
 
         void StartNewSession() {
-            state->history.Mutate([&](auto& history) {
-                state->liveMatch->Update([&](MatchState& match) { match.StartNewSession(1700000000, &history); });
-            });
+            state->liveMatch->Update([](MatchState& match) { match.StartNewSession(1700000000); });
         }
         void SwitchAccount(const std::string& primaryId) {
-            state->history.Mutate([&](auto& history) { state->selectMmrOwnerLocked(primaryId, history); });
+            core->Process({SelectIdentity{primaryId}, SessionTimestamp::Now()});
         }
 
         std::optional<int> SessionChange(const std::string& playlist) {
@@ -98,13 +96,13 @@ namespace {
         }
 
         std::vector<float> Graph(const std::string& playlist) {
-            const auto history = state->history.GetSnapshot();
+            const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
             const auto* series = history->FindPlaylist(playlist);
             return series ? series->samples : std::vector<float>{};
         }
 
         std::optional<int> Baseline(const std::string& playlist) {
-            const auto history = state->history.GetSnapshot();
+            const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
             const auto* series = history->FindPlaylist(playlist);
             return series ? series->initialMmr : std::nullopt;
         }
@@ -163,14 +161,14 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     PublishRoster({{"2v2", {1200, 50}}, {"3v3", {900, 100}}});
     PlayMatch("s1-g1", "2v2", true, {1200, 50}, {1210, 51});
     PlayMatch("s1-g2", "3v3", true, {900, 100}, {909, 101});
-    const uint64_t historyVersion = state->history.GetSnapshot()->version;
+    const uint64_t historyVersion = state->liveMatch->GetSnapshot()->sessionMmr->version;
 
     StartNewSession();
     {
-        const auto history = state->history.GetSnapshot();
+        const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
         EXPECT_TRUE(history->playlists.empty());
     }
-    EXPECT_GT(state->history.GetSnapshot()->version, historyVersion);
+    EXPECT_GT(state->liveMatch->GetSnapshot()->sessionMmr->version, historyVersion);
 
     PublishRoster({{"2v2", {1210, 51}}, {"3v3", {909, 101}}});
     PlayMatch("s2-g1", "2v2", false, {1210, 51}, {1201, 52});
@@ -569,10 +567,9 @@ TEST_F(SessionMmrLifecycleTest, NewMatchAfterIdleGapClosesPreviousSessionWhileCo
     });
     const uint64_t generation = state->liveMatch->GetSnapshot()->sessionGeneration;
 
-    ReducerContext ctx = MakeReducerContext();
-    ctx.nowUnix = 1700001200 + Insights::kSessionGapSeconds + 60;
-    SideEffects effects = state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "after-gap"}, ctx);
-    EffectRouter::Route(std::move(effects), nullptr, nullptr, nullptr, nullptr, state);
+    core->Process({TelemetryEvents::MatchCreatedEvent{.matchGuid = "after-gap"},
+                   {std::chrono::steady_clock::now(),
+                    std::chrono::system_clock::time_point{std::chrono::seconds(1700001200 + Insights::kSessionGapSeconds + 60)}}});
 
     const auto snap = state->liveMatch->GetSnapshot();
     EXPECT_TRUE(snap->inMatch);
