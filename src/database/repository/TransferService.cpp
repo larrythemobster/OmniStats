@@ -711,6 +711,7 @@ namespace database::repository {
                 "SELECT id FROM Matches WHERE timestamp = ? AND arena = ? AND our_score = ? AND their_score = ? AND win = ? LIMIT 1;";
             sqlite::Statement checkFallbackStmt(db, checkFallbackSql);
 
+            // Merge only legacy rating fields; archived matches must not inherit native attribution or resume authority.
             const char* insertMatchSql =
                 "INSERT INTO Matches (timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, result_pending) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
