@@ -1,4 +1,5 @@
 #include "MatchRepository.hpp"
+#include "MatchRatingAttributions.hpp"
 #include "core/config/Config.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -333,8 +334,9 @@ namespace database::repository {
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
             const char* sqlMatches =
-                "INSERT INTO Matches (arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, timestamp, result_pending) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(strftime('%Y-%m-%d %H:%M:%f', NULLIF(?, 0) / 1000.0, 'unixepoch'), CURRENT_TIMESTAMP), ?);";
+                "INSERT INTO Matches (arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, timestamp, result_pending, "
+                "rating_generation, rating_owner, rating_order) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(strftime('%Y-%m-%d %H:%M:%f', NULLIF(?, 0) / 1000.0, 'unixepoch'), CURRENT_TIMESTAMP), ?, ?, ?, ?);";
 
             sqlite::Statement stmtMatches(db, sqlMatches);
             stmtMatches.Bind(1, snapshot.arenaName);
@@ -347,12 +349,20 @@ namespace database::repository {
             stmtMatches.Bind(8, 0);
             stmtMatches.Bind(9, snapshot.endedAtUnixMs);
             stmtMatches.Bind(10, snapshot.resultPending ? 1 : 0);
+            const auto& capture = snapshot.ratingCapture;
+            if (capture) {
+                stmtMatches.Bind(11, capture->generation);
+                if (!snapshot.myPrimaryId.empty()) stmtMatches.Bind(12, snapshot.myPrimaryId);
+                stmtMatches.Bind(13, capture->order);
+            }
 
             stmtMatches.Execute();
             const int64_t matchId = db.LastInsertRowId();
 
             const char* sqlPlayers = "INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr, mmr_estimated, is_opponent) VALUES (?, ?, ?, ?, ?, ?, ?);";
             sqlite::Statement stmtPlayers(db, sqlPlayers);
+            std::optional<MatchRatingAttributions> attributions;
+            if (capture && !snapshot.matchGuid.empty() && !mmrKey.empty()) attributions.emplace(db);
 
             auto insertPlayerRow = [&](const PlayerData& p) {
                 const bool isOpponent = (p.team != snapshot.myTeam);
@@ -362,15 +372,32 @@ namespace database::repository {
                 stmtPlayers.Bind(3, p.name);
                 stmtPlayers.Bind(4, p.team);
                 int mmrVal = p.mmr;
-                if (!mmrKey.empty()) {
-                    const auto it = p.playlists.find(mmrKey);
-                    if (it != p.playlists.end()) mmrVal = it->second;
-                }
+                const auto playlistMmr = p.playlists.find(mmrKey);
+                if (!mmrKey.empty() && playlistMmr != p.playlists.end()) mmrVal = playlistMmr->second;
                 stmtPlayers.Bind(5, mmrVal);
                 const bool mmrEstimated = snapshot.localMmrNeedsReconciliation && p.primaryId == snapshot.myPrimaryId;
                 stmtPlayers.Bind(6, mmrEstimated ? 1 : 0);
                 stmtPlayers.Bind(7, isOpponent ? 1 : 0);
                 stmtPlayers.Execute();
+
+                if (!attributions) return;
+                MatchRatingAttribution row{.ratingKey = mmrKey};
+                if (!snapshot.myPrimaryId.empty() && p.primaryId == snapshot.myPrimaryId) {
+                    // An initial slot does not prove continuity with any other match.
+                    row.segment = capture->generation + ":" + std::to_string(capture->order);
+                    row.ordinal = 1;
+                    row.coverage = RatingCoverage::Open;
+                }
+                // A rank looked up before capture is pre-match context, never an observed boundary.
+                if (playlistMmr != p.playlists.end() && playlistMmr->second > 0 &&
+                    p.rankReceivedAtMs > 0 && !p.rankVerificationSource.empty()) {
+                    RatingEvidence evidence{.source = p.rankVerificationSource, .receivedAtMs = p.rankReceivedAtMs};
+                    if (const auto count = p.playlistMatches.find(mmrKey); count != p.playlistMatches.end() && count->second >= 0) {
+                        evidence.count = count->second;
+                    }
+                    row.pre = {.state = RatingSideState::Estimated, .mmr = playlistMmr->second, .evidence = std::move(evidence)};
+                }
+                attributions->Insert(db.LastInsertRowId(), row);
             };
 
             if (!snapshot.myPrimaryId.empty()) {

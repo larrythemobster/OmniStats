@@ -729,20 +729,20 @@ TEST_F(MmrServiceTest, ProfilePublicationRejectsStaleGenerationAndNonlocalIdenti
     profile.bestMmr = 1300;
     profile.playlistMMRs["2v2"] = 1300;
 
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile); });
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'000LL); });
     auto snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_FALSE(snapshot->roster.at("other").fetched);
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
     EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
 
     request.primaryId = "current";
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile); });
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'001LL); });
     snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
     EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
 
     request.sessionGeneration = 7;
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile); });
+    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'002LL); });
     snapshot = sessionState->liveMatch->GetSnapshot();
     ASSERT_TRUE(snapshot->preMatchMmrByGuid.count("active"));
     EXPECT_EQ(snapshot->preMatchMmrByGuid.at("active").playlistMmrs.at("2v2"), 1300);

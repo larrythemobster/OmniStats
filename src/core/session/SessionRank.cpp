@@ -224,7 +224,9 @@ void SessionCore::ApplyProfileResult(MMRRequest req, NormalizedProfileResult pro
     for (const auto& pending : m_reconciler.PendingRequestsForPlayer(req.primaryId, (std::numeric_limits<uint64_t>::max)())) {
         awaiting.insert(pending.playlist);
     }
-    m_state.liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, req, profile, awaiting); });
+    m_state.liveMatch->Update([&](MatchState& match) {
+        MmrPublisher::PublishProfileResult(match, req, profile, context.nowUnixMs, awaiting);
+    });
     if (isLocal && req.sessionGeneration == snapshot->sessionGeneration && awaiting.empty()) {
         if (profile.totalWins < 0) profile.totalWins = m_localProfile.totalWins;
         m_localProfile = std::move(profile);

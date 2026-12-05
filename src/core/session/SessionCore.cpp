@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <iostream>
+#include <objbase.h>
+#include <stdexcept>
 #include <syncstream>
 #include <type_traits>
 #include "database/DatabaseManager.hpp"
@@ -9,6 +11,19 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
 #include "network/mmr/MmrService.hpp"
+
+SessionCore::SessionCore(SessionState& state, MmrTimings timings) : m_state(state), m_rankTimings(timings) {
+    GUID token;
+    if (FAILED(CoCreateGuid(&token))) throw std::runtime_error("Could not create a rating generation token");
+    constexpr char hex[] = "0123456789abcdef";
+    const auto* bytes = reinterpret_cast<const unsigned char*>(&token);
+    auto& run = m_state.liveMatch->m_state.ratingRun;
+    run.resize(2 * sizeof(token));
+    for (size_t i = 0; i < sizeof(token); ++i) {
+        run[2 * i] = hex[bytes[i] >> 4];
+        run[2 * i + 1] = hex[bytes[i] & 15];
+    }
+}
 
 SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     const auto revision = Config::Revision();

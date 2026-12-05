@@ -9,6 +9,11 @@
 #include <optional>
 #include <vector>
 
+struct MatchRatingCapture {
+    std::string generation;
+    int64_t order = 0;
+};
+
 struct MatchSaveData {
     std::string arenaName;
     std::string matchGuid;
@@ -20,6 +25,7 @@ struct MatchSaveData {
     float overtimeSeconds = 0.0f;
     std::vector<MatchJournalEvent> events;
     std::optional<MatchAnalytics> analytics;
+    std::optional<MatchRatingCapture> ratingCapture;
 };
 
 struct MatchSaveSnapshot : MatchSaveData {

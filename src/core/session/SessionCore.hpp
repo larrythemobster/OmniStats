@@ -15,7 +15,7 @@
 
 class SessionCore {
   public:
-    explicit SessionCore(SessionState& state, MmrTimings timings = {}) : m_state(state), m_rankTimings(timings) {}
+    explicit SessionCore(SessionState& state, MmrTimings timings = {});
     SideEffects Process(SessionMessage&& message, bool draining = false);
     SideEffects PrepareEffects(SideEffects effects);
 

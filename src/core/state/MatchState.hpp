@@ -49,6 +49,7 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     std::unordered_set<std::string> boostRespawnPending;
     std::unordered_map<std::string, CapturedMatch> pendingDestroyedMatches;
     std::unordered_set<std::string> finalizedMatchGuids;
+    std::string ratingRun;
     uint64_t nextMatchGeneration = 0;
     bool missingGuidAssociationBlockedByReconnect = false;
     std::unordered_map<std::string, int64_t> lastPlayerSeenMs;

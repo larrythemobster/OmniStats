@@ -29,6 +29,7 @@ namespace MmrPublisher {
         player.playlists = playlists;
         player.playlistTiers = profile.playlistTiers;
         player.playlistMatches = profile.playlistMatches;
+        player.rankReceivedAtMs = 0;
         player.mmr = profile.bestMmr;
         player.rankTier = profile.bestTier;
         if (profile.totalWins >= 0) player.totalWins = profile.totalWins;
@@ -46,7 +47,7 @@ namespace MmrPublisher {
     }
 
     void PublishProfileResult(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
-                              const std::unordered_set<std::string>& playlistsAwaitingPostMatch) {
+                              int64_t receivedAtMs, const std::unordered_set<std::string>& playlistsAwaitingPostMatch) {
         auto& data = match.mmrHistory;
         const bool fetchedThisSession = req.sessionGeneration == match.sessionGeneration;
         const bool isLocalPlayer = req.primaryId == match.myPrimaryId;
@@ -75,6 +76,7 @@ namespace MmrPublisher {
             player.playlistMatches = profile.playlistMatches;
             if (profile.totalWins >= 0) player.totalWins = profile.totalWins;
             player.rankVerificationSource = profile.rankVerificationSource;
+            player.rankReceivedAtMs = receivedAtMs;
             player.fetched = true;
             player.fetchFailed = false;
         }

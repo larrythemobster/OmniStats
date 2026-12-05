@@ -18,6 +18,11 @@ CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
     match.sessionGeneration = state.sessionGeneration;
     match.myPrimaryId = state.myPrimaryId;
     match.myTeam = state.myTeam;
+    if (!state.ratingRun.empty()) {
+        match.ratingCapture = MatchRatingCapture{
+            state.ratingRun + ":" + std::to_string(match.sessionGeneration),
+            static_cast<int64_t>(match.matchGeneration)};
+    }
     match.score = state.score;
     match.roundEverStarted = state.roundEverStarted;
     match.localPlayerWasActive = state.localPlayerWasActive;

@@ -54,7 +54,7 @@ namespace MmrPublisher {
                                   const NormalizedProfileResult& profile);
 
     void PublishProfileResult(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
-                              const std::unordered_set<std::string>& playlistsAwaitingPostMatch = {});
+                              int64_t receivedAtMs, const std::unordered_set<std::string>& playlistsAwaitingPostMatch = {});
 
     std::optional<SessionRecap> PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub);
     void PublishProvisionalPoint(MatchState& match, const ProvisionalPublication& pub);
