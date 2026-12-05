@@ -1,0 +1,52 @@
+#pragma once
+
+#include "database/sqlite/Statement.hpp"
+#include <optional>
+
+namespace database::repository {
+
+    enum class RatingSideState { Pending,
+                                 Estimated,
+                                 Observed };
+    enum class RatingCoverage { Open,
+                                Covered,
+                                ClosedGap };
+
+    // Evidence v1: source and receivedAtMs identify the sample; scope and the effective interval identify a boundary.
+    struct RatingEvidence {
+        std::string source;
+        int64_t receivedAtMs = 0;
+        std::optional<int64_t> count;
+        std::string scope;
+        std::optional<int64_t> effectiveFromMs;
+        std::optional<int64_t> effectiveToMs;
+    };
+
+    struct RatingSide {
+        RatingSideState state = RatingSideState::Pending;
+        std::optional<int> mmr;
+        std::optional<RatingEvidence> evidence;
+    };
+
+    struct MatchRatingAttribution {
+        std::string ratingKey;
+        std::optional<std::string> segment;
+        std::optional<int64_t> ordinal;
+        std::optional<RatingCoverage> coverage;
+        std::optional<std::string> counterOriginJson;
+        std::optional<std::string> pendingOutcomeJson;
+        RatingSide pre;
+        RatingSide post;
+    };
+
+    class MatchRatingAttributions {
+      public:
+        explicit MatchRatingAttributions(sqlite::Connection& db);
+        void Insert(int64_t playerRowId, const MatchRatingAttribution& row);
+        static std::optional<MatchRatingAttribution> Read(sqlite::Connection& db, int64_t playerRowId);
+
+      private:
+        sqlite::Statement m_insert;
+    };
+
+} // namespace database::repository

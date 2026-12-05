@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "../TestWait.hpp"
 #include "TempDirectory.hpp"
+#include "RatingSchemaFixture.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -42,7 +43,7 @@ namespace {
 TEST(PlayerScout, TagsAreLocalUniqueNormalizedAndIndependentOfNotes) {
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
-    EXPECT_EQ(db.GetSchemaVersion(), 13);
+    EXPECT_EQ(db.GetSchemaVersion(), 14);
     EXPECT_EQ(PlayerNotes::NormalizeTag("   Fast   aerials\n\t "), "Fast aerials");
     EXPECT_EQ(PlayerNotes::CodePointCount(PlayerNotes::NormalizeTag(std::string(100, 'a'))), PlayerNotes::kMaxTagCodePoints);
 
@@ -148,12 +149,13 @@ TEST(PlayerScout, VersionNineMigrationPreservesNotesAndMatches) {
         ASSERT_TRUE(db.Initialize(file.string()));
         ASSERT_TRUE(db.SavePlayerNote(Id(rival), "Known player", "Rival", 100));
         Save(db, "before-scout", 0, 0, rival, 1);
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(db.GetRawDb()), SQLITE_OK);
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(), "DROP TABLE PlayerTags; PRAGMA user_version=9;", nullptr, nullptr, nullptr), SQLITE_OK);
     }
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.string()));
-        EXPECT_EQ(db.GetSchemaVersion(), 13);
+        EXPECT_EQ(db.GetSchemaVersion(), 14);
         EXPECT_EQ(db.GetPlayerNote(Id(rival))->text, "Known player");
         EXPECT_EQ(Count(db.GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 1);
         EXPECT_TRUE(db.GetPlayerTags(Id(rival))->empty());

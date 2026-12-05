@@ -393,6 +393,47 @@ namespace database::repository {
     );
 )";
 
+        constexpr const char* kMigrationV14Sql = R"(
+    ALTER TABLE Matches ADD COLUMN rating_generation TEXT;
+    ALTER TABLE Matches ADD COLUMN rating_owner TEXT;
+    ALTER TABLE Matches ADD COLUMN rating_order INTEGER;
+    ALTER TABLE Sessions ADD COLUMN rating_generation TEXT;
+    CREATE INDEX idx_matches_rating_generation
+        ON Matches(rating_generation, rating_order) WHERE rating_generation IS NOT NULL;
+    CREATE UNIQUE INDEX idx_sessions_rating_generation
+        ON Sessions(rating_generation) WHERE rating_generation IS NOT NULL;
+
+    CREATE TABLE MatchRatingAttributions (
+        player_row_id INTEGER PRIMARY KEY REFERENCES MatchPlayers(id) ON DELETE CASCADE,
+        rating_key TEXT NOT NULL CHECK (rating_key <> ''),
+        segment TEXT,
+        ordinal INTEGER,
+        coverage INTEGER,
+        counter_origin_json TEXT,
+        pending_outcome_json TEXT,
+        pre_state INTEGER NOT NULL CHECK (pre_state IN (0,1,2)),
+        pre_mmr INTEGER,
+        pre_evidence_json TEXT,
+        post_state INTEGER NOT NULL CHECK (post_state IN (0,1,2)),
+        post_mmr INTEGER,
+        post_evidence_json TEXT,
+        CHECK ((pre_state=0 AND pre_mmr IS NULL AND pre_evidence_json IS NULL)
+            OR (pre_state=1 AND pre_mmr IS NOT NULL AND pre_mmr>0)
+            OR (pre_state=2 AND pre_mmr IS NOT NULL AND pre_mmr>0 AND pre_evidence_json IS NOT NULL)),
+        CHECK ((post_state=0 AND post_mmr IS NULL AND post_evidence_json IS NULL)
+            OR (post_state=1 AND post_mmr IS NOT NULL AND post_mmr>0 AND post_evidence_json IS NULL)
+            OR (post_state=2 AND post_mmr IS NOT NULL AND post_mmr>0 AND post_evidence_json IS NOT NULL)),
+        CHECK ((segment IS NULL AND ordinal IS NULL AND coverage IS NULL
+                AND counter_origin_json IS NULL AND pending_outcome_json IS NULL AND post_state=0)
+            OR (segment IS NOT NULL AND ordinal IS NOT NULL AND ordinal>0
+                AND coverage IS NOT NULL AND coverage IN (0,1,2)))
+    );
+    CREATE UNIQUE INDEX idx_matchrating_segment_order
+        ON MatchRatingAttributions(segment, ordinal) WHERE segment IS NOT NULL;
+    CREATE INDEX idx_matchrating_open_segment
+        ON MatchRatingAttributions(segment, ordinal) WHERE coverage = 0;
+)";
+
         const std::vector<MigrationStep> kMigrations = {
             {1, kMigrationV1Sql, ApplyMigrationV1},
             {2, kMigrationV2Sql},
@@ -407,6 +448,7 @@ namespace database::repository {
             {11, kMigrationV11Sql},
             {12, kMigrationV12Sql},
             {13, kMigrationV13Sql},
+            {14, kMigrationV14Sql},
         };
 
     } // namespace

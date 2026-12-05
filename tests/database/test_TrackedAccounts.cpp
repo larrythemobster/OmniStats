@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
+#include "RatingSchemaFixture.hpp"
 #include "database/DatabaseManager.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include <sqlite3.h>
@@ -41,7 +42,7 @@ class TrackedAccountsDbTest : public ::testing::Test {
 };
 
 TEST_F(TrackedAccountsDbTest, FreshDbMigratesToLatestWithTrackedAccountTables) {
-    EXPECT_EQ(dbManager->GetSchemaVersion(), 13);
+    EXPECT_EQ(dbManager->GetSchemaVersion(), 14);
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TrackedAccounts';"), 1);
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TrackedAccountRanks';"), 1);
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_tracked_accounts_sort_order_created_at';"), 1);
@@ -81,6 +82,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
         recap.matchGuids = {snap.matchGuid};
         const int64_t sessId = db->SaveSession(recap);
         ASSERT_GT(sessId, 0);
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(db->GetRawDb()), SQLITE_OK);
 
         ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "DROP TABLE IF EXISTS TrackedAccountRanks; DROP TABLE IF EXISTS TrackedAccounts; PRAGMA user_version = 4;", nullptr, nullptr, nullptr), SQLITE_OK);
     }
@@ -88,7 +90,7 @@ TEST_F(TrackedAccountsDbTest, MigrationFromV4PreservesExistingDataAndCreatesTabl
     {
         auto db2 = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db2->Initialize(path));
-        EXPECT_EQ(db2->GetSchemaVersion(), 13);
+        EXPECT_EQ(db2->GetSchemaVersion(), 14);
         EXPECT_EQ(QueryIntScalar(db2->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TrackedAccounts';"), 1);
         EXPECT_EQ(QueryIntScalar(db2->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='TrackedAccountRanks';"), 1);
         EXPECT_EQ(QueryIntScalar(db2->GetRawDb(), "SELECT COUNT(*) FROM Matches WHERE match_guid = 'guid_mig_v4';"), 1);

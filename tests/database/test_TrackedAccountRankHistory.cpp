@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
+#include "RatingSchemaFixture.hpp"
 #include "../TestWait.hpp"
 #include <sqlite3.h>
 #include <filesystem>
@@ -53,7 +54,7 @@ namespace {
 TEST(TrackedAccountRankHistory, RecordsOnlyValidSuccessfulSnapshotsWithoutPollingDuplicates) {
     auto db = DatabaseManager();
     ASSERT_TRUE(db.Initialize(":memory:"));
-    EXPECT_EQ(db.GetSchemaVersion(), 13);
+    EXPECT_EQ(db.GetSchemaVersion(), 14);
     ASSERT_TRUE(Add(db, kIdA));
 
     const auto base = Rank("2v2", 1210, 1710000000);
@@ -143,6 +144,7 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
         ASSERT_TRUE(db.Initialize(path));
         ASSERT_TRUE(Add(db, kIdA));
         ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1313, 1710001234)}, 1710001234));
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(db.GetRawDb()), SQLITE_OK);
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(),
                                "DROP TABLE TrackedAccountRankObservations; PRAGMA user_version=8;",
                                nullptr, nullptr, nullptr),
@@ -151,7 +153,7 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
-        EXPECT_EQ(db.GetSchemaVersion(), 13);
+        EXPECT_EQ(db.GetSchemaVersion(), 14);
         auto history = db.GetTrackedAccountRankHistory({kIdA}, "2v2");
         ASSERT_EQ(history.size(), 1u);
         ASSERT_EQ(history[0].observations.size(), 1u);
@@ -211,6 +213,7 @@ TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         ASSERT_TRUE(Add(db, kIdA));
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(db.GetRawDb()), SQLITE_OK);
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(),
                                "DROP TABLE RankedSeasonObservation; DROP TABLE TrackedAccountRewards; DROP TABLE Seasons; PRAGMA user_version=11;",
                                nullptr, nullptr, nullptr),
@@ -219,7 +222,7 @@ TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
-        EXPECT_EQ(db.GetSchemaVersion(), 13);
+        EXPECT_EQ(db.GetSchemaVersion(), 14);
         EXPECT_TRUE(db.GetTrackedAccount(kIdA));
         EXPECT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}}));
         EXPECT_TRUE(db.SaveTrackedAccountRewards(kIdA, 19, 1, 2, 150));

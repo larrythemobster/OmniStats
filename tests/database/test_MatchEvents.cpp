@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
+#include "RatingSchemaFixture.hpp"
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -47,7 +48,7 @@ namespace {
 TEST(MatchEvents, RoundTripChronologyNullsAndDuplicateMatch) {
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
-    EXPECT_EQ(db.GetSchemaVersion(), 13);
+    EXPECT_EQ(db.GetSchemaVersion(), 14);
     auto snap = MakeMatch();
     auto later = MakeEvent("goal", 2000);
     later.ballSpeed = 112.2;
@@ -99,6 +100,7 @@ TEST(MatchEvents, MigrationFromSevenPreservesMatchHistoryAndNewEventsAcrossResta
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
         db.SaveMatch(MakeMatch("preupgrade"));
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(db.GetRawDb()), SQLITE_OK);
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(),
                                "DROP TABLE MatchEvents; PRAGMA user_version=7;", nullptr, nullptr, nullptr),
                   SQLITE_OK);
@@ -106,7 +108,7 @@ TEST(MatchEvents, MigrationFromSevenPreservesMatchHistoryAndNewEventsAcrossResta
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
-        EXPECT_EQ(db.GetSchemaVersion(), 13);
+        EXPECT_EQ(db.GetSchemaVersion(), 14);
         EXPECT_EQ(Count(db.GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 1);
         MatchDetail legacy;
         ASSERT_TRUE(db.GetMatchDetail(1, legacy, "Steam|1"));

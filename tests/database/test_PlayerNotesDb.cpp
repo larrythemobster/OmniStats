@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "../TestWait.hpp"
 #include "TempDirectory.hpp"
+#include "RatingSchemaFixture.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -218,12 +219,13 @@ TEST(PlayerNotesPersistenceTest, MigratesAVersion5DatabaseWithoutTouchingHistory
         snap.roster[kSteam] = PlayerData{.primaryId = kSteam, .name = "Me", .team = 0, .mmr = 1000};
         snap.roster[kEpicA] = PlayerData{.primaryId = kEpicA, .name = "Rival", .team = 1, .mmr = 990};
         db.SaveMatch(snap);
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(db.GetRawDb()), SQLITE_OK);
         ASSERT_EQ(sqlite3_exec(db.GetRawDb(), "DROP TABLE PlayerNotes; PRAGMA user_version = 5;", nullptr, nullptr, nullptr), SQLITE_OK);
     }
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(file.path.string()));
-        EXPECT_EQ(db.GetSchemaVersion(), 13);
+        EXPECT_EQ(db.GetSchemaVersion(), 14);
         EXPECT_TRUE(std::filesystem::exists(file.path.string() + ".bak-v5"));
         EXPECT_EQ(QueryInt(db.GetRawDb(), "SELECT COUNT(*) FROM Matches WHERE match_guid = 'v5-guid';"), 1);
         EXPECT_EQ(QueryInt(db.GetRawDb(), "SELECT COUNT(*) FROM MatchPlayers;"), 2);
