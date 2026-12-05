@@ -20,6 +20,8 @@ namespace database::repository {
         std::string scope;
         std::optional<int64_t> effectiveFromMs;
         std::optional<int64_t> effectiveToMs;
+        std::optional<int> rosterMmr;
+        std::optional<int64_t> rosterReceivedAtMs;
     };
 
     struct RatingSide {

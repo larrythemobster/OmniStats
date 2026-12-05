@@ -182,3 +182,22 @@ TEST(MatchRepositoryRating, GuidlessCaptureKeepsMembershipButHasNoAttributions) 
     EXPECT_TRUE(Statement(db, "SELECT 1 FROM Matches WHERE rating_generation = 'generation' AND rating_order = 3;").Step());
     EXPECT_FALSE(Statement(db, "SELECT 1 FROM MatchRatingAttributions;").Step());
 }
+
+TEST(MatchRepositoryRating, ObservedPreRetainsSeparateRosterContext) {
+    DatabaseManager manager;
+    ASSERT_TRUE(manager.Initialize(":memory:"));
+    Connection db(manager.GetRawDb(), false);
+    ASSERT_EQ(MatchRepository::SaveMatch(db, Snapshot("roster-context"), true), MatchRepository::SaveOutcome::Inserted);
+    Statement player(db, "SELECT id FROM MatchPlayers WHERE primary_id = 'Steam|123';");
+    ASSERT_TRUE(player.Step());
+    const auto id = player.Get<int64_t>(0);
+    db.Execute("DELETE FROM MatchRatingAttributions WHERE segment IS NOT NULL;");
+
+    MatchRatingAttribution row{.ratingKey = "1v1", .segment = "generation:3", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = {.state = RatingSideState::Observed, .mmr = 1209, .evidence = RatingEvidence{.source = "Tracker", .receivedAtMs = 40, .count = 51, .scope = "1v1", .effectiveFromMs = 20, .effectiveToMs = 30, .rosterMmr = 1200, .rosterReceivedAtMs = 25}}};
+    MatchRatingAttributions(db).Insert(id, row);
+    const auto read = MatchRatingAttributions::Read(db, id);
+    ASSERT_TRUE(read && read->pre.evidence);
+    EXPECT_EQ(read->pre.mmr, 1209);
+    EXPECT_EQ(read->pre.evidence->rosterMmr, 1200);
+    EXPECT_EQ(read->pre.evidence->rosterReceivedAtMs, 25);
+}

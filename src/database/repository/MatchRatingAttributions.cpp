@@ -18,6 +18,10 @@ namespace database::repository {
             const auto& evidence = *side.evidence;
             if (evidence.source.empty() || evidence.receivedAtMs <= 0 ||
                 (evidence.count && *evidence.count < 0)) return false;
+            if (evidence.rosterMmr.has_value() != evidence.rosterReceivedAtMs.has_value() ||
+                (evidence.rosterMmr && (!isPre || *evidence.rosterMmr <= 0 || *evidence.rosterReceivedAtMs <= 0))) {
+                return false;
+            }
             if (side.state == RatingSideState::Estimated) {
                 return isPre && evidence.scope.empty() && !evidence.effectiveFromMs && !evidence.effectiveToMs;
             }
@@ -32,6 +36,8 @@ namespace database::repository {
             if (!e.scope.empty()) value["scope"] = e.scope;
             if (e.effectiveFromMs) value["effectiveFromMs"] = *e.effectiveFromMs;
             if (e.effectiveToMs) value["effectiveToMs"] = *e.effectiveToMs;
+            if (e.rosterMmr) value["rosterMmr"] = *e.rosterMmr;
+            if (e.rosterReceivedAtMs) value["rosterReceivedAtMs"] = *e.rosterReceivedAtMs;
             return value.dump();
         }
 
@@ -49,16 +55,20 @@ namespace database::repository {
             if (!value.is_object()) return {};
             const auto source = value.find("source");
             const auto scope = value.find("scope");
-            std::optional<int64_t> version, receivedAtMs;
+            std::optional<int64_t> version, receivedAtMs, rosterMmr;
             RatingEvidence e;
             if (source == value.end() || !source->is_string() || (scope != value.end() && !scope->is_string()) ||
                 !DecodeInteger(value, "v", version) || version != kEvidenceVersion ||
                 !DecodeInteger(value, "receivedAtMs", receivedAtMs) || !receivedAtMs ||
                 !DecodeInteger(value, "count", e.count) ||
                 !DecodeInteger(value, "effectiveFromMs", e.effectiveFromMs) ||
-                !DecodeInteger(value, "effectiveToMs", e.effectiveToMs)) return {};
+                !DecodeInteger(value, "effectiveToMs", e.effectiveToMs) ||
+                !DecodeInteger(value, "rosterMmr", rosterMmr) ||
+                !DecodeInteger(value, "rosterReceivedAtMs", e.rosterReceivedAtMs) ||
+                (rosterMmr && (*rosterMmr <= 0 || *rosterMmr > (std::numeric_limits<int>::max)()))) return {};
             e.source = source->get<std::string>();
             e.receivedAtMs = *receivedAtMs;
+            if (rosterMmr) e.rosterMmr = static_cast<int>(*rosterMmr);
             if (scope != value.end()) e.scope = scope->get<std::string>();
             return e;
         }
