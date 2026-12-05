@@ -8,7 +8,8 @@ namespace database::repository {
     class Migrations {
       public:
         static int LatestVersion();
-        static bool Migrate(sqlite::Connection& db, const std::string& dbPath);
+        static void BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion);
+        static bool Migrate(sqlite::Connection& db, int currentVersion);
         // Backs up the file, then clears or deletes rows whose referenced parent no longer exists.
         static bool RepairForeignKeyViolations(sqlite::Connection& db, const std::string& dbPath, std::string& error);
         static void RepairArenaNames(sqlite::Connection& db);

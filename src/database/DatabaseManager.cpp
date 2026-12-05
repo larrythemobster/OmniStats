@@ -133,6 +133,9 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         return false;
     }
 
+    const int version = m_db.UserVersion();
+    repository::Migrations::BackupBeforeUpgrade(m_db, version);
+
     std::string foreignKeyFailure;
     if (repository::Migrations::RepairForeignKeyViolations(m_db, dbPath, foreignKeyFailure)) {
         try {
@@ -156,7 +159,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         std::cerr << "[Database] Failed to enable WAL mode: " << e.what() << "\n";
     }
 
-    if (!repository::Migrations::Migrate(m_db, dbPath)) {
+    if (!repository::Migrations::Migrate(m_db, version)) {
         m_initializationError = "The database could not be upgraded to this version of OmniStats.";
         m_db.Close();
         return false;

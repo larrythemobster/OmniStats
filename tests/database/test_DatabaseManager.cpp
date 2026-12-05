@@ -1706,6 +1706,69 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
     }
 }
 
+TEST_F(DatabaseManagerTest, MigrationBackupIncludesCommittedWalRows) {
+    using database::sqlite::Connection;
+    const std::string path = (tempDir.path / "wal-upgrade.db").string();
+    auto source = Connection::Open(path);
+    source.Execute(R"(
+        CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);
+        PRAGMA journal_mode=WAL;
+        PRAGMA wal_autocheckpoint=0;
+    )");
+    auto reader = Connection::OpenReadOnly(path);
+    reader.Execute("BEGIN;");
+    EXPECT_EQ(QueryIntScalar(reader.Handle(), "SELECT COUNT(*) FROM Settings;"), 0);
+    source.Execute("INSERT INTO Settings VALUES ('wal-only', 'committed');");
+
+    DatabaseManager upgraded;
+    ASSERT_TRUE(upgraded.Initialize(path)) << upgraded.InitializationError();
+    auto backup = Connection::OpenReadOnly(path + ".bak-v0");
+    EXPECT_EQ(backup.UserVersion(), 0);
+    EXPECT_EQ(QueryIntScalar(backup.Handle(), "SELECT COUNT(*) FROM Settings WHERE key='wal-only';"), 1);
+    EXPECT_EQ(QueryIntScalar(reader.Handle(), "SELECT COUNT(*) FROM Settings;"), 0);
+}
+
+TEST_F(DatabaseManagerTest, MigrationContinuesWhenBackupCannotBePublished) {
+    using database::sqlite::Connection;
+    const std::string path = (tempDir.path / "blocked-backup.db").string();
+    {
+        auto source = Connection::Open(path);
+        source.Execute("CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);");
+        auto earlier = Connection::Open(path + ".bak-v1");
+        earlier.Execute("CREATE TABLE EarlierBackup (id INTEGER PRIMARY KEY);");
+    }
+    ASSERT_TRUE(std::filesystem::create_directory(path + ".bak-v0"));
+
+    DatabaseManager upgraded;
+    testing::internal::CaptureStderr();
+    const bool opened = upgraded.Initialize(path);
+    const std::string warnings = testing::internal::GetCapturedStderr();
+    ASSERT_TRUE(opened) << upgraded.InitializationError();
+    EXPECT_FALSE(upgraded.SchemaUpgradeIncomplete());
+    EXPECT_NE(warnings.find("Warning: Failed to create pre-migration backup"), std::string::npos);
+    auto earlier = Connection::OpenReadOnly(path + ".bak-v1");
+    EXPECT_TRUE(earlier.TableExists("EarlierBackup"));
+    for (const auto& entry : std::filesystem::directory_iterator(tempDir.path)) {
+        EXPECT_EQ(entry.path().filename().string().find(".tmp-"), std::string::npos);
+    }
+}
+
+TEST_F(DatabaseManagerTest, SuccessfulMigrationBackupReplacesEarlierBackups) {
+    using database::sqlite::Connection;
+    const std::string path = (tempDir.path / "replace-backup.db").string();
+    {
+        auto source = Connection::Open(path);
+        source.Execute("CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);");
+        auto earlier = Connection::Open(path + ".bak-v7");
+        earlier.Execute("CREATE TABLE EarlierBackup (id INTEGER PRIMARY KEY);");
+    }
+
+    DatabaseManager upgraded;
+    ASSERT_TRUE(upgraded.Initialize(path)) << upgraded.InitializationError();
+    EXPECT_TRUE(std::filesystem::exists(path + ".bak-v0"));
+    EXPECT_FALSE(std::filesystem::exists(path + ".bak-v7"));
+}
+
 TEST_F(DatabaseManagerTest, LegacyArenaNamesAreRepairedOnceWithoutCascading) {
     const std::string path = (tempDir.path / "test_arena_names.db").string();
     RemoveTestDbFiles(path);

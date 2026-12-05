@@ -22,36 +22,36 @@ namespace database::repository {
             return dbPath.rfind("file:", 0) == 0 && dbPath.find("mode=memory") != std::string::npos;
         }
 
-        void BackupDatabaseBeforeMigration(sqlite::Connection& db, const std::string& dbPath, int oldVersion) {
-            if (IsInMemoryPath(dbPath)) return;
-            std::error_code ec;
-            const fs::path srcPath(dbPath);
-            if (!fs::exists(srcPath, ec) || !fs::is_regular_file(srcPath, ec) || fs::file_size(srcPath, ec) == 0) {
-                return;
-            }
-
+        void WriteBackup(sqlite::Connection& source, const fs::path& path) {
+            uint64_t suffix;
+            sqlite3_randomness(sizeof(suffix), &suffix);
+            fs::path temporary = path;
+            temporary += ".tmp-" + std::to_string(suffix);
             try {
-                db.Execute("PRAGMA wal_checkpoint(TRUNCATE);");
-            } catch (...) {
-            }
-
-            const fs::path parentDir = srcPath.parent_path().empty() ? fs::path(".") : srcPath.parent_path();
-            const std::string prefix = srcPath.filename().string() + ".bak-v";
-            for (const auto& entry : fs::directory_iterator(parentDir, ec)) {
-                if (ec) break;
-                const std::string name = entry.path().filename().string();
-                if (name.rfind(prefix, 0) == 0) {
-                    std::error_code rmEc;
-                    fs::remove(entry.path(), rmEc);
+                const auto utf8 = temporary.u8string();
+                auto target = sqlite::Connection::Open(std::string(utf8.begin(), utf8.end()));
+                auto* backup = sqlite3_backup_init(target.Handle(), "main", source.Handle(), "main");
+                if (!backup) {
+                    throw sqlite::SqliteError::FromDb(target.Handle(), sqlite3_errcode(target.Handle()));
                 }
+                const int copied = sqlite3_backup_step(backup, -1);
+                const int finished = sqlite3_backup_finish(backup);
+                if (copied != SQLITE_DONE || finished != SQLITE_OK) {
+                    const int error = finished != SQLITE_OK ? finished : copied;
+                    throw sqlite::SqliteError(error, sqlite3_errstr(error));
+                }
+                target.Close();
+                fs::rename(temporary, path);
+            } catch (...) {
+                std::error_code ignored;
+                fs::remove(temporary, ignored);
+                throw;
             }
+        }
 
-            const fs::path backupPath(dbPath + ".bak-v" + std::to_string(oldVersion));
-            fs::copy_file(srcPath, backupPath, fs::copy_options::overwrite_existing, ec);
-            if (ec) {
-                std::cerr << "[Database] Warning: Failed to create pre-migration backup " << backupPath.string()
-                          << ": " << ec.message() << "\n";
-            }
+        fs::path DatabaseFile(sqlite::Connection& db) {
+            const char* filename = sqlite3_db_filename(db.Handle(), "main");
+            return filename ? fs::path(reinterpret_cast<const char8_t*>(filename)) : fs::path{};
         }
 
         std::string QuoteIdentifier(std::string_view name) {
@@ -545,15 +545,26 @@ namespace database::repository {
         return kMigrations.empty() ? 0 : kMigrations.back().version;
     }
 
-    bool Migrations::Migrate(sqlite::Connection& db, const std::string& dbPath) {
-        const bool hadExistingTables = HasAnyUserTable(db);
-        int currentVersion = db.UserVersion();
-        const int latestVersion = LatestVersion();
-
-        if (hadExistingTables && currentVersion < latestVersion) {
-            BackupDatabaseBeforeMigration(db, dbPath, currentVersion);
+    void Migrations::BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion) {
+        if (oldVersion >= LatestVersion()) return;
+        auto path = DatabaseFile(db);
+        if (path.empty() || !HasAnyUserTable(db)) return;
+        const auto prefix = path.filename().native() + L".bak-v";
+        path += ".bak-v" + std::to_string(oldVersion);
+        try {
+            WriteBackup(db, path);
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Warning: Failed to create pre-migration backup: " << e.what() << "\n";
+            return;
         }
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(path.parent_path(), ec)) {
+            const auto name = entry.path().filename();
+            if (name.native().starts_with(prefix) && entry.path() != path) fs::remove(entry.path(), ec);
+        }
+    }
 
+    bool Migrations::Migrate(sqlite::Connection& db, int currentVersion) {
         for (const auto& migration : kMigrations) {
             if (migration.version <= currentVersion) continue;
 
