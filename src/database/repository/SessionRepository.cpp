@@ -426,6 +426,16 @@ namespace database::repository {
             mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals
         )"
                              : "NULL,NULL,NULL,NULL,NULL,NULL,NULL";
+        sql += hasPlayerStats ? R"(
+            , CASE WHEN m.our_score <= 0 THEN
+                (SELECT CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ps.goals)
+                             THEN MAX(0, SUM(ps.goals)) ELSE NULL END
+                 FROM MatchPlayers teammate
+                 LEFT JOIN MatchPlayerStats ps ON ps.match_id = teammate.match_id AND ps.primary_id = teammate.primary_id
+                 WHERE teammate.match_id = m.id AND teammate.team = mp.team AND mp.team IN (0, 1))
+              END
+        )"
+                              : ", NULL";
         sql += R"(
             FROM Matches m
             LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
@@ -514,7 +524,9 @@ namespace database::repository {
                         input.maxBallSpeedSelf = stmt.Get<float>(23);
                         input.ownGoalsSelf = stmt.Get<std::optional<int>>(24);
                     }
-                    input.SetParticipation(modeKey, stmt.Get<std::optional<int>>(2));
+                    auto teamScore = stmt.Get<std::optional<int>>(2);
+                    if (teamScore && *teamScore <= 0) teamScore = stmt.Get<std::optional<int>>(25);
+                    input.SetParticipation(modeKey, teamScore);
                     ordinary.Add(input);
                 }
                 if (trackedMode && !ordinaryOnly) {

@@ -2485,6 +2485,35 @@ TEST_F(DatabaseManagerTest, BackfillOrdinaryTotalsExcludeLinkedPendingResults) {
     EXPECT_EQ(recap.gamemodes.at("2v2").total, 2);
 }
 
+TEST_F(DatabaseManagerTest, BackfillTeamGoalsUsesRosterOnlyForNonpositiveScore) {
+    database::sqlite::Connection db(dbManager->GetRawDb(), false);
+    db.Execute(R"(
+        INSERT INTO Sessions (id, account, source) VALUES (1, 'Steam|hero', 'backfill');
+        INSERT INTO Matches (id, session_id, timestamp, win, our_score, gamemode, playlist_id)
+        VALUES (1, 1, datetime(1000, 'unixepoch'), 0, 0, '2v2', 11),
+               (2, 1, datetime(1100, 'unixepoch'), 1, 5, '2v2', 11),
+               (3, 1, datetime(1200, 'unixepoch'), 0, 0, '1v1', 10);
+        INSERT INTO MatchPlayers (match_id, primary_id, team) VALUES
+               (1, 'Steam|hero', 0), (1, 'Steam|teammate', 0), (1, 'Steam|opponent', 1),
+               (2, 'Steam|hero', 0), (2, 'Steam|teammate', 0), (3, 'Steam|hero', 0);
+        INSERT INTO MatchPlayerStats (match_id, primary_id, goals, assists)
+        VALUES (1, 'Steam|hero', 2, 1), (1, 'Steam|teammate', 1, 0), (1, 'Steam|opponent', 7, 0),
+               (2, 'Steam|hero', 1, 0), (2, 'Steam|teammate', 9, 0);
+    )");
+    using Repo = database::repository::SessionRepository;
+    ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    auto recap = Repo::GetSession(db, 1);
+    EXPECT_TRUE(recap.HasKnownOrdinary("teamGoals"));
+    EXPECT_TRUE(recap.HasKnownOrdinary("goalParticipations"));
+    EXPECT_EQ(recap.totals.teamGoals, 8);
+    EXPECT_EQ(recap.totals.goalParticipations, 4);
+    db.Execute("UPDATE MatchPlayerStats SET goals = NULL WHERE match_id = 1 AND primary_id = 'Steam|teammate';");
+    ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    recap = Repo::GetSession(db, 1);
+    EXPECT_FALSE(recap.HasKnownOrdinary("teamGoals"));
+    EXPECT_FALSE(recap.HasKnownOrdinary("goalParticipations"));
+}
+
 TEST_F(DatabaseManagerTest, BackfillOrdinaryCompletenessAndIndependentStatsTables) {
     database::sqlite::Connection db(dbManager->GetRawDb(), false);
     db.Execute(R"(
