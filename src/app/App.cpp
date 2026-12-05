@@ -230,11 +230,12 @@ void App::Stop() {
     if (m_remoteConfig) {
         m_remoteConfig->Shutdown();
     }
-    if (m_dbManager) m_dbManager->StopAndDrain();
+    // Telemetry persists its reported counters through the writer, so it stops before the drain.
     if (m_telemetryManager) {
         m_telemetryManager->Shutdown();
         std::cout << "[Main] TelemetryManager stopped.\n";
     }
+    if (m_dbManager) m_dbManager->StopAndDrain();
     if (m_saverStarted) {
         Config::ShutdownSaver();
         m_saverStarted = false;
