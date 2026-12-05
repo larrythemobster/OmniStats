@@ -1,5 +1,18 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
+#include <RmlUi/Core/DataModelHandle.h>
+
+namespace {
+    struct ProbeMode {
+        Rml::String label;
+    };
+
+    constexpr const char* kBindingProbeRml =
+        "<span id='binding-probe'>"
+        "<span id='binding-probe-if' data-if='probe_visible'>Visible</span>"
+        "<span data-for='mode : probe_modes'><span class='binding-probe-row'>{{mode.label}}</span></span>"
+        "</span>";
+}
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLoadingOrEmpty) {
     auto state = std::make_shared<UiState>();
@@ -156,6 +169,95 @@ TEST_F(RmlUiControllerStateTest, TelemetryUpdatesBoundTextWithoutRebuildingWidge
     EXPECT_EQ(before->GetInnerRML(), "0.50");
     EXPECT_TRUE(before->IsClassSet("loss"));
     EXPECT_FALSE(before->IsClassSet("win"));
+}
+
+TEST_F(RmlUiControllerStateTest, RefreshedDashboardWidgetBindsInsertedConditionalAndLoop) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+
+    std::vector<ProbeMode> modes{{"2v2"}};
+    bool visible = true;
+    auto state = std::make_shared<UiState>();
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.second_monitor_show_roster = true;
+    config.dashboard_layout = DashboardLayout::DefaultLayout();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto* context = RmlContext(controller);
+    auto model = context->GetDataModel("live");
+    ASSERT_TRUE(static_cast<bool>(model));
+    auto mode = model.RegisterStruct<ProbeMode>();
+    ASSERT_TRUE(static_cast<bool>(mode));
+    ASSERT_TRUE(mode.RegisterMember("label", &ProbeMode::label));
+    ASSERT_TRUE(model.RegisterArray<std::vector<ProbeMode>>());
+    ASSERT_TRUE(model.Bind("probe_modes", &modes));
+    ASSERT_TRUE(model.Bind("probe_visible", &visible));
+    auto handle = model.GetModelHandle();
+    const auto roster = [&] { return DashboardRoot(controller)->QuerySelector("[data-live-widget='live-roster']"); };
+    const auto probe = [&] { return roster()->QuerySelector("#binding-probe"); };
+    const auto rows = [&] {
+        Rml::ElementList elements;
+        roster()->QuerySelectorAll(elements, ".binding-probe-row");
+        std::vector<std::string> values;
+        for (auto* element : elements)
+            values.push_back(element->GetInnerRML());
+        return values;
+    };
+
+    auto* wrapper = roster();
+    ASSERT_NE(wrapper, nullptr);
+    ASSERT_EQ(probe(), nullptr);
+    SetWidgetRml(controller, wrapper, kBindingProbeRml);
+    context->Update();
+    ASSERT_EQ(roster(), wrapper);
+    auto* inserted = probe();
+    ASSERT_NE(inserted, nullptr);
+    auto* conditional = inserted->QuerySelector("#binding-probe-if");
+    ASSERT_NE(conditional, nullptr);
+    EXPECT_TRUE(conditional->IsVisible());
+    EXPECT_EQ(rows(), (std::vector<std::string>{"2v2"}));
+
+    visible = false;
+    modes = {{"1v1"}, {"3v3"}};
+    handle.DirtyVariable("probe_visible");
+    handle.DirtyVariable("probe_modes");
+    context->Update();
+    ASSERT_EQ(probe(), inserted);
+    EXPECT_FALSE(conditional->IsVisible());
+    EXPECT_EQ(rows(), (std::vector<std::string>{"1v1", "3v3"}));
+
+    visible = true;
+    modes = {{"3v3"}};
+    handle.DirtyVariable("probe_visible");
+    handle.DirtyVariable("probe_modes");
+    context->Update();
+    ASSERT_EQ(probe(), inserted);
+    EXPECT_TRUE(conditional->IsVisible());
+    EXPECT_EQ(rows(), (std::vector<std::string>{"3v3"}));
+
+    state->ui.dashboardLayoutEditMode = true;
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_NE(DashboardRoot(controller)->QuerySelector(".dashboard-edit-active"), nullptr);
+    ASSERT_NE(roster(), nullptr);
+    ASSERT_EQ(probe(), nullptr);
+    SetWidgetRml(controller, roster(), kBindingProbeRml);
+    context->Update();
+    ASSERT_NE(probe(), nullptr);
+    auto* rebuiltConditional = probe()->QuerySelector("#binding-probe-if");
+    ASSERT_NE(rebuiltConditional, nullptr);
+    EXPECT_TRUE(rebuiltConditional->IsVisible());
+    EXPECT_EQ(rows(), (std::vector<std::string>{"3v3"}));
+
+    visible = false;
+    modes.clear();
+    handle.DirtyVariable("probe_visible");
+    handle.DirtyVariable("probe_modes");
+    context->Update();
+    EXPECT_FALSE(rebuiltConditional->IsVisible());
+    EXPECT_TRUE(rows().empty());
 }
 
 TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {

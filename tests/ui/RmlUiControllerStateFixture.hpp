@@ -231,6 +231,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
     Rml::Element* DashboardRoot(RmlUiController& controller) {
         return controller.Root("dashboard-root");
     }
+    void SetWidgetRml(RmlUiController& controller, Rml::Element* widget, const std::string& rml) {
+        controller.SetElementRml(widget, rml);
+    }
     Rml::ElementDocument* Document(RmlUiController& controller) {
         return controller.m_document;
     }
