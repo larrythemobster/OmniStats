@@ -653,6 +653,21 @@ TEST_F(ConfigTest, NewInstallDefaultsLobbyRanksToFirstCountdown8sAndMatchSummary
     EXPECT_TRUE(foundLobby);
 }
 
+TEST_F(ConfigTest, NewInstallShowsRankIconsAndSavedChoiceIsKept) {
+    const std::string configPath = Storage::GetDataDirectory() + "config.json";
+    std::error_code ec;
+    std::filesystem::remove(configPath, ec);
+    Config::Load();
+    EXPECT_TRUE(Config::Read().use_rank_icons);
+
+    {
+        std::ofstream file(configPath);
+        file << nlohmann::json{{"privacy_policy_accepted_version", "accepted"}, {"use_rank_icons", false}}.dump();
+    }
+    Config::Load();
+    EXPECT_FALSE(Config::Read().use_rank_icons);
+}
+
 TEST_F(ConfigTest, InvalidFieldsDoNotDiscardCredentialsOrOtherSettings) {
     const auto path = Storage::GetDataDirectory() + "config.json";
     {

@@ -66,7 +66,7 @@ CONFIG_FIELD(bool, account_link_prompt_shown, false, Stored)
 CONFIG_FIELD(std::string, position, "top-right", Stored)
 CONFIG_FIELD(bool, show_running_indicator, true, ControlAndStructure)
 CONFIG_FIELD(bool, use_roman_numerals, true, ControlAndStructure)
-CONFIG_FIELD(bool, use_rank_icons, false, ControlAndStructure)
+CONFIG_FIELD(bool, use_rank_icons, true, ControlAndStructure)
 CONFIG_FIELD(bool, show_extra_playlists, true, Structure)
 
 CONFIG_FIELD(bool, custom_api_enabled, true, Control)
