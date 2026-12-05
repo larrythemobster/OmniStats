@@ -429,7 +429,7 @@ namespace database::repository {
                COALESCE(mls.crossbars, 0),
                COALESCE(mls.hardest_crossbar, 0.0),
                COALESCE(mls.max_ball_speed, 0.0),
-               COALESCE(mls.own_goals, 0)
+               COALESCE(mls.own_goals, 0), COALESCE(m.result_pending, 0)
         FROM Matches m
         LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
         LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2
@@ -449,7 +449,7 @@ namespace database::repository {
                COALESCE(mp.mmr, 0),
                COALESCE(mp.mmr_estimated, 0),
                0, 0, 0, 0, 0, 0.0, 0.0,
-               0, 0, 0, 0.0, 0.0, 0
+               0, 0, 0, 0.0, 0.0, 0, COALESCE(m.result_pending, 0)
         FROM Matches m
         LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
         WHERE m.session_id = ?1
@@ -500,6 +500,7 @@ namespace database::repository {
                 const float hardestCrossbar = static_cast<float>(stmt.Get<double>(20));
                 const float maxBallSpeed = static_cast<float>(stmt.Get<double>(21));
                 const int ownGoals = stmt.Get<int>(22);
+                const bool pending = stmt.Get<bool>(23);
 
                 if (rowCount == 0) {
                     recap.startedAtUnix = ts;
@@ -511,28 +512,30 @@ namespace database::repository {
                 ++rowCount;
 
                 auto& t = recap.totals;
-                if (win)
-                    t.wins++;
-                else
-                    t.losses++;
-                t.goals += goals;
-                t.assists += assists;
-                t.saves += saves;
-                t.shots += shots;
-                t.demos += demos;
-                t.boostPickedUp += boostCollected;
-                t.demoed += demoed;
-                t.crossbars += crossbars;
-                t.ownGoalsSelf += ownGoals;
-                t.maxGoalSpeedSelf = (std::max)(t.maxGoalSpeedSelf, maxGoalSpeed);
-                t.maxGoalSpeed = (std::max)(t.maxGoalSpeed, maxGoalSpeed);
-                t.maxImpactForceSelf = (std::max)(t.maxImpactForceSelf, hardestCrossbar);
-                t.maxImpactForce = (std::max)(t.maxImpactForce, hardestCrossbar);
-                t.maxBallSpeedSelf = (std::max)(t.maxBallSpeedSelf, maxBallSpeed);
-                t.maxBallSpeed = (std::max)(t.maxBallSpeed, maxBallSpeed);
-                if (fastestGoalTime > 0.0f && (t.fastestGoalTimeSelf == 0.0f || fastestGoalTime < t.fastestGoalTimeSelf)) {
-                    t.fastestGoalTimeSelf = fastestGoalTime;
-                    t.fastestGoalTime = fastestGoalTime;
+                if (!pending) {
+                    if (win)
+                        t.wins++;
+                    else
+                        t.losses++;
+                    t.goals += goals;
+                    t.assists += assists;
+                    t.saves += saves;
+                    t.shots += shots;
+                    t.demos += demos;
+                    t.boostPickedUp += boostCollected;
+                    t.demoed += demoed;
+                    t.crossbars += crossbars;
+                    t.ownGoalsSelf += ownGoals;
+                    t.maxGoalSpeedSelf = (std::max)(t.maxGoalSpeedSelf, maxGoalSpeed);
+                    t.maxGoalSpeed = (std::max)(t.maxGoalSpeed, maxGoalSpeed);
+                    t.maxImpactForceSelf = (std::max)(t.maxImpactForceSelf, hardestCrossbar);
+                    t.maxImpactForce = (std::max)(t.maxImpactForce, hardestCrossbar);
+                    t.maxBallSpeedSelf = (std::max)(t.maxBallSpeedSelf, maxBallSpeed);
+                    t.maxBallSpeed = (std::max)(t.maxBallSpeed, maxBallSpeed);
+                    if (fastestGoalTime > 0.0f && (t.fastestGoalTimeSelf == 0.0f || fastestGoalTime < t.fastestGoalTimeSelf)) {
+                        t.fastestGoalTimeSelf = fastestGoalTime;
+                        t.fastestGoalTime = fastestGoalTime;
+                    }
                 }
 
                 std::string modeKey = rawGamemode;
@@ -545,7 +548,7 @@ namespace database::repository {
                     mmrKey = modeKey;
                 }
 
-                if (modeKey != "1v1") {
+                if (!pending && modeKey != "1v1") {
                     const int teamGoalsThisMatch = (std::max)(0, ourScore);
                     t.teamGoals += teamGoalsThisMatch;
                     t.goalParticipations += std::clamp(goals + assists, 0, teamGoalsThisMatch);
@@ -553,12 +556,14 @@ namespace database::repository {
 
                 const bool isCasual = (hasPlaylistId && PlaylistMetadata::IsCasual(playlistId)) || modeKey == "casual";
                 if (!isCasual && GamemodeUtils::IsTrackedCompetitiveMode(modeKey)) {
-                    auto& gm = recap.gamemodes[modeKey];
-                    if (win)
-                        gm.wins++;
-                    else
-                        gm.losses++;
-                    gm.total++;
+                    if (!pending) {
+                        auto& gm = recap.gamemodes[modeKey];
+                        if (win)
+                            gm.wins++;
+                        else
+                            gm.losses++;
+                        gm.total++;
+                    }
 
                     if (!mmrKey.empty() && mmr > 0 && !mmrEstimated) {
                         auto& track = mmrTracks[mmrKey];

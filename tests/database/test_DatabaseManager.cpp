@@ -5,6 +5,7 @@
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
+#include "database/repository/SessionRepository.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include <memory>
 #include <filesystem>
@@ -2451,6 +2452,36 @@ TEST_F(DatabaseManagerTest, BackfillStopsWhenLinkingFailsAndLeavesNoOrphanSessio
     ASSERT_EQ(sqlite3_exec(db, "DROP TRIGGER block_session_link;", nullptr, nullptr, nullptr), SQLITE_OK);
     EXPECT_EQ(dbManager->BackfillSessions({.preferredAccount = pid}, 2), 1);
     EXPECT_EQ(QueryIntScalar(db, "SELECT COUNT(*) FROM Matches WHERE session_id IS NULL;"), 0);
+}
+
+TEST_F(DatabaseManagerTest, BackfillOrdinaryTotalsExcludeLinkedPendingResults) {
+    database::sqlite::Connection db(dbManager->GetRawDb(), false);
+    db.Execute(R"(
+        INSERT INTO Sessions (id, account, source) VALUES (1, 'Steam|hero', 'backfill');
+        INSERT INTO Matches (id, session_id, timestamp, win, our_score, gamemode, playlist_id, result_pending)
+        VALUES (1, 1, datetime(1000, 'unixepoch'), 1, 2, '2v2', 11, 0),
+               (2, 1, datetime(1100, 'unixepoch'), 0, 5, '2v2', 11, 1);
+        INSERT INTO MatchPlayers (match_id, primary_id, team) VALUES (1, 'Steam|hero', 0), (2, 'Steam|hero', 0);
+        INSERT INTO MatchPlayerStats (match_id, primary_id, goals, assists, saves, shots, demos)
+        VALUES (1, 'Steam|hero', 1, 0, 2, 3, 0), (2, 'Steam|hero', 5, 0, 8, 9, 0);
+        INSERT INTO MatchLocalStats (match_id, boost_collected, demoed, crossbars, own_goals)
+        VALUES (1, 20, 1, 0, 0), (2, 100, 2, 0, 0);
+    )");
+    ASSERT_TRUE(database::repository::SessionRepository::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    auto recap = dbManager->GetSession(1);
+    EXPECT_EQ(recap.totals.wins, 1);
+    EXPECT_EQ(recap.totals.losses, 0);
+    EXPECT_EQ(recap.totals.goals, 1);
+    EXPECT_EQ(recap.totals.saves, 2);
+    EXPECT_EQ(recap.totals.boostPickedUp, 20);
+    EXPECT_EQ(recap.totals.teamGoals, 2);
+    EXPECT_EQ(recap.gamemodes.at("2v2").total, 1);
+    db.Execute("UPDATE Matches SET result_pending = 0 WHERE id = 2;");
+    ASSERT_TRUE(database::repository::SessionRepository::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    recap = dbManager->GetSession(1);
+    EXPECT_EQ(recap.totals.losses, 1);
+    EXPECT_EQ(recap.totals.goals, 6);
+    EXPECT_EQ(recap.gamemodes.at("2v2").total, 2);
 }
 
 TEST_F(DatabaseManagerTest, BackfillMatchesComputeTrendsSittingCountAndIsIdempotent) {
