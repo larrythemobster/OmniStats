@@ -305,7 +305,7 @@ TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledInRecentMa
     const std::string primaryId = "Steam|estimated-history";
     auto snap = MakeSnapshot("estimated-history-guid", primaryId, 11);
     snap.localMmrNeedsReconciliation = true;
-    AddPlayer(snap, primaryId, 0, 1200, {{"2v2", 1200}});
+    AddPlayer(snap, primaryId, 0, 1200, {{"2v2", 1209}});
     AddPlayer(snap, "Steam|opponent", 1, 1200);
     db->SaveMatch(snap);
 
@@ -313,8 +313,6 @@ TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledInRecentMa
                         "SELECT mmr_estimated FROM MatchPlayers WHERE primary_id='Steam|estimated-history';"),
               1);
 
-    ASSERT_TRUE(db->UpdateMatchPlayerMmr(
-        snap.matchGuid, primaryId, 1209, true));
     auto recent = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(recent.size(), 1u);
     EXPECT_EQ(recent[0].mmr, 1209);
@@ -324,8 +322,12 @@ TEST_F(DatabasePlaylistPersistenceTest, EstimatedPostMatchMmrIsLabeledInRecentMa
     EXPECT_EQ(series.ratings, std::vector<float>{1209.0f});
     EXPECT_EQ(series.estimated, std::vector<bool>{true});
 
-    ASSERT_TRUE(db->UpdateMatchPlayerMmr(
-        snap.matchGuid, primaryId, 1211, false));
+    ASSERT_EQ(ScalarInt(db->GetRawDb(), "SELECT rating_generation IS NULL FROM Matches;"), 1);
+    ASSERT_EQ(ScalarInt(db->GetRawDb(), "SELECT COUNT(*) FROM MatchRatingAttributions;"), 0);
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(),
+                           "UPDATE MatchPlayers SET mmr=1211, mmr_estimated=0 WHERE primary_id='Steam|estimated-history';",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
     recent = ReadStoredRecentMatches(*db, primaryId, 10);
     ASSERT_EQ(recent.size(), 1u);
     EXPECT_EQ(recent[0].mmr, 1211);
@@ -340,11 +342,11 @@ TEST_F(DatabasePlaylistPersistenceTest, LifetimeGraphKeepsEstimatedChangesAndCol
     const std::string primaryId = "Steam|graph-history";
     for (int i = 0; i < 5; ++i) {
         auto snap = MakeSnapshot("graph-history-" + std::to_string(i), primaryId, 11);
-        AddPlayer(snap, primaryId, 0, 1200, {{"2v2", 1200}});
+        const int ratings[] = {1236, 1236, 1227, 1236, 1244};
+        snap.localMmrNeedsReconciliation = i == 2;
+        AddPlayer(snap, primaryId, 0, 1200, {{"2v2", ratings[i]}});
         AddPlayer(snap, "Steam|opponent", 1, 1200);
         db->SaveMatch(snap);
-        const int ratings[] = {1236, 1236, 1227, 1236, 1244};
-        ASSERT_TRUE(db->UpdateMatchPlayerMmr(snap.matchGuid, primaryId, ratings[i], i == 2));
     }
     const auto series = ReadStoredLifetimeMmr(*db, primaryId, "2v2");
     EXPECT_EQ(series.ratings, (std::vector<float>{1236, 1227, 1236, 1244}));

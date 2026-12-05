@@ -22,10 +22,8 @@ namespace {
             match.matchGuid = "lifetime-ui-" + std::to_string(i);
             match.endedAtUnixMs = 1'700'000'000'000LL + static_cast<int64_t>(i) * 60'000;
             player.mmr = ratings[i];
+            match.localMmrNeedsReconciliation = !estimated.empty() && estimated[i];
             db.SaveMatch(match);
-            if (!estimated.empty() && estimated[i]) {
-                ASSERT_TRUE(db.UpdateMatchPlayerMmr(match.matchGuid, player.primaryId, player.mmr, true));
-            }
         }
     }
 
@@ -488,7 +486,10 @@ TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     state->ui.showLifetimeGraph = true;
     controller.Update(Config::Read());
     EXPECT_EQ(Snapshot(controller).lifetimeMmr.value, before);
-    ASSERT_TRUE(db->UpdateMatchPlayerMmr("lifetime-ui-0", "Steam|graph", 1210));
+    const int replacement[] = {1210};
+    std::string error;
+    ASSERT_TRUE(db->DeleteLocalMatchHistory(error)) << error;
+    SeedLifetimeGraph(*db, replacement);
     ASSERT_TRUE(WaitForLifetimeGraph(*db));
     controller.Update(Config::Read());
     ASSERT_TRUE(Snapshot(controller).lifetimeMmr.value);
