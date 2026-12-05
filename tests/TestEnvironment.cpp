@@ -15,6 +15,9 @@ namespace {
             const std::string directory = temp.value_or(".") + "\\omnistats_test\\";
             Storage::SetDataDirectoryOverride(directory);
             UpdaterCommon::SetAppDataDirOverride(directory);
+            // Child processes such as the updater read these variables, not the in-process overrides.
+            _putenv_s("APPDATA", (directory + "appdata").c_str());
+            _putenv_s("LOCALAPPDATA", (directory + "localappdata").c_str());
             OmniNet::SetDefaultTransportForTesting([](const OmniNet::Request&) {
                 OmniNet::Response response;
                 response.transportError = -1;
