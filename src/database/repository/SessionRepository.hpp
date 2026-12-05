@@ -14,6 +14,8 @@ namespace database::repository {
       public:
         static bool HasSessionsTable(sqlite::Connection& db);
         static bool HasUnlinkedMatches(sqlite::Connection& db);
+        static bool HasUnversionedBackfills(sqlite::Connection& db);
+        static int UpgradeUnversionedBackfills(sqlite::Connection& db);
 
         static int64_t SaveSession(sqlite::Connection& db, const SessionRecap& recap,
                                    std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration);
@@ -26,7 +28,7 @@ namespace database::repository {
         static int BackfillSessionsChunk(sqlite::Connection& db, int chunkSize, bool& outMoreRemaining, int& outLinked,
                                          const std::string& preferredAccount = "",
                                          const std::vector<std::string>& activeSessionGuids = {});
-        static bool RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account);
+        static bool RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account, bool ordinaryOnly = false);
         static void LinkSessionMatches(sqlite::Connection& db, int64_t sessionId,
                                        const std::string& account,
                                        int64_t startedAt,

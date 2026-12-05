@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -130,6 +132,11 @@ struct SessionRecap {
     int64_t startedAtUnix = 0;
     std::string source = "live";
     std::vector<std::string> matchGuids;
+    std::set<std::string, std::less<>> ordinaryUnknownFields;
+
+    bool HasKnownOrdinary(std::string_view field) const {
+        return !ordinaryUnknownFields.contains(field);
+    }
 
     int Games() const {
         return totals.wins + totals.losses;

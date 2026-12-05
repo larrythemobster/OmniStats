@@ -23,6 +23,7 @@ namespace Rml {
 struct RecapStatRow {
     Rml::String label;
     Rml::String value;
+    bool unknown = false;
 };
 
 struct RecapModeRow {
@@ -99,6 +100,8 @@ struct RecapCompareRow {
     Rml::String previous_val;
     Rml::String delta;
     int tone = 0;
+    bool current_unknown = false;
+    bool previous_unknown = false;
 };
 
 struct PlaystyleRecentRow {

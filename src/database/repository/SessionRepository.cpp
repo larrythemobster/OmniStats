@@ -1,4 +1,5 @@
 #include "SessionRepository.hpp"
+#include "core/state/SessionAggregate.hpp"
 #include "core/game/GamemodeUtils.hpp"
 #include "core/game/Insights.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -8,6 +9,7 @@
 #include <ctime>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -24,7 +26,7 @@ namespace database::repository {
             return obj.dump();
         }
 
-        std::string SerializeTotalsJson(const SessionRecap& recap) {
+        nlohmann::json BuildTotalsJson(const SessionRecap& recap) {
             const auto& t = recap.totals;
             nlohmann::json gamemodesObj = nlohmann::json::object();
             for (const auto& [mode, gm] : recap.gamemodes) {
@@ -33,74 +35,52 @@ namespace database::repository {
                 }
             }
             nlohmann::json obj = {
-                {"wins", t.wins},
-                {"losses", t.losses},
-                {"goals", t.goals},
-                {"saves", t.saves},
-                {"savesTotal", t.savesTotal},
-                {"shots", t.shots},
-                {"shotsTotal", t.shotsTotal},
-                {"demos", t.demos},
-                {"demosTotal", t.demosTotal},
-                {"demoed", t.demoed},
-                {"assists", t.assists},
-                {"assistsTotal", t.assistsTotal},
-                {"crossbars", t.crossbars},
-                {"crossbarsTotal", t.crossbarsTotal},
-                {"maxGoalSpeed", t.maxGoalSpeed},
-                {"maxGoalSpeedSelf", t.maxGoalSpeedSelf},
-                {"maxBallSpeed", t.maxBallSpeed},
-                {"maxBallSpeedSelf", t.maxBallSpeedSelf},
-                {"maxImpactForce", t.maxImpactForce},
-                {"maxImpactForceSelf", t.maxImpactForceSelf},
-                {"fastestGoalTime", t.fastestGoalTime},
-                {"fastestGoalTimeSelf", t.fastestGoalTimeSelf},
-                {"ownGoals", t.ownGoals},
-                {"ownGoalsSelf", t.ownGoalsSelf},
-                {"boostPickedUp", t.boostPickedUp},
                 {"totalMmrChange", t.totalMmrChange},
-                {"teamGoals", t.teamGoals},
-                {"goalParticipations", t.goalParticipations},
                 {"sessionGeneration", recap.sessionGeneration},
                 {"gamemodes", std::move(gamemodesObj)},
             };
-            return obj.dump();
+            ForEachOrdinaryField([&](const char* name, auto, auto member, OrdinaryFoldKind) {
+                obj[name] = t.*member;
+            });
+            if (recap.source == "backfill") {
+                obj["ordinaryAggregateVersion"] = 1;
+                obj["ordinaryUnknownFields"] = recap.ordinaryUnknownFields;
+            }
+            return obj;
         }
 
         void ParseSessionRecapJson(const std::string& mmrJsonStr,
                                    const std::string& totalsJsonStr,
                                    SessionRecap& recap) {
+            const nlohmann::json obj = nlohmann::json::parse(totalsJsonStr, nullptr, false);
             if (!totalsJsonStr.empty()) {
-                const nlohmann::json obj = nlohmann::json::parse(totalsJsonStr, nullptr, false);
                 if (obj.is_object()) {
                     auto& t = recap.totals;
-                    t.wins = obj.value("wins", t.wins);
-                    t.losses = obj.value("losses", t.losses);
-                    t.goals = obj.value("goals", 0);
-                    t.saves = obj.value("saves", 0);
-                    t.savesTotal = obj.value("savesTotal", 0);
-                    t.shots = obj.value("shots", 0);
-                    t.shotsTotal = obj.value("shotsTotal", 0);
-                    t.demos = obj.value("demos", 0);
-                    t.demosTotal = obj.value("demosTotal", 0);
-                    t.demoed = obj.value("demoed", 0);
-                    t.assists = obj.value("assists", 0);
-                    t.assistsTotal = obj.value("assistsTotal", 0);
-                    t.crossbars = obj.value("crossbars", 0);
-                    t.crossbarsTotal = obj.value("crossbarsTotal", 0);
-                    t.maxGoalSpeed = obj.value("maxGoalSpeed", 0.0f);
-                    t.maxGoalSpeedSelf = obj.value("maxGoalSpeedSelf", 0.0f);
-                    t.maxBallSpeed = obj.value("maxBallSpeed", 0.0f);
-                    t.maxBallSpeedSelf = obj.value("maxBallSpeedSelf", 0.0f);
-                    t.maxImpactForce = obj.value("maxImpactForce", 0.0f);
-                    t.maxImpactForceSelf = obj.value("maxImpactForceSelf", 0.0f);
-                    t.fastestGoalTime = obj.value("fastestGoalTime", 0.0f);
-                    t.fastestGoalTimeSelf = obj.value("fastestGoalTimeSelf", 0.0f);
-                    t.ownGoals = obj.value("ownGoals", 0);
-                    t.ownGoalsSelf = obj.value("ownGoalsSelf", 0);
-                    t.boostPickedUp = obj.value("boostPickedUp", 0);
-                    t.teamGoals = obj.value("teamGoals", 0);
-                    t.goalParticipations = obj.value("goalParticipations", 0);
+                    if (recap.source == "backfill") {
+                        const auto version = obj.find("ordinaryAggregateVersion");
+                        const auto unknown = obj.find("ordinaryUnknownFields");
+                        const bool valid = version != obj.end() && version->is_number_integer() && *version == 1 &&
+                                           unknown != obj.end() && unknown->is_array() &&
+                                           std::all_of(unknown->begin(), unknown->end(), [](const auto& v) { return v.is_string(); });
+                        if (valid) {
+                            for (const auto& name : *unknown)
+                                recap.ordinaryUnknownFields.insert(name.get<std::string>());
+                        }
+                        ForEachOrdinaryField([&](const char* name, auto, auto member, OrdinaryFoldKind) {
+                            const auto value = obj.find(name);
+                            if (!valid || value == obj.end() || !value->is_number()) {
+                                if (std::string_view(name) != "wins" && std::string_view(name) != "losses")
+                                    recap.ordinaryUnknownFields.insert(name);
+                            } else if (recap.HasKnownOrdinary(name)) {
+                                using Value = std::remove_cvref_t<decltype(t.*member)>;
+                                t.*member = value->get<Value>();
+                            }
+                        });
+                    } else {
+                        ForEachOrdinaryField([&](const char* name, auto, auto member, OrdinaryFoldKind) {
+                            t.*member = obj.value(name, t.*member);
+                        });
+                    }
                     recap.sessionGeneration = obj.value("sessionGeneration", uint64_t{0});
                     if (obj.contains("gamemodes") && obj["gamemodes"].is_object()) {
                         for (auto it = obj["gamemodes"].begin(); it != obj["gamemodes"].end(); ++it) {
@@ -114,6 +94,12 @@ namespace database::repository {
                         }
                     }
                 }
+            }
+            if (recap.source == "backfill" && !obj.is_object()) {
+                ForEachOrdinaryField([&](const char* name, auto, auto, OrdinaryFoldKind) {
+                    if (std::string_view(name) != "wins" && std::string_view(name) != "losses")
+                        recap.ordinaryUnknownFields.insert(name);
+                });
             }
             if (!mmrJsonStr.empty()) {
                 const nlohmann::json mmrObj = nlohmann::json::parse(mmrJsonStr, nullptr, false);
@@ -133,6 +119,22 @@ namespace database::repository {
 
     bool SessionRepository::HasSessionsTable(sqlite::Connection& db) {
         return db.TableExists("Sessions") && db.TableHasColumn("Matches", "session_id");
+    }
+
+    bool SessionRepository::HasUnversionedBackfills(sqlite::Connection& db) {
+        if (!db.IsOpen() || !HasSessionsTable(db)) return false;
+        try {
+            sqlite::Statement stmt(db, R"(
+                SELECT 1 FROM Sessions WHERE source = 'backfill' AND
+                    CASE WHEN json_valid(totals_json)
+                        THEN json_type(totals_json, '$.ordinaryAggregateVersion') IS NULL
+                        ELSE 1 END LIMIT 1;
+            )");
+            return stmt.Step();
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Check backfill version failed: " << e.what() << "\n";
+            return false;
+        }
     }
 
     bool SessionRepository::HasUnlinkedMatches(sqlite::Connection& db) {
@@ -289,7 +291,7 @@ namespace database::repository {
         const int64_t endedAt = recap.endedAtUnix > 0 ? recap.endedAtUnix : static_cast<int64_t>(std::time(nullptr));
         int64_t startedAt = recap.startedAtUnix > 0 ? (std::min)(recap.startedAtUnix, endedAt) : endedAt;
         const std::string mmrJson = SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist);
-        const std::string totalsJson = SerializeTotalsJson(recap);
+        const std::string totalsJson = BuildTotalsJson(recap).dump();
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
@@ -365,7 +367,7 @@ namespace database::repository {
         }
 
         const std::string mmrJson = SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist);
-        const std::string totalsJson = SerializeTotalsJson(recap);
+        const std::string totalsJson = BuildTotalsJson(recap).dump();
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
@@ -402,60 +404,35 @@ namespace database::repository {
         }
     }
 
-    bool SessionRepository::RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account) {
+    bool SessionRepository::RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account, bool ordinaryOnly) {
         if (!db.IsOpen() || sessionId <= 0 || !HasSessionsTable(db)) return false;
 
-        const bool hasStats = db.TableExists("MatchPlayerStats") && db.TableExists("MatchLocalStats");
-        const char* sql = hasStats ? R"(
-        SELECT m.id,
-               CAST(strftime('%s', m.timestamp) AS INTEGER),
-               COALESCE(m.win, 0),
-               COALESCE(m.our_score, 0),
-               COALESCE(m.their_score, 0),
-               m.gamemode,
-               COALESCE(m.player_count, 0),
-               m.playlist_id,
-               COALESCE(mp.mmr, 0),
-               COALESCE(mp.mmr_estimated, 0),
-               COALESCE(mps.goals, 0),
-               COALESCE(mps.assists, 0),
-               COALESCE(mps.saves, 0),
-               COALESCE(mps.shots, 0),
-               COALESCE(mps.demos, 0),
-               COALESCE(mps.max_goal_speed, 0.0),
-               COALESCE(mps.fastest_goal_time, 0.0),
-               COALESCE(mls.boost_collected, 0),
-               COALESCE(mls.demoed, 0),
-               COALESCE(mls.crossbars, 0),
-               COALESCE(mls.hardest_crossbar, 0.0),
-               COALESCE(mls.max_ball_speed, 0.0),
-               COALESCE(mls.own_goals, 0), COALESCE(m.result_pending, 0)
-        FROM Matches m
-        LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
-        LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2
-        LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id
-        WHERE m.session_id = ?1
-        ORDER BY m.timestamp ASC, m.id ASC;
-    )"
-                                   : R"(
-        SELECT m.id,
-               CAST(strftime('%s', m.timestamp) AS INTEGER),
-               COALESCE(m.win, 0),
-               COALESCE(m.our_score, 0),
-               COALESCE(m.their_score, 0),
-               m.gamemode,
-               COALESCE(m.player_count, 0),
-               m.playlist_id,
-               COALESCE(mp.mmr, 0),
-               COALESCE(mp.mmr_estimated, 0),
-               0, 0, 0, 0, 0, 0.0, 0.0,
-               0, 0, 0, 0.0, 0.0, 0, COALESCE(m.result_pending, 0)
-        FROM Matches m
-        LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
-        WHERE m.session_id = ?1
-        ORDER BY m.timestamp ASC, m.id ASC;
-    )";
-
+        const bool hasPlayerStats = db.TableExists("MatchPlayerStats");
+        const bool hasLocalStats = db.TableExists("MatchLocalStats");
+        std::string sql = R"(
+            SELECT CAST(strftime('%s', m.timestamp) AS INTEGER),
+                   m.win, m.our_score, m.gamemode,
+                   COALESCE(m.player_count, 0), m.playlist_id,
+                   COALESCE(mp.mmr, 0), COALESCE(mp.mmr_estimated, 0),
+                   COALESCE(m.result_pending, 0), mp.id,
+        )";
+        sql += hasPlayerStats ? R"(
+            mps.match_id, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,
+            mps.max_goal_speed, mps.fastest_goal_time,
+        )"
+                              : "NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,";
+        sql += hasLocalStats ? R"(
+            mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars,
+            mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals
+        )"
+                             : "NULL,NULL,NULL,NULL,NULL,NULL,NULL";
+        sql += R"(
+            FROM Matches m
+            LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
+        )";
+        if (hasPlayerStats) sql += " LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2";
+        if (hasLocalStats) sql += " LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id";
+        sql += " WHERE m.session_id = ?1 ORDER BY m.timestamp ASC, m.id ASC;";
         SessionRecap recap;
         recap.id = sessionId;
         recap.account = account;
@@ -471,6 +448,7 @@ namespace database::repository {
         };
         std::map<std::string, PlaylistMmrTrack> mmrTracks;
         int rowCount = 0;
+        SessionAggregate ordinary;
 
         try {
             sqlite::Statement stmt(db, sql);
@@ -478,30 +456,15 @@ namespace database::repository {
             stmt.Bind(2, account);
 
             while (stmt.Step()) {
-                const int64_t ts = stmt.Get<int64_t>(1);
-                const bool win = stmt.Get<int>(2) != 0;
-                const int ourScore = stmt.Get<int>(3);
-                const std::string rawGamemode = stmt.Get<std::string>(5);
-                const int playerCount = stmt.Get<int>(6);
-                const bool hasPlaylistId = !stmt.IsNull(7);
-                const int playlistId = hasPlaylistId ? stmt.Get<int>(7) : -1;
-                const int mmr = stmt.Get<int>(8);
-                const bool mmrEstimated = stmt.Get<int>(9) != 0;
-                const int goals = stmt.Get<int>(10);
-                const int assists = stmt.Get<int>(11);
-                const int saves = stmt.Get<int>(12);
-                const int shots = stmt.Get<int>(13);
-                const int demos = stmt.Get<int>(14);
-                const float maxGoalSpeed = static_cast<float>(stmt.Get<double>(15));
-                const float fastestGoalTime = static_cast<float>(stmt.Get<double>(16));
-                const int boostCollected = stmt.Get<int>(17);
-                const int demoed = stmt.Get<int>(18);
-                const int crossbars = stmt.Get<int>(19);
-                const float hardestCrossbar = static_cast<float>(stmt.Get<double>(20));
-                const float maxBallSpeed = static_cast<float>(stmt.Get<double>(21));
-                const int ownGoals = stmt.Get<int>(22);
-                const bool pending = stmt.Get<bool>(23);
+                const int64_t ts = stmt.Get<int64_t>(0);
 
+                const std::string rawGamemode = stmt.Get<std::string>(3);
+                const int playerCount = stmt.Get<int>(4);
+                const bool hasPlaylistId = !stmt.IsNull(5);
+                const int playlistId = hasPlaylistId ? stmt.Get<int>(5) : -1;
+                const int mmr = stmt.Get<int>(6);
+                const bool mmrEstimated = stmt.Get<int>(7) != 0;
+                const bool pending = stmt.Get<bool>(8);
                 if (rowCount == 0) {
                     recap.startedAtUnix = ts;
                     recap.endedAtUnix = ts;
@@ -510,33 +473,6 @@ namespace database::repository {
                     recap.endedAtUnix = (std::max)(recap.endedAtUnix, ts);
                 }
                 ++rowCount;
-
-                auto& t = recap.totals;
-                if (!pending) {
-                    if (win)
-                        t.wins++;
-                    else
-                        t.losses++;
-                    t.goals += goals;
-                    t.assists += assists;
-                    t.saves += saves;
-                    t.shots += shots;
-                    t.demos += demos;
-                    t.boostPickedUp += boostCollected;
-                    t.demoed += demoed;
-                    t.crossbars += crossbars;
-                    t.ownGoalsSelf += ownGoals;
-                    t.maxGoalSpeedSelf = (std::max)(t.maxGoalSpeedSelf, maxGoalSpeed);
-                    t.maxGoalSpeed = (std::max)(t.maxGoalSpeed, maxGoalSpeed);
-                    t.maxImpactForceSelf = (std::max)(t.maxImpactForceSelf, hardestCrossbar);
-                    t.maxImpactForce = (std::max)(t.maxImpactForce, hardestCrossbar);
-                    t.maxBallSpeedSelf = (std::max)(t.maxBallSpeedSelf, maxBallSpeed);
-                    t.maxBallSpeed = (std::max)(t.maxBallSpeed, maxBallSpeed);
-                    if (fastestGoalTime > 0.0f && (t.fastestGoalTimeSelf == 0.0f || fastestGoalTime < t.fastestGoalTimeSelf)) {
-                        t.fastestGoalTimeSelf = fastestGoalTime;
-                        t.fastestGoalTime = fastestGoalTime;
-                    }
-                }
 
                 std::string modeKey = rawGamemode;
                 std::string mmrKey = rawGamemode;
@@ -548,23 +484,40 @@ namespace database::repository {
                     mmrKey = modeKey;
                 }
 
-                if (!pending && modeKey != "1v1") {
-                    const int teamGoalsThisMatch = (std::max)(0, ourScore);
-                    t.teamGoals += teamGoalsThisMatch;
-                    t.goalParticipations += std::clamp(goals + assists, 0, teamGoalsThisMatch);
-                }
-
                 const bool isCasual = (hasPlaylistId && PlaylistMetadata::IsCasual(playlistId)) || modeKey == "casual";
-                if (!isCasual && GamemodeUtils::IsTrackedCompetitiveMode(modeKey)) {
-                    if (!pending) {
+                const bool trackedMode = !isCasual && GamemodeUtils::IsTrackedCompetitiveMode(modeKey);
+                if (!pending) {
+                    OrdinaryMatchInput input;
+                    const bool win = stmt.Get<int>(1) != 0;
+                    input.wins = win ? 1 : 0;
+                    input.losses = win ? 0 : 1;
+                    if (trackedMode) {
                         auto& gm = recap.gamemodes[modeKey];
-                        if (win)
-                            gm.wins++;
-                        else
-                            gm.losses++;
+                        gm.wins += *input.wins;
+                        gm.losses += *input.losses;
                         gm.total++;
                     }
-
+                    if (!stmt.IsNull(9) && !stmt.IsNull(10)) {
+                        input.goals = stmt.Get<std::optional<int>>(11);
+                        input.assists = stmt.Get<std::optional<int>>(12);
+                        input.saves = stmt.Get<std::optional<int>>(13);
+                        input.shots = stmt.Get<std::optional<int>>(14);
+                        input.demos = stmt.Get<std::optional<int>>(15);
+                        input.maxGoalSpeedSelf = stmt.Get<float>(16);
+                        input.fastestGoalTimeSelf = stmt.Get<float>(17);
+                    }
+                    if (!stmt.IsNull(18)) {
+                        input.boostPickedUp = stmt.Get<std::optional<int>>(19);
+                        input.demoed = stmt.Get<std::optional<int>>(20);
+                        input.crossbars = stmt.Get<std::optional<int>>(21);
+                        input.maxImpactForceSelf = stmt.Get<float>(22);
+                        input.maxBallSpeedSelf = stmt.Get<float>(23);
+                        input.ownGoalsSelf = stmt.Get<std::optional<int>>(24);
+                    }
+                    input.SetParticipation(modeKey, stmt.Get<std::optional<int>>(2));
+                    ordinary.Add(input);
+                }
+                if (trackedMode && !ordinaryOnly) {
                     if (!mmrKey.empty() && mmr > 0 && !mmrEstimated) {
                         auto& track = mmrTracks[mmrKey];
                         if (track.count == 0) {
@@ -583,7 +536,39 @@ namespace database::repository {
             return false;
         }
 
-        if (rowCount == 0) return false;
+        if (rowCount == 0 && !ordinaryOnly) return false;
+        for (const char* field : {"savesTotal", "shotsTotal", "demosTotal", "assistsTotal", "crossbarsTotal", "ownGoals",
+                                  "maxGoalSpeed", "maxBallSpeed", "maxImpactForce", "fastestGoalTime"})
+            ordinary.unknownFields.insert(field);
+        recap.totals = std::move(ordinary.totals);
+        recap.ordinaryUnknownFields = std::move(ordinary.unknownFields);
+
+        if (ordinaryOnly) {
+            try {
+                sqlite::Statement old(db, "SELECT totals_json FROM Sessions WHERE id = ?1 AND source = 'backfill';");
+                old.Bind(1, sessionId);
+                if (!old.Step()) return false;
+                auto totals = nlohmann::json::parse(old.Get<std::string>(0), nullptr, false);
+                if (!totals.is_object()) totals = nlohmann::json::object();
+                const auto updated = BuildTotalsJson(recap);
+                ForEachOrdinaryField([&](const char* name, auto, auto, OrdinaryFoldKind) {
+                    totals[name] = updated[name];
+                });
+                totals["gamemodes"] = updated["gamemodes"];
+                totals["ordinaryAggregateVersion"] = updated["ordinaryAggregateVersion"];
+                totals["ordinaryUnknownFields"] = updated["ordinaryUnknownFields"];
+                sqlite::Statement update(db, "UPDATE Sessions SET wins = ?1, losses = ?2, totals_json = ?3 WHERE id = ?4 AND source = 'backfill';");
+                update.Bind(1, recap.totals.wins);
+                update.Bind(2, recap.totals.losses);
+                update.Bind(3, totals.dump());
+                update.Bind(4, sessionId);
+                update.Execute();
+                return true;
+            } catch (const std::exception& e) {
+                std::cerr << "[Database] Upgrade backfill totals failed: " << e.what() << "\n";
+                return false;
+            }
+        }
 
         for (const auto& [playlist, track] : mmrTracks) {
             if (track.count >= 2 && track.moved) {
@@ -594,7 +579,7 @@ namespace database::repository {
             CalculateTrackedSessionMmrChange(recap.totals.mmrChangeByPlaylist));
 
         const std::string mmrJson = SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist);
-        const std::string totalsJson = SerializeTotalsJson(recap);
+        const std::string totalsJson = BuildTotalsJson(recap).dump();
 
         try {
             const char* updSql = R"(
@@ -620,6 +605,33 @@ namespace database::repository {
         } catch (const std::exception& e) {
             std::cerr << "[Database] RecomputeBackfillSession update failed: " << e.what() << "\n";
             return false;
+        }
+    }
+
+    int SessionRepository::UpgradeUnversionedBackfills(sqlite::Connection& db) {
+        if (!db.IsOpen() || !HasSessionsTable(db)) return 0;
+        try {
+            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            std::vector<std::pair<int64_t, std::string>> sessions;
+            sqlite::Statement stmt(db, R"(
+                SELECT id, account FROM Sessions WHERE source = 'backfill' AND
+                    CASE WHEN json_valid(totals_json)
+                        THEN json_type(totals_json, '$.ordinaryAggregateVersion') IS NULL
+                        ELSE 1 END;
+            )");
+            while (stmt.Step())
+                sessions.emplace_back(stmt.Get<int64_t>(0), stmt.Get<std::string>(1));
+            for (const auto& [id, account] : sessions) {
+                if (!RecomputeBackfillSession(db, id, account, true)) {
+                    std::cerr << "[Database] Upgrade backfill totals failed for session " << id << "\n";
+                    return 0;
+                }
+            }
+            tx.Commit();
+            return static_cast<int>(sessions.size());
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Upgrade backfill totals failed: " << e.what() << "\n";
+            return 0;
         }
     }
 

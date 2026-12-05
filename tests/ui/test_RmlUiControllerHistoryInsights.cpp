@@ -68,6 +68,35 @@ TEST_F(RmlUiControllerStateTest, MissedRecapSnapshotsShowOnlyLatestWhileBothSess
     EXPECT_EQ(sessions[1].totals.wins, 2);
 }
 
+TEST_F(RmlUiControllerStateTest, RecapBindsUnknownSeparatelyFromKnownZero) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    auto state = std::make_shared<UiState>();
+    state->liveMatch->Update([](MatchState& ms) {
+        ms.lastSessionRecap.valid = true;
+        ms.lastSessionRecap.source = "backfill";
+        ms.lastSessionRecap.totals.wins = 1;
+        ms.lastSessionRecap.ordinaryUnknownFields.insert("goals");
+        ++ms.recapSequence;
+    });
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    auto* insights = InsightsDocument(controller);
+    ASSERT_TRUE(insights->IsVisible());
+    Rml::ElementList cells;
+    insights->QuerySelectorAll(cells, ".recap-strip-cell");
+    ASSERT_GE(cells.size(), 6u);
+    ASSERT_NE(cells[0]->QuerySelector(".recap-strip-value"), nullptr);
+    EXPECT_EQ(cells[0]->QuerySelector(".recap-strip-value")->GetInnerRML(), "—");
+    auto* tooltip = cells[0]->QuerySelector(".tooltip-bubble");
+    ASSERT_NE(tooltip, nullptr);
+    EXPECT_EQ(tooltip->GetInnerRML(), "Unknown: incomplete match data");
+    EXPECT_EQ(cells[1]->QuerySelector(".recap-strip-value")->GetInnerRML(), "0");
+    EXPECT_EQ(cells[5]->QuerySelector(".recap-strip-value")->GetInnerRML(), "-");
+}
+
 TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSavedRecap) {
     for (bool dashboard : {false, true}) {
         SCOPED_TRACE(dashboard);

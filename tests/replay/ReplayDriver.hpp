@@ -12,6 +12,8 @@
 #include "ReplayPipelineAdapter.hpp"
 #include "network/telemetry/TelemetryRecorder.hpp"
 
+struct LiveMatchSnapshot;
+
 namespace omnistats::replay {
 
     struct ReplayResult {
@@ -37,6 +39,7 @@ namespace omnistats::replay {
             std::filesystem::path tempDbDirectory;
             int64_t wallEpochMs = 1700000000000;
             std::function<void()> beforeProcess;
+            std::function<void(sqlite3*, const LiveMatchSnapshot&)> verifyOrdinary;
         };
 
         explicit ReplayDriver(Options options = {});

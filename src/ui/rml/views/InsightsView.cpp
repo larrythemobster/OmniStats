@@ -113,6 +113,7 @@ bool InsightsView::Create(Rml::Context* context) {
     if (auto stat = constructor.RegisterStruct<RecapStatRow>()) {
         stat.RegisterMember("label", &RecapStatRow::label);
         stat.RegisterMember("value", &RecapStatRow::value);
+        stat.RegisterMember("unknown", &RecapStatRow::unknown);
     }
     constructor.RegisterArray<std::vector<RecapStatRow>>();
     if (auto mode = constructor.RegisterStruct<RecapModeRow>()) {
@@ -189,6 +190,8 @@ bool InsightsView::Create(Rml::Context* context) {
         crow.RegisterMember("previous_val", &RecapCompareRow::previous_val);
         crow.RegisterMember("delta", &RecapCompareRow::delta);
         crow.RegisterMember("tone", &RecapCompareRow::tone);
+        crow.RegisterMember("current_unknown", &RecapCompareRow::current_unknown);
+        crow.RegisterMember("previous_unknown", &RecapCompareRow::previous_unknown);
     }
     constructor.RegisterArray<std::vector<RecapCompareRow>>();
     if (auto prow = constructor.RegisterStruct<PlaystyleRecentRow>()) {
@@ -499,17 +502,20 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     m_recapMmr = unknownBackfillMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
     m_recapMmrTone = unknownBackfillMmr ? 0 : Tone(mmr);
     m_recapHasGames = games > 0;
-
-    const std::string participation = totals.teamGoals > 0
-                                          ? Percent(static_cast<float>(totals.goalParticipations) / static_cast<float>(totals.teamGoals))
-                                          : "-";
+    const auto stat = [&](const char* label, const char* field, int value) {
+        const bool unknown = !recap.HasKnownOrdinary(field);
+        return RecapStatRow{label, unknown ? "—" : std::to_string(value), unknown};
+    };
+    const bool participationUnknown = !recap.HasKnownOrdinary("teamGoals") || !recap.HasKnownOrdinary("goalParticipations");
+    const std::string participation = participationUnknown ? "—" : totals.teamGoals > 0 ? Percent(static_cast<float>(totals.goalParticipations) / static_cast<float>(totals.teamGoals))
+                                                                                        : "-";
     m_recapStats = {
-        {"Goals", std::to_string(totals.goals)},
-        {"Assists", std::to_string(totals.assists)},
-        {"Saves", std::to_string(totals.saves)},
-        {"Shots", std::to_string(totals.shots)},
-        {"Demos", std::to_string(totals.demos)},
-        {"Goal participation", participation},
+        stat("Goals", "goals", totals.goals),
+        stat("Assists", "assists", totals.assists),
+        stat("Saves", "saves", totals.saves),
+        stat("Shots", "shots", totals.shots),
+        stat("Demos", "demos", totals.demos),
+        {"Goal participation", participation, participationUnknown},
     };
     m_recapModes = BuildRecapModes(recap);
 
@@ -942,29 +948,21 @@ void InsightsView::RebuildComparison() {
         const int prevGames = prev.Games();
         const int curRatePct = curGames > 0 ? static_cast<int>(std::lround(100.0f * cur.totals.wins / curGames)) : 0;
         const int prevRatePct = prevGames > 0 ? static_cast<int>(std::lround(100.0f * prev.totals.wins / prevGames)) : 0;
-        const int rateDelta = curRatePct - prevRatePct;
-
-        m_recapCompareRows.push_back({
-            "Games",
-            std::to_string(curGames),
-            std::to_string(prevGames),
-            SignedNumber(curGames - prevGames),
-            Tone(curGames - prevGames),
-        });
-        m_recapCompareRows.push_back({
-            "Wins",
-            std::to_string(cur.totals.wins),
-            std::to_string(prev.totals.wins),
-            SignedNumber(cur.totals.wins - prev.totals.wins),
-            Tone(cur.totals.wins - prev.totals.wins),
-        });
-        m_recapCompareRows.push_back({
-            "Win rate",
-            std::to_string(curRatePct) + "%",
-            std::to_string(prevRatePct) + "%",
-            SignedNumber(rateDelta) + "%",
-            Tone(rateDelta),
-        });
+        const auto compare = [&](const char* label, int a, int b, bool aKnown, bool bKnown, const char* suffix = "") {
+            const bool known = aKnown && bKnown;
+            m_recapCompareRows.push_back({
+                label,
+                aKnown ? std::to_string(a) + suffix : "—",
+                bKnown ? std::to_string(b) + suffix : "—",
+                known ? SignedNumber(a - b) + suffix : "—",
+                known ? Tone(a - b) : 0,
+                !aKnown,
+                !bKnown,
+            });
+        };
+        compare("Games", curGames, prevGames, true, true);
+        compare("Wins", cur.totals.wins, prev.totals.wins, true, true);
+        compare("Win rate", curRatePct, prevRatePct, true, true, "%");
         if (cur.HasKnownMmrChange() && prev.HasKnownMmrChange()) {
             const int mmrDelta = cur.NetMmrChange() - prev.NetMmrChange();
             m_recapCompareRows.push_back({
@@ -983,20 +981,8 @@ void InsightsView::RebuildComparison() {
                 0,
             });
         }
-        m_recapCompareRows.push_back({
-            "Goals",
-            std::to_string(cur.totals.goals),
-            std::to_string(prev.totals.goals),
-            SignedNumber(cur.totals.goals - prev.totals.goals),
-            Tone(cur.totals.goals - prev.totals.goals),
-        });
-        m_recapCompareRows.push_back({
-            "Saves",
-            std::to_string(cur.totals.saves),
-            std::to_string(prev.totals.saves),
-            SignedNumber(cur.totals.saves - prev.totals.saves),
-            Tone(cur.totals.saves - prev.totals.saves),
-        });
+        compare("Goals", cur.totals.goals, prev.totals.goals, cur.HasKnownOrdinary("goals"), prev.HasKnownOrdinary("goals"));
+        compare("Saves", cur.totals.saves, prev.totals.saves, cur.HasKnownOrdinary("saves"), prev.HasKnownOrdinary("saves"));
     }
 
     for (const char* name : {"recap_can_step", "recap_can_prev", "recap_can_next", "recap_step_label",

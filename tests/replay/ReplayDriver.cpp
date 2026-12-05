@@ -514,6 +514,8 @@ namespace omnistats::replay {
             result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->liveMatch->GetSnapshot()->sessionMmr);
         }
         result.goldenJson = result.goldenObj.dump(2);
+        if (m_options.verifyOrdinary)
+            m_options.verifyOrdinary(dbManager->GetRawDb(), *state->liveMatch->GetSnapshot());
         result.success = true;
 
         ctx.mmrFetcher.reset();

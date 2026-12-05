@@ -2,6 +2,10 @@
 #include "ReplayDriver.hpp"
 #include "network/telemetry/TelemetryRecorder.hpp"
 #include "utils/Env.hpp"
+#include "core/state/SessionAggregate.hpp"
+#include "core/state/LiveMatchSnapshot.hpp"
+#include "database/repository/SessionRepository.hpp"
+#include "database/sqlite/Statement.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -239,6 +243,53 @@ namespace omnistats::replay {
         for (const auto& f : fixtures) {
             RunAndVerifyFixture(f);
         }
+    }
+
+    TEST(ReplayHarness, OrdinaryBackfillParityAllFixtures) {
+        const auto verify = [](sqlite3* raw, const LiveMatchSnapshot& snapshot) {
+            database::sqlite::Connection db(raw, false);
+            using Repo = database::repository::SessionRepository;
+            const auto check = [&](const SessionTotals& live, const std::string& account, const std::vector<std::string>& guids) {
+                if (live.wins + live.losses == 0) return;
+                database::sqlite::Statement create(db, "INSERT INTO Sessions (account, source) VALUES (?1, 'backfill');");
+                create.Bind(1, account);
+                create.Execute();
+                const auto sessionId = db.LastInsertRowId();
+                database::sqlite::Statement link(db, "UPDATE Matches SET session_id = ?1 WHERE match_guid = ?2 AND COALESCE(result_pending,0) = 0;");
+                for (const auto& guid : guids) {
+                    link.Reset();
+                    link.Bind(1, sessionId);
+                    link.Bind(2, guid);
+                    link.Execute();
+                }
+                ASSERT_TRUE(Repo::RecomputeBackfillSession(db, sessionId, account));
+                const auto actual = Repo::GetSession(db, sessionId);
+                ASSERT_EQ(actual.Games(), live.wins + live.losses);
+                const std::set<std::string, std::less<>> alwaysUnknown{"savesTotal", "shotsTotal", "demosTotal", "assistsTotal", "crossbarsTotal", "ownGoals", "maxGoalSpeed", "maxBallSpeed", "maxImpactForce", "fastestGoalTime"};
+                ForEachOrdinaryField([&](const char* name, auto, auto output, OrdinaryFoldKind) {
+                    SCOPED_TRACE(name);
+                    if (alwaysUnknown.contains(name)) {
+                        EXPECT_FALSE(actual.HasKnownOrdinary(name));
+                    } else if (actual.HasKnownOrdinary(name)) {
+                        EXPECT_EQ(actual.totals.*output, live.*output);
+                    } else {
+                        ADD_FAILURE() << "Expected a known reconstructable field";
+                    }
+                });
+            };
+            if (snapshot.lastSessionRecap.valid)
+                check(snapshot.lastSessionRecap.totals, snapshot.lastSessionRecap.account, snapshot.lastSessionRecap.matchGuids);
+            check(snapshot.sessionTotals, snapshot.myPrimaryId, snapshot.sessionMatchGuids);
+        };
+        size_t count = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(FindFixturesDirectory())) {
+            if (entry.path().extension() != ".wire" && entry.path().extension() != ".log") continue;
+            SCOPED_TRACE(entry.path().filename().string());
+            ReplayDriver driver({.verifyOrdinary = verify});
+            ASSERT_TRUE(driver.ReplayFile(entry.path()).success);
+            ++count;
+        }
+        EXPECT_GE(count, 17u);
     }
 
     TEST(TelemetryRecorder, RecordAndReadBack) {

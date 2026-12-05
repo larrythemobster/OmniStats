@@ -165,7 +165,8 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     m_hasStatsTables = repository::Migrations::HasStatsTables(m_db);
     repository::Migrations::RepairArenaNames(m_db);
 
-    if (repository::SessionRepository::HasUnlinkedMatches(m_db)) {
+    if (repository::SessionRepository::HasUnlinkedMatches(m_db) ||
+        repository::SessionRepository::HasUnversionedBackfills(m_db)) {
         (void)m_jobQueue.Enqueue([this, account = std::move(preferredAccount)] {
             BackfillSessions({.preferredAccount = account});
         },
@@ -320,6 +321,10 @@ void DatabaseManager::AsyncUpdateSession(SessionRecap recap, SessionBackfillCont
 int DatabaseManager::BackfillSessions(const SessionBackfillContext& context, int chunkSize) {
     int totalCreated = 0;
     bool changed = false;
+    {
+        auto lock = LockWriter();
+        changed = repository::SessionRepository::UpgradeUnversionedBackfills(m_db) > 0;
+    }
     while (true) {
         bool moreRemaining = false;
         int linked = 0;

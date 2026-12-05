@@ -56,9 +56,10 @@
                             </div>
                             <div class="recap-bar"><div class="recap-bar-fill" data-style-width="recap_win_width"></div></div>
                             <div class="recap-strip">
-                                <div class="recap-strip-cell" data-for="stat : recap_stats">
+                                <div class="recap-strip-cell" data-for="stat : recap_stats" data-class-tooltip-host="stat.unknown">
                                     <div class="recap-strip-value">{{stat.value}}</div>
                                     <div class="recap-strip-label">{{stat.label}}</div>
+                                    <div class="tooltip-bubble" data-if="stat.unknown">Unknown: incomplete match data</div>
                                 </div>
                             </div>
                             <div class="recap-pills" data-if="recap_has_telemetry">
@@ -79,9 +80,9 @@
                                 <div class="recap-section-title">{{recap_compare_title}}</div>
                                 <div class="recap-compare-row" data-for="cmp : recap_compare_rows">
                                     <div class="recap-compare-label">{{cmp.label}}</div>
-                                    <div class="recap-compare-val mono">{{cmp.current_val}}</div>
-                                    <div class="recap-compare-prev mono muted">vs {{cmp.previous_val}}</div>
-                                    <div class="recap-compare-delta mono" data-class-win="cmp.tone == 1" data-class-loss="cmp.tone == -1">{{cmp.delta}}</div>
+                                    <div class="recap-compare-val mono" data-class-tooltip-host="cmp.current_unknown">{{cmp.current_val}}<div class="tooltip-bubble" data-if="cmp.current_unknown">Unknown: incomplete match data</div></div>
+                                    <div class="recap-compare-prev mono muted" data-class-tooltip-host="cmp.previous_unknown">vs {{cmp.previous_val}}<div class="tooltip-bubble" data-if="cmp.previous_unknown">Unknown: incomplete match data</div></div>
+                                    <div class="recap-compare-delta mono" data-class-win="cmp.tone == 1" data-class-loss="cmp.tone == -1" data-class-tooltip-host="cmp.current_unknown || cmp.previous_unknown">{{cmp.delta}}<div class="tooltip-bubble" data-if="cmp.current_unknown || cmp.previous_unknown">Unknown: incomplete match data</div></div>
                                 </div>
                             </div>
                         </div>

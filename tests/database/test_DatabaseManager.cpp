@@ -6,6 +6,7 @@
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
 #include "database/repository/SessionRepository.hpp"
+#include "database/sqlite/Statement.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include <memory>
 #include <filesystem>
@@ -2482,6 +2483,134 @@ TEST_F(DatabaseManagerTest, BackfillOrdinaryTotalsExcludeLinkedPendingResults) {
     EXPECT_EQ(recap.totals.losses, 1);
     EXPECT_EQ(recap.totals.goals, 6);
     EXPECT_EQ(recap.gamemodes.at("2v2").total, 2);
+}
+
+TEST_F(DatabaseManagerTest, BackfillOrdinaryCompletenessAndIndependentStatsTables) {
+    database::sqlite::Connection db(dbManager->GetRawDb(), false);
+    db.Execute(R"(
+        INSERT INTO Sessions (id, account, source) VALUES (1, 'Steam|hero', 'backfill');
+        INSERT INTO Matches (id, session_id, timestamp, win, our_score, gamemode, playlist_id)
+        VALUES (1, 1, datetime(1000, 'unixepoch'), 1, 2, '2v2', 11),
+               (2, 1, datetime(1100, 'unixepoch'), NULL, 1, '2v2', 11);
+        INSERT INTO MatchPlayers (match_id, primary_id, team) VALUES (1, 'Steam|hero', 0), (2, 'Steam|hero', 0);
+        INSERT INTO MatchPlayerStats (match_id, primary_id, goals, assists, saves, shots, demos, max_goal_speed, fastest_goal_time)
+        VALUES (1, 'Steam|hero', 1, 0, 0, 1, 0, 88, 5), (2, 'Steam|hero', NULL, 0, 0, 2, 1, NULL, NULL);
+        INSERT INTO MatchLocalStats (match_id, boost_collected, demoed, crossbars, hardest_crossbar, max_ball_speed, own_goals)
+        VALUES (1, 20, 1, 0, NULL, 50, 0), (2, 100, 2, 0, NULL, NULL, 1);
+    )");
+    using Repo = database::repository::SessionRepository;
+    ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    auto recap = Repo::GetSession(db, 1);
+    EXPECT_FALSE(recap.HasKnownOrdinary("goals"));
+    EXPECT_FALSE(recap.HasKnownOrdinary("goalParticipations"));
+    EXPECT_TRUE(recap.HasKnownOrdinary("saves"));
+    EXPECT_EQ(recap.totals.saves, 0);
+    EXPECT_EQ(recap.totals.shots, 3);
+    EXPECT_TRUE(recap.HasKnownOrdinary("wins"));
+    EXPECT_TRUE(recap.HasKnownOrdinary("losses"));
+    EXPECT_EQ(recap.totals.wins, 1);
+    EXPECT_EQ(recap.totals.losses, 1);
+    EXPECT_EQ(recap.gamemodes.at("2v2").wins, 1);
+    EXPECT_EQ(recap.gamemodes.at("2v2").losses, 1);
+    EXPECT_EQ(recap.gamemodes.at("2v2").total, 2);
+    EXPECT_EQ(recap.totals.maxGoalSpeedSelf, 88);
+    EXPECT_EQ(recap.totals.fastestGoalTimeSelf, 5);
+    EXPECT_TRUE(recap.HasKnownOrdinary("maxImpactForceSelf"));
+    EXPECT_EQ(recap.totals.maxImpactForceSelf, 0);
+    EXPECT_EQ(recap.totals.boostPickedUp, 120);
+    for (const char* field : {"savesTotal", "shotsTotal", "demosTotal", "assistsTotal", "crossbarsTotal", "ownGoals", "maxGoalSpeed", "maxBallSpeed", "maxImpactForce", "fastestGoalTime"}) {
+        EXPECT_FALSE(recap.HasKnownOrdinary(field)) << field;
+    }
+
+    db.Execute("DROP TABLE MatchPlayerStats;");
+    ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    recap = Repo::GetSession(db, 1);
+    EXPECT_FALSE(recap.HasKnownOrdinary("shots"));
+    EXPECT_TRUE(recap.HasKnownOrdinary("boostPickedUp"));
+    EXPECT_EQ(recap.totals.boostPickedUp, 120);
+    EXPECT_TRUE(recap.HasKnownOrdinary("teamGoals"));
+    EXPECT_EQ(recap.totals.teamGoals, 3);
+    db.Execute("DELETE FROM MatchPlayers WHERE match_id = 2;");
+    ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    recap = Repo::GetSession(db, 1);
+    EXPECT_TRUE(recap.HasKnownOrdinary("boostPickedUp"));
+    EXPECT_EQ(recap.totals.boostPickedUp, 120);
+    EXPECT_TRUE(recap.HasKnownOrdinary("demoed"));
+    EXPECT_EQ(recap.totals.demoed, 3);
+    db.Execute("DELETE FROM MatchLocalStats WHERE match_id = 2;");
+    ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
+    EXPECT_FALSE(Repo::GetSession(db, 1).HasKnownOrdinary("boostPickedUp"));
+}
+
+TEST_F(DatabaseManagerTest, BackfillUpgradesUnversionedOnlyAndPreservesMmrAndLiveJson) {
+    database::sqlite::Connection db(dbManager->GetRawDb(), false);
+    db.Execute(R"(
+        INSERT INTO Sessions (id, account, started_at, ended_at, wins, losses, totals_json, mmr_change_json, source)
+        VALUES (1, 'Steam|hero', 100, 200, 9, 8, '{"goals":999,"totalMmrChange":42,"sessionGeneration":2}', '{"2v2":42}', 'backfill'),
+               (2, 'Steam|hero', 300, 400, 1, 0, '{"goals":7,"totalMmrChange":3}', '{"2v2":3}', 'live'),
+               (3, 'Steam|hero', 500, 600, 1, 0, 'malformed', '{"2v2":9}', 'backfill'),
+               (4, 'Steam|hero', 700, 800, 1, 0, '{"ordinaryAggregateVersion":1,"ordinaryUnknownFields":7,"goals":42}', '{}', 'backfill'),
+               (5, 'Steam|hero', 900, 1000, 0, 0, '{}', '{}', 'backfill');
+        INSERT INTO Matches (id, session_id, timestamp, win, our_score, gamemode, playlist_id)
+        VALUES (1, 1, datetime(150, 'unixepoch'), 1, 3, '2v2', 11),
+               (3, 3, datetime(550, 'unixepoch'), 1, 1, '2v2', 11);
+        INSERT INTO MatchPlayers (match_id, primary_id, team) VALUES (1, 'Steam|hero', 0), (3, 'Steam|hero', 0);
+        INSERT INTO MatchPlayerStats (match_id, primary_id, goals, assists, saves, shots, demos)
+        VALUES (1, 'Steam|hero', 2, 0, 1, 3, 0), (3, 'Steam|hero', 1, 0, 0, 1, 0);
+    )");
+    using Repo = database::repository::SessionRepository;
+    EXPECT_TRUE(Repo::HasUnversionedBackfills(db));
+    EXPECT_FALSE(Repo::GetSession(db, 1).HasKnownOrdinary("goals"));
+    EXPECT_FALSE(Repo::GetSession(db, 3).HasKnownOrdinary("goals"));
+    EXPECT_FALSE(Repo::GetSession(db, 4).HasKnownOrdinary("goals"));
+    const auto copyPath = (tempDir.path / "ordinary-backfill-copy.db").string();
+    {
+        auto destination = database::sqlite::Connection::Open(copyPath);
+        auto* backup = sqlite3_backup_init(destination.Handle(), "main", db.Handle(), "main");
+        ASSERT_NE(backup, nullptr);
+        const int step = sqlite3_backup_step(backup, -1);
+        const int finish = sqlite3_backup_finish(backup);
+        ASSERT_EQ(step, SQLITE_DONE);
+        ASSERT_EQ(finish, SQLITE_OK);
+    }
+    DatabaseManager upgraded;
+    ASSERT_TRUE(upgraded.Initialize(copyPath));
+    upgraded.StopAndDrain();
+    database::sqlite::Connection copy(upgraded.GetRawDb(), false);
+    EXPECT_TRUE(Repo::HasUnversionedBackfills(db));
+    auto recap = Repo::GetSession(copy, 1);
+    EXPECT_TRUE(recap.HasKnownOrdinary("goals"));
+    EXPECT_EQ(recap.totals.goals, 2);
+    EXPECT_EQ(recap.totals.wins, 1);
+    EXPECT_EQ(recap.totals.losses, 0);
+    EXPECT_EQ(recap.startedAtUnix, 100);
+    EXPECT_EQ(recap.endedAtUnix, 200);
+    EXPECT_EQ(recap.NetMmrChange(), 42);
+    EXPECT_EQ(Repo::GetSession(copy, 3).totals.goals, 1);
+    EXPECT_EQ(Repo::GetSession(copy, 3).NetMmrChange(), 9);
+    EXPECT_EQ(Repo::GetSession(copy, 2).totals.goals, 7);
+    const auto empty = Repo::GetSession(copy, 5);
+    EXPECT_TRUE(empty.HasKnownOrdinary("wins"));
+    EXPECT_TRUE(empty.HasKnownOrdinary("losses"));
+    EXPECT_TRUE(empty.HasKnownOrdinary("goals"));
+    EXPECT_TRUE(empty.HasKnownOrdinary("boostPickedUp"));
+    EXPECT_EQ(empty.Games(), 0);
+    EXPECT_EQ(empty.totals.goals, 0);
+    EXPECT_EQ(empty.totals.boostPickedUp, 0);
+    EXPECT_FALSE(Repo::HasUnversionedBackfills(copy));
+    EXPECT_EQ(Repo::UpgradeUnversionedBackfills(copy), 0);
+    database::sqlite::Statement rows(copy, "SELECT totals_json, mmr_change_json FROM Sessions WHERE id IN (1,2) ORDER BY id;");
+    ASSERT_TRUE(rows.Step());
+    auto json = nlohmann::json::parse(rows.Get<std::string>(0));
+    EXPECT_EQ(json["ordinaryAggregateVersion"], 1);
+    EXPECT_EQ(json["totalMmrChange"], 42);
+    EXPECT_EQ(rows.Get<std::string>(1), R"({"2v2":42})");
+    ASSERT_TRUE(rows.Step());
+    EXPECT_EQ(rows.Get<std::string>(0), R"({"goals":7,"totalMmrChange":3})");
+    EXPECT_EQ(rows.Get<std::string>(1), R"({"2v2":3})");
+    database::sqlite::Statement integrity(copy, "PRAGMA integrity_check;");
+    ASSERT_TRUE(integrity.Step());
+    EXPECT_EQ(integrity.Get<std::string>(0), "ok");
 }
 
 TEST_F(DatabaseManagerTest, BackfillMatchesComputeTrendsSittingCountAndIsIdempotent) {
