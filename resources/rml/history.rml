@@ -76,11 +76,13 @@
                         <div class="history-cell-teammates">Teammates</div>
                         <div class="history-cell-time">Time</div>
                     </div>
-                    <div class="history-row item" data-for="row : rows" data-action="history-open" data-attr-data-match-id="row.match_id">
+                    <div data-for="row : rows">
+                        <div class="label history-upgrade-divider" style="padding: 4dp 8dp;" data-if="row.upgrade_divider">Rating history upgrade</div>
+                        <div class="history-row item" data-action="history-open" data-attr-data-match-id="row.match_id">
                         <div class="history-cell-result mono" data-class-win="row.win" data-class-loss="!row.win">{{row.result}}</div>
                         <div class="history-cell-playlist"><span>{{row.playlist}}</span><span class="badge" style="font-size:9dp;margin-left:4dp;padding:0 3dp;" data-if="row.has_replay">BC</span></div>
                         <div class="history-cell-score mono">{{row.score}}</div>
-                        <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1">{{row.mmr_delta}}</div>
+                        <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1" data-class-tooltip-host="row.mmr_tooltip != ''">{{row.mmr_delta}}<div class="label" data-if="row.mmr_before != ''">{{row.mmr_before}}</div><div class="label" data-if="row.mmr_after != ''">{{row.mmr_after}}</div><div class="tooltip-bubble" data-if="row.mmr_tooltip != ''">{{row.mmr_tooltip}}</div></div>
                         <div class="history-cell-stats mono label">{{row.stat_line}}</div>
                         <div class="history-cell-badges row gap-xs">
                             <span class="badge" data-for="b : row.badges" data-attr-class="b.badge_class">{{b.label}}</span>
@@ -88,6 +90,7 @@
                         <div class="history-cell-arena tooltip-host"><span class="history-cell-text">{{row.arena}}</span><div class="tooltip-bubble">{{row.arena}}</div></div>
                         <div class="history-cell-teammates label tooltip-host"><span class="history-cell-text">{{row.teammates}}</span><div class="tooltip-bubble">{{row.teammates}}</div></div>
                         <div class="history-cell-time label">{{row.time}}</div>
+                        </div>
                     </div>
                 </div>
                 <div class="history-more-wrap" data-if="has_more">
@@ -109,7 +112,7 @@
                             <div class="row gap-sm history-detail-meta">
                                 <span class="value">{{detail_arena}}</span>
                                 <span class="label">{{detail_time}}</span>
-                                <span class="mono" data-if="detail_mmr_change != ''" data-class-win="detail_mmr_tone == 1" data-class-loss="detail_mmr_tone == -1">MMR: {{detail_mmr_change}}</span>
+                                <span class="mono" data-if="detail_mmr_change != ''" data-class-win="detail_mmr_tone == 1" data-class-loss="detail_mmr_tone == -1" data-class-tooltip-host="detail_legacy_mmr">MMR: {{detail_mmr_change}}<span class="tooltip-bubble" data-if="detail_legacy_mmr">Recorded by older versions</span></span>
                             </div>
                         </div>
                         <div class="row gap-sm">
@@ -215,7 +218,7 @@
                                             </div>
                                         </div>
                                         <div class="history-sb-tier" data-attr-data-rank-color="p.tier_color">{{p.tier}}</div>
-                                        <div class="history-sb-mmr mono">{{p.mmr}}</div>
+                                        <div class="history-sb-mmr mono" data-class-tooltip-host="p.legacy_mmr">{{p.mmr}}<div class="tooltip-bubble" data-if="p.legacy_mmr">Recorded by older versions</div></div>
                                         <div class="history-sb-scr mono">{{p.score}}</div>
                                         <div class="history-sb-g mono">{{p.goals}}</div>
                                         <div class="history-sb-a mono">{{p.assists}}</div>
@@ -263,7 +266,7 @@
                                             </div>
                                         </div>
                                         <div class="history-sb-tier" data-attr-data-rank-color="p.tier_color">{{p.tier}}</div>
-                                        <div class="history-sb-mmr mono">{{p.mmr}}</div>
+                                        <div class="history-sb-mmr mono" data-class-tooltip-host="p.legacy_mmr">{{p.mmr}}<div class="tooltip-bubble" data-if="p.legacy_mmr">Recorded by older versions</div></div>
                                         <div class="history-sb-scr mono">{{p.score}}</div>
                                         <div class="history-sb-g mono">{{p.goals}}</div>
                                         <div class="history-sb-a mono">{{p.assists}}</div>

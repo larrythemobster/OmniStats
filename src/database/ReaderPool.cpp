@@ -1,4 +1,5 @@
 #include "ReaderPool.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
 #include <iostream>
 
 namespace database {
@@ -13,6 +14,7 @@ namespace database {
             try {
                 auto conn = std::make_unique<sqlite::Connection>(
                     sqlite::Connection::Open(path, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX));
+                repository::RegisterMatchRatingDelta(*conn);
                 conn->BusyTimeout(3000);
                 m_state->available.push_back(conn.get());
                 m_state->connections.push_back(std::move(conn));

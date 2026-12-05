@@ -1,4 +1,5 @@
 #include "HistoryRepository.hpp"
+#include "MatchRatingAttributions.hpp"
 #include "core/game/RankTiers.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -120,6 +121,54 @@ namespace database::repository {
             for (const auto& param : params) {
                 std::visit([&](const auto& value) { stmt.Bind(index, value); }, param);
                 ++index;
+            }
+        }
+
+        constexpr auto kRatingJoin =
+            " LEFT JOIN MatchRatingAttributions r ON r.player_row_id = me.id AND m.rating_generation IS NOT NULL ";
+
+        std::string LegacyRatings(std::string_view accountParameter) {
+            return std::string(R"(
+                LegacyRatings AS MATERIALIZED (
+                    SELECT me.id, LAG(me.mmr) OVER (
+                        PARTITION BY m.gamemode
+                        ORDER BY m.timestamp, m.id, me.id) AS previous_mmr
+                    FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id
+            )") + kRatingJoin +
+                   " WHERE me.primary_id = " + std::string(accountParameter) +
+                   " AND COALESCE(m.result_pending, 0) = 0 AND r.player_row_id IS NULL)";
+        }
+
+        constexpr auto kPreviousLegacyMmr =
+            " CASE WHEN r.player_row_id IS NULL THEN (SELECT previous_mmr FROM LegacyRatings WHERE id = me.id) END ";
+
+        HistoryRatingStatus SideStatus(const RatingSide& side) {
+            if (side.state == RatingSideState::Estimated) return HistoryRatingStatus::Estimated;
+            if (side.state == RatingSideState::Observed) return HistoryRatingStatus::Observed;
+            return HistoryRatingStatus::Unknown;
+        }
+
+        template <typename Match>
+        void SetMatchRating(Match& match, const sqlite::Statement& statement, int current, int previous, int rating) {
+            if (statement.IsNull(rating)) {
+                const auto legacy = AdaptLegacyRating(statement.Get<std::optional<int>>(previous),
+                                                      statement.Get<std::optional<int>>(current));
+                match.mmrBefore = legacy.before;
+                match.mmrAfter = legacy.after;
+                match.mmrBeforeStatus = match.mmrAfterStatus = HistoryRatingStatus::Legacy;
+                if (legacy.delta) {
+                    match.mmrDelta = legacy.delta->value;
+                    match.mmrDeltaStatus = HistoryRatingStatus::Legacy;
+                }
+            } else if (const auto native = MatchRatingAttributions::ReadJoined(statement, rating)) {
+                match.mmrBefore = native->pre.mmr;
+                match.mmrAfter = native->post.mmr;
+                match.mmrBeforeStatus = SideStatus(native->pre);
+                match.mmrAfterStatus = SideStatus(native->post);
+                if (const auto delta = MatchRatingDelta(*native)) {
+                    match.mmrDelta = delta->value;
+                    match.mmrDeltaStatus = delta->estimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Observed;
+                }
             }
         }
 
@@ -700,20 +749,20 @@ namespace database::repository {
         std::string orderSql;
         switch (query.sort) {
         case MatchQuery::Sort::Oldest:
-            orderSql = "ORDER BY timestamp ASC, id ASC";
+            orderSql = "ORDER BY p.timestamp ASC, p.id ASC";
             break;
         case MatchQuery::Sort::BiggestWin:
-            orderSql = "ORDER BY (mmr_delta IS NULL) ASC, mmr_delta DESC, timestamp DESC, id DESC";
+            orderSql = "ORDER BY (p.mmr_delta IS NULL) ASC, p.mmr_delta DESC, p.timestamp DESC, p.id DESC";
             break;
         case MatchQuery::Sort::BiggestLoss:
-            orderSql = "ORDER BY (mmr_delta IS NULL) ASC, mmr_delta ASC, timestamp DESC, id DESC";
+            orderSql = "ORDER BY (p.mmr_delta IS NULL) ASC, p.mmr_delta ASC, p.timestamp DESC, p.id DESC";
             break;
         case MatchQuery::Sort::ScoreMargin:
-            orderSql = "ORDER BY (our_score - their_score) DESC, ABS(our_score - their_score) DESC, timestamp DESC, id DESC";
+            orderSql = "ORDER BY (p.our_score - p.their_score) DESC, ABS(p.our_score - p.their_score) DESC, p.timestamp DESC, p.id DESC";
             break;
         case MatchQuery::Sort::Newest:
         default:
-            orderSql = "ORDER BY timestamp DESC, id DESC";
+            orderSql = "ORDER BY p.timestamp DESC, p.id DESC";
             break;
         }
 
@@ -727,41 +776,34 @@ namespace database::repository {
         const bool hasReplays = db.TableExists("ReplayUploads");
         const bool hasAnalytics = db.TableExists("MatchAnalytics");
 
+        const bool sortByDelta = query.sort == MatchQuery::Sort::BiggestWin || query.sort == MatchQuery::Sort::BiggestLoss;
+        const bool chronological = query.sort == MatchQuery::Sort::Newest || query.sort == MatchQuery::Sort::Oldest;
         std::string sql =
             "WITH AccountMatches AS ("
             "    SELECT m.id, m.timestamp, m.arena, m.our_score, m.their_score, m.win,"
             "           m.match_guid, m.playlist_id, m.gamemode, m.player_count,"
-            "           COALESCE(me.team, 0) AS my_team,"
-            "           COALESCE(me.mmr, 0) AS my_mmr, COALESCE(me.mmr_estimated, 0) AS mmr_estimated,"
-            "           LAG(CASE WHEN me.mmr > 0 THEN me.mmr END) OVER ("
-            "               PARTITION BY m.gamemode"
-            "               ORDER BY m.timestamp ASC, m.id ASC"
-            "           ) AS prev_mmr"
-            "    FROM MatchPlayers me"
-            "    JOIN Matches m ON m.id = me.match_id"
-            "    WHERE me.primary_id = ?1 AND COALESCE(m.result_pending, 0) = 0"
-            "),"
-            "Filtered AS ("
-            "    SELECT id, timestamp, arena, our_score, their_score, win, match_guid,"
-            "           playlist_id, gamemode, player_count, my_team, my_mmr, mmr_estimated,"
-            "           CASE WHEN my_mmr > 0 AND prev_mmr > 0 THEN my_mmr - prev_mmr ELSE NULL END AS mmr_delta,"
-            "           COUNT(*) OVER () AS total_count"
-            "    FROM AccountMatches m"
-            "    WHERE 1=1" +
-            whereSql +
-            "),"
-            "Paged AS ("
-            "    SELECT id, timestamp, arena, our_score, their_score, win, match_guid,"
-            "           playlist_id, gamemode, player_count, my_team, my_mmr, mmr_estimated,"
-            "           mmr_delta, total_count"
-            "    FROM Filtered " +
-            orderSql +
-            "    LIMIT ?" + std::to_string(pLimit) + " OFFSET ?" + std::to_string(pOffset) +
-            ") "
-            "SELECT p.id, CAST(strftime('%s', p.timestamp) AS INTEGER), p.arena,"
-            "       p.our_score, p.their_score, p.win, p.match_guid, p.playlist_id,"
-            "       p.gamemode, p.player_count, p.my_mmr, p.mmr_estimated, p.mmr_delta,"
-            "       p.total_count, p.my_team, ";
+            "           COALESCE(me.team, 0) AS my_team, me.id AS player_row_id, COUNT(*) OVER () AS total_count";
+        if (sortByDelta) {
+            sql += std::string(", match_rating_delta(r.rating_key, r.segment, r.ordinal, r.coverage,"
+                               "r.pre_state, r.pre_mmr, r.pre_evidence_json, r.post_state, r.post_mmr, r.post_evidence_json,") +
+                   kPreviousLegacyMmr + ", me.mmr) AS mmr_delta";
+        }
+        sql += " FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id ";
+        if (sortByDelta) sql += kRatingJoin;
+        sql += " WHERE me.primary_id = ?1 AND COALESCE(m.result_pending, 0) = 0" + whereSql +
+               "), " + LegacyRatings("?1");
+        if (chronological) {
+            sql += R"(, RatingUpgrade AS (
+                SELECT m.timestamp, m.id FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id
+                WHERE me.primary_id = ?1 AND COALESCE(m.result_pending, 0) = 0 AND m.rating_generation IS NOT NULL
+                ORDER BY m.timestamp, m.id LIMIT 1
+            ))";
+        }
+        sql += ", Paged AS (SELECT * FROM AccountMatches p " + orderSql +
+               " LIMIT ?" + std::to_string(pLimit) + " OFFSET ?" + std::to_string(pOffset) + ") ";
+        sql += "SELECT p.id, CAST(strftime('%s', p.timestamp) AS INTEGER), p.arena,"
+               "       p.our_score, p.their_score, p.win, p.match_guid, p.playlist_id,"
+               "       p.gamemode, p.player_count, p.total_count, p.my_team, ";
         if (hasReplays) {
             sql += "COALESCE(ru.ballchasing_url, ''), ";
         } else {
@@ -776,11 +818,14 @@ namespace database::repository {
             sql += "NULL, NULL, NULL, NULL, NULL, 0, 0, ";
         }
         if (hasAnalytics) {
-            sql += "ma.data ";
+            sql += "ma.data, ";
         } else {
-            sql += "NULL ";
+            sql += "NULL, ";
         }
-        sql += "FROM Paged p ";
+        sql += std::string("me.mmr, ") + kPreviousLegacyMmr + ", " + kJoinedRatingColumns + ", ";
+        sql += chronological ? "(p.timestamp < upgrade.timestamp OR (p.timestamp = upgrade.timestamp AND p.id < upgrade.id)) " : "0 ";
+        sql += std::string("FROM Paged p JOIN Matches m ON m.id = p.id JOIN MatchPlayers me ON me.id = p.player_row_id ") + kRatingJoin;
+        if (chronological) sql += "LEFT JOIN RatingUpgrade upgrade ON 1 ";
         if (hasReplays) {
             sql += "LEFT JOIN (SELECT match_guid, ballchasing_url FROM ReplayUploads WHERE match_guid IS NOT NULL AND match_guid != '' AND ballchasing_url IS NOT NULL AND ballchasing_url != '' GROUP BY match_guid) ru ON ru.match_guid = p.match_guid ";
         }
@@ -791,6 +836,7 @@ namespace database::repository {
         if (hasAnalytics) {
             sql += "LEFT JOIN MatchAnalytics ma ON ma.match_id = p.id ";
         }
+        sql += orderSql;
         sql += ";";
 
         {
@@ -810,29 +856,22 @@ namespace database::repository {
                 row.playlistId = stmt.IsNull(7) ? -1 : stmt.Get<int>(7);
                 row.gamemode = stmt.Get<std::string>(8);
                 row.playlist = DescribeMatchPlaylist(stmt, 8, 9, 7, row.ranked);
-                row.myMmr = stmt.Get<int>(10);
-                row.mmrEstimated = stmt.Get<int>(11) != 0;
-                if (!stmt.IsNull(12)) {
-                    row.mmrDelta = stmt.Get<int>(12);
-                }
-                if (outTotalCount == 0 && !stmt.IsNull(13)) {
-                    outTotalCount = stmt.Get<int>(13);
-                }
-                const int myTeam = stmt.Get<int>(14);
-                if (!stmt.IsNull(15)) {
-                    row.ballchasingUrl = stmt.Get<std::string>(15);
-                    row.hasBallchasing = !row.ballchasingUrl.empty();
-                }
-                if (!stmt.IsNull(16)) row.myScore = stmt.Get<int>(16);
-                if (!stmt.IsNull(17)) row.myGoals = stmt.Get<int>(17);
-                if (!stmt.IsNull(18)) row.myAssists = stmt.Get<int>(18);
-                if (!stmt.IsNull(19)) row.mySaves = stmt.Get<int>(19);
-                if (!stmt.IsNull(20)) row.myShots = stmt.Get<int>(20);
-                row.mvp = stmt.Get<int>(21) != 0;
-                row.overtime = stmt.Get<int>(22) != 0;
+                if (outTotalCount == 0) outTotalCount = stmt.Get<int>(10);
+                const int myTeam = stmt.Get<int>(11);
+                row.ballchasingUrl = stmt.Get<std::string>(12);
+                row.hasBallchasing = !row.ballchasingUrl.empty();
+                SetMatchRating(row, stmt, 21, 22, 23);
+                row.beforeRatingUpgrade = stmt.Get<bool>(35);
+                if (!stmt.IsNull(13)) row.myScore = stmt.Get<int>(13);
+                if (!stmt.IsNull(14)) row.myGoals = stmt.Get<int>(14);
+                if (!stmt.IsNull(15)) row.myAssists = stmt.Get<int>(15);
+                if (!stmt.IsNull(16)) row.mySaves = stmt.Get<int>(16);
+                if (!stmt.IsNull(17)) row.myShots = stmt.Get<int>(17);
+                row.mvp = stmt.Get<int>(18) != 0;
+                row.overtime = stmt.Get<int>(19) != 0;
 
-                if (!stmt.IsNull(23)) {
-                    std::string analyticsData = stmt.Get<std::string>(23);
+                if (!stmt.IsNull(20)) {
+                    std::string analyticsData = stmt.Get<std::string>(20);
                     auto parsed = nlohmann::json::parse(analyticsData, nullptr, false);
                     if (!parsed.is_discarded()) {
                         if (auto analytics = MatchAnalyticsFromJson(parsed)) {
@@ -1000,13 +1039,13 @@ namespace database::repository {
         if (matchId <= 0) return false;
 
         const char* matchSql = R"(
-        SELECT id, timestamp, CAST(strftime('%s', timestamp) AS INTEGER), arena,
-               our_score, their_score, win, match_guid, playlist_id, gamemode, player_count
+        SELECT id, CAST(strftime('%s', timestamp) AS INTEGER), arena,
+               our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, rating_owner
         FROM Matches
-        WHERE id = ?1;
+        WHERE id = ?1 AND COALESCE(result_pending, 0) = 0;
     )";
 
-        std::string rawTimestamp;
+        std::string ratingOwner;
         {
             sqlite::Statement matchStmt(db, matchSql);
             matchStmt.Bind(1, matchId);
@@ -1017,16 +1056,16 @@ namespace database::repository {
 
             outDetail.found = true;
             outDetail.matchId = matchStmt.Get<int64_t>(0);
-            rawTimestamp = matchStmt.Get<std::string>(1);
-            outDetail.timestampUnix = matchStmt.Get<int64_t>(2);
-            outDetail.arena = matchStmt.Get<std::string>(3);
-            outDetail.ourScore = matchStmt.Get<int>(4);
-            outDetail.theirScore = matchStmt.Get<int>(5);
-            outDetail.win = matchStmt.Get<int>(6) != 0;
-            outDetail.matchGuid = matchStmt.Get<std::string>(7);
-            outDetail.playlistId = matchStmt.IsNull(8) ? -1 : matchStmt.Get<int>(8);
-            outDetail.gamemode = matchStmt.Get<std::string>(9);
-            outDetail.playlist = DescribeMatchPlaylist(matchStmt, 9, 10, 8, outDetail.ranked);
+            outDetail.timestampUnix = matchStmt.Get<int64_t>(1);
+            outDetail.arena = matchStmt.Get<std::string>(2);
+            outDetail.ourScore = matchStmt.Get<int>(3);
+            outDetail.theirScore = matchStmt.Get<int>(4);
+            outDetail.win = matchStmt.Get<int>(5) != 0;
+            outDetail.matchGuid = matchStmt.Get<std::string>(6);
+            outDetail.playlistId = matchStmt.IsNull(7) ? -1 : matchStmt.Get<int>(7);
+            outDetail.gamemode = matchStmt.Get<std::string>(8);
+            outDetail.playlist = DescribeMatchPlaylist(matchStmt, 8, 9, 7, outDetail.ranked);
+            ratingOwner = matchStmt.Get<std::string>(10);
         }
 
         if (!outDetail.matchGuid.empty() && db.TableExists("ReplayUploads")) {
@@ -1110,27 +1149,16 @@ namespace database::repository {
         }
 
         const std::string tierKey = TierPlaylistKey(outDetail.playlistId, outDetail.gamemode);
-        std::string playersSql;
+        std::string playersSql = std::string("SELECT me.primary_id, me.name, COALESCE(me.team, 0),"
+                                             "me.mmr, COALESCE(me.is_opponent, 0), ") +
+                                 kJoinedRatingColumns;
         if (hasStats) {
-            playersSql = R"(
-            SELECT mp.primary_id, mp.name, COALESCE(mp.team, 0), COALESCE(mp.mmr, 0),
-                   COALESCE(mp.mmr_estimated, 0), COALESCE(mp.is_opponent, 0),
-                   mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,
-                   mps.touches, mps.car_touches, mps.max_goal_speed, mps.fastest_goal_time
-            FROM MatchPlayers mp
-            LEFT JOIN MatchPlayerStats mps ON mps.match_id = mp.match_id AND mps.primary_id = mp.primary_id
-            WHERE mp.match_id = ?1
-            ORDER BY COALESCE(mp.is_opponent, 0) ASC, mp.id ASC;
-        )";
-        } else {
-            playersSql = R"(
-            SELECT mp.primary_id, mp.name, COALESCE(mp.team, 0), COALESCE(mp.mmr, 0),
-                   COALESCE(mp.mmr_estimated, 0), COALESCE(mp.is_opponent, 0)
-            FROM MatchPlayers mp
-            WHERE mp.match_id = ?1
-            ORDER BY COALESCE(mp.is_opponent, 0) ASC, mp.id ASC;
-        )";
+            playersSql += ", mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,"
+                          "mps.touches, mps.car_touches, mps.max_goal_speed, mps.fastest_goal_time";
         }
+        playersSql += std::string(" FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id ") + kRatingJoin;
+        if (hasStats) playersSql += " LEFT JOIN MatchPlayerStats mps ON mps.match_id = me.match_id AND mps.primary_id = me.primary_id";
+        playersSql += " WHERE me.match_id = ?1 ORDER BY COALESCE(me.is_opponent, 0), me.id;";
 
         std::vector<MatchDetailPlayer> allPlayers;
         {
@@ -1143,25 +1171,28 @@ namespace database::repository {
                 p.name = playerStmt.Get<std::string>(1);
                 p.platform = PlatformFromPrimaryId(p.primaryId);
                 p.team = playerStmt.Get<int>(2);
-                p.mmr = playerStmt.Get<int>(3);
-                p.mmrEstimated = playerStmt.Get<int>(4) != 0;
-                p.isOpponent = playerStmt.Get<int>(5) != 0;
+                p.isOpponent = playerStmt.Get<int>(4) != 0;
+                if (playerStmt.IsNull(5)) {
+                    p.mmr = AdaptLegacyRating({}, playerStmt.Get<std::optional<int>>(3)).after.value_or(0);
+                    p.mmrStatus = HistoryRatingStatus::Legacy;
+                } else if (const auto native = MatchRatingAttributions::ReadJoined(playerStmt, 5)) {
+                    p.mmr = native->pre.mmr.value_or(0);
+                    p.mmrStatus = SideStatus(native->pre);
+                }
                 p.tier = RankTiers::GetRankTierForPlaylistMmr(tierKey, p.mmr);
-                if (hasStats && !playerStmt.IsNull(6)) {
+                if (hasStats && !playerStmt.IsNull(17)) {
                     p.hasStats = true;
                     outDetail.hasPlayerStats = true;
-                    if (!playerStmt.IsNull(7)) p.score = playerStmt.Get<int>(7);
-                    if (!playerStmt.IsNull(8)) p.goals = playerStmt.Get<int>(8);
-                    if (!playerStmt.IsNull(9)) p.assists = playerStmt.Get<int>(9);
-                    if (!playerStmt.IsNull(10)) p.saves = playerStmt.Get<int>(10);
-                    if (!playerStmt.IsNull(11)) p.shots = playerStmt.Get<int>(11);
-                    if (!playerStmt.IsNull(12)) p.demos = playerStmt.Get<int>(12);
-                    if (!playerStmt.IsNull(13)) p.touches = playerStmt.Get<int>(13);
-                    if (!playerStmt.IsNull(14)) p.carTouches = playerStmt.Get<int>(14);
-                    if (!playerStmt.IsNull(15))
-                        p.maxGoalSpeed = static_cast<float>(playerStmt.Get<double>(15));
-                    if (!playerStmt.IsNull(16))
-                        p.fastestGoalTime = static_cast<float>(playerStmt.Get<double>(16));
+                    p.score = playerStmt.Get<std::optional<int>>(18);
+                    p.goals = playerStmt.Get<std::optional<int>>(19);
+                    p.assists = playerStmt.Get<std::optional<int>>(20);
+                    p.saves = playerStmt.Get<std::optional<int>>(21);
+                    p.shots = playerStmt.Get<std::optional<int>>(22);
+                    p.demos = playerStmt.Get<std::optional<int>>(23);
+                    p.touches = playerStmt.Get<std::optional<int>>(24);
+                    p.carTouches = playerStmt.Get<std::optional<int>>(25);
+                    p.maxGoalSpeed = playerStmt.Get<std::optional<float>>(26);
+                    p.fastestGoalTime = playerStmt.Get<std::optional<float>>(27);
                 }
                 allPlayers.push_back(std::move(p));
             }
@@ -1177,6 +1208,8 @@ namespace database::repository {
         std::string resolvedAccount;
         if (hasPlayerInMatch(accountPrimaryId)) {
             resolvedAccount = accountPrimaryId;
+        } else if (hasPlayerInMatch(ratingOwner)) {
+            resolvedAccount = std::move(ratingOwner);
         }
 
         if (resolvedAccount.empty()) {
@@ -1198,12 +1231,7 @@ namespace database::repository {
 
         for (auto& p : allPlayers) {
             p.isMe = (!resolvedAccount.empty() && p.primaryId == resolvedAccount);
-            if (p.isMe) {
-                outDetail.mmrEstimated = p.mmrEstimated;
-                if (p.mmr > 0) {
-                    outDetail.mmrAfter = p.mmr;
-                }
-            } else if (!resolvedAccount.empty() && !p.primaryId.empty() && p.primaryId.rfind("Unknown|", 0) != 0) {
+            if (!p.isMe && !resolvedAccount.empty() && !p.primaryId.empty() && p.primaryId.rfind("Unknown|", 0) != 0) {
                 auto records = QueryEncounterRecords(db, resolvedAccount, p.primaryId, matchId);
                 if (!records) throw std::runtime_error("Couldn't load match encounter records.");
                 p.encounter = records->empty() ? PersonRecord{.primaryId = p.primaryId, .name = p.name}
@@ -1218,35 +1246,13 @@ namespace database::repository {
         }
 
         if (!resolvedAccount.empty()) {
-            const std::string partitionKey = !outDetail.gamemode.empty()
-                                                 ? outDetail.gamemode
-                                                 : (outDetail.playlistId >= 0 ? std::to_string(outDetail.playlistId) : "");
-            const char* prevSql = R"(
-            SELECT me.mmr
-            FROM MatchPlayers me
-            JOIN Matches m ON m.id = me.match_id
-            WHERE me.primary_id = ?1
-              AND COALESCE(m.result_pending, 0) = 0
-              AND COALESCE(NULLIF(m.gamemode, ''), CAST(m.playlist_id AS TEXT), '') = ?2
-              AND me.mmr > 0
-              AND (m.timestamp < ?3 OR (m.timestamp = ?3 AND m.id < ?4))
-            ORDER BY m.timestamp DESC, m.id DESC
-            LIMIT 1;
-        )";
-            sqlite::Statement prevStmt(db, prevSql);
-            prevStmt.Bind(1, resolvedAccount);
-            prevStmt.Bind(2, partitionKey);
-            prevStmt.Bind(3, rawTimestamp);
-            prevStmt.Bind(4, matchId);
-            if (prevStmt.Step()) {
-                const int prevMmr = prevStmt.Get<int>(0);
-                if (prevMmr > 0) {
-                    outDetail.mmrBefore = prevMmr;
-                    if (outDetail.mmrAfter.has_value()) {
-                        outDetail.mmrDelta = *outDetail.mmrAfter - prevMmr;
-                    }
-                }
-            }
+            const std::string ratingSql = "WITH " + LegacyRatings("?2") + " SELECT me.mmr, " + kPreviousLegacyMmr + ", " +
+                                          kJoinedRatingColumns + " FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id " +
+                                          kRatingJoin + " WHERE me.match_id = ?1 AND me.primary_id = ?2 ORDER BY me.id LIMIT 1;";
+            sqlite::Statement ratingStmt(db, ratingSql);
+            ratingStmt.Bind(1, matchId);
+            ratingStmt.Bind(2, resolvedAccount);
+            if (ratingStmt.Step()) SetMatchRating(outDetail, ratingStmt, 0, 1, 2);
         }
 
         return true;

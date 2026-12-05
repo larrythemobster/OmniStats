@@ -3,11 +3,15 @@
 #include "../TestWait.hpp"
 #include "database/DatabaseManager.hpp"
 #include "TempDirectory.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
+#include "database/sqlite/Connection.hpp"
+#include "database/sqlite/Statement.hpp"
 
 #include <array>
 #include <future>
 #include <latch>
 
+#include <tuple>
 namespace {
     using namespace std::chrono_literals;
     using database::ReadState;
@@ -90,7 +94,7 @@ TEST_F(HistoryReadModels, SupersededPageNeverPublishesWhileLatestQueryIsPaused) 
 
 TEST_F(HistoryReadModels, SupersededDetailDoesNotPublishForPriorMatchOrAccount) {
     auto& detail = db.MatchDetailModel();
-    PauseReads reads(db.GetRawDb(), "WHERE id = ?1;");
+    PauseReads reads(db.GetRawDb(), "WHERE id = ?1 AND COALESCE(result_pending, 0) = 0;");
     detail.Use({1, "Steam|A"});
     const bool began = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     detail.Use({2, "Steam|A"});
@@ -109,6 +113,7 @@ TEST_F(HistoryReadModels, SupersededDetailDoesNotPublishForPriorMatchOrAccount) 
     EXPECT_EQ(ready->matchGuid, "second");
     EXPECT_EQ(ready->accountPrimaryId, "Steam|B");
     EXPECT_EQ(ready->mmrAfter, 1300);
+    EXPECT_EQ(ready->mmrAfterStatus, HistoryRatingStatus::Legacy);
 }
 
 TEST_F(HistoryReadModels, SqlErrorsDoNotPublishEmptyPagesOrPartialDetailsAndRecoverOnSameKey) {
@@ -134,6 +139,7 @@ TEST_F(HistoryReadModels, SqlErrorsDoNotPublishEmptyPagesOrPartialDetailsAndReco
     }));
     EXPECT_EQ(page.Read().value->total, 2);
     EXPECT_EQ(detail.Read().value->mmrAfter, 1190);
+    EXPECT_EQ(detail.Read().value->mmrAfterStatus, HistoryRatingStatus::Legacy);
 }
 
 TEST_F(HistoryReadModels, NoMatchesAndMissingGuidAreReady) {
@@ -164,6 +170,7 @@ TEST_F(HistoryReadModels, MatchSaveReloadsTheSamePageAndPriorMmrWithoutEmptyingE
     match.myTeam = match.winnerTeam = 0;
     match.validResult = true;
     match.endedAtUnixMs = 1'767'268'800'000LL;
+    match.ratingCapture = MatchRatingCapture{"native-insert", 1};
     match.myPrimaryId = "Steam|A";
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1225};
 
@@ -183,7 +190,7 @@ TEST_F(HistoryReadModels, MatchSaveReloadsTheSamePageAndPriorMmrWithoutEmptyingE
     ASSERT_EQ(page.Read().value->rows.size(), 3u);
     EXPECT_EQ(page.Read().value->rows[1].matchGuid, "inserted-between");
     EXPECT_EQ(detail.Read().value->matchGuid, "second");
-    EXPECT_EQ(detail.Read().value->mmrBefore, 1225);
+    EXPECT_EQ(detail.Read().value->mmrBefore, 1200);
 }
 
 TEST_F(HistoryReadModels, MmrAndReplayLinksReloadBothSlotsButUploadStatusDoesNot) {
@@ -237,7 +244,7 @@ TEST_F(HistoryReadModels, PendingMatchInsertAndVoidReloadOnlyDetailsUntilConfirm
     db.SaveMatch(match);
     ASSERT_TRUE(WaitForTestCondition(ready));
     EXPECT_EQ(page.Read().value, initialPage);
-    EXPECT_TRUE(detail.Read().value->found);
+    EXPECT_FALSE(detail.Read().value->found);
 
     match.resultPending = match.validResult = false;
     db.SaveMatch(match);
@@ -283,4 +290,122 @@ TEST_F(HistoryReadModels, ReplayOnlyMergeReloadsHistoryEvenWithoutNewMatches) {
     ASSERT_TRUE(WaitForTestCondition(ready));
     EXPECT_EQ(page.Read().value->rows.front().ballchasingUrl, url);
     EXPECT_EQ(detail.Read().value->ballchasingUrl, url);
+}
+
+TEST_F(HistoryReadModels, NativeSidesOwnTheDeltaAndRosterUsesPre) {
+    using namespace database::repository;
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, rating_generation, rating_owner, rating_order, playlist_id, gamemode, win)
+        VALUES (3, '2026-01-03 00:00:00', 'generation', 'Steam|A', 1, 11, '2v2', 1),
+               (4, '2026-01-04 00:00:00', 'generation', 'Steam|A', 2, 11, '2v2', 1),
+               (5, '2026-01-05 00:00:00', 'generation', 'Steam|A', 3, 11, '2v2', 1),
+               (6, '2026-01-06 00:00:00', 'generation', 'Steam|A', 4, 11, '2v2', 1);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, name, team, mmr)
+        VALUES (10, 3, 'Steam|A', 'A', 0, 800),
+               (11, 4, 'Steam|A', 'A', 0, 800),
+               (12, 5, 'Steam|A', 'A', 0, 800),
+               (13, 6, 'Steam|A', 'A', 0, 800);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    const auto observed = [](int mmr, int count, int64_t time) {
+        return RatingSide{RatingSideState::Observed, mmr,
+                          RatingEvidence{"Tracker", time, count, "2v2", time, time}};
+    };
+    const auto pre = observed(1400, 12, 1'767'441'599'000);
+    const auto post = observed(1400, 13, 1'767'441'600'000);
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    MatchRatingAttributions ratings(conn);
+    ratings.Insert(10, {.ratingKey = "2v2", .segment = "one", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = pre, .post = post});
+    ratings.Insert(11, {.ratingKey = "2v2", .segment = "one", .ordinal = 2, .coverage = RatingCoverage::Open, .pre = post, .post = {RatingSideState::Estimated, 1409}});
+    ratings.Insert(12, {.ratingKey = "2v2", .segment = "break", .ordinal = 1, .coverage = RatingCoverage::ClosedGap, .pre = post, .post = {RatingSideState::Estimated, 1450}});
+    ratings.Insert(13, {.ratingKey = "2v2", .segment = "open", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = post});
+
+    for (auto [id, preMmr, postMmr, delta, quality] :
+         {std::tuple<int, std::optional<int>, std::optional<int>, std::optional<int>, HistoryRatingStatus>{
+              3, 1400, 1400, 0, HistoryRatingStatus::Observed},
+          {4, 1400, 1409, 9, HistoryRatingStatus::Estimated},
+          {5, 1400, 1450, {}, HistoryRatingStatus::Unknown},
+          {6, 1400, {}, {}, HistoryRatingStatus::Unknown}}) {
+        SCOPED_TRACE(id);
+        MatchDetail detail;
+        ASSERT_TRUE(db.GetMatchDetail(id, detail, "Steam|A"));
+        EXPECT_EQ(detail.mmrBefore, preMmr);
+        EXPECT_EQ(detail.mmrAfter, postMmr);
+        EXPECT_EQ(detail.mmrDelta, delta);
+        EXPECT_EQ(detail.mmrDeltaStatus, quality);
+        ASSERT_EQ(detail.ourTeam.size(), 1u);
+        EXPECT_EQ(detail.ourTeam[0].mmr, preMmr.value_or(0));
+        EXPECT_EQ(detail.ourTeam[0].mmrStatus, HistoryRatingStatus::Observed);
+    }
+
+    std::vector<MatchRow> rows;
+    int total = 0;
+    db.QueryMatches({.account = "Steam|A"}, rows, total);
+    ASSERT_EQ(rows.size(), 6u);
+    EXPECT_EQ(rows[2].mmrDelta, 9);
+    EXPECT_EQ(rows[2].mmrDeltaStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(rows[3].mmrDelta, 0);
+    EXPECT_EQ(rows[3].mmrDeltaStatus, HistoryRatingStatus::Observed);
+    EXPECT_EQ(rows[4].mmrDelta, -10);
+    EXPECT_EQ(rows[4].mmrDeltaStatus, HistoryRatingStatus::Legacy);
+}
+
+TEST_F(HistoryReadModels, DeltaSortingWorksWithAnActiveStatement) {
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    database::sqlite::Statement active(conn, "SELECT id FROM Matches ORDER BY id");
+    ASSERT_TRUE(active.Step());
+
+    int total = 0;
+    std::vector<MatchRow> rows;
+    db.QueryMatches({.account = "Steam|A", .limit = 1, .sort = MatchQuery::Sort::BiggestLoss}, rows, total);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(total, 2);
+    EXPECT_EQ(rows.front().mmrDelta, -10);
+    EXPECT_TRUE(active.Step());
+}
+
+TEST_F(HistoryReadModels, ANewerLegacyImportDoesNotMoveTheRatingUpgrade) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, match_guid, gamemode, win, rating_generation)
+        VALUES (3, '2026-01-03 00:00:00', 'upgrade', '2v2', 1, 'new-client'),
+               (4, '2026-01-04 00:00:00', 'late-import', '2v2', 1, NULL);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, mmr)
+        VALUES (10, 3, 'Steam|A', 800), (11, 4, 'Steam|A', 1195);
+        INSERT INTO MatchRatingAttributions(player_row_id, rating_key, pre_state, post_state)
+        VALUES (10, '2v2', 0, 0);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    int total = 0;
+    std::vector<MatchRow> rows;
+    db.QueryMatches({.account = "Steam|A", .limit = 3}, rows, total);
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_EQ(rows[0].matchGuid, "late-import");
+    EXPECT_EQ(rows[0].mmrDelta, 5);
+    EXPECT_EQ(rows[0].mmrDeltaStatus, HistoryRatingStatus::Legacy);
+    EXPECT_FALSE(rows[0].beforeRatingUpgrade);
+    EXPECT_EQ(rows[1].matchGuid, "upgrade");
+    EXPECT_FALSE(rows[1].beforeRatingUpgrade);
+    EXPECT_EQ(rows[2].matchGuid, "second");
+    EXPECT_TRUE(rows[2].beforeRatingUpgrade);
+}
+
+TEST_F(HistoryReadModels, LegacyDeltaUsesStoredModeRatherThanPlaylist) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        UPDATE Matches SET gamemode = '', playlist_id = CASE id WHEN 1 THEN 10 ELSE 11 END;
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    int total = 0;
+    std::vector<MatchRow> rows;
+    db.QueryMatches({.account = "Steam|A", .limit = 1, .sort = MatchQuery::Sort::BiggestLoss}, rows, total);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows.front().matchId, 2);
+    EXPECT_EQ(rows.front().mmrDelta, -10);
+    MatchDetail detail;
+    ASSERT_TRUE(db.GetMatchDetail(2, detail, "Steam|A"));
+    EXPECT_EQ(detail.mmrDelta, -10);
 }

@@ -35,6 +35,10 @@ struct HistoryMatchRow {
     Rml::String playlist;
     Rml::String score;
     Rml::String mmr_delta;
+    Rml::String mmr_tooltip;
+    Rml::String mmr_before;
+    Rml::String mmr_after;
+    bool upgrade_divider = false;
     int mmr_tone = 0;
     Rml::String stat_line;
     std::vector<HistoryMatchBadge> badges;
@@ -51,6 +55,7 @@ struct HistoryDetailPlayerRow {
     Rml::String platform_class;
     bool is_me = false;
     Rml::String mmr;
+    bool legacy_mmr = false;
     Rml::String tier;
     Rml::String tier_color;
     // Both relationships from other saved matches, e.g. "With 3-1 · Vs 2-0".
@@ -280,6 +285,7 @@ class HistoryView {
     Rml::String m_detailArena;
     Rml::String m_detailTime;
     Rml::String m_detailMmrChange;
+    bool m_detailLegacyMmr = false;
     int m_detailMmrTone = 0;
     Rml::String m_detailDuration;
     Rml::String m_detailV1Note;

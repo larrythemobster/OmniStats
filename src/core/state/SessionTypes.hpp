@@ -180,6 +180,11 @@ struct MatchQuery {
     bool operator==(const MatchQuery&) const = default;
 };
 
+enum class HistoryRatingStatus { Unknown,
+                                 Estimated,
+                                 Observed,
+                                 Legacy };
+
 struct MatchRow {
     int64_t matchId = 0;
     std::string matchGuid;
@@ -191,9 +196,13 @@ struct MatchRow {
     bool win = false;
     int ourScore = 0;
     int theirScore = 0;
-    int myMmr = 0;
-    bool mmrEstimated = false;
+    std::optional<int> mmrBefore;
+    std::optional<int> mmrAfter;
+    HistoryRatingStatus mmrBeforeStatus = HistoryRatingStatus::Unknown;
+    HistoryRatingStatus mmrAfterStatus = HistoryRatingStatus::Unknown;
     std::optional<int> mmrDelta;
+    HistoryRatingStatus mmrDeltaStatus = HistoryRatingStatus::Unknown;
+    bool beforeRatingUpgrade = false;
     std::string arena;
     std::vector<std::string> teammates;
     bool hasBallchasing = false;
@@ -217,7 +226,7 @@ struct MatchDetailPlayer {
     bool isOpponent = false;
     bool isMe = false;
     int mmr = 0;
-    bool mmrEstimated = false;
+    HistoryRatingStatus mmrStatus = HistoryRatingStatus::Unknown;
     std::string tier = "Unranked";
     bool hasStats = false;
     std::optional<int> score;
@@ -259,7 +268,9 @@ struct MatchDetail {
     std::optional<int> mmrBefore;
     std::optional<int> mmrAfter;
     std::optional<int> mmrDelta;
-    bool mmrEstimated = false;
+    HistoryRatingStatus mmrBeforeStatus = HistoryRatingStatus::Unknown;
+    HistoryRatingStatus mmrAfterStatus = HistoryRatingStatus::Unknown;
+    HistoryRatingStatus mmrDeltaStatus = HistoryRatingStatus::Unknown;
     bool hasPlayerStats = false;
     bool hasLocalStats = false;
     std::optional<float> durationSeconds;

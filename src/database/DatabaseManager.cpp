@@ -2,6 +2,7 @@
 #include "DatabaseDetail.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
 #include "database/repository/Migrations.hpp"
 #include "database/repository/DejaVuImporter.hpp"
 #include "database/repository/PlayerNotesRepository.hpp"
@@ -115,6 +116,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
 
     try {
         m_db = database::sqlite::Connection::Open(dbPath);
+        repository::RegisterMatchRatingDelta(m_db);
     } catch (const std::exception& e) {
         m_initializationError = std::string("The database file could not be opened: ") + e.what();
         std::cerr << "[Database] Failed to open SQLite database: " << e.what() << "\n";

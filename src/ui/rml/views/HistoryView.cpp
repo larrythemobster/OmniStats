@@ -137,6 +137,33 @@ namespace {
         return buf;
     }
 
+    constexpr auto kLegacyRatingTooltip = "Recorded by older versions";
+
+    std::string FormatRating(int value, HistoryRatingStatus status) {
+        return (status == HistoryRatingStatus::Estimated ? "~" : "") + std::to_string(value);
+    }
+
+    template <typename Match>
+    std::string FormatRatingSides(const Match& match) {
+        const auto before = match.mmrBefore;
+        const auto after = match.mmrAfter;
+        if (match.mmrAfterStatus == HistoryRatingStatus::Legacy && !match.mmrDelta) {
+            return after ? FormatRating(*after, match.mmrAfterStatus) : std::string{};
+        }
+        if (before && after) {
+            return FormatRating(*before, match.mmrBeforeStatus) + " -> " + FormatRating(*after, match.mmrAfterStatus);
+        }
+        if (before) return "Pre: " + FormatRating(*before, match.mmrBeforeStatus);
+        if (after) return "Post: " + FormatRating(*after, match.mmrAfterStatus);
+        return {};
+    }
+
+    template <typename Match>
+    std::string FormatRatingDelta(const Match& match) {
+        if (!match.mmrDelta) return "--";
+        return (match.mmrDeltaStatus == HistoryRatingStatus::Estimated ? "~" : "") + SignedDelta(*match.mmrDelta);
+    }
+
     HistoryDetailPlayerRow FormatDetailPlayer(const MatchDetailPlayer& p,
                                               const MatchAnalytics* analytics = nullptr,
                                               const std::unordered_set<std::string>* notedKeys = nullptr,
@@ -152,7 +179,8 @@ namespace {
         }
         row.is_me = p.isMe;
         if (p.mmr > 0) {
-            row.mmr = (p.mmrEstimated ? "~" : "") + std::to_string(p.mmr);
+            row.mmr = FormatRating(p.mmr, p.mmrStatus);
+            row.legacy_mmr = p.mmrStatus == HistoryRatingStatus::Legacy;
         } else {
             row.mmr = "--";
         }
@@ -232,6 +260,10 @@ bool HistoryView::Create(Rml::Context* context) {
         row.RegisterMember("playlist", &HistoryMatchRow::playlist);
         row.RegisterMember("score", &HistoryMatchRow::score);
         row.RegisterMember("mmr_delta", &HistoryMatchRow::mmr_delta);
+        row.RegisterMember("mmr_tooltip", &HistoryMatchRow::mmr_tooltip);
+        row.RegisterMember("mmr_before", &HistoryMatchRow::mmr_before);
+        row.RegisterMember("mmr_after", &HistoryMatchRow::mmr_after);
+        row.RegisterMember("upgrade_divider", &HistoryMatchRow::upgrade_divider);
         row.RegisterMember("mmr_tone", &HistoryMatchRow::mmr_tone);
         row.RegisterMember("stat_line", &HistoryMatchRow::stat_line);
         row.RegisterMember("badges", &HistoryMatchRow::badges);
@@ -249,6 +281,7 @@ bool HistoryView::Create(Rml::Context* context) {
         player.RegisterMember("platform_class", &HistoryDetailPlayerRow::platform_class);
         player.RegisterMember("is_me", &HistoryDetailPlayerRow::is_me);
         player.RegisterMember("mmr", &HistoryDetailPlayerRow::mmr);
+        player.RegisterMember("legacy_mmr", &HistoryDetailPlayerRow::legacy_mmr);
         player.RegisterMember("tier", &HistoryDetailPlayerRow::tier);
         player.RegisterMember("tier_color", &HistoryDetailPlayerRow::tier_color);
         player.RegisterMember("encounter", &HistoryDetailPlayerRow::encounter);
@@ -379,6 +412,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("detail_arena", &m_detailArena);
     constructor.Bind("detail_time", &m_detailTime);
     constructor.Bind("detail_mmr_change", &m_detailMmrChange);
+    constructor.Bind("detail_legacy_mmr", &m_detailLegacyMmr);
     constructor.Bind("detail_mmr_tone", &m_detailMmrTone);
     constructor.Bind("detail_duration", &m_detailDuration);
     constructor.Bind("detail_v1_note", &m_detailV1Note);
@@ -732,6 +766,7 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
     m_totalCount = totalCount;
     m_rows.clear();
     m_rows.reserve(rows.size());
+    bool previousBeforeUpgrade = !rows.empty() && rows.front().beforeRatingUpgrade;
     for (const auto& src : rows) {
         HistoryMatchRow row;
         row.match_id = std::to_string(src.matchId);
@@ -739,13 +774,17 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         row.win = src.win;
         row.playlist = ShortPlaylistBadge(src);
         row.score = std::to_string(src.ourScore) + "-" + std::to_string(src.theirScore);
-        if (src.mmrDelta.has_value()) {
-            row.mmr_delta = SignedDelta(*src.mmrDelta);
-            row.mmr_tone = DeltaTone(*src.mmrDelta);
-        } else {
-            row.mmr_delta = "--";
-            row.mmr_tone = 0;
+        row.mmr_delta = FormatRatingDelta(src);
+        if (src.mmrDelta) row.mmr_tone = DeltaTone(*src.mmrDelta);
+        const bool legacy = src.mmrAfterStatus == HistoryRatingStatus::Legacy;
+        if (legacy && src.mmrAfter) row.mmr_tooltip = kLegacyRatingTooltip;
+        if (!legacy && (src.mmrBefore || src.mmrAfter)) {
+            row.mmr_before = src.mmrBefore ? FormatRating(*src.mmrBefore, src.mmrBeforeStatus) : "--";
+            row.mmr_after = src.mmrAfter ? FormatRating(*src.mmrAfter, src.mmrAfterStatus) : "--";
+            row.mmr_tooltip = FormatRatingSides(src);
         }
+        row.upgrade_divider = previousBeforeUpgrade != src.beforeRatingUpgrade;
+        previousBeforeUpgrade = src.beforeRatingUpgrade;
 
         if (src.myGoals.has_value() || src.myAssists.has_value() || src.mySaves.has_value() ||
             src.myShots.has_value()) {
@@ -842,6 +881,7 @@ void HistoryView::RebuildDetail() {
         m_detailArena.clear();
         m_detailTime.clear();
         m_detailMmrChange.clear();
+        m_detailLegacyMmr = false;
         m_detailMmrTone = 0;
         m_detailDuration.clear();
         m_detailV1Note.clear();
@@ -857,18 +897,10 @@ void HistoryView::RebuildDetail() {
         m_detailArena = d.arena.empty() ? "Unknown Arena" : d.arena;
         m_detailTime = FormatDateTime(d.timestampUnix);
 
-        if (d.mmrBefore.has_value() && d.mmrAfter.has_value()) {
-            const int delta = *d.mmrAfter - *d.mmrBefore;
-            m_detailMmrChange = std::to_string(*d.mmrBefore) + " -> " + std::to_string(*d.mmrAfter) +
-                                " (" + SignedDelta(delta) + ")";
-            m_detailMmrTone = DeltaTone(delta);
-        } else if (d.mmrAfter.has_value()) {
-            m_detailMmrChange = (d.mmrEstimated ? "~" : "") + std::to_string(*d.mmrAfter);
-            m_detailMmrTone = 0;
-        } else {
-            m_detailMmrChange.clear();
-            m_detailMmrTone = 0;
-        }
+        m_detailMmrChange = FormatRatingSides(d);
+        if (d.mmrDelta) m_detailMmrChange += " (" + FormatRatingDelta(d) + ")";
+        m_detailMmrTone = d.mmrDelta ? DeltaTone(*d.mmrDelta) : 0;
+        m_detailLegacyMmr = !m_detailMmrChange.empty() && d.mmrAfterStatus == HistoryRatingStatus::Legacy;
 
         m_detailDuration = FormatDurationAndOvertime(d.durationSeconds, d.overtimeSeconds);
         m_hasV1Note = !d.hasPlayerStats;
@@ -1398,7 +1430,7 @@ void HistoryView::RebuildDetail() {
 
     for (const char* name : {
              "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_score",
-             "detail_playlist", "detail_arena", "detail_time", "detail_mmr_change", "detail_mmr_tone",
+             "detail_playlist", "detail_arena", "detail_time", "detail_mmr_change", "detail_mmr_tone", "detail_legacy_mmr",
              "detail_duration", "detail_v1_note", "detail_our_team", "detail_their_team",
              "has_v1_note",
              "detail_ballchasing_url", "detail_story_lines", "timeline_has_data", "timeline_windows",

@@ -1,8 +1,10 @@
 #include "MatchRatingAttributions.hpp"
 
+#include "database/sqlite/Connection.hpp"
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace database::repository {
@@ -73,20 +75,21 @@ namespace database::repository {
             return e;
         }
 
-        std::optional<RatingSide> ReadSide(const sqlite::Statement& stmt, int column, bool isPre) {
+        template <typename Values>
+        std::optional<RatingSide> ReadSide(const Values& stmt, int column, bool isPre) {
             if (stmt.ColumnType(column) != SQLITE_INTEGER) return {};
-            const auto state = stmt.Get<int64_t>(column);
+            const auto state = stmt.template Get<int64_t>(column);
             if (state < 0 || state > static_cast<int>(RatingSideState::Observed)) return {};
             RatingSide side{.state = static_cast<RatingSideState>(state)};
             if (!stmt.IsNull(column + 1)) {
                 if (stmt.ColumnType(column + 1) != SQLITE_INTEGER) return {};
-                const int64_t mmr = stmt.Get<int64_t>(column + 1);
+                const int64_t mmr = stmt.template Get<int64_t>(column + 1);
                 if (mmr <= 0 || mmr > (std::numeric_limits<int>::max)()) return {};
                 side.mmr = static_cast<int>(mmr);
             }
             if (!stmt.IsNull(column + 2)) {
                 if (stmt.ColumnType(column + 2) != SQLITE_TEXT) return {};
-                side.evidence = DecodeEvidence(stmt.Get<std::string>(column + 2));
+                side.evidence = DecodeEvidence(stmt.template Get<std::string>(column + 2));
                 if (!side.evidence) return {};
             }
             if (!ValidSide(side, isPre)) return {};
@@ -101,6 +104,79 @@ namespace database::repository {
             else
                 stmt.BindNull(index + 2);
         }
+
+        std::optional<RatingDelta> Subtract(std::optional<int> before, std::optional<int> after, bool estimated) {
+            if (!before || !after) return {};
+            return RatingDelta{*after - *before, estimated};
+        }
+
+        bool Comparable(const RatingEvidence& pre, const RatingEvidence& post) {
+            return pre.source == post.source && pre.scope == post.scope &&
+                   pre.count && post.count && *post.count - *pre.count == 1;
+        }
+
+        struct SqlValues {
+            sqlite3_value** values;
+
+            int ColumnType(int i) const {
+                return sqlite3_value_type(values[i]);
+            }
+            bool IsNull(int i) const {
+                return ColumnType(i) == SQLITE_NULL;
+            }
+
+            template <typename T>
+            T Get(int i) const {
+                if constexpr (std::is_same_v<T, std::string>) {
+                    const auto* text = reinterpret_cast<const char*>(sqlite3_value_text(values[i]));
+                    return text ? std::string(text, sqlite3_value_bytes(values[i])) : std::string{};
+                } else {
+                    return static_cast<T>(sqlite3_value_int64(values[i]));
+                }
+            }
+        };
+    }
+
+    std::optional<RatingDelta> MatchRatingDelta(const MatchRatingAttribution& row) {
+        if (!row.segment || !row.ordinal || !row.coverage || row.coverage == RatingCoverage::ClosedGap ||
+            !row.pre.mmr || !row.post.mmr) return {};
+        const bool estimated = row.pre.state == RatingSideState::Estimated || row.post.state == RatingSideState::Estimated;
+        if (!estimated &&
+            (row.coverage != RatingCoverage::Covered || !row.pre.evidence || !row.post.evidence ||
+             !Comparable(*row.pre.evidence, *row.post.evidence))) return {};
+        return Subtract(row.pre.mmr, row.post.mmr, estimated);
+    }
+
+    LegacyRating AdaptLegacyRating(std::optional<int> previous, std::optional<int> current) {
+        if (previous && *previous <= 0) previous.reset();
+        if (current && *current <= 0) current.reset();
+        return {previous, current, Subtract(previous, current, false)};
+    }
+
+    void RegisterMatchRatingDelta(sqlite::Connection& db) {
+        const auto delta = [](sqlite3_context* context, int, sqlite3_value** args) {
+            try {
+                const SqlValues values{args};
+                std::optional<RatingDelta> result;
+                if (values.IsNull(0)) {
+                    result = AdaptLegacyRating(values.Get<int>(10), values.Get<int>(11)).delta;
+                } else if (auto pre = ReadSide(values, 4, true), post = ReadSide(values, 7, false); pre && post) {
+                    MatchRatingAttribution row;
+                    if (!values.IsNull(1)) row.segment = values.Get<std::string>(1);
+                    if (!values.IsNull(2)) row.ordinal = values.Get<int64_t>(2);
+                    if (!values.IsNull(3)) row.coverage = static_cast<RatingCoverage>(values.Get<int>(3));
+                    row.pre = std::move(*pre);
+                    row.post = std::move(*post);
+                    result = MatchRatingDelta(row);
+                }
+                if (result) sqlite3_result_int(context, result->value);
+            } catch (const std::bad_alloc&) {
+                sqlite3_result_error_nomem(context);
+            }
+        };
+        const int result = sqlite3_create_function_v2(db.Handle(), "match_rating_delta", 12, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+                                                      nullptr, delta, nullptr, nullptr, nullptr);
+        if (result != SQLITE_OK) throw std::runtime_error(sqlite3_errmsg(db.Handle()));
     }
 
     MatchRatingAttributions::MatchRatingAttributions(sqlite::Connection& db)
@@ -132,27 +208,31 @@ namespace database::repository {
     }
 
     std::optional<MatchRatingAttribution> MatchRatingAttributions::Read(sqlite::Connection& db, int64_t playerRowId) {
-        sqlite::Statement stmt(db, R"(
-            SELECT r.rating_key, r.segment, r.ordinal, r.coverage, r.counter_origin_json, r.pending_outcome_json,
-                r.pre_state, r.pre_mmr, r.pre_evidence_json, r.post_state, r.post_mmr, r.post_evidence_json
+        const std::string sql = std::string("SELECT ") + kJoinedRatingColumns + R"(
             FROM MatchRatingAttributions r
             JOIN MatchPlayers p ON p.id = r.player_row_id
             JOIN Matches m ON m.id = p.match_id
             WHERE r.player_row_id = ? AND m.rating_generation IS NOT NULL;
-        )");
+        )";
+        sqlite::Statement stmt(db, sql);
         stmt.Bind(1, playerRowId);
         if (!stmt.Step()) return {};
-        const bool roster = stmt.IsNull(1);
-        auto pre = ReadSide(stmt, 6, true);
-        auto post = ReadSide(stmt, 9, false);
+        return ReadJoined(stmt, 0);
+    }
+
+    std::optional<MatchRatingAttribution> MatchRatingAttributions::ReadJoined(const sqlite::Statement& stmt, int column) {
+        if (stmt.IsNull(column)) return {};
+        const bool roster = stmt.IsNull(column + 1);
+        auto pre = ReadSide(stmt, column + 6, true);
+        auto post = ReadSide(stmt, column + 9, false);
         if (!pre || !post) return {};
         return MatchRatingAttribution{
-            .ratingKey = stmt.Get<std::string>(0),
-            .segment = stmt.Get<std::optional<std::string>>(1),
-            .ordinal = stmt.Get<std::optional<int64_t>>(2),
-            .coverage = roster ? std::nullopt : std::optional{static_cast<RatingCoverage>(stmt.Get<int>(3))},
-            .counterOriginJson = stmt.Get<std::optional<std::string>>(4),
-            .pendingOutcomeJson = stmt.Get<std::optional<std::string>>(5),
+            .ratingKey = stmt.Get<std::string>(column),
+            .segment = stmt.Get<std::optional<std::string>>(column + 1),
+            .ordinal = stmt.Get<std::optional<int64_t>>(column + 2),
+            .coverage = roster ? std::nullopt : std::optional{static_cast<RatingCoverage>(stmt.Get<int>(column + 3))},
+            .counterOriginJson = stmt.Get<std::optional<std::string>>(column + 4),
+            .pendingOutcomeJson = stmt.Get<std::optional<std::string>>(column + 5),
             .pre = std::move(*pre),
             .post = std::move(*post),
         };

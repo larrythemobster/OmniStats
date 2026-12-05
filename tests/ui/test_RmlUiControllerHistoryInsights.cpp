@@ -1223,3 +1223,39 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
     EXPECT_EQ(model.Detail()->accountPrimaryId, "Steam|second");
     EXPECT_EQ(model.Detail()->mmrAfter, 1300);
 }
+
+TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    state->liveMatch->SetLocalPrimaryId("Steam|mixed");
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+
+    const MatchRow rows[] = {
+        {.matchId = 3, .mmrBefore = 1200, .mmrAfter = 1207, .mmrBeforeStatus = HistoryRatingStatus::Observed, .mmrAfterStatus = HistoryRatingStatus::Estimated, .mmrDelta = 7, .mmrDeltaStatus = HistoryRatingStatus::Estimated},
+        {.matchId = 2, .mmrBefore = 1190, .mmrAfter = 1200, .mmrBeforeStatus = HistoryRatingStatus::Legacy, .mmrAfterStatus = HistoryRatingStatus::Legacy, .mmrDelta = 10, .mmrDeltaStatus = HistoryRatingStatus::Legacy, .beforeRatingUpgrade = true},
+        {.matchId = 1, .mmrAfter = 1190, .mmrAfterStatus = HistoryRatingStatus::Legacy, .beforeRatingUpgrade = true},
+    };
+    HistoryModel(controller).SetPage(rows, 3);
+    controller.Render();
+
+    auto* document = HistoryDocument(controller);
+    Rml::ElementList dividers;
+    document->QuerySelectorAll(dividers, ".history-upgrade-divider");
+    ASSERT_EQ(std::count_if(dividers.begin(), dividers.end(), [](auto* divider) { return divider->IsVisible(); }), 1);
+    EXPECT_TRUE(dividers[1]->IsVisible());
+    auto* legacy = document->QuerySelector("[data-match-id='2'] .history-cell-mmr");
+    ASSERT_NE(legacy, nullptr);
+    EXPECT_NE(legacy->GetInnerRML().find("+10"), std::string::npos);
+    EXPECT_EQ(legacy->GetInnerRML().find("~+10"), std::string::npos);
+    const auto* tooltip = legacy->QuerySelector(".tooltip-bubble");
+    ASSERT_NE(tooltip, nullptr);
+    EXPECT_EQ(tooltip->GetInnerRML(), "Recorded by older versions");
+    const auto* native = document->QuerySelector("[data-match-id='3'] .history-cell-mmr");
+    ASSERT_NE(native, nullptr);
+    EXPECT_NE(native->GetInnerRML().find("~+7"), std::string::npos);
+    EXPECT_NE(native->GetInnerRML().find("~1207"), std::string::npos);
+}
