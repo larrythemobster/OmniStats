@@ -833,7 +833,7 @@ bool DatabaseManager::SetSetting(const std::string& key, const std::string& valu
 }
 
 void DatabaseManager::AsyncSetSetting(std::string key, std::string value) {
-    if (!m_jobQueue.Enqueue([this, k = std::move(key), v = std::move(value)]() {
+    if (!m_jobQueue.Enqueue([this, k = key, v = std::move(value)]() {
             (void)SetSetting(k, v);
         },
                             DbJobPriority::Critical)) {
