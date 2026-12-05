@@ -137,7 +137,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     repository::Migrations::BackupBeforeUpgrade(m_db, version);
 
     std::string foreignKeyFailure;
-    if (repository::Migrations::RepairForeignKeyViolations(m_db, dbPath, foreignKeyFailure)) {
+    if (repository::Migrations::RepairForeignKeyViolations(m_db, foreignKeyFailure)) {
         try {
             m_db.Execute("PRAGMA foreign_keys = ON;");
             database::sqlite::Statement enabled(m_db, "PRAGMA foreign_keys;");

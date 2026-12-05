@@ -11,7 +11,7 @@ namespace database::repository {
         static void BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion);
         static bool Migrate(sqlite::Connection& db, int currentVersion);
         // Backs up the file, then clears or deletes rows whose referenced parent no longer exists.
-        static bool RepairForeignKeyViolations(sqlite::Connection& db, const std::string& dbPath, std::string& error);
+        static bool RepairForeignKeyViolations(sqlite::Connection& db, std::string& error);
         static void RepairArenaNames(sqlite::Connection& db);
         static bool HasStatsTables(sqlite::Connection& db);
         static bool HasSessionsTable(sqlite::Connection& db);

@@ -1903,16 +1903,16 @@ TEST_F(DatabaseManagerTest, ExistingForeignKeyViolationsAreRepairedAfterBackup) 
         db->SaveMatch(snap);
     }
 
-    sqlite3* raw = nullptr;
-    ASSERT_EQ(sqlite3_open(path.c_str(), &raw), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(raw, R"(
+    auto source = database::sqlite::Connection::Open(path);
+    auto reader = database::sqlite::Connection::OpenReadOnly(path);
+    reader.Execute("BEGIN;");
+    ASSERT_EQ(QueryIntScalar(reader.Handle(), "SELECT COUNT(*) FROM MatchPlayerStats WHERE match_id = 999;"), 0);
+    source.Execute(R"(
+        PRAGMA wal_autocheckpoint = 0;
         PRAGMA foreign_keys = OFF;
         INSERT INTO MatchPlayerStats (match_id, primary_id) VALUES (999, 'Steam|orphan');
         UPDATE Matches SET session_id = 4242 WHERE match_guid = 'fk-kept-match';
-    )",
-                           nullptr, nullptr, nullptr),
-              SQLITE_OK);
-    sqlite3_close(raw);
+    )");
 
     {
         auto db = std::make_shared<DatabaseManager>();
@@ -1930,13 +1930,9 @@ TEST_F(DatabaseManagerTest, ExistingForeignKeyViolationsAreRepairedAfterBackup) 
         if (entry.path().filename().string().rfind("test_fk_violation.db.bak-fk-", 0) == 0) backup = entry.path().string();
     }
     ASSERT_FALSE(backup.empty());
-    ASSERT_EQ(sqlite3_open(backup.c_str(), &raw), SQLITE_OK);
-    EXPECT_EQ(QueryIntScalar(raw, "SELECT COUNT(*) FROM MatchPlayerStats WHERE match_id = 999;"), 1);
-    EXPECT_EQ(QueryIntScalar(raw, "SELECT COUNT(*) FROM Matches WHERE session_id = 4242;"), 1);
-    sqlite3_close(raw);
-
-    RemoveTestDbFiles(path);
-    removeBackups();
+    auto unrepaired = database::sqlite::Connection::OpenReadOnly(backup);
+    EXPECT_EQ(QueryIntScalar(unrepaired.Handle(), "SELECT COUNT(*) FROM MatchPlayerStats WHERE match_id = 999;"), 1);
+    EXPECT_EQ(QueryIntScalar(unrepaired.Handle(), "SELECT COUNT(*) FROM Matches WHERE session_id = 4242;"), 1);
 }
 
 TEST_F(DatabaseManagerTest, GetRecentMatchHistoryExcludesMatchesAccountDidNotPlay) {

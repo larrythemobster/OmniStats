@@ -17,11 +17,6 @@ namespace database::repository {
 
     namespace {
 
-        bool IsInMemoryPath(const std::string& dbPath) {
-            if (dbPath.empty() || dbPath == ":memory:") return true;
-            return dbPath.rfind("file:", 0) == 0 && dbPath.find("mode=memory") != std::string::npos;
-        }
-
         void WriteBackup(sqlite::Connection& source, const fs::path& path) {
             uint64_t suffix;
             sqlite3_randomness(sizeof(suffix), &suffix);
@@ -416,25 +411,22 @@ namespace database::repository {
 
     } // namespace
 
-    bool Migrations::RepairForeignKeyViolations(sqlite::Connection& db, const std::string& dbPath, std::string& error) {
+    bool Migrations::RepairForeignKeyViolations(sqlite::Connection& db, std::string& error) {
         try {
             std::vector<ForeignKeyViolation> violations = ListForeignKeyViolations(db);
             if (violations.empty()) return true;
 
             std::string backupName;
-            if (!IsInMemoryPath(dbPath)) {
-                try {
-                    db.Execute("PRAGMA wal_checkpoint(TRUNCATE);");
-                } catch (...) {
-                }
+            auto backupPath = DatabaseFile(db);
+            if (!backupPath.empty()) {
                 const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
                                         std::chrono::system_clock::now().time_since_epoch())
                                         .count();
-                const fs::path backupPath(dbPath + ".bak-fk-" + std::to_string(now));
-                std::error_code ec;
-                fs::copy_file(fs::path(dbPath), backupPath, fs::copy_options::overwrite_existing, ec);
-                if (ec) {
-                    error = "Could not back up the database before repairing it: " + ec.message();
+                backupPath += ".bak-fk-" + std::to_string(now);
+                try {
+                    WriteBackup(db, backupPath);
+                } catch (const std::exception& e) {
+                    error = std::string("Could not back up the database before repairing it: ") + e.what();
                     return false;
                 }
                 backupName = backupPath.filename().string();
