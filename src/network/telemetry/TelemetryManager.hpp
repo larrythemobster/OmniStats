@@ -54,8 +54,6 @@ class TelemetryManager {
         TournamentsView,
         SettingsChanged,
         MatchCardShared,
-        // Existing servers only accept "onboarding" and "feature" kinds, so this health signal uses "feature".
-        DatabaseUpgradeFailed,
         // Setup friction, reported only before the Stats API ever connected.
         SetupStatsApiNotFound,
         SetupStatsApiInvalid,
@@ -101,8 +99,6 @@ class TelemetryManager {
             return {"feature", "settings_changed"};
         case Milestone::MatchCardShared:
             return {"feature", "match_card_shared"};
-        case Milestone::DatabaseUpgradeFailed:
-            return {"feature", "database_upgrade_failed"};
         case Milestone::SetupStatsApiNotFound:
             return {"feature", "setup_stats_api_not_found"};
         case Milestone::SetupStatsApiInvalid:

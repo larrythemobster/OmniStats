@@ -31,7 +31,6 @@ struct UiPresentation {
 
     bool updateDownloading = false;
     bool appExitRequested = false;
-    bool databaseUpgradeIncomplete = false;
 
     void UpdateRankCategories(const ConfigData& config, const LiveMatchSnapshot& match);
     void SelectRosterCategory(MmrCategory category, uint64_t matchGeneration);

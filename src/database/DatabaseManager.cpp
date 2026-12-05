@@ -123,9 +123,11 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
 
     m_db.BusyTimeout(5000);
 
+    int version;
     try {
         database::sqlite::Statement probe(m_db, "SELECT COUNT(*) FROM sqlite_master;");
         (void)probe.Step();
+        version = m_db.UserVersion();
     } catch (const std::exception& e) {
         m_initializationError = "The database file is damaged or is not an OmniStats database.";
         std::cerr << "[Database] Database file is unreadable: " << e.what() << "\n";
@@ -133,7 +135,12 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         return false;
     }
 
-    const int version = m_db.UserVersion();
+    if (version > repository::Migrations::LatestVersion()) {
+        m_initializationError = "This database uses schema version " + std::to_string(version) +
+                                ", which is newer than this version of OmniStats supports. Update OmniStats to open it.";
+        m_db.Close();
+        return false;
+    }
     repository::Migrations::BackupBeforeUpgrade(m_db, version);
 
     std::string foreignKeyFailure;
@@ -159,12 +166,12 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         std::cerr << "[Database] Failed to enable WAL mode: " << e.what() << "\n";
     }
 
-    if (!repository::Migrations::Migrate(m_db, version)) {
-        m_initializationError = "The database could not be upgraded to this version of OmniStats.";
+    if (!repository::Migrations::Migrate(m_db, version, m_initializationError)) {
+        if (m_initializationError.empty()) m_initializationError = "Required OmniStats database tables are missing.";
+        std::cerr << "[Database] " << m_initializationError << "\n";
         m_db.Close();
         return false;
     }
-    m_schemaUpgradeIncomplete = m_db.UserVersion() < repository::Migrations::LatestVersion();
     m_hasStatsTables = repository::Migrations::HasStatsTables(m_db);
     repository::Migrations::RepairArenaNames(m_db);
 

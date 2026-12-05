@@ -1676,7 +1676,6 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
             auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
             EXPECT_EQ(db->GetSchemaVersion(), 14) << tc.label;
-            EXPECT_FALSE(db->SchemaUpgradeIncomplete()) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_matches_match_guid';"), 1)
                 << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2) << tc.label;
@@ -1744,7 +1743,7 @@ TEST_F(DatabaseManagerTest, MigrationContinuesWhenBackupCannotBePublished) {
     const bool opened = upgraded.Initialize(path);
     const std::string warnings = testing::internal::GetCapturedStderr();
     ASSERT_TRUE(opened) << upgraded.InitializationError();
-    EXPECT_FALSE(upgraded.SchemaUpgradeIncomplete());
+    EXPECT_EQ(upgraded.GetSchemaVersion(), 14);
     EXPECT_NE(warnings.find("Warning: Failed to create pre-migration backup"), std::string::npos);
     auto earlier = Connection::OpenReadOnly(path + ".bak-v1");
     EXPECT_TRUE(earlier.TableExists("EarlierBackup"));
@@ -1807,11 +1806,8 @@ TEST_F(DatabaseManagerTest, LegacyArenaNamesAreRepairedOnceWithoutCascading) {
     RemoveTestDbFiles(path);
 }
 
-TEST_F(DatabaseManagerTest, MigrationV2FailureRollsBackAndKeepsRunningOnV1Tables) {
+TEST_F(DatabaseManagerTest, MigrationV2FailureRollsBackAndPreventsStartup) {
     const std::string path = (tempDir.path / "test_mig_v2_fail.db").string();
-    const std::string backupPath = path + ".bak-v0";
-    RemoveTestDbFiles(path);
-    std::filesystem::remove(backupPath);
 
     sqlite3* raw = nullptr;
     ASSERT_EQ(sqlite3_open(path.c_str(), &raw), SQLITE_OK);
@@ -1843,37 +1839,15 @@ TEST_F(DatabaseManagerTest, MigrationV2FailureRollsBackAndKeepsRunningOnV1Tables
               SQLITE_OK);
     sqlite3_close(raw);
 
-    {
-        auto db = std::make_shared<DatabaseManager>();
-        ASSERT_TRUE(db->Initialize(path));
-        // Migration v1 committed, migration v2 rolled back completely.
-        EXPECT_EQ(db->GetSchemaVersion(), 1);
-        EXPECT_TRUE(db->SchemaUpgradeIncomplete());
-        EXPECT_EQ(QueryIntScalar(db->GetRawDb(),
-                                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='MatchPlayerStats';"),
-                  0);
+    DatabaseManager db;
+    ASSERT_FALSE(db.Initialize(path));
+    EXPECT_EQ(db.GetRawDb(), nullptr);
+    EXPECT_NE(db.InitializationError().find("schema version 2"), std::string::npos);
 
-        MatchSaveSnapshot snap;
-        snap.arenaName = "DFH Stadium";
-        snap.matchGuid = "v1-fallback-guid";
-        snap.playlistId = 11;
-        snap.myTeam = 0;
-        snap.winnerTeam = 0;
-        snap.validResult = true;
-        snap.score[0] = 3;
-        snap.score[1] = 1;
-        snap.myPrimaryId = "Steam|v1user";
-        snap.roster["Steam|v1user"] = PlayerData{.primaryId = "Steam|v1user", .name = "Player", .team = 0, .mmr = 1000, .goals = 2};
-        db->SaveMatch(snap);
-
-        const auto recent = ReadStoredRecentMatches(*db, "Steam|v1user", 10);
-        ASSERT_EQ(recent.size(), 1u);
-        EXPECT_EQ(recent[0].matchGuid, "v1-fallback-guid");
-        EXPECT_TRUE(db->GetPlayerStatSeries("Steam|v1user").empty());
-    }
-
-    RemoveTestDbFiles(path);
-    std::filesystem::remove(backupPath);
+    auto persisted = database::sqlite::Connection::OpenReadOnly(path);
+    EXPECT_EQ(persisted.UserVersion(), 1);
+    EXPECT_FALSE(persisted.TableExists("MatchPlayerStats"));
+    EXPECT_FALSE(persisted.TableExists("MatchAnalytics"));
 }
 
 TEST_F(DatabaseManagerTest, ExistingForeignKeyViolationsAreRepairedAfterBackup) {
@@ -3805,64 +3779,33 @@ TEST_F(DatabaseManagerTest, MatchRowMvpAndOvertime) {
     EXPECT_FALSE(it2->overtime);
 }
 
-TEST_F(DatabaseManagerTest, EnsureStepCreatesTableWhenUserVersionAboveLatest) {
-    const std::string path = (tempDir.path / "test_user_version_above_latest.db").string();
-    RemoveTestDbFiles(path);
-
-    sqlite3* raw = nullptr;
-    ASSERT_EQ(sqlite3_open(path.c_str(), &raw), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(raw, R"(
-        CREATE TABLE Matches (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-            arena TEXT,
-            our_score INTEGER,
-            their_score INTEGER,
-            win BOOLEAN,
-            match_guid TEXT,
-            playlist_id INTEGER,
-            gamemode TEXT,
-            player_count INTEGER,
-            result_pending BOOLEAN DEFAULT 0,
-            session_id INTEGER
-        );
-        CREATE TABLE MatchPlayers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            match_id INTEGER,
-            primary_id TEXT,
-            name TEXT,
-            team INTEGER,
-            mmr INTEGER,
-            mmr_estimated BOOLEAN DEFAULT 0,
-            is_opponent BOOLEAN DEFAULT 0
-        );
-        CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);
-        CREATE TABLE MatchPlayerStats (
-            match_id INTEGER NOT NULL REFERENCES Matches(id) ON DELETE CASCADE,
-            primary_id TEXT NOT NULL,
-            score INTEGER, goals INTEGER, assists INTEGER, saves INTEGER, shots INTEGER, demos INTEGER,
-            touches INTEGER, car_touches INTEGER, max_goal_speed REAL, fastest_goal_time REAL,
-            PRIMARY KEY (match_id, primary_id)
-        );
-        CREATE TABLE MatchLocalStats (
-            match_id INTEGER PRIMARY KEY REFERENCES Matches(id) ON DELETE CASCADE,
-            boost_collected INTEGER, demoed INTEGER, crossbars INTEGER, hardest_crossbar REAL,
-            max_ball_speed REAL, own_goals INTEGER, duration_seconds REAL, overtime_seconds REAL,
-            stats_version INTEGER NOT NULL DEFAULT 1
-        );
-        PRAGMA user_version = 99;
-    )",
-                           nullptr, nullptr, nullptr),
-              SQLITE_OK);
-    sqlite3_close(raw);
-
+TEST_F(DatabaseManagerTest, FutureSchemaIsRefusedBeforeAnyDatabaseChanges) {
+    using database::sqlite::Connection;
+    const auto path = (tempDir.path / "future.db").string();
     {
-        auto db = std::make_shared<DatabaseManager>();
-        ASSERT_TRUE(db->Initialize(path));
-        EXPECT_EQ(db->GetSchemaVersion(), 99);
-        EXPECT_FALSE(db->SchemaUpgradeIncomplete());
-        EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='MatchAnalytics';"), 1);
+        auto source = Connection::Open(path);
+        source.Execute(R"(
+            CREATE TABLE Matches (id INTEGER PRIMARY KEY);
+            CREATE TABLE MatchPlayers (id INTEGER PRIMARY KEY, match_id INTEGER REFERENCES Matches(id));
+            CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO MatchPlayers VALUES (1, 4242);
+            PRAGMA user_version = 99;
+        )");
     }
+    DatabaseManager db;
+    ASSERT_FALSE(db.Initialize(path));
+    EXPECT_EQ(db.GetRawDb(), nullptr);
+    EXPECT_NE(db.InitializationError().find("Update OmniStats"), std::string::npos);
 
-    RemoveTestDbFiles(path);
+    auto source = Connection::OpenReadOnly(path);
+    EXPECT_EQ(source.UserVersion(), 99);
+    EXPECT_FALSE(source.TableExists("MatchAnalytics"));
+    EXPECT_EQ(QueryIntScalar(source.Handle(), "SELECT match_id FROM MatchPlayers WHERE id = 1;"), 4242);
+    database::sqlite::Statement journal(source, "PRAGMA journal_mode;");
+    ASSERT_TRUE(journal.Step());
+    EXPECT_EQ(journal.Get<std::string>(0), "delete");
+    EXPECT_FALSE(std::filesystem::exists(path + ".bak-v99"));
+    for (const auto& entry : std::filesystem::directory_iterator(tempDir.path)) {
+        EXPECT_EQ(entry.path(), std::filesystem::path(path));
+    }
 }

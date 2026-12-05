@@ -69,6 +69,34 @@ TEST(RatingMigration, FreshAndV13ReopenWithoutChangingLegacyFacts) {
     EXPECT_EQ(legacyRating.Get<int>(0), 1200);
 }
 
+TEST(RatingMigration, V14DdlFailureRollsBackAndStartupCanRetry) {
+    TempDirectory files;
+    const auto path = (files.path / "v14-conflict.db").string();
+    {
+        DatabaseManager seed;
+        ASSERT_TRUE(seed.Initialize(path));
+        ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(seed.GetRawDb()), SQLITE_OK);
+        Connection db(seed.GetRawDb(), false);
+        db.Execute("CREATE VIEW MatchRatingAttributions AS SELECT 1;");
+    }
+    DatabaseManager failed;
+    ASSERT_FALSE(failed.Initialize(path));
+    EXPECT_EQ(failed.GetRawDb(), nullptr);
+    EXPECT_NE(failed.InitializationError().find("schema version 14"), std::string::npos);
+    EXPECT_NE(failed.InitializationError().find("restart OmniStats"), std::string::npos);
+    {
+        auto db = Connection::Open(path);
+        EXPECT_EQ(db.UserVersion(), 13);
+        EXPECT_FALSE(db.TableHasColumn("Matches", "rating_generation"));
+        EXPECT_FALSE(db.TableHasColumn("Sessions", "rating_generation"));
+        EXPECT_FALSE(Statement(db, "SELECT 1 FROM sqlite_master WHERE name = 'idx_matches_rating_generation';").Step());
+        db.Execute("DROP VIEW MatchRatingAttributions;");
+    }
+    DatabaseManager retried;
+    ASSERT_TRUE(retried.Initialize(path)) << retried.InitializationError();
+    EXPECT_EQ(retried.GetSchemaVersion(), 14);
+}
+
 TEST(MatchRatingRepositoryTest, RejectsInconsistentAndUnsupportedStoredSides) {
     DatabaseManager manager;
     ASSERT_TRUE(manager.Initialize(":memory:"));

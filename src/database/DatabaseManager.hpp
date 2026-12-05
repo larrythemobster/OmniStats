@@ -86,10 +86,6 @@ class DatabaseManager {
     const std::string& InitializationError() const noexcept {
         return m_initializationError;
     }
-    // True when a migration step failed and the app is running on an older schema; retried on next launch.
-    bool SchemaUpgradeIncomplete() const noexcept {
-        return m_schemaUpgradeIncomplete;
-    }
 
     void SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
     void AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill = SessionBackfillContext{});
@@ -266,7 +262,6 @@ class DatabaseManager {
     database::ReaderPool m_readerPool; // 2-4 read-only connections
     std::string m_dbPath;
     std::string m_initializationError;
-    bool m_schemaUpgradeIncomplete = false;
     bool m_hasStatsTables = false;
     std::mutex m_writeMutex;
 

@@ -99,10 +99,6 @@ int App::Run() {
         MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_OK | MB_ICONERROR);
         return 1;
     }
-    if (m_dbManager->SchemaUpgradeIncomplete()) {
-        std::cerr << "[Database] Schema upgrade incomplete; running on the older schema until the next launch retries it.\n";
-        m_state->ui.databaseUpgradeIncomplete = true;
-    }
     {
         const ConfigData conf = Config::Read();
         std::vector<std::string> localAccounts = conf.known_primary_ids;
@@ -172,9 +168,6 @@ void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
             status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
     }
     m_telemetryManager->Initialize(m_dbManager);
-    if (m_dbManager->SchemaUpgradeIncomplete()) {
-        m_telemetryManager->RecordMilestone(TelemetryManager::Milestone::DatabaseUpgradeFailed);
-    }
     if (status->statsApiChecked.load()) {
         std::lock_guard<std::mutex> lock(status->statsApiMutex);
         m_telemetryManager->RecordStatsApiCheck(status->statsApiResult.status);

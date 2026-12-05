@@ -598,42 +598,31 @@ namespace database::repository {
         }
     }
 
-    bool Migrations::Migrate(sqlite::Connection& db, int currentVersion) {
+    bool Migrations::Migrate(sqlite::Connection& db, int currentVersion, std::string& error) {
         for (const auto& migration : kMigrations) {
             if (migration.version <= currentVersion) continue;
 
-            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-            bool stepOk = true;
             std::string stepError;
-
-            if (migration.sql && migration.sql[0] != '\0') {
+            const auto runStep = [&] {
                 try {
-                    db.Execute(migration.sql);
-                } catch (const std::exception& e) {
-                    stepError = e.what();
-                    stepOk = false;
-                }
-            }
-
-            if (stepOk && migration.apply) {
-                stepOk = migration.apply(db, stepError);
-            }
-
-            if (stepOk) {
-                try {
+                    sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+                    if (migration.sql && migration.sql[0] != '\0') db.Execute(migration.sql);
+                    if (migration.apply && !migration.apply(db, stepError)) return false;
                     db.SetUserVersion(migration.version);
                     tx.Commit();
-                    currentVersion = migration.version;
+                    return true;
+                } catch (const sqlite::SqliteError& e) {
+                    stepError = e.Message();
                 } catch (const std::exception& e) {
-                    tx.Rollback();
-                    std::cerr << "[Database] Migration to v" << migration.version << " failed: " << e.what() << "\n";
-                    break;
+                    stepError = e.what();
                 }
-            } else {
-                tx.Rollback();
-                std::cerr << "[Database] Migration to v" << migration.version << " failed (rolling back): "
-                          << stepError << "\n";
-                break;
+                return false;
+            };
+            if (!runStep()) {
+                error = "The database upgrade stopped at schema version " + std::to_string(migration.version) +
+                        ": " + stepError + ". Close other programs using the database, check available disk space, "
+                                           "and restart OmniStats. If it still fails, keep the database and its backup and contact support.";
+                return false;
             }
         }
 
@@ -644,14 +633,7 @@ namespace database::repository {
             std::cerr << "[Database] Failed to ensure MatchAnalytics table: " << e.what() << "\n";
         }
 
-        const bool hasV1Tables = db.TableExists("Matches") &&
-                                 db.TableExists("MatchPlayers") &&
-                                 db.TableExists("Settings");
-        if (hasV1Tables) {
-            RepairArenaNames(db);
-        }
-
-        return hasV1Tables;
+        return db.TableExists("Matches") && db.TableExists("MatchPlayers") && db.TableExists("Settings");
     }
 
 } // namespace database::repository
