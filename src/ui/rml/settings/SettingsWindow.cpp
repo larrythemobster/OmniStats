@@ -124,8 +124,8 @@ void RmlUiController::RebuildSettings() {
         break;
     case SettingsPage::Statistics:
         content << SectionStart("Sessions")
-                << ToggleControl("reset_session_on_close", "Reset session when OmniStats closes", "Start each launch with a fresh session record.", m_config.reset_session_on_close)
-                << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session on close.", m_config.show_session_recap_on_close, !m_config.reset_session_on_close)
+                << ToggleControl("reset_session_on_close", "Reset session when Rocket League closes", "Start a fresh session record each time you close the game.", m_config.reset_session_on_close)
+                << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session when Rocket League closes.", m_config.show_session_recap_on_close, !m_config.reset_session_on_close)
                 << SectionEnd()
                 << SettingsPages::RenderStatistics(m_config);
         break;
