@@ -37,5 +37,6 @@ namespace TelemetryReducerDetail {
     void MarkDestroyedMatchVoid(MatchState& state, const std::string& reason, SideEffects& effects);
     void RecordTerminalMatchGuid(MatchState& state, const std::string& matchGuid);
     void FinalizeCapturedMatch(MatchState& state, CapturedMatch match, int winnerTeam, TelemetryReducer::MatchFinalizeSource source, bool enqueueMmrRefresh, SideEffects& effects, const ReducerContext& ctx);
+    void AddMatchToSessionTotals(const CapturedMatch& match, bool iWon, SessionTotals& sessionTotals, std::map<std::string, GamemodeStat>& sessionGamemodes);
     bool BuildPostMatchMmrRefresh(const CapturedMatch& match, bool won, PostMatchMmrRefresh& refresh);
 }
