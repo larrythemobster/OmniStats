@@ -134,6 +134,19 @@ bool RmlLiveModel::Create(Rml::Context* context) {
     for (const auto& field : kToneFields)
         constructor.Bind(field.name, &(m_values.*field.member));
 
+    auto row = constructor.RegisterStruct<GamemodeBreakdownViewModel::Row>();
+    auto breakdown = constructor.RegisterStruct<GamemodeBreakdownViewModel>();
+    if (!row || !breakdown ||
+        !row.RegisterMember("mode", &GamemodeBreakdownViewModel::Row::mode) ||
+        !row.RegisterMember("wins", &GamemodeBreakdownViewModel::Row::wins) ||
+        !row.RegisterMember("losses", &GamemodeBreakdownViewModel::Row::losses) ||
+        !row.RegisterMember("total", &GamemodeBreakdownViewModel::Row::total) ||
+        !row.RegisterMember("percent", &GamemodeBreakdownViewModel::Row::Percent) ||
+        !constructor.RegisterArray<GamemodeBreakdownViewModel::Rows>() ||
+        !breakdown.RegisterMember("rows", &GamemodeBreakdownViewModel::rows) ||
+        !breakdown.RegisterMember("scope", &GamemodeBreakdownViewModel::ScopeOption) ||
+        !constructor.Bind("gamemodes", &m_gamemodes)) return false;
+
     m_handle = constructor.GetModelHandle();
     m_bound = true;
     return true;
@@ -168,6 +181,44 @@ bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, co
     m_lastImperial = config.imperial_units;
     m_lastCrossbarSpeed = crossbarSpeed;
     return SetValues(ComputeLiveValues(*m_lastInput, config));
+}
+
+Rml::String RmlLiveModel::GamemodeBreakdownViewModel::Row::Percent() {
+    if (total == 0) return "-";
+    const float percent = total > 0 ? 100.0f * wins / static_cast<float>(total) : 0.0f;
+    return RmlUiDetail::FormatNumber(percent, 1) + "%";
+}
+
+Rml::String RmlLiveModel::GamemodeBreakdownViewModel::ScopeOption() {
+    return ToConfigString(scope == GamemodeBreakdownScope::AllTime ? scope : GamemodeBreakdownScope::CurrentSession);
+}
+
+bool RmlLiveModel::RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, const ConfigData& config) {
+    GamemodeBreakdownViewModel next;
+    next.scope = ScopeFromConfigString(config.gamemode_breakdown_scope);
+    const auto* stats = snapshot.accountStats.value.get();
+    const auto* records = next.scope == GamemodeBreakdownScope::CurrentSession ? &snapshot.live->sessionGamemodes
+                          : stats                                              ? &stats->gamemodes
+                                                                               : nullptr;
+    const std::array<std::pair<const char*, bool>, 3> modes{{{"1v1", config.show_gamemode_record_1v1},
+                                                             {"2v2", config.show_gamemode_record_2v2},
+                                                             {"3v3", config.show_gamemode_record_3v3}}};
+    for (const auto& [mode, enabled] : modes) {
+        if (!enabled) continue;
+        auto& row = next.rows.values[next.rows.count++];
+        row.mode = mode;
+        if (records) {
+            if (auto it = records->find(mode); it != records->end()) {
+                row.wins = it->second.wins;
+                row.losses = it->second.losses;
+                row.total = it->second.total;
+            }
+        }
+    }
+    if (next == m_gamemodes) return false;
+    m_gamemodes = std::move(next);
+    Dirty("gamemodes");
+    return true;
 }
 
 bool RmlLiveModel::SetValues(LiveValues values) {

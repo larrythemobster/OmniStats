@@ -26,7 +26,6 @@ class AccountClient;
 #include "core/config/Config.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "ui/UiState.hpp"
-#include "core/game/StatsScope.hpp"
 #include "database/HistoryReadTypes.hpp"
 #include "ui/rml/backend/RmlFileInterface.hpp"
 #include "ui/rml/backend/RmlRenderInterfaceD3D11.hpp"
@@ -240,7 +239,6 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderLiveMatchStats();
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
     std::string RenderStreaksStats();
-    std::string RenderGamemodeBreakdown(GamemodeBreakdownScope scope);
     std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height = 220.0f);
     std::string RenderGraphPanControls() const;
 
@@ -445,8 +443,6 @@ class RmlUiController final : public Rml::EventListener {
     bool m_lastLiveMatchHadDemoedRow = false;
     bool m_lastLiveMatchHadOwnGoalsRow = false;
     std::string m_lastSessionViewRml;
-    uint64_t m_lastGamemodeBreakdownHash = 0;
-    bool m_hasGamemodeBreakdownHash = false;
 
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_showBallchasingToken = false;

@@ -95,9 +95,15 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
     case DashboardLayout::WidgetId::GamemodeBreakdown: {
         std::string controls;
         if (dashboard) {
-            controls = controlRow("Scope", SelectControl("gamemode_breakdown_scope", GamemodeScopeOptions(), GamemodeScopeValue(m_config), "compact-select"));
+            controls = controlRow("Scope", SelectControl("gamemode_breakdown_scope", GamemodeScopeOptions(),
+                                                         GamemodeScopeValue(m_config), "compact-select", false, "gamemodes.scope"));
         }
-        return controls + RenderGamemodeBreakdown(ScopeFromConfigString(m_config.gamemode_breakdown_scope));
+        return controls + "<div class='col gap-xs gamemode-breakdown'>"
+                          "<div class='row' data-for='mode : gamemodes.rows'>"
+                          "<div class='grow value'>{{mode.mode}}</div><span class='mono'>{{mode.wins}}-{{mode.losses}}</span>"
+                          "<span class='label' style='width:70dp;text-align:right'>{{mode.percent}}</span>"
+                          "<span class='label' style='width:45dp;text-align:right'>{{mode.total}}</span></div>"
+                          "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
     }
     case DashboardLayout::WidgetId::LobbyRanks:
         return RenderRankSourceHint(dashboard) + RenderLobbyRanks();

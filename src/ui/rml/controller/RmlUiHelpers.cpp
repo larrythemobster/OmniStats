@@ -583,7 +583,8 @@ namespace RmlUiDetail {
         return SettingRow(label, help, ToggleSwitch(key, checked, disabled));
     }
 
-    std::string SelectControl(std::string_view key, const std::vector<SelectOption>& options, std::string_view current, const char* klass, bool disabled) {
+    std::string SelectControl(std::string_view key, const std::vector<SelectOption>& options, std::string_view current, const char* klass,
+                              bool disabled, std::string_view valueBinding) {
         std::string out = "<select";
         if (klass && *klass) {
             out += " class='";
@@ -592,6 +593,7 @@ namespace RmlUiDetail {
         }
         out += " data-setting='" + Escape(key) + '\'';
         if (disabled) out += " disabled='disabled'";
+        if (!valueBinding.empty()) out += " data-attr-value='" + Escape(valueBinding) + '\'';
         out += '>';
         for (const auto& option : options) {
             out += "<option value='" + Escape(option.value) + '\'';

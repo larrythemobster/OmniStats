@@ -8,12 +8,15 @@
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Types.h>
 
+#include <array>
 #include <memory>
 #include <string>
 
 #include "core/config/Config.hpp"
+#include "core/game/StatsScope.hpp"
 
 struct LiveMatchSnapshot;
+struct RmlRenderSnapshot;
 
 namespace Rml {
     class Context;
@@ -73,13 +76,45 @@ class RmlLiveModel {
     // Returns true when any bound value changed.
     bool Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config);
 
+    bool RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, const ConfigData& config);
+
   private:
+    struct GamemodeBreakdownViewModel {
+        struct Row {
+            Rml::String mode;
+            int wins = 0;
+            int losses = 0;
+            int total = 0;
+            Rml::String Percent();
+            bool operator==(const Row&) const = default;
+        };
+
+        struct Rows {
+            using value_type = Row;
+            std::array<Row, 3> values;
+            size_t count = 0;
+            auto begin() {
+                return values.begin();
+            }
+            size_t size() const {
+                return count;
+            }
+            bool operator==(const Rows&) const = default;
+        };
+
+        Rows rows;
+        GamemodeBreakdownScope scope = GamemodeBreakdownScope::CurrentSession;
+        Rml::String ScopeOption();
+        bool operator==(const GamemodeBreakdownViewModel&) const = default;
+    };
+
     bool SetValues(LiveValues values);
     void Dirty(const char* name);
 
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
     LiveValues m_values;
+    GamemodeBreakdownViewModel m_gamemodes;
     std::shared_ptr<const LiveMatchSnapshot> m_lastInput;
     bool m_lastImperial = false;
     bool m_lastCrossbarSpeed = false;

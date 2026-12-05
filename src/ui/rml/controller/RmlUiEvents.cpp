@@ -570,6 +570,8 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         return;
     }
     std::string value = ControlValue(target);
+    // RmlUi dispatches change for programmatic select values too.
+    if (key == "gamemode_breakdown_scope" && value == GamemodeScopeValue(m_config)) return;
     if (key == "card_text_widget") {
         m_cardTextWidget = WidgetFromDom(value);
         m_deferredSelectRebuild = true;

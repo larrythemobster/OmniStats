@@ -260,6 +260,95 @@ TEST_F(RmlUiControllerStateTest, RefreshedDashboardWidgetBindsInsertedConditiona
     EXPECT_TRUE(rows().empty());
 }
 
+TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileRowsChange) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.dashboard_layout = DashboardLayout::DefaultLayout();
+    config.show_gamemode_breakdown = true;
+    config.gamemode_breakdown_scope = "current_session";
+    config.show_gamemode_record_1v1 = false;
+    config.show_gamemode_record_2v2 = true;
+    config.show_gamemode_record_3v3 = false;
+    for (auto& placement : config.dashboard_layout.widgets) {
+        if (placement.id == DashboardLayout::WidgetId::GamemodeBreakdown) {
+            placement.zone = DashboardLayout::Zone::Top;
+            placement.enabled = true;
+        }
+    }
+    Config::Update([&](ConfigData& c) { c = config; }, true);
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    auto* context = RmlContext(controller);
+    context->Update();
+
+    auto* widget = DashboardRoot(controller)->QuerySelector("[data-live-widget='gamemodes']");
+    ASSERT_NE(widget, nullptr);
+    constexpr auto scopeSelector = "select[data-setting='gamemode_breakdown_scope']";
+    auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(widget->QuerySelector(scopeSelector));
+    ASSERT_NE(select, nullptr);
+    auto* row = widget->QuerySelector(".gamemode-breakdown .mono");
+    ASSERT_NE(row, nullptr);
+    auto* percent = row->GetNextSibling();
+    ASSERT_NE(percent, nullptr);
+    EXPECT_EQ(percent->GetInnerRML(), "-");
+    auto* empty = widget->QuerySelector(".gamemode-breakdown > .muted");
+    ASSERT_NE(empty, nullptr);
+    EXPECT_FALSE(empty->IsVisible());
+
+    const auto center = select->GetAbsoluteOffset() + Rml::Vector2f(select->GetOffsetWidth() / 2, select->GetOffsetHeight() / 2);
+    context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+    context->ProcessMouseButtonDown(0, 0);
+    context->ProcessMouseButtonUp(0, 0);
+    ASSERT_EQ(context->GetFocusElement(), select);
+    ASSERT_TRUE(select->IsSelectBoxVisible());
+    state->liveMatch->Update([](MatchState& match) {
+        match.sessionGamemodes["2v2"] = {5, 2, 7};
+    });
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_EQ(DashboardRoot(controller)->QuerySelector(scopeSelector), select);
+    EXPECT_EQ(context->GetFocusElement(), select);
+    EXPECT_TRUE(select->IsSelectBoxVisible());
+    ASSERT_EQ(widget->QuerySelector(".gamemode-breakdown .mono"), row);
+    EXPECT_EQ(row->GetInnerRML(), "5-2");
+    EXPECT_EQ(percent->GetInnerRML(), "71.4%");
+
+    select->HideSelectBox();
+    select->SetValue("all_time");
+    EXPECT_EQ(Config::Read().gamemode_breakdown_scope, "all_time");
+    config = Config::Read();
+    controller.Update(config);
+    context->Update();
+    ASSERT_EQ(widget->QuerySelector(".gamemode-breakdown .mono"), row);
+    EXPECT_EQ(row->GetInnerRML(), "0-0");
+    EXPECT_EQ(percent->GetInnerRML(), "-");
+
+    config.show_gamemode_record_2v2 = false;
+    controller.Update(config);
+    context->Update();
+    ASSERT_EQ(DashboardRoot(controller)->QuerySelector(scopeSelector), select);
+    EXPECT_EQ(context->GetFocusElement(), select);
+    EXPECT_EQ(widget->QuerySelector(".gamemode-breakdown .mono"), nullptr);
+    EXPECT_TRUE(empty->IsVisible());
+    EXPECT_EQ(empty->GetInnerRML(), "No gamemodes selected.");
+
+    config.show_gamemode_record_2v2 = true;
+    config.gamemode_breakdown_scope = "current_session";
+    controller.Update(config);
+    context->Update();
+    ASSERT_EQ(DashboardRoot(controller)->QuerySelector(scopeSelector), select);
+    EXPECT_EQ(select->GetValue(), "current_session");
+    EXPECT_EQ(context->GetFocusElement(), select);
+    row = widget->QuerySelector(".gamemode-breakdown .mono");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->GetInnerRML(), "5-2");
+    EXPECT_FALSE(empty->IsVisible());
+}
+
 TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     // 1. Check DemoKdClass logic
     EXPECT_STREQ(RmlUiController::DemoKdClass(0, 0), "loss");

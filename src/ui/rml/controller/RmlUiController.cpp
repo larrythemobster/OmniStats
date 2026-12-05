@@ -606,6 +606,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     m_dpiRebuildPending = false;
     m_deferredSelectRebuild = false;
 
+    if (m_context && m_state && m_liveModel.RefreshGamemodeBreakdown(m_snap, m_config)) m_renderDirty = true;
+
     const int64_t nowMs = SteadyNowMs();
     const bool showMenu = m_state && m_state->ui.showMenu;
     const bool showOverlay = m_state && m_state->ui.showOverlay;
@@ -955,7 +957,6 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
                                                  DashboardLayout::WidgetId::MmrGraph,
                                                  DashboardLayout::WidgetId::PreviousGames,
                                                  DashboardLayout::WidgetId::StreaksStats,
-                                                 DashboardLayout::WidgetId::GamemodeBreakdown,
                                                  DashboardLayout::WidgetId::RankProgress})
                 refreshWidget(id, true);
         }
@@ -1058,26 +1059,6 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             refreshWidget(DashboardLayout::WidgetId::RankProgress);
         if (historyChanged || recentMatchesChanged) refreshWidget(DashboardLayout::WidgetId::PreviousGames);
         if (accountStatsChanged) refreshWidget(DashboardLayout::WidgetId::StreaksStats);
-        if (accountStatsChanged || gameChanged || m_liveDomNeedsPrime) {
-            uint64_t breakdownHash = kFnvOffset;
-            HashAppend(breakdownHash, static_cast<uint64_t>(ScopeFromConfigString(m_config.gamemode_breakdown_scope)));
-            HashAppend(breakdownHash, accountStatsRevision);
-            for (const char* mode : {"1v1", "2v2", "3v3"}) {
-                HashAppend(breakdownHash, mode);
-                if (auto it = m_snap.live->sessionGamemodes.find(mode); it != m_snap.live->sessionGamemodes.end()) {
-                    HashAppend(breakdownHash, static_cast<uint64_t>(static_cast<int64_t>(it->second.wins)));
-                    HashAppend(breakdownHash, static_cast<uint64_t>(static_cast<int64_t>(it->second.losses)));
-                    HashAppend(breakdownHash, static_cast<uint64_t>(static_cast<int64_t>(it->second.total)));
-                }
-            }
-            if (m_liveDomNeedsPrime || !m_hasGamemodeBreakdownHash) {
-                m_lastGamemodeBreakdownHash = breakdownHash;
-                m_hasGamemodeBreakdownHash = true;
-            } else if (m_lastGamemodeBreakdownHash != breakdownHash) {
-                m_lastGamemodeBreakdownHash = breakdownHash;
-                refreshWidget(DashboardLayout::WidgetId::GamemodeBreakdown);
-            }
-        }
 
         // A graph shown inside the floating session card is not one of the normal
         // layout widgets. It changes only on graph/history navigation, never on each

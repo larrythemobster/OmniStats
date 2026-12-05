@@ -129,9 +129,6 @@ class RmlUiControllerStateTest : public ::testing::Test {
     std::string RenderSessionWidget(RmlUiController& controller, bool dashboard) {
         return controller.RenderWidget(DashboardLayout::WidgetId::SessionStats, dashboard);
     }
-    std::string RenderGamemodeWidget(RmlUiController& controller, bool dashboard) {
-        return controller.RenderWidget(DashboardLayout::WidgetId::GamemodeBreakdown, dashboard);
-    }
     std::string RenderFullSession(RmlUiController& controller) {
         return controller.RenderSessionStats(false, true);
     }

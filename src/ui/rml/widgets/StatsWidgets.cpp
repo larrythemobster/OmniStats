@@ -84,37 +84,6 @@ std::string RmlUiController::RenderStreaksStats() {
     return out.str();
 }
 
-std::string RmlUiController::RenderGamemodeBreakdown(GamemodeBreakdownScope scope) {
-    const auto& snap = m_snap;
-    const auto& config = m_config;
-    const auto* stats = snap.accountStats.value.get();
-    const auto* records = scope == GamemodeBreakdownScope::CurrentSession ? &snap.live->sessionGamemodes
-                          : stats                                         ? &stats->gamemodes
-                                                                          : nullptr;
-    std::ostringstream out;
-    const std::array<std::pair<const char*, bool>, 3> modes{{{"1v1", config.show_gamemode_record_1v1}, {"2v2", config.show_gamemode_record_2v2}, {"3v3", config.show_gamemode_record_3v3}}};
-    bool any = false;
-    out << "<div class='col gap-xs gamemode-breakdown'>";
-    for (const auto& [mode, enabled] : modes) {
-        if (!enabled) continue;
-        any = true;
-        GamemodeStat record;
-        if (records) {
-            if (auto it = records->find(mode); it != records->end()) record = it->second;
-        }
-        const float pct = record.total > 0 ? (100.0f * record.wins / static_cast<float>(record.total)) : 0.0f;
-        out << "<div class='row'><div class='grow value'>" << mode << "</div><span class='mono'>" << record.wins << '-' << record.losses << "</span><span class='label' style='width:70dp;text-align:right'>";
-        if (record.total)
-            out << FormatNumber(pct, 1) << "%";
-        else
-            out << '-';
-        out << "</span><span class='label' style='width:45dp;text-align:right'>" << record.total << "</span></div>";
-    }
-    if (!any) out << "<div class='muted'>No gamemodes selected.</div>";
-    out << "</div>";
-    return out.str();
-}
-
 std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak) {
     const auto& snap = m_snap;
     const auto& config = m_config;

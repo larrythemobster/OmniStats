@@ -83,7 +83,11 @@ TEST_F(RmlUiControllerStateTest, DashboardWidgetsSpanFullWidthWithoutCollapsing)
 }
 
 TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelector) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+
     auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const char* seed = R"(
@@ -98,24 +102,63 @@ TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelec
     ConfigData config = Config::Read();
     config.gamemode_breakdown_scope = "all_time";
     config.last_primary_id = "Steam|breakdown";
+    config.show_gamemode_record_1v1 = false;
     config.show_gamemode_record_2v2 = true;
+    config.show_gamemode_record_3v3 = false;
+    config.second_monitor_mode = true;
+    config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
+    config.dashboard_layout = DashboardLayout::DefaultLayout();
+    WidgetSettings::SetEnabled(config, DashboardLayout::WidgetId::GamemodeBreakdown, true, true, 1200.0f, 900.0f);
+    WidgetSettings::SetEnabled(config, DashboardLayout::WidgetId::GamemodeBreakdown, false, true, 1200.0f, 900.0f);
 
     RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     ASSERT_TRUE(WaitForTestCondition([&] { return db->AccountStatsModel().Read().state == database::ReadState::Ready; }));
     controller.Update(config, false);
+    RmlContext(controller)->Update();
 
-    const std::string dashboard = RenderGamemodeWidget(controller, true);
-    const std::string overlay = RenderGamemodeWidget(controller, false);
-    EXPECT_NE(dashboard.find("data-setting='gamemode_breakdown_scope'"), std::string::npos);
-    EXPECT_NE(dashboard.find("value='all_time' selected='selected'"), std::string::npos);
-    EXPECT_EQ(overlay.find("data-setting='gamemode_breakdown_scope'"), std::string::npos);
-    EXPECT_NE(dashboard.find(">1-1</span>"), std::string::npos);
-    EXPECT_NE(overlay.find(">1-1</span>"), std::string::npos);
+    constexpr auto scopeSelector = "select[data-setting='gamemode_breakdown_scope']";
+    constexpr auto breakdownSelector = "[data-live-widget='gamemodes']";
+    const auto record = [](Rml::Element* widget) {
+        auto* score = widget->QuerySelector(".gamemode-breakdown .mono");
+        return score ? score->GetInnerRML() : Rml::String{};
+    };
+    auto* dashboard = DashboardRoot(controller)->QuerySelector(breakdownSelector);
+    ASSERT_NE(dashboard, nullptr);
+    auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(dashboard->QuerySelector(scopeSelector));
+    ASSERT_NE(select, nullptr);
+    EXPECT_EQ(select->GetValue(), "all_time");
+    EXPECT_EQ(record(dashboard), "1-1");
 
+    config.second_monitor_mode = false;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    auto* overlay = OverlayRoot(controller)->QuerySelector(breakdownSelector);
+    ASSERT_NE(overlay, nullptr);
+    EXPECT_EQ(overlay->QuerySelector(scopeSelector), nullptr);
+    EXPECT_EQ(record(overlay), "1-1");
+
+    auto* container = overlay->Closest("[data-container]");
+    ASSERT_NE(container, nullptr);
+    SimulateOverlayDragStart(controller, container->GetAttribute<Rml::String>("data-container", ""), 40.0f, 40.0f);
     config.gamemode_breakdown_scope = "current_session";
     controller.Update(config);
-    EXPECT_NE(RenderGamemodeWidget(controller, true).find(">3-0</span>"), std::string::npos);
+    RmlContext(controller)->Update();
+    EXPECT_EQ(OverlayRoot(controller)->QuerySelector(breakdownSelector), overlay);
+    EXPECT_EQ(record(overlay), "1-1");
+    ClearOverlayDrag(controller);
+    controller.Update(config, false);
+    RmlContext(controller)->Update();
+    EXPECT_EQ(OverlayRoot(controller)->QuerySelector(breakdownSelector), overlay);
+    EXPECT_EQ(record(overlay), "3-0");
+
+    config.second_monitor_mode = true;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    dashboard = DashboardRoot(controller)->QuerySelector(breakdownSelector);
+    ASSERT_NE(dashboard, nullptr);
+    EXPECT_EQ(record(dashboard), "3-0");
 }
 
 TEST_F(RmlUiControllerStateTest, ActiveOverlayDragPreservesCoordinatesAndPreventsRebuilds) {
