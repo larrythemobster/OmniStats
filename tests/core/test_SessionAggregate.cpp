@@ -11,30 +11,31 @@ TEST(SessionAggregateTest, AllFieldKindsAndUnknownAreIndependent) {
         first.*member = static_cast<Value>(2);
         second.*member = static_cast<Value>(3);
     });
-    SessionAggregate aggregate;
-    aggregate.Add(first);
-    aggregate.Add(second);
-    EXPECT_TRUE(aggregate.unknownFields.empty());
+    SessionTotals totals;
+    std::set<std::string, std::less<>> unknownFields;
+    SessionAggregate::Add(first, totals, unknownFields);
+    SessionAggregate::Add(second, totals, unknownFields);
+    EXPECT_TRUE(unknownFields.empty());
     ForEachOrdinaryField([&](const char* name, auto, auto output, OrdinaryFoldKind kind) {
         SCOPED_TRACE(name);
         const int expected = kind == OrdinaryFoldKind::Sum ? 5 : kind == OrdinaryFoldKind::Maximum ? 3
                                                                                                    : 2;
-        EXPECT_EQ(aggregate.totals.*output, expected);
+        EXPECT_EQ(totals.*output, expected);
     });
 
     first.goals.reset();
     first.maxBallSpeedSelf.reset();
     first.fastestGoalTimeSelf.reset();
-    aggregate.Add(first);
-    aggregate.Add(second);
-    EXPECT_EQ(aggregate.unknownFields.size(), 3u);
-    EXPECT_TRUE(aggregate.unknownFields.contains("goals"));
-    EXPECT_TRUE(aggregate.unknownFields.contains("maxBallSpeedSelf"));
-    EXPECT_TRUE(aggregate.unknownFields.contains("fastestGoalTimeSelf"));
-    EXPECT_EQ(aggregate.totals.goals, 0);
-    EXPECT_EQ(aggregate.totals.maxBallSpeedSelf, 0);
-    EXPECT_EQ(aggregate.totals.fastestGoalTimeSelf, 0);
-    EXPECT_EQ(aggregate.totals.saves, 10);
+    SessionAggregate::Add(first, totals, unknownFields);
+    SessionAggregate::Add(second, totals, unknownFields);
+    EXPECT_EQ(unknownFields.size(), 3u);
+    EXPECT_TRUE(unknownFields.contains("goals"));
+    EXPECT_TRUE(unknownFields.contains("maxBallSpeedSelf"));
+    EXPECT_TRUE(unknownFields.contains("fastestGoalTimeSelf"));
+    EXPECT_EQ(totals.goals, 0);
+    EXPECT_EQ(totals.maxBallSpeedSelf, 0);
+    EXPECT_EQ(totals.fastestGoalTimeSelf, 0);
+    EXPECT_EQ(totals.saves, 10);
 }
 
 TEST(SessionAggregateTest, NoObservationIsKnownAndMinimumIgnoresZero) {
@@ -42,15 +43,16 @@ TEST(SessionAggregateTest, NoObservationIsKnownAndMinimumIgnoresZero) {
     first.maxGoalSpeedSelf = first.fastestGoalTimeSelf = 0.0f;
     OrdinaryMatchInput second = first;
     second.fastestGoalTimeSelf = 4.0f;
-    SessionAggregate aggregate;
-    aggregate.Add(first);
-    EXPECT_FALSE(aggregate.unknownFields.contains("fastestGoalTimeSelf"));
-    EXPECT_EQ(aggregate.totals.fastestGoalTimeSelf, 0);
-    aggregate.Add(second);
-    aggregate.Add(first);
-    EXPECT_EQ(aggregate.totals.fastestGoalTimeSelf, 4);
-    EXPECT_FALSE(aggregate.unknownFields.contains("maxGoalSpeedSelf"));
-    EXPECT_EQ(aggregate.totals.maxGoalSpeedSelf, 0);
+    SessionTotals totals;
+    std::set<std::string, std::less<>> unknownFields;
+    SessionAggregate::Add(first, totals, unknownFields);
+    EXPECT_FALSE(unknownFields.contains("fastestGoalTimeSelf"));
+    EXPECT_EQ(totals.fastestGoalTimeSelf, 0);
+    SessionAggregate::Add(second, totals, unknownFields);
+    SessionAggregate::Add(first, totals, unknownFields);
+    EXPECT_EQ(totals.fastestGoalTimeSelf, 4);
+    EXPECT_FALSE(unknownFields.contains("maxGoalSpeedSelf"));
+    EXPECT_EQ(totals.maxGoalSpeedSelf, 0);
 }
 
 TEST(SessionAggregateTest, ParticipationIsClampedPerMatchAndDuelIsExcluded) {
@@ -63,14 +65,15 @@ TEST(SessionAggregateTest, ParticipationIsClampedPerMatchAndDuelIsExcluded) {
     second.SetParticipation("casual", 4);
     OrdinaryMatchInput duel;
     duel.SetParticipation("1v1", std::nullopt);
-    SessionAggregate aggregate;
-    aggregate.Add(first);
-    aggregate.Add(second);
-    aggregate.Add(duel);
-    EXPECT_EQ(aggregate.totals.teamGoals, 6);
-    EXPECT_EQ(aggregate.totals.goalParticipations, 2);
-    EXPECT_FALSE(aggregate.unknownFields.contains("goalParticipations"));
-    EXPECT_TRUE(aggregate.unknownFields.contains("goals"));
+    SessionTotals totals;
+    std::set<std::string, std::less<>> unknownFields;
+    SessionAggregate::Add(first, totals, unknownFields);
+    SessionAggregate::Add(second, totals, unknownFields);
+    SessionAggregate::Add(duel, totals, unknownFields);
+    EXPECT_EQ(totals.teamGoals, 6);
+    EXPECT_EQ(totals.goalParticipations, 2);
+    EXPECT_FALSE(unknownFields.contains("goalParticipations"));
+    EXPECT_TRUE(unknownFields.contains("goals"));
 }
 
 TEST(SessionAggregateTest, LiveParticipationPreservesTeamScoreEdgeCases) {

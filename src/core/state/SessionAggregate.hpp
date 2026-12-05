@@ -81,10 +81,9 @@ void ForEachOrdinaryField(Fn&& fn) {
 }
 
 struct SessionAggregate {
-    SessionTotals totals;
-    std::set<std::string, std::less<>> unknownFields;
-
-    void Add(const OrdinaryMatchInput& input) {
+    static void Add(const OrdinaryMatchInput& input,
+                    SessionTotals& totals,
+                    std::set<std::string, std::less<>>& unknownFields) {
         ForEachOrdinaryField([&](const char* name, auto member, auto output, OrdinaryFoldKind kind) {
             auto& total = totals.*output;
             const auto& value = input.*member;

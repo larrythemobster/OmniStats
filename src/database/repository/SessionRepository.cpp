@@ -458,7 +458,6 @@ namespace database::repository {
         };
         std::map<std::string, PlaylistMmrTrack> mmrTracks;
         int rowCount = 0;
-        SessionAggregate ordinary;
 
         try {
             sqlite::Statement stmt(db, sql);
@@ -527,7 +526,7 @@ namespace database::repository {
                     auto teamScore = stmt.Get<std::optional<int>>(2);
                     if (teamScore && *teamScore <= 0) teamScore = stmt.Get<std::optional<int>>(25);
                     input.SetParticipation(modeKey, teamScore);
-                    ordinary.Add(input);
+                    SessionAggregate::Add(input, recap.totals, recap.ordinaryUnknownFields);
                 }
                 if (trackedMode && !ordinaryOnly) {
                     if (!mmrKey.empty() && mmr > 0 && !mmrEstimated) {
@@ -551,9 +550,7 @@ namespace database::repository {
         if (rowCount == 0 && !ordinaryOnly) return false;
         for (const char* field : {"savesTotal", "shotsTotal", "demosTotal", "assistsTotal", "crossbarsTotal", "ownGoals",
                                   "maxGoalSpeed", "maxBallSpeed", "maxImpactForce", "fastestGoalTime"})
-            ordinary.unknownFields.insert(field);
-        recap.totals = std::move(ordinary.totals);
-        recap.ordinaryUnknownFields = std::move(ordinary.unknownFields);
+            recap.ordinaryUnknownFields.insert(field);
 
         if (ordinaryOnly) {
             try {

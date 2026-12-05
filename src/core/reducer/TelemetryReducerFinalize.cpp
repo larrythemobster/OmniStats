@@ -12,6 +12,7 @@
 #include "core/game/Insights.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
+#include "core/state/SessionAggregate.hpp"
 #include "utils/PrivacyLog.hpp"
 
 using namespace TelemetryReducerDetail;
@@ -44,45 +45,37 @@ namespace TelemetryReducerDetail {
                                  bool iWon,
                                  SessionTotals& sessionTotals,
                                  std::map<std::string, GamemodeStat>& sessionGamemodes) {
-        if (iWon) {
-            sessionTotals.wins++;
-        } else {
-            sessionTotals.losses++;
-        }
-
         const auto& currentMatch = match.stats;
-        sessionTotals.goals += currentMatch.goalsSelf;
-        sessionTotals.saves += currentMatch.savesSelf;
-        sessionTotals.savesTotal += currentMatch.saves;
-        sessionTotals.shots += currentMatch.shotsSelf;
-        sessionTotals.shotsTotal += currentMatch.shots;
-        sessionTotals.demos += currentMatch.demosSelf;
-        sessionTotals.demosTotal += currentMatch.demos;
-        sessionTotals.demoed += currentMatch.demoedSelf;
-        sessionTotals.crossbars += currentMatch.crossbarsSelf;
-        sessionTotals.crossbarsTotal += currentMatch.crossbars;
-        sessionTotals.assists += currentMatch.assistsSelf;
-        sessionTotals.assistsTotal += currentMatch.assists;
-        sessionTotals.boostPickedUp += currentMatch.boostPickedUpSelf;
-        sessionTotals.maxGoalSpeed = (std::max)(sessionTotals.maxGoalSpeed, currentMatch.maxGoalSpeed);
-        sessionTotals.maxGoalSpeedSelf = (std::max)(sessionTotals.maxGoalSpeedSelf, currentMatch.maxGoalSpeedSelf);
-        sessionTotals.maxBallSpeed = (std::max)(sessionTotals.maxBallSpeed, currentMatch.maxBallSpeed);
-        sessionTotals.maxBallSpeedSelf = (std::max)(sessionTotals.maxBallSpeedSelf, currentMatch.maxBallSpeedSelf);
-        sessionTotals.maxImpactForce = (std::max)(sessionTotals.maxImpactForce, currentMatch.maxImpactForce);
-        sessionTotals.maxImpactForceSelf = (std::max)(sessionTotals.maxImpactForceSelf, currentMatch.maxImpactForceSelf);
-        if (currentMatch.fastestGoalTime > 0.0f &&
-            (sessionTotals.fastestGoalTime == 0.0f || currentMatch.fastestGoalTime < sessionTotals.fastestGoalTime)) {
-            sessionTotals.fastestGoalTime = currentMatch.fastestGoalTime;
-        }
-        if (currentMatch.fastestGoalTimeSelf > 0.0f &&
-            (sessionTotals.fastestGoalTimeSelf == 0.0f || currentMatch.fastestGoalTimeSelf < sessionTotals.fastestGoalTimeSelf)) {
-            sessionTotals.fastestGoalTimeSelf = currentMatch.fastestGoalTimeSelf;
-        }
-        sessionTotals.ownGoals += currentMatch.ownGoals;
-        sessionTotals.ownGoalsSelf += currentMatch.ownGoalsSelf;
+        OrdinaryMatchInput input{
+            .wins = iWon ? 1 : 0,
+            .losses = iWon ? 0 : 1,
+            .goals = currentMatch.goalsSelf,
+            .saves = currentMatch.savesSelf,
+            .savesTotal = currentMatch.saves,
+            .shots = currentMatch.shotsSelf,
+            .shotsTotal = currentMatch.shots,
+            .demos = currentMatch.demosSelf,
+            .demosTotal = currentMatch.demos,
+            .demoed = currentMatch.demoedSelf,
+            .assists = currentMatch.assistsSelf,
+            .assistsTotal = currentMatch.assists,
+            .crossbars = currentMatch.crossbarsSelf,
+            .crossbarsTotal = currentMatch.crossbars,
+            .maxGoalSpeed = currentMatch.maxGoalSpeed,
+            .maxGoalSpeedSelf = currentMatch.maxGoalSpeedSelf,
+            .maxBallSpeed = currentMatch.maxBallSpeed,
+            .maxBallSpeedSelf = currentMatch.maxBallSpeedSelf,
+            .maxImpactForce = currentMatch.maxImpactForce,
+            .maxImpactForceSelf = currentMatch.maxImpactForceSelf,
+            .fastestGoalTime = currentMatch.fastestGoalTime,
+            .fastestGoalTimeSelf = currentMatch.fastestGoalTimeSelf,
+            .ownGoals = currentMatch.ownGoals,
+            .ownGoalsSelf = currentMatch.ownGoalsSelf,
+            .boostPickedUp = currentMatch.boostPickedUpSelf,
+        };
 
+        int teamGoalsThisMatch = 0;
         if (match.mode != "1v1") {
-            int teamGoalsThisMatch = 0;
             if (match.myTeam == 0 || match.myTeam == 1) {
                 teamGoalsThisMatch = match.score[match.myTeam];
             }
@@ -93,13 +86,10 @@ namespace TelemetryReducerDetail {
                     }
                 }
             }
-            const int participationThisMatch = std::clamp(
-                currentMatch.goalsSelf + currentMatch.assistsSelf,
-                0,
-                (std::max)(0, teamGoalsThisMatch));
-            sessionTotals.teamGoals += (std::max)(0, teamGoalsThisMatch);
-            sessionTotals.goalParticipations += participationThisMatch;
         }
+        input.SetParticipation(match.mode, teamGoalsThisMatch);
+        std::set<std::string, std::less<>> unknownFields;
+        SessionAggregate::Add(input, sessionTotals, unknownFields);
 
         if (GamemodeUtils::IsTrackedCompetitiveMode(match.mode)) {
             auto& gamemode = sessionGamemodes[match.mode];
