@@ -2,6 +2,7 @@
 
 #include "../TestWait.hpp"
 #include "database/DatabaseManager.hpp"
+#include "core/effects/SideEffects.hpp"
 #include "TempDirectory.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "database/sqlite/Connection.hpp"
@@ -399,6 +400,108 @@ TEST_F(HistoryReadModels, RecentUsesPostSidesInsteadOfTheSavedRosterRating) {
     EXPECT_EQ((*recent)[3].mmrDeltaStatus, HistoryRatingStatus::Legacy);
     EXPECT_FALSE((*recent)[4].mmrDelta);
     EXPECT_EQ((*recent)[4].mmrStatus, HistoryRatingStatus::Legacy);
+}
+
+TEST(HistoryReadModelsRestart, PendingRecentSurvivesRestartAndPromotesSameGuid) {
+    using namespace database::repository;
+    TempDirectory temp;
+    const auto path = (temp.path / "pending.db").string();
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 10;
+    match.matchGuid = "fixture-15-tie";
+    match.myPrimaryId = "Steam|A";
+    match.myTeam = 0;
+    match.winnerTeam = 1;
+    match.validResult = true;
+    match.resultPending = true;
+    match.score[0] = match.score[1] = 1;
+    match.endedAtUnixMs = 1300;
+    match.ratingCapture = MatchRatingCapture{"pending-generation", 1};
+    const auto side = [](int mmr, int count, int64_t at) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", at, count, "10", at, at}};
+    };
+    match.localRating = MatchRatingAttribution{.ratingKey = "1v1", .segment = "pending-generation:1", .ordinal = 1, .coverage = RatingCoverage::Open, .pendingOutcomeJson = R"({"v":1,"disappeared":false})", .pre = side(1200, 20, 1200)};
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1200};
+    {
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(path));
+        db.SaveMatch(match);
+    }
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(path));
+    const auto key = RecentMatchesKey::View{match.myPrimaryId, 10};
+    db.RecentHistory(key);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    const auto before = db.RecentHistory(key);
+    ASSERT_TRUE(before.value);
+    ASSERT_EQ(before.value->size(), 1u);
+    const auto id = before.value->front().matchId;
+    EXPECT_EQ(before.value->front().matchGuid, match.matchGuid);
+    EXPECT_TRUE(before.value->front().pendingTrackerConfirmation);
+    EXPECT_EQ(before.value->front().mmr, 0);
+    EXPECT_FALSE(before.value->front().mmrDelta);
+    const auto restored = db.LoadOpenRatingWork();
+    ASSERT_EQ(restored.size(), 1u);
+    EXPECT_EQ(restored.front().match.matchGuid, match.matchGuid);
+    EXPECT_FALSE(restored.front().win);
+    auto observed = restored.front().match.attribution;
+    observed.coverage = RatingCoverage::Covered;
+    observed.post = side(1209, 21, 1400);
+    SideEffects confirm;
+    confirm.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, observed, true, true}});
+    db.AcceptHistoryEffects(confirm);
+    const auto unsaved = db.RecentHistory(key);
+    ASSERT_EQ(unsaved.value->size(), 1u);
+    EXPECT_EQ(unsaved.value->front().matchId, id);
+    EXPECT_EQ(unsaved.value->front().mmr, 1209);
+    EXPECT_TRUE(unsaved.value->front().win);
+    EXPECT_FALSE(unsaved.value->front().pendingTrackerConfirmation);
+    ASSERT_TRUE(db.ApplyRatingSpan(confirm.ratingSpans.front()));
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    const auto after = db.RecentHistory(key);
+    ASSERT_EQ(after.value->size(), 1u);
+    EXPECT_EQ(after.value->front().matchId, id);
+    EXPECT_EQ(after.value->front().mmr, 1209);
+    EXPECT_EQ(after.value->front().mmrDelta, 9);
+}
+
+TEST(HistoryReadModelsRestart, RecentRetainsFailedCaptureUntilAccountChangesOrDelete) {
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    const auto key = RecentMatchesKey::View{"Steam|A", 10};
+    db.RecentHistory(key);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 10;
+    match.matchGuid = "failed";
+    match.myPrimaryId = "Steam|A";
+    match.myTeam = match.winnerTeam = 0;
+    match.validResult = true;
+    match.resultPending = true;
+    match.endedAtUnixMs = 2000;
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0};
+    SideEffects pending;
+    pending.provisionalSaveSnapshot = match;
+    db.AcceptHistoryEffects(pending);
+    ASSERT_EQ(db.RecentHistory(key).value->size(), 1u);
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), "CREATE TRIGGER reject_match BEFORE INSERT ON Matches BEGIN SELECT RAISE(ABORT, 'test'); END;", nullptr, nullptr, nullptr), SQLITE_OK);
+    db.SaveMatch(match);
+    db.RecentMatchesModel().InvalidateAll();
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    ASSERT_EQ(db.RecentHistory(key).value->size(), 1u);
+    EXPECT_TRUE(db.RecentHistory(key).value->front().pendingTrackerConfirmation);
+    db.RecentHistory({"Steam|B", 10});
+    db.RecentHistory(key);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    EXPECT_TRUE(db.RecentHistory(key).value->empty());
+    db.AcceptHistoryEffects(pending);
+    ASSERT_EQ(db.RecentHistory(key).value->size(), 1u);
+    std::string error;
+    ASSERT_TRUE(db.DeleteLocalMatchHistory(error)) << error;
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    EXPECT_TRUE(db.RecentHistory(key).value->empty());
 }
 
 TEST_F(HistoryReadModels, LifetimeUsesPostSidesAndMatchOwnedDeltas) {

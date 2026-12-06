@@ -13,10 +13,13 @@
 
 namespace database::repository {
 
+    struct MatchRatingAttribution;
+
     class HistoryRepository {
       public:
         static int GetSchemaVersion(sqlite::Connection& db);
         static LifetimeMmrSeries GetLifetimeMmrHistory(sqlite::Connection& db, std::string_view primaryId, std::string_view playlist);
+        static void ProjectRecentRating(SessionMatchSummary& match, const MatchRatingAttribution& rating);
         static std::vector<SessionMatchSummary> GetRecentMatchHistory(sqlite::Connection& db, std::string_view primaryId, int limit);
         static Tournaments::BracketResult GetTournamentBracketResult(sqlite::Connection& db, const std::string& primaryId,
                                                                      int64_t startUnix, int64_t secondChanceUnix, std::string_view observedMatchGuid);

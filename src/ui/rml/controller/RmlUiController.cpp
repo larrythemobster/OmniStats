@@ -459,47 +459,15 @@ void RmlUiController::SnapshotState() {
     if (accountChanged) m_snap.myPrimaryId = account;
 
     const auto& mmr = *m_snap.live->sessionMmr;
-    if (const auto& notices = m_snap.live->pendingMatchNotices) {
-        for (const auto& notice : *notices) {
-            if (notice.sequence <= m_lastPendingMatchNotice) continue;
-            m_lastPendingMatchNotice = notice.sequence;
-            if (std::any_of(m_pendingRecentMatches.begin(), m_pendingRecentMatches.end(), [&](const auto& match) {
-                    return match.matchGuid == notice.match.matchGuid;
-                })) continue;
-            if (m_pendingRecentMatches.size() == static_cast<size_t>(kPreviousGamesMaxLimit)) m_pendingRecentMatches.pop_back();
-            m_pendingRecentMatches.insert(m_pendingRecentMatches.begin(), notice.match);
-            m_pendingRecentDirty = true;
-        }
-    }
     database::ReadSnapshot<std::vector<SessionMatchSummary>> recent;
     if (m_dbManager) {
         const int limit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
-        recent = m_dbManager->RecentMatchesModel().Use(RecentMatchesKey::View{account, limit});
+        recent = m_dbManager->RecentHistory(RecentMatchesKey::View{account, limit});
     }
-    if (accountChanged || m_pendingRecentDirty || recent.revision != m_snap.recentMatchesRevision) {
-        if (std::exchange(m_pendingRecentDirty, false)) ++m_lastHistoryVersion;
+    if (accountChanged || recent.revision != m_snap.recentMatchesRevision) {
         m_snap.recentMatchesRevision = recent.revision;
-        if (recent.value) {
-            std::erase_if(m_pendingRecentMatches, [&](const auto& pending) {
-                return (pending.account.empty() || pending.account == account) && !pending.matchGuid.empty() &&
-                       std::any_of(recent.value->begin(), recent.value->end(), [&](const auto& saved) {
-                           return saved.matchGuid == pending.matchGuid;
-                       });
-            });
-        }
-        auto& matches = m_snap.recentSavedMatches;
-        matches.clear();
-        for (const auto& pending : m_pendingRecentMatches) {
-            if (pending.account.empty() || pending.account == account) matches.push_back(pending);
-        }
-        const bool hasPending = !matches.empty();
-        if (recent.value) matches.insert(matches.end(), recent.value->begin(), recent.value->end());
-        if (hasPending) {
-            std::stable_sort(matches.begin(), matches.end(), [](const auto& a, const auto& b) {
-                return a.endedAtUnix > b.endedAtUnix;
-            });
-        }
-        m_snap.recentSavedMatchesLoaded = recent.value || hasPending;
+        m_snap.recentSavedMatches = recent.value ? *recent.value : std::vector<SessionMatchSummary>{};
+        m_snap.recentSavedMatchesLoaded = static_cast<bool>(recent.value);
     }
     m_snap.showLifetimeGraph = m_state->ui.showLifetimeGraph;
     const auto& graphAccount = m_state->ui.graphAccount;

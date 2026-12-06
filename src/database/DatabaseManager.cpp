@@ -14,6 +14,7 @@
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include "core/effects/SideEffects.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
 #include <algorithm>
@@ -245,6 +246,159 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
     }
 }
 
+void DatabaseManager::AcceptHistoryEffects(const SideEffects& effects) {
+    std::lock_guard lock(m_historyOverlayMutex);
+    bool changed = false;
+    const auto factFor = [&](const std::string& account, const std::string& guid) -> RecentFact& {
+        auto it = std::find_if(m_recentFacts.begin(), m_recentFacts.end(), [&](const auto& fact) {
+            return fact.account == account && fact.guid == guid;
+        });
+        if (it == m_recentFacts.end()) {
+            if (m_recentFacts.size() >= kPreviousGamesMaxLimit) m_recentFacts.erase(m_recentFacts.begin());
+            m_recentFacts.push_back({.account = account, .guid = guid});
+            it = std::prev(m_recentFacts.end());
+        }
+        changed = true;
+        return *it;
+    };
+    const auto capture = [&](const MatchSaveSnapshot& match) {
+        if (match.matchGuid.empty() || match.myPrimaryId.empty()) return;
+        auto& fact = factFor(match.myPrimaryId, match.matchGuid);
+        if (!match.validResult) {
+            fact.voided = true;
+            return;
+        }
+        SessionMatchSummary summary;
+        summary.account = match.myPrimaryId;
+        summary.matchGuid = match.matchGuid;
+        const auto* playlist = PlaylistMetadata::Find(match.playlistId);
+        summary.ranked = playlist && (playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked ||
+                                      playlist->playlistClass == PlaylistMetadata::PlaylistClass::Tournament);
+        summary.mode = playlist ? (playlist->playlistClass == PlaylistMetadata::PlaylistClass::Casual ? "Casual" : playlist->displayName)
+                                : "Unknown Playlist (" + std::to_string(match.playlistId) + ")";
+        summary.ourScore = match.score[match.myTeam == 1 ? 1 : 0];
+        summary.theirScore = match.score[match.myTeam == 1 ? 0 : 1];
+        summary.endedAtUnixMs = match.endedAtUnixMs;
+        summary.endedAtUnix = match.endedAtUnixMs / 1000;
+        summary.pendingTrackerConfirmation = match.resultPending;
+        summary.win = !match.resultPending && match.myTeam == match.winnerTeam;
+        fact.capture = std::move(summary);
+        if (!match.resultPending) fact.win = fact.capture->win;
+        if (match.localRating) fact.rating = match.localRating;
+        fact.voided = false;
+    };
+    if (effects.provisionalSaveSnapshot) capture(*effects.provisionalSaveSnapshot);
+    if (effects.saveMatch) capture(effects.saveSnapshot);
+    for (const auto& match : effects.additionalMatchSaves)
+        capture(match);
+    if (effects.resolvedDestroyedMatch && (!effects.saveMatch || !effects.saveSnapshot.validResult)) {
+        const auto& resolved = *effects.resolvedDestroyedMatch;
+        if (!resolved.account.empty() && !resolved.matchGuid.empty()) factFor(resolved.account, resolved.matchGuid).voided = true;
+    }
+    for (const auto& span : effects.ratingSpans) {
+        for (const auto& write : span) {
+            if (write.account.empty() || write.matchGuid.empty()) continue;
+            auto& fact = factFor(write.account, write.matchGuid);
+            fact.rating = write.attribution;
+            if (write.confirmedWin) fact.win = write.confirmedWin;
+        }
+    }
+    if (changed) ++m_recentFactRevision;
+}
+
+database::ReadSnapshot<std::vector<SessionMatchSummary>> DatabaseManager::RecentHistory(RecentMatchesKey::View key) {
+    const auto saved = m_recentMatches.Use(RecentMatchesKey::View{key.account, key.limit + kPreviousGamesMaxLimit});
+    std::lock_guard lock(m_historyOverlayMutex);
+    if (!m_recentProjectionKey || m_recentProjectionKey->account != key.account) {
+        std::erase_if(m_recentFacts, [&](const auto& fact) { return fact.account != key.account; });
+        ++m_recentFactRevision;
+    }
+    if (m_recentProjectionKey && *m_recentProjectionKey == key && m_recentProjectedFactRevision == m_recentFactRevision &&
+        m_recentSavedRevision == saved.revision) return m_recentProjection;
+    m_recentProjectionKey.emplace(key);
+    m_recentSavedRevision = saved.revision;
+    auto rows = saved.value ? *saved.value : std::vector<SessionMatchSummary>{};
+    const auto applyFact = [](SessionMatchSummary& row, const RecentFact& fact) {
+        if (fact.win) {
+            row.win = *fact.win;
+            row.pendingTrackerConfirmation = false;
+        }
+        if (row.pendingTrackerConfirmation) {
+            row.win = false;
+            row.mmr = 0;
+            row.mmrStatus = HistoryRatingStatus::Unknown;
+            row.mmrEstimated = false;
+            row.mmrDelta.reset();
+            row.mmrDeltaStatus = HistoryRatingStatus::Unknown;
+        } else if (fact.rating) {
+            repository::HistoryRepository::ProjectRecentRating(row, *fact.rating);
+        } else if (row.nativeRating) {
+            repository::HistoryRepository::ProjectRecentRating(row, *row.nativeRating);
+        }
+    };
+    const auto matchesFact = [&](const SessionMatchSummary& row, const RecentFact& fact) {
+        if (fact.voided) return false;
+        if (fact.win && (row.pendingTrackerConfirmation || row.win != *fact.win)) return false;
+        if (fact.capture && !fact.capture->pendingTrackerConfirmation &&
+            (row.pendingTrackerConfirmation || row.ourScore != fact.capture->ourScore || row.theirScore != fact.capture->theirScore))
+            return false;
+        if (!fact.rating || (row.pendingTrackerConfirmation && !fact.win)) return true;
+        if (!row.nativeRating) return false;
+        const auto& actual = *row.nativeRating;
+        const auto& accepted = *fact.rating;
+        if (actual.ratingKey != accepted.ratingKey) return false;
+        if (actual.coverage == repository::RatingCoverage::Covered && accepted.coverage == repository::RatingCoverage::Open &&
+            accepted.post.state != repository::RatingSideState::Observed) return true;
+        SessionMatchSummary projected;
+        repository::HistoryRepository::ProjectRecentRating(projected, accepted);
+        return actual.segment == accepted.segment && actual.ordinal == accepted.ordinal && actual.coverage == accepted.coverage &&
+               row.mmr == projected.mmr && row.mmrStatus == projected.mmrStatus &&
+               row.mmrDelta == projected.mmrDelta && row.mmrDeltaStatus == projected.mmrDeltaStatus;
+    };
+    for (auto it = m_recentFacts.begin(); it != m_recentFacts.end();) {
+        const auto& fact = *it;
+        if (fact.account != key.account) {
+            ++it;
+            continue;
+        }
+        auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& candidate) {
+            return !candidate.matchGuid.empty() && candidate.matchGuid == fact.guid;
+        });
+        if (row != rows.end() && matchesFact(*row, fact)) {
+            it = m_recentFacts.erase(it);
+            continue;
+        }
+        if (fact.voided) {
+            if (row != rows.end()) rows.erase(row);
+        } else if (row != rows.end()) {
+            if (fact.capture) {
+                const auto id = row->matchId;
+                auto native = std::move(row->nativeRating);
+                *row = *fact.capture;
+                row->matchId = id;
+                row->nativeRating = std::move(native);
+            }
+            applyFact(*row, fact);
+        } else if (fact.capture) {
+            auto summary = *fact.capture;
+            applyFact(summary, fact);
+            rows.insert(rows.begin(), std::move(summary));
+        }
+        ++it;
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        if (a.endedAtUnixMs != b.endedAtUnixMs) return a.endedAtUnixMs > b.endedAtUnixMs;
+        if (a.matchId == 0 || b.matchId == 0) return a.matchId == 0 && b.matchId != 0;
+        return a.matchId > b.matchId;
+    });
+    if (rows.size() > static_cast<size_t>(key.limit)) rows.resize(key.limit);
+    m_recentProjectedFactRevision = m_recentFactRevision;
+    m_recentProjection.state = saved.state;
+    ++m_recentProjection.revision;
+    m_recentProjection.value = saved.value || !rows.empty() ? std::make_shared<const std::vector<SessionMatchSummary>>(std::move(rows)) : nullptr;
+    return m_recentProjection;
+}
+
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill) {
     if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot), context = std::move(backfill)] {
             SaveMatch(snap, context);
@@ -426,6 +580,11 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
     }
     bool ok = repository::TransferService::DeleteLocalMatchHistory(m_db, error);
     if (ok) {
+        {
+            std::lock_guard overlayLock(m_historyOverlayMutex);
+            m_recentFacts.clear();
+            ++m_recentFactRevision;
+        }
         m_sessionIdByGeneration.clear();
         InvalidateHistoryStats();
         m_insights.InvalidateAll();

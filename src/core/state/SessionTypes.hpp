@@ -107,6 +107,8 @@ struct SessionMatchSummary {
     HistoryRatingStatus mmrStatus = HistoryRatingStatus::Unknown;
     std::optional<int> mmrDelta;
     HistoryRatingStatus mmrDeltaStatus = HistoryRatingStatus::Unknown;
+    int64_t endedAtUnixMs = 0;
+    std::optional<database::repository::MatchRatingAttribution> nativeRating;
 };
 
 struct PlaylistMmrHistory {

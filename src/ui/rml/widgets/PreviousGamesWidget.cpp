@@ -41,16 +41,18 @@ std::string RenderPreviousGamesImpl(bool includeHeading, const RmlRenderSnapshot
         for (int i = 0; i < limit; ++i) {
             const auto& match = snap.recentSavedMatches[static_cast<size_t>(i)];
             const std::string playlist = std::string(match.ranked ? "R " : "C ") + (match.mode.empty() ? "Unknown" : match.mode);
-            out << "<div class='match-row match-data " << (match.win ? "match-win" : "match-loss")
-                << (i % 2 == 0 ? " match-even" : " match-odd") << "' data-action='history-open'";
-            if (match.matchId > 0) out << " data-match-id='" << match.matchId << "'";
+            out << "<div class='match-row match-data " << (match.pendingTrackerConfirmation ? "match-pending" : match.win ? "match-win"
+                                                                                                                          : "match-loss")
+                << (i % 2 == 0 ? " match-even" : " match-odd") << "'";
+            if (!match.pendingTrackerConfirmation) out << " data-action='history-open'";
+            if (!match.pendingTrackerConfirmation && match.matchId > 0) out << " data-match-id='" << match.matchId << "'";
             if (!match.matchGuid.empty()) out << " data-match-guid='" << Escape(match.matchGuid) << "'";
-            const bool legacy = match.mmrStatus == HistoryRatingStatus::Legacy && match.mmr > 0;
+            const bool legacy = !match.pendingTrackerConfirmation && match.mmrStatus == HistoryRatingStatus::Legacy && match.mmr > 0;
             out << ">"
                 << "<div class='match-mode'>" << Escape(playlist) << "</div>"
                 << "<div class='match-score'>" << match.ourScore << '-' << match.theirScore << "</div>"
                 << "<div class='match-mmr" << (legacy ? " tooltip-host" : "") << "'>"
-                << (match.pendingTrackerConfirmation ? "***" : (match.mmr > 0 ? std::string(!legacy && match.mmrEstimated ? "~" : "") + std::to_string(match.mmr) : "--"));
+                << (match.pendingTrackerConfirmation ? "Pending" : (match.mmr > 0 ? std::string(!legacy && match.mmrEstimated ? "~" : "") + std::to_string(match.mmr) : "--"));
             if (!match.pendingTrackerConfirmation && match.mmrDelta) {
                 out << " (" << (match.mmrDeltaStatus == HistoryRatingStatus::Estimated ? "~" : "")
                     << (*match.mmrDelta >= 0 ? "+" : "") << *match.mmrDelta << ')';

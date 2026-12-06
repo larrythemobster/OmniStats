@@ -1,5 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
+#include "core/effects/SideEffects.hpp"
 #include <RmlUi/Core/DataModelHandle.h>
 
 namespace {
@@ -37,53 +38,81 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWithTheSavedRating) {
+    using namespace database::repository;
     auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     state->liveMatch->SetLocalPrimaryId("Steam|A");
-    SessionMatchSummary pending;
-    pending.account = "Steam|A";
-    pending.matchGuid = "pending-card";
-    pending.pendingTrackerConfirmation = true;
-    state->liveMatch->Update([&](MatchState& match) { match.AddPendingMatchNotice(pending); });
-    pending.account = "Steam|B";
-    pending.matchGuid = "other-card";
-    state->liveMatch->Update([&](MatchState& match) { match.AddPendingMatchNotice(pending); });
-    ConfigData config = Config::Read();
-    config.previous_games_limit = 2;
-    RmlUiController controller(state, db);
-    controller.Update(config);
-    auto& recent = db->RecentMatchesModel();
-    EXPECT_EQ(recent.ObservedKey(), RecentMatchesKey({"Steam|A", 10}));
-    std::string html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("class='match-mmr'>***"), std::string::npos);
-    EXPECT_EQ(html.find("other-card"), std::string::npos);
-
     MatchSaveSnapshot match;
     match.arenaName = "DFH Stadium";
     match.playlistId = 11;
     match.matchGuid = "pending-card";
     match.myPrimaryId = "Steam|A";
-    match.myTeam = match.winnerTeam = 0;
+    match.myTeam = 0;
+    match.winnerTeam = 1;
     match.validResult = true;
-    match.score[0] = 3;
-    match.score[1] = 1;
-    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1211};
+    match.resultPending = true;
+    match.score[0] = match.score[1] = 1;
+    match.endedAtUnixMs = 2'000;
+    match.ratingCapture = MatchRatingCapture{"pending-generation", 1};
+    const auto side = [](int mmr, int count, int64_t at) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", at, count, "11", at, at}};
+    };
+    match.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "pending-generation:1", .ordinal = 1, .coverage = RatingCoverage::Open, .pendingOutcomeJson = R"({"v":1,"disappeared":false})", .pre = side(1200, 20, 1000)};
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1200};
+    SideEffects pending;
+    pending.provisionalSaveSnapshot = match;
+    db->AcceptHistoryEffects(pending);
+    auto other = match;
+    other.matchGuid = "other-card";
+    other.myPrimaryId = "Steam|B";
+    pending.provisionalSaveSnapshot = other;
+    db->AcceptHistoryEffects(pending);
+    ConfigData config = Config::Read();
+    config.previous_games_limit = 2;
+    RmlUiController controller(state, db);
+    controller.Update(config);
+    auto& recent = db->RecentMatchesModel();
+    EXPECT_EQ(recent.ObservedKey(), RecentMatchesKey({"Steam|A", 10 + kPreviousGamesMaxLimit}));
+    std::string html = RenderPreviousGames(controller);
+    EXPECT_NE(html.find("class='match-mmr'>Pending"), std::string::npos);
+    EXPECT_NE(html.find("match-pending"), std::string::npos);
+    EXPECT_EQ(html.find("match-loss"), std::string::npos);
+    EXPECT_EQ(html.find("match-win"), std::string::npos);
+    EXPECT_EQ(html.find("other-card"), std::string::npos);
+    ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
     db->SaveMatch(match);
     ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
     controller.Update(config, false);
-    html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("class='match-mmr tooltip-host'>1211"), std::string::npos);
-    EXPECT_NE(html.find("Recorded by older versions"), std::string::npos);
-    EXPECT_EQ(html.find("class='match-mmr'>***"), std::string::npos);
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
+    EXPECT_TRUE(Snapshot(controller).recentSavedMatches.front().pendingTrackerConfirmation);
+    EXPECT_GT(Snapshot(controller).recentSavedMatches.front().matchId, 0);
+
+    auto accepted = *match.localRating;
+    accepted.coverage = RatingCoverage::Covered;
+    accepted.post = side(1209, 21, 2000);
+    SideEffects confirm;
+    confirm.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, accepted, true}});
+    db->AcceptHistoryEffects(confirm);
+    controller.Update(config, false);
+    html = RenderPreviousGames(controller);
+    EXPECT_NE(html.find("1209 (+9)"), std::string::npos);
+    EXPECT_EQ(html.find("match-pending"), std::string::npos);
+    EXPECT_NE(html.find("match-win"), std::string::npos);
+    ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
+    EXPECT_TRUE(Snapshot(controller).recentSavedMatches.front().win);
+    ASSERT_TRUE(db->ApplyRatingSpan(confirm.ratingSpans.front()));
+    ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
+    controller.Update(config, false);
+    ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
+    EXPECT_EQ(Snapshot(controller).recentSavedMatches.front().mmr, 1209);
+    EXPECT_FALSE(Snapshot(controller).recentSavedMatches.front().pendingTrackerConfirmation);
     EXPECT_GT(Snapshot(controller).recentSavedMatches.front().matchId, 0);
 
     state->liveMatch->SetLocalPrimaryId("Steam|B");
     controller.Update(config, false);
-    html = RenderPreviousGames(controller);
-    EXPECT_EQ(html.find("pending-card"), std::string::npos);
-    EXPECT_NE(html.find("other-card"), std::string::npos);
+    EXPECT_EQ(RenderPreviousGames(controller).find("pending-card"), std::string::npos);
+    EXPECT_EQ(RenderPreviousGames(controller).find("other-card"), std::string::npos);
     state->liveMatch->SetLocalPrimaryId("Steam|A");
     controller.Update(config, false);
     EXPECT_NE(RenderPreviousGames(controller).find("Loading saved match history..."), std::string::npos);

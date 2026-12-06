@@ -151,6 +151,18 @@ namespace database::repository {
         }
 
         template <typename Match>
+        void SetNativeRating(Match& match, const MatchRatingAttribution& native) {
+            match.mmrBefore = native.pre.mmr;
+            match.mmrAfter = native.post.mmr;
+            match.mmrBeforeStatus = SideStatus(native.pre);
+            match.mmrAfterStatus = SideStatus(native.post);
+            if (const auto delta = MatchRatingDelta(native)) {
+                match.mmrDelta = delta->value;
+                match.mmrDeltaStatus = delta->estimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Observed;
+            }
+        }
+
+        template <typename Match>
         void SetMatchRating(Match& match, const sqlite::Statement& statement, int current, int previous, int rating) {
             if (statement.IsNull(rating)) {
                 const auto legacy = AdaptLegacyRating(statement.Get<std::optional<int>>(previous),
@@ -163,14 +175,7 @@ namespace database::repository {
                     match.mmrDeltaStatus = HistoryRatingStatus::Legacy;
                 }
             } else if (const auto native = MatchRatingAttributions::ReadJoined(statement, rating)) {
-                match.mmrBefore = native->pre.mmr;
-                match.mmrAfter = native->post.mmr;
-                match.mmrBeforeStatus = SideStatus(native->pre);
-                match.mmrAfterStatus = SideStatus(native->post);
-                if (const auto delta = MatchRatingDelta(*native)) {
-                    match.mmrDelta = delta->value;
-                    match.mmrDeltaStatus = delta->estimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Observed;
-                }
+                SetNativeRating(match, *native);
             }
         }
 
@@ -242,19 +247,30 @@ namespace database::repository {
         return result;
     }
 
+    void HistoryRepository::ProjectRecentRating(SessionMatchSummary& match, const MatchRatingAttribution& native) {
+        MatchRow rating;
+        SetNativeRating(rating, native);
+        match.mmr = rating.mmrAfter.value_or(0);
+        match.mmrStatus = rating.mmrAfterStatus;
+        match.mmrEstimated = rating.mmrAfterStatus == HistoryRatingStatus::Estimated;
+        match.mmrDelta = rating.mmrDelta;
+        match.mmrDeltaStatus = rating.mmrDeltaStatus;
+    }
+
     std::vector<SessionMatchSummary> HistoryRepository::GetRecentMatchHistory(sqlite::Connection& db, std::string_view primaryId, int limit) {
         std::vector<SessionMatchSummary> matches;
         if (primaryId.empty()) return matches;
 
         if (limit <= 0) limit = kPreviousGamesDefaultLimit;
-        limit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
+        limit = std::clamp(limit, 10, 2 * kPreviousGamesMaxLimit);
 
         const auto sql = "WITH " + LegacyRatings("?1") + R"(
         SELECT m.our_score, m.their_score, m.win, m.gamemode, m.player_count,
                strftime('%s', m.timestamp), COALESCE(me.mmr, 0), m.match_guid, m.playlist_id,
                COALESCE(me.mmr_estimated, 0), m.id, )" +
                          kPreviousLegacyMmr + ", " +
-                         kJoinedRatingColumns + R"(
+                         kJoinedRatingColumns + R"(,
+               COALESCE(m.result_pending, 0), CAST(ROUND(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER)
         FROM Matches m
         CROSS JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
     )" + kRatingJoin +
@@ -274,15 +290,21 @@ namespace database::repository {
             summary.matchGuid = stmt.Get<std::string>(7);
             summary.ourScore = stmt.Get<int>(0);
             summary.theirScore = stmt.Get<int>(1);
-            MatchRow rating;
-            SetMatchRating(rating, stmt, 6, 11, 12);
-            summary.mmr = rating.mmrAfter.value_or(0);
-            summary.mmrStatus = rating.mmrAfterStatus;
-            summary.mmrEstimated = stmt.IsNull(12) ? stmt.Get<int>(9) != 0 : rating.mmrAfterStatus == HistoryRatingStatus::Estimated;
-            summary.mmrDelta = rating.mmrDelta;
-            summary.mmrDeltaStatus = rating.mmrDeltaStatus;
-            summary.win = stmt.Get<int>(2) != 0;
+            summary.pendingTrackerConfirmation = stmt.Get<bool>(24);
+            summary.account = primaryId;
+            summary.nativeRating = MatchRatingAttributions::ReadJoined(stmt, 12);
+            if (!summary.pendingTrackerConfirmation) {
+                MatchRow rating;
+                SetMatchRating(rating, stmt, 6, 11, 12);
+                summary.mmr = rating.mmrAfter.value_or(0);
+                summary.mmrStatus = rating.mmrAfterStatus;
+                summary.mmrEstimated = stmt.IsNull(12) ? stmt.Get<int>(9) != 0 : rating.mmrAfterStatus == HistoryRatingStatus::Estimated;
+                summary.mmrDelta = rating.mmrDelta;
+                summary.mmrDeltaStatus = rating.mmrDeltaStatus;
+                summary.win = stmt.Get<int>(2) != 0;
+            }
             summary.endedAtUnix = stmt.Get<int64_t>(5);
+            summary.endedAtUnixMs = stmt.Get<int64_t>(25);
             matches.push_back(std::move(summary));
         }
         return matches;

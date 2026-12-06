@@ -44,6 +44,7 @@ struct PendingDestroyedMatchMmrRefresh {
 struct ResolvedDestroyedMatch {
     std::string matchGuid;
     bool won = false;
+    std::string account;
 };
 
 struct DestroyedMatchConfirmed {

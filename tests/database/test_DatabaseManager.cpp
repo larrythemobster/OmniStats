@@ -1188,6 +1188,9 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchIsExcludedFromStreakUntilConfir
     const auto pendingLifetime = lifetime.Read();
     ASSERT_EQ(pendingRecent.value->size(), 3u);
     EXPECT_FALSE(pendingRecent.value->front().win);
+    EXPECT_TRUE(pendingRecent.value->front().pendingTrackerConfirmation);
+    EXPECT_EQ(pendingRecent.value->front().mmr, 0);
+    EXPECT_FALSE(pendingRecent.value->front().mmrDelta);
     ASSERT_TRUE(afterPending.value);
     EXPECT_EQ(afterPending.value->matchCount, 3);
 
@@ -1219,6 +1222,7 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchIsExcludedFromStreakUntilConfir
     ASSERT_EQ(matches->size(), 3u);
     EXPECT_EQ(matches->front().matchGuid, "pending-destroyed");
     EXPECT_TRUE(matches->front().win);
+    EXPECT_FALSE(matches->front().pendingTrackerConfirmation);
     EXPECT_EQ(matches->front().ourScore, 4);
     EXPECT_GT(lifetime.Read().revision, pendingLifetime.revision);
 

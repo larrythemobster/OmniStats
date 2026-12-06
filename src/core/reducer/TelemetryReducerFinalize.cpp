@@ -239,6 +239,7 @@ namespace TelemetryReducerDetail {
                 TelemetryEvents::HasExplicitLocalForfeitSignal(ev.forfeitScopes, match.myTeam) && winner != match.myTeam;
             const bool won = winner == match.myTeam;
             const std::string resolvedGuid = match.matchGuid;
+            const std::string resolvedAccount = match.myPrimaryId;
             FinalizeCapturedMatch(state,
                                   std::move(match),
                                   winner,
@@ -247,7 +248,7 @@ namespace TelemetryReducerDetail {
                                   false,
                                   effects,
                                   ctx);
-            effects.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = resolvedGuid, .won = won};
+            effects.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = resolvedGuid, .won = won, .account = resolvedAccount};
             return;
         }
 

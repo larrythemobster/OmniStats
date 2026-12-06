@@ -64,6 +64,7 @@ void EffectRouter::Route(SideEffects&& effects,
         for (const auto& [pid, name] : effects.fetchMmrQueue)
             mmrFetcher->Enqueue(pid, name);
     }
+    if (dbManager) dbManager->AcceptHistoryEffects(effects);
     if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot ||
                       effects.updateSession || !effects.ratingSpans.empty())) {
         const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;

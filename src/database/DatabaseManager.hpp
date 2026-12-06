@@ -1,5 +1,6 @@
 #pragma once
 class TelemetryManager;
+struct SideEffects;
 
 #include "DatabaseTypes.hpp"
 #include "HistoryReadTypes.hpp"
@@ -102,6 +103,8 @@ class DatabaseManager {
     std::vector<SessionRecap> ListSessions(const std::string& account, int offset = 0, int limit = 50);
     SessionRecap GetSession(int64_t id);
 
+    void AcceptHistoryEffects(const SideEffects& effects);
+    database::ReadSnapshot<std::vector<SessionMatchSummary>> RecentHistory(RecentMatchesKey::View key);
     auto& RecentMatchesModel() {
         return m_recentMatches;
     }
@@ -266,6 +269,23 @@ class DatabaseManager {
     std::string m_initializationError;
     bool m_hasStatsTables = false;
     std::mutex m_writeMutex;
+
+    struct RecentFact {
+        std::string account;
+        std::string guid;
+        std::optional<SessionMatchSummary> capture;
+        std::optional<bool> win;
+        std::optional<database::repository::MatchRatingAttribution> rating;
+        bool voided = false;
+    };
+    std::mutex m_historyOverlayMutex;
+    // Retain accepted facts even after failed writes until saved publication catches up, account changes, deletion or the display cap.
+    std::vector<RecentFact> m_recentFacts;
+    uint64_t m_recentFactRevision = 0;
+    uint64_t m_recentProjectedFactRevision = 0;
+    uint64_t m_recentSavedRevision = 0;
+    std::optional<RecentMatchesKey> m_recentProjectionKey;
+    database::ReadSnapshot<std::vector<SessionMatchSummary>> m_recentProjection;
 
     std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>> m_sessionIdByGeneration;
     mutable std::mutex m_dejaVuMutex;
