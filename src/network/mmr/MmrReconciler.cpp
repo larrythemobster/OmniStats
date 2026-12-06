@@ -1,5 +1,6 @@
 #include "network/mmr/MmrReconciler.hpp"
 #include <algorithm>
+#include <charconv>
 #include <limits>
 #include <cmath>
 #include <numeric>
@@ -193,6 +194,59 @@ void MmrReconciler::SetCapture(const std::string& guid, const std::optional<Matc
             {"v", 1}, {"disappeared", record.localPlayerDisappeared}}
                                                     .dump();
     }
+}
+
+void MmrReconciler::Restore(RestorableRatingMatch restored) {
+    auto& saved = restored.match;
+    PendingPostMatchRecord record{
+        .matchGuid = std::move(saved.matchGuid),
+        .primaryId = std::move(saved.account),
+        .playlist = saved.attribution.ratingKey,
+        .won = restored.win.value_or(false),
+        .resultKnown = restored.win.has_value(),
+        .destroyedMatch = !restored.win.has_value(),
+        .localPlayerDisappeared = restored.disappeared,
+        .localTeam = restored.localTeam,
+        .score = restored.score,
+        .destroyedAtUnixMs = restored.endedAtMs,
+        .validCompetitiveMatch = !restored.win.has_value(),
+        .databaseMatchFinalized = restored.win.has_value(),
+        .sessionGeneration = (std::numeric_limits<uint64_t>::max)(),
+        .endedAtUnixMs = restored.endedAtMs,
+        .capture = std::move(saved.capture),
+        .attribution = std::move(saved.attribution)};
+    const auto& pre = record.attribution.pre;
+    const auto opening = pre.state == RatingSideState::Observed ? pre.evidence
+                         : record.attribution.counterOriginJson ? DecodeRatingEvidence(*record.attribution.counterOriginJson)
+                                                                : std::nullopt;
+    if (opening && opening->count && *opening->count >= 0 && *opening->count <= (std::numeric_limits<int>::max)()) {
+        int bucket = -1;
+        const auto* end = opening->scope.data() + opening->scope.size();
+        const auto parsed = std::from_chars(opening->scope.data(), end, bucket);
+        if (parsed.ec == std::errc{} && parsed.ptr == end && bucket >= 0 &&
+            opening->receivedAtMs > 0 && opening->effectiveToMs &&
+            *opening->effectiveToMs <= restored.endedAtMs) {
+            record.counterScope = {opening->source, bucket};
+            record.preMatchMatchesPlayed = static_cast<int>(*opening->count);
+            record.preReceivedAtMs = *opening->effectiveToMs;
+            if (pre.state == RatingSideState::Observed) {
+                record.preMatchMmr = pre.mmr.value_or(0);
+            } else {
+                const auto origin = nlohmann::json::parse(*record.attribution.counterOriginJson, nullptr, false);
+                const auto mmr = origin.find("capturedMmr");
+                if (mmr != origin.end() && mmr->is_number_integer()) {
+                    const auto value = mmr->get<int64_t>();
+                    if (value > 0 && value <= (std::numeric_limits<int>::max)())
+                        record.preMatchMmr = static_cast<int>(value);
+                }
+            }
+            record.preMatchMmrIsPlaylistSpecific = record.preMatchMmr > 0;
+        }
+    }
+    auto key = PendingPostMatchKey(record.primaryId, record.playlist);
+    const auto guid = record.matchGuid;
+    if (m_postMatchRecordsByGuid.emplace(guid, std::move(record)).second)
+        m_pendingPostMatchesByPlaylist[std::move(key)].push_back(guid);
 }
 
 void MmrReconciler::ResolvePendingDestroyedMatch(const std::string& matchGuid, bool won) {

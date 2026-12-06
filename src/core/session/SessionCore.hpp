@@ -18,6 +18,7 @@ class SessionCore {
     explicit SessionCore(SessionState& state, MmrTimings timings = {});
     SideEffects Process(SessionMessage&& message, bool draining = false);
     SideEffects PrepareEffects(SideEffects effects);
+    void ResumeRatingWork(std::vector<RestorableRatingMatch> matches, MmrService* service = nullptr);
 
   private:
     SideEffects ApplyPostMatchResult(PostMatchResult result, const ReducerContext& context, bool draining);

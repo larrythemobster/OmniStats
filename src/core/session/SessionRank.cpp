@@ -57,6 +57,15 @@ namespace {
     }
 }
 
+void SessionCore::ResumeRatingWork(std::vector<RestorableRatingMatch> matches, MmrService* service) {
+    std::unordered_set<std::string> requested;
+    for (auto& match : matches) {
+        if (service && requested.insert(match.match.account).second)
+            service->Enqueue(match.match.account, match.name);
+        m_reconciler.Restore(std::move(match));
+    }
+}
+
 SideEffects SessionCore::PrepareEffects(SideEffects effects) {
     auto& live = *m_state.liveMatch;
     if (PrepareEffects(live.m_state, effects)) live.PublishSnapshot();

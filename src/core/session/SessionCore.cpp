@@ -301,6 +301,13 @@ void SessionCoreThread::Stop() {
 
 void SessionCoreThread::Run() {
     SessionCore core(*m_state, m_mmr ? m_mmr->Timings() : MmrTimings{});
+    if (m_db && !m_mailbox->IsClosed()) {
+        try {
+            core.ResumeRatingWork(m_db->LoadOpenRatingWork(), m_mmr.get());
+        } catch (const std::exception& e) {
+            std::cerr << "[SessionCore] Could not resume rating work: " << e.what() << "\n";
+        }
+    }
     while (auto entry = m_mailbox->Take()) {
         const auto started = Clock::now();
         const auto type = MessageType(entry->message.payload);

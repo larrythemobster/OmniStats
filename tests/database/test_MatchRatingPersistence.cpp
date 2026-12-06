@@ -7,6 +7,8 @@
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "database/repository/MatchRepository.hpp"
 #include "database/repository/SessionRepository.hpp"
+#include "core/effects/EffectRouter.hpp"
+#include "TempDirectory.hpp"
 
 namespace {
     using namespace std::chrono_literals;
@@ -295,4 +297,69 @@ TEST(MatchRatingPersistence, MixedBackfillsRetainTheirExistingRatingKind) {
     const auto legacyRecap = SessionRepository::GetSession(db, 2);
     EXPECT_FALSE(legacyRecap.totals.rating);
     EXPECT_EQ(legacyRecap.NetMmrChange(), -7);
+}
+
+TEST(MatchRatingPersistence, RestartResumesDestroyedTieAndRepairsOnlyItsGeneration) {
+    TempDirectory directory;
+    const auto path = (directory.path / "rating-restart.db").string();
+    auto capture = Snapshot("frozen-tie");
+    capture.endedAtUnixMs = kReceiptTime + 2'000;
+    capture.score[0] = capture.score[1] = 1;
+    capture.resultPending = true;
+    {
+        auto db = std::make_shared<DatabaseManager>();
+        ASSERT_TRUE(db->Initialize(path));
+        auto state = std::make_shared<SessionState>(kLocal);
+        SessionCore core(*state);
+        SideEffects terminal;
+        terminal.provisionalSaveSnapshot = capture;
+        terminal.pendingDestroyedMatch = PendingDestroyedMatchMmrRefresh{
+            .primaryId = kLocal, .name = "Local", .matchGuid = capture.matchGuid, .playlist = "1v1", .localTeam = 0, .score = {1, 1}, .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = capture.endedAtUnixMs, .validCompetitiveMatch = true, .counterScope = {"Tracker", 10}, .previousRankAtMs = kReceiptTime};
+        EffectRouter::Route(core.PrepareEffects(std::move(terminal)), db, nullptr, nullptr, nullptr, state);
+        db->StopAndDrain();
+        const auto open = db->LoadOpenRatingWork();
+        ASSERT_EQ(open.size(), 1u);
+        EXPECT_FALSE(open.front().win);
+        EXPECT_EQ(open.front().match.matchGuid, capture.matchGuid);
+    }
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(path));
+    auto state = std::make_shared<SessionState>(kLocal);
+    SessionCore core(*state);
+    core.ResumeRatingWork(db->LoadOpenRatingWork());
+    const auto poll = [&](int mmr, int count, const std::string& source, const std::string& account, const std::string& key) {
+        return core.Process({ProfileResult{
+                                 {.primaryId = account, .reason = MMRRequestReason::Roster},
+                                 {.playlistMMRs = {{key, mmr}}, .playlistMatches = {{key, count}}, .rankVerificationSource = source, .counterBuckets = {{key, key == "1v1" ? 10 : 11}}}},
+                             {kStamp.steady + 3s, kStamp.wall + 3s}});
+    };
+    EXPECT_TRUE(poll(1200, 51, "Tracker", kLocal, "1v1").ratingSpans.empty());
+    EXPECT_TRUE(poll(1209, 51, "ServerA", kLocal, "1v1").ratingSpans.empty());
+    EXPECT_TRUE(poll(1209, 51, "Tracker", kOpponent, "1v1").ratingSpans.empty());
+    EXPECT_TRUE(poll(1209, 51, "Tracker", kLocal, "2v2").ratingSpans.empty());
+    auto reply = poll(1209, 51, "Tracker", kLocal, "1v1");
+    ASSERT_EQ(reply.ratingSpans.size(), 1u);
+    EffectRouter::Route(std::move(reply), db, nullptr, nullptr, nullptr, state);
+    EXPECT_TRUE(poll(1189, 51, "Tracker", kLocal, "1v1").ratingSpans.empty());
+    db->StopAndDrain();
+    EXPECT_TRUE(db->LoadOpenRatingWork().empty());
+    const auto sessions = db->ListSessions(kLocal, 0, 10);
+    ASSERT_EQ(sessions.size(), 1u);
+    EXPECT_EQ(sessions.front().ratingGeneration, capture.ratingCapture->generation);
+    EXPECT_EQ(sessions.front().totals.wins, 1);
+    EXPECT_EQ(sessions.front().NetMmrChange(), 9);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
+    Connection raw(db->GetRawDb(), false);
+    Statement row(raw, R"(
+        SELECT m.win, m.result_pending, m.session_id, p.mmr, r.post_mmr
+        FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = m.rating_owner
+        JOIN MatchRatingAttributions r ON r.player_row_id = p.id WHERE m.match_guid = 'frozen-tie';
+    )");
+    ASSERT_TRUE(row.Step());
+    EXPECT_EQ(row.Get<int>(0), 1);
+    EXPECT_FALSE(row.Get<bool>(1));
+    EXPECT_EQ(row.Get<int64_t>(2), sessions.front().id);
+    EXPECT_EQ(row.Get<int>(3), 1200);
+    EXPECT_EQ(row.Get<int>(4), 1209);
+    EXPECT_FALSE(row.Step());
 }
