@@ -1,0 +1,110 @@
+(() => {
+"use strict";
+const scriptUrl=document.currentScript.src;
+const kinds=["rank","mmr","session","history","graph","match","lobby","streak"];
+const titles={rank:"Current rank",mmr:"Session MMR",session:"Session statistics",history:"Recent games",graph:"MMR history",match:"Live match",lobby:"Lobby ranks",streak:"Session streak"};
+const q=new URLSearchParams(location.search);
+const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=String(text);return n;};
+const append=(p,...children)=>{children.forEach(c=>p.append(c));return p;};
+const sign=n=>n==null?"—":n>0?"+"+n:String(n);
+const resultClass=n=>n>0?"win":n<0?"loss":"";
+const value=n=>n==null?"—":n;
+function metric(label,v,cls){return append(node("div","metric"),node("span","label",label),node("span","value "+(cls||""),value(v)));}
+function metrics(...items){return items.length?append(node("div","metrics"),...items):empty("No metrics selected");}
+function icon(tier){const img=node("img");img.alt="";img.src=new URL("../images/Tiers/"+(Number.isInteger(tier)&&tier>=0&&tier<=23?tier:0)+".png",scriptUrl).href;return img;}
+const empty=(s="Waiting for match data")=>node("div","empty",s);
+function graph(points,baseline){
+ if(!points||points.length<2||!points.every(Number.isFinite))return empty("Not enough MMR history");
+ const NS="http://www.w3.org/2000/svg",svg=document.createElementNS(NS,"svg");svg.setAttribute("viewBox","0 0 420 138");svg.classList.add("graph");
+ const min=Math.min(...points,baseline??points[0])-5,max=Math.max(...points,baseline??points[0])+5;
+ const x=i=>44+i*364/(points.length-1),y=n=>115-(n-min)*100/(max-min);
+ const el=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));if(text!=null)e.textContent=text;svg.append(e);};
+ for(let i=0;i<3;i++){const n=min+(max-min)*i/2;el("line",{x1:44,x2:408,y1:y(n),y2:y(n),stroke:"var(--grid)"});el("text",{x:0,y:y(n)+4},Math.round(n));}
+ if(Number.isFinite(baseline))el("line",{x1:44,x2:408,y1:y(baseline),y2:y(baseline),stroke:"var(--baseline)","stroke-dasharray":"4 4"});
+ el("polyline",{points:points.map((n,i)=>x(i)+","+y(n)).join(" "),fill:"none",stroke:"var(--graph)","stroke-width":2.6,"stroke-linejoin":"round","stroke-linecap":"round"});
+ el("text",{x:44,y:135},"Start");el("text",{x:408,y:135,"text-anchor":"end"},"Now");return svg;
+}
+function selectedFields(items,options){const fields=options.fields==null?null:options.fields.split(",");return items.filter(([id])=>!fields||fields.includes(id)).map(([,label,v,cls])=>metric(label,v,cls));}
+function lobbyRoster(players,options){
+ const roster=node("div","stream-roster"+(options.layout==="horizontal"?" roster-horizontal":""));
+ for(const [team,label] of [[0,"BLUE"],[1,"ORANGE"]]){
+  const group=node("div","roster-team");
+  group.append(append(node("div","roster-heading"),node("span","team-line "+(team===0?"blue":"orange")),node("strong","",label)));
+  const sorted=players.filter(p=>p.team===team).sort((a,b)=>(b.mmr??0)-(a.mmr??0)||String(a.name||"").localeCompare(String(b.name||"")));
+  if(!sorted.length)group.append(empty("Waiting for players"));
+  sorted.forEach((p,i)=>{
+   const card=node("div","roster-player"+(p.self?" self":""));
+   const crest=append(node("div","roster-crest"),icon(p.tierIcon));
+   const div=Number(p.division)||0, tier=Number(p.tierIcon)||0;
+   if(div>=1&&div<=4&&tier>=1&&tier<=21){
+    const stack=node("span","division-stack");
+    for(let n=4;n>=1;n--){const img=node("img");img.alt="";img.src=new URL("../images/Divisions/"+(n<=div?Math.ceil(tier/3):0)+".png",scriptUrl).href;stack.append(img);}
+    crest.append(stack);
+   }
+   const name=p.name||"Player";
+   const headline=append(node("div","roster-headline"),node("strong","roster-name",name));
+   if(p.platform&&options.hideNames!=="1")headline.append(node("span","roster-badge",p.platform));
+   const chips=append(node("div","roster-chips"),node("span","roster-chip mono",[(p.playlist||""),p.mmr==null?"—":p.mmr].filter(Boolean).join(" ")));
+   if(p.matches>0)chips.append(node("span","roster-chip",p.matches+" matches"));
+   if(p.wins>=0)chips.append(node("span","roster-chip",p.wins+" wins"));
+   const identity=append(node("div","roster-identity"),headline,chips);
+   card.append(crest,identity);
+   if(p.self)card.append(node("span","roster-badge roster-you","YOU"));
+   else if(p.tier)card.append(node("span","roster-tier",p.tier));
+   group.append(card);
+  });
+  roster.append(group);
+ }
+ return roster;
+}
+
+function render(kind,d,options={}){
+ const w=node("section","widget"+(options.layout==="vertical"?" vertical":""));w.dataset.widget=kind;
+ if(options.title!=="0")w.append(node("h2","heading",kind==="match"&&d.match?.retained?"Last match":titles[kind]||"OmniStats"));
+ const s=d.session||{},r=d.rank||{},m=d.match||{};
+ switch(kind){
+ case "rank": if(r.mmr==null){w.append(empty("Rank unavailable"));break;}w.append(append(node("div","rank"),icon(r.tierIcon),append(node("div"),node("strong","",r.tier||"Rank unavailable"),node("span","label",[r.playlist,r.division].filter(Boolean).join(" · "))),node("span","value",r.mmr)));break;
+ case "mmr":w.append(metrics(...selectedFields([["change","MMR change",sign(s.mmrChange),resultClass(s.mmrChange)],["start","Start",s.startMmr],["current","Current",r.mmr]],options)));break;
+ case "session":w.append(metrics(...selectedFields([["wins","Wins",s.wins,"win"],["losses","Losses",s.losses,"loss"],["winrate","Win rate",s.winRate==null?null:s.winRate.toFixed(1)+"%"]],options)));break;
+ case "history":if(!d.history?.length){w.append(empty("No recent matches"));break;}w.append(append(node("div","results"),...d.history.slice(0,20).map(g=>{const n=node("span","result "+(g.win?"win":"loss"),g.win?"W":"L");n.title=[g.playlist,g.score,(g.change==null?null:sign(g.change))].filter(Boolean).join(" · ");return n;})));break;
+ case "graph":w.append(graph(d.graph?.points,d.graph?.baseline));break;
+ case "match":if(!m.active){w.append(empty("Not in a match"));break;}w.append(append(node("div","score"),node("span","blue",m.blue),node("span","",m.clock||"—"),node("span","orange",m.orange)),metrics(...selectedFields([["goals","Goals",m.goals],["assists","Assists",m.assists],["saves","Saves",m.saves],["shots","Shots",m.shots]],options)));break;
+ case "lobby":if(!d.lobby?.length){w.append(empty("Lobby unavailable"));break;}w.append(lobbyRoster(d.lobby,options));break;
+ case "streak":w.append(metrics(metric("Current streak",s.streak==null?"—":s.streak===0?"0":Math.abs(s.streak)+(s.streak>0?" W":" L"),resultClass(s.streak))));break;
+ default:w.append(empty("Unknown widget"));
+ }
+ return w;
+}
+const colorKeys=["bg","card","text","muted","accent","win","loss","border","graph","baseline","grid","roster","roster-self","badge"];
+function theme(root,palette={},opts={}){
+ for(const k of colorKeys){const v=palette[k];if(typeof v==="string"&&CSS.supports("color",v))root.style.setProperty("--"+k,v);}
+ if(opts.opacity!=null&&Number.isFinite(+opts.opacity))root.style.setProperty("--opacity",Math.max(0,Math.min(1,+opts.opacity)));
+ if(opts.size!=null&&Number.isFinite(+opts.size))root.style.setProperty("--size",Math.max(10,Math.min(72,+opts.size))+"px");
+ const family=(v,fallback)=>typeof v==="string"&&v.length>0&&v.length<=100?JSON.stringify(v)+","+fallback:fallback;
+ root.style.setProperty("--font",family(palette.fontUi,"Inter,sans-serif"));
+ root.style.setProperty("--number-font",family(palette.fontMono,"JetBrains,monospace"));
+ root.style.setProperty("--display-font",family(palette.fontDisplay,"Russo,sans-serif"));
+ const fonts={ui:"Inter",mono:"JetBrains",display:"Russo"};if(fonts[opts.font]){root.style.setProperty("--font",fonts[opts.font]+",sans-serif");root.style.setProperty("--number-font",fonts[opts.font]);root.style.setProperty("--display-font",fonts[opts.font]);}
+  for(const k of colorKeys){if(/^#[0-9a-f]{6}$/i.test(opts[k]||""))root.style.setProperty("--"+k,opts[k]);}
+  if(/^#[0-9a-f]{6}$/i.test(opts.card||""))for(const k of ["roster","roster-self","badge"])root.style.setProperty("--"+k,opts.card);
+ const opacity=opts.opacity!=null&&Number.isFinite(+opts.opacity)?Math.max(0,Math.min(1,+opts.opacity)):1;
+ for(const k of ["card","roster","roster-self","badge"]){
+  const raw=root.style.getPropertyValue("--"+k)||root.style.getPropertyValue("--card")||"#0e0e0ebf";
+  const hex=/^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(raw);
+  if(!hex)continue;
+  const n=parseInt(hex[1],16),a=hex[2]?parseInt(hex[2],16)/255:1;
+  root.style.setProperty("--"+k+"-alpha","rgba("+(n>>16)+","+((n>>8)&255)+","+(n&255)+","+(a*opacity)+")");
+ }
+}
+window.OmniStreaming={kinds,render,theme};
+if(document.body.dataset.live==="1"){
+ const kind=q.get("widget")||"session",opts=Object.fromEntries(q);
+ let last="",busy=false;
+ const update=async()=>{if(busy)return;busy=true;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),2500);try{
+ const url=new URL("../api/streaming",location.href);url.search=new URLSearchParams({widget:kind,token:q.get("token")||"",playlist:q.get("playlist")||"follow",hideNames:q.get("hideNames")||"0"}).toString();
+ const response=await fetch(url,{cache:"no-store",credentials:"omit",signal:controller.signal});if(!response.ok)throw Error("unavailable");
+ const raw=await response.text();if(raw!==last){const data=JSON.parse(raw);theme(document.documentElement,data.theme,opts);document.body.replaceChildren(render(kind,data,opts));last=raw;}
+ }catch{last="";document.body.replaceChildren();}finally{clearTimeout(timeout);busy=false;}};
+ update();setInterval(update,750);
+}
+})();

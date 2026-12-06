@@ -255,6 +255,7 @@ omnistats_add_layer_library(omnistats_network
         crypt32.lib
         Ws2_32.lib
         Wldap32.lib
+        Iphlpapi.lib
         Normaliz.lib
         bcrypt.lib
         wintrust.lib

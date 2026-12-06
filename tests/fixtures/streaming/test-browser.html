@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>OmniStats streaming browser tests</title><link rel="stylesheet" href="../../../resources/streaming/overlay.css"></head>
+<body data-result="pending">
+<script src="../../../resources/streaming/overlay.js"></script>
+<script>
+try {
+    const {kinds,render,theme}=window.OmniStreaming;
+    const assert=(condition,message)=>{if(!condition)throw new Error(message);};
+    const data={rank:{mmr:1470,tier:"Champion III",tierIcon:18,division:"Division II",playlist:"Doubles"},session:{wins:12,losses:5,winRate:70.6,mmrChange:20,startMmr:1450,streak:3},match:{active:true,blue:3,orange:2,clock:"1:30",goals:2,assists:1,saves:3,shots:4},graph:{points:[1450,1470],baseline:1450},history:[{win:true,playlist:"Doubles",score:"3-2"}],lobby:[{team:0,name:"You",self:true,mmr:1470,tierIcon:18,division:2}]};
+    theme(document.documentElement,{card:"#11223380",bg:"#102030"},{opacity:"0",font:"mono"});
+    const gallery=document.createElement("main");
+    document.body.append(gallery);
+    kinds.forEach(kind=>gallery.append(render(kind,data)));
+    assert(gallery.querySelectorAll(".widget").length===8,"missing widget");
+    assert(gallery.querySelector(".graph polyline")!==null,"missing graph line");
+    const metric=gallery.querySelector(".metric");
+    assert(getComputedStyle(metric).backgroundColor==="rgba(17, 34, 51, 0)","incorrect alpha");
+    assert(getComputedStyle(metric.querySelector(".value")).fontFamily.includes("JetBrains"),"incorrect number font");
+    assert(getComputedStyle(gallery.querySelector(".heading")).fontFamily.includes("JetBrains"),"incorrect heading font");
+    for(const kind of ["session","mmr","match"]){
+        const hidden=render(kind,data,{fields:""});
+        assert(!hidden.querySelector(".metric")&&hidden.textContent.includes("No metrics selected"),"empty metric selection: "+kind);
+    }
+    document.body.dataset.result="pass";
+} catch(error) {
+    document.body.dataset.result="fail";
+    const output=document.createElement("pre");
+    output.textContent=error.message;
+    document.body.append(output);
+}
+</script>
+</body></html>

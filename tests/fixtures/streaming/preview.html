@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>OmniStats streaming preview</title><link rel="stylesheet" href="../../../resources/streaming/overlay.css"><style>
+body{padding:24px;background:#202127}h1{color:#eef1f5}p{color:#a6b3bf!important}h1{font:22px Russo,sans-serif;margin:0 0 6px}p{font-size:13px;color:var(--muted);margin:0 0 22px}.gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+</style></head><body><h1>OmniStats · Streaming</h1><p>Browser-rendered development fixtures · not live statistics</p><main class="gallery"></main><script src="../../../resources/streaming/overlay.js"></script><script>
+const fixture={rank:{tier:"Grand Champion II",tierIcon:20,division:"Division III",playlist:"2v2",mmr:1672},session:{wins:12,losses:5,winRate:70.6,mmrChange:63,startMmr:1609,streak:3},history:[true,true,false,true,false,true,true,true,false,true].map(win=>({win})),graph:{points:[1609,1619,1629,1620,1630,1640,1631,1641,1651,1662,1672],baseline:1609},match:{active:true,blue:3,orange:2,clock:"2:14",goals:2,assists:1,saves:3,shots:5},lobby:[{name:"Player One",team:0,self:true,platform:"EPIC",tier:"GC II",tierIcon:20,division:3,mmr:1672,playlist:"2v2",matches:182,wins:5271},{name:"Player Two",team:0,platform:"STEAM",tier:"GC II",tierIcon:20,division:2,mmr:1658,playlist:"2v2",matches:95,wins:3200},{name:"Player Three",team:1,platform:"EPIC",tier:"GC II",tierIcon:20,division:2,mmr:1664,playlist:"2v2",matches:124,wins:4180},{name:"Player Four",team:1,platform:"PSN",tier:"GC I",tierIcon:19,division:4,mmr:1592,playlist:"2v2",matches:76,wins:2411}]};
+const {kinds,render,theme}=window.OmniStreaming;
+const opts=Object.fromEntries(new URLSearchParams(location.search));
+theme(document.documentElement,opts.theme==="light"?{bg:"#f5f6f8",card:"#e9eaef",text:"#20232b",muted:"#5a6270",accent:"#2464b5",win:"#176c35",loss:"#b51d32",border:"#ced3dc",graph:"#2464b5",baseline:"#806300",grid:"#c6cbd4"}:{},opts);
+const root=document.querySelector(".gallery");
+for(const kind of opts.widget?[opts.widget]:kinds)root.append(render(kind,fixture,opts));
+</script></body></html>
