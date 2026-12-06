@@ -99,7 +99,7 @@ TEST_F(HistoryReadTest, RecentInvalidationDuringLoadKeepsTheLastReadyRows) {
     recent.Invalidate(std::string_view{"Steam|B"});
     EXPECT_EQ(recent.Read().revision, ready.revision);
 
-    gate.needle = "ORDER BY Matches.timestamp DESC";
+    gate.needle = "ORDER BY m.timestamp DESC";
     ASSERT_EQ(sqlite3_trace_v2(db.GetRawDb(), SQLITE_TRACE_STMT, QueryGate::Trace, &gate), SQLITE_OK);
     recent.Invalidate(std::string_view{"Steam|A"});
     const bool began = gate.steps[0].started.wait_for(3s) == std::future_status::ready;

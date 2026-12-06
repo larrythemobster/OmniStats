@@ -73,7 +73,8 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
     controller.Update(config, false);
     html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("class='match-mmr'>1211"), std::string::npos);
+    EXPECT_NE(html.find("class='match-mmr tooltip-host'>1211"), std::string::npos);
+    EXPECT_NE(html.find("Recorded by older versions"), std::string::npos);
     EXPECT_EQ(html.find("class='match-mmr'>***"), std::string::npos);
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
     EXPECT_GT(Snapshot(controller).recentSavedMatches.front().matchId, 0);
@@ -86,6 +87,26 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     state->liveMatch->SetLocalPrimaryId("Steam|A");
     controller.Update(config, false);
     EXPECT_NE(RenderPreviousGames(controller).find("Loading saved match history..."), std::string::npos);
+}
+
+std::string RenderPreviousGamesImpl(bool includeHeading, const RmlRenderSnapshot& snap, const ConfigData& config);
+
+TEST(RmlUiControllerWidgets, RecentCardsUseMatchOwnedDeltas) {
+    RmlRenderSnapshot snap;
+    snap.recentSavedMatchesLoaded = true;
+    snap.recentSavedMatches = {
+        {.mmr = 1230, .mmrStatus = HistoryRatingStatus::Observed, .mmrDelta = 10, .mmrDeltaStatus = HistoryRatingStatus::Observed},
+        {.mmr = 1239, .mmrEstimated = true, .mmrStatus = HistoryRatingStatus::Estimated, .mmrDelta = 9, .mmrDeltaStatus = HistoryRatingStatus::Estimated},
+        {.mmr = 1300, .mmrStatus = HistoryRatingStatus::Observed},
+        {.mmr = 1190, .mmrStatus = HistoryRatingStatus::Legacy, .mmrDelta = -10, .mmrDeltaStatus = HistoryRatingStatus::Legacy},
+        {.mmr = 1300, .mmrStatus = HistoryRatingStatus::Observed, .mmrDelta = 0, .mmrDeltaStatus = HistoryRatingStatus::Observed},
+    };
+    const auto html = RenderPreviousGamesImpl(true, snap, ConfigData{});
+    EXPECT_NE(html.find("1230 (+10)"), std::string::npos);
+    EXPECT_NE(html.find("~1239 (~+9)"), std::string::npos);
+    EXPECT_NE(html.find("1300</div>"), std::string::npos);
+    EXPECT_NE(html.find("1190 (-10)<span class='tooltip-bubble'>Recorded by older versions"), std::string::npos);
+    EXPECT_NE(html.find("1300 (+0)"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {

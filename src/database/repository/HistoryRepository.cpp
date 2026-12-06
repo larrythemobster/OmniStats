@@ -249,17 +249,17 @@ namespace database::repository {
         if (limit <= 0) limit = kPreviousGamesDefaultLimit;
         limit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
 
-        // Keep the timestamp-index scan outermost so LIMIT can stop after the newest matches.
-        const auto sql = std::string(R"(
-        SELECT Matches.our_score, Matches.their_score, Matches.win, Matches.gamemode, Matches.player_count,
-               strftime('%s', Matches.timestamp), COALESCE(MatchPlayers.mmr, 0), Matches.match_guid, Matches.playlist_id,
-               COALESCE(MatchPlayers.mmr_estimated, 0), Matches.id, )") +
+        const auto sql = "WITH " + LegacyRatings("?1") + R"(
+        SELECT m.our_score, m.their_score, m.win, m.gamemode, m.player_count,
+               strftime('%s', m.timestamp), COALESCE(me.mmr, 0), m.match_guid, m.playlist_id,
+               COALESCE(me.mmr_estimated, 0), m.id, )" +
+                         kPreviousLegacyMmr + ", " +
                          kJoinedRatingColumns + R"(
-        FROM Matches
-        CROSS JOIN MatchPlayers ON MatchPlayers.match_id = Matches.id AND MatchPlayers.primary_id = ?1
-    )" + kSavedMatchRatingJoin +
+        FROM Matches m
+        CROSS JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
+    )" + kRatingJoin +
                          R"(
-        ORDER BY Matches.timestamp DESC, Matches.id DESC
+        ORDER BY m.timestamp DESC, m.id DESC
         LIMIT ?2;
     )";
 
@@ -274,13 +274,13 @@ namespace database::repository {
             summary.matchGuid = stmt.Get<std::string>(7);
             summary.ourScore = stmt.Get<int>(0);
             summary.theirScore = stmt.Get<int>(1);
-            if (stmt.IsNull(11)) {
-                summary.mmr = AdaptLegacyRating({}, stmt.Get<int>(6)).after.value_or(0);
-                summary.mmrEstimated = stmt.Get<int>(9) != 0;
-            } else if (const auto rating = MatchRatingAttributions::ReadJoined(stmt, 11)) {
-                summary.mmr = rating->post.mmr.value_or(0);
-                summary.mmrEstimated = rating->post.state == RatingSideState::Estimated;
-            }
+            MatchRow rating;
+            SetMatchRating(rating, stmt, 6, 11, 12);
+            summary.mmr = rating.mmrAfter.value_or(0);
+            summary.mmrStatus = rating.mmrAfterStatus;
+            summary.mmrEstimated = stmt.IsNull(12) ? stmt.Get<int>(9) != 0 : rating.mmrAfterStatus == HistoryRatingStatus::Estimated;
+            summary.mmrDelta = rating.mmrDelta;
+            summary.mmrDeltaStatus = rating.mmrDeltaStatus;
             summary.win = stmt.Get<int>(2) != 0;
             summary.endedAtUnix = stmt.Get<int64_t>(5);
             matches.push_back(std::move(summary));

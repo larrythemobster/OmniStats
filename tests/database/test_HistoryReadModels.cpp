@@ -389,6 +389,16 @@ TEST_F(HistoryReadModels, RecentUsesPostSidesInsteadOfTheSavedRosterRating) {
     EXPECT_FALSE((*recent)[2].mmrEstimated);
     EXPECT_EQ((*recent)[3].mmr, 1190);
     EXPECT_EQ((*recent)[4].mmr, 1200);
+    EXPECT_FALSE((*recent)[0].mmrDelta);
+    EXPECT_EQ((*recent)[0].mmrDeltaStatus, HistoryRatingStatus::Unknown);
+    EXPECT_EQ((*recent)[1].mmrDelta, 9);
+    EXPECT_EQ((*recent)[1].mmrDeltaStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ((*recent)[2].mmrDelta, 10);
+    EXPECT_EQ((*recent)[2].mmrDeltaStatus, HistoryRatingStatus::Observed);
+    EXPECT_EQ((*recent)[3].mmrDelta, -10);
+    EXPECT_EQ((*recent)[3].mmrDeltaStatus, HistoryRatingStatus::Legacy);
+    EXPECT_FALSE((*recent)[4].mmrDelta);
+    EXPECT_EQ((*recent)[4].mmrStatus, HistoryRatingStatus::Legacy);
 }
 
 TEST_F(HistoryReadModels, LifetimeUsesPostSidesAndMatchOwnedDeltas) {

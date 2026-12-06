@@ -45,11 +45,18 @@ std::string RenderPreviousGamesImpl(bool includeHeading, const RmlRenderSnapshot
                 << (i % 2 == 0 ? " match-even" : " match-odd") << "' data-action='history-open'";
             if (match.matchId > 0) out << " data-match-id='" << match.matchId << "'";
             if (!match.matchGuid.empty()) out << " data-match-guid='" << Escape(match.matchGuid) << "'";
+            const bool legacy = match.mmrStatus == HistoryRatingStatus::Legacy && match.mmr > 0;
             out << ">"
                 << "<div class='match-mode'>" << Escape(playlist) << "</div>"
                 << "<div class='match-score'>" << match.ourScore << '-' << match.theirScore << "</div>"
-                << "<div class='match-mmr'>" << (match.pendingTrackerConfirmation ? "***" : (match.mmrEstimated && match.mmr > 0 ? "~" + std::to_string(match.mmr) : (match.mmr > 0 ? std::to_string(match.mmr) : "--"))) << "</div>"
-                << "<div class='match-time'>" << FormatClock(match.endedAtUnix) << "</div></div>";
+                << "<div class='match-mmr" << (legacy ? " tooltip-host" : "") << "'>"
+                << (match.pendingTrackerConfirmation ? "***" : (match.mmr > 0 ? std::string(!legacy && match.mmrEstimated ? "~" : "") + std::to_string(match.mmr) : "--"));
+            if (!match.pendingTrackerConfirmation && match.mmrDelta) {
+                out << " (" << (match.mmrDeltaStatus == HistoryRatingStatus::Estimated ? "~" : "")
+                    << (*match.mmrDelta >= 0 ? "+" : "") << *match.mmrDelta << ')';
+            }
+            if (legacy) out << "<span class='tooltip-bubble'>Recorded by older versions</span>";
+            out << "</div><div class='match-time'>" << FormatClock(match.endedAtUnix) << "</div></div>";
         }
         out << "</div>";
     }

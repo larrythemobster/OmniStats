@@ -86,6 +86,11 @@ struct LocalPreMatchMmrSnapshot {
     int64_t receivedAtMs = 0;
 };
 
+enum class HistoryRatingStatus { Unknown,
+                                 Estimated,
+                                 Observed,
+                                 Legacy };
+
 struct SessionMatchSummary {
     int64_t matchId = 0;
     bool ranked = true;
@@ -99,6 +104,9 @@ struct SessionMatchSummary {
     bool pendingTrackerConfirmation = false;
     int64_t endedAtUnix = 0;
     std::string account;
+    HistoryRatingStatus mmrStatus = HistoryRatingStatus::Unknown;
+    std::optional<int> mmrDelta;
+    HistoryRatingStatus mmrDeltaStatus = HistoryRatingStatus::Unknown;
 };
 
 struct PlaylistMmrHistory {
@@ -197,11 +205,6 @@ struct MatchQuery {
 
     bool operator==(const MatchQuery&) const = default;
 };
-
-enum class HistoryRatingStatus { Unknown,
-                                 Estimated,
-                                 Observed,
-                                 Legacy };
 
 struct MatchRow {
     int64_t matchId = 0;
