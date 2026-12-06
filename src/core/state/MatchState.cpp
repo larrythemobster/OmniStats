@@ -40,15 +40,6 @@ void MatchState::SelectLocalIdentity(const std::string& primaryId) {
     PublishMmrHistory();
 }
 
-void MatchState::AddPendingMatchNotice(SessionMatchSummary match) {
-    auto notices = pendingMatchNotices ? std::make_shared<std::vector<PendingMatchNotice>>(*pendingMatchNotices)
-                                       : std::make_shared<std::vector<PendingMatchNotice>>();
-    const uint64_t sequence = notices->empty() ? 1 : notices->back().sequence + 1;
-    if (notices->size() == static_cast<size_t>(kPreviousGamesMaxLimit)) notices->erase(notices->begin());
-    notices->push_back({sequence, std::move(match)});
-    pendingMatchNotices = std::move(notices);
-}
-
 bool MatchState::StartNewSession(int64_t endedAtUnix) {
     const bool captureRecap = sessionTotals.wins + sessionTotals.losses > 0;
     if (captureRecap) {

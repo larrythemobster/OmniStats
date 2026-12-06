@@ -82,10 +82,6 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         effects.persistSession = match.lastSessionRecap;
         changed = true;
     }
-    if (effects.pendingMatchHistory) {
-        match.AddPendingMatchNotice(std::move(*effects.pendingMatchHistory));
-        changed = true;
-    }
     if (const auto& resolved = effects.resolvedDestroyedMatch) {
         const bool finalized = effects.saveMatch && effects.saveSnapshot.validResult;
         if (finalized)

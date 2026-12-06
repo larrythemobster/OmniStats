@@ -217,7 +217,6 @@ class RmlUiController final : public Rml::EventListener {
     };
 
     void SnapshotState();
-    void ResetHistoryOverlay(bool clearGraphAccount);
     const std::string& EffectivePrimaryId() const {
         return m_snap.myPrimaryId.empty() ? m_config.last_primary_id : m_snap.myPrimaryId;
     }
@@ -407,9 +406,6 @@ class RmlUiController final : public Rml::EventListener {
     bool m_showMatchSummary = false;
     uint64_t m_lastHistoryVersion = 0;
     uint64_t m_lastSessionMmrVersion = 0;
-    uint64_t m_lastPendingMatchNotice = 0;
-    std::vector<SessionMatchSummary> m_pendingRecentMatches;
-    bool m_pendingRecentDirty = false;
     uint64_t m_lastRenderedGameVersion = 0;
     uint64_t m_lastRenderedRosterMetadataVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;

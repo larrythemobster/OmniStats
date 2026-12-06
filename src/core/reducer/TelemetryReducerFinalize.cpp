@@ -365,19 +365,6 @@ namespace TelemetryReducerDetail {
                         .counterScope = std::move(refresh.counterScope),
                         .previousRankAtMs = refresh.previousRankAtMs};
 
-                    SessionMatchSummary pendingSummary;
-                    pendingSummary.account = refresh.primaryId;
-                    pendingSummary.ranked = true;
-                    pendingSummary.mode = FormatPendingMatchHistoryMode(pendingMatch.mode);
-                    pendingSummary.matchGuid = pendingMatch.matchGuid;
-                    pendingSummary.ourScore = localTeam == 1 ? matchScore[1] : matchScore[0];
-                    pendingSummary.theirScore = localTeam == 1 ? matchScore[0] : matchScore[1];
-                    pendingSummary.mmr = 0;
-                    pendingSummary.win = pendingSummary.ourScore > pendingSummary.theirScore;
-                    pendingSummary.pendingTrackerConfirmation = true;
-                    pendingSummary.endedAtUnix = destroyedAtMs / 1000;
-                    effects.pendingMatchHistory = std::move(pendingSummary);
-
                     if (localTeam == 0 || localTeam == 1) {
                         const bool provisionalWin =
                             !disappeared && matchScore[localTeam] > matchScore[1 - localTeam];

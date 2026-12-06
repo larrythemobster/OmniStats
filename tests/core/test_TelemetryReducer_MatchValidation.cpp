@@ -26,7 +26,6 @@ namespace {
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
             SideEffects effects = ::TelemetryReducer::ReduceInPlace(game, *ev, ctx).effects;
-            if (effects.pendingMatchHistory) game.AddPendingMatchNotice(*effects.pendingMatchHistory);
             return effects;
         }
     };
@@ -712,21 +711,14 @@ TEST(TelemetryReducerMatchValidation, DestroyedCompetitiveMatchAppearsInHistoryW
         CurrentMatchEvent(state, nlohmann::json{}));
 
     ASSERT_TRUE(effects.pendingDestroyedMatch.has_value());
-    ASSERT_TRUE(state->game.pendingMatchNotices);
-    ASSERT_EQ(state->game.pendingMatchNotices->size(), 1u);
-    const auto& summary = state->game.pendingMatchNotices->front().match;
-    EXPECT_EQ(summary.matchGuid, "pending-history-guid");
-    EXPECT_EQ(summary.mode, "Duel");
-    EXPECT_EQ(summary.ourScore, 4);
-    EXPECT_EQ(summary.theirScore, 2);
-    EXPECT_EQ(summary.mmr, 0);
-    EXPECT_TRUE(summary.pendingTrackerConfirmation);
-    EXPECT_TRUE(summary.win);
-    EXPECT_GT(summary.endedAtUnix, 0);
     EXPECT_FALSE(effects.saveMatch);
     ASSERT_TRUE(effects.provisionalSaveSnapshot.has_value());
     EXPECT_TRUE(effects.provisionalSaveSnapshot->resultPending);
     EXPECT_EQ(effects.provisionalSaveSnapshot->matchGuid, "pending-history-guid");
+    EXPECT_EQ(effects.provisionalSaveSnapshot->playlistId, 10);
+    EXPECT_EQ(effects.provisionalSaveSnapshot->score[0], 4);
+    EXPECT_EQ(effects.provisionalSaveSnapshot->score[1], 2);
+    EXPECT_GT(effects.provisionalSaveSnapshot->endedAtUnixMs, 0);
     EXPECT_FLOAT_EQ(effects.provisionalSaveSnapshot->durationSeconds, 180.0f);
     EXPECT_FLOAT_EQ(state->game.pendingDestroyedMatches.at("pending-history-guid").durationSeconds, 180.0f);
     EXPECT_FALSE(state->game.regulationClockStart.has_value());
@@ -749,8 +741,10 @@ TEST(TelemetryReducerMatchValidation, DuplicateMatchDestroyedKeepsOnePendingReco
     EXPECT_FALSE(second.pendingDestroyedMatch.has_value());
     EXPECT_FALSE(first.saveMatch);
     EXPECT_FALSE(second.saveMatch);
-    ASSERT_TRUE(state->game.pendingMatchNotices);
-    EXPECT_EQ(state->game.pendingMatchNotices->size(), 1u);
+    ASSERT_TRUE(first.provisionalSaveSnapshot);
+    EXPECT_TRUE(first.provisionalSaveSnapshot->resultPending);
+    EXPECT_FALSE(second.provisionalSaveSnapshot);
+    EXPECT_EQ(state->game.pendingDestroyedMatches.size(), 1u);
 
     SideEffects confirmed =
         reducer.ConfirmPendingDestroyedMatch(

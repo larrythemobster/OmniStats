@@ -1356,16 +1356,6 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
     return event.GetParameter<bool>("checked", target && target->HasAttribute("checked"));
 }
 
-void RmlUiController::ResetHistoryOverlay(bool clearGraphAccount) {
-    if (!m_state) return;
-    if (clearGraphAccount) m_state->ui.graphAccount.clear();
-    const auto snapshot = m_state->liveMatch->GetSnapshot();
-    if (const auto& notices = snapshot->pendingMatchNotices; notices && !notices->empty())
-        m_lastPendingMatchNotice = notices->back().sequence;
-    m_pendingRecentMatches.clear();
-    m_pendingRecentDirty = true;
-}
-
 void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     if (!result.success) {
         ShowToast("Couldn't merge the database: " + (result.error.empty() ? std::string("unknown error.") : result.error), true);
@@ -1380,7 +1370,6 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     } else {
         ShowToast("No new matches to merge." + alreadyThere);
     }
-    ResetHistoryOverlay(false);
     SnapshotState();
     RebuildSettings();
     RebuildVisibleUi(true);
@@ -1403,7 +1392,7 @@ void RmlUiController::DeleteLocalHistory() {
                 return;
             }
             if (m_state) m_state->mailbox->Post(ClearLocalIdentity{});
-            ResetHistoryOverlay(true);
+            if (m_state) m_state->ui.graphAccount.clear();
             SnapshotState();
             RebuildSettings();
             RebuildVisibleUi(true);

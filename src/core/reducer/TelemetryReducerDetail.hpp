@@ -14,7 +14,6 @@
 #include "network/telemetry/TelemetryEvents.hpp"
 
 namespace TelemetryReducerDetail {
-    std::string FormatPendingMatchHistoryMode(const std::string& mode);
     std::string Lowercase(std::string value);
 
     bool AcceptsUiMatchEvent(MatchState& state, const std::string& incomingGuid, int64_t nowMs);

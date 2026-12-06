@@ -203,7 +203,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }
 
-static void CaptureHistory(bool native) {
+static void CaptureHistory(bool native, bool captureCards = false) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
 
@@ -220,9 +220,10 @@ static void CaptureHistory(bool native) {
             Config::Update([&](ConfigData& c) { c = original; }, true);
         }
     } restore{original};
-    Config::Update([](ConfigData& c) {
+    Config::Update([&](ConfigData& c) {
         c = ConfigData{};
         c.second_monitor_mode = true;
+        if (captureCards) c.graph_default_lifetime = true;
         c.onboarding_completed = true;
         c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
         c.terms_accepted_version = Config::CurrentTermsVersion;
@@ -251,6 +252,7 @@ static void CaptureHistory(bool native) {
         snap.myPrimaryId = live->myPrimaryId;
         snap.roster = live->roster;
         snap.roster.at(snap.myPrimaryId).mmr = 1220 + i * 10;
+        if (captureCards) snap.roster.at(snap.myPrimaryId).playlists["2v2"] = 1220 + i * 10;
         db->SaveMatch(snap);
     }
     if (native) {
@@ -288,10 +290,29 @@ static void CaptureHistory(bool native) {
         }
     }
 
+    if (captureCards) {
+        using namespace database::repository;
+        MatchSaveSnapshot pending;
+        pending.matchGuid = "capture-pending";
+        pending.arenaName = "DFH Stadium";
+        pending.playlistId = 11;
+        pending.myTeam = pending.winnerTeam = 0;
+        pending.score[0] = pending.score[1] = 2;
+        pending.validResult = true;
+        pending.resultPending = true;
+        pending.endedAtUnixMs = 1'700'104'200'000LL;
+        pending.myPrimaryId = live->myPrimaryId;
+        pending.roster = live->roster;
+        pending.ratingCapture = MatchRatingCapture{"capture", 4};
+        pending.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "capture", .ordinal = 4, .coverage = RatingCoverage::Open, .pendingOutcomeJson = R"({"v":1,"disappeared":false})"};
+        db->SaveMatch(pending);
+        state->ui.showLifetimeGraph = true;
+        state->SetOverlayVisible(false);
+    }
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
     controller.Update(config, false);
-    controller.OpenHistory();
+    if (!captureCards) controller.OpenHistory();
     auto* context = Rml::GetContext("omnistats");
     ASSERT_NE(context, nullptr);
     const auto find = [&](const char* selector) -> Rml::Element* {
@@ -313,6 +334,36 @@ static void CaptureHistory(bool native) {
                                                             (outDir / name).wstring(), error))
             << error;
     };
+    if (captureCards) {
+        const auto observed = "[data-match-guid='capture-native-0'] .match-mmr";
+        const auto estimated = "[data-match-guid='capture-native-1'] .match-mmr";
+        const auto unknown = "[data-match-guid='capture-native-2'] .match-mmr";
+        const auto pending = "[data-match-guid='capture-pending'] .match-mmr";
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(pending) && find(".graph-upgrade-divider"); }));
+        ASSERT_NE(find(observed), nullptr);
+        ASSERT_NE(find(estimated), nullptr);
+        ASSERT_NE(find(unknown), nullptr);
+        EXPECT_EQ(find(observed)->GetInnerRML(), "1271 (+11)");
+        EXPECT_EQ(find(estimated)->GetInnerRML(), "~1281 (~+10)");
+        EXPECT_EQ(find(unknown)->GetInnerRML(), "--");
+        EXPECT_EQ(find(pending)->GetInnerRML(), "Pending");
+        capture("previous-games.png");
+        auto* plot = find(".graph-plot");
+        ASSERT_NE(plot, nullptr);
+        Rml::ElementList hits;
+        plot->QuerySelectorAll(hits, ".graph-hit");
+        ASSERT_FALSE(hits.empty());
+        auto* last = hits.back();
+        const auto center = last->GetAbsoluteOffset() + last->GetBox().GetSize() * 0.5f;
+        context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+        auto* tooltip = last->GetParentNode()->QuerySelector(".tooltip-bubble");
+        ASSERT_NE(tooltip, nullptr);
+        controller.Render();
+        EXPECT_TRUE(tooltip->IsVisible());
+        EXPECT_NE(tooltip->GetInnerRML().find("1281 MMR (~+10)"), std::string::npos);
+        capture("lifetime-graph.png");
+        return;
+    }
     Rml::Element* row = nullptr;
     ASSERT_TRUE(WaitForTestCondition([&] { return (row = find(".history-row.item")) != nullptr; }));
     ASSERT_NE((row = find(".history-row.item")), nullptr);
@@ -360,6 +411,10 @@ TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
 
 TEST(UiCapture, EmitNativeHistoryScreenshot) {
     CaptureHistory(true);
+}
+
+TEST(UiCapture, EmitPreviousGamesAndLifetimeGraphScreenshots) {
+    CaptureHistory(true, true);
 }
 
 TEST(UiCapture, EmitInsightsSessionsScreenshot) {

@@ -76,7 +76,6 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     void PublishMmrHistory();
     void SelectLocalIdentity(const std::string& primaryId);
     void SyncSessionMmrChange();
-    void AddPendingMatchNotice(SessionMatchSummary match);
     std::vector<PauseInterval> pauseIntervals;
 
     void ResetMatch(const std::string& newArena, const std::string& newArenaAsset = "");

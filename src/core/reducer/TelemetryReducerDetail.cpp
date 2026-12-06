@@ -13,11 +13,6 @@
 
 namespace TelemetryReducerDetail {
 
-    std::string FormatPendingMatchHistoryMode(const std::string& mode) {
-        if (PlaylistMetadata::IsRankedMode(mode)) return PlaylistMetadata::FindRatingMode(mode)->historyLabel;
-        return mode.empty() ? "Unknown" : mode;
-    }
-
     std::string Lowercase(std::string value) {
         std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
             return static_cast<char>(std::tolower(c));
