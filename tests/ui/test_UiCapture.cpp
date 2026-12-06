@@ -203,7 +203,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }
 
-static void CaptureHistory(bool native, bool captureCards = false) {
+static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
 
@@ -222,8 +222,9 @@ static void CaptureHistory(bool native, bool captureCards = false) {
     } restore{original};
     Config::Update([&](ConfigData& c) {
         c = ConfigData{};
-        c.second_monitor_mode = true;
-        if (captureCards) c.graph_default_lifetime = true;
+        c.second_monitor_mode = !captureOverlay;
+        if (captureOverlay) c.show_running_indicator = false;
+        if (captureCards && !captureOverlay) c.graph_default_lifetime = true;
         c.onboarding_completed = true;
         c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
         c.terms_accepted_version = Config::CurrentTermsVersion;
@@ -233,7 +234,10 @@ static void CaptureHistory(bool native, bool captureCards = false) {
     const auto config = Config::Read();
 
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update(SeedMatch);
+    if (captureOverlay)
+        SeedCaptureFixtureState(*state);
+    else
+        state->liveMatch->Update(SeedMatch);
     const auto live = state->liveMatch->GetSnapshot();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -306,8 +310,8 @@ static void CaptureHistory(bool native, bool captureCards = false) {
         pending.ratingCapture = MatchRatingCapture{"capture", 4};
         pending.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "capture", .ordinal = 4, .coverage = RatingCoverage::Open, .pendingOutcomeJson = R"({"v":1,"disappeared":false})"};
         db->SaveMatch(pending);
-        state->ui.showLifetimeGraph = true;
-        state->SetOverlayVisible(false);
+        state->ui.showLifetimeGraph = !captureOverlay;
+        state->SetOverlayVisible(captureOverlay);
     }
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
@@ -325,7 +329,7 @@ static void CaptureHistory(bool native, bool captureCards = false) {
         return nullptr;
     };
     const auto capture = [&](const char* name) {
-        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        const float clear[4] = {0.0f, 0.0f, 0.0f, captureOverlay ? 0.0f : 1.0f};
         warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
         warp.context->ClearRenderTargetView(warp.target.Get(), clear);
         controller.Render();
@@ -339,7 +343,7 @@ static void CaptureHistory(bool native, bool captureCards = false) {
         const auto estimated = "[data-match-guid='capture-native-1'] .match-mmr";
         const auto unknown = "[data-match-guid='capture-native-2'] .match-mmr";
         const auto pending = "[data-match-guid='capture-pending'] .match-mmr";
-        ASSERT_TRUE(WaitForTestCondition([&] { return find(pending) && find(".graph-upgrade-divider"); }));
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(pending) && (captureOverlay || find(".graph-upgrade-divider")); }));
         ASSERT_NE(find(observed), nullptr);
         ASSERT_NE(find(estimated), nullptr);
         ASSERT_NE(find(unknown), nullptr);
@@ -347,6 +351,14 @@ static void CaptureHistory(bool native, bool captureCards = false) {
         EXPECT_EQ(find(estimated)->GetInnerRML(), "~1281 (~+10)");
         EXPECT_EQ(find(unknown)->GetInnerRML(), "--");
         EXPECT_EQ(find(pending)->GetInnerRML(), "Pending");
+        if (captureOverlay) {
+            auto* legacy = find("[data-match-guid='capture-match-3'] .match-mmr");
+            ASSERT_NE(legacy, nullptr);
+            EXPECT_NE(legacy->GetInnerRML().find("1250 (+10)"), std::string::npos);
+            EXPECT_NE(legacy->GetInnerRML().find("Recorded by older versions"), std::string::npos);
+            capture("overlay-populated.png");
+            return;
+        }
         capture("previous-games.png");
         auto* plot = find(".graph-plot");
         ASSERT_NE(plot, nullptr);
@@ -415,6 +427,10 @@ TEST(UiCapture, EmitNativeHistoryScreenshot) {
 
 TEST(UiCapture, EmitPreviousGamesAndLifetimeGraphScreenshots) {
     CaptureHistory(true, true);
+}
+
+TEST(UiCapture, EmitPopulatedOverlayScreenshot) {
+    CaptureHistory(true, true, true);
 }
 
 TEST(UiCapture, EmitInsightsSessionsScreenshot) {
