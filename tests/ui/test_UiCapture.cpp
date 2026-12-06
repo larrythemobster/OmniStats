@@ -16,6 +16,7 @@
 #include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "utils/Storage.hpp"
@@ -193,7 +194,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }
 
-TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
+static void CaptureHistory(bool native) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
 
@@ -243,6 +244,40 @@ TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
         snap.roster.at(snap.myPrimaryId).mmr = 1220 + i * 10;
         db->SaveMatch(snap);
     }
+    if (native) {
+        using namespace database::repository;
+        database::sqlite::Connection conn(db->GetRawDb(), false);
+        database::sqlite::Statement match(conn, R"(
+            INSERT INTO Matches(id, timestamp, arena, win, match_guid, playlist_id, gamemode,
+                                rating_generation, rating_owner, rating_order)
+            VALUES (?1, datetime(?2,'unixepoch'), 'DFH Stadium', 1, ?3, 11, '2v2', 'capture', ?4, ?5);
+        )");
+        database::sqlite::Statement player(conn, "INSERT INTO MatchPlayers(id,match_id,primary_id,name,team,mmr) VALUES(?1,?2,?3,'Local',0,0);");
+        MatchRatingAttributions ratings(conn);
+        const auto observed = [](int mmr, int count) {
+            const int64_t at = 1'700'102'400'000LL + (count - 21) * 600'000LL;
+            return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", at, count, "2v2", at, at}};
+        };
+        for (int i = 0; i < 3; ++i) {
+            const int id = 101 + i;
+            match.Bind(1, id);
+            match.Bind(2, 1'700'102'400 + i * 600);
+            match.Bind(3, "capture-native-" + std::to_string(i));
+            match.Bind(4, live->myPrimaryId);
+            match.Bind(5, i + 1);
+            match.Execute();
+            match.Reset();
+            player.Bind(1, id);
+            player.Bind(2, id);
+            player.Bind(3, live->myPrimaryId);
+            player.Execute();
+            player.Reset();
+            ratings.Insert(id, {.ratingKey = "2v2", .segment = "capture", .ordinal = i + 1, .coverage = i == 0 ? RatingCoverage::Covered : RatingCoverage::Open, .pre = i == 0 ? observed(1260, 20) : i == 1 ? observed(1271, 21)
+                                                                                                                                                                                                             : RatingSide{},
+                                .post = i == 0 ? observed(1271, 21) : i == 1 ? RatingSide{RatingSideState::Estimated, 1281}
+                                                                             : RatingSide{}});
+        }
+    }
 
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
@@ -271,6 +306,36 @@ TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
     };
     Rml::Element* row = nullptr;
     ASSERT_TRUE(WaitForTestCondition([&] { return (row = find(".history-row.item")) != nullptr; }));
+    ASSERT_NE((row = find(".history-row.item")), nullptr);
+    if (native) {
+        Rml::ElementList dividers;
+        row->GetOwnerDocument()->QuerySelectorAll(dividers, ".history-upgrade-divider");
+        EXPECT_EQ(std::count_if(dividers.begin(), dividers.end(), [](auto* element) { return element->IsVisible(); }), 1);
+        const auto* observed = find("[data-match-id='101'] .history-cell-mmr");
+        auto* estimated = find("[data-match-id='102'] .history-cell-mmr");
+        const auto* unknown = find("[data-match-id='103'] .history-cell-mmr");
+        ASSERT_NE(observed, nullptr);
+        ASSERT_NE(estimated, nullptr);
+        ASSERT_NE(unknown, nullptr);
+        EXPECT_NE(observed->GetInnerRML().find("+11"), std::string::npos);
+        EXPECT_NE(estimated->GetInnerRML().find("~+10"), std::string::npos);
+        const auto* estimateTooltip = estimated->QuerySelector(".tooltip-bubble");
+        ASSERT_NE(estimateTooltip, nullptr);
+        EXPECT_EQ(estimateTooltip->GetInnerRML(), "1271 -&gt; ~1281");
+        EXPECT_TRUE(unknown->GetInnerRML().starts_with("--"));
+        auto* legacy = find("[data-match-id='3'] .history-cell-mmr");
+        ASSERT_NE(legacy, nullptr);
+        EXPECT_FLOAT_EQ(observed->GetParentNode()->GetOffsetHeight(), legacy->GetParentNode()->GetOffsetHeight());
+        EXPECT_FLOAT_EQ(estimated->GetParentNode()->GetOffsetHeight(), legacy->GetParentNode()->GetOffsetHeight());
+        EXPECT_FLOAT_EQ(unknown->GetParentNode()->GetOffsetHeight(), legacy->GetParentNode()->GetOffsetHeight());
+        const auto center = legacy->GetAbsoluteOffset() + legacy->GetBox().GetSize() * 0.5f;
+        context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+        const auto* tooltip = find("[data-match-id='3'] .tooltip-bubble");
+        ASSERT_NE(tooltip, nullptr);
+        EXPECT_EQ(tooltip->GetInnerRML(), "Recorded by older versions");
+        capture("history-native.png");
+        return;
+    }
     capture("history.png");
     row->DispatchEvent("click", {});
     ASSERT_TRUE(WaitForTestCondition([&] {
@@ -278,4 +343,12 @@ TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
         return result && (result->GetInnerRML() == "WIN" || result->GetInnerRML() == "LOSS");
     }));
     capture("history-detail.png");
+}
+
+TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
+    CaptureHistory(false);
+}
+
+TEST(UiCapture, EmitNativeHistoryScreenshot) {
+    CaptureHistory(true);
 }

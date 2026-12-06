@@ -1254,10 +1254,12 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr
     const auto* tooltip = legacy->QuerySelector(".tooltip-bubble");
     ASSERT_NE(tooltip, nullptr);
     EXPECT_EQ(tooltip->GetInnerRML(), "Recorded by older versions");
-    const auto* native = document->QuerySelector("[data-match-id='3'] .history-cell-mmr");
+    auto* native = document->QuerySelector("[data-match-id='3'] .history-cell-mmr");
     ASSERT_NE(native, nullptr);
     EXPECT_NE(native->GetInnerRML().find("~+7"), std::string::npos);
-    EXPECT_NE(native->GetInnerRML().find("~1207"), std::string::npos);
+    const auto* nativeTooltip = native->QuerySelector(".tooltip-bubble");
+    ASSERT_NE(nativeTooltip, nullptr);
+    EXPECT_EQ(nativeTooltip->GetInnerRML(), "1200 -&gt; ~1207");
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownSides) {

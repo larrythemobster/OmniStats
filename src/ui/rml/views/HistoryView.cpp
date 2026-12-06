@@ -261,8 +261,6 @@ bool HistoryView::Create(Rml::Context* context) {
         row.RegisterMember("score", &HistoryMatchRow::score);
         row.RegisterMember("mmr_delta", &HistoryMatchRow::mmr_delta);
         row.RegisterMember("mmr_tooltip", &HistoryMatchRow::mmr_tooltip);
-        row.RegisterMember("mmr_before", &HistoryMatchRow::mmr_before);
-        row.RegisterMember("mmr_after", &HistoryMatchRow::mmr_after);
         row.RegisterMember("upgrade_divider", &HistoryMatchRow::upgrade_divider);
         row.RegisterMember("mmr_tone", &HistoryMatchRow::mmr_tone);
         row.RegisterMember("stat_line", &HistoryMatchRow::stat_line);
@@ -779,8 +777,6 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         const bool legacy = src.mmrAfterStatus == HistoryRatingStatus::Legacy;
         if (legacy && src.mmrAfter) row.mmr_tooltip = kLegacyRatingTooltip;
         if (!legacy && (src.mmrBefore || src.mmrAfter)) {
-            row.mmr_before = src.mmrBefore ? FormatRating(*src.mmrBefore, src.mmrBeforeStatus) : "--";
-            row.mmr_after = src.mmrAfter ? FormatRating(*src.mmrAfter, src.mmrAfterStatus) : "--";
             row.mmr_tooltip = FormatRatingSides(src);
         }
         row.upgrade_divider = previousBeforeUpgrade != src.beforeRatingUpgrade;

@@ -36,8 +36,6 @@ struct HistoryMatchRow {
     Rml::String score;
     Rml::String mmr_delta;
     Rml::String mmr_tooltip;
-    Rml::String mmr_before;
-    Rml::String mmr_after;
     bool upgrade_divider = false;
     int mmr_tone = 0;
     Rml::String stat_line;

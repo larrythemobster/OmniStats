@@ -1677,6 +1677,7 @@ body.view-document { pointer-events: none; }
 .history-cell-playlist { width: 60dp; flex-shrink: 0; font-weight: 600; }
 .history-cell-score { width: 40dp; flex-shrink: 0; text-align: center; }
 .history-cell-mmr { width: 44dp; flex-shrink: 0; text-align: right; font-weight: 700; }
+.history-cell-mmr .tooltip-bubble { width: 160dp; right: 0; left: auto; margin-left: 0; text-align: left; }
 .history-cell-stats { width: 104dp; flex-shrink: 0; font-size: 11dp; white-space: nowrap; }
 .history-cell-badges { display: flex; flex: 0 0 136dp; flex-wrap: wrap; align-items: center; gap: 3dp 4dp; }
 .history-cell-badges .badge { flex-shrink: 0; white-space: nowrap; }

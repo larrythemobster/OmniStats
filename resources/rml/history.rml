@@ -82,7 +82,7 @@
                         <div class="history-cell-result mono" data-class-win="row.win" data-class-loss="!row.win">{{row.result}}</div>
                         <div class="history-cell-playlist"><span>{{row.playlist}}</span><span class="badge" style="font-size:9dp;margin-left:4dp;padding:0 3dp;" data-if="row.has_replay">BC</span></div>
                         <div class="history-cell-score mono">{{row.score}}</div>
-                        <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1" data-class-tooltip-host="row.mmr_tooltip != ''">{{row.mmr_delta}}<div class="label" data-if="row.mmr_before != ''">{{row.mmr_before}}</div><div class="label" data-if="row.mmr_after != ''">{{row.mmr_after}}</div><div class="tooltip-bubble" data-if="row.mmr_tooltip != ''">{{row.mmr_tooltip}}</div></div>
+                        <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1" data-class-tooltip-host="row.mmr_tooltip != ''">{{row.mmr_delta}}<div class="tooltip-bubble" data-if="row.mmr_tooltip != ''">{{row.mmr_tooltip}}</div></div>
                         <div class="history-cell-stats mono label">{{row.stat_line}}</div>
                         <div class="history-cell-badges row gap-xs">
                             <span class="badge" data-for="b : row.badges" data-attr-class="b.badge_class">{{b.label}}</span>
