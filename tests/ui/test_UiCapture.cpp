@@ -111,8 +111,16 @@ namespace {
     void SeedCaptureFixtureState(UiState& state) {
         state.liveMatch->Update(SeedMatch);
         SeedSessionMmr(state, [](auto& history) {
-            history.playlists["2v2"].samples = {1200.0f, 1215.0f, 1205.0f, 1220.0f, 1235.0f, 1250.0f};
-            history.playlists["2v2"].initialMmr = 1200;
+            auto& playlist = history.playlists["2v2"];
+            const int deltas[] = {0, 15, -10, 15, 15, 15};
+            int rating = 1200;
+            int64_t ordinal = 0;
+            for (const int delta : deltas) {
+                rating += delta;
+                ++ordinal;
+                playlist.RecordMatchPoint({.matchGuid = "capture-" + std::to_string(ordinal), .mmr = rating, .trackerCovered = true, .valueEstimated = false, .matchDelta = delta, .segment = "capture", .ordinal = ordinal},
+                                          1200);
+            }
         });
     }
 }

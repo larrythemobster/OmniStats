@@ -104,9 +104,15 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
     v.session_demos = std::to_string(session.demos);
     v.session_boost = std::to_string(CalculateSessionBoostPickedUp(session, match, snapshot.matchFinalized));
     v.session_goal_participation = session.teamGoals > 0 ? RmlUiDetail::FormatNumber(gp, 0) + "%" : "--";
-    v.session_mmr = (sessionMmr >= 0 ? "+" : "") + std::to_string(sessionMmr);
-    v.session_mmr_tone = sessionMmr > 0 ? 1 : sessionMmr < 0 ? -1
-                                                             : 0;
+    if (session.rating && !session.rating->ranked.value) {
+        v.session_mmr = "--";
+    } else {
+        v.session_mmr = (sessionMmr >= 0 ? "+" : "") + std::to_string(sessionMmr);
+        if (session.rating && session.rating->ranked.status == SessionRating::Status::Partial)
+            v.session_mmr += " (partial)";
+        v.session_mmr_tone = sessionMmr > 0 ? 1 : sessionMmr < 0 ? -1
+                                                                 : 0;
+    }
     v.session_net = std::to_string(session.wins - session.losses);
 
     v.demo_game_count = std::to_string(match.demosSelf) + "-" + std::to_string(match.demoedSelf);

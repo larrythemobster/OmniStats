@@ -296,8 +296,14 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
 
 TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     auto state = std::make_shared<UiState>();
-    SeedGraph(*state, "2v2", {1009.0f}, 1009, "");
-    SeedSessionMmr(*state, [](auto& history) { history.playlists["2v2"].initialMmr = 1000; });
+    const auto appendGame = [&](const std::string& guid, int rating, int delta, int ordinal) {
+        state->liveMatch->Update([&](MatchState& match) {
+            match.mmrHistory.playlists["2v2"].RecordMatchPoint(
+                {.matchGuid = guid, .mmr = rating, .trackerCovered = true, .valueEstimated = false, .matchDelta = delta, .segment = "segment", .ordinal = ordinal}, 1000);
+            match.PublishMmrHistory();
+        });
+    };
+    appendGame("a", 1009, 9, 1);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
     std::string html = RenderGraph(controller);
@@ -311,7 +317,7 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     EXPECT_NE(html.find("Game 1 \xC2\xB7 1009 MMR (+9)"), std::string::npos);
     EXPECT_EQ(html.find("graph-axis-label"), std::string::npos);
 
-    SeedGraph(*state, "2v2", {1009.0f, 1000.0f}, 1000, "");
+    appendGame("b", 1000, -9, 2);
     controller.Update(Config::Read());
     html = RenderGraph(controller);
     EXPECT_NE(html.find("Game 2 \xC2\xB7 1000 MMR (-9)"), std::string::npos);

@@ -459,6 +459,8 @@ std::vector<RecapModeRow> InsightsView::BuildRecapModes(const SessionRecap& reca
         }
         if (auto it = recap.totals.mmrChangeByPlaylist.find(key); it != recap.totals.mmrChangeByPlaylist.end()) {
             row.mmr = SignedNumber(it->second);
+            if (recap.totals.rating && recap.totals.rating->byKey.at(key).status == SessionRating::Status::Partial)
+                row.mmr += " (partial)";
             row.tone = Tone(it->second);
         } else {
             row.mmr = "-";
@@ -477,7 +479,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     const auto& totals = recap.totals;
     const int games = totals.wins + totals.losses;
-    const bool unknownBackfillMmr = !currentSession && recap.source == "backfill" && !recap.HasKnownMmrChange();
+    const bool unknownMmr = (totals.rating || (!currentSession && recap.source == "backfill")) && !recap.HasKnownMmrChange();
     const int mmr = static_cast<int>(std::lround(totals.totalMmrChange));
 
     if (currentSession) {
@@ -500,8 +502,9 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     m_recapRate = games > 0 ? Percent(static_cast<float>(totals.wins) / static_cast<float>(games)) : "-";
     m_recapWinWidth = games > 0 ? m_recapRate : "0%";
     m_recapGames = std::to_string(games) + (games == 1 ? " game" : " games");
-    m_recapMmr = unknownBackfillMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
-    m_recapMmrTone = unknownBackfillMmr ? 0 : Tone(mmr);
+    m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
+    if (totals.rating && totals.rating->ranked.status == SessionRating::Status::Partial) m_recapMmr += " (partial)";
+    m_recapMmrTone = unknownMmr ? 0 : Tone(mmr);
     m_recapHasGames = games > 0;
     const auto stat = [&](const char* label, const char* field, int value) {
         const bool unknown = !recap.HasKnownOrdinary(field);
@@ -901,17 +904,21 @@ void InsightsView::RebuildSessions() {
             const int net = s.NetMmrChange();
             row.mmr = SignedNumber(net);
             row.mmr_tone = Tone(net);
+        } else {
+            row.mmr = "--";
+            row.mmr_tone = 0;
+        }
+        if (s.HasKnownMmrChange() || s.totals.rating) {
             for (const auto& [playlist, delta] : s.totals.mmrChangeByPlaylist) {
                 SessionPlaylistMmr pm;
                 pm.playlist = MmrLabel(StringToMmrCategory(playlist));
                 pm.mmr = SignedNumber(delta);
+                if (s.totals.rating && s.totals.rating->byKey.at(playlist).status == SessionRating::Status::Partial)
+                    pm.mmr += " (partial)";
                 pm.label = pm.playlist + " " + pm.mmr;
                 pm.tone = Tone(delta);
                 row.playlist_mmrs.push_back(std::move(pm));
             }
-        } else {
-            row.mmr = "--";
-            row.mmr_tone = 0;
         }
         m_sessions.push_back(std::move(row));
     }

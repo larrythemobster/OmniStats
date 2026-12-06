@@ -29,6 +29,7 @@ namespace {
         std::span<const float> ratings;
         std::span<const int64_t> times;
         const std::vector<bool>* estimated = nullptr;
+        const RmlRenderSnapshot::PlaylistGraph* session = nullptr;
         float baseline = -1.0f;
     };
 
@@ -46,6 +47,7 @@ namespace {
             const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
             data.playlist = MmrCategoryToString(category);
             if (auto it = snap.playlistGraphs.find(data.playlist); it != snap.playlistGraphs.end()) {
+                data.session = &it->second;
                 data.ratings = it->second.samples;
                 data.estimated = &it->second.estimated;
                 data.baseline = it->second.baseline;
@@ -106,7 +108,8 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     const bool hasBaseline = baseline > 0.0f;
     // A session graph starts at the rating from before the first match, so a
     // single game still draws a line from where the session began.
-    const bool sessionStart = !snap.showLifetimeGraph && hasBaseline && window.firstIndex == 0;
+    const bool openingInSamples = series.session && series.session->openingInSamples;
+    const bool sessionStart = !snap.showLifetimeGraph && hasBaseline && window.firstIndex == 0 && !openingInSamples;
     std::array<float, kVisibleGraphMatches + 1> plotStorage;
     const size_t firstMatch = sessionStart ? 1 : 0;
     if (sessionStart) plotStorage[0] = baseline;
@@ -189,12 +192,25 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             << "%'></mmrgraphlines>";
     }
 
-    out << "<mmrgraphlines class='graph-polyline' fill-to='" << (yMax / 100.0f) << "' points='";
-    for (size_t i = 0; i < plotted.size(); ++i) {
-        if (i) out << ';';
-        out << (xPct(i) / 100.0f) << ',' << (yPct(plotted[i]) / 100.0f);
+    const auto breakAt = [&](size_t index) {
+        return series.session && index >= firstMatch &&
+               series.session->breakBefore.size() > window.firstIndex + index - firstMatch &&
+               series.session->breakBefore[window.firstIndex + index - firstMatch];
+    };
+    for (size_t first = 0; first < plotted.size();) {
+        size_t end = first + 1;
+        while (end < plotted.size() && !breakAt(end))
+            ++end;
+        if (end - first > 1 || !series.session) {
+            out << "<mmrgraphlines class='graph-polyline' fill-to='" << (yMax / 100.0f) << "' points='";
+            for (size_t i = first; i < end; ++i) {
+                if (i != first) out << ';';
+                out << (xPct(i) / 100.0f) << ',' << (yPct(plotted[i]) / 100.0f);
+            }
+            out << "'></mmrgraphlines>";
+        }
+        first = end;
     }
-    out << "'></mmrgraphlines>";
 
     for (size_t i = 0; i < plotted.size(); ++i) {
         const float compareTo = i > 0                    ? plotted[i - 1]
@@ -202,7 +218,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
                                 : snap.showLifetimeGraph ? 0.0f
                                                          : baseline;
         const int mmr = static_cast<int>(std::lround(plotted[i]));
-        const bool isStart = sessionStart && i == 0;
+        const bool isStart = i == 0 && window.firstIndex == 0 && (sessionStart || openingInSamples);
         std::string cls;
         std::string tip;
         if (isStart) {
@@ -210,24 +226,32 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             tip = "Session start \xC2\xB7 " + std::to_string(mmr) + " MMR";
         } else {
             const size_t valueIndex = i - firstMatch;
-            const int game = window.firstIndex + static_cast<int>(valueIndex) + 1;
+            const int game = window.firstIndex + static_cast<int>(valueIndex) + (openingInSamples ? 0 : 1);
             tip = (snap.showLifetimeGraph ? "Point " : "Game ") + std::to_string(game);
             const size_t timeIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
             if (snap.showLifetimeGraph && timeIdx < series.times.size())
                 tip += " \xC2\xB7 " + FormatClock(static_cast<int64_t>(series.times[timeIdx]));
             tip += " \xC2\xB7 " + std::to_string(mmr) + " MMR";
-            if (compareTo > 0.0f) {
-                const int delta = mmr - static_cast<int>(std::lround(compareTo));
-                cls = delta > 0 ? " win" : delta < 0 ? " loss"
-                                                     : " neutral";
-                tip += std::string(" (") + (delta >= 0 ? "+" : "") + std::to_string(delta) + ")";
+            std::optional<int> delta;
+            if (series.session) {
+                if (timeIdx < series.session->matchDelta.size()) delta = series.session->matchDelta[timeIdx];
+            } else if (compareTo > 0.0f) {
+                delta = mmr - static_cast<int>(std::lround(compareTo));
+            }
+            if (delta) {
+                cls = *delta > 0 ? " win" : *delta < 0 ? " loss"
+                                                       : " neutral";
+                const bool estimatedDelta = series.session && timeIdx < series.session->deltaEstimated.size() &&
+                                            series.session->deltaEstimated[timeIdx];
+                tip += std::string(" (") + (estimatedDelta ? "~" : "") + (*delta >= 0 ? "+" : "") + std::to_string(*delta) + ")";
             } else {
                 cls = " neutral";
             }
             const size_t estIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
             if (series.estimated && estIdx < series.estimated->size() && (*series.estimated)[estIdx]) {
                 cls += " estimated";
-                tip += snap.showLifetimeGraph ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 pending Tracker confirmation";
+                const bool covered = series.session && estIdx < series.session->covered.size() && series.session->covered[estIdx];
+                tip += !series.session || covered ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 estimated MMR, awaiting confirmation";
             }
         }
         const float x = xPct(i);

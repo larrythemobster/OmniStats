@@ -89,6 +89,7 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
     const auto& config = m_config;
     const auto& stats = snap.live->sessionTotals;
     const int mmr = static_cast<int>(std::lround(stats.totalMmrChange));
+    const std::string mmrText = stats.rating && !stats.rating->ranked.value ? "--" : (mmr >= 0 ? "+" : "") + std::to_string(mmr) + (stats.rating && stats.rating->ranked.status == SessionRating::Status::Partial ? " (partial)" : "");
     const float gp = stats.teamGoals > 0 ? 100.0f * static_cast<float>(stats.goalParticipations) / static_cast<float>(stats.teamGoals) : 0.0f;
 
     if (compact) {
@@ -110,7 +111,7 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         {"Record", FormatRecord(stats.wins, stats.losses)},
         {"Goals", std::to_string(stats.goals)},
         {"Goal participation", stats.teamGoals > 0 ? std::to_string(stats.goalParticipations) + " / " + std::to_string(stats.teamGoals) + " (" + FormatNumber(gp, 0) + "%)" : "--"},
-        {"MMR change", (mmr >= 0 ? "+" : "") + std::to_string(mmr)}};
+        {"MMR change", mmrText}};
     if (includeStreak) summary.push_back({"Session", std::to_string(stats.wins - stats.losses)});
 
     std::vector<std::pair<std::string, std::string>> play = {

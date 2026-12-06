@@ -22,7 +22,12 @@ struct RmlRenderSnapshot {
     struct PlaylistGraph {
         std::vector<float> samples;
         std::vector<bool> estimated;
+        std::vector<bool> covered;
+        std::vector<bool> breakBefore;
+        std::vector<std::optional<int>> matchDelta;
+        std::vector<bool> deltaEstimated;
         float baseline = -1.0f;
+        bool openingInSamples = false;
     };
     std::map<std::string, PlaylistGraph> playlistGraphs;
     database::ReadSnapshot<LifetimeMmrSeries> lifetimeMmr;
