@@ -25,6 +25,7 @@
 #include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/streaming/StreamingUrls.hpp"
 
 using namespace RmlUiDetail;
 
@@ -808,6 +809,9 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                 HashAppend(settingsHash, static_cast<uint64_t>(result.rlRunning));
             }
         }
+        if (m_settingsPage == SettingsPage::Streaming && m_state) {
+            HashAppend(settingsHash, static_cast<uint64_t>(Streaming::ServerState(*m_state->status, m_config)));
+        }
         if (m_settingsPage == SettingsPage::DataSupport) {
             HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
         }
@@ -1183,6 +1187,8 @@ const char* RmlUiController::SettingsPageName(SettingsPage page) {
         return "Troubleshooting";
     case SettingsPage::Formatting:
         return "Units & formatting";
+    case SettingsPage::Streaming:
+        return "Streaming";
     case SettingsPage::Count:
         break;
     }

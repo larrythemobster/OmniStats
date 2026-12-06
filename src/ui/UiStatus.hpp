@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include "network/streaming/StreamingServer.hpp"
 
 #include "core/config/StatsApiConfig.hpp"
 #include "core/state/SessionTypes.hpp"
@@ -26,6 +27,10 @@ struct UiStatus {
     StatsApiConfig::CheckResult statsApiResult;
     std::atomic<bool> statsApiChecked{false};
     std::atomic<bool> statsApiConnected{false};
+
+    std::atomic<int> streamingServerState{0};
+    mutable std::mutex streamingMutex;
+    Streaming::ServerOptions streamingActiveOptions;
 
     std::atomic<bool> ballchasingTokenRejected{false};
     mutable std::mutex replayUploadMutex;

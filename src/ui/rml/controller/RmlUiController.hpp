@@ -116,6 +116,7 @@ class RmlUiController final : public Rml::EventListener {
         Replays,
         Troubleshooting,
         Formatting,
+        Streaming,
         Count
     };
 

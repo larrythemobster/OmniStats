@@ -17,6 +17,7 @@ namespace Tournaments {
 
 namespace SettingsPages {
     std::string RenderGeneral(const ConfigData& config);
+    std::string RenderStreaming(const ConfigData& config, int serverState);
     std::string RenderSeasons(const ConfigData& config);
     std::string RenderFormatting(const ConfigData& config);
     std::string RenderStatistics(const ConfigData& config);

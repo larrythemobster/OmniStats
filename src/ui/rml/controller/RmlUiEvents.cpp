@@ -15,6 +15,8 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "utils/SupportBundle.hpp"
+#include "network/streaming/StreamingServer.hpp"
+#include "ui/streaming/StreamingUrls.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/mmr/MmrService.hpp"
@@ -464,6 +466,68 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                 ShellExecuteA(nullptr, "open", "explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
             };
         });
+    } else if (action == "streaming-colors-reset" || action.rfind("streaming-color-reset:", 0) == 0 || action.rfind("streaming-color:", 0) == 0) {
+        if (action == "streaming-colors-reset") {
+            Config::Update([](ConfigData& c) {
+                for (const auto& color : Streaming::ColorOverrides())
+                    (c.*color.value).clear();
+            });
+        } else {
+            const bool reset = action.rfind("streaming-color-reset:", 0) == 0;
+            const auto key = action.substr(reset ? std::string_view("streaming-color-reset:").size() : std::string_view("streaming-color:").size());
+            const auto fields = Streaming::ColorOverrides();
+            const auto field = std::find_if(fields.begin(), fields.end(), [&](const auto& color) { return key == color.key; });
+            if (field == fields.end()) return;
+            std::string selected;
+            if (!reset) {
+                const auto config = Config::Read();
+                const auto& override = config.*field->value;
+                const auto initial = Streaming::IsValidColorOverride(override) ? override : CssColor(config.*field->fallback);
+                const unsigned rgb = std::strtoul(initial.substr(1, 6).c_str(), nullptr, 16);
+                COLORREF custom[16]{};
+                CHOOSECOLORW dialog{};
+                dialog.lStructSize = sizeof(dialog);
+                dialog.hwndOwner = m_hwnd;
+                dialog.lpCustColors = custom;
+                dialog.rgbResult = RGB((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+                dialog.Flags = CC_RGBINIT | CC_FULLOPEN;
+                if (!ChooseColorW(&dialog)) return;
+                char hex[8]{};
+                std::snprintf(hex, sizeof(hex), "#%02X%02X%02X", GetRValue(dialog.rgbResult), GetGValue(dialog.rgbResult), GetBValue(dialog.rgbResult));
+                selected = hex;
+            }
+            Config::Update([&](ConfigData& c) { c.*field->value = selected; });
+        }
+        m_config = Config::Read();
+        RebuildSettings();
+    } else if (action == "streaming-rotate-key") {
+        const auto token = Streaming::GenerateToken();
+        if (token.empty()) {
+            ShowToast("Could not generate a streaming key.", true);
+            return;
+        }
+        Config::Update([&](ConfigData& c) { c.streaming_token = token; });
+        m_config = Config::Read();
+        RebuildSettings();
+        ShowToast("Streaming key regenerated. Copy new URLs for all OBS sources.");
+    } else if (action == "streaming-copy-local" || action == "streaming-copy-lan" || action == "streaming-preview") {
+        const auto c = Config::Read();
+        if (!c.streaming_enabled || !m_state || Streaming::ServerState(*m_state->status, c) != 1) return;
+        std::string address = "127.0.0.1";
+        if (action == "streaming-copy-lan") {
+            if (!c.streaming_lan) return;
+            address = Attribute(target, "data-address");
+            const auto addresses = Streaming::LanAddresses();
+            if (std::find(addresses.begin(), addresses.end(), address) == addresses.end()) return;
+        }
+        const auto url = action == "streaming-preview" ? Streaming::PreviewUrl(*m_state->status, c) : Streaming::SourceUrl(c, address);
+        if (url.empty()) return;
+        if (action == "streaming-preview")
+            ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        else {
+            m_systemInterface.SetClipboardText(url);
+            ShowToast("Browser source URL copied.");
+        }
     } else if (action == "copy-diagnostics-summary") {
         const std::string summary = SupportBundle::BuildDiagnosticsSummary();
         m_systemInterface.SetClipboardText(summary);
@@ -624,6 +688,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
             c.second_monitor_mode = value == "dashboard";
         else if (key == "show_extra_playlists") {
             c.show_extra_playlists = checked;
+            if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.streaming_playlist))) c.streaming_playlist = "follow";
             if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.mmr_category))) c.mmr_category = "best";
             if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.graph_mmr_category))) c.graph_mmr_category = "2v2";
             if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.rank_progress_mmr_category))) c.rank_progress_mmr_category = "2v2";

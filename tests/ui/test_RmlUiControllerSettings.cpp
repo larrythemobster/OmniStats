@@ -781,7 +781,7 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     auto* root = SettingsRoot(controller);
     Rml::ElementList links;
     root->QuerySelectorAll(links, "[data-action='settings-page']");
-    EXPECT_EQ(links.size(), 12u);
+    EXPECT_EQ(links.size(), 13u);
     auto* search = dynamic_cast<Rml::ElementFormControl*>(root->QuerySelector("[data-setting='settings_search']"));
     ASSERT_NE(search, nullptr);
     const auto center = search->GetAbsoluteOffset() + Rml::Vector2f(search->GetOffsetWidth() * .5f, search->GetOffsetHeight() * .5f);
@@ -817,7 +817,7 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     EXPECT_NE(root->QuerySelector("[data-setting='graph_default_lifetime']"), nullptr);
     links.clear();
     root->QuerySelectorAll(links, "[data-action='settings-page']");
-    EXPECT_EQ(links.size(), 12u);
+    EXPECT_EQ(links.size(), 13u);
     EXPECT_EQ(root->QuerySelector("[data-setting='ballchasing_token']"), nullptr);
     if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
         std::filesystem::create_directories(dir);
@@ -930,4 +930,66 @@ TEST_F(RmlUiControllerStateTest, FixedHeightButtonsHaveCenteredLineBoxes) {
                                                             (std::filesystem::path(dir) / "centered-search-button.png").wstring(), error))
             << error;
     }
+}
+
+TEST_F(RmlUiControllerStateTest, StreamingSettingsShowBrowserSourceControls) {
+    WarpDevice warp;
+    if (!warp.Create(1600, 1000)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    state->status->streamingServerState.store(1);
+    Config::Update([](auto& c) {
+        c.streaming_enabled = true;
+        c.streaming_lan = false;
+        c.streaming_token = std::string(64, 'a');
+        c.streaming_widget = "session";
+        c.streaming_color_accent = "#12AB34";
+    },
+                   false);
+    state->status->streamingActiveOptions = {false, static_cast<uint16_t>(Config::Read().streaming_port), std::string(64, 'a')};
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1600, 1000, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    ASSERT_NE(root, nullptr);
+    Rml::ElementList links;
+    root->QuerySelectorAll(links, ".settings-nav button");
+    auto streaming = std::find_if(links.begin(), links.end(), [](auto* link) { return link->GetInnerRML() == "Streaming"; });
+    ASSERT_NE(streaming, links.end());
+    Click(controller, *streaming);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    for (const auto* selector : {"[data-setting='streaming_enabled']", "[data-setting='streaming_lan']",
+                                 "[data-setting='streaming_widget']", "[data-setting='streaming_show_winrate']", "[data-action='streaming-copy-local']",
+                                 "[data-action='streaming-preview']"}) {
+        auto* element = root->QuerySelector(selector);
+        ASSERT_NE(element, nullptr) << selector;
+        EXPECT_FALSE(element->HasAttribute("disabled")) << selector;
+    }
+    auto* color = root->QuerySelector("[data-action='streaming-color:accent']");
+    ASSERT_NE(color, nullptr);
+    auto* reset = root->QuerySelector("[data-action='streaming-color-reset:accent']");
+    ASSERT_NE(reset, nullptr);
+    EXPECT_FALSE(reset->HasAttribute("disabled"));
+    if (const char* directory = std::getenv("OMNISTATS_CAPTURE_DIR"); directory && *directory) {
+        std::filesystem::create_directories(directory);
+        const auto filename = std::filesystem::path(directory) / "streaming-settings.png";
+        const float background[4] = {0, 0, 0, 1};
+        warp.context->ClearRenderTargetView(warp.target.Get(), background);
+        controller.Render();
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1600, 1000, 0.0f, filename.wstring(), error)) << error;
+        auto* page = root->QuerySelector(".settings-page");
+        ASSERT_NE(page, nullptr);
+        page->SetScrollTop(page->GetScrollHeight());
+        RmlContext(controller)->Update();
+        warp.context->ClearRenderTargetView(warp.target.Get(), background);
+        controller.Render();
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1600, 1000, 0.0f,
+                                                            (std::filesystem::path(directory) / "streaming-colours.png").wstring(), error))
+            << error;
+    }
+    Click(controller, root->QuerySelector("[data-action='streaming-color-reset:accent']"));
+    EXPECT_TRUE(Config::Read().streaming_color_accent.empty());
 }

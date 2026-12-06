@@ -20,6 +20,7 @@
 #include "network/http/CurlImpersonate.hpp"
 #include "platform/InputManager.hpp"
 #include "ui/Overlay.hpp"
+#include "ui/streaming/StreamingService.hpp"
 #include "utils/Storage.hpp"
 
 #include <algorithm>
@@ -156,6 +157,7 @@ int App::Run() {
         m_overlay->SetConsentHandler([this] { StartConsentedServicesAsync(); });
     }
 
+    m_streaming = std::make_unique<Streaming::Service>(m_state, m_dbManager);
     m_overlay->RunLoop();
 
     Stop();
@@ -193,6 +195,7 @@ void App::Stop() {
     if (m_consentStartup.joinable()) m_consentStartup.join();
 
     std::cout << "[Main] Shutting down components...\n";
+    if (m_streaming) m_streaming->Stop();
     if (m_overlay) m_overlay->ShutdownBackgroundTasks();
     ExternalUpdaterLauncher::ShutdownBackgroundTasks();
     if (m_inputManager) {

@@ -18,6 +18,9 @@ class ReplayUploader;
 class Overlay;
 class RemoteConfig;
 class TelemetryManager;
+namespace Streaming {
+    class Service;
+}
 namespace Tournaments {
     class TournamentScheduleService;
 }
@@ -54,6 +57,7 @@ class App {
     std::unique_ptr<InputManager> m_inputManager;
     std::unique_ptr<ReplayUploader> m_uploader;
     std::unique_ptr<Overlay> m_overlay;
+    std::unique_ptr<Streaming::Service> m_streaming;
     std::jthread m_consentStartup;
 
     bool m_saverStarted = false;
