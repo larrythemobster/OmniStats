@@ -752,8 +752,29 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConf
     state->ui.showLifetimeGraph = true;
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    const int ratings[] = {1236, 1227, 1236, 1244};
-    SeedLifetimeGraph(*db, ratings, {false, true, false, false});
+    const int ratings[] = {1236, 1227};
+    SeedLifetimeGraph(*db, ratings, {false, true});
+    using namespace database::repository;
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 11;
+    match.myTeam = match.winnerTeam = 0;
+    match.validResult = true;
+    match.myPrimaryId = "Steam|graph";
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Local", .team = 0};
+    const auto side = [](int mmr, int count, int64_t at) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", at, count, "11", at, at}};
+    };
+    for (int i = 0; i < 3; ++i) {
+        match.matchGuid = "native-graph-" + std::to_string(i);
+        match.endedAtUnixMs = 1'700'001'000'000LL + i * 60'000;
+        match.ratingCapture = MatchRatingCapture{"native-graph", i + 1};
+        const auto at = match.endedAtUnixMs;
+        match.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "native-graph:" + std::to_string(i), .ordinal = 1, .coverage = i == 0 ? RatingCoverage::Open : RatingCoverage::Covered, .pre = i == 0 ? side(1300, 20, at - 1000) : i == 1 ? side(1299, 21, at - 1000)
+                                                                                                                                                                                                                                                             : RatingSide{},
+                                                   .post = i == 0 ? RatingSide{RatingSideState::Estimated, 1291} : side(i == 1 ? 1310 : 1330, 21 + i, at)};
+        db->SaveMatch(match);
+    }
     RmlUiController controller(state, db);
     controller.Update(Config::Read());
     ASSERT_TRUE(WaitForLifetimeGraph(*db));
@@ -762,6 +783,14 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConf
     EXPECT_NE(html.find("class='graph-point loss estimated'"), std::string::npos);
     EXPECT_NE(html.find("class='graph-point win'"), std::string::npos);
     EXPECT_NE(html.find("1227 MMR (-9)"), std::string::npos);
+    EXPECT_NE(html.find("1227 MMR (-9) \xC2\xB7 Recorded by older versions"), std::string::npos);
+    EXPECT_NE(html.find("1291 MMR (~-9)"), std::string::npos);
+    EXPECT_NE(html.find("1310 MMR (+11)"), std::string::npos);
+    EXPECT_NE(html.find("1330 MMR</span>"), std::string::npos);
+    EXPECT_EQ(html.find("1310 MMR (+19)"), std::string::npos);
+    const auto divider = html.find("class='graph-upgrade-divider'");
+    ASSERT_NE(divider, std::string::npos);
+    EXPECT_EQ(html.find("class='graph-upgrade-divider'", divider + 1), std::string::npos);
     EXPECT_NE(html.find("estimated MMR"), std::string::npos);
     EXPECT_EQ(html.find("pending Tracker confirmation"), std::string::npos);
     EXPECT_EQ(html.find("class='graph-point neutral estimated'"), std::string::npos);

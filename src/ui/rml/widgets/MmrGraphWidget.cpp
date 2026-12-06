@@ -218,11 +218,25 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
         first = end;
     }
 
+    if (series.lifetime) {
+        bool seenLegacy = false;
+        for (size_t i = 0; i < series.lifetime->statuses.size(); ++i) {
+            if (series.lifetime->statuses[i] == HistoryRatingStatus::Legacy) {
+                seenLegacy = true;
+            } else if (seenLegacy) {
+                if (i >= static_cast<size_t>(window.firstIndex) && i < static_cast<size_t>(window.firstIndex + window.count)) {
+                    const size_t local = i - window.firstIndex;
+                    const float x = local > 0 ? (xPct(local - 1) + xPct(local)) * 0.5f : xPct(local);
+                    out << "<div class='graph-upgrade-divider' style='left:" << x << "%'></div>"
+                        << "<span class='graph-upgrade-label' style='left:" << std::clamp(x + 1.0f, 2.0f, 65.0f)
+                        << "%'>Rating upgrade</span>";
+                }
+                break;
+            }
+        }
+    }
+
     for (size_t i = 0; i < plotted.size(); ++i) {
-        const float compareTo = i > 0                    ? plotted[i - 1]
-                                : window.firstIndex > 0  ? series.ratings[static_cast<size_t>(window.firstIndex) - 1]
-                                : snap.showLifetimeGraph ? 0.0f
-                                                         : baseline;
         const int mmr = static_cast<int>(std::lround(plotted[i]));
         const bool isStart = i == 0 && window.firstIndex == 0 && (sessionStart || openingInSamples);
         std::string cls;
@@ -238,23 +252,28 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             if (snap.showLifetimeGraph && timeIdx < series.times.size())
                 tip += " \xC2\xB7 " + FormatClock(static_cast<int64_t>(series.times[timeIdx]));
             tip += " \xC2\xB7 " + std::to_string(mmr) + " MMR";
+            const bool legacy = series.lifetime && timeIdx < series.lifetime->statuses.size() &&
+                                series.lifetime->statuses[timeIdx] == HistoryRatingStatus::Legacy;
             std::optional<int> delta;
+            bool estimatedDelta = false;
             if (series.session) {
                 if (timeIdx < series.session->matchDelta.size()) delta = series.session->matchDelta[timeIdx];
-            } else if (compareTo > 0.0f) {
-                delta = mmr - static_cast<int>(std::lround(compareTo));
+                estimatedDelta = timeIdx < series.session->deltaEstimated.size() && series.session->deltaEstimated[timeIdx];
+            } else if (series.lifetime && timeIdx < series.lifetime->deltas.size()) {
+                delta = series.lifetime->deltas[timeIdx].value;
+                estimatedDelta = series.lifetime->deltas[timeIdx].status == HistoryRatingStatus::Estimated;
             }
             if (delta) {
                 cls = *delta > 0 ? " win" : *delta < 0 ? " loss"
                                                        : " neutral";
-                const bool estimatedDelta = series.session && timeIdx < series.session->deltaEstimated.size() &&
-                                            series.session->deltaEstimated[timeIdx];
                 tip += std::string(" (") + (estimatedDelta ? "~" : "") + (*delta >= 0 ? "+" : "") + std::to_string(*delta) + ")";
             } else {
                 cls = " neutral";
             }
             const size_t estIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
-            if (series.estimated && estIdx < series.estimated->size() && (*series.estimated)[estIdx]) {
+            if (legacy) {
+                tip += " \xC2\xB7 Recorded by older versions";
+            } else if (series.estimated && estIdx < series.estimated->size() && (*series.estimated)[estIdx]) {
                 cls += " estimated";
                 const bool covered = series.session && estIdx < series.session->covered.size() && series.session->covered[estIdx];
                 tip += !series.session || covered ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 estimated MMR, awaiting confirmation";
