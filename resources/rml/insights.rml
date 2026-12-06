@@ -50,7 +50,7 @@
                                 </div>
                                 <div class="recap-hero-divider"></div>
                                 <div class="recap-hero-stat">
-                                    <div class="recap-hero-value" data-class-win="recap_mmr_tone == 1" data-class-loss="recap_mmr_tone == -1">{{recap_mmr}}</div>
+                                    <div class="recap-hero-value recap-mmr-value" data-class-win="recap_mmr_tone == 1" data-class-loss="recap_mmr_tone == -1" data-class-tooltip-host="recap_mmr_tooltip != ''">{{recap_mmr}}<div class="tooltip-bubble align-right" data-if="recap_mmr_tooltip != ''">{{recap_mmr_tooltip}}</div></div>
                                     <div class="recap-hero-label">MMR change</div>
                                 </div>
                             </div>
@@ -128,7 +128,7 @@
                                 </div>
                                 <span class="mono muted" data-if="session.playlist_mmrs.size == 0">--</span>
                             </div>
-                            <div class="session-cell mono" data-class-win="session.mmr_tone == 1" data-class-loss="session.mmr_tone == -1">{{session.mmr}}</div>
+                            <div class="session-cell mono session-mmr-value" data-class-win="session.mmr_tone == 1" data-class-loss="session.mmr_tone == -1" data-class-tooltip-host="session.mmr_tooltip != ''">{{session.mmr}}<div class="tooltip-bubble align-right" data-if="session.mmr_tooltip != ''">{{session.mmr_tooltip}}</div></div>
                         </div>
                     </div>
                 </div>

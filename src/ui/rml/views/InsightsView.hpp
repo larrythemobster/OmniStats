@@ -86,6 +86,7 @@ struct SessionRow {
     Rml::String rate;
     Rml::String win_width;
     Rml::String mmr;
+    Rml::String mmr_tooltip;
     int mmr_tone = 0;
     Rml::String badge;
     Rml::String badge_kind;
@@ -244,6 +245,7 @@ class InsightsView {
     Rml::String m_recapLosses;
     Rml::String m_recapRate;
     Rml::String m_recapMmr;
+    Rml::String m_recapMmrTooltip;
     Rml::String m_recapGames;
     Rml::String m_recapWinWidth;
     int m_recapMmrTone = 0;

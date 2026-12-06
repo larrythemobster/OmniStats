@@ -8,6 +8,7 @@
 #include "database/sqlite/Transaction.hpp"
 #include <algorithm>
 #include <map>
+#include <set>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <utility>
@@ -220,9 +221,10 @@ namespace database::repository {
         if (!validResult) {
             try {
                 sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-                sqlite::Statement generation(db, "SELECT rating_generation FROM Matches WHERE id = ?1;");
+                sqlite::Statement generation(db, "SELECT rating_generation, COALESCE(session_id, 0) FROM Matches WHERE id = ?1;");
                 generation.Bind(1, matchId);
                 const auto token = generation.Step() ? generation.Get<std::string>(0) : std::string{};
+                const auto sessionId = generation.Get<int64_t>(1);
                 generation.Reset();
                 if (hasStatsTables) {
                     for (const char* sql : {"DELETE FROM MatchEvents WHERE match_id = ?;",
@@ -246,6 +248,7 @@ namespace database::repository {
                 }
                 if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, std::nullopt, false))
                     return SaveOutcome::Failed;
+                SessionRepository::RefreshMixedRating(db, sessionId);
                 tx.Commit();
                 std::cout << "[Database] Removed pending match voided on confirmation. ID: " << matchId
                           << (snapshot.voidReason.empty() ? "" : ", reason=" + snapshot.voidReason) << "\n";
@@ -467,6 +470,7 @@ namespace database::repository {
             MatchRatingAttribution facts;
             bool changed;
             std::optional<bool> confirm;
+            int64_t sessionId;
         };
         const auto sameBoundary = [](const RatingSide& a, const RatingSide& b) {
             if (a.state != RatingSideState::Observed || b.state != RatingSideState::Observed) return true;
@@ -479,7 +483,7 @@ namespace database::repository {
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
             sqlite::Statement match(db, R"(
-                SELECT m.id, p.id, m.result_pending, m.win
+                SELECT m.id, p.id, m.result_pending, m.win, COALESCE(m.session_id, 0)
                 FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = m.rating_owner
                 WHERE m.match_guid = ?1 AND m.rating_owner = ?2 AND m.rating_generation = ?3 AND m.rating_order = ?4;
             )");
@@ -497,6 +501,7 @@ namespace database::repository {
                 const auto playerId = match.Get<int64_t>(1);
                 const bool pending = match.Get<bool>(2);
                 const auto win = match.Get<std::optional<bool>>(3);
+                const auto sessionId = match.Get<int64_t>(4);
                 if (match.Step() || (write.confirmedWin && !pending && write.confirmedWin != win)) return false;
 
                 auto old = MatchRatingAttributions::Read(db, playerId);
@@ -531,7 +536,7 @@ namespace database::repository {
                 if (!changedSlots.emplace(std::pair{std::string_view(*write.attribution.segment), *next.ordinal}, rows.size()).second)
                     return false;
                 const bool changed = *old != next;
-                rows.push_back({matchId, playerId, std::move(next), changed, pending ? write.confirmedWin : std::nullopt});
+                rows.push_back({matchId, playerId, std::move(next), changed, pending ? write.confirmedWin : std::nullopt, sessionId});
             }
 
             sqlite::Statement slot(db, "SELECT player_row_id FROM MatchRatingAttributions WHERE segment = ?1 AND ordinal = ?2;");
@@ -575,6 +580,12 @@ namespace database::repository {
                                                                                rows[i].confirm, write.restored))
                     return false;
             }
+            std::set<int64_t> sessions;
+            for (const auto& row : rows) {
+                if (row.changed && row.sessionId > 0) sessions.insert(row.sessionId);
+            }
+            for (const auto id : sessions)
+                SessionRepository::RefreshMixedRating(db, id);
             tx.Commit();
             return changed;
         } catch (const std::exception& e) {

@@ -255,48 +255,124 @@ TEST(MatchRepositoryRating, SpanRollsBackOutcomeAndSharedSidesAndKeepsFirstObser
     EXPECT_FALSE(saved.Step());
 }
 
-TEST(MatchRatingPersistence, MixedBackfillsRetainTheirExistingRatingKind) {
+namespace {
+    void SaveMixedLegacy(Connection& db, const std::string& guid, int mmr, int64_t offset) {
+        auto snap = Snapshot(guid);
+        snap.ratingCapture.reset();
+        snap.endedAtUnixMs = kReceiptTime + offset;
+        snap.roster.at(kLocal).mmr = mmr;
+        ASSERT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+    }
+
+    void SaveMixedNative(Connection& db, const std::string& guid, int before, int after, int order,
+                         RatingSideState state = RatingSideState::Observed) {
+        auto snap = Snapshot(guid);
+        snap.endedAtUnixMs = kReceiptTime + 1000 * order;
+        snap.ratingCapture = MatchRatingCapture{"generation", order};
+        snap.roster.at(kLocal).mmr = 1800;
+        auto evidence = [](int count) {
+            return RatingEvidence{.source = "Tracker", .receivedAtMs = count, .count = count, .scope = "10", .effectiveFromMs = count, .effectiveToMs = count};
+        };
+        snap.localRating = MatchRatingAttribution{
+            .ratingKey = "1v1", .segment = "generation:1", .ordinal = order, .coverage = state == RatingSideState::Observed ? RatingCoverage::Covered : RatingCoverage::Open, .pre = {RatingSideState::Observed, before, evidence(50 + order)}, .post = state == RatingSideState::Observed ? RatingSide{state, after, evidence(51 + order)} : RatingSide{state, state == RatingSideState::Estimated ? std::optional<int>(after) : std::nullopt, {}}};
+        ASSERT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+    }
+}
+
+TEST(MatchRatingPersistence, MixedBackfillUsesLegacyAndObservedNativePosts) {
     DatabaseManager manager;
     ASSERT_TRUE(manager.Initialize(":memory:"));
     Connection db(manager.GetRawDb(), false);
-    auto native = Snapshot("native-in-native");
-    native.localRating = MatchRatingAttribution{
-        .ratingKey = "1v1", .segment = "generation:3", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = {RatingSideState::Observed, 1200, RatingEvidence{.source = "Tracker", .receivedAtMs = 50, .count = 50, .scope = "10", .effectiveFromMs = 50, .effectiveToMs = 50}}, .post = {RatingSideState::Observed, 1211, RatingEvidence{.source = "Tracker", .receivedAtMs = 51, .count = 51, .scope = "10", .effectiveFromMs = 51, .effectiveToMs = 51}}};
-    native.endedAtUnixMs = kReceiptTime + 2'000;
-    ASSERT_EQ(MatchRepository::SaveMatch(db, native, true), MatchRepository::SaveOutcome::Inserted);
-    native.matchGuid = "native-in-legacy";
-    native.ratingCapture = MatchRatingCapture{"other-generation", 1};
-    native.localRating->segment = "other-generation:1";
-    ASSERT_EQ(MatchRepository::SaveMatch(db, native, true), MatchRepository::SaveOutcome::Inserted);
-
-    auto legacy = Snapshot("legacy-a");
-    legacy.ratingCapture.reset();
-    legacy.endedAtUnixMs = kReceiptTime;
-    legacy.roster.at(kLocal).mmr = 1000;
-    ASSERT_EQ(MatchRepository::SaveMatch(db, legacy, true), MatchRepository::SaveOutcome::Inserted);
-    legacy.matchGuid = "legacy-b";
-    legacy.endedAtUnixMs += 1'000;
-    legacy.roster.at(kLocal).mmr = 980;
-    ASSERT_EQ(MatchRepository::SaveMatch(db, legacy, true), MatchRepository::SaveOutcome::Inserted);
-    legacy.matchGuid = "legacy-c";
-    ASSERT_EQ(MatchRepository::SaveMatch(db, legacy, true), MatchRepository::SaveOutcome::Inserted);
-
+    SaveMixedLegacy(db, "legacy-a", 1200, 0);
+    SaveMixedLegacy(db, "legacy-b", 1211, 1000);
+    SaveMixedLegacy(db, "legacy-c", 1225, 2000);
+    SaveMixedNative(db, "native-a", 1225, 1230, 3);
+    SaveMixedNative(db, "native-b", 1230, 1234, 4);
+    SaveMixedNative(db, "estimate", 1234, 1500, 5, RatingSideState::Estimated);
+    SaveMixedNative(db, "unknown", 1234, 1500, 6, RatingSideState::Pending);
     db.Execute(R"(
         INSERT INTO Sessions (id, account, started_at, ended_at, wins, losses, mmr_change_json,
                               totals_json, source, rating_generation)
-        VALUES (1, 'Steam|123', 0, 0, 0, 0, '{}', '{}', 'backfill', 'generation'),
-               (2, 'Steam|123', 0, 0, 0, 0, '{"1v1":-7}', '{}', 'backfill', NULL);
-        UPDATE Matches SET session_id = 1 WHERE match_guid IN ('native-in-native', 'legacy-a', 'legacy-b');
-        UPDATE Matches SET session_id = 2 WHERE match_guid IN ('native-in-legacy', 'legacy-c');
+        VALUES (1, 'Steam|123', 0, 0, 0, 0, '{}', '{}', 'backfill', 'generation');
+        UPDATE Matches SET session_id = 1;
     )");
     ASSERT_TRUE(SessionRepository::RecomputeBackfillSession(db, 1, kLocal));
-    ASSERT_TRUE(SessionRepository::RecomputeBackfillSession(db, 2, kLocal));
-    const auto nativeRecap = SessionRepository::GetSession(db, 1);
-    ASSERT_TRUE(nativeRecap.totals.rating);
-    EXPECT_EQ(nativeRecap.totals.rating->ranked, (SessionRating::Change{SessionRating::Status::Complete, 11, 1, 1}));
-    const auto legacyRecap = SessionRepository::GetSession(db, 2);
-    EXPECT_FALSE(legacyRecap.totals.rating);
-    EXPECT_EQ(legacyRecap.NetMmrChange(), -7);
+    const auto recap = SessionRepository::GetSession(db, 1);
+    EXPECT_TRUE(recap.ratingIncludesLegacy);
+    EXPECT_FALSE(recap.totals.rating);
+    EXPECT_TRUE(recap.HasKnownMmrChange());
+    EXPECT_EQ(recap.NetMmrChange(), 34);
+    EXPECT_EQ(recap.totals.mmrChangeByPlaylist.at("1v1"), 34);
+    Statement stored(db, R"(SELECT json_extract(mmr_change_json, '$."1v1"'),
+                                    json_extract(totals_json, '$.ratingIncludesLegacy')
+                             FROM Sessions WHERE id = 1;)");
+    ASSERT_TRUE(stored.Step());
+    EXPECT_EQ(stored.Get<int>(0), 34);
+    EXPECT_TRUE(stored.Get<bool>(1));
+}
+
+TEST(MatchRatingPersistence, OldSavedSessionIncludesNativeMatchLinkedLater) {
+    DatabaseManager manager;
+    ASSERT_TRUE(manager.Initialize(":memory:"));
+    Connection db(manager.GetRawDb(), false);
+    SaveMixedLegacy(db, "legacy-a", 1200, 0);
+    SaveMixedLegacy(db, "legacy-b", 1225, 1000);
+    db.Execute(R"(
+        INSERT INTO Sessions (id, account, started_at, ended_at, wins, losses, mmr_change_json,
+                              totals_json, source)
+        VALUES (1, 'Steam|123', 0, 0, 2, 0, '{"1v1":25}', '{}', 'live');
+        UPDATE Matches SET session_id = 1;
+    )");
+    EXPECT_EQ(SessionRepository::GetSession(db, 1).NetMmrChange(), 25);
+    EXPECT_TRUE(SessionRepository::GetSession(db, 1).ratingIncludesLegacy);
+    SaveMixedNative(db, "native-a", 1225, 1234, 3);
+    int64_t earliest = 0, latest = 0;
+    SessionRepository::LinkSessionMatches(db, 1, kLocal, 0, 0, {"native-a"}, 3, earliest, latest);
+    {
+        Statement stored(db, R"(SELECT json_extract(mmr_change_json, '$."1v1"'),
+                                        json_extract(totals_json, '$.ratingIncludesLegacy')
+                                 FROM Sessions WHERE id = 1;)");
+        ASSERT_TRUE(stored.Step());
+        EXPECT_EQ(stored.Get<int>(0), 34);
+        EXPECT_TRUE(stored.Get<bool>(1));
+    }
+    EXPECT_EQ(SessionRepository::GetSession(db, 1).NetMmrChange(), 34);
+    SaveMixedNative(db, "native-b", 1234, 1243, 4, RatingSideState::Pending);
+    SessionRepository::LinkSessionMatches(db, 1, kLocal, 0, 0, {"native-b"}, 4, earliest, latest);
+    EXPECT_EQ(SessionRepository::GetSession(db, 1).NetMmrChange(), 34);
+    Statement row(db, R"(SELECT p.id FROM MatchPlayers p JOIN Matches m ON m.id = p.match_id
+                          WHERE m.match_guid = 'native-b' AND p.primary_id = 'Steam|123';)");
+    ASSERT_TRUE(row.Step());
+    auto accepted = MatchRatingAttributions::Read(db, row.Get<int64_t>(0));
+    ASSERT_TRUE(accepted);
+    row.Reset();
+    accepted->coverage = RatingCoverage::Covered;
+    accepted->post = {RatingSideState::Observed, 1243,
+                      RatingEvidence{.source = "Tracker", .receivedAtMs = 55, .count = 55, .scope = "10", .effectiveFromMs = 55, .effectiveToMs = 55}};
+    const std::array span{MatchRatingWrite{MatchRatingCapture{"generation", 4}, "native-b", kLocal, *accepted}};
+    ASSERT_TRUE(MatchRepository::ApplyRatingSpan(db, span));
+    int matchReads = 0;
+    sqlite3_trace_v2(db.Handle(), SQLITE_TRACE_STMT, [](unsigned, void* count, void*, void* sql) -> int {
+        if (std::string_view(static_cast<const char*>(sql)).find("FROM Matches") != std::string_view::npos)
+            ++*static_cast<int*>(count);
+        return 0; }, &matchReads);
+    const auto sessions = SessionRepository::ListSessions(db, kLocal);
+    sqlite3_trace_v2(db.Handle(), 0, nullptr, nullptr);
+    ASSERT_EQ(sessions.size(), 1u);
+    EXPECT_EQ(matchReads, 0);
+    EXPECT_EQ(sessions.front().NetMmrChange(), 43);
+    const auto recap = SessionRepository::GetSession(db, 1);
+    EXPECT_TRUE(recap.ratingIncludesLegacy);
+    EXPECT_FALSE(recap.totals.rating);
+    EXPECT_TRUE(recap.HasKnownMmrChange());
+    EXPECT_EQ(recap.NetMmrChange(), 43);
+    EXPECT_EQ(recap.totals.mmrChangeByPlaylist.at("1v1"), 43);
+    Statement stored(db, R"(SELECT json_extract(mmr_change_json, '$."1v1"'),
+                                    json_extract(totals_json, '$.ratingIncludesLegacy')
+                             FROM Sessions WHERE id = 1;)");
+    ASSERT_TRUE(stored.Step());
+    EXPECT_EQ(stored.Get<int>(0), 43);
+    EXPECT_TRUE(stored.Get<bool>(1));
 }
 
 class RestartRatingPersistence : public testing::TestWithParam<bool> {};

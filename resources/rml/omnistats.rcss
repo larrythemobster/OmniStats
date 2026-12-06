@@ -1476,6 +1476,7 @@ body.view-document { pointer-events: none; }
 .session-row.item.selected { background-color: #eef1f512; }
 .session-date-col { display: flex; flex-direction: column; width: 155dp; flex-shrink: 0; }
 .session-cell { width: 64dp; flex-shrink: 0; text-align: right; }
+.session-mmr-value .tooltip-bubble, .recap-mmr-value .tooltip-bubble { width: 160dp; text-align: left; }
 .session-bar-col { display: flex; flex-direction: row; align-items: center; width: 110dp; flex-shrink: 0; gap: 6dp; }
 .session-bar-track { flex-grow: 1; height: 5dp; border-radius: 3dp; background-color: #ff0303; overflow: hidden; }
 .session-rate { width: 36dp; flex-shrink: 0; text-align: right; }

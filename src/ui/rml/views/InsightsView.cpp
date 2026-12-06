@@ -14,6 +14,7 @@
 using namespace RmlUiDetail;
 
 namespace {
+    constexpr auto kLegacyRatingTooltip = "Recorded by older versions";
     constexpr size_t kPeopleLimit = 40;
     constexpr size_t kSessionsPageSize = 25;
     constexpr size_t kMinSessionsForMmrBadge = 5;
@@ -176,6 +177,7 @@ bool InsightsView::Create(Rml::Context* context) {
         srow.RegisterMember("rate", &SessionRow::rate);
         srow.RegisterMember("win_width", &SessionRow::win_width);
         srow.RegisterMember("mmr", &SessionRow::mmr);
+        srow.RegisterMember("mmr_tooltip", &SessionRow::mmr_tooltip);
         srow.RegisterMember("mmr_tone", &SessionRow::mmr_tone);
         srow.RegisterMember("badge", &SessionRow::badge);
         srow.RegisterMember("badge_kind", &SessionRow::badge_kind);
@@ -263,6 +265,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("recap_losses", &m_recapLosses);
     constructor.Bind("recap_rate", &m_recapRate);
     constructor.Bind("recap_mmr", &m_recapMmr);
+    constructor.Bind("recap_mmr_tooltip", &m_recapMmrTooltip);
     constructor.Bind("recap_mmr_tone", &m_recapMmrTone);
     constructor.Bind("recap_games", &m_recapGames);
     constructor.Bind("recap_win_width", &m_recapWinWidth);
@@ -504,6 +507,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     m_recapGames = std::to_string(games) + (games == 1 ? " game" : " games");
     m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
     if (totals.rating && totals.rating->ranked.status == SessionRating::Status::Partial) m_recapMmr += " (partial)";
+    m_recapMmrTooltip = !unknownMmr && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
     m_recapMmrTone = unknownMmr ? 0 : Tone(mmr);
     m_recapHasGames = games > 0;
     const auto stat = [&](const char* label, const char* field, int value) {
@@ -566,7 +570,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     RebuildComparison();
     for (const char* name : {"recap_title", "recap_date", "recap_wins", "recap_losses", "recap_rate", "recap_mmr",
-                             "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games", "recap_win_width",
+                             "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games", "recap_win_width",
                              "recap_has_telemetry", "recap_bpm", "recap_supersonic", "recap_hits"})
         Dirty(name);
 }
@@ -903,6 +907,7 @@ void InsightsView::RebuildSessions() {
         if (s.HasKnownMmrChange()) {
             const int net = s.NetMmrChange();
             row.mmr = SignedNumber(net);
+            if (s.ratingIncludesLegacy) row.mmr_tooltip = kLegacyRatingTooltip;
             row.mmr_tone = Tone(net);
         } else {
             row.mmr = "--";

@@ -56,6 +56,88 @@ namespace database::repository {
             return rows;
         }
 
+        struct LegacySessionChange {
+            bool hasLegacy = false;
+            bool hasNative = false;
+            bool includesLegacyRatings = false;
+            std::map<std::string, int> changes;
+        };
+
+        LegacySessionChange ReadLegacySessionChange(sqlite::Connection& db, int64_t id, const std::string& account) {
+            LegacySessionChange result;
+            struct Track {
+                int first = 0;
+                int last = 0;
+                int count = 0;
+                bool moved = false;
+                bool legacy = false;
+            };
+            std::map<std::string, Track> tracks;
+            const std::string sql = std::string(R"(
+                SELECT m.gamemode, COALESCE(m.player_count, 0), m.playlist_id,
+                       p.mmr, COALESCE(p.mmr_estimated, 0), r.player_row_id, p.id,
+            )") + kJoinedRatingColumns +
+                                    R"(
+                FROM Matches m
+                LEFT JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = ?2
+                LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id
+                WHERE m.session_id = ?1 ORDER BY m.timestamp, m.id;
+            )";
+            sqlite::Statement stmt(db, sql);
+            stmt.Bind(1, id);
+            stmt.Bind(2, account);
+            while (stmt.Step()) {
+                if (stmt.IsNull(6)) continue;
+                const bool legacy = stmt.IsNull(5);
+                result.hasLegacy |= legacy;
+                result.hasNative |= !legacy;
+                const int playlist = stmt.Get<int>(2);
+                const bool known = !stmt.IsNull(2) && PlaylistMetadata::IsKnown(playlist);
+                auto mode = stmt.Get<std::string>(0);
+                auto key = mode;
+                if (known) {
+                    mode = PlaylistMetadata::StorageMode(playlist);
+                    key = PlaylistMetadata::MmrKey(playlist);
+                } else if (mode.empty()) {
+                    mode = GamemodeUtils::InferFromPlayerCount(stmt.Get<int>(1));
+                    key = mode;
+                }
+                if (key.empty() || (known && PlaylistMetadata::IsCasual(playlist)) ||
+                    mode == "casual" || !GamemodeUtils::IsTrackedCompetitiveMode(mode)) continue;
+                std::optional<int> mmr;
+                if (legacy && !stmt.Get<bool>(4)) {
+                    mmr = AdaptLegacyRating({}, stmt.Get<std::optional<int>>(3)).after;
+                } else if (!legacy) {
+                    const auto row = MatchRatingAttributions::ReadJoined(stmt, 7);
+                    if (row && row->post.state == RatingSideState::Observed) mmr = row->post.mmr;
+                }
+                if (!mmr || *mmr <= 0) continue;
+                auto& track = tracks[key];
+                if (track.count == 0)
+                    track.first = *mmr;
+                else if (*mmr != track.first)
+                    track.moved = true;
+                track.last = *mmr;
+                ++track.count;
+                track.legacy |= legacy;
+            }
+            for (const auto& [key, track] : tracks) {
+                if (track.count >= 2 && track.moved) {
+                    result.changes[key] = track.last - track.first;
+                    result.includesLegacyRatings |= track.legacy;
+                }
+            }
+            return result;
+        }
+
+        void SetLegacySessionChange(SessionRecap& recap, LegacySessionChange change) {
+            recap.totals.rating.reset();
+            recap.totals.mmrChangeByPlaylist = std::move(change.changes);
+            recap.totals.totalMmrChange = static_cast<float>(
+                CalculateTrackedSessionMmrChange(recap.totals.mmrChangeByPlaylist));
+            recap.ratingIncludesLegacy = change.includesLegacyRatings;
+        }
+
         Json RatingMembership(const std::vector<SessionRating::Member>& members) {
             auto json = Json::array();
             for (const auto& member : members)
@@ -201,6 +283,35 @@ namespace database::repository {
         }
 
     } // namespace
+
+    void SessionRepository::RefreshMixedRating(sqlite::Connection& db, int64_t id) {
+        if (id <= 0) return;
+        sqlite::Statement saved(db, "SELECT account, totals_json, rating_generation FROM Sessions WHERE id = ?1;");
+        saved.Bind(1, id);
+        if (!saved.Step()) return;
+        const auto account = saved.Get<std::string>(0);
+        auto totals = Json::parse(saved.Get<std::string>(1), nullptr, false);
+        const bool nativeSession = !saved.IsNull(2);
+        saved.Reset();
+        if (!totals.is_object()) totals = Json::object();
+        auto legacy = ReadLegacySessionChange(db, id, account);
+        if (!(legacy.hasNative && (legacy.hasLegacy || !nativeSession)) &&
+            !(nativeSession && legacy.hasLegacy) && !totals.contains("ratingIncludesLegacy")) return;
+        if (nativeSession && !legacy.hasLegacy) {
+            totals.erase("ratingIncludesLegacy");
+            sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, mmr_change_json = '{}' WHERE id = ?2;");
+            update.Bind(1, totals.dump());
+            update.Bind(2, id);
+            update.Execute();
+            return;
+        }
+        totals["ratingIncludesLegacy"] = legacy.includesLegacyRatings;
+        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, mmr_change_json = ?2 WHERE id = ?3;");
+        update.Bind(1, totals.dump());
+        update.Bind(2, SerializeMmrChangeJson(legacy.changes));
+        update.Bind(3, id);
+        update.Execute();
+    }
 
     bool SessionRepository::HasSessionsTable(sqlite::Connection& db) {
         return db.TableExists("Sessions") && db.TableHasColumn("Matches", "session_id");
@@ -349,6 +460,7 @@ namespace database::repository {
             }
         } catch (...) {
         }
+        RefreshMixedRating(db, sessionId);
     }
 
     int64_t SessionRepository::SaveSession(sqlite::Connection& db, const SessionRecap& recap,
@@ -412,6 +524,7 @@ namespace database::repository {
                                    recap.totals.wins + recap.totals.losses, earliestTs, latestTs);
             } else {
                 LinkNativeMatches(db, sessionId, recap.ratingGeneration);
+                RefreshMixedRating(db, sessionId);
             }
 
             if (recap.startedAtUnix <= 0 && earliestTs > 0) {
@@ -483,6 +596,7 @@ namespace database::repository {
                                    recap.totals.wins + recap.totals.losses, earliestTs, latestTs);
             } else {
                 LinkNativeMatches(db, sessionId, recap.ratingGeneration);
+                RefreshMixedRating(db, sessionId);
             }
 
             tx.Commit();
@@ -555,6 +669,7 @@ namespace database::repository {
         update.Bind(3, won && *won && !backfill ? 1 : 0);
         update.Bind(4, won && !*won && !backfill ? 1 : 0);
         update.Execute();
+        RefreshMixedRating(db, id);
         if (won && backfill) return RecomputeBackfillSession(db, id, account, true);
         return true;
     }
@@ -605,8 +720,6 @@ namespace database::repository {
         recap.source = "backfill";
         recap.valid = true;
 
-        std::map<std::string, int> legacyPrevious;
-        bool hasNativeMatch = false;
         int rowCount = 0;
 
         try {
@@ -630,7 +743,6 @@ namespace database::repository {
                     recap.endedAtUnix = (std::max)(recap.endedAtUnix, ts);
                 }
                 ++rowCount;
-                hasNativeMatch |= !stmt.IsNull(26);
 
                 std::string modeKey = rawGamemode;
                 if (hasPlaylistId && PlaylistMetadata::IsKnown(playlistId)) {
@@ -641,18 +753,6 @@ namespace database::repository {
 
                 const bool isCasual = (hasPlaylistId && PlaylistMetadata::IsCasual(playlistId)) || modeKey == "casual";
                 const bool trackedMode = !isCasual && GamemodeUtils::IsTrackedCompetitiveMode(modeKey);
-                if (!ordinaryOnly && !hasNativeMatch && trackedMode && !stmt.Get<bool>(7)) {
-                    const auto key = hasPlaylistId && PlaylistMetadata::IsKnown(playlistId)
-                                         ? PlaylistMetadata::MmrKey(playlistId)
-                                         : modeKey;
-                    if (!key.empty()) {
-                        auto& previous = legacyPrevious[key];
-                        const auto legacy = AdaptLegacyRating(previous, stmt.Get<std::optional<int>>(6));
-                        if (legacy.after) previous = *legacy.after;
-                        if (legacy.delta && legacy.delta->value != 0)
-                            recap.totals.mmrChangeByPlaylist[key] += legacy.delta->value;
-                    }
-                }
                 if (!pending) {
                     OrdinaryMatchInput input;
                     const bool win = stmt.Get<int>(1) != 0;
@@ -727,16 +827,21 @@ namespace database::repository {
         sqlite::Statement generation(db, "SELECT rating_generation FROM Sessions WHERE id = ?1;");
         generation.Bind(1, sessionId);
         if (generation.Step()) recap.ratingGeneration = generation.Get<std::string>(0);
-        const bool legacyOnly = recap.ratingGeneration.empty() && !hasNativeMatch;
+        auto legacy = ReadLegacySessionChange(db, sessionId, account);
+        const bool useLegacy = recap.ratingGeneration.empty() || legacy.hasLegacy;
         if (!recap.ratingGeneration.empty()) {
             recap.ratingMembers = NativeMembers(db, sessionId, recap.ratingGeneration);
+        }
+        const bool mixed = useLegacy && (legacy.hasNative || !recap.ratingGeneration.empty());
+        if (useLegacy) {
+            SetLegacySessionChange(recap, std::move(legacy));
+        } else {
             recap.totals.SetRating(SessionRating::Fold(recap.ratingMembers, account, true));
         }
-        if (legacyOnly) {
-            recap.totals.totalMmrChange = static_cast<float>(
-                CalculateTrackedSessionMmrChange(recap.totals.mmrChangeByPlaylist));
-        }
-        const std::string totalsJson = BuildTotalsJson(recap).dump();
+        auto totals = BuildTotalsJson(recap);
+        if (mixed)
+            totals["ratingIncludesLegacy"] = recap.ratingIncludesLegacy;
+        const std::string totalsJson = totals.dump();
 
         try {
             const char* updSql = R"(
@@ -756,13 +861,7 @@ namespace database::repository {
             updStmt.Bind(4, recap.totals.losses);
             updStmt.Bind(5, totalsJson);
             updStmt.Bind(6, sessionId);
-            if (legacyOnly) {
-                updStmt.Bind(7, SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist));
-            } else if (!recap.ratingGeneration.empty()) {
-                updStmt.Bind(7, "{}");
-            } else {
-                updStmt.BindNull(7);
-            }
+            updStmt.Bind(7, useLegacy ? SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist) : "{}");
             updStmt.Execute();
             return true;
         } catch (const std::exception& e) {
@@ -961,6 +1060,7 @@ namespace database::repository {
                 }
                 if (overlappingLiveId > 0) {
                     linkMatch(overlappingLiveId, um.id);
+                    RefreshMixedRating(db, overlappingLiveId);
                     continue;
                 }
                 byAccount[um.account].push_back(std::move(um));
@@ -1046,8 +1146,16 @@ namespace database::repository {
             recap.source = stmt.Get<std::string>(8);
             ParseSessionRecapJson(mmrJsonStr, totalsJsonStr, recap);
             recap.ratingGeneration = stmt.Get<std::string>(9);
-            if (!recap.ratingGeneration.empty()) {
-                ReadRatingMembership(db, Json::parse(totalsJsonStr, nullptr, false), recap);
+            const auto totals = Json::parse(totalsJsonStr, nullptr, false);
+            const bool unversioned = !totals.is_object() || !totals.contains("ratingLedgerVersion");
+            const bool storedMixed = totals.is_object() && totals.contains("ratingIncludesLegacy") &&
+                                     totals["ratingIncludesLegacy"].is_boolean();
+            if (storedMixed) {
+                recap.ratingIncludesLegacy = totals["ratingIncludesLegacy"].get<bool>();
+            } else if (unversioned && recap.ratingGeneration.empty()) {
+                recap.ratingIncludesLegacy = recap.HasKnownMmrChange();
+            } else if (!recap.ratingGeneration.empty()) {
+                ReadRatingMembership(db, totals, recap);
             }
             recap.totals.wins = wins;
             recap.totals.losses = losses;

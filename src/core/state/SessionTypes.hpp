@@ -150,6 +150,7 @@ struct SessionRecap {
     std::set<std::string, std::less<>> ordinaryUnknownFields;
     std::string ratingGeneration;
     std::vector<SessionRating::Member> ratingMembers;
+    bool ratingIncludesLegacy = false;
 
     bool HasKnownOrdinary(std::string_view field) const {
         return !ordinaryUnknownFields.contains(field);

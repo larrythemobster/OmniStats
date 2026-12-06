@@ -21,6 +21,7 @@ namespace database::repository {
                                    std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration);
         static bool UpdateSession(sqlite::Connection& db, const SessionRecap& recap,
                                   std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration);
+        static void RefreshMixedRating(sqlite::Connection& db, int64_t id);
         static bool ResolveRatingMember(sqlite::Connection& db, const std::string& generation, const std::string& guid,
                                         std::optional<bool> won, bool reconstruct);
 
