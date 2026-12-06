@@ -52,6 +52,15 @@ namespace database {
             return m_snapshot;
         }
 
+        void Clear() {
+            std::lock_guard lock(m_mutex);
+            ++m_requestToken;
+            m_key.reset();
+            m_pending = false;
+            m_failures = 0;
+            m_snapshot = {};
+        }
+
         Snapshot Read() const {
             std::lock_guard lock(m_mutex);
             return m_snapshot;

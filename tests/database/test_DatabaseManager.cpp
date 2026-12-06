@@ -3862,3 +3862,37 @@ TEST_F(DatabaseManagerTest, FutureSchemaIsRefusedBeforeAnyDatabaseChanges) {
         EXPECT_EQ(entry.path(), std::filesystem::path(path));
     }
 }
+
+TEST_F(DatabaseManagerTest, StreamingHistoryHasIndependentConfirmedMatchCache) {
+    const std::string account = "Steam|streaming-history";
+    for (int i = 0; i < 25; ++i) {
+        MatchSaveSnapshot snap;
+        snap.arenaName = "DFH Stadium";
+        snap.matchGuid = "streaming-history-" + std::to_string(i);
+        snap.myTeam = 0;
+        snap.winnerTeam = 0;
+        snap.validResult = true;
+        snap.playlistId = 11;
+        snap.myPrimaryId = account;
+        snap.resultPending = i == 24;
+        snap.score[0] = 3;
+        snap.score[1] = 1;
+        snap.roster[account] = PlayerData{.primaryId = account, .name = "Self", .team = 0};
+        snap.roster["Steam|opponent"] = PlayerData{.primaryId = "Steam|opponent", .name = "Opponent", .team = 1};
+        dbManager->SaveMatch(snap);
+    }
+    auto& ui = dbManager->RecentMatchesModel();
+    auto& streaming = dbManager->StreamingRecentMatchesModel();
+    ui.Use(RecentMatchesKey::View{account, 10});
+    streaming.Use(RecentMatchesKey::View{account, 20});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return ui.Read().state == database::ReadState::Ready && streaming.Read().state == database::ReadState::Ready;
+    }));
+    ASSERT_EQ(ui.Read().value->size(), 10u);
+    ASSERT_EQ(streaming.Read().value->size(), 20u);
+    EXPECT_EQ(ui.Read().value->front().matchGuid, "streaming-history-24");
+    EXPECT_EQ(streaming.Read().value->front().matchGuid, "streaming-history-23");
+    streaming.Clear();
+    EXPECT_FALSE(streaming.ObservedKey());
+    EXPECT_EQ(ui.Read().value->size(), 10u);
+}

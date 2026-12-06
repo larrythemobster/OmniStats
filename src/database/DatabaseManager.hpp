@@ -109,6 +109,9 @@ class DatabaseManager {
         return m_recentMatches;
     }
     database::ReadSnapshot<LifetimeMmrSeries> LifetimeHistory(LifetimeMmrKey::View key);
+    auto& StreamingRecentMatchesModel() {
+        return m_streamingRecentMatches;
+    }
     auto& LifetimeMmrModel() {
         return m_lifetimeMmr;
     }
@@ -288,6 +291,7 @@ class DatabaseManager {
     database::ReadModel<MatchPageKey, MatchPage> m_matchPage;
     database::ReadModel<MatchDetailKey, MatchDetail> m_matchDetail;
     database::ReadModel<RecentMatchesKey, std::vector<SessionMatchSummary>> m_recentMatches;
+    database::ReadModel<RecentMatchesKey, std::vector<SessionMatchSummary>> m_streamingRecentMatches;
     database::ReadModel<LifetimeMmrKey, LifetimeMmrSeries> m_lifetimeMmr;
     database::ReadModel<PlayerScoutKey, std::optional<PlayerScoutProfile>> m_playerScout;
 };

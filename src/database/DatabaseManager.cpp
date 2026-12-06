@@ -88,6 +88,11 @@ DatabaseManager::DatabaseManager()
           auto read = ReadConnection();
           return repository::HistoryRepository::GetRecentMatchHistory(read.Get(), key.account, key.limit);
       }),
+      m_streamingRecentMatches(m_jobQueue, "streaming_recent_matches", [this](const RecentMatchesKey& key) {
+          if (key.account.empty()) return std::vector<SessionMatchSummary>{};
+          auto read = ReadConnection();
+          return repository::HistoryRepository::GetRecentMatchHistory(read.Get(), key.account, key.limit, true);
+      }),
       m_lifetimeMmr(m_jobQueue, "lifetime_mmr", [this](const LifetimeMmrKey& key) {
           if (key.account.empty()) return LifetimeMmrSeries{};
           auto read = ReadConnection();
@@ -207,6 +212,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             for (const auto& [id, player] : snapshot.roster) {
                 if (player.primaryId.empty()) continue;
                 m_recentMatches.Invalidate(player.primaryId);
+                m_streamingRecentMatches.Invalidate(player.primaryId);
                 m_lifetimeMmr.Invalidate(player.primaryId);
                 if (!snapshot.resultPending) {
                     m_accountStats.Invalidate(player.primaryId);
@@ -225,6 +231,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             m_seasonSummaries.InvalidateAll();
             m_recentMatches.InvalidateAll();
+            m_streamingRecentMatches.InvalidateAll();
             m_lifetimeMmr.InvalidateAll();
         }
         if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
@@ -275,6 +282,7 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
         m_accountStats.InvalidateAll();
         m_matchPage.InvalidateAll();
         m_recentMatches.InvalidateAll();
+        m_streamingRecentMatches.InvalidateAll();
         m_lifetimeMmr.InvalidateAll();
         m_seasonSummaries.InvalidateAll();
         if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
@@ -284,6 +292,7 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
         m_seasonSummaries.Invalidate(account);
         m_matchPage.Invalidate(MatchPageAccount{account});
         m_recentMatches.Invalidate(account);
+        m_streamingRecentMatches.Invalidate(account);
         m_lifetimeMmr.Invalidate(account);
     }
     m_insights.InvalidateAll();
@@ -447,6 +456,7 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
         m_matchPage.InvalidateAll();
         m_matchDetail.InvalidateAll();
         m_recentMatches.InvalidateAll();
+        m_streamingRecentMatches.InvalidateAll();
         m_lifetimeMmr.InvalidateAll();
     }
     return ok;
@@ -462,6 +472,7 @@ DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
         InvalidateHistoryStats();
         m_insights.InvalidateAll();
         m_recentMatches.InvalidateAll();
+        m_streamingRecentMatches.InvalidateAll();
         m_lifetimeMmr.InvalidateAll();
     }
     if (result.success || result.matchesCommitted) {

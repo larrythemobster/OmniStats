@@ -291,7 +291,7 @@ namespace database::repository {
         match.mmrDeltaStatus = rating.mmrDeltaStatus;
     }
 
-    std::vector<SessionMatchSummary> HistoryRepository::GetRecentMatchHistory(sqlite::Connection& db, std::string_view primaryId, int limit) {
+    std::vector<SessionMatchSummary> HistoryRepository::GetRecentMatchHistory(sqlite::Connection& db, std::string_view primaryId, int limit, bool confirmedOnly) {
         std::vector<SessionMatchSummary> matches;
         if (primaryId.empty()) return matches;
 
@@ -309,6 +309,7 @@ namespace database::repository {
         CROSS JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
     )" + kRatingJoin +
                          R"(
+        WHERE (?3 = 0 OR COALESCE(m.result_pending, 0) = 0)
         ORDER BY m.timestamp DESC, m.id DESC
         LIMIT ?2;
     )";
@@ -316,6 +317,7 @@ namespace database::repository {
         sqlite::Statement stmt(db, sql);
         stmt.Bind(1, primaryId);
         stmt.Bind(2, limit);
+        stmt.Bind(3, confirmedOnly ? 1 : 0);
 
         while (stmt.Step()) {
             SessionMatchSummary summary;
