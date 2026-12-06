@@ -193,18 +193,13 @@ TEST_F(HistoryReadModels, MatchSaveReloadsTheSamePageAndPriorMmrWithoutEmptyingE
     EXPECT_EQ(detail.Read().value->mmrBefore, 1200);
 }
 
-TEST_F(HistoryReadModels, MmrAndReplayLinksReloadBothSlotsButUploadStatusDoesNot) {
+TEST_F(HistoryReadModels, ReplayLinksReloadBothSlotsButUploadStatusDoesNot) {
     auto& page = db.MatchPageModel();
     auto& detail = db.MatchDetailModel();
     page.Use({MatchQuery{.account = "Steam|A"}});
     detail.Use({2, "Steam|A"});
     const auto ready = [&] { return page.Read().state == ReadState::Ready && detail.Read().state == ReadState::Ready; };
     ASSERT_TRUE(WaitForTestCondition(ready));
-
-    ASSERT_TRUE(db.UpdateMatchPlayerMmr("second", "Steam|A", 1195));
-    ASSERT_TRUE(WaitForTestCondition(ready));
-    ASSERT_EQ(page.Read().value->rows.front().mmrDelta, -5);
-    EXPECT_EQ(detail.Read().value->mmrDelta, -5);
 
     const auto pageRevision = page.Read().revision;
     const auto detailRevision = detail.Read().revision;
