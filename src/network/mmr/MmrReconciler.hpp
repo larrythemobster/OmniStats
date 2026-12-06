@@ -80,6 +80,7 @@ class MmrReconciler {
     void SetCapture(const std::string& guid, const std::optional<MatchRatingCapture>& capture);
     void Restore(RestorableRatingMatch match);
     void ResolvePendingDestroyedMatch(const std::string& matchGuid, bool won);
+    void VoidPendingDestroyedMatch(const std::string& matchGuid);
 
     ReconcileResult ReconcileTrackerResponse(const MMRRequest& req,
                                              int fetchedMmr,

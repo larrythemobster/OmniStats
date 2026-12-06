@@ -87,9 +87,13 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         changed = true;
     }
     if (const auto& resolved = effects.resolvedDestroyedMatch) {
-        m_reconciler.ResolvePendingDestroyedMatch(resolved->matchGuid, resolved->won);
+        const bool finalized = effects.saveMatch && effects.saveSnapshot.validResult;
+        if (finalized)
+            m_reconciler.ResolvePendingDestroyedMatch(resolved->matchGuid, resolved->won);
+        else
+            m_reconciler.VoidPendingDestroyedMatch(resolved->matchGuid);
         const auto applyResult = [&](std::vector<SessionRating::Member>& members) {
-            if (effects.saveMatch && effects.saveSnapshot.validResult) {
+            if (finalized) {
                 const auto entry = std::ranges::find(members, resolved->matchGuid, &SessionRating::Member::guid);
                 if (entry == members.end()) return false;
                 entry->outcomePending = false;

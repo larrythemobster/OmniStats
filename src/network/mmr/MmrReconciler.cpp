@@ -258,6 +258,16 @@ void MmrReconciler::ResolvePendingDestroyedMatch(const std::string& matchGuid, b
     }
 }
 
+void MmrReconciler::VoidPendingDestroyedMatch(const std::string& matchGuid) {
+    const auto it = m_postMatchRecordsByGuid.find(matchGuid);
+    if (it == m_postMatchRecordsByGuid.end() || !it->second.destroyedMatch) return;
+    const auto pending = m_pendingPostMatchesByPlaylist.find(PendingPostMatchKey(it->second.primaryId, it->second.playlist));
+    std::erase(pending->second, matchGuid);
+    if (pending->second.empty()) m_pendingPostMatchesByPlaylist.erase(pending);
+    m_postMatchRecordsByGuid.erase(it);
+    m_completedPostMatchGuids.insert(matchGuid);
+}
+
 bool MmrReconciler::HasPendingDestroyedMatch(const std::string& matchGuid) const {
     const auto it = m_postMatchRecordsByGuid.find(matchGuid);
     return it != m_postMatchRecordsByGuid.end() && it->second.destroyedMatch &&

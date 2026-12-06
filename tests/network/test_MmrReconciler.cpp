@@ -286,3 +286,20 @@ TEST(MmrReconcilerTest, AnotherScopeCannotResolveAnOpenCounterButCanStartItsOwnS
     EXPECT_EQ(reply.span[1].attribution.post.evidence->source, "ServerA");
     EXPECT_EQ(reply.span[1].attribution.post.mmr, 1319);
 }
+
+TEST(MmrReconcilerTest, VoidedDestroyedMatchDoesNotConsumeNextObservedBoundary) {
+    MmrReconciler reconciler;
+    PendingDestroyedMatchMmrRefresh pending{
+        .primaryId = "Steam|123", .matchGuid = "void", .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = 2, .counterScope = {"Tracker", 11}, .previousRankAtMs = 1};
+    reconciler.EnqueuePendingDestroyedMatch(pending, 1);
+    reconciler.SetCapture("void", MatchRatingCapture{"session", 1});
+    reconciler.EnqueuePostMatch("Steam|123", "kept", "2v2", 1200, 50, true, true, 1, {"Tracker", 11}, 3, 4);
+    reconciler.SetCapture("kept", MatchRatingCapture{"session", 2});
+    reconciler.VoidPendingDestroyedMatch("void");
+    const auto reply = reconciler.ReconcileTrackerResponse(MakeRequest("kept"), 1209, 51, {}, 1,
+                                                           "Steam|123", false, true, nullptr, {"Tracker", 11}, 5);
+    ASSERT_EQ(reply.span.size(), 1u);
+    EXPECT_EQ(reply.span[0].matchGuid, "kept");
+    EXPECT_EQ(reply.span[0].attribution.post.mmr, 1209);
+    EXPECT_TRUE(reply.confirmations.empty());
+}
