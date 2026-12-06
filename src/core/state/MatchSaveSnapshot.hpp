@@ -6,12 +6,32 @@
 #include "core/state/MatchTypes.hpp"
 #include "core/state/MatchEvent.hpp"
 #include "core/game/MatchAnalytics.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
 #include <optional>
 #include <vector>
 
 struct MatchRatingCapture {
     std::string generation;
     int64_t order = 0;
+};
+
+struct MatchRatingWrite {
+    MatchRatingCapture capture;
+    std::string matchGuid;
+    std::string account;
+    database::repository::MatchRatingAttribution attribution;
+    std::optional<bool> confirmedWin;
+    bool restored = false;
+};
+
+struct RestorableRatingMatch {
+    MatchRatingWrite match;
+    std::string name;
+    int64_t endedAtMs = 0;
+    std::optional<bool> win;
+    int localTeam = -1;
+    std::array<int, 2> score{};
+    bool disappeared = false;
 };
 
 struct MatchSaveData {
@@ -39,5 +59,6 @@ struct MatchSaveSnapshot : MatchSaveData {
     // post-match Tracker reconciliation owns this row.
     bool localMmrNeedsReconciliation = false;
     bool resultPending = false;
+    std::optional<database::repository::MatchRatingAttribution> localRating;
     MatchStats localStats;
 };

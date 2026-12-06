@@ -179,32 +179,57 @@ namespace database::repository {
         if (result != SQLITE_OK) throw std::runtime_error(sqlite3_errmsg(db.Handle()));
     }
 
-    MatchRatingAttributions::MatchRatingAttributions(sqlite::Connection& db)
-        : m_insert(db, R"(
+    namespace {
+        void WriteRow(sqlite::Statement& stmt, int64_t playerRowId, const MatchRatingAttribution& row) {
+            if (!ValidSide(row.pre, true) || !ValidSide(row.post, false)) {
+                throw std::invalid_argument("Invalid match rating side");
+            }
+            stmt.Reset();
+            stmt.Bind(1, playerRowId);
+            stmt.Bind(2, row.ratingKey);
+            stmt.Bind(3, row.segment);
+            stmt.Bind(4, row.ordinal);
+            if (row.coverage)
+                stmt.Bind(5, static_cast<int>(*row.coverage));
+            else
+                stmt.BindNull(5);
+            stmt.Bind(6, row.counterOriginJson);
+            stmt.Bind(7, row.pendingOutcomeJson);
+            BindSide(stmt, 8, row.pre);
+            BindSide(stmt, 11, row.post);
+            stmt.Execute();
+        }
+    }
+
+    std::string EncodeRatingEvidence(const RatingEvidence& evidence) {
+        return EncodeEvidence(evidence);
+    }
+
+    std::optional<RatingEvidence> DecodeRatingEvidence(const std::string& json) {
+        return DecodeEvidence(json);
+    }
+
+    MatchRatingAttributions::MatchRatingAttributions(sqlite::Connection& db) : m_db(db) {}
+
+    void MatchRatingAttributions::Insert(int64_t playerRowId, const MatchRatingAttribution& row) {
+        if (!m_insert) m_insert.emplace(m_db, R"(
             INSERT INTO MatchRatingAttributions (player_row_id, rating_key, segment, ordinal, coverage,
                 counter_origin_json, pending_outcome_json, pre_state, pre_mmr, pre_evidence_json,
                 post_state, post_mmr, post_evidence_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        )") {}
+        )");
+        WriteRow(*m_insert, playerRowId, row);
+    }
 
-    void MatchRatingAttributions::Insert(int64_t playerRowId, const MatchRatingAttribution& row) {
-        if (!ValidSide(row.pre, true) || !ValidSide(row.post, false)) {
-            throw std::invalid_argument("Invalid match rating side");
-        }
-        m_insert.Reset();
-        m_insert.Bind(1, playerRowId);
-        m_insert.Bind(2, row.ratingKey);
-        m_insert.Bind(3, row.segment);
-        m_insert.Bind(4, row.ordinal);
-        if (row.coverage)
-            m_insert.Bind(5, static_cast<int>(*row.coverage));
-        else
-            m_insert.BindNull(5);
-        m_insert.Bind(6, row.counterOriginJson);
-        m_insert.Bind(7, row.pendingOutcomeJson);
-        BindSide(m_insert, 8, row.pre);
-        BindSide(m_insert, 11, row.post);
-        m_insert.Execute();
+    void MatchRatingAttributions::Update(int64_t playerRowId, const MatchRatingAttribution& row) {
+        if (!m_update) m_update.emplace(m_db, R"(
+            UPDATE MatchRatingAttributions
+            SET rating_key = ?2, segment = ?3, ordinal = ?4, coverage = ?5, counter_origin_json = ?6,
+                pending_outcome_json = ?7, pre_state = ?8, pre_mmr = ?9, pre_evidence_json = ?10,
+                post_state = ?11, post_mmr = ?12, post_evidence_json = ?13
+            WHERE player_row_id = ?1;
+        )");
+        WriteRow(*m_update, playerRowId, row);
     }
 
     std::optional<MatchRatingAttribution> MatchRatingAttributions::Read(sqlite::Connection& db, int64_t playerRowId) {

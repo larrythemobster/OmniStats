@@ -6,6 +6,7 @@
 #include "core/game/Insights.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/state/MatchEvent.hpp"
+#include "core/state/SessionRating.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -47,6 +48,15 @@ struct SessionTotals {
     int boostPickedUp = 0;
     float totalMmrChange = 0.0f;
     std::map<std::string, int> mmrChangeByPlaylist;
+    std::optional<SessionRating::Totals> rating;
+
+    void SetRating(SessionRating::Totals folded) {
+        totalMmrChange = static_cast<float>(folded.ranked.value.value_or(0));
+        mmrChangeByPlaylist.clear();
+        for (const auto& [key, change] : folded.byKey)
+            if (change.value) mmrChangeByPlaylist.emplace(key, *change.value);
+        rating = std::move(folded);
+    }
 
     int teamGoals = 0;          // Total goals scored by user's team this session
     int goalParticipations = 0; // User goals + user assists, clamped per match
@@ -61,11 +71,18 @@ struct SessionMmrPoint {
     int trackerMatchesPlayed = -1;
     bool trackerCovered = false;
     bool valueEstimated = true;
+    std::optional<int> matchDelta;
+    bool deltaEstimated = false;
+    std::optional<std::string> segment;
+    std::optional<int64_t> ordinal;
 };
 
 struct LocalPreMatchMmrSnapshot {
     std::map<std::string, int> playlistMmrs;
     std::map<std::string, int> playlistMatches;
+    std::map<std::string, int> counterBuckets;
+    std::string source;
+    int64_t receivedAtMs = 0;
 };
 
 struct SessionMatchSummary {
@@ -133,6 +150,8 @@ struct SessionRecap {
     std::string source = "live";
     std::vector<std::string> matchGuids;
     std::set<std::string, std::less<>> ordinaryUnknownFields;
+    std::string ratingGeneration;
+    std::vector<SessionRating::Member> ratingMembers;
 
     bool HasKnownOrdinary(std::string_view field) const {
         return !ordinaryUnknownFields.contains(field);
@@ -142,10 +161,10 @@ struct SessionRecap {
         return totals.wins + totals.losses;
     }
     bool HasKnownMmrChange() const {
-        return !totals.mmrChangeByPlaylist.empty();
+        return totals.rating ? totals.rating->ranked.value.has_value() : !totals.mmrChangeByPlaylist.empty();
     }
     int NetMmrChange() const {
-        return CalculateTrackedSessionMmrChange(totals.mmrChangeByPlaylist);
+        return totals.rating ? totals.rating->ranked.value.value_or(0) : CalculateTrackedSessionMmrChange(totals.mmrChangeByPlaylist);
     }
 };
 

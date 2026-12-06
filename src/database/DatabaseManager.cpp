@@ -254,6 +254,40 @@ void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<S
     }
 }
 
+bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
+    auto lock = LockWriter();
+    if (!m_db.IsOpen() || !repository::MatchRepository::ApplyRatingSpan(m_db, span)) return false;
+    if (std::any_of(span.begin(), span.end(), [](const auto& write) { return write.confirmedWin.has_value(); })) {
+        m_accountStats.InvalidateAll();
+        m_matchPage.InvalidateAll();
+        m_recentMatches.InvalidateAll();
+        m_lifetimeMmr.InvalidateAll();
+        m_seasonSummaries.InvalidateAll();
+        if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
+        m_tournamentBracket.InvalidateAll();
+    } else {
+        const auto& account = span.front().account;
+        m_seasonSummaries.Invalidate(account);
+        m_matchPage.Invalidate(MatchPageAccount{account});
+        m_recentMatches.Invalidate(account);
+        m_lifetimeMmr.Invalidate(account);
+    }
+    m_insights.InvalidateAll();
+    m_matchDetail.InvalidateAll();
+    return true;
+}
+
+void DatabaseManager::AsyncApplyRatingSpan(std::vector<MatchRatingWrite> span) {
+    if (span.empty()) return;
+    if (!m_jobQueue.Enqueue([this, span = std::move(span)] { ApplyRatingSpan(span); }, DbJobPriority::Critical))
+        std::cerr << "[Database] Failed to enqueue rating span during shutdown.\n";
+}
+
+std::vector<RestorableRatingMatch> DatabaseManager::LoadOpenRatingWork() {
+    auto read = ReadConnection();
+    return repository::MatchRepository::LoadOpenRatingWork(read.Get());
+}
+
 bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) return false;

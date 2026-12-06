@@ -2445,6 +2445,15 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
         EXPECT_EQ(sessions[0].totals.losses, 1);
         ASSERT_TRUE(sessions[0].totals.mmrChangeByPlaylist.count("2v2"));
         EXPECT_EQ(sessions[0].totals.mmrChangeByPlaylist.at("2v2"), -9);
+        EXPECT_TRUE(sessions[0].HasKnownMmrChange());
+        EXPECT_EQ(sessions[0].totals.totalMmrChange, -9.0f);
+        EXPECT_FALSE(sessions[0].totals.rating);
+        EXPECT_EQ(QueryIntScalar(db->GetRawDb(), R"(
+            SELECT COUNT(*) FROM Sessions WHERE rating_generation IS NULL
+              AND json_type(totals_json, '$.ratingLedgerVersion') IS NULL
+              AND json_extract(mmr_change_json, '$."2v2"') = -9;
+        )"),
+                  1);
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches WHERE session_id IS NOT NULL;"), 2);
     }
 

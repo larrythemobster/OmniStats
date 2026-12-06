@@ -3,9 +3,11 @@
 #include "core/config/Config.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include "database/repository/SessionRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
 #include <algorithm>
+#include <map>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <utility>
@@ -218,6 +220,10 @@ namespace database::repository {
         if (!validResult) {
             try {
                 sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+                sqlite::Statement generation(db, "SELECT rating_generation FROM Matches WHERE id = ?1;");
+                generation.Bind(1, matchId);
+                const auto token = generation.Step() ? generation.Get<std::string>(0) : std::string{};
+                generation.Reset();
                 if (hasStatsTables) {
                     for (const char* sql : {"DELETE FROM MatchEvents WHERE match_id = ?;",
                                             "DELETE FROM MatchPlayerStats WHERE match_id = ?;",
@@ -238,6 +244,8 @@ namespace database::repository {
                     stmt.Bind(1, matchId);
                     stmt.Execute();
                 }
+                if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, false, false))
+                    return SaveOutcome::Failed;
                 tx.Commit();
                 std::cout << "[Database] Removed pending match voided on confirmation. ID: " << matchId
                           << (snapshot.voidReason.empty() ? "" : ", reason=" + snapshot.voidReason) << "\n";
@@ -261,6 +269,17 @@ namespace database::repository {
             stmt.Bind(3, theirScore);
             stmt.Bind(4, matchId);
             stmt.Execute();
+            if (snapshot.ratingCapture) {
+                sqlite::Statement clear(db, R"(
+                    UPDATE MatchRatingAttributions SET pending_outcome_json = NULL
+                    WHERE player_row_id IN (SELECT id FROM MatchPlayers WHERE match_id = ?1);
+                )");
+                clear.Bind(1, matchId);
+                clear.Execute();
+                if (!SessionRepository::ResolveRatingMember(db, snapshot.ratingCapture->generation,
+                                                            snapshot.matchGuid, true, false))
+                    return SaveOutcome::Failed;
+            }
 
             if (UpsertMatchStats(db, matchId, snapshot) &&
                 InsertMatchEvents(db, matchId, snapshot) &&
@@ -381,9 +400,11 @@ namespace database::repository {
                 stmtPlayers.Execute();
 
                 if (!attributions) return;
-                MatchRatingAttribution row{.ratingKey = mmrKey};
-                if (!snapshot.myPrimaryId.empty() && p.primaryId == snapshot.myPrimaryId) {
-                    // An initial slot does not prove continuity with any other match.
+                const bool local = !snapshot.myPrimaryId.empty() && p.primaryId == snapshot.myPrimaryId;
+                MatchRatingAttribution row = local && snapshot.localRating
+                                                 ? *snapshot.localRating
+                                                 : MatchRatingAttribution{.ratingKey = mmrKey};
+                if (local && !snapshot.localRating) {
                     row.segment = capture->generation + ":" + std::to_string(capture->order);
                     row.ordinal = 1;
                     row.coverage = RatingCoverage::Open;
@@ -395,7 +416,18 @@ namespace database::repository {
                     if (const auto count = p.playlistMatches.find(mmrKey); count != p.playlistMatches.end() && count->second >= 0) {
                         evidence.count = count->second;
                     }
-                    row.pre = {.state = RatingSideState::Estimated, .mmr = playlistMmr->second, .evidence = std::move(evidence)};
+                    if (row.pre.state == RatingSideState::Observed) {
+                        row.pre.evidence->rosterMmr = playlistMmr->second;
+                        row.pre.evidence->rosterReceivedAtMs = p.rankReceivedAtMs;
+                    } else if (row.pre.state == RatingSideState::Estimated) {
+                        if (row.pre.mmr != playlistMmr->second) {
+                            evidence.rosterMmr = playlistMmr->second;
+                            evidence.rosterReceivedAtMs = p.rankReceivedAtMs;
+                        }
+                        row.pre.evidence = std::move(evidence);
+                    } else {
+                        row.pre = {.state = RatingSideState::Estimated, .mmr = playlistMmr->second, .evidence = std::move(evidence)};
+                    }
                 }
                 attributions->Insert(db.LastInsertRowId(), row);
             };
@@ -425,6 +457,174 @@ namespace database::repository {
             std::cerr << "Failed to save match: " << e.what() << "\n";
             return SaveOutcome::Failed;
         }
+    }
+
+    bool MatchRepository::ApplyRatingSpan(sqlite::Connection& db, std::span<const MatchRatingWrite> span) {
+        if (span.empty()) return false;
+        struct Row {
+            int64_t matchId;
+            int64_t playerId;
+            MatchRatingAttribution facts;
+            bool changed;
+            std::optional<bool> confirm;
+        };
+        const auto sameBoundary = [](const RatingSide& a, const RatingSide& b) {
+            if (a.state != RatingSideState::Observed || b.state != RatingSideState::Observed) return true;
+            return a.mmr == b.mmr && a.evidence->count == b.evidence->count &&
+                   a.evidence->source == b.evidence->source && a.evidence->scope == b.evidence->scope &&
+                   a.evidence->receivedAtMs == b.evidence->receivedAtMs &&
+                   a.evidence->effectiveFromMs == b.evidence->effectiveFromMs &&
+                   a.evidence->effectiveToMs == b.evidence->effectiveToMs;
+        };
+        try {
+            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            sqlite::Statement match(db, R"(
+                SELECT m.id, p.id, m.result_pending, m.win
+                FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = m.rating_owner
+                WHERE m.match_guid = ?1 AND m.rating_owner = ?2 AND m.rating_generation = ?3 AND m.rating_order = ?4;
+            )");
+            std::vector<Row> rows;
+            rows.reserve(span.size());
+            std::map<std::pair<std::string_view, int64_t>, size_t> changedSlots;
+            for (const auto& write : span) {
+                match.Reset();
+                match.Bind(1, write.matchGuid);
+                match.Bind(2, write.account);
+                match.Bind(3, write.capture.generation);
+                match.Bind(4, write.capture.order);
+                if (!match.Step()) return false;
+                const auto matchId = match.Get<int64_t>(0);
+                const auto playerId = match.Get<int64_t>(1);
+                const bool pending = match.Get<bool>(2);
+                const auto win = match.Get<std::optional<bool>>(3);
+                if (match.Step() || (write.confirmedWin && !pending && write.confirmedWin != win)) return false;
+
+                auto old = MatchRatingAttributions::Read(db, playerId);
+                auto next = write.attribution;
+                if (!old || !old->segment || !next.segment || !next.ordinal || !next.coverage ||
+                    next.ratingKey != old->ratingKey ||
+                    (next.pre.state == RatingSideState::Observed && !next.pre.evidence) ||
+                    (next.post.state == RatingSideState::Observed && !next.post.evidence)) return false;
+                if (old->coverage == RatingCoverage::ClosedGap && next.coverage != old->coverage) return false;
+                if (old->coverage == RatingCoverage::Covered &&
+                    (next.coverage != old->coverage || next.segment != old->segment || next.ordinal != old->ordinal)) return false;
+                if (old->post.state == RatingSideState::Observed &&
+                    (next.post.state != RatingSideState::Observed || !sameBoundary(old->post, next.post))) return false;
+                if (old->pre.state == RatingSideState::Observed &&
+                    (next.pre.state != RatingSideState::Observed || !sameBoundary(old->pre, next.pre))) return false;
+                if (pending && next.coverage == RatingCoverage::Covered && !write.confirmedWin) return false;
+                if (pending && !write.confirmedWin)
+                    next.pendingOutcomeJson = old->pendingOutcomeJson;
+                else
+                    next.pendingOutcomeJson.reset();
+                if (next.pre.state == RatingSideState::Observed && old->pre.evidence) {
+                    const auto& oldEvidence = *old->pre.evidence;
+                    next.pre.evidence->rosterMmr = oldEvidence.rosterMmr;
+                    next.pre.evidence->rosterReceivedAtMs = oldEvidence.rosterReceivedAtMs;
+                    if (old->pre.state == RatingSideState::Estimated && oldEvidence.scope.empty() && !oldEvidence.rosterMmr) {
+                        next.pre.evidence->rosterMmr = old->pre.mmr;
+                        next.pre.evidence->rosterReceivedAtMs = oldEvidence.receivedAtMs;
+                    }
+                } else if (old->pre.state == RatingSideState::Estimated && old->pre.evidence) {
+                    next.pre = old->pre;
+                }
+                if (!changedSlots.emplace(std::pair{std::string_view(*write.attribution.segment), *next.ordinal}, rows.size()).second)
+                    return false;
+                const bool changed = *old != next;
+                rows.push_back({matchId, playerId, std::move(next), changed, pending ? write.confirmedWin : std::nullopt});
+            }
+
+            sqlite::Statement slot(db, "SELECT player_row_id FROM MatchRatingAttributions WHERE segment = ?1 AND ordinal = ?2;");
+            const auto neighborAgrees = [&](const Row& row, int offset) {
+                const auto& facts = row.facts;
+                const auto ordinal = *facts.ordinal + offset;
+                if (ordinal < 1) return true;
+                const auto agrees = [&](const MatchRatingAttribution& neighbor) {
+                    return offset < 0 ? sameBoundary(neighbor.post, facts.pre) : sameBoundary(facts.post, neighbor.pre);
+                };
+                const auto staged = changedSlots.find({*facts.segment, ordinal});
+                if (staged != changedSlots.end()) return agrees(rows[staged->second].facts);
+                slot.Reset();
+                slot.Bind(1, *facts.segment);
+                slot.Bind(2, ordinal);
+                if (!slot.Step()) return true;
+                const auto saved = MatchRatingAttributions::Read(db, slot.Get<int64_t>(0));
+                return saved && agrees(*saved);
+            };
+            for (const auto& row : rows) {
+                if (!neighborAgrees(row, -1) || !neighborAgrees(row, 1)) return false;
+            }
+
+            sqlite::Statement confirm(db, "UPDATE Matches SET win = ?1, result_pending = 0 WHERE id = ?2;");
+            for (const auto& row : rows) {
+                if (!row.confirm) continue;
+                confirm.Reset();
+                confirm.Bind(1, *row.confirm ? 1 : 0);
+                confirm.Bind(2, row.matchId);
+                confirm.Execute();
+            }
+            MatchRatingAttributions attributions(db);
+            bool changed = false;
+            for (const auto& row : rows) {
+                if (row.changed) attributions.Update(row.playerId, row.facts);
+                changed = changed || row.changed || row.confirm.has_value();
+            }
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto& write = span[i];
+                if (rows[i].confirm && !SessionRepository::ResolveRatingMember(db, write.capture.generation, write.matchGuid,
+                                                                               true, write.restored))
+                    return false;
+            }
+            tx.Commit();
+            return changed;
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Failed to commit rating span: " << e.what() << "\n";
+            return false;
+        }
+    }
+
+    std::vector<RestorableRatingMatch> MatchRepository::LoadOpenRatingWork(sqlite::Connection& db) {
+        std::vector<RestorableRatingMatch> rows;
+        sqlite::Statement stmt(db, R"(
+            SELECT m.match_guid, m.rating_generation, m.rating_order, m.rating_owner, p.id, p.name,
+                   CAST(ROUND(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER),
+                   m.win, m.result_pending, p.team, m.our_score, m.their_score
+            FROM MatchRatingAttributions r
+            JOIN MatchPlayers p ON p.id = r.player_row_id
+            JOIN Matches m ON m.id = p.match_id AND m.rating_owner = p.primary_id
+            WHERE r.coverage = 0 AND m.rating_generation IS NOT NULL AND m.rating_order > 0
+                  AND m.match_guid <> ''
+            ORDER BY m.id;
+        )");
+        while (stmt.Step()) {
+            auto row = MatchRatingAttributions::Read(db, stmt.Get<int64_t>(4));
+            if (!row || !row->segment || row->ratingKey.empty()) continue;
+            const bool pending = stmt.Get<bool>(8);
+            auto win = stmt.Get<std::optional<bool>>(7);
+            if (pending != row->pendingOutcomeJson.has_value() || pending == win.has_value()) continue;
+            bool disappeared = false;
+            if (pending) {
+                const auto outcome = nlohmann::json::parse(*row->pendingOutcomeJson, nullptr, false);
+                if (!outcome.is_object() || !outcome.contains("v") || outcome["v"] != 1 ||
+                    !outcome.contains("disappeared") || !outcome["disappeared"].is_boolean()) continue;
+                disappeared = outcome["disappeared"].get<bool>();
+            }
+            const int team = stmt.Get<int>(9);
+            if (team != 0 && team != 1) continue;
+            const auto atMs = stmt.Get<int64_t>(6);
+            if (atMs <= 0) continue;
+            std::array<int, 2> score;
+            score[team] = stmt.Get<int>(10);
+            score[1 - team] = stmt.Get<int>(11);
+            rows.push_back({{{stmt.Get<std::string>(1), stmt.Get<int64_t>(2)}, stmt.Get<std::string>(0), stmt.Get<std::string>(3), std::move(*row), {}},
+                            stmt.Get<std::string>(5),
+                            atMs,
+                            win,
+                            team,
+                            score,
+                            disappeared});
+        }
+        return rows;
     }
 
     bool MatchRepository::UpdateMatchPlayerMmr(sqlite::Connection& db, const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated) {

@@ -22,12 +22,16 @@ namespace database::repository {
         std::optional<int64_t> effectiveToMs;
         std::optional<int> rosterMmr;
         std::optional<int64_t> rosterReceivedAtMs;
+
+        bool operator==(const RatingEvidence&) const = default;
     };
 
     struct RatingSide {
         RatingSideState state = RatingSideState::Pending;
         std::optional<int> mmr;
         std::optional<RatingEvidence> evidence;
+
+        bool operator==(const RatingSide&) const = default;
     };
 
     struct MatchRatingAttribution {
@@ -39,6 +43,8 @@ namespace database::repository {
         std::optional<std::string> pendingOutcomeJson;
         RatingSide pre;
         RatingSide post;
+
+        bool operator==(const MatchRatingAttribution&) const = default;
     };
 
     struct RatingDelta {
@@ -59,17 +65,22 @@ namespace database::repository {
     std::optional<RatingDelta> MatchRatingDelta(const MatchRatingAttribution& row);
     LegacyRating AdaptLegacyRating(std::optional<int> previous, std::optional<int> current);
     void RegisterMatchRatingDelta(sqlite::Connection& db);
+    std::string EncodeRatingEvidence(const RatingEvidence& evidence);
+    std::optional<RatingEvidence> DecodeRatingEvidence(const std::string& json);
 
     class MatchRatingAttributions {
       public:
         explicit MatchRatingAttributions(sqlite::Connection& db);
         void Insert(int64_t playerRowId, const MatchRatingAttribution& row);
+        void Update(int64_t playerRowId, const MatchRatingAttribution& row);
         static std::optional<MatchRatingAttribution> Read(sqlite::Connection& db, int64_t playerRowId);
         static std::optional<MatchRatingAttribution> ReadJoined(const sqlite::Statement& stmt, int column);
         static std::optional<RatingSide> ReadPre(const sqlite::Statement& stmt, int column);
 
       private:
-        sqlite::Statement m_insert;
+        sqlite::Connection& m_db;
+        std::optional<sqlite::Statement> m_insert;
+        std::optional<sqlite::Statement> m_update;
     };
 
 } // namespace database::repository

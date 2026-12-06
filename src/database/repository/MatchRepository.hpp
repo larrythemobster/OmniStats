@@ -4,6 +4,7 @@
 #include "database/sqlite/Connection.hpp"
 #include <cstdint>
 #include <string>
+#include <span>
 
 namespace database::repository {
 
@@ -17,6 +18,8 @@ namespace database::repository {
             Failed
         };
         [[nodiscard]] static SaveOutcome SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot, bool hasStatsTables);
+        static bool ApplyRatingSpan(sqlite::Connection& db, std::span<const MatchRatingWrite> span);
+        static std::vector<RestorableRatingMatch> LoadOpenRatingWork(sqlite::Connection& db);
         static bool UpdateMatchPlayerMmr(sqlite::Connection& db, const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated = false);
 
       private:
