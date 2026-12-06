@@ -391,6 +391,40 @@ TEST_F(HistoryReadModels, RecentUsesPostSidesInsteadOfTheSavedRosterRating) {
     EXPECT_EQ((*recent)[4].mmr, 1200);
 }
 
+TEST_F(HistoryReadModels, LifetimeUsesPostSidesAndMatchOwnedDeltas) {
+    ASSERT_NO_FATAL_FAILURE(SeedNativePostRatings());
+    using namespace database::repository;
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, match_guid, rating_generation, rating_owner, rating_order, playlist_id, gamemode, win, result_pending)
+        VALUES (6, '2026-01-06 00:00:00', 'provisional', 'g', 'Steam|A', 4, 11, '2v2', NULL, 1),
+               (7, '2026-01-07 00:00:00', 'after-gap', 'g', 'Steam|A', 5, 11, '2v2', 1, 0);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, name, team, mmr)
+        VALUES (13, 6, 'Steam|A', 'A', 0, 9999), (14, 7, 'Steam|A', 'A', 0, 0);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    MatchRatingAttributions ratings(conn);
+    ratings.Insert(13, {.ratingKey = "2v2", .segment = "s", .ordinal = 4, .coverage = RatingCoverage::Open, .post = {RatingSideState::Estimated, 1250}});
+    constexpr int64_t at = 1'767'744'000'000;
+    ratings.Insert(14, {.ratingKey = "2v2", .segment = "new", .ordinal = 1, .coverage = RatingCoverage::Covered, .post = {RatingSideState::Observed, 1300, RatingEvidence{"Tracker", at, 28, "2v2", at, at}}});
+    auto& model = db.LifetimeMmrModel();
+    model.Use(LifetimeMmrKey::View{"Steam|A", "2v2"});
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    const auto series = model.Read().value;
+    EXPECT_EQ(series->ratings, (std::vector<float>{1200, 1190, 1230, 1239, 1300}));
+    EXPECT_EQ(series->estimated, (std::vector<bool>{false, false, false, true, false}));
+    ASSERT_EQ(series->deltas.size(), 5u);
+    EXPECT_EQ(series->deltas[0].status, HistoryRatingStatus::Legacy);
+    EXPECT_EQ(series->deltas[1].status, HistoryRatingStatus::Legacy);
+    EXPECT_EQ(series->deltas[2].value, 10);
+    EXPECT_EQ(series->deltas[2].status, HistoryRatingStatus::Observed);
+    EXPECT_EQ(series->deltas[3].value, 9);
+    EXPECT_EQ(series->deltas[3].status, HistoryRatingStatus::Estimated);
+    EXPECT_FALSE(series->deltas[4].value);
+    EXPECT_EQ(series->deltas[4].status, HistoryRatingStatus::Unknown);
+}
+
 TEST_F(HistoryReadModels, DeltaSortingWorksWithAnActiveStatement) {
     database::sqlite::Connection conn(db.GetRawDb(), false);
     database::sqlite::Statement active(conn, "SELECT id FROM Matches ORDER BY id");

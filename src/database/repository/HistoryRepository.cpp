@@ -188,34 +188,56 @@ namespace database::repository {
         const auto* mode = PlaylistMetadata::FindRatingMode(playlist);
         const bool filtered = mode && mode->category != MmrCategory::Best;
 
-        std::string sql = R"(
-        SELECT strftime('%s', Matches.timestamp) as epoch, MatchPlayers.mmr,
-               COALESCE(MatchPlayers.mmr_estimated, 0)
+        auto sql = std::string(R"(
+        SELECT strftime('%s', Matches.timestamp) AS epoch, MatchPlayers.mmr,
+               COALESCE(MatchPlayers.mmr_estimated, 0), )") +
+                   kJoinedRatingColumns + R"(
         FROM MatchPlayers
         JOIN Matches ON MatchPlayers.match_id = Matches.id
-        WHERE MatchPlayers.primary_id = ?1 AND MatchPlayers.mmr > 0
+    )" + kSavedMatchRatingJoin +
+                   R"(
+        WHERE MatchPlayers.primary_id = ?1
+          AND ((r.player_row_id IS NULL AND MatchPlayers.mmr > 0)
+               OR (r.post_mmr > 0 AND COALESCE(Matches.result_pending, 0) = 0 AND Matches.win IS NOT NULL))
     )";
-        if (filtered) sql += " AND Matches.gamemode = ?2";
+        if (filtered) sql += " AND (CASE WHEN r.player_row_id IS NULL THEN Matches.gamemode ELSE r.rating_key END) = ?2";
         sql += " ORDER BY Matches.timestamp ASC, Matches.id ASC;";
 
         sqlite::Statement stmt(db, sql);
         stmt.Bind(1, primaryId);
         if (filtered) stmt.Bind(2, playlist);
+        bool previousLegacy = false;
         while (stmt.Step()) {
             const auto epoch = stmt.Get<int64_t>(0);
-            const auto mmr = static_cast<float>(stmt.Get<int>(1));
-            const bool isEstimated = stmt.Get<int>(2) != 0;
-            if (!result.ratings.empty() && result.ratings.back() == mmr) {
-                // Prefer an exact observation over an identical estimate.
+            const bool legacy = stmt.IsNull(3);
+            std::optional<int> post;
+            bool isEstimated = false;
+            LifetimeMmrDelta delta;
+            if (legacy) {
+                post = AdaptLegacyRating({}, stmt.Get<int>(1)).after;
+                isEstimated = stmt.Get<int>(2) != 0;
+                delta.status = HistoryRatingStatus::Legacy;
+            } else if (const auto rating = MatchRatingAttributions::ReadJoined(stmt, 3)) {
+                post = rating->post.mmr;
+                isEstimated = rating->post.state == RatingSideState::Estimated;
+                if (const auto change = MatchRatingDelta(*rating)) {
+                    delta = {change->value, change->estimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Observed};
+                }
+            }
+            if (!post) continue;
+            const auto mmr = static_cast<float>(*post);
+            if (legacy && previousLegacy && result.ratings.back() == mmr) {
                 if (result.estimated.back() && !isEstimated) {
                     result.estimated.back() = false;
                     result.timestamps.back() = epoch;
                 }
                 continue;
             }
+            previousLegacy = legacy;
             result.timestamps.push_back(epoch);
             result.ratings.push_back(mmr);
             result.estimated.push_back(isEstimated);
+            result.deltas.push_back(delta);
         }
         return result;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/state/SessionTypes.hpp"
+#include <optional>
 #include <string_view>
 #include <variant>
 
@@ -60,8 +61,14 @@ struct LifetimeMmrKey {
     std::string playlist;
 };
 
+struct LifetimeMmrDelta {
+    std::optional<int> value;
+    HistoryRatingStatus status = HistoryRatingStatus::Unknown;
+};
+
 struct LifetimeMmrSeries {
     std::vector<int64_t> timestamps;
     std::vector<float> ratings;
     std::vector<bool> estimated;
+    std::vector<LifetimeMmrDelta> deltas;
 };
