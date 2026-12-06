@@ -117,9 +117,9 @@ namespace MmrPublisher {
         for (const auto& update : pub.updates) {
             if (update.sessionGeneration != currentSessionGeneration) continue;
             const auto& row = update.attribution;
-            const auto delta = row.pre.mmr && row.post.mmr ? std::optional{*row.post.mmr - *row.pre.mmr} : std::nullopt;
+            const auto delta = database::repository::MatchRatingDelta(row);
             history.RecordMatchPoint(SessionMmrPoint{
-                                         .matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated, .matchDelta = delta, .deltaEstimated = row.pre.state == database::repository::RatingSideState::Estimated || update.valueEstimated, .segment = row.segment, .ordinal = row.ordinal},
+                                         .matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated, .matchDelta = delta ? std::optional{delta->value} : std::nullopt, .deltaEstimated = delta && delta->estimated, .segment = row.segment, .ordinal = row.ordinal},
                                      update.sessionStartMmr);
         }
 

@@ -299,6 +299,8 @@ TEST_F(SessionMmrLifecycleTest, NewSessionMatchBehindUnpublishedPreviousSessionM
     const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "s2-g1");
+    EXPECT_EQ(points[0].matchDelta, -9);
+    EXPECT_FALSE(points[0].deltaEstimated);
     EXPECT_EQ(Baseline("2v2"), 1210);
     EXPECT_EQ(SessionChange("2v2"), -9);
 }
@@ -314,6 +316,8 @@ TEST_F(SessionMmrLifecycleTest, StaleSnapshotBehindPreviousSessionMatchIsNotABas
     const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1201);
+    EXPECT_TRUE(points[0].matchDelta);
+    EXPECT_TRUE(points[0].deltaEstimated);
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
     EXPECT_EQ(TotalChange(), 0);
