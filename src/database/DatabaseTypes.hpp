@@ -89,7 +89,6 @@ struct PlayerStatRow {
     bool win = false;
     int ourScore = 0;
     int theirScore = 0;
-    int mmr = 0;
     std::optional<int> score;
     int goals = 0;
     int assists = 0;

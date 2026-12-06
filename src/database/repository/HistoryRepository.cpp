@@ -588,7 +588,7 @@ namespace database::repository {
         std::string sql = R"(
         SELECT Matches.id, Matches.match_guid, strftime('%s', Matches.timestamp),
                Matches.gamemode, COALESCE(Matches.playlist_id, -1), Matches.win,
-               Matches.our_score, Matches.their_score, COALESCE(MatchPlayers.mmr, 0),
+               Matches.our_score, Matches.their_score,
                MatchPlayerStats.score, COALESCE(MatchPlayerStats.goals, 0),
                COALESCE(MatchPlayerStats.assists, 0), COALESCE(MatchPlayerStats.saves, 0),
                COALESCE(MatchPlayerStats.shots, 0), COALESCE(MatchPlayerStats.demos, 0),
@@ -601,7 +601,6 @@ namespace database::repository {
                MatchLocalStats.overtime_seconds, COALESCE(MatchLocalStats.stats_version, 1)
         FROM MatchPlayerStats
         JOIN Matches ON Matches.id = MatchPlayerStats.match_id
-        LEFT JOIN MatchPlayers ON MatchPlayers.match_id = Matches.id AND MatchPlayers.primary_id = ?1
         LEFT JOIN MatchLocalStats ON MatchLocalStats.match_id = Matches.id
         WHERE MatchPlayerStats.primary_id = ?1
     )";
@@ -629,28 +628,27 @@ namespace database::repository {
                 row.win = stmt.Get<int>(5) != 0;
                 row.ourScore = stmt.Get<int>(6);
                 row.theirScore = stmt.Get<int>(7);
-                row.mmr = stmt.Get<int>(8);
-                if (!stmt.IsNull(9)) row.score = stmt.Get<int>(9);
-                row.goals = stmt.Get<int>(10);
-                row.assists = stmt.Get<int>(11);
-                row.saves = stmt.Get<int>(12);
-                row.shots = stmt.Get<int>(13);
-                row.demos = stmt.Get<int>(14);
-                if (!stmt.IsNull(15)) row.touches = stmt.Get<int>(15);
-                if (!stmt.IsNull(16)) row.carTouches = stmt.Get<int>(16);
-                if (!stmt.IsNull(17)) row.maxGoalSpeed = static_cast<float>(stmt.Get<double>(17));
-                if (!stmt.IsNull(18)) row.fastestGoalTime = static_cast<float>(stmt.Get<double>(18));
+                row.score = stmt.Get<std::optional<int>>(8);
+                row.goals = stmt.Get<int>(9);
+                row.assists = stmt.Get<int>(10);
+                row.saves = stmt.Get<int>(11);
+                row.shots = stmt.Get<int>(12);
+                row.demos = stmt.Get<int>(13);
+                row.touches = stmt.Get<std::optional<int>>(14);
+                row.carTouches = stmt.Get<std::optional<int>>(15);
+                row.maxGoalSpeed = stmt.Get<std::optional<float>>(16);
+                row.fastestGoalTime = stmt.Get<std::optional<float>>(17);
 
-                row.hasLocalStats = !stmt.IsNull(19);
-                row.boostCollected = stmt.Get<int>(20);
-                row.demoed = stmt.Get<int>(21);
-                row.crossbars = stmt.Get<int>(22);
-                if (!stmt.IsNull(23)) row.hardestCrossbar = static_cast<float>(stmt.Get<double>(23));
-                if (!stmt.IsNull(24)) row.maxBallSpeed = static_cast<float>(stmt.Get<double>(24));
-                row.ownGoals = stmt.Get<int>(25);
-                if (!stmt.IsNull(26)) row.durationSeconds = static_cast<float>(stmt.Get<double>(26));
-                if (!stmt.IsNull(27)) row.overtimeSeconds = static_cast<float>(stmt.Get<double>(27));
-                row.statsVersion = stmt.Get<int>(28);
+                row.hasLocalStats = !stmt.IsNull(18);
+                row.boostCollected = stmt.Get<int>(19);
+                row.demoed = stmt.Get<int>(20);
+                row.crossbars = stmt.Get<int>(21);
+                row.hardestCrossbar = stmt.Get<std::optional<float>>(22);
+                row.maxBallSpeed = stmt.Get<std::optional<float>>(23);
+                row.ownGoals = stmt.Get<int>(24);
+                row.durationSeconds = stmt.Get<std::optional<float>>(25);
+                row.overtimeSeconds = stmt.Get<std::optional<float>>(26);
+                row.statsVersion = stmt.Get<int>(27);
 
                 rows.push_back(std::move(row));
             }
