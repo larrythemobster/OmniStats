@@ -1259,3 +1259,41 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr
     EXPECT_NE(native->GetInnerRML().find("~+7"), std::string::npos);
     EXPECT_NE(native->GetInnerRML().find("~1207"), std::string::npos);
 }
+
+TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownSides) {
+    MatchDetail detail;
+    detail.found = true;
+    detail.mmrBefore = 1200;
+    detail.mmrAfter = 1210;
+    detail.mmrBeforeStatus = HistoryRatingStatus::Estimated;
+    detail.mmrAfterStatus = HistoryRatingStatus::Observed;
+    detail.mmrDelta = 10;
+    detail.mmrDeltaStatus = HistoryRatingStatus::Estimated;
+    detail.ourTeam.push_back(MatchDetailPlayer{.name = "Me", .mmr = 1200, .mmrStatus = HistoryRatingStatus::Estimated});
+    detail.theirTeam.push_back(MatchDetailPlayer{.name = "Other"});
+
+    auto text = HistoryView::BuildScoreboardSummary(detail);
+    EXPECT_NE(text.find("MMR: ~1200 -> 1210 (~+10)"), std::string::npos);
+    EXPECT_NE(text.find(" | ~1200 | "), std::string::npos);
+    EXPECT_NE(text.find("Other |  |  | "), std::string::npos);
+
+    detail.mmrAfter.reset();
+    detail.mmrDelta.reset();
+    text = HistoryView::BuildScoreboardSummary(detail);
+    EXPECT_NE(text.find("MMR: Pre: ~1200\n"), std::string::npos);
+    EXPECT_EQ(text.find("1210"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryClipboardKeepsLegacyScoreboardText) {
+    MatchDetail detail;
+    detail.found = true;
+    detail.mmrBefore = 1200;
+    detail.mmrAfter = 1210;
+    detail.mmrDelta = 10;
+    detail.mmrBeforeStatus = HistoryRatingStatus::Legacy;
+    detail.mmrAfterStatus = HistoryRatingStatus::Legacy;
+    detail.mmrDeltaStatus = HistoryRatingStatus::Legacy;
+    const auto text = HistoryView::BuildScoreboardSummary(detail);
+    EXPECT_NE(text.find("MMR: 1200 -> 1210 (+10)\n"), std::string::npos);
+    EXPECT_EQ(text.find("Recorded by older versions"), std::string::npos);
+}

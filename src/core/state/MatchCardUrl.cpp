@@ -146,9 +146,13 @@ namespace OmniStats::MatchCard {
         }
 
         nlohmann::json mmr = nlohmann::json::object();
-        if (detail.mmrBefore.has_value()) mmr["b"] = *detail.mmrBefore;
-        if (detail.mmrAfter.has_value()) mmr["a"] = *detail.mmrAfter;
-        if (mePlayer && !mePlayer->tier.empty() && mePlayer->tier != "Unranked") {
+        const bool afterObserved = detail.mmrAfter && detail.mmrAfterStatus == HistoryRatingStatus::Observed;
+        const bool sendBefore = detail.mmrBefore && detail.mmrBeforeStatus == HistoryRatingStatus::Observed &&
+                                (!afterObserved || (detail.mmrDelta && detail.mmrDeltaStatus == HistoryRatingStatus::Observed));
+        if (sendBefore) mmr["b"] = *detail.mmrBefore;
+        if (afterObserved) mmr["a"] = *detail.mmrAfter;
+        if (sendBefore && mePlayer && mePlayer->mmrStatus == HistoryRatingStatus::Observed && mePlayer->mmr == *detail.mmrBefore &&
+            !mePlayer->tier.empty() && mePlayer->tier != "Unranked") {
             mmr["rank"] = mePlayer->tier;
         }
         if (!mmr.empty()) {

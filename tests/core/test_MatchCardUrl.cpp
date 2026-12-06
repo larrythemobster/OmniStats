@@ -45,6 +45,9 @@ namespace {
         detail.accountPrimaryId = "steam_12345";
         detail.mmrBefore = 1042;
         detail.mmrAfter = 1051;
+        detail.mmrBeforeStatus = detail.mmrAfterStatus = HistoryRatingStatus::Observed;
+        detail.mmrDelta = 9;
+        detail.mmrDeltaStatus = HistoryRatingStatus::Observed;
 
         MatchDetailPlayer me;
         me.primaryId = "steam_12345";
@@ -52,6 +55,8 @@ namespace {
         me.isMe = true;
         me.hasStats = true;
         me.tier = "Diamond II Div 3";
+        me.mmr = 1042;
+        me.mmrStatus = HistoryRatingStatus::Observed;
         me.goals = 3;
         me.assists = 1;
         me.saves = 2;
@@ -104,6 +109,30 @@ namespace {
         EXPECT_EQ((*parsed)["sc"][0], 4);
         EXPECT_EQ((*parsed)["sc"][1], 2);
         EXPECT_EQ((*parsed)["name"], "AeroPulse");
+    }
+
+    TEST(MatchCardUrlTest, OmitsLegacyEstimatedAndUnprovedRatingChanges) {
+        MatchDetail detail;
+        detail.found = true;
+        detail.mmrBefore = 1200;
+        detail.mmrAfter = 1210;
+        detail.mmrDelta = 10;
+        detail.ourTeam.push_back(MatchDetailPlayer{.isMe = true, .tier = "Champion I"});
+        detail.mmrBeforeStatus = detail.mmrAfterStatus = detail.mmrDeltaStatus = HistoryRatingStatus::Legacy;
+        EXPECT_FALSE(BuildMatchCardJson(detail).contains("mmr"));
+
+        detail.mmrBeforeStatus = detail.mmrDeltaStatus = HistoryRatingStatus::Estimated;
+        detail.mmrAfterStatus = HistoryRatingStatus::Observed;
+        EXPECT_EQ(BuildMatchCardJson(detail)["mmr"], nlohmann::json({{"a", 1210}}));
+
+        detail.mmrBeforeStatus = HistoryRatingStatus::Observed;
+        detail.mmrDeltaStatus = HistoryRatingStatus::Unknown;
+        detail.mmrDelta.reset();
+        EXPECT_EQ(BuildMatchCardJson(detail)["mmr"], nlohmann::json({{"a", 1210}}));
+
+        detail.mmrAfterStatus = HistoryRatingStatus::Unknown;
+        detail.mmrAfter.reset();
+        EXPECT_EQ(BuildMatchCardJson(detail)["mmr"], nlohmann::json({{"b", 1200}}));
     }
 
     TEST(MatchCardUrlTest, ParseInvalidUrl) {

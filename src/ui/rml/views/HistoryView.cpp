@@ -1459,11 +1459,10 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
         << " | " << (detail.arena.empty() ? "Unknown Arena" : detail.arena)
         << " | " << FormatDateTime(detail.timestampUnix) << "\n";
 
-    if (detail.mmrBefore.has_value() && detail.mmrAfter.has_value()) {
-        const int delta = *detail.mmrAfter - *detail.mmrBefore;
-        out << "MMR: " << *detail.mmrBefore << " -> " << *detail.mmrAfter << " (" << SignedDelta(delta) << ")\n";
-    } else if (detail.mmrAfter.has_value()) {
-        out << "MMR: " << *detail.mmrAfter << "\n";
+    if (const auto sides = FormatRatingSides(detail); !sides.empty()) {
+        out << "MMR: " << sides;
+        if (detail.mmrDelta) out << " (" << FormatRatingDelta(detail) << ")";
+        out << "\n";
     }
 
     const std::string dur = FormatDurationAndOvertime(detail.durationSeconds, detail.overtimeSeconds);
@@ -1513,8 +1512,11 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
             const HistoryDetailPlayerRow r = FormatDetailPlayer(p, detail.analytics ? &*detail.analytics : nullptr, nullptr, false, summaryImperial);
             out << "- " << r.name;
             if (!r.platform.empty()) out << " (" << r.platform << ")";
-            out << " | " << r.tier << " | " << r.mmr
-                << " | " << r.score << " | " << r.goals << " | " << r.assists
+            out << " | ";
+            if (p.mmr > 0) out << r.tier;
+            out << " | ";
+            if (p.mmr > 0) out << r.mmr;
+            out << " | " << r.score << " | " << r.goals << " | " << r.assists
                 << " | " << r.saves << " | " << r.shots << " | " << r.demos
                 << " | " << r.touches
                 << " | " << r.encounter << "\n";
