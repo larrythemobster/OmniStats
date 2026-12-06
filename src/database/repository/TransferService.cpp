@@ -1,4 +1,5 @@
 #include "TransferService.hpp"
+#include "MatchRatingAttributions.hpp"
 #include "SessionRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
@@ -18,6 +19,61 @@ namespace fs = std::filesystem;
 namespace database::repository {
 
     namespace {
+        constexpr int kExportFormatVersion = 2;
+
+        template <typename T>
+        nlohmann::json Nullable(const std::optional<T>& value) {
+            return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
+        }
+
+        nlohmann::json ExportSide(const RatingSide& side, const char* absentStatus = "pending") {
+            const char* status = side.state == RatingSideState::Observed    ? "observed"
+                                 : side.state == RatingSideState::Estimated ? "estimated"
+                                                                            : absentStatus;
+            nlohmann::json evidence = nullptr;
+            if (side.evidence) {
+                const auto& sample = *side.evidence;
+                evidence = {
+                    {"source", sample.source},
+                    {"received_at_ms", sample.receivedAtMs},
+                    {"count", Nullable(sample.count)},
+                    {"scope", sample.scope},
+                    {"effective_from_ms", Nullable(sample.effectiveFromMs)},
+                    {"effective_to_ms", Nullable(sample.effectiveToMs)},
+                    {"roster_mmr", Nullable(sample.rosterMmr)},
+                    {"roster_received_at_ms", Nullable(sample.rosterReceivedAtMs)},
+                };
+            }
+            return {{"status", status}, {"mmr", Nullable(side.mmr)}, {"evidence", std::move(evidence)}};
+        }
+
+        nlohmann::json ExportRating(const sqlite::Statement& row) {
+            if (const auto rating = MatchRatingAttributions::ReadJoined(row, 6)) {
+                nlohmann::json coverage = nullptr;
+                if (rating->coverage) {
+                    switch (*rating->coverage) {
+                    case RatingCoverage::Open:
+                        coverage = "open";
+                        break;
+                    case RatingCoverage::Covered:
+                        coverage = "covered";
+                        break;
+                    case RatingCoverage::ClosedGap:
+                        coverage = "closed_gap";
+                        break;
+                    }
+                }
+                return {{"key", rating->ratingKey},
+                        {"segment", Nullable(rating->segment)},
+                        {"ordinal", Nullable(rating->ordinal)},
+                        {"coverage", std::move(coverage)},
+                        {"pre", ExportSide(rating->pre)},
+                        {"post", ExportSide(rating->post, rating->segment ? "pending" : "not_applicable")}};
+            }
+            if (!row.IsNull(6)) return {{"pre", ExportSide({}, "unknown")}, {"post", ExportSide({}, "unknown")}};
+            return {{"pre", ExportSide({}, "unknown")},
+                    {"post", ExportSide({.mmr = AdaptLegacyRating({}, row.Get<std::optional<int>>(3)).after}, "legacy")}};
+        }
 
         std::string TimestampForFilename() {
             std::time_t now = std::time(nullptr);
@@ -88,8 +144,11 @@ namespace database::repository {
             return false;
         }
 
-        matchesCsv << "id,timestamp,arena,our_score,their_score,win,match_guid,playlist_id,gamemode,player_count\n";
-        playersCsv << "match_id,primary_id,name,team,mmr,mmr_estimated,is_opponent\n";
+        matchesCsv << "id,timestamp,arena,our_score,their_score,win,match_guid,playlist_id,gamemode,player_count,"
+                      "result_pending,session_id,rating_generation,rating_owner,rating_order,format_version\n";
+        playersCsv << "match_id,primary_id,name,team,legacy_mmr,legacy_mmr_estimated,is_opponent,"
+                      "rating_key,rating_segment,rating_ordinal,rating_coverage,"
+                      "pre_status,pre_mmr,pre_evidence,post_status,post_mmr,post_evidence,format_version\n";
         std::ofstream eventsCsv(exportPath + "match_events.csv", std::ios::trunc);
         if (!eventsCsv.is_open()) {
             error = "Failed to open match event export.";
@@ -146,13 +205,23 @@ namespace database::repository {
             }
         }
 
-        const bool hasSessionsTable = SessionRepository::HasSessionsTable(db);
-        const char* matchesSql = hasSessionsTable
-                                     ? "SELECT id, timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, session_id FROM Matches ORDER BY timestamp ASC;"
-                                     : "SELECT id, timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, NULL FROM Matches ORDER BY timestamp ASC;";
+        const char* matchesSql =
+            "SELECT id, timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, "
+            "session_id, COALESCE(result_pending, 0), rating_generation, rating_owner, rating_order FROM Matches ORDER BY timestamp, id;";
+        const auto playersSql =
+            std::string("SELECT p.primary_id, p.name, p.team, p.mmr, p.mmr_estimated, p.is_opponent, ") + kJoinedRatingColumns +
+            " FROM MatchPlayers p LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id AND ?2 "
+            " WHERE p.match_id = ?1 ORDER BY p.id;";
+        const auto csvCell = [](const nlohmann::json& value) {
+            if (value.is_null()) return std::string{};
+            if (value.is_string()) return CsvEscape(value.get_ref<const std::string&>());
+            if (value.is_boolean()) return std::string(value.get<bool>() ? "1" : "0");
+            return value.is_number() ? value.dump() : CsvEscape(value.dump());
+        };
 
         try {
             sqlite::Statement matchStmt(db, matchesSql);
+            sqlite::Statement playerStmt(db, playersSql);
             while (matchStmt.Step()) {
                 nlohmann::json match;
                 int64_t matchId = matchStmt.Get<int64_t>(0);
@@ -161,7 +230,7 @@ namespace database::repository {
                 match["arena"] = matchStmt.Get<std::string>(2);
                 match["our_score"] = matchStmt.Get<int>(3);
                 match["their_score"] = matchStmt.Get<int>(4);
-                match["win"] = matchStmt.Get<int>(5) != 0;
+                match["win"] = Nullable(matchStmt.Get<std::optional<bool>>(5));
                 match["match_guid"] = matchStmt.Get<std::string>(6);
                 if (matchStmt.IsNull(7))
                     match["playlist_id"] = nullptr;
@@ -173,6 +242,10 @@ namespace database::repository {
                     match["session_id"] = nullptr;
                 else
                     match["session_id"] = matchStmt.Get<int64_t>(10);
+                match["result_pending"] = matchStmt.Get<bool>(11);
+                match["rating_generation"] = Nullable(matchStmt.Get<std::optional<std::string>>(12));
+                match["rating_owner"] = Nullable(matchStmt.Get<std::optional<std::string>>(13));
+                match["rating_order"] = Nullable(matchStmt.Get<std::optional<int64_t>>(14));
                 match["players"] = nlohmann::json::array();
                 match["analytics"] = nullptr;
 
@@ -223,30 +296,32 @@ namespace database::repository {
                            << CsvEscape(match["arena"].get<std::string>()) << ","
                            << match["our_score"].get<int>() << ","
                            << match["their_score"].get<int>() << ","
-                           << (match["win"].get<bool>() ? 1 : 0) << ","
+                           << csvCell(match["win"]) << ","
                            << CsvEscape(match["match_guid"].get<std::string>()) << ",";
                 if (match["playlist_id"].is_null())
                     matchesCsv << ",";
                 else
                     matchesCsv << match["playlist_id"].get<int>() << ",";
                 matchesCsv << CsvEscape(match["gamemode"].get<std::string>()) << ","
-                           << match["player_count"].get<int>() << "\n";
+                           << match["player_count"].get<int>() << ","
+                           << csvCell(match["result_pending"]) << "," << csvCell(match["session_id"]) << ","
+                           << csvCell(match["rating_generation"]) << "," << csvCell(match["rating_owner"]) << ","
+                           << csvCell(match["rating_order"]) << "," << kExportFormatVersion << "\n";
 
-                const char* playersSql =
-                    "SELECT primary_id, name, team, mmr, mmr_estimated, is_opponent "
-                    "FROM MatchPlayers WHERE match_id = ? ORDER BY id ASC;";
+                playerStmt.Reset();
+                playerStmt.Bind(1, matchId);
+                playerStmt.Bind(2, !matchStmt.IsNull(12));
                 try {
-                    sqlite::Statement playerStmt(db, playersSql);
-                    playerStmt.Bind(1, matchId);
                     while (playerStmt.Step()) {
                         nlohmann::json player;
                         std::string pid = playerStmt.Get<std::string>(0);
                         player["primary_id"] = pid;
                         player["name"] = playerStmt.Get<std::string>(1);
                         player["team"] = playerStmt.Get<int>(2);
-                        player["mmr"] = playerStmt.Get<int>(3);
-                        player["mmr_estimated"] = playerStmt.Get<int>(4) != 0;
+                        player["legacy_mmr"] = Nullable(playerStmt.Get<std::optional<int>>(3));
+                        player["legacy_mmr_estimated"] = Nullable(playerStmt.Get<std::optional<bool>>(4));
                         player["is_opponent"] = playerStmt.Get<int>(5) != 0;
+                        player["rating"] = ExportRating(playerStmt);
                         player["stats"] = nullptr;
 
                         if (playerStatsStmt) {
@@ -279,13 +354,25 @@ namespace database::repository {
                             }
                         }
 
+                        const auto& rating = player["rating"];
                         playersCsv << matchId << ","
-                                   << CsvEscape(player["primary_id"].get<std::string>()) << ","
-                                   << CsvEscape(player["name"].get<std::string>()) << ","
+                                   << CsvEscape(pid) << ","
+                                   << csvCell(player["name"]) << ","
                                    << player["team"].get<int>() << ","
-                                   << player["mmr"].get<int>() << ","
-                                   << (player["mmr_estimated"].get<bool>() ? 1 : 0) << ","
-                                   << (player["is_opponent"].get<bool>() ? 1 : 0) << "\n";
+                                   << csvCell(player["legacy_mmr"]) << ","
+                                   << csvCell(player["legacy_mmr_estimated"]) << ","
+                                   << csvCell(player["is_opponent"]) << ",";
+                        for (const auto* field : {"key", "segment", "ordinal", "coverage"}) {
+                            const auto value = rating.find(field);
+                            if (value != rating.end()) playersCsv << csvCell(*value);
+                            playersCsv << ",";
+                        }
+                        for (const auto* side : {"pre", "post"}) {
+                            const auto& value = rating.at(side);
+                            playersCsv << csvCell(value.at("status")) << "," << csvCell(value.at("mmr")) << ","
+                                       << csvCell(value.at("evidence")) << ",";
+                        }
+                        playersCsv << kExportFormatVersion << "\n";
 
                         match["players"].push_back(std::move(player));
                     }
@@ -306,19 +393,19 @@ namespace database::repository {
             error = "Failed to write JSON export.";
             return false;
         }
-        jsonFile << matches.dump(2);
+        jsonFile << nlohmann::json({{"format_version", kExportFormatVersion}, {"matches", std::move(matches)}}).dump(2);
 
-        if (hasSessionsTable) {
+        {
             nlohmann::json sessionsJson = nlohmann::json::array();
             std::ofstream sessionsCsv(exportPath + "sessions.csv", std::ios::trunc);
             if (!sessionsCsv.is_open()) {
                 error = "Failed to open session CSV export.";
                 return false;
             }
-            sessionsCsv << "id,account,started_at,ended_at,wins,losses,source,mmr_change_json,totals_json\n";
+            sessionsCsv << "id,account,started_at,ended_at,wins,losses,source,mmr_change_json,totals_json,rating_generation,format_version\n";
             const char* sessSql =
                 "SELECT id, account, COALESCE(started_at, 0), COALESCE(ended_at, 0), COALESCE(wins, 0), COALESCE(losses, 0), "
-                "COALESCE(mmr_change_json, '{}'), COALESCE(totals_json, '{}'), COALESCE(source, 'live') "
+                "COALESCE(mmr_change_json, '{}'), COALESCE(totals_json, '{}'), COALESCE(source, 'live'), rating_generation "
                 "FROM Sessions ORDER BY started_at ASC, id ASC;";
             try {
                 sqlite::Statement sessStmt(db, sessSql);
@@ -341,6 +428,8 @@ namespace database::repository {
                     sObj["wins"] = wins;
                     sObj["losses"] = losses;
                     sObj["source"] = source;
+                    sObj["rating_generation"] = Nullable(sessStmt.Get<std::optional<std::string>>(9));
+                    sObj["format_version"] = kExportFormatVersion;
                     sObj["mmr_change"] = nlohmann::json::parse(mmrJsonStr, nullptr, false);
                     if (sObj["mmr_change"].is_discarded()) sObj["mmr_change"] = nlohmann::json::object();
                     sObj["totals"] = nlohmann::json::parse(totalsJsonStr, nullptr, false);
@@ -355,7 +444,8 @@ namespace database::repository {
                                 << losses << ","
                                 << CsvEscape(source) << ","
                                 << CsvEscape(mmrJsonStr) << ","
-                                << CsvEscape(totalsJsonStr) << "\n";
+                                << CsvEscape(totalsJsonStr) << ","
+                                << CsvEscape(sessStmt.Get<std::string>(9)) << "," << kExportFormatVersion << "\n";
                 }
             } catch (...) {
                 error = "Failed to query sessions for export.";

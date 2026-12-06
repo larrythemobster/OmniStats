@@ -1,12 +1,16 @@
 #include <gtest/gtest.h>
 #include "TempDirectory.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
+#include "database/sqlite/Connection.hpp"
 #include "utils/Storage.hpp"
 
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <nlohmann/json.hpp>
 #include <system_error>
 #include <windows.h>
 
@@ -149,5 +153,84 @@ namespace {
         ASSERT_EQ(context.lockError, ERROR_SUCCESS);
         EXPECT_FALSE(result);
         EXPECT_FALSE(error.empty());
+    }
+
+    TEST_F(ExportFailureTest, TypedRatingsRoundTripFromJsonAndCsv) {
+        using namespace database::repository;
+        ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+            UPDATE Matches SET timestamp='2026-01-01 10:00:00', win=0 WHERE id=1;
+            INSERT INTO Matches (id, timestamp, match_guid, win, result_pending, rating_generation, rating_owner, rating_order)
+            VALUES (2, '2026-01-01 11:00:00', 'native-open', NULL, 1, 'generation', 'Steam|export', 1),
+                   (3, '2026-01-01 12:00:00', 'native-covered', 1, 0, 'generation', 'Steam|export', 2);
+            INSERT INTO MatchPlayers (id, match_id, primary_id, name, mmr, mmr_estimated)
+            VALUES (1, 1, 'Steam|export', 'Legacy', 1000, 1),
+                   (4, 1, 'Steam|older', 'Raw unknown', -5, 0),
+                   (2, 2, 'Steam|export', 'Pending', 1100, 1),
+                   (3, 3, 'Steam|export', 'Covered', 1110, 0);
+        )",
+                               nullptr, nullptr, nullptr),
+                  SQLITE_OK);
+        database::sqlite::Connection conn(db->GetRawDb(), false);
+        MatchRatingAttributions ratings(conn);
+        ratings.Insert(2, {.ratingKey = "2v2", .segment = "open", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = {RatingSideState::Estimated, 1100, RatingEvidence{.source = "Tracker", .receivedAtMs = 1000}}});
+        ratings.Insert(3, {.ratingKey = "2v2", .segment = "covered", .ordinal = 1, .coverage = RatingCoverage::Covered, .post = {RatingSideState::Observed, 1120, RatingEvidence{"Tracker", 3000, 42, "2v2", 2000, 2500}}});
+
+        std::string exportPath, error;
+        ASSERT_TRUE(db->ExportLocalData(exportPath, error)) << error;
+        std::ifstream json(exportPath + "matches.json");
+        const auto bundle = nlohmann::json::parse(json);
+        ASSERT_EQ(bundle.at("format_version"), 2);
+        const auto& matches = bundle.at("matches");
+        ASSERT_EQ(matches.size(), 3u);
+        const auto& oldPlayer = matches.at(0).at("players").at(0);
+        EXPECT_EQ(oldPlayer.at("legacy_mmr"), 1000);
+        EXPECT_TRUE(oldPlayer.at("legacy_mmr_estimated").get<bool>());
+        EXPECT_EQ(oldPlayer.at("rating").at("post").at("status"), "legacy");
+        const auto& pending = matches.at(1);
+        EXPECT_TRUE(pending.at("win").is_null());
+        EXPECT_TRUE(pending.at("result_pending").get<bool>());
+        EXPECT_EQ(pending.at("rating_generation"), "generation");
+        const auto& open = pending.at("players").at(0).at("rating");
+        EXPECT_EQ(open.at("pre").at("status"), "estimated");
+        EXPECT_EQ(open.at("post").at("status"), "pending");
+        EXPECT_TRUE(open.at("post").at("mmr").is_null());
+        const auto& covered = matches.at(2).at("players").at(0).at("rating");
+        EXPECT_EQ(covered.at("post").at("status"), "observed");
+        EXPECT_EQ(covered.at("post").at("mmr"), 1120);
+        EXPECT_EQ(covered.at("post").at("evidence").at("count"), 42);
+
+        std::ifstream csv(exportPath + "match_players.csv");
+        std::string line;
+        for (int n = 0; n != 5; ++n) {
+            ASSERT_TRUE(std::getline(csv, line));
+            if (n == 2) EXPECT_NE(line.find(",-5,0,"), std::string::npos);
+        }
+        std::vector<std::string> columns(1);
+        bool quoted = false;
+        for (size_t i = 0; i < line.size(); ++i) {
+            const char c = line[i];
+            if (c == '"' && quoted && i + 1 < line.size() && line[i + 1] == '"') {
+                columns.back() += c;
+                ++i;
+            } else if (c == '"') {
+                quoted = !quoted;
+            } else if (c == ',' && !quoted) {
+                columns.emplace_back();
+            } else {
+                columns.back() += c;
+            }
+        }
+        ASSERT_FALSE(quoted);
+        ASSERT_EQ(columns.size(), 18u);
+        EXPECT_EQ(columns[14], "observed");
+        EXPECT_EQ(columns[15], "1120");
+        EXPECT_EQ(nlohmann::json::parse(columns[16]), covered.at("post").at("evidence"));
+        EXPECT_EQ(columns[17], "2");
+
+        std::ifstream matchCsv(exportPath + "matches.csv");
+        for (int n = 0; n != 3; ++n)
+            ASSERT_TRUE(std::getline(matchCsv, line));
+        EXPECT_NE(line.find(",0,0,,native-open,"), std::string::npos);
+        EXPECT_NE(line.find(",1,,generation,Steam|export,1,2"), std::string::npos);
     }
 } // namespace

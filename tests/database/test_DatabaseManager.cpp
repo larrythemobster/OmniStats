@@ -707,7 +707,7 @@ TEST_F(DatabaseManagerTest, CsvExportTreatsPlayerFormulasAsTextWithoutChangingJs
                       "\"'=HYPERLINK(\"\"https://audit.invalid\"\",\"\"click\"\")\""),
                   std::string::npos);
         std::ifstream input(exportPath + "matches.json");
-        const auto matches = nlohmann::json::parse(input);
+        const auto matches = nlohmann::json::parse(input).at("matches");
         ASSERT_EQ(matches.size(), 1u);
         EXPECT_EQ(matches[0]["players"][0]["name"], name);
     }
@@ -2210,7 +2210,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
     {
         std::ifstream jsonIn(exportPath + "matches.json");
         ASSERT_TRUE(jsonIn.is_open());
-        const auto exported = nlohmann::json::parse(jsonIn);
+        const auto exported = nlohmann::json::parse(jsonIn).at("matches");
         ASSERT_EQ(exported.size(), 2u);
         const auto v1MatchIt = std::find_if(exported.begin(), exported.end(), [](const auto& m) {
             return m["match_guid"] == "v1-only-guid";
