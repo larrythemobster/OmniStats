@@ -68,9 +68,8 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     match.validResult = true;
     match.score[0] = 3;
     match.score[1] = 1;
-    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1200};
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1211};
     db->SaveMatch(match);
-    ASSERT_TRUE(db->UpdateMatchPlayerMmr(match.matchGuid, match.myPrimaryId, 1211));
     ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
     controller.Update(config, false);
     html = RenderPreviousGames(controller);

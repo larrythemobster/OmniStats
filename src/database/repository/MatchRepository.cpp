@@ -638,34 +638,4 @@ namespace database::repository {
         return rows;
     }
 
-    bool MatchRepository::UpdateMatchPlayerMmr(sqlite::Connection& db, const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated) {
-        if (!db.IsOpen() || matchGuid.empty() || primaryId.empty() || mmr <= 0) return false;
-
-        const char* sql = R"(
-        UPDATE MatchPlayers
-        SET mmr = ?, mmr_estimated = ?
-        WHERE primary_id = ?
-          AND match_id = (
-              SELECT id
-              FROM Matches
-              WHERE match_guid = ?
-              ORDER BY id DESC
-              LIMIT 1
-          );
-    )";
-
-        try {
-            sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, mmr);
-            stmt.Bind(2, estimated ? 1 : 0);
-            stmt.Bind(3, primaryId);
-            stmt.Bind(4, matchGuid);
-            stmt.Execute();
-            return db.Changes() > 0;
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] Failed to update post-match MMR: " << e.what() << "\n";
-            return false;
-        }
-    }
-
 } // namespace database::repository

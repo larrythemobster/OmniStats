@@ -288,33 +288,6 @@ std::vector<RestorableRatingMatch> DatabaseManager::LoadOpenRatingWork() {
     return repository::MatchRepository::LoadOpenRatingWork(read.Get());
 }
 
-bool DatabaseManager::UpdateMatchPlayerMmr(const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated) {
-    auto lock = LockWriter();
-    if (!m_db.IsOpen()) return false;
-    if (!repository::MatchRepository::UpdateMatchPlayerMmr(m_db, matchGuid, primaryId, mmr, estimated)) return false;
-    m_seasonSummaries.Invalidate(primaryId);
-    m_insights.InvalidateAll();
-    m_matchPage.Invalidate(MatchPageAccount{primaryId});
-    m_matchDetail.InvalidateAll();
-    m_recentMatches.Invalidate(primaryId);
-    m_lifetimeMmr.Invalidate(primaryId);
-    return true;
-}
-
-void DatabaseManager::AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::string primaryId, int mmr, bool estimated) {
-    if (matchGuid.empty() || primaryId.empty() || mmr <= 0) return;
-
-    (void)m_jobQueue.Enqueue([this,
-                              matchGuid = std::move(matchGuid),
-                              primaryId = std::move(primaryId),
-                              mmr,
-                              estimated]() {
-        if (!UpdateMatchPlayerMmr(matchGuid, primaryId, mmr, estimated))
-            std::cout << "[Database] Post-match MMR update found no saved row for match GUID.\n";
-    },
-                             DbJobPriority::Critical);
-}
-
 void DatabaseManager::InvalidateSessionInsights(const SessionRecap& recap) {
     const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
     if (account.empty() || recap.id > 0)

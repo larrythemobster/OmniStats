@@ -20,7 +20,6 @@ namespace database::repository {
         [[nodiscard]] static SaveOutcome SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot, bool hasStatsTables);
         static bool ApplyRatingSpan(sqlite::Connection& db, std::span<const MatchRatingWrite> span);
         static std::vector<RestorableRatingMatch> LoadOpenRatingWork(sqlite::Connection& db);
-        static bool UpdateMatchPlayerMmr(sqlite::Connection& db, const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated = false);
 
       private:
         static SaveOutcome ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot, bool hasStatsTables);

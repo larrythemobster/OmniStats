@@ -93,8 +93,6 @@ class DatabaseManager {
     bool ApplyRatingSpan(std::span<const MatchRatingWrite> span);
     void AsyncApplyRatingSpan(std::vector<MatchRatingWrite> span);
     std::vector<RestorableRatingMatch> LoadOpenRatingWork();
-    bool UpdateMatchPlayerMmr(const std::string& matchGuid, const std::string& primaryId, int mmr, bool estimated = false);
-    void AsyncUpdateMatchPlayerMmr(std::string matchGuid, std::string primaryId, int mmr, bool estimated = false);
 
     int64_t SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill = {});
     void AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill);

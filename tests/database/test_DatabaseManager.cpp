@@ -575,13 +575,16 @@ TEST_F(DatabaseManagerTest, SeasonReadModelKeepsSameAccountValueAndClearsItOnAcc
 TEST_F(DatabaseManagerTest, SeasonReadModelTracksCommittedMatchesForEveryParticipant) {
     using database::ReadState;
     ASSERT_TRUE(dbManager->UpsertSeasons({{19, 100, 300, "official"}}));
+    using namespace database::repository;
     MatchSaveSnapshot match;
     match.arenaName = "DFH Stadium";
     match.endedAtUnixMs = 150'000;
     match.matchGuid = "season-match";
     match.playlistId = 11;
-    match.myPrimaryId = "Steam|A";
-    match.myTeam = 0;
+    match.myPrimaryId = "Steam|B";
+    match.myTeam = 1;
+    match.ratingCapture = MatchRatingCapture{"season-rating", 1};
+    match.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "season-rating:1", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = {RatingSideState::Observed, 1000, RatingEvidence{.source = "Tracker", .receivedAtMs = 149'000, .count = 50, .scope = "11", .effectiveFromMs = 149'000, .effectiveToMs = 149'000}}};
     match.winnerTeam = 0;
     match.validResult = true;
     match.roster["Steam|A"] = PlayerData{.primaryId = "Steam|A", .team = 0, .mmr = 900};
@@ -606,11 +609,16 @@ TEST_F(DatabaseManagerTest, SeasonReadModelTracksCommittedMatchesForEveryPartici
     match.roster.erase("Steam|B");
     dbManager->SaveMatch(match);
     ASSERT_TRUE(reached([](const auto& season) { return season.losses == 1 && season.peakMmr == 1000; }));
-
-    dbManager->AsyncUpdateMatchPlayerMmr(match.matchGuid, "Steam|B", 1200);
+    auto accepted = *match.localRating;
+    accepted.coverage = RatingCoverage::Covered;
+    accepted.post = {RatingSideState::Observed, 1200,
+                     RatingEvidence{.source = "Tracker", .receivedAtMs = 151'000, .count = 51, .scope = "11", .effectiveFromMs = 150'000, .effectiveToMs = 150'000}};
+    dbManager->AsyncApplyRatingSpan({MatchRatingWrite{*match.ratingCapture, match.matchGuid, "Steam|B", std::move(accepted)}});
     ASSERT_TRUE(reached([](const auto& season) { return season.peakMmr == 1200; }));
 
     match.matchGuid = "season-second";
+    match.ratingCapture.reset();
+    match.localRating.reset();
     match.roster["Steam|B"] = PlayerData{.primaryId = "Steam|B", .team = 1, .mmr = 1100};
     dbManager->SaveMatch(match);
     ASSERT_TRUE(reached([](const auto& season) { return season.losses == 2; }));
@@ -868,8 +876,10 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     snap.score[1] = 1;
     snap.playlistId = 10;
     snap.myPrimaryId = pid;
-    snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1200};
-    snap.roster["Steam|opponent"] = PlayerData{.primaryId = "Steam|opponent", .name = "Player2", .team = 1, .mmr = 1180};
+    snap.ratingCapture = MatchRatingCapture{"gap-rating", 1};
+    snap.endedAtUnixMs = 2'000;
+    snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player1", .team = 0, .mmr = 1200, .rankVerificationSource = "Tracker", .rankReceivedAtMs = 1'000, .playlists = {{"1v1", 1200}}};
+    snap.roster["Steam|opponent"] = PlayerData{.primaryId = "Steam|opponent", .name = "Player2", .team = 1, .mmr = 1180, .rankVerificationSource = "Tracker", .rankReceivedAtMs = 1'000, .playlists = {{"1v1", 1180}}};
     const auto before = LoadInsights("Steam|opponent");
     ASSERT_TRUE(before);
     ASSERT_TRUE(before->mmrContext.empty());
@@ -880,11 +890,16 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     ASSERT_EQ(inserted->mmrContext.size(), 1u);
     EXPECT_EQ(inserted->mmrContext.front().teamAvg, 1200.0);
 
-    ASSERT_TRUE(dbManager->UpdateMatchPlayerMmr(snap.matchGuid, pid, 1211));
+    using namespace database::repository;
+    const auto observed = [](int mmr, int count, int time) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{.source = "Tracker", .receivedAtMs = time, .count = count, .scope = "10", .effectiveFromMs = time, .effectiveToMs = time}};
+    };
+    const std::array span{MatchRatingWrite{*snap.ratingCapture, snap.matchGuid, pid, {.ratingKey = "1v1", .segment = "gap-rating:1", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = observed(1200, 50, 1'000), .post = observed(1211, 51, 2'000)}}};
+    ASSERT_TRUE(dbManager->ApplyRatingSpan(span));
     const auto corrected = LoadInsights("Steam|opponent");
     ASSERT_TRUE(corrected);
     ASSERT_EQ(corrected->mmrContext.size(), 1u);
-    EXPECT_EQ(corrected->mmrContext.front().teamAvg, 1211.0);
+    EXPECT_EQ(corrected->mmrContext.front().teamAvg, 1200.0);
 
     const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
     ASSERT_EQ(matches.size(), 1u);
@@ -942,6 +957,10 @@ TEST_F(DatabaseManagerTest, PostMatchMmrCorrectionInvalidatesBothHistorySlots) {
     snap.score[1] = 2;
     snap.playlistId = 10;
     snap.myPrimaryId = pid;
+    snap.ratingCapture = MatchRatingCapture{"history-rating", 1};
+    snap.endedAtUnixMs = 2'000;
+    using namespace database::repository;
+    snap.localRating = MatchRatingAttribution{.ratingKey = "1v1", .segment = "history-rating:1", .ordinal = 1, .coverage = RatingCoverage::Open, .post = RatingSide{RatingSideState::Estimated, 1200}};
     snap.roster[pid] = PlayerData{
         .primaryId = pid,
         .name = "Player",
@@ -954,22 +973,43 @@ TEST_F(DatabaseManagerTest, PostMatchMmrCorrectionInvalidatesBothHistorySlots) {
         .mmr = 1190};
 
     auto& recent = dbManager->RecentMatchesModel();
+    auto& page = dbManager->MatchPageModel();
+    auto& detail = dbManager->MatchDetailModel();
     auto& lifetime = dbManager->LifetimeMmrModel();
     dbManager->SaveMatch(snap);
     recent.Use(RecentMatchesKey::View{pid, 10});
     lifetime.Use(LifetimeMmrKey::View{pid, "1v1"});
+    page.Use({MatchQuery{.account = pid}});
+    detail.Use({1, pid});
     ASSERT_TRUE(WaitForTestCondition([&] {
-        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
+        return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready &&
+               page.Read().state == database::ReadState::Ready && detail.Read().state == database::ReadState::Ready;
     }));
     const auto original = lifetime.Read().value;
     EXPECT_EQ(original->ratings, std::vector<float>{1200.0f});
+    ASSERT_EQ(page.Read().value->rows.size(), 1u);
+    EXPECT_FALSE(page.Read().value->rows.front().mmrDelta);
+    EXPECT_FALSE(detail.Read().value->mmrDelta);
 
-    dbManager->AsyncUpdateMatchPlayerMmr(snap.matchGuid, pid, 1211);
+    const auto side = [](int mmr, int count) {
+        const int at = count == 50 ? 1'000 : 2'000;
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{.source = "Tracker", .receivedAtMs = at, .count = count, .scope = "10", .effectiveFromMs = at, .effectiveToMs = at}};
+    };
+    auto accepted = *snap.localRating;
+    accepted.coverage = RatingCoverage::Covered;
+    accepted.pre = side(1200, 50);
+    accepted.post = side(1211, 51);
+    dbManager->AsyncApplyRatingSpan({MatchRatingWrite{*snap.ratingCapture, snap.matchGuid, pid, std::move(accepted)}});
     ASSERT_TRUE(WaitForTestCondition([&] {
         const auto rows = recent.Read();
         const auto series = lifetime.Read();
+        const auto pageView = page.Read();
+        const auto detailView = detail.Read();
         return rows.state == database::ReadState::Ready && !rows.value->empty() && rows.value->front().mmr == 1211 &&
-               series.state == database::ReadState::Ready && series.value->ratings == std::vector<float>{1211.0f};
+               series.state == database::ReadState::Ready && series.value->ratings == std::vector<float>{1211.0f} &&
+               pageView.state == database::ReadState::Ready && !pageView.value->rows.empty() &&
+               pageView.value->rows.front().mmrDelta == 11 &&
+               detailView.state == database::ReadState::Ready && detailView.value->mmrDelta == 11;
     }));
     const auto rows = recent.Read().value;
     ASSERT_EQ(rows->size(), 1u);
