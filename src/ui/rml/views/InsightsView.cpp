@@ -339,7 +339,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         m_seasonLosses = std::to_string(season.losses);
         m_seasonGames = std::to_string(season.wins + season.losses) + " ranked games this season";
         m_seasonRate = Percent(static_cast<float>(season.winRate));
-        m_seasonMmr = SignedNumber(season.totalMmrChange);
+        m_seasonMmr = season.totalMmrChange ? SignedNumber(*season.totalMmrChange) : "-";
         m_seasonPeak = season.peakMmr > 0 ? std::to_string(season.peakMmr) : "-";
         m_seasonPeakRank = season.peakRank;
         m_seasonPeakColor = season.peakRank.empty() ? "" : CssColor(Format::RankColor(season.peakRank));
@@ -349,7 +349,8 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
                                                              : name == "3v3"   ? "Standard"
                                                                                : name;
             m_seasonPlaylists.push_back({display, std::to_string(row.wins) + "-" + std::to_string(row.losses),
-                                         SignedNumber(row.mmrChange), std::to_string(games ? row.wins * 100 / games : 0) + "%", games});
+                                         row.mmrChange ? SignedNumber(*row.mmrChange) : "-",
+                                         std::to_string(games ? row.wins * 100 / games : 0) + "%", games});
         }
         std::stable_sort(m_seasonPlaylists.begin(), m_seasonPlaylists.end(),
                          [](const auto& a, const auto& b) { return a.games > b.games; });

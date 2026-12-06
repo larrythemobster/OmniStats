@@ -38,7 +38,7 @@ struct TrackedAccountReward {
 struct SeasonPlaylistSummary {
     int wins = 0;
     int losses = 0;
-    int mmrChange = 0;
+    std::optional<int> mmrChange;
 };
 
 struct SeasonSummary {
@@ -46,9 +46,8 @@ struct SeasonSummary {
     int wins = 0;
     int losses = 0;
     double winRate = 0;
-    std::map<std::string, int> mmrChangeByPlaylist;
     std::map<std::string, SeasonPlaylistSummary> playlists;
-    int totalMmrChange = 0;
+    std::optional<int> totalMmrChange;
     int peakMmr = 0;
     std::string peakRank;
     std::string peakPlaylist;

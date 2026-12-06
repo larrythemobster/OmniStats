@@ -1,4 +1,5 @@
 #include "SeasonRepository.hpp"
+#include "MatchRatingAttributions.hpp"
 #include "core/game/RankTiers.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -12,6 +13,73 @@
 #include <utility>
 
 namespace database::repository {
+    namespace {
+        struct TimedRating {
+            int64_t time;
+            int mmr;
+        };
+
+        struct SeasonTrack {
+            bool hasLegacy = false;
+            bool hasNative = false;
+            bool broken = false;
+            std::optional<TimedRating> firstLegacy;
+            std::optional<TimedRating> lastLegacy;
+            size_t legacySamples = 0;
+            std::optional<std::string> segment;
+            std::optional<int64_t> ordinal;
+            std::optional<RatingSide> first;
+            std::optional<RatingSide> last;
+            int64_t matches = 0;
+
+            void AddLegacy(int64_t time, int mmr) {
+                ++legacySamples;
+                if (!firstLegacy || time < firstLegacy->time) firstLegacy = TimedRating{time, mmr};
+                if (!lastLegacy || time >= lastLegacy->time) lastLegacy = TimedRating{time, mmr};
+            }
+
+            bool AddNative(const std::optional<MatchRatingAttribution>& rating, std::string_view key) {
+                hasNative = true;
+                if (!rating || rating->ratingKey != key || !rating->segment || !rating->ordinal ||
+                    rating->coverage != RatingCoverage::Covered ||
+                    (segment && (*segment != *rating->segment || *rating->ordinal - *ordinal != 1))) {
+                    broken = true;
+                    return false;
+                }
+                const bool sharedPre = last && last->state == RatingSideState::Observed &&
+                                       rating->pre.state == RatingSideState::Observed &&
+                                       last->mmr == rating->pre.mmr && last->evidence->count == rating->pre.evidence->count;
+                if (last && last->state == RatingSideState::Observed &&
+                    rating->pre.state == RatingSideState::Observed && !sharedPre) broken = true;
+                if (!segment) {
+                    segment = rating->segment;
+                    first = rating->pre;
+                }
+                ordinal = rating->ordinal;
+                ++matches;
+                for (const auto* side : {&rating->pre, &rating->post}) {
+                    if (side->state == RatingSideState::Observed && first->evidence &&
+                        (side->evidence->source != first->evidence->source || side->evidence->scope != first->evidence->scope ||
+                         (side->evidence->count && first->evidence->count &&
+                          *side->evidence->count - *first->evidence->count != matches - (side == &rating->pre ? 1 : 0))))
+                        broken = true;
+                }
+                last = rating->post;
+                return sharedPre;
+            }
+
+            std::optional<int> Change() const {
+                if (!hasNative) {
+                    if (!hasLegacy) return {};
+                    return firstLegacy ? lastLegacy->mmr - firstLegacy->mmr : 0;
+                }
+                if (broken || !first || !last || first->state != RatingSideState::Observed ||
+                    last->state != RatingSideState::Observed || !first->evidence->count || !last->evidence->count ||
+                    *last->evidence->count - *first->evidence->count != matches) return {};
+                return *last->mmr - *first->mmr;
+            }
+        };
+    }
 
     bool SeasonRepository::UpsertSeasons(sqlite::Connection& db, const std::vector<SeasonRecord>& seasons) {
         if (!db.IsOpen()) return false;
@@ -143,6 +211,7 @@ namespace database::repository {
             while (seasons.Step()) {
                 SeasonSummary summary;
                 summary.season = {seasons.Get<int>(0), seasons.Get<int64_t>(1), seasons.Get<int64_t>(2), seasons.Get<std::string>(3)};
+                if (primaryId.empty()) summary.totalMmrChange = 0;
                 result.push_back(std::move(summary));
             }
             for (size_t i = 0; !primaryId.empty() && i < result.size(); ++i) {
@@ -151,22 +220,28 @@ namespace database::repository {
                                           : (summary.season.endsAt > summary.season.startsAt
                                                  ? summary.season.endsAt + 1
                                                  : std::numeric_limits<int64_t>::max());
-                struct Rating {
-                    int64_t time;
-                    int mmr;
+                std::map<std::string, SeasonTrack> ratings;
+                auto updatePeak = [&](const std::string& key, int mmr, std::string_view rank = {}) {
+                    if (mmr <= 0 || mmr < summary.peakMmr ||
+                        (mmr == summary.peakMmr && (!summary.peakRank.empty() || rank.empty()))) return;
+                    summary.peakMmr = mmr;
+                    summary.peakRank = rank;
+                    summary.peakPlaylist = key;
                 };
-                std::map<std::string, std::vector<Rating>> ratings;
-                sqlite::Statement matches(db, R"(
+                const auto matchSql = std::string(R"(
                 SELECT m.playlist_id, m.gamemode, m.win, CAST(strftime('%s',m.timestamp) AS INTEGER),
-                       p.mmr, p.mmr_estimated, p.is_opponent
+                       p.mmr, p.mmr_estimated, p.is_opponent, )") +
+                                      kJoinedRatingColumns + R"(
                 FROM Matches m JOIN MatchPlayers p ON p.id = (
                     SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1
                 )
+                LEFT JOIN MatchRatingAttributions r ON r.player_row_id=p.id AND m.rating_generation IS NOT NULL
                 WHERE COALESCE(m.result_pending,0)=0 AND m.win IS NOT NULL
                   AND CAST(strftime('%s',m.timestamp) AS INTEGER)>=?2
                   AND CAST(strftime('%s',m.timestamp) AS INTEGER)<?3
                 ORDER BY m.timestamp, m.id;
-            )");
+            )";
+                sqlite::Statement matches(db, matchSql);
                 matches.Bind(1, primaryId);
                 matches.Bind(2, summary.season.startsAt);
                 matches.Bind(3, end);
@@ -190,16 +265,28 @@ namespace database::repository {
                         ++summary.losses;
                         ++playlist.losses;
                     }
-                    const int mmr = matches.Get<int>(4);
-                    if (mmr > 0 && matches.Get<int>(5) == 0) {
-                        ratings[key].push_back({matches.Get<int64_t>(3), mmr});
-                        if (mmr > summary.peakMmr) {
-                            summary.peakMmr = mmr;
-                            summary.peakRank = RankTiers::GetRankTierForPlaylistMmr(key, mmr);
-                            summary.peakPlaylist = key;
+                    auto& track = ratings[key];
+                    if (matches.IsNull(7)) {
+                        track.hasLegacy = true;
+                        if (matches.Get<int>(5) == 0 && matches.Get<int>(4) > 0) {
+                            const int mmr = matches.Get<int>(4);
+                            track.AddLegacy(matches.Get<int64_t>(3), mmr);
+                            updatePeak(key, mmr);
                         }
+                        continue;
+                    }
+                    const auto rating = MatchRatingAttributions::ReadJoined(matches, 7);
+                    const bool sharedPre = track.AddNative(rating, key);
+                    if (rating && rating->ratingKey == key) {
+                        if (!sharedPre && rating->pre.state == RatingSideState::Observed)
+                            updatePeak(key, *rating->pre.mmr);
+                        if (rating->post.state == RatingSideState::Observed)
+                            updatePeak(key, *rating->post.mmr);
                     }
                 }
+                const bool hasNative = std::any_of(ratings.begin(), ratings.end(), [](const auto& entry) { return entry.second.hasNative; });
+                if (!hasNative && summary.peakMmr > 0)
+                    summary.peakRank = RankTiers::GetRankTierForPlaylistMmr(summary.peakPlaylist, summary.peakMmr);
                 sqlite::Statement observed(db, R"(
                 SELECT playlist_key, mmr, COALESCE(rank_tier,''), observed_at
                 FROM TrackedAccountRankObservations WHERE primary_id=?1 AND observed_at>=?2 AND observed_at<?3
@@ -212,24 +299,39 @@ namespace database::repository {
                     const std::string key = observed.Get<std::string>(0);
                     if (!TrackedAccounts::IsSupportedPlaylistKey(key) || key == "casual" || key == "t") continue;
                     const int mmr = observed.Get<int>(1);
-                    ratings[key].push_back({observed.Get<int64_t>(3), mmr});
-                    if (mmr > summary.peakMmr || (mmr == summary.peakMmr && summary.peakRank.empty())) {
-                        summary.peakMmr = mmr;
-                        summary.peakRank = observed.Get<std::string>(2);
-                        summary.peakPlaylist = key;
+                    if (!hasNative) {
+                        ratings[key].AddLegacy(observed.Get<int64_t>(3), mmr);
+                    } else if (auto track = ratings.find(key); mmr > 0 && track != ratings.end() && track->second.hasLegacy) {
+                        track->second.AddLegacy(observed.Get<int64_t>(3), mmr);
                     }
+                    updatePeak(key, mmr, observed.Get<std::string>(2));
                 }
                 if (summary.peakMmr > 0 && summary.peakRank.empty()) {
                     summary.peakRank = RankTiers::GetRankTierForPlaylistMmr(summary.peakPlaylist, summary.peakMmr);
                 }
-                for (auto& [key, points] : ratings) {
-                    std::stable_sort(points.begin(), points.end(), [](const Rating& a, const Rating& b) { return a.time < b.time; });
-                    if (points.size() < 2) continue;
-                    const int change = points.back().mmr - points.front().mmr;
-                    summary.mmrChangeByPlaylist[key] = change;
-                    summary.playlists[key].mmrChange = change;
-                    summary.totalMmrChange += change;
+                int totalChange = 0;
+                bool complete = true;
+                bool hasChange = false;
+                for (const auto& [key, track] : ratings) {
+                    if (!hasNative && track.hasLegacy) summary.playlists.at(key).mmrChange = 0;
+                    if (!hasNative) {
+                        if (track.legacySamples >= 2) {
+                            const int change = track.lastLegacy->mmr - track.firstLegacy->mmr;
+                            summary.playlists[key].mmrChange = change;
+                            totalChange += change;
+                        }
+                        continue;
+                    }
+                    const auto change = track.Change();
+                    summary.playlists.at(key).mmrChange = change;
+                    if (!track.hasNative) continue;
+                    complete &= change.has_value();
+                    if (change) {
+                        totalChange += *change;
+                        hasChange = true;
+                    }
                 }
+                if (!hasNative || (complete && hasChange)) summary.totalMmrChange = totalChange;
                 const int games = summary.wins + summary.losses;
                 if (games) summary.winRate = static_cast<double>(summary.wins) / games;
             }

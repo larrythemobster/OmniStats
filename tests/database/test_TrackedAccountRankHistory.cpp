@@ -12,6 +12,8 @@
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/accounts/AccountManager.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
+#include "database/sqlite/Connection.hpp"
 
 namespace {
     constexpr const char* kIdA = "Steam|76561198000000001";
@@ -330,6 +332,7 @@ TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndKeepCalendarForEmptyAcco
     EXPECT_EQ(current.peakRank, "Champion I");
     EXPECT_EQ(current.peakMmr, 1030);
     EXPECT_EQ(summaries->back().wins, 1);
+    EXPECT_EQ(summaries->back().playlists.at("2v2").mmrChange, 0);
 
     model.Use("");
     ASSERT_TRUE(WaitForTestCondition(ready));
@@ -339,6 +342,27 @@ TEST(SeasonDatabase, SummariesExcludePendingAndCasualAndKeepCalendarForEmptyAcco
     EXPECT_EQ(calendar->back().season, summaries->back().season);
     EXPECT_EQ(calendar->front().wins, 0);
     EXPECT_EQ(calendar->front().peakMmr, 0);
+}
+
+TEST(SeasonDatabase, LegacySeasonKeepsMonitoredOnlyChangesAndZeroTotal) {
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdA));
+    ASSERT_TRUE(db.UpsertSeasons({{18, 100, 199, "official"}, {19, 200, 299, "official"}, {20, 300, 500, "official"}}));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("1v1", 1000, 310)}, 310));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("1v1", 1020, 320)}, 320));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1200, 210)}, 210));
+
+    auto& model = db.SeasonSummariesModel();
+    model.Use(kIdA);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; }));
+    const auto summaries = model.Read().value;
+    ASSERT_EQ(summaries->size(), 3u);
+    EXPECT_EQ((*summaries)[0].playlists.at("1v1").mmrChange, 20);
+    EXPECT_EQ((*summaries)[0].totalMmrChange, 20);
+    EXPECT_EQ((*summaries)[1].totalMmrChange, 0);
+    EXPECT_TRUE((*summaries)[1].playlists.empty());
+    EXPECT_EQ((*summaries)[2].totalMmrChange, 0);
 }
 
 TEST(SeasonDatabase, SqlErrorFailsTheSlotAndUseRetriesTheSameAccount) {
@@ -399,4 +423,84 @@ TEST(SeasonDatabase, RankChangesRefreshObservedAccountWithoutWatchingOtherAccoun
     ASSERT_TRUE(reachesPeak(1200));
     ASSERT_TRUE(db.DeleteTrackedAccount(kIdA));
     EXPECT_TRUE(reachesPeak(0));
+}
+
+TEST(SeasonDatabase, NativeBoundariesUseMatchTimeAndNeverBridgeSegmentsOrMonitoredRanks) {
+    using namespace database::repository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdA));
+    ASSERT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}, {20, 200, 500, "official"}}));
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, playlist_id, gamemode, win, rating_generation, rating_owner, rating_order)
+        VALUES (1, datetime(150,'unixepoch'), 11, '2v2', 1, 's19', 'Steam|76561198000000001', 1),
+               (2, datetime(160,'unixepoch'), 11, '2v2', 1, 's19', 'Steam|76561198000000001', 2),
+               (3, datetime(260,'unixepoch'), 11, '2v2', 1, 's20', 'Steam|76561198000000001', 1),
+               (4, datetime(280,'unixepoch'), 11, '2v2', 1, 's20', 'Steam|76561198000000001', 2);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, mmr)
+        SELECT id, id, rating_owner, 9999 FROM Matches;
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    const auto observed = [](int mmr, int count, int64_t effective) {
+        return RatingSide{RatingSideState::Observed, mmr,
+                          RatingEvidence{"Tracker", 300000, count, "2v2", effective, effective}};
+    };
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    MatchRatingAttributions ratings(conn);
+    const auto shared = observed(1210, 21, 150000);
+    ratings.Insert(1, {.ratingKey = "2v2", .segment = "open", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = observed(1200, 20, 140000), .post = shared});
+    ratings.Insert(2, {.ratingKey = "2v2", .segment = "open", .ordinal = 2, .coverage = RatingCoverage::Covered, .pre = shared, .post = observed(1220, 22, 160000)});
+    ratings.Insert(3, {.ratingKey = "2v2", .segment = "broken", .ordinal = 1, .coverage = RatingCoverage::ClosedGap, .pre = observed(1200, 20, 250000), .post = {RatingSideState::Estimated, 2500}});
+    ratings.Insert(4, {.ratingKey = "2v2", .segment = "reset", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = observed(1100, 0, 270000), .post = observed(1110, 1, 280000)});
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1600, 300, "ServerA")}, 300));
+
+    auto& model = db.SeasonSummariesModel();
+    model.Use(kIdA);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; }));
+    const auto summaries = model.Read().value;
+    ASSERT_EQ(summaries->size(), 2u);
+    EXPECT_EQ(summaries->back().peakMmr, 1220);
+    EXPECT_EQ(summaries->back().playlists.at("2v2").mmrChange, 20);
+    EXPECT_EQ(summaries->back().totalMmrChange, 20);
+    EXPECT_EQ(summaries->front().wins, 2);
+    EXPECT_EQ(summaries->front().peakMmr, 1600);
+    EXPECT_FALSE(summaries->front().playlists.at("2v2").mmrChange);
+    EXPECT_FALSE(summaries->front().totalMmrChange);
+}
+
+TEST(SeasonDatabase, MixedSeasonShowsLegacyPlaylistsWithoutIncludingThemInTheNativeTotal) {
+    using namespace database::repository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdA));
+    ASSERT_TRUE(db.UpsertSeasons({{20, 100, 500, "official"}}));
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id,timestamp,playlist_id,gamemode,win,rating_generation,rating_owner,rating_order)
+        VALUES (1,datetime(120,'unixepoch'),11,'2v2',1,NULL,NULL,NULL),
+               (2,datetime(130,'unixepoch'),10,'1v1',1,NULL,NULL,NULL),
+               (3,datetime(140,'unixepoch'),10,'1v1',1,NULL,NULL,NULL),
+               (4,datetime(150,'unixepoch'),11,'2v2',1,'native','Steam|76561198000000001',1);
+        INSERT INTO MatchPlayers(id,match_id,primary_id,mmr) VALUES
+            (1,1,'Steam|76561198000000001',1400),(2,2,'Steam|76561198000000001',1000),
+            (3,3,'Steam|76561198000000001',1030),(4,4,'Steam|76561198000000001',0);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    MatchRatingAttributions ratings(conn);
+    ratings.Insert(4, {.ratingKey = "2v2", .segment = "native", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = {RatingSideState::Observed, 1200, RatingEvidence{"Tracker", 150000, 20, "2v2", 149000, 149000}}, .post = {RatingSideState::Observed, 1211, RatingEvidence{"Tracker", 151000, 21, "2v2", 150000, 150000}}});
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("1v1", 1040, 160), Rank("3v3", 1500, 160)}, 160));
+
+    auto& model = db.SeasonSummariesModel();
+    model.Use(kIdA);
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; }));
+    const auto& season = model.Read().value->front();
+    EXPECT_EQ(season.wins, 4);
+    EXPECT_EQ(season.playlists.at("2v2").mmrChange, 11);
+    EXPECT_EQ(season.playlists.at("1v1").mmrChange, 40);
+    EXPECT_FALSE(season.playlists.contains("3v3"));
+    EXPECT_EQ(season.peakMmr, 1500);
+    EXPECT_EQ(season.totalMmrChange, 11);
 }
