@@ -299,13 +299,17 @@ TEST(MatchRatingPersistence, MixedBackfillsRetainTheirExistingRatingKind) {
     EXPECT_EQ(legacyRecap.NetMmrChange(), -7);
 }
 
-TEST(MatchRatingPersistence, RestartResumesDestroyedTieAndRepairsOnlyItsGeneration) {
+class RestartRatingPersistence : public testing::TestWithParam<bool> {};
+
+TEST_P(RestartRatingPersistence, ResumesDestroyedTieAndRepairsOnlyItsGeneration) {
     TempDirectory directory;
     const auto path = (directory.path / "rating-restart.db").string();
     auto capture = Snapshot("frozen-tie");
     capture.endedAtUnixMs = kReceiptTime + 2'000;
     capture.score[0] = capture.score[1] = 1;
     capture.resultPending = true;
+    int64_t exact = 0;
+    int64_t unrelated = 0;
     {
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
@@ -317,6 +321,22 @@ TEST(MatchRatingPersistence, RestartResumesDestroyedTieAndRepairsOnlyItsGenerati
             .primaryId = kLocal, .name = "Local", .matchGuid = capture.matchGuid, .playlist = "1v1", .localTeam = 0, .score = {1, 1}, .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = capture.endedAtUnixMs, .validCompetitiveMatch = true, .counterScope = {"Tracker", 10}, .previousRankAtMs = kReceiptTime};
         EffectRouter::Route(core.PrepareEffects(std::move(terminal)), db, nullptr, nullptr, nullptr, state);
         db->StopAndDrain();
+        if (GetParam()) {
+            SessionRecap recap;
+            recap.valid = true;
+            recap.account = kLocal;
+            recap.endedAtUnix = capture.endedAtUnixMs / 1000;
+            recap.ratingGeneration = capture.ratingCapture->generation;
+            recap.ratingMembers.push_back({capture.ratingCapture->order, kLocal, capture.matchGuid, "1v1", true});
+            exact = db->SaveSession(recap);
+            ASSERT_GT(exact, 0);
+            recap.ratingGeneration = "unrelated-generation";
+            recap.ratingMembers.clear();
+            recap.endedAtUnix += 60;
+            recap.totals.wins = 3;
+            unrelated = db->SaveSession(recap);
+            ASSERT_GT(unrelated, exact);
+        }
         const auto open = db->LoadOpenRatingWork();
         ASSERT_EQ(open.size(), 1u);
         EXPECT_FALSE(open.front().win);
@@ -344,10 +364,17 @@ TEST(MatchRatingPersistence, RestartResumesDestroyedTieAndRepairsOnlyItsGenerati
     db->StopAndDrain();
     EXPECT_TRUE(db->LoadOpenRatingWork().empty());
     const auto sessions = db->ListSessions(kLocal, 0, 10);
-    ASSERT_EQ(sessions.size(), 1u);
-    EXPECT_EQ(sessions.front().ratingGeneration, capture.ratingCapture->generation);
-    EXPECT_EQ(sessions.front().totals.wins, 1);
-    EXPECT_EQ(sessions.front().NetMmrChange(), 9);
+    ASSERT_EQ(sessions.size(), GetParam() ? 2u : 1u);
+    const auto& repaired = sessions.back();
+    EXPECT_EQ(repaired.ratingGeneration, capture.ratingCapture->generation);
+    EXPECT_EQ(repaired.totals.wins, 1);
+    EXPECT_EQ(repaired.NetMmrChange(), 9);
+    if (GetParam()) {
+        EXPECT_EQ(repaired.id, exact);
+        EXPECT_EQ(sessions.front().id, unrelated);
+        EXPECT_EQ(sessions.front().totals.wins, 3);
+        EXPECT_FALSE(sessions.front().HasKnownMmrChange());
+    }
     EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
     Connection raw(db->GetRawDb(), false);
     Statement row(raw, R"(
@@ -358,8 +385,10 @@ TEST(MatchRatingPersistence, RestartResumesDestroyedTieAndRepairsOnlyItsGenerati
     ASSERT_TRUE(row.Step());
     EXPECT_EQ(row.Get<int>(0), 1);
     EXPECT_FALSE(row.Get<bool>(1));
-    EXPECT_EQ(row.Get<int64_t>(2), sessions.front().id);
+    EXPECT_EQ(row.Get<int64_t>(2), repaired.id);
     EXPECT_EQ(row.Get<int>(3), 1200);
     EXPECT_EQ(row.Get<int>(4), 1209);
     EXPECT_FALSE(row.Step());
 }
+
+INSTANTIATE_TEST_SUITE_P(MatchRatingPersistence, RestartRatingPersistence, testing::Bool());

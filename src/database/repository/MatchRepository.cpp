@@ -244,7 +244,7 @@ namespace database::repository {
                     stmt.Bind(1, matchId);
                     stmt.Execute();
                 }
-                if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, false, false))
+                if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, std::nullopt, false))
                     return SaveOutcome::Failed;
                 tx.Commit();
                 std::cout << "[Database] Removed pending match voided on confirmation. ID: " << matchId
@@ -277,7 +277,7 @@ namespace database::repository {
                 clear.Bind(1, matchId);
                 clear.Execute();
                 if (!SessionRepository::ResolveRatingMember(db, snapshot.ratingCapture->generation,
-                                                            snapshot.matchGuid, true, false))
+                                                            snapshot.matchGuid, win, false))
                     return SaveOutcome::Failed;
             }
 
@@ -572,7 +572,7 @@ namespace database::repository {
             for (size_t i = 0; i < rows.size(); ++i) {
                 const auto& write = span[i];
                 if (rows[i].confirm && !SessionRepository::ResolveRatingMember(db, write.capture.generation, write.matchGuid,
-                                                                               true, write.restored))
+                                                                               rows[i].confirm, write.restored))
                     return false;
             }
             tx.Commit();

@@ -494,11 +494,11 @@ namespace database::repository {
     }
 
     bool SessionRepository::ResolveRatingMember(sqlite::Connection& db, const std::string& generation,
-                                                const std::string& guid, bool confirmed, bool reconstruct) {
+                                                const std::string& guid, std::optional<bool> won, bool reconstruct) {
         if (generation.empty()) return true;
         auto id = ExactSession(db, generation);
         if (!id) {
-            if (!confirmed || !reconstruct) return true;
+            if (!won || !reconstruct) return true;
             sqlite::Statement insert(db, R"(
                 INSERT INTO Sessions (account, started_at, ended_at, wins, losses, mmr_change_json, totals_json, source, rating_generation)
                 SELECT rating_owner, unixepoch(timestamp), unixepoch(timestamp), 0, 0, '{}', '{}', 'backfill', rating_generation
@@ -526,7 +526,7 @@ namespace database::repository {
                 return entry.is_array() && entry.size() == 5 && entry[3] == guid;
             });
             if (it != members.end()) {
-                if (confirmed)
+                if (won)
                     (*it)[4] = false;
                 else
                     members.erase(it);
@@ -535,11 +535,27 @@ namespace database::repository {
             totals["ratingLedgerVersion"] = 1;
             totals["ratingMembers"] = RatingMembership(NativeMembers(db, id, generation));
         }
-        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1 WHERE id = ?2;");
+        if (won && !backfill) {
+            sqlite::Statement match(db, "SELECT gamemode FROM Matches WHERE session_id = ?1 AND match_guid = ?2;");
+            match.Bind(1, id);
+            match.Bind(2, guid);
+            if (!match.Step()) return false;
+            const auto mode = match.Get<std::string>(0);
+            if (GamemodeUtils::IsTrackedCompetitiveMode(mode)) {
+                auto& data = totals["gamemodes"][mode];
+                if (!data.is_object()) data = Json::object();
+                const char* field = *won ? "wins" : "losses";
+                data[field] = data.value(field, 0) + 1;
+                data["total"] = data.value("total", 0) + 1;
+            }
+        }
+        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = wins + ?3, losses = losses + ?4 WHERE id = ?2;");
         update.Bind(1, totals.dump());
         update.Bind(2, id);
+        update.Bind(3, won && *won && !backfill ? 1 : 0);
+        update.Bind(4, won && !*won && !backfill ? 1 : 0);
         update.Execute();
-        if (confirmed && backfill) return RecomputeBackfillSession(db, id, account, true);
+        if (won && backfill) return RecomputeBackfillSession(db, id, account, true);
         return true;
     }
 

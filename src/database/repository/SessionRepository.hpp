@@ -22,7 +22,7 @@ namespace database::repository {
         static bool UpdateSession(sqlite::Connection& db, const SessionRecap& recap,
                                   std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration);
         static bool ResolveRatingMember(sqlite::Connection& db, const std::string& generation, const std::string& guid,
-                                        bool confirmed, bool reconstruct);
+                                        std::optional<bool> won, bool reconstruct);
 
         static std::vector<SessionRecap> ListSessions(sqlite::Connection& db, const std::string& account, int offset = 0, int limit = 50);
         static SessionRecap GetSession(sqlite::Connection& db, int64_t id);
