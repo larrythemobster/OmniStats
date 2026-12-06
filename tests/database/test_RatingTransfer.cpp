@@ -65,3 +65,31 @@ TEST(RatingTransfer, MergeArchivesV13AndV14RowsWithoutRetaggingExistingRatings) 
         EXPECT_FALSE(resident.Step());
     }
 }
+
+TEST(RatingTransfer, MergeKeepsUnknownOutcomesNullAndSkipsDuplicateGuidlessRows) {
+    TempDirectory files;
+    const auto path = (files.path / "source.db").string();
+    {
+        DatabaseManager source;
+        ASSERT_TRUE(source.Initialize(path));
+        Connection db(source.GetRawDb(), false);
+        db.Execute(R"(
+            INSERT INTO Matches(timestamp, arena, our_score, their_score, win, result_pending)
+            VALUES ('2025-12-01 10:00:00', 'DFH Stadium', 2, 2, NULL, 1);
+        )");
+    }
+    DatabaseManager target;
+    ASSERT_TRUE(target.Initialize(":memory:"));
+    ASSERT_EQ(target.MergeDatabase(path).matchesImported, 1);
+    Connection db(target.GetRawDb(), false);
+    {
+        Statement imported(db, "SELECT win, result_pending FROM Matches;");
+        ASSERT_TRUE(imported.Step());
+        EXPECT_TRUE(imported.IsNull(0));
+        EXPECT_EQ(imported.Get<int>(1), 1);
+    }
+    const auto repeated = target.MergeDatabase(path);
+    ASSERT_TRUE(repeated.success) << repeated.error;
+    EXPECT_EQ(repeated.matchesImported, 0);
+    EXPECT_EQ(repeated.matchesSkipped, 1);
+}

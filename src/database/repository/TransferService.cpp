@@ -798,7 +798,7 @@ namespace database::repository {
             sqlite::Statement checkGuidStmt(db, checkGuidSql);
 
             const char* checkFallbackSql =
-                "SELECT id FROM Matches WHERE timestamp = ? AND arena = ? AND our_score = ? AND their_score = ? AND win = ? LIMIT 1;";
+                "SELECT id FROM Matches WHERE timestamp = ? AND arena = ? AND our_score = ? AND their_score = ? AND win IS ? LIMIT 1;";
             sqlite::Statement checkFallbackStmt(db, checkFallbackSql);
 
             // Merge only legacy rating fields; archived matches must not inherit native attribution or resume authority.
@@ -882,7 +882,7 @@ namespace database::repository {
                 std::string arena = selectMatchesStmt.Get<std::string>(2);
                 int ourScore = selectMatchesStmt.Get<int>(3);
                 int theirScore = selectMatchesStmt.Get<int>(4);
-                int win = selectMatchesStmt.Get<int>(5);
+                const auto win = selectMatchesStmt.Get<std::optional<int>>(5);
                 std::string matchGuid = selectMatchesStmt.Get<std::string>(6);
                 bool playlistNull = selectMatchesStmt.IsNull(7);
                 int playlistId = playlistNull ? 0 : selectMatchesStmt.Get<int>(7);
