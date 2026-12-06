@@ -619,32 +619,6 @@ TEST(MmrServiceProfileTotalsTest, ExtractsOverviewWins) {
     EXPECT_EQ(totals.totalWins, 60);
 }
 
-TEST(MmrServicePostMatchTest, UsesMatchCountsAsThePublicationVersion) {
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(1200, 1200, 50, 50));
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(1200, 1209, 50, 50));
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(1200, 0, 50, 51));
-    EXPECT_FALSE(MmrReconciler::IsPostMatchMmrStale(1200, 1209, 50, 51));
-    EXPECT_FALSE(MmrReconciler::IsPostMatchMmrStale(1200, 1200, 50, 51));
-    EXPECT_FALSE(MmrReconciler::IsPostMatchMmrStale(1200, 1218, 50, 52));
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(1200, 1200, 0, 0));
-    EXPECT_FALSE(MmrReconciler::IsPostMatchMmrStale(1200, 1200, 0, 1));
-}
-
-TEST(MmrServicePostMatchTest, FallsBackToRatingOnlyWithoutMatchCounts) {
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(1200, 1200, -1, -1));
-    EXPECT_FALSE(MmrReconciler::IsPostMatchMmrStale(1200, 1209, -1, -1));
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(1200, 1200, 50, -1));
-    EXPECT_FALSE(MmrReconciler::IsPostMatchMmrStale(1200, 1209, 50, -1));
-    EXPECT_TRUE(MmrReconciler::IsPostMatchMmrStale(0, 1200, -1, -1));
-}
-
-TEST(MmrServicePostMatchTest, CountsCumulativePublishedMatches) {
-    EXPECT_EQ(MmrReconciler::CoveredPendingMatchCount(50, 51, 3), 1u);
-    EXPECT_EQ(MmrReconciler::CoveredPendingMatchCount(50, 52, 3), 2u);
-    EXPECT_EQ(MmrReconciler::CoveredPendingMatchCount(50, 50, 3), 0u);
-    EXPECT_EQ(MmrReconciler::CoveredPendingMatchCount(0, 1, 1), 1u);
-}
-
 TEST(MmrServicePostMatchTest, UsesPlaylistHistoryInsteadOfIncorrectBestMmrFallback) {
     EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(788, false, {630.0f}), 630);
     EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(788, false, {}), 788);

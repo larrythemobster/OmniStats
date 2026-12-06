@@ -30,13 +30,10 @@ namespace MmrPublisher {
         std::string playlist;
         uint64_t sessionGeneration = 0;
         std::vector<ReconciledMatchUpdate> updates;
-        bool hasRecapUpdate = false;
-        int recapLatestMmr = 0;
         int currentSessionSeedMmr = 0;
         bool shouldUpdatePreMatchSnapshots = false;
         int fetchedMatches = -1;
         std::unordered_set<std::string> protectedSnapshotGuids;
-        std::unordered_set<uint64_t> pendingSessionGenerations;
     };
 
     struct ProvisionalPublication {
@@ -48,7 +45,7 @@ namespace MmrPublisher {
         int sessionStartMmr = 0;
         int matchesPlayed = -1;
         bool won = false;
-        bool replaceExisting = false;
+        bool outcomePending = false;
     };
 
     bool PublishCachedLocalRoster(MatchState& match, const std::string& primaryId, uint64_t sessionGeneration,

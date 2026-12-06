@@ -303,3 +303,22 @@ TEST(MmrReconcilerTest, VoidedDestroyedMatchDoesNotConsumeNextObservedBoundary) 
     EXPECT_EQ(reply.span[0].attribution.post.mmr, 1209);
     EXPECT_TRUE(reply.confirmations.empty());
 }
+
+TEST(MmrReconcilerTest, MoreProviderMatchesThanLocalGamesClosesTheGapWithoutAPost) {
+    MmrReconciler reconciler;
+    reconciler.EnqueuePostMatch("Steam|123", "old", "2v2", 1200, 50, true, true, 1, {"Tracker", 11}, 1, 2);
+    reconciler.SetCapture("old", MatchRatingCapture{"session", 1});
+    const auto jump = reconciler.ReconcileTrackerResponse(MakeRequest("old"), 1227, 53, {}, 1,
+                                                          "Steam|123", false, true, nullptr, {"Tracker", 11}, 3);
+    ASSERT_EQ(jump.span.size(), 1u);
+    EXPECT_EQ(jump.span.front().attribution.coverage, database::repository::RatingCoverage::ClosedGap);
+    EXPECT_FALSE(jump.span.front().attribution.post.mmr);
+    reconciler.EnqueuePostMatch("Steam|123", "next", "2v2", 1227, 53, true, false, 1, {"Tracker", 11}, 4, 5);
+    reconciler.SetCapture("next", MatchRatingCapture{"session", 2});
+    const auto fresh = reconciler.ReconcileTrackerResponse(MakeRequest("next"), 1218, 54, {}, 1,
+                                                           "Steam|123", false, true, nullptr, {"Tracker", 11}, 6);
+    ASSERT_EQ(fresh.span.size(), 1u);
+    EXPECT_NE(fresh.span.front().attribution.segment, jump.span.front().attribution.segment);
+    EXPECT_EQ(fresh.span.front().attribution.pre.mmr, 1227);
+    EXPECT_EQ(fresh.span.front().attribution.post.mmr, 1218);
+}

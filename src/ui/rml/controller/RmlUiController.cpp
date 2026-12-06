@@ -524,29 +524,32 @@ void RmlUiController::SnapshotState() {
         if (graphHistory) {
             for (const auto& [playlist, history] : graphHistory->playlists) {
                 auto& graph = m_snap.playlistGraphs[playlist];
-                graph.samples = history.samples;
                 graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
                 graph.openingInSamples = history.initialMmr && !history.samples.empty() &&
                                          history.samples.front() == graph.baseline &&
                                          (history.matches.empty() || history.matches.front().historyIndex != 0);
-                graph.estimated.assign(graph.samples.size(), false);
-                graph.covered.assign(graph.samples.size(), false);
-                graph.breakBefore.assign(graph.samples.size(), !history.matches.empty());
-                graph.matchDelta.resize(graph.samples.size());
-                graph.deltaEstimated.assign(graph.samples.size(), false);
+                graph.samples.reserve(history.samples.size());
+                auto next = history.matches.begin();
                 const SessionMmrPoint* previous = nullptr;
-                for (const auto& point : history.matches) {
-                    const auto i = point.historyIndex;
-                    if (i >= graph.samples.size()) continue;
-                    graph.estimated[i] = point.valueEstimated;
-                    graph.covered[i] = point.trackerCovered;
-                    graph.matchDelta[i] = point.matchDelta;
-                    graph.deltaEstimated[i] = point.deltaEstimated;
-                    graph.breakBefore[i] = previous
-                                               ? !point.ordinal || !previous->ordinal || point.segment != previous->segment ||
-                                                     *point.ordinal != *previous->ordinal + 1
-                                               : !point.matchDelta || point.mmr - *point.matchDelta != graph.baseline;
-                    previous = &point;
+                bool gap = false;
+                for (size_t i = 0; i < history.samples.size(); ++i) {
+                    const auto* point = next != history.matches.end() && next->historyIndex == i ? &*next++ : nullptr;
+                    if (point && point->outcomePending) {
+                        gap = true;
+                        continue;
+                    }
+                    graph.samples.push_back(history.samples[i]);
+                    graph.estimated.push_back(point && point->valueEstimated);
+                    graph.covered.push_back(point && point->trackerCovered);
+                    graph.matchDelta.push_back(point ? point->matchDelta : std::nullopt);
+                    graph.deltaEstimated.push_back(point && point->deltaEstimated);
+                    const bool broken = gap || (point && (previous
+                                                              ? !point->ordinal || !previous->ordinal || point->segment != previous->segment ||
+                                                                    *point->ordinal != *previous->ordinal + 1
+                                                              : !point->matchDelta || point->mmr - *point->matchDelta != graph.baseline));
+                    graph.breakBefore.push_back(broken);
+                    previous = point;
+                    gap = false;
                 }
             }
         }

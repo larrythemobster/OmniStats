@@ -75,6 +75,7 @@ struct SessionMmrPoint {
     bool deltaEstimated = false;
     std::optional<std::string> segment;
     std::optional<int64_t> ordinal;
+    bool outcomePending = false;
 };
 
 struct LocalPreMatchMmrSnapshot {

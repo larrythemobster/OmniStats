@@ -94,17 +94,12 @@ namespace MmrPublisher {
                 }
                 if (req.reason == MMRRequestReason::PostMatch && playlistName == req.playlist) continue;
 
-                auto& playlistHistory = data.playlists[playlistName];
-                if (playlistHistory.samples.empty() && !playlistHistory.initialMmr) {
-                    const auto gmIt = match.sessionGamemodes.find(playlistName);
-                    const bool matchesPlayedInPlaylist = gmIt != match.sessionGamemodes.end() && gmIt->second.total > 0;
-                    if (!matchesPlayedInPlaylist) {
-                        playlistHistory.initialMmr = fetchedMmr;
-                    }
-                }
-                if (playlistHistory.samples.empty() || static_cast<int>(std::lround(playlistHistory.samples.back())) != fetchedMmr) {
-                    playlistHistory.samples.push_back(static_cast<float>(fetchedMmr));
-                }
+                const auto gm = match.sessionGamemodes.find(playlistName);
+                if (gm != match.sessionGamemodes.end() && gm->second.total > 0) continue;
+                auto& history = data.playlists[playlistName];
+                if (!history.samples.empty() || history.initialMmr) continue;
+                history.initialMmr = fetchedMmr;
+                history.samples.push_back(static_cast<float>(fetchedMmr));
             }
             match.SyncSessionMmrChange();
             match.PublishMmrHistory();
@@ -155,7 +150,9 @@ namespace MmrPublisher {
     void PublishProvisionalPoint(MatchState& match, const ProvisionalPublication& pub) {
         if (pub.sessionGeneration != match.sessionGeneration) return;
         auto& history = HistoryFor(match, pub.primaryId).playlists[pub.playlist];
-        if (!history.RecordMatchPoint(SessionMmrPoint{.matchGuid = pub.matchGuid, .mmr = pub.provisionalMmr, .trackerMatchesPlayed = pub.matchesPlayed, .trackerCovered = false, .valueEstimated = true}, pub.sessionStartMmr)) return;
+        if (!history.RecordMatchPoint(SessionMmrPoint{
+                                          .matchGuid = pub.matchGuid, .mmr = pub.provisionalMmr, .trackerMatchesPlayed = pub.matchesPlayed, .trackerCovered = false, .valueEstimated = true, .outcomePending = pub.outcomePending},
+                                      pub.sessionStartMmr)) return;
         if (pub.primaryId == match.myPrimaryId) match.SyncSessionMmrChange();
         match.PublishMmrHistory();
     }

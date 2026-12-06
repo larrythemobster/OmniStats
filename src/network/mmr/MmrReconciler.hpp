@@ -111,8 +111,6 @@ class MmrReconciler {
         return m_completedPostMatchGuids.count(matchGuid) > 0;
     }
 
-    static bool IsPostMatchMmrStale(int previousMmr, int fetchedMmr, int previousMatches = -1, int fetchedMatches = -1);
-    static size_t CoveredPendingMatchCount(int oldestPreviousMatches, int fetchedMatches, size_t pendingCount);
     static int ResolvePostMatchBaseline(int requestedPreviousMmr, bool previousMmrIsPlaylistSpecific, const std::vector<float>& recentHistory);
     static int EstimatePostMatchMmr(int previousMmr, bool won, const std::vector<float>& recentHistory);
 

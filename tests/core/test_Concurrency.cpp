@@ -27,7 +27,8 @@ TEST(LiveMatchStoreTest, SessionMmrSnapshotKeepsItsSeriesAndTotalsAcrossIdentity
     EXPECT_TRUE(before->sessionMmr->playlists.empty());
     EXPECT_EQ(previous->myPrimaryId, "player");
     EXPECT_EQ(previous->sessionMmr->mmrOwnerPrimaryId, "player");
-    EXPECT_EQ(previous->sessionMmr->playlists.at("2v2").samples, (std::vector<float>{1200.0f, 1210.0f}));
+    EXPECT_EQ(previous->sessionMmr->playlists.at("2v2").samples, (std::vector<float>{1200.0f}));
+    EXPECT_EQ(previous->roster.at("player").playlists.at("2v2"), 1210);
     ASSERT_TRUE(previous->sessionTotals.rating);
     EXPECT_EQ(previous->sessionTotals.rating->ranked.status, SessionRating::Status::NoRatedMatches);
     EXPECT_EQ(current->myPrimaryId, "other");

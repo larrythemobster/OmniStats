@@ -8,6 +8,7 @@ TEST_F(RmlUiControllerStateTest, SessionLedgerGraphUsesOwnDeltaAndBreaksAtSegmen
         graph.RecordMatchPoint({.matchGuid = "a", .mmr = 1209, .trackerCovered = true, .matchDelta = 9, .deltaEstimated = true, .segment = "before", .ordinal = 1}, 0);
         graph.RecordMatchPoint({.matchGuid = "b", .mmr = 900, .trackerCovered = true, .valueEstimated = false, .matchDelta = -7, .segment = "after", .ordinal = 1}, 0);
         graph.RecordMatchPoint({.matchGuid = "c", .mmr = 891}, 0);
+        graph.RecordMatchPoint({.matchGuid = "pending-outcome", .mmr = 777, .outcomePending = true}, 0);
         match.PublishMmrHistory();
     });
     RmlUiController controller(state, nullptr);
@@ -17,5 +18,6 @@ TEST_F(RmlUiControllerStateTest, SessionLedgerGraphUsesOwnDeltaAndBreaksAtSegmen
     EXPECT_NE(html.find("900 MMR (-7)"), std::string::npos);
     EXPECT_EQ(html.find("900 MMR (-309)"), std::string::npos);
     EXPECT_NE(html.find("estimated MMR, awaiting confirmation"), std::string::npos);
+    EXPECT_EQ(html.find("777 MMR"), std::string::npos);
     EXPECT_EQ(html.find("class='graph-polyline'"), std::string::npos);
 }
