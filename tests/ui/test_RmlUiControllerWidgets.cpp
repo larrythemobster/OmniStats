@@ -132,7 +132,7 @@ TEST(RmlUiControllerWidgets, RecentCardsUseMatchOwnedDeltas) {
     };
     const auto html = RenderPreviousGamesImpl(true, snap, ConfigData{});
     EXPECT_NE(html.find("1230 (+10)"), std::string::npos);
-    EXPECT_NE(html.find("~1239 (~+9)"), std::string::npos);
+    EXPECT_NE(html.find("~1239 (+9)"), std::string::npos);
     EXPECT_NE(html.find("1300</div>"), std::string::npos);
     EXPECT_NE(html.find("1190 (-10)<span class='tooltip-bubble'>Recorded by older versions"), std::string::npos);
     EXPECT_NE(html.find("1300 (+0)"), std::string::npos);

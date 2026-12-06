@@ -48,13 +48,15 @@ std::string RenderPreviousGamesImpl(bool includeHeading, const RmlRenderSnapshot
             if (!match.pendingTrackerConfirmation && match.matchId > 0) out << " data-match-id='" << match.matchId << "'";
             if (!match.matchGuid.empty()) out << " data-match-guid='" << Escape(match.matchGuid) << "'";
             const bool legacy = !match.pendingTrackerConfirmation && match.mmrStatus == HistoryRatingStatus::Legacy && match.mmr > 0;
+            const bool postEstimated = !legacy && match.mmrEstimated && match.mmr > 0;
             out << ">"
                 << "<div class='match-mode'>" << Escape(playlist) << "</div>"
                 << "<div class='match-score'>" << match.ourScore << '-' << match.theirScore << "</div>"
                 << "<div class='match-mmr" << (legacy ? " tooltip-host" : "") << "'>"
-                << (match.pendingTrackerConfirmation ? "Pending" : (match.mmr > 0 ? std::string(!legacy && match.mmrEstimated ? "~" : "") + std::to_string(match.mmr) : "--"));
+                << (match.pendingTrackerConfirmation ? "Pending" : (match.mmr > 0 ? std::string(postEstimated ? "~" : "") + std::to_string(match.mmr) : "--"));
             if (!match.pendingTrackerConfirmation && match.mmrDelta) {
-                out << " (" << (match.mmrDeltaStatus == HistoryRatingStatus::Estimated ? "~" : "")
+                // An estimated post already marks its delta estimated.
+                out << " (" << (!postEstimated && match.mmrDeltaStatus == HistoryRatingStatus::Estimated ? "~" : "")
                     << (*match.mmrDelta >= 0 ? "+" : "") << *match.mmrDelta << ')';
             }
             if (legacy) out << "<span class='tooltip-bubble'>Recorded by older versions</span>";

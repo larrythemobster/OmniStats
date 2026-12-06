@@ -1203,7 +1203,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .match-header .match-mode, .match-header .match-score, .match-header .match-mmr, .match-header .match-time { color: #707987; font-family: "Inter"; }
 .match-mode { width: 28%; flex: 0 0 28%; color: #9da6b3; padding-left: 6dp; text-align: left; }
 .match-score { width: 24%; flex: 0 0 24%; text-align: center; font-family: "JetBrains Mono"; }
-.match-mmr { width: 24%; flex: 0 0 24%; text-align: center; font-family: "JetBrains Mono"; }
+.match-mmr { width: 24%; flex: 0 0 24%; text-align: center; font-family: "JetBrains Mono"; white-space: nowrap; }
 .match-time { width: 24%; flex: 0 0 24%; text-align: right; padding-right: 6dp; color: #707987; font-size: 11dp; }
 .match-data { min-height: 29dp; border-top: 0; }
 .match-data.match-even { background-color: #15151599; }

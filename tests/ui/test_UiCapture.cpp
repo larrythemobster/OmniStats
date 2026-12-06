@@ -348,7 +348,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         ASSERT_NE(find(estimated), nullptr);
         ASSERT_NE(find(unknown), nullptr);
         EXPECT_EQ(find(observed)->GetInnerRML(), "1271 (+11)");
-        EXPECT_EQ(find(estimated)->GetInnerRML(), "~1281 (~+10)");
+        EXPECT_EQ(find(estimated)->GetInnerRML(), "~1281 (+10)");
         EXPECT_EQ(find(unknown)->GetInnerRML(), "--");
         EXPECT_EQ(find(pending)->GetInnerRML(), "Pending");
         if (captureOverlay) {
