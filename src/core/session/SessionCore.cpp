@@ -23,6 +23,7 @@ SessionCore::SessionCore(SessionState& state, MmrTimings timings) : m_state(stat
         run[2 * i] = hex[bytes[i] >> 4];
         run[2 * i + 1] = hex[bytes[i] & 15];
     }
+    m_state.liveMatch->Update([](MatchState& match) { match.SyncSessionMmrChange(); });
 }
 
 SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {

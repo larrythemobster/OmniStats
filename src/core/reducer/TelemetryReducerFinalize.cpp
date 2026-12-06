@@ -359,7 +359,9 @@ namespace TelemetryReducerDetail {
                         .localPlayerDisappeared = disappeared,
                         .explicitLocalForfeit = pendingMatch.explicitLocalForfeit,
                         .destroyedAtUnixMs = destroyedAtMs,
-                        .validCompetitiveMatch = true};
+                        .validCompetitiveMatch = true,
+                        .counterScope = std::move(refresh.counterScope),
+                        .previousRankAtMs = refresh.previousRankAtMs};
 
                     SessionMatchSummary pendingSummary;
                     pendingSummary.account = refresh.primaryId;

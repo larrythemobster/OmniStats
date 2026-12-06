@@ -196,6 +196,14 @@
         "mmr_estimated": 1,
         "name": "Hero",
         "primary_id": "steam|76561198000000001",
+        "rating": {
+          "coverage": 0,
+          "post_count": null,
+          "post_mmr": null,
+          "post_state": 0,
+          "pre_mmr": 1200,
+          "pre_state": 1
+        },
         "team": 0
       },
       {

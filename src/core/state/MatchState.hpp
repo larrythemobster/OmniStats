@@ -71,6 +71,7 @@ struct MatchState : MatchSnapshotData, MatchLedger {
         int64_t endMs = 0;
     };
     SessionMmrHistory mmrHistory;
+    std::vector<SessionRating::Member> ratingMembers;
 
     void PublishMmrHistory();
     void SelectLocalIdentity(const std::string& primaryId);

@@ -53,13 +53,6 @@ void MatchState::AddPendingMatchNotice(SessionMatchSummary match) {
 bool MatchState::StartNewSession(int64_t endedAtUnix) {
     const bool captureRecap = sessionTotals.wins + sessionTotals.losses > 0;
     if (captureRecap) {
-        auto matchGuids = std::move(sessionMatchGuids);
-        for (const auto& [playlist, history] : mmrHistory.playlists) {
-            for (const auto& point : history.matches) {
-                if (!point.matchGuid.empty() && std::find(matchGuids.begin(), matchGuids.end(), point.matchGuid) == matchGuids.end())
-                    matchGuids.push_back(point.matchGuid);
-            }
-        }
         const auto& account = myPrimaryId.empty() ? mmrHistory.mmrOwnerPrimaryId : myPrimaryId;
         const int64_t startedAt = sessionStartedAtUnix > 0 ? (std::min)(sessionStartedAtUnix, endedAtUnix) : 0;
         lastSessionRecap = {
@@ -74,11 +67,14 @@ bool MatchState::StartNewSession(int64_t endedAtUnix) {
             .account = account,
             .startedAtUnix = startedAt,
             .source = "live",
-            .matchGuids = std::move(matchGuids)};
+            .matchGuids = std::move(sessionMatchGuids),
+            .ratingGeneration = ratingRun.empty() ? std::string{} : ratingRun + ":" + std::to_string(sessionGeneration),
+            .ratingMembers = std::move(ratingMembers)};
     }
 
     static_cast<MatchSessionState&>(*this) = {};
     sessionGeneration++;
+    ratingMembers.clear();
     mmrHistory.ResetSessionMmr();
     PublishMmrHistory();
     return captureRecap;

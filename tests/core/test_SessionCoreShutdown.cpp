@@ -174,7 +174,7 @@ TEST(SessionCoreShutdown, StaleResultWithRetriesDoesNotEstimateDuringDrain) {
     const auto history = state.liveMatch->GetSnapshot()->sessionMmr;
     const auto drained = process(PostMatchResult{*ended.fetchPostMatch, 1200, 50, NormalizedProfileResult{}}, true);
     EXPECT_FALSE(drained.retryPostMatch);
-    EXPECT_TRUE(drained.ratingUpdates.empty());
+    EXPECT_TRUE(drained.ratingSpans.empty());
     EXPECT_FALSE(drained.updateSession);
     EXPECT_EQ(state.liveMatch->GetSnapshot()->sessionMmr, history);
 }

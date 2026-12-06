@@ -18,6 +18,9 @@ struct PostMatchMmrRefresh {
     bool previousMmrIsPlaylistSpecific = false;
     bool won = false;
     bool provisionalImmediately = false;
+    RankCounterScope counterScope;
+    int64_t previousRankAtMs = 0;
+    int64_t endedAtUnixMs = 0;
 };
 
 struct PendingDestroyedMatchMmrRefresh {
@@ -34,6 +37,8 @@ struct PendingDestroyedMatchMmrRefresh {
     bool explicitLocalForfeit = false;
     int64_t destroyedAtUnixMs = 0;
     bool validCompetitiveMatch = false;
+    RankCounterScope counterScope;
+    int64_t previousRankAtMs = 0;
 };
 
 struct ResolvedDestroyedMatch {
@@ -41,17 +46,9 @@ struct ResolvedDestroyedMatch {
     bool won = false;
 };
 
-struct MatchRatingUpdate {
-    std::string matchGuid;
-    std::string primaryId;
-    int mmr = 0;
-    bool estimated = false;
-};
-
 struct DestroyedMatchConfirmed {
     std::string matchGuid;
     bool won = false;
-    std::vector<MatchRatingUpdate> ratingUpdates;
 };
 
 struct RetryPostMatch {
@@ -80,10 +77,10 @@ struct SideEffects {
     std::vector<MatchSaveSnapshot> additionalMatchSaves;
     std::optional<MatchSaveSnapshot> provisionalSaveSnapshot;
     std::optional<SessionRecap> persistSession;
+    std::vector<std::vector<MatchRatingWrite>> ratingSpans;
     // Unix time at which a new match lifecycle started; closes the session if it went inactive.
     std::optional<int64_t> closeSessionIfInactiveAtUnix;
     std::optional<SessionRecap> updateSession;
-    std::vector<MatchRatingUpdate> ratingUpdates;
     std::optional<ConfirmedLocalAccount> confirmedLocalAccount;
     // Identity changes: the saved local id (empty clears it) and the account whose MMR history is shown.
     std::optional<std::string> persistLocalPrimaryId;

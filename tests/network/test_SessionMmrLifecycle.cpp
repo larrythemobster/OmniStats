@@ -59,6 +59,7 @@ namespace {
             for (const auto& [playlist, rating] : playlists) {
                 profile.playlistMMRs[playlist] = rating.mmr;
                 profile.playlistMatches[playlist] = rating.matches;
+                profile.counterBuckets[playlist] = TrackerScope(playlist).bucket;
                 profile.bestMmr = (std::max)(profile.bestMmr, rating.mmr);
             }
             core->Process({ProfileResult{std::move(req), std::move(profile)}, SessionTimestamp::Now()});
@@ -68,6 +69,7 @@ namespace {
                           Rating pre, const std::string& primaryId = kMe) {
             SideEffects effects;
             effects.postMatchMmrRefresh = PostMatchMmrRefresh{primaryId, "Player", guid, playlist, pre.mmr, pre.matches, pre.mmr > 0, won};
+            SeedTrackerBoundary(*effects.postMatchMmrRefresh);
             ranks->Prepare(std::move(effects));
         }
 
@@ -485,8 +487,20 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
             ms.lastMatchEndedAtUnix = tsSec;
             ms.sessionMatchGuids.push_back(guid);
         });
-        db->SaveMatch(snap, std::nullopt);
-        PlayMatch(guid, "2v2", won, pre, post);
+        state->liveMatch->Update([&](MatchState& ms) {
+            snap.ratingCapture = MatchRatingCapture{ms.ratingRun + ":" + std::to_string(ms.sessionGeneration),
+                                                    static_cast<int64_t>(ms.sessionMatchGuids.size())};
+        });
+        SideEffects effects;
+        effects.saveMatch = true;
+        effects.saveSnapshot = std::move(snap);
+        effects.postMatchMmrRefresh = PostMatchMmrRefresh{kMe, "Player", guid, "2v2", pre.mmr, pre.matches, true, won};
+        SeedTrackerBoundary(*effects.postMatchMmrRefresh);
+        auto prepared = ranks->Prepare(std::move(effects));
+        db->SaveMatch(prepared.saveSnapshot, std::nullopt);
+        const auto confirmed = ranks->Reply(guid, post.mmr, post.matches);
+        ASSERT_EQ(confirmed.ratingSpans.size(), 1u);
+        ASSERT_TRUE(db->ApplyRatingSpan(confirmed.ratingSpans.front()));
     };
 
     saveAndPlay("s1-m1", true, {1200, 50}, {1210, 51}, 2, 1, 1700000100);

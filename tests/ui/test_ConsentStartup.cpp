@@ -125,7 +125,7 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     constexpr auto guid = "destroyed-before-app-shutdown";
     state->liveMatch->Update([&](MatchState& match) {
         match.myPrimaryId = account;
-        match.roster[account] = PlayerData{.primaryId = account, .name = "Hero", .team = 0, .playlists = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}};
+        match.roster[account] = PlayerData{.primaryId = account, .name = "Hero", .team = 0, .rankVerificationSource = "Tracker", .rankReceivedAtMs = 1, .playlists = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}, .rankCounterBuckets = {{"1v1", 10}}};
     });
     auto tracker = std::make_shared<CapturePostMatchRequest>();
     auto dispatched = tracker->dispatched.get_future();
@@ -139,7 +139,7 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     auto request = dispatched.get();
     ASSERT_EQ(request.previousMmr, 1200);
     ASSERT_EQ(request.previousMatches, 50);
-    ASSERT_TRUE(mailbox->Post(PostMatchResult{std::move(request), 1210, 51}));
+    ASSERT_TRUE(mailbox->Post(PostMatchResult{std::move(request), 1210, 51, {}, {"Tracker", 10}}));
     StartStatsClient(app);
     db->AsyncSetSetting("app-shutdown-barrier", "persisted");
     const auto started = std::chrono::steady_clock::now();
@@ -151,13 +151,18 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     EXPECT_EQ(mailbox->GetMetrics().messages[SessionMailbox::PostMatchResultType].count, 1u);
     EXPECT_EQ(db->GetSetting("app-shutdown-barrier"), "persisted");
     sqlite3_stmt* stmt = nullptr;
-    ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(), "SELECT mmr FROM MatchPlayers WHERE match_id = 1 AND primary_id = ?",
+    ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(), R"(
+        SELECT r.post_mmr, r.post_state FROM MatchRatingAttributions r
+        JOIN MatchPlayers p ON p.id = r.player_row_id JOIN Matches m ON m.id = p.match_id
+        WHERE p.primary_id = ? AND m.match_guid = 'destroyed-before-app-shutdown' AND m.result_pending = 0;
+    )",
                                  -1, &stmt, nullptr),
               SQLITE_OK);
     const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rating(stmt, sqlite3_finalize);
     sqlite3_bind_text(stmt, 1, account, -1, SQLITE_STATIC);
     ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
     EXPECT_EQ(sqlite3_column_int(stmt, 0), 1210);
+    EXPECT_EQ(sqlite3_column_int(stmt, 1), static_cast<int>(database::repository::RatingSideState::Observed));
     db->AsyncSetSetting("app-shutdown-barrier", "after-stop");
     EXPECT_EQ(db->GetSetting("app-shutdown-barrier"), "persisted");
 }

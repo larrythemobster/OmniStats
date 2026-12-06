@@ -856,6 +856,7 @@ TEST_F(TrackedAccountRefreshTest, PostMatchReconciliationIsUnaffectedByQueuedTra
     ScriptedRanks ranks(core, *state);
     SideEffects pending;
     pending.postMatchMmrRefresh = PostMatchMmrRefresh{"Steam|76561198000000123", "Me", "pm-guid", "2v2", 1200, 50, true, true};
+    SeedTrackerBoundary(*pending.postMatchMmrRefresh);
     ranks.Prepare(std::move(pending));
     ranks.Reply("pm-guid", 1209, 51);
 

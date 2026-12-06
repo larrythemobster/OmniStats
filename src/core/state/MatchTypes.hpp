@@ -27,6 +27,7 @@ struct PlayerData {
     std::map<std::string, int> playlists;             // MMR for each playlist: "1v1", "2v2", "3v3", extra modes, "best"
     std::map<std::string, std::string> playlistTiers; // Rank text for each playlist
     std::map<std::string, int> playlistMatches;       // Matches played for each playlist from Tracker.gg
+    std::map<std::string, int> rankCounterBuckets;
 
     // Per-match stats for this player (reset when roster is cleared on match start)
     int goals = 0;

@@ -1,5 +1,6 @@
 #include "network/mmr/MmrStatePublisher.hpp"
 #include "network/mmr/MmrTypes.hpp"
+#include "core/game/PlaylistMetadata.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,9 @@ namespace MmrPublisher {
         player.playlists = playlists;
         player.playlistTiers = profile.playlistTiers;
         player.playlistMatches = profile.playlistMatches;
-        player.rankReceivedAtMs = 0;
+        player.rankCounterBuckets = profile.counterBuckets;
+        player.rankVerificationSource = profile.rankVerificationSource;
+        player.rankReceivedAtMs = profile.receivedAtMs;
         player.mmr = profile.bestMmr;
         player.rankTier = profile.bestTier;
         if (profile.totalWins >= 0) player.totalWins = profile.totalWins;
@@ -40,7 +43,7 @@ namespace MmrPublisher {
                                                     [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
             if (hasPlaylistMmr) {
                 match.preMatchMmrByGuid.emplace(match.matchGuid, LocalPreMatchMmrSnapshot{
-                                                                     .playlistMmrs = playlists, .playlistMatches = profile.playlistMatches});
+                                                                     .playlistMmrs = playlists, .playlistMatches = profile.playlistMatches, .counterBuckets = profile.counterBuckets, .source = profile.rankVerificationSource, .receivedAtMs = profile.receivedAtMs});
             }
         }
         return true;
@@ -58,7 +61,7 @@ namespace MmrPublisher {
                                                     [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
             if (hasPlaylistMmr) {
                 match.preMatchMmrByGuid.emplace(match.matchGuid, LocalPreMatchMmrSnapshot{
-                                                                     .playlistMmrs = profile.playlistMMRs, .playlistMatches = profile.playlistMatches});
+                                                                     .playlistMmrs = profile.playlistMMRs, .playlistMatches = profile.playlistMatches, .counterBuckets = profile.counterBuckets, .source = profile.rankVerificationSource, .receivedAtMs = receivedAtMs});
             }
         }
         auto rosterIt = match.roster.find(req.primaryId);
@@ -74,6 +77,7 @@ namespace MmrPublisher {
             player.playlists = profile.playlistMMRs;
             player.playlistTiers = profile.playlistTiers;
             player.playlistMatches = profile.playlistMatches;
+            player.rankCounterBuckets = profile.counterBuckets;
             if (profile.totalWins >= 0) player.totalWins = profile.totalWins;
             player.rankVerificationSource = profile.rankVerificationSource;
             player.rankReceivedAtMs = receivedAtMs;
@@ -107,28 +111,21 @@ namespace MmrPublisher {
         }
     }
 
-    std::optional<SessionRecap> PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub) {
-        std::optional<SessionRecap> updatedRecap;
+    void PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub) {
         const uint64_t currentSessionGeneration = match.sessionGeneration;
         const std::string& myPrimaryId = match.myPrimaryId;
         auto& history = HistoryFor(match, pub.primaryId).playlists[pub.playlist];
 
         for (const auto& update : pub.updates) {
             if (update.sessionGeneration != currentSessionGeneration) continue;
-            history.RecordMatchPoint(SessionMmrPoint{.matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated}, update.sessionStartMmr);
+            const auto& row = update.attribution;
+            const auto delta = row.pre.mmr && row.post.mmr ? std::optional{*row.post.mmr - *row.pre.mmr} : std::nullopt;
+            history.RecordMatchPoint(SessionMmrPoint{
+                                         .matchGuid = update.matchGuid, .mmr = update.mmr, .trackerMatchesPlayed = update.matchesPlayed, .trackerCovered = true, .valueEstimated = update.valueEstimated, .matchDelta = delta, .deltaEstimated = row.pre.state == database::repository::RatingSideState::Estimated || update.valueEstimated, .segment = row.segment, .ordinal = row.ordinal},
+                                     update.sessionStartMmr);
         }
 
-        int seedMmr = pub.currentSessionSeedMmr;
-        if (pub.sessionGeneration != currentSessionGeneration) {
-            seedMmr = 0;
-            const bool pendingPreviousSession = std::any_of(
-                pub.pendingSessionGenerations.begin(), pub.pendingSessionGenerations.end(),
-                [&](uint64_t generation) { return generation != currentSessionGeneration; });
-            if (!pendingPreviousSession && !pub.updates.empty() &&
-                pub.updates.back().sessionGeneration != currentSessionGeneration) {
-                seedMmr = pub.updates.back().mmr;
-            }
-        }
+        const int seedMmr = pub.currentSessionSeedMmr;
         if (seedMmr > 0 && history.samples.empty() && !history.initialMmr) {
             history.initialMmr = seedMmr;
             history.samples.push_back(static_cast<float>(seedMmr));
@@ -150,25 +147,29 @@ namespace MmrPublisher {
                 recap.totals.mmrChangeByPlaylist[pub.playlist] = recapLatestMmr - recapInitialIt->second;
                 recap.totals.totalMmrChange = static_cast<float>(
                     CalculateTrackedSessionMmrChange(recap.totals.mmrChangeByPlaylist));
-                updatedRecap = recap;
                 match.lastSessionRecap = recap;
             }
         }
 
         if (pub.shouldUpdatePreMatchSnapshots && pub.fetchedMatches >= 0 &&
-            match.inMatch && !match.matchFinalized && pub.primaryId == match.myPrimaryId) {
+            match.inMatch && !match.matchFinalized && pub.primaryId == match.myPrimaryId &&
+            PlaylistMetadata::MmrKey(match.playlistId) == pub.playlist) {
             for (auto& [snapshotGuid, baseline] : match.preMatchMmrByGuid) {
-                if (pub.protectedSnapshotGuids.count(snapshotGuid)) continue;
+                if (snapshotGuid != match.matchGuid || pub.protectedSnapshotGuids.count(snapshotGuid)) continue;
                 auto matchesIt = baseline.playlistMatches.find(pub.playlist);
-                if (matchesIt == baseline.playlistMatches.end() || matchesIt->second < 0 ||
-                    matchesIt->second >= pub.fetchedMatches) continue;
+                const auto& post = pub.updates.back().attribution.post;
+                if (matchesIt == baseline.playlistMatches.end() || !post.evidence ||
+                    baseline.source != post.evidence->source ||
+                    (matchesIt->second != pub.fetchedMatches && matchesIt->second != pub.fetchedMatches - 1)) continue;
+                const auto bucket = baseline.counterBuckets.find(pub.playlist);
+                if (bucket == baseline.counterBuckets.end() || std::to_string(bucket->second) != post.evidence->scope) continue;
                 matchesIt->second = pub.fetchedMatches;
-                baseline.playlistMmrs[pub.playlist] = pub.updates.empty() ? 0 : pub.updates.back().mmr;
+                baseline.receivedAtMs = post.evidence->receivedAtMs;
+                baseline.playlistMmrs[pub.playlist] = *post.mmr;
             }
         }
         if (pub.primaryId == myPrimaryId) match.SyncSessionMmrChange();
         match.PublishMmrHistory();
-        return updatedRecap;
     }
 
     void PublishProvisionalPoint(MatchState& match, const ProvisionalPublication& pub) {

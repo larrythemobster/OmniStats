@@ -23,8 +23,8 @@ class SessionCore {
     SideEffects ApplyPostMatchResult(PostMatchResult result, const ReducerContext& context, bool draining);
     void ApplyProfileResult(MMRRequest request, NormalizedProfileResult profile, const ReducerContext& context,
                             SideEffects& effects);
-    bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches, bool finalPass,
-                   const ReducerContext& context, SideEffects& effects);
+    bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches,
+                   const RankCounterScope& scope, bool finalPass, const ReducerContext& context, SideEffects& effects);
     bool PrepareEffects(MatchState& match, SideEffects& effects);
 
     SessionState& m_state;

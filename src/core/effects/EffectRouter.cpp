@@ -64,7 +64,8 @@ void EffectRouter::Route(SideEffects&& effects,
         for (const auto& [pid, name] : effects.fetchMmrQueue)
             mmrFetcher->Enqueue(pid, name);
     }
-    if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot || effects.updateSession)) {
+    if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot ||
+                      effects.updateSession || !effects.ratingSpans.empty())) {
         const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;
         const auto prepareSession = [&](SessionRecap& recap) {
             auto context = CaptureSessionBackfill(live.get());
@@ -79,6 +80,12 @@ void EffectRouter::Route(SideEffects&& effects,
         const auto saveMatch = [&](MatchSaveSnapshot snapshot) {
             const EffectTimer timer(timings, SaveMatch);
             const auto& guid = snapshot.matchGuid;
+            const bool confirmedInSpan = std::any_of(effects.ratingSpans.begin(), effects.ratingSpans.end(), [&](const auto& span) {
+                return std::any_of(span.begin(), span.end(), [&](const auto& write) {
+                    return write.matchGuid == guid && write.confirmedWin.has_value();
+                });
+            });
+            if (confirmedInSpan) return;
             const auto contains = [&](const auto& guids) {
                 return std::find(guids.rbegin(), guids.rend(), guid) != guids.rend();
             };
@@ -96,17 +103,15 @@ void EffectRouter::Route(SideEffects&& effects,
             const EffectTimer timer(timings, SaveProvisional);
             dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot), std::nullopt);
         }
+        if (!effects.ratingSpans.empty()) {
+            const EffectTimer timer(timings, UpdateRatings);
+            for (auto& span : effects.ratingSpans)
+                dbManager->AsyncApplyRatingSpan(std::move(span));
+        }
         if (effects.updateSession) {
             const EffectTimer timer(timings, UpdateSession);
             auto backfill = prepareSession(*effects.updateSession);
             dbManager->AsyncUpdateSession(std::move(*effects.updateSession), std::move(backfill));
-        }
-    }
-    if (dbManager && !effects.ratingUpdates.empty()) {
-        const EffectTimer timer(timings, UpdateRatings);
-        for (auto& update : effects.ratingUpdates) {
-            dbManager->AsyncUpdateMatchPlayerMmr(std::move(update.matchGuid), std::move(update.primaryId),
-                                                 update.mmr, update.estimated);
         }
     }
 

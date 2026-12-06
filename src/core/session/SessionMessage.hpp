@@ -25,6 +25,7 @@ struct PostMatchResult {
     int fetchedMmr = 0;
     int fetchedMatches = -1;
     std::optional<NormalizedProfileResult> profile;
+    RankCounterScope counterScope;
 };
 
 struct ProfileResult {

@@ -162,8 +162,11 @@ class OmniStatsPipelineTest : public ::testing::Test {
                 .name = "Hero",
                 .team = 0,
                 .mmr = 1200,
+                .rankVerificationSource = "Tracker",
+                .rankReceivedAtMs = 1,
                 .playlists = {{"1v1", 1200}},
-                .playlistMatches = {{"1v1", previousMatches}}};
+                .playlistMatches = {{"1v1", previousMatches}},
+                .rankCounterBuckets = {{"1v1", 10}}};
         });
         client->HandleLine(
             nlohmann::json{
@@ -650,8 +653,9 @@ namespace {
         SavedLocalMmr saved;
         sqlite3_stmt* stmt = nullptr;
         if (sqlite3_prepare_v2(db.GetRawDb(),
-                               "SELECT mp.mmr, COALESCE(mp.mmr_estimated, 0) FROM MatchPlayers mp "
+                               "SELECT r.post_mmr, r.post_state FROM MatchPlayers mp "
                                "JOIN Matches m ON m.id = mp.match_id "
+                               "JOIN MatchRatingAttributions r ON r.player_row_id = mp.id "
                                "WHERE m.match_guid = ?1 AND mp.primary_id = ?2;",
                                -1, &stmt, nullptr) != SQLITE_OK) {
             return saved;
@@ -699,7 +703,7 @@ TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedM
     const SavedLocalMmr saved = ReadSavedLocalMmr(*db, guid, heroId);
     EXPECT_EQ(saved.rows, 1);
     EXPECT_EQ(saved.mmr, 1209);
-    EXPECT_EQ(saved.estimated, 0);
+    EXPECT_EQ(saved.estimated, 2);
 }
 
 INSTANTIATE_TEST_SUITE_P(ProvisionalRow,

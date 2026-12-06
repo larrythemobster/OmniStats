@@ -22,6 +22,7 @@ namespace MmrPublisher {
         bool valueEstimated = false;
         bool inSession = true;
         uint64_t sessionGeneration = 0;
+        database::repository::MatchRatingAttribution attribution;
     };
 
     struct ReconcilePublication {
@@ -56,7 +57,7 @@ namespace MmrPublisher {
     void PublishProfileResult(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
                               int64_t receivedAtMs, const std::unordered_set<std::string>& playlistsAwaitingPostMatch = {});
 
-    std::optional<SessionRecap> PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub);
+    void PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub);
     void PublishProvisionalPoint(MatchState& match, const ProvisionalPublication& pub);
 
 } // namespace MmrPublisher

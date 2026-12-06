@@ -205,6 +205,16 @@ namespace {
             auto& series = match.mmrHistory.playlists["2v2"];
             series.initialMmr = 1200;
             series.samples = {1200.0f, 1210.0f, 1220.0f};
+            using namespace database::repository;
+            const auto side = [](int mmr, int count) {
+                return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{.source = "Tracker", .receivedAtMs = 1, .count = count, .scope = "11", .effectiveFromMs = 1, .effectiveToMs = 1}};
+            };
+            match.ratingMembers = {
+                {1, "Steam|1", "first", "2v2", false,
+                 MatchRatingAttribution{.ratingKey = "2v2", .segment = "segment", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = side(1200, 50), .post = side(1210, 51)}},
+                {2, "Steam|1", "second", "2v2", false,
+                 MatchRatingAttribution{.ratingKey = "2v2", .segment = "segment", .ordinal = 2, .coverage = RatingCoverage::Covered, .pre = side(1210, 51), .post = side(1220, 52)}},
+            };
             match.SelectLocalIdentity("Steam|1");
         });
     }
@@ -283,7 +293,11 @@ TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     EXPECT_EQ(snap->lastSessionRecap.totals.wins, 2);
     EXPECT_EQ(snap->lastSessionRecap.totals.mmrChangeByPlaylist.at("2v2"), 20);
     EXPECT_EQ(snap->lastSessionRecap.endedAtUnix, std::chrono::duration_cast<std::chrono::seconds>(stamp.wall.time_since_epoch()).count());
-    ASSERT_EQ(db->ListSessions("Steam|1", 0, 10).size(), 1u);
+    const auto sessions = db->ListSessions("Steam|1", 0, 10);
+    ASSERT_EQ(sessions.size(), 2u);
+    EXPECT_EQ(sessions.front().ratingGeneration, snap->lastSessionRecap.ratingGeneration);
+    EXPECT_EQ(sessions.front().totals.wins, 2);
+    EXPECT_EQ(sessions.back().source, "backfill");
 }
 
 TEST(SessionCoreLifecycle, OnlyFiveConsecutiveErrorsResetWhileGameRuns) {

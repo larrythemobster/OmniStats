@@ -54,6 +54,16 @@ struct SeasonRewards {
     int wins = 0;
 };
 
+struct RankCounterScope {
+    std::string source;
+    int bucket = -1;
+
+    explicit operator bool() const {
+        return !source.empty() && bucket >= 0;
+    }
+    bool operator==(const RankCounterScope&) const = default;
+};
+
 struct NormalizedProfileResult {
     int bestMmr = 0;
     std::string bestTier = "Unranked";
@@ -65,6 +75,14 @@ struct NormalizedProfileResult {
     std::string rankVerificationSource = "Tracker";
     std::string displayName;
     std::optional<SeasonRewards> seasonRewards;
+    std::map<std::string, int> counterBuckets;
+    int64_t receivedAtMs = 0;
+
+    RankCounterScope CounterScope(const std::string& key) const {
+        const auto it = counterBuckets.find(key);
+        if (it == counterBuckets.end() || it->second < 0) return {};
+        return {rankVerificationSource, it->second};
+    }
 };
 
 enum class TrackedAccountFetchStatus {
@@ -94,29 +112,4 @@ enum class TrackedEnqueueResult {
     AlreadyQueued,
     ProviderUnavailable,
     InvalidIdentity
-};
-
-struct PendingPostMatchRecord {
-    std::string matchGuid;
-    std::string primaryId;
-    std::string playlist;
-    int preMatchMmr = 0;
-    int preMatchMatchesPlayed = -1;
-    bool preMatchMmrIsPlaylistSpecific = false;
-    int firstObservedMmr = 0;
-    int firstObservedMatchesPlayed = -1;
-    bool won = false;
-    bool resultKnown = true;
-    bool destroyedMatch = false;
-    bool localPlayerDisappeared = false;
-    bool explicitLocalForfeit = false;
-    int localTeam = -1;
-    std::array<int, 2> score{};
-    int64_t destroyedAtUnixMs = 0;
-    bool validCompetitiveMatch = false;
-    bool databaseMatchFinalized = false;
-    bool graphPointAppended = false;
-    uint64_t sessionGeneration = 0;
-    // preMatchMmr may predate an unresolved ended-session match.
-    bool followsPreviousSessionMatch = false;
 };

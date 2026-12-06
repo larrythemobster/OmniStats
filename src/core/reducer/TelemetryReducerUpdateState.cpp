@@ -21,7 +21,10 @@ namespace TelemetryReducerDetail {
         if (player == state.roster.end() || player->second.playlists.empty()) return std::nullopt;
         return LocalPreMatchMmrSnapshot{
             .playlistMmrs = player->second.playlists,
-            .playlistMatches = player->second.playlistMatches};
+            .playlistMatches = player->second.playlistMatches,
+            .counterBuckets = player->second.rankCounterBuckets,
+            .source = player->second.rankVerificationSource,
+            .receivedAtMs = player->second.rankReceivedAtMs};
     }
 
     void CapturePreMatchMmr(MatchState& state) {
@@ -48,7 +51,10 @@ namespace TelemetryReducerDetail {
             matchGuid,
             LocalPreMatchMmrSnapshot{
                 .playlistMmrs = playerIt->second.playlists,
-                .playlistMatches = playerIt->second.playlistMatches});
+                .playlistMatches = playerIt->second.playlistMatches,
+                .counterBuckets = playerIt->second.rankCounterBuckets,
+                .source = playerIt->second.rankVerificationSource,
+                .receivedAtMs = playerIt->second.rankReceivedAtMs});
     }
 
     bool AttachTerminalGuidToCurrent(MatchState& state, const std::string& eventMatchGuid) {

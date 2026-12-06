@@ -34,7 +34,7 @@ namespace {
                       kStamp});
         core.Process({ProfileResult{
                           .request = {.primaryId = kLocal, .reason = MMRRequestReason::Roster},
-                          .result = {.bestMmr = 1200, .playlistMMRs = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}}},
+                          .result = {.bestMmr = 1200, .playlistMMRs = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}, .counterBuckets = {{"1v1", 10}}}},
                       kStamp});
         const SessionTimestamp ended{kStamp.steady + 2s, kStamp.wall + 2s};
         return core.Process({TelemetryEvents::MatchEndedEvent{.matchGuid = guid, .winnerTeam = 0}, ended});

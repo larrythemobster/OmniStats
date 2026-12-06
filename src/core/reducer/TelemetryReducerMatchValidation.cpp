@@ -184,6 +184,8 @@ namespace TelemetryReducerDetail {
         int previousMatches = -1;
         bool previousMmrIsPlaylistSpecific = false;
         bool usedCapturedSnapshot = false;
+        RankCounterScope scope;
+        int64_t receivedAtMs = 0;
         if (match.hasPreMatchMmr) {
             const auto mmrIt = match.preMatchMmr.playlistMmrs.find(mmrKey);
             if (mmrIt != match.preMatchMmr.playlistMmrs.end() && mmrIt->second > 0) {
@@ -193,6 +195,9 @@ namespace TelemetryReducerDetail {
                 const auto countIt = match.preMatchMmr.playlistMatches.find(mmrKey);
                 if (countIt != match.preMatchMmr.playlistMatches.end()) {
                     previousMatches = countIt->second;
+                    receivedAtMs = match.preMatchMmr.receivedAtMs;
+                    const auto bucket = match.preMatchMmr.counterBuckets.find(mmrKey);
+                    if (bucket != match.preMatchMmr.counterBuckets.end()) scope = {match.preMatchMmr.source, bucket->second};
                 }
             }
         }
@@ -206,6 +211,9 @@ namespace TelemetryReducerDetail {
             const auto countIt = player.playlistMatches.find(mmrKey);
             if (countIt != player.playlistMatches.end()) {
                 previousMatches = countIt->second;
+                receivedAtMs = player.rankReceivedAtMs;
+                const auto bucket = player.rankCounterBuckets.find(mmrKey);
+                if (bucket != player.rankCounterBuckets.end()) scope = {player.rankVerificationSource, bucket->second};
             }
         }
 
@@ -217,7 +225,10 @@ namespace TelemetryReducerDetail {
             .previousMmr = previousMmr,
             .previousMatches = previousMatches,
             .previousMmrIsPlaylistSpecific = previousMmrIsPlaylistSpecific,
-            .won = won};
+            .won = won,
+            .counterScope = std::move(scope),
+            .previousRankAtMs = receivedAtMs,
+            .endedAtUnixMs = match.endedAtUnixMs};
         return true;
     }
 

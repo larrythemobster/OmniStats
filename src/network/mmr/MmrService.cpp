@@ -167,8 +167,10 @@ void MmrService::PublishProfileResult(const MMRRequest& req, NormalizedProfileRe
         if (req.reason == MMRRequestReason::PostMatch) {
             const auto rating = profile.playlistMMRs.find(req.playlist);
             const auto count = profile.playlistMatches.find(req.playlist);
+            auto scope = profile.CounterScope(req.playlist);
             mailbox->Post(PostMatchResult{req, rating == profile.playlistMMRs.end() ? 0 : rating->second,
-                                          count == profile.playlistMatches.end() ? -1 : count->second, std::move(profile)});
+                                          count == profile.playlistMatches.end() ? -1 : count->second,
+                                          std::move(profile), std::move(scope)});
         } else {
             mailbox->Post(ProfileResult{req, std::move(profile)});
         }

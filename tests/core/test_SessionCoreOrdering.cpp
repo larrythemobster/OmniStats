@@ -18,7 +18,8 @@ namespace {
                                       std::chrono::system_clock::time_point{1700000000s}};
 
     PostMatchResult Rank(MMRRequest request, int mmr, int matches) {
-        return {std::move(request), mmr, matches};
+        auto scope = TrackerScope(request.playlist);
+        return {std::move(request), mmr, matches, {}, std::move(scope)};
     }
 
     struct Gate {
@@ -46,8 +47,11 @@ namespace {
                                                     .name = "Hero",
                                                     .team = 0,
                                                     .mmr = 1200,
+                                                    .rankVerificationSource = "Tracker",
+                                                    .rankReceivedAtMs = 1699999999000,
                                                     .playlists = {{"1v1", 1200}},
-                                                    .playlistMatches = {{"1v1", 50}}};
+                                                    .playlistMatches = {{"1v1", 50}},
+                                                    .rankCounterBuckets = {{"1v1", 10}}};
             });
         }
 
@@ -85,7 +89,8 @@ namespace {
             db->StopAndDrain();
             sqlite3_stmt* stmt = nullptr;
             ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(), R"(
-                SELECT p.mmr, p.mmr_estimated FROM MatchPlayers p JOIN Matches m ON m.id = p.match_id
+                SELECT r.post_mmr, r.post_state FROM MatchPlayers p JOIN Matches m ON m.id = p.match_id
+                JOIN MatchRatingAttributions r ON r.player_row_id = p.id
                 WHERE p.primary_id = ? AND m.match_guid = ? AND m.result_pending = 0
             )",
                                          -1, &stmt, nullptr),
@@ -95,7 +100,7 @@ namespace {
             sqlite3_bind_text(stmt, 2, kGuid, -1, SQLITE_STATIC);
             ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
             EXPECT_EQ(sqlite3_column_int(stmt, 0), rating);
-            EXPECT_EQ(sqlite3_column_int(stmt, 1), 0);
+            EXPECT_EQ(sqlite3_column_int(stmt, 1), 2);
             EXPECT_EQ(sqlite3_step(stmt), SQLITE_DONE);
         }
 
@@ -124,7 +129,7 @@ TEST_F(SessionCoreOrdering, UnmatchedRankResultCannotFinalizeLiveMatch) {
     MMRRequest request{.primaryId = kLocalId, .reason = MMRRequestReason::PostMatch, .matchGuid = kGuid, .playlist = "1v1"};
     auto early = Process(Rank(request, 1209, 51));
     EXPECT_FALSE(early.saveMatch);
-    EXPECT_TRUE(early.ratingUpdates.empty());
+    EXPECT_TRUE(early.ratingSpans.empty());
     Route(std::move(early));
     EXPECT_FALSE(state->liveMatch->GetSnapshot()->matchFinalized);
     auto destroyed = Destroy();
@@ -144,8 +149,10 @@ TEST_F(SessionCoreOrdering, ConfirmationSavesCaptureBeforeRatingAndSuppressesLat
     auto confirmation = Confirm();
     ASSERT_TRUE(confirmation.saveMatch);
     EXPECT_EQ(confirmation.saveSnapshot.matchGuid, kGuid);
-    ASSERT_EQ(confirmation.ratingUpdates.size(), 1u);
-    EXPECT_EQ(confirmation.ratingUpdates.front().mmr, 1209);
+    ASSERT_EQ(confirmation.ratingSpans.size(), 1u);
+    ASSERT_EQ(confirmation.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(confirmation.ratingSpans.front().front().attribution.post.mmr, 1209);
+    EXPECT_EQ(confirmation.ratingSpans.front().front().confirmedWin, true);
     Route(std::move(confirmation));
     EXPECT_FALSE(End().saveMatch);
     ExpectSavedRating(1209);
@@ -160,8 +167,10 @@ TEST_F(SessionCoreOrdering, MatchEndedSavesCaptureBeforeConfirmationRating) {
     Route(End());
     auto confirmation = Confirm();
     EXPECT_FALSE(confirmation.saveMatch);
-    ASSERT_EQ(confirmation.ratingUpdates.size(), 1u);
-    EXPECT_EQ(confirmation.ratingUpdates.front().mmr, 1209);
+    ASSERT_EQ(confirmation.ratingSpans.size(), 1u);
+    ASSERT_EQ(confirmation.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(confirmation.ratingSpans.front().front().attribution.post.mmr, 1209);
+    EXPECT_FALSE(confirmation.ratingSpans.front().front().confirmedWin);
     Route(std::move(confirmation));
     ExpectSavedRating(1209);
 }
@@ -173,10 +182,10 @@ TEST_F(SessionCoreOrdering, DuplicateRankResultDoesNotRepeatCorrections) {
     const auto result = Rank(*ended.fetchPostMatch, 1209, 51);
     Route(std::move(ended));
     auto confirmed = Process(result);
-    ASSERT_EQ(confirmed.ratingUpdates.size(), 1u);
+    ASSERT_EQ(confirmed.ratingSpans.size(), 1u);
     Route(std::move(confirmed));
     const auto duplicate = Process(result);
-    EXPECT_TRUE(duplicate.ratingUpdates.empty());
+    EXPECT_TRUE(duplicate.ratingSpans.empty());
     EXPECT_FALSE(duplicate.updateSession);
     EXPECT_FALSE(duplicate.retryPostMatch);
     EXPECT_EQ(PlaylistMatchPoints(*state, "1v1").size(), 1u);
@@ -209,6 +218,7 @@ TEST_F(SessionCoreOrdering, PreviousGenerationRatingFollowsRecapInsertOnWriter) 
     NormalizedProfileResult profile;
     profile.playlistMMRs["1v1"] = 1200;
     profile.playlistMatches["1v1"] = 50;
+    profile.counterBuckets["1v1"] = 10;
     Route(Process(ProfileResult{std::move(roster), std::move(profile)}));
     StartMatch();
     auto ended = End();
@@ -256,7 +266,7 @@ TEST_F(SessionCoreOrdering, PostMatchProfileUsesDispatchSessionAfterReset) {
     result.profile = NormalizedProfileResult{.playlistMMRs = {{"1v1", 1209}, {"2v2", 1350}},
                                              .playlistMatches = {{"1v1", 51}, {"2v2", 52}}};
     auto corrected = Process(std::move(result));
-    ASSERT_EQ(corrected.ratingUpdates.size(), 1u);
+    ASSERT_EQ(corrected.ratingSpans.size(), 1u);
     Route(std::move(corrected));
     const auto live = state->liveMatch->GetSnapshot();
     ASSERT_TRUE(live->roster.contains(kLocalId));
@@ -281,22 +291,26 @@ TEST_F(SessionCoreOrdering, CoveredRequestPublishesItsOutstandingProfileOnlyOnce
     --request.retriesRemaining;
 
     SideEffects next;
+    next.saveMatch = true;
+    next.saveSnapshot.ratingCapture = MatchRatingCapture{"later-generation", 1};
     next.postMatchMmrRefresh = PostMatchMmrRefresh{kLocalId, "Hero", "later", "1v1", 1200, 50, true, true};
+    SeedTrackerBoundary(*next.postMatchMmrRefresh);
     next = core.PrepareEffects(std::move(next));
     ASSERT_TRUE(next.fetchPostMatch);
     const auto coverage = Process(Rank(*next.fetchPostMatch, 1218, 52));
-    ASSERT_EQ(coverage.ratingUpdates.size(), 2u);
+    ASSERT_EQ(coverage.ratingSpans.size(), 1u);
+    ASSERT_EQ(coverage.ratingSpans.front().size(), 2u);
 
     request.dispatchSessionGeneration = state->liveMatch->GetSnapshot()->sessionGeneration;
     auto late = Rank(std::move(request), 1218, 52);
     late.profile = NormalizedProfileResult{.playlistMMRs = {{"1v1", 1218}, {"2v2", 1380}},
                                            .playlistMatches = {{"1v1", 52}, {"2v2", 40}}};
-    EXPECT_TRUE(Process(late).ratingUpdates.empty());
+    EXPECT_TRUE(Process(late).ratingSpans.empty());
     const auto published = state->liveMatch->GetSnapshot();
     EXPECT_EQ(published->roster.at(kLocalId).playlists.at("2v2"), 1380);
     EXPECT_TRUE(core.PrepareEffects(SideEffects{.fetchMmrQueue = {{kLocalId, "Hero"}}}).fetchMmrQueue.empty());
     late.profile->playlistMMRs["2v2"] = 1400;
-    EXPECT_TRUE(Process(std::move(late)).ratingUpdates.empty());
+    EXPECT_TRUE(Process(std::move(late)).ratingSpans.empty());
     EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(kLocalId).playlists.at("2v2"), 1380);
 }
 
@@ -337,31 +351,34 @@ TEST_F(SessionCoreOrdering, RetryBudgetWaitsForConfirmationAndThenEstimates) {
     const auto stale = Process(staleResult);
     ASSERT_TRUE(stale.retryPostMatch);
     EXPECT_EQ(stale.retryPostMatch->delay, MmrTimings{}.stalePostMatchRetryDelay);
-    EXPECT_TRUE(stale.ratingUpdates.empty());
+    EXPECT_TRUE(stale.ratingSpans.empty());
     EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
     EXPECT_FALSE(Process(staleResult).retryPostMatch);
     request = stale.retryPostMatch->request;
     --request.retriesRemaining;
     const auto fresh = Process(Rank(request, 1209, 51));
-    ASSERT_EQ(fresh.ratingUpdates.size(), 1u);
-    EXPECT_FALSE(fresh.ratingUpdates.front().estimated);
+    ASSERT_EQ(fresh.ratingSpans.size(), 1u);
+    EXPECT_EQ(fresh.ratingSpans.front().front().attribution.post.state, database::repository::RatingSideState::Observed);
     EXPECT_FALSE(fresh.retryPostMatch);
 
     SideEffects next;
+    next.saveMatch = true;
+    next.saveSnapshot.ratingCapture = MatchRatingCapture{"next-generation", 1};
     next.postMatchMmrRefresh = PostMatchMmrRefresh{kLocalId, "Hero", "next", "1v1", 1209, 51, true, true};
+    SeedTrackerBoundary(*next.postMatchMmrRefresh);
     next = core.PrepareEffects(std::move(next));
     ASSERT_TRUE(next.fetchPostMatch);
     auto exhausted = *next.fetchPostMatch;
     do {
         auto result = Process(Rank(exhausted, 1209, 51));
         if (exhausted.retriesRemaining == 0) {
-            ASSERT_EQ(result.ratingUpdates.size(), 1u);
-            EXPECT_TRUE(result.ratingUpdates.front().estimated);
+            ASSERT_EQ(result.ratingSpans.size(), 1u);
+            EXPECT_EQ(result.ratingSpans.front().front().attribution.post.state, database::repository::RatingSideState::Estimated);
             EXPECT_FALSE(result.retryPostMatch);
             break;
         }
         ASSERT_TRUE(result.retryPostMatch);
-        EXPECT_TRUE(result.ratingUpdates.empty());
+        EXPECT_TRUE(result.ratingSpans.empty());
     } while (exhausted.retriesRemaining-- > 0);
 }
 
@@ -445,6 +462,7 @@ TEST_F(SessionCoreOrdering, SimultaneousRankResultsKeepAccountsAndMatchesSeparat
             const int rating = 1200 + account * 100 + match * 9;
             const auto guid = id + "-" + std::to_string(match);
             pending.postMatchMmrRefresh = PostMatchMmrRefresh{id, "Player", guid, "1v1", rating, 50 + match, true, true};
+            SeedTrackerBoundary(*pending.postMatchMmrRefresh);
             auto effects = core.PrepareEffects(std::move(pending));
             results.push_back(Rank(*effects.fetchPostMatch, rating + 9, 51 + match));
         }

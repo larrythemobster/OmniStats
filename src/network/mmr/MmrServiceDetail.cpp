@@ -283,6 +283,7 @@ namespace MmrServiceDetail {
         std::map<std::string, int> playlistMMRs;
         std::map<std::string, std::string> playlistTiers;
         std::map<std::string, int> playlistMatches;
+        std::map<std::string, int> counterBuckets;
 
         for (const auto& skill : playerJson["skills"]) {
             if (!skill.is_object()) continue;
@@ -294,6 +295,8 @@ namespace MmrServiceDetail {
             if (plName.empty()) {
                 continue;
             }
+            const auto [bucket, inserted] = counterBuckets.try_emplace(plName, pid);
+            if (!inserted) bucket->second = -1;
             const int matches = skill.value("matches_played", -1);
             if (matches >= 0) playlistMatches[plName] += matches;
 
@@ -341,6 +344,7 @@ namespace MmrServiceDetail {
         outProfile.playlistMMRs = std::move(playlistMMRs);
         outProfile.playlistTiers = std::move(playlistTiers);
         outProfile.playlistMatches = std::move(playlistMatches);
+        outProfile.counterBuckets = std::move(counterBuckets);
         int totalWins = -1;
         if (playerJson.contains("wins") && playerJson["wins"].is_number_integer()) {
             totalWins = playerJson["wins"].get<int>();

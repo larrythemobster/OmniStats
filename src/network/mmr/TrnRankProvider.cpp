@@ -144,6 +144,7 @@ TrackerFetchResult TrnRankProvider::FetchProfile(const MMRRequest& req) {
         std::map<std::string, int> playlistMMRs;
         std::map<std::string, std::string> playlistTiers;
         std::map<std::string, int> playlistMatches;
+        std::map<std::string, int> counterBuckets;
 
         for (const auto& seg : jsonResp["data"]["segments"]) {
             if (!seg.is_object() || !seg.contains("type") || !seg["type"].is_string() || seg["type"] != "playlist" ||
@@ -163,6 +164,8 @@ TrackerFetchResult TrnRankProvider::FetchProfile(const MMRRequest& req) {
             if (!rating.contains("value") || !rating["value"].is_number()) continue;
 
             const int mmr = rating["value"].get<int>();
+            const auto [bucket, inserted] = counterBuckets.try_emplace(playlistName, attrs["playlistId"].get<int>());
+            if (!inserted) bucket->second = -1;
             std::string tier = "Unranked";
             if (stats.contains("tier") && stats["tier"].is_object()) {
                 const auto& tierObj = stats["tier"];
@@ -240,6 +243,7 @@ TrackerFetchResult TrnRankProvider::FetchProfile(const MMRRequest& req) {
         outProfile.playlistMMRs = std::move(playlistMMRs);
         outProfile.playlistTiers = std::move(playlistTiers);
         outProfile.playlistMatches = std::move(playlistMatches);
+        outProfile.counterBuckets = std::move(counterBuckets);
         outProfile.totalWins = MmrService::ExtractProfileTotals(jsonResp).totalWins;
         outProfile.rankVerificationSource = "Tracker";
         if (jsonResp["data"].contains("platformInfo") && jsonResp["data"]["platformInfo"].is_object()) {

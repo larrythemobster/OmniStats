@@ -156,8 +156,11 @@ namespace omnistats::replay {
         if (db) {
             sqlite3_stmt* stmt = nullptr;
             const char* sql =
-                "SELECT id, match_id, primary_id, name, team, mmr, mmr_estimated, is_opponent "
-                "FROM MatchPlayers ORDER BY match_id ASC, team ASC, primary_id ASC;";
+                "SELECT p.id, p.match_id, p.primary_id, p.name, p.team, p.mmr, p.mmr_estimated, p.is_opponent, "
+                "r.coverage, r.pre_state, r.pre_mmr, r.post_state, r.post_mmr, "
+                "json_extract(r.post_evidence_json, '$.count') "
+                "FROM MatchPlayers p LEFT JOIN MatchRatingAttributions r ON p.id = r.player_row_id "
+                "ORDER BY p.match_id ASC, p.team ASC, p.primary_id ASC;";
             if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
                 int64_t playerRowIdx = 1;
                 while (sqlite3_step(stmt) == SQLITE_ROW) {
@@ -171,6 +174,14 @@ namespace omnistats::replay {
                     row["mmr"] = sqlite3_column_int(stmt, 5);
                     row["mmr_estimated"] = sqlite3_column_int(stmt, 6);
                     row["is_opponent"] = sqlite3_column_int(stmt, 7);
+                    if (!row["is_opponent"].get<int>() && sqlite3_column_type(stmt, 8) != SQLITE_NULL) {
+                        const auto number = [&](int i) -> nlohmann::json {
+                            if (sqlite3_column_type(stmt, i) == SQLITE_NULL) return nullptr;
+                            return sqlite3_column_int(stmt, i);
+                        };
+                        row["rating"] = {
+                            {"coverage", number(8)}, {"pre_state", number(9)}, {"pre_mmr", number(10)}, {"post_state", number(11)}, {"post_mmr", number(12)}, {"post_count", number(13)}};
+                    }
                     jMatchPlayers.push_back(std::move(row));
                 }
                 sqlite3_finalize(stmt);
@@ -370,6 +381,10 @@ namespace omnistats::replay {
             jTotals["goalParticipations"] = totals.goalParticipations;
             jTotals["totalMmrChange"] = Round1(totals.totalMmrChange);
             jTotals["mmrChangeByPlaylist"] = totals.mmrChangeByPlaylist;
+            if (const auto& rating = totals.rating) {
+                auto& change = rating->ranked;
+                jTotals["rating_coverage"] = {{"verified", change.verified}, {"expected", change.expected}, {"value", change.value ? nlohmann::json(*change.value) : nlohmann::json(nullptr)}};
+            }
         }
 
         root["database"] = {
@@ -449,8 +464,11 @@ namespace omnistats::replay {
                 .name = m_options.initialHeroName,
                 .team = 0,
                 .mmr = m_options.initialMmr,
+                .rankVerificationSource = "Tracker",
+                .rankReceivedAtMs = 1'700'000'000'000,
                 .playlists = {{m_options.initialPlaylist, m_options.initialMmr}},
-                .playlistMatches = {{m_options.initialPlaylist, m_options.initialMatchesPlayed}}};
+                .playlistMatches = {{m_options.initialPlaylist, m_options.initialMatchesPlayed}},
+                .rankCounterBuckets = {{m_options.initialPlaylist, TrackerScope(m_options.initialPlaylist).bucket}}};
         });
 
         auto dbManager = std::make_shared<DatabaseManager>();

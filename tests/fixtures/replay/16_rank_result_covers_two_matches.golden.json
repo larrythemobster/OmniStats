@@ -373,10 +373,18 @@
         "id": 1,
         "is_opponent": 0,
         "match_id": 1,
-        "mmr": 1209,
+        "mmr": 0,
         "mmr_estimated": 1,
         "name": "Hero",
         "primary_id": "steam|76561198000000001",
+        "rating": {
+          "coverage": 1,
+          "post_count": null,
+          "post_mmr": 1209,
+          "post_state": 1,
+          "pre_mmr": 1200,
+          "pre_state": 2
+        },
         "team": 0
       },
       {
@@ -413,10 +421,18 @@
         "id": 5,
         "is_opponent": 0,
         "match_id": 2,
-        "mmr": 1220,
-        "mmr_estimated": 0,
+        "mmr": 0,
+        "mmr_estimated": 1,
         "name": "Hero",
         "primary_id": "steam|76561198000000001",
+        "rating": {
+          "coverage": 1,
+          "post_count": 22,
+          "post_mmr": 1220,
+          "post_state": 2,
+          "pre_mmr": 1209,
+          "pre_state": 1
+        },
         "team": 0
       },
       {
@@ -746,7 +762,7 @@
           "mmr": 1209,
           "mmr_estimated": true,
           "tracker_covered": true,
-          "tracker_matches_played": 21
+          "tracker_matches_played": -1
         },
         {
           "history_index": 1,
