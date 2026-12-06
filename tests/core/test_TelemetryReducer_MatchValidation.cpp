@@ -507,9 +507,14 @@ TEST(TelemetryReducerMatchValidation, TiedDestructionWaitsForTrackerThenSavesLos
         state->game.lastMatchVoidReason,
         "destroyed_pending_tracker_confirmation");
 
+    EXPECT_FALSE(state->game.finalizedSessionMatches);
     SideEffects confirmed =
         reducer.ConfirmPendingDestroyedMatch(
             "early-tied-forfeit-guid", false);
+    ASSERT_TRUE(state->game.finalizedSessionMatches);
+    ASSERT_EQ(state->game.finalizedSessionMatches->size(), 1u);
+    EXPECT_FALSE(state->game.finalizedSessionMatches->front().win);
+    EXPECT_EQ(state->game.finalizedSessionMatches->front().matchGuid, "early-tied-forfeit-guid");
     EXPECT_EQ(state->game.sessionTotals.wins, 0);
     EXPECT_EQ(state->game.sessionTotals.losses, 1);
     ASSERT_TRUE(confirmed.saveMatch);
@@ -520,6 +525,9 @@ TEST(TelemetryReducerMatchValidation, TiedDestructionWaitsForTrackerThenSavesLos
             "early-tied-forfeit-guid", false);
     EXPECT_FALSE(duplicate.saveMatch);
     EXPECT_EQ(state->game.sessionTotals.losses, 1);
+    EXPECT_EQ(state->game.finalizedSessionMatches->size(), 1u);
+    state->game.StartNewSession(100);
+    EXPECT_FALSE(state->game.finalizedSessionMatches);
 }
 
 TEST(TelemetryReducerMatchValidation, LateDestroyedConfirmationKeepsCurrentOvertimeAndPause) {

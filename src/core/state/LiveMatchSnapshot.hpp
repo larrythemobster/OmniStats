@@ -43,6 +43,7 @@ struct MatchSessionState {
     int64_t sessionStartedAtUnix = 0;
     int64_t lastMatchEndedAtUnix = 0;
     std::vector<std::string> sessionMatchGuids;
+    std::shared_ptr<const std::vector<SessionMatchSummary>> finalizedSessionMatches;
 };
 
 struct MatchTimeline {

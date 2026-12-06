@@ -17,6 +17,13 @@
 
 using namespace TelemetryReducerDetail;
 
+namespace {
+    std::string FormatPendingMatchHistoryMode(const std::string& mode) {
+        if (PlaylistMetadata::IsRankedMode(mode)) return PlaylistMetadata::FindRatingMode(mode)->historyLabel;
+        return mode.empty() ? "Unknown" : mode;
+    }
+}
+
 namespace TelemetryReducerDetail {
 
     void RecordTerminalMatchGuid(MatchState& state, const std::string& matchGuid) {
@@ -159,6 +166,21 @@ namespace TelemetryReducerDetail {
         auto& recap = state.lastSessionRecap;
         if (match.sessionGeneration == state.sessionGeneration) {
             AddMatchToSessionTotals(match, iWon, state.sessionTotals, state.sessionGamemodes);
+            auto outcomes = state.finalizedSessionMatches
+                                ? std::make_shared<std::vector<SessionMatchSummary>>(*state.finalizedSessionMatches)
+                                : std::make_shared<std::vector<SessionMatchSummary>>();
+            SessionMatchSummary summary;
+            summary.account = match.myPrimaryId;
+            summary.matchGuid = match.matchGuid;
+            summary.mode = FormatPendingMatchHistoryMode(match.mode);
+            summary.ourScore = match.score[match.myTeam == 1 ? 1 : 0];
+            summary.theirScore = match.score[match.myTeam == 1 ? 0 : 1];
+            summary.win = iWon;
+            summary.endedAtUnix = matchEndedUnix;
+            const auto position = std::upper_bound(outcomes->begin(), outcomes->end(), matchEndedUnix,
+                                                   [](int64_t time, const auto& entry) { return time < entry.endedAtUnix; });
+            outcomes->insert(position, std::move(summary));
+            state.finalizedSessionMatches = std::move(outcomes);
             if (matchEndedUnix > 0) {
                 if (state.sessionStartedAtUnix <= 0 || matchEndedUnix < state.sessionStartedAtUnix) {
                     state.sessionStartedAtUnix = matchEndedUnix;
