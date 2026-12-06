@@ -105,16 +105,12 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
 bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches, bool finalPass,
                             const ReducerContext& context, SideEffects& effects) {
     const auto req = FromRecord(record);
-    if (m_cachedAccount == req.primaryId) {
-        m_reconciler.AdoptCachedPreMatchBaseline(req.matchGuid, Rating(m_localProfile.playlistMMRs, req.playlist, 0),
-                                                 Rating(m_localProfile.playlistMatches, req.playlist, -1), fetchedMatches);
-    }
     bool confirmed = false;
     m_state.liveMatch->Update([&](MatchState& match) {
         const auto& history = PlaylistHistory(match.mmrHistory, req);
         auto result = m_reconciler.ReconcileTrackerResponse(req, fetchedMmr, fetchedMatches, history.samples,
                                                             match.sessionGeneration, match.myPrimaryId, match.inMatch,
-                                                            match.matchFinalized, &history.matches, history.initialMmr.value_or(0));
+                                                            match.matchFinalized, &history.matches);
         confirmed = result.requestConfirmed;
         MmrReconciler::ProvisionalResult provisional;
         if (!confirmed && finalPass && req.sessionGeneration == match.sessionGeneration) {

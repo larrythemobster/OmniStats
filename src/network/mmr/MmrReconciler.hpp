@@ -57,7 +57,6 @@ class MmrReconciler {
                                              bool inMatch,
                                              bool matchFinalized,
                                              const std::vector<SessionMmrPoint>* points = nullptr,
-                                             int sessionInitialMmr = 0,
                                              bool resolveDestroyedMatches = true);
 
     ProvisionalResult EnsureProvisionalPoint(const MMRRequest& req,
@@ -76,11 +75,6 @@ class MmrReconciler {
         return m_completedPostMatchGuids.count(matchGuid) > 0;
     }
 
-    void AdoptCachedPreMatchBaseline(const std::string& matchGuid,
-                                     int cachedMmr,
-                                     int cachedMatches,
-                                     int fetchedMatches);
-
     static bool IsPostMatchMmrStale(int previousMmr, int fetchedMmr, int previousMatches = -1, int fetchedMatches = -1);
     static size_t CoveredPendingMatchCount(int oldestPreviousMatches, int fetchedMatches, size_t pendingCount);
     static int ResolvePostMatchBaseline(int requestedPreviousMmr, bool previousMmrIsPlaylistSpecific, const std::vector<float>& recentHistory);
@@ -97,5 +91,9 @@ class MmrReconciler {
     std::unordered_map<std::string, PendingPostMatchRecord> m_postMatchRecordsByGuid;
     std::unordered_map<std::string, std::deque<std::string>> m_pendingPostMatchesByPlaylist;
     std::unordered_set<std::string> m_completedPostMatchGuids;
-    std::unordered_map<std::string, int> m_trackerPublicationBaselineByPlaylist;
+    struct PublicationBoundary {
+        int count;
+        int mmr;
+    };
+    std::unordered_map<std::string, PublicationBoundary> m_trackerPublicationBaselineByPlaylist;
 };

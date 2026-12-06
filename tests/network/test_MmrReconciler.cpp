@@ -88,7 +88,7 @@ TEST(MmrReconcilerTest, ConfirmedRatingReplacesTheProvisionalMatchPoint) {
 
     const auto confirmed = reconciler.ReconcileTrackerResponse(
         req, 1211, 51, history.playlists["2v2"].samples, 1, req.primaryId, false, false,
-        &history.playlists["2v2"].matches, 1200);
+        &history.playlists["2v2"].matches);
     ASSERT_TRUE(confirmed.applied);
     MmrPublisher::PublishReconciledPoints(match, confirmed.publication);
     ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);

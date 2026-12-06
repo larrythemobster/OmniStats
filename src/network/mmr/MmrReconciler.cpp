@@ -192,28 +192,6 @@ std::vector<std::string> MmrReconciler::PendingGuidsForPlayer(const std::string&
     return guids;
 }
 
-void MmrReconciler::AdoptCachedPreMatchBaseline(const std::string& matchGuid,
-                                                int cachedMmr,
-                                                int cachedMatches,
-                                                int fetchedMatches) {
-    if (cachedMmr <= 0 || cachedMatches < 0 || fetchedMatches < 0) return;
-    const auto requestIt = m_postMatchRecordsByGuid.find(matchGuid);
-    if (requestIt == m_postMatchRecordsByGuid.end()) return;
-    const auto pendingIt = m_pendingPostMatchesByPlaylist.find(
-        PendingPostMatchKey(requestIt->second.primaryId, requestIt->second.playlist));
-    if (pendingIt == m_pendingPostMatchesByPlaylist.end() || pendingIt->second.empty()) return;
-    const auto recordIt = m_postMatchRecordsByGuid.find(pendingIt->second.front());
-    if (recordIt == m_postMatchRecordsByGuid.end()) return;
-    auto& record = recordIt->second;
-    if (record.preMatchMatchesPlayed >= 0 || record.firstObservedMatchesPlayed >= 0 ||
-        (record.preMatchMmrIsPlaylistSpecific && record.preMatchMmr > 0)) return;
-    const int advanced = fetchedMatches - cachedMatches;
-    if (advanced < 0 || static_cast<size_t>(advanced) > pendingIt->second.size()) return;
-    record.preMatchMmr = cachedMmr;
-    record.preMatchMatchesPlayed = cachedMatches;
-    record.preMatchMmrIsPlaylistSpecific = true;
-}
-
 void MmrReconciler::ResetPublicationBaselineForCounterRollback(const std::string& primaryId,
                                                                const std::string& playlist,
                                                                int previousMatches) {
@@ -223,8 +201,8 @@ void MmrReconciler::ResetPublicationBaselineForCounterRollback(const std::string
     if (pendingIt != m_pendingPostMatchesByPlaylist.end() && !pendingIt->second.empty()) return;
     const auto baselineIt = m_trackerPublicationBaselineByPlaylist.find(key);
     if (baselineIt != m_trackerPublicationBaselineByPlaylist.end() &&
-        previousMatches < baselineIt->second - 1) {
-        baselineIt->second = previousMatches;
+        previousMatches < baselineIt->second.count - 1) {
+        m_trackerPublicationBaselineByPlaylist.erase(baselineIt);
     }
 }
 
@@ -237,7 +215,6 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                        bool inMatch,
                                                                        bool matchFinalized,
                                                                        const std::vector<SessionMmrPoint>* points,
-                                                                       int sessionInitialMmr,
                                                                        bool resolveDestroyedMatches) {
     ReconcileResult result;
     if (fetchedMmr <= 0 || fetchedMatches < 0 || req.playlist.empty()) return result;
@@ -250,49 +227,29 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     }
 
     auto& pendingGuids = pendingIt->second;
-    const auto oldestRecordIt = m_postMatchRecordsByGuid.find(pendingGuids.front());
-    if (oldestRecordIt == m_postMatchRecordsByGuid.end()) return result;
-    auto& oldestRecord = oldestRecordIt->second;
-
-    int publicationBaseline = -1;
-    if (oldestRecord.preMatchMatchesPlayed >= 0) {
-        publicationBaseline = oldestRecord.preMatchMatchesPlayed;
-    }
-    if (oldestRecord.firstObservedMatchesPlayed >= 0) {
-        publicationBaseline = (std::max)(publicationBaseline, oldestRecord.firstObservedMatchesPlayed);
-    }
-    const auto baselineIt = m_trackerPublicationBaselineByPlaylist.find(pendingKey);
-    if (baselineIt != m_trackerPublicationBaselineByPlaylist.end()) {
-        publicationBaseline = (std::max)(publicationBaseline, baselineIt->second);
-    }
-
-    const bool hasPublicationBaseline = publicationBaseline >= 0;
-    const bool matchCountsAvailable = hasPublicationBaseline && fetchedMatches >= 0;
-    size_t coveredCount = matchCountsAvailable
-                              ? CoveredPendingMatchCount(publicationBaseline, fetchedMatches, pendingGuids.size())
-                              : 0;
-
-    const int ratingBaseline = oldestRecord.firstObservedMmr > 0
-                                   ? oldestRecord.firstObservedMmr
-                                   : (oldestRecord.preMatchMmrIsPlaylistSpecific && oldestRecord.preMatchMmr > 0
-                                          ? oldestRecord.preMatchMmr
-                                          : 0);
-
-    if (!matchCountsAvailable && !IsPostMatchMmrStale(ratingBaseline, fetchedMmr, -1, -1)) {
-        coveredCount = 1;
-    }
-
-    if (coveredCount == 0) {
-        if (fetchedMmr > 0) oldestRecord.firstObservedMmr = fetchedMmr;
-        if (fetchedMatches >= 0) {
-            oldestRecord.firstObservedMatchesPlayed = (std::max)(oldestRecord.firstObservedMatchesPlayed, fetchedMatches);
-            auto [it, inserted] = m_trackerPublicationBaselineByPlaylist.emplace(pendingKey, fetchedMatches);
-            if (!inserted) it->second = (std::max)(it->second, fetchedMatches);
+    const auto carried = m_trackerPublicationBaselineByPlaylist.find(pendingKey);
+    if (carried == m_trackerPublicationBaselineByPlaylist.end()) {
+        const auto firstKnown = std::find_if(pendingGuids.begin(), pendingGuids.end(), [&](const auto& guid) {
+            return m_postMatchRecordsByGuid.at(guid).preMatchMatchesPlayed >= 0;
+        });
+        if (firstKnown == pendingGuids.end()) return result;
+        for (auto it = pendingGuids.begin(); it != firstKnown; ++it) {
+            m_completedPostMatchGuids.insert(*it);
+            m_postMatchRecordsByGuid.erase(*it);
         }
-        return result;
+        pendingGuids.erase(pendingGuids.begin(), firstKnown);
     }
+    auto& oldestRecord = m_postMatchRecordsByGuid.at(pendingGuids.front());
+    const bool usesCarried = carried != m_trackerPublicationBaselineByPlaylist.end() &&
+                             carried->second.count >= oldestRecord.preMatchMatchesPlayed;
+    const int publicationBaseline = usesCarried ? carried->second.count : oldestRecord.preMatchMatchesPlayed;
+    const int ratingBaseline = usesCarried                                  ? carried->second.mmr
+                               : oldestRecord.preMatchMmrIsPlaylistSpecific ? oldestRecord.preMatchMmr
+                                                                            : 0;
+    const size_t coveredCount = CoveredPendingMatchCount(publicationBaseline, fetchedMatches, pendingGuids.size());
+    if (coveredCount == 0) return result;
 
-    if (matchCountsAvailable && coveredCount < pendingGuids.size()) {
+    if (coveredCount < pendingGuids.size()) {
         const auto lastCoveredIt = m_postMatchRecordsByGuid.find(pendingGuids[coveredCount - 1]);
         const auto firstUncoveredIt = m_postMatchRecordsByGuid.find(pendingGuids[coveredCount]);
         if (lastCoveredIt != m_postMatchRecordsByGuid.end() &&
@@ -304,7 +261,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     }
 
     const auto& targetRecord = m_postMatchRecordsByGuid.at(pendingGuids[coveredCount - 1]);
-    if ((oldestRecord.preMatchMmrIsPlaylistSpecific && fetchedMmr == oldestRecord.preMatchMmr) ||
+    if ((ratingBaseline > 0 && fetchedMmr == ratingBaseline) ||
         (targetRecord.preMatchMmrIsPlaylistSpecific && fetchedMmr == targetRecord.preMatchMmr)) {
         return result;
     }
@@ -325,9 +282,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 
     if (!unknownResultIndexes.empty() &&
         resolveDestroyedMatches &&
-        oldestRecord.preMatchMmrIsPlaylistSpecific &&
-        oldestRecord.preMatchMmr > 0 &&
-        fetchedMmr > 0 &&
+        ratingBaseline > 0 &&
         unknownResultIndexes.size() < 16) {
         std::vector<int> unanimousResults(unknownResultIndexes.size(), -1);
         size_t feasibleAssignments = 0;
@@ -349,7 +304,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                     ++unknownOffset;
                 }
             }
-            if (MmrServiceDetail::BuildDirectionalMmrPath(oldestRecord.preMatchMmr, fetchedMmr, candidateResults).size() != coveredCount) {
+            if (MmrServiceDetail::BuildDirectionalMmrPath(ratingBaseline, fetchedMmr, candidateResults).size() != coveredCount) {
                 continue;
             }
 
@@ -409,21 +364,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         return result;
     }
 
-    int pathBaselineMmr = oldestRecord.preMatchMmrIsPlaylistSpecific ? oldestRecord.preMatchMmr : 0;
-    if (oldestRecord.sessionGeneration == currentSessionGeneration) {
-        size_t earliestPendingHistoryIndex = historyY.size();
-        if (points) {
-            for (const auto& point : *points) {
-                if (std::find(pendingGuids.begin(), pendingGuids.end(), point.matchGuid) != pendingGuids.end()) {
-                    earliestPendingHistoryIndex = (std::min)(earliestPendingHistoryIndex, point.historyIndex);
-                }
-            }
-        }
-        if (earliestPendingHistoryIndex > 0 && earliestPendingHistoryIndex <= historyY.size()) {
-            pathBaselineMmr = static_cast<int>(std::lround(historyY[earliestPendingHistoryIndex - 1]));
-        }
-        if (pathBaselineMmr <= 0) pathBaselineMmr = sessionInitialMmr;
-    }
+    const int pathBaselineMmr = ratingBaseline;
 
     std::vector<int> estimatedPath;
     estimatedPath.reserve(coveredCount);
@@ -549,27 +490,10 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     const bool allPendingCovered = coveredCount >= pendingGuids.size();
     result.allPendingCovered = allPendingCovered;
 
-    const int carriedMatchesBaseline = fetchedMatches >= 0
-                                           ? fetchedMatches
-                                           : (publicationBaseline >= 0
-                                                  ? publicationBaseline + static_cast<int>(coveredCount)
-                                                  : -1);
-    if (carriedMatchesBaseline >= 0) {
-        auto [it, inserted] = m_trackerPublicationBaselineByPlaylist.emplace(pendingKey, carriedMatchesBaseline);
-        if (!inserted) it->second = (std::max)(it->second, carriedMatchesBaseline);
-    }
+    m_trackerPublicationBaselineByPlaylist.insert_or_assign(pendingKey, PublicationBoundary{fetchedMatches, fetchedMmr});
     for (size_t index = coveredCount; index < pendingGuids.size(); ++index) {
-        const auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[index]);
-        if (recordIt != m_postMatchRecordsByGuid.end()) {
-            result.publication.pendingSessionGenerations.insert(recordIt->second.sessionGeneration);
-        }
-        if (recordIt != m_postMatchRecordsByGuid.end()) {
-            recordIt->second.firstObservedMmr = fetchedMmr;
-            if (carriedMatchesBaseline >= 0) {
-                recordIt->second.firstObservedMatchesPlayed =
-                    (std::max)(recordIt->second.firstObservedMatchesPlayed, carriedMatchesBaseline);
-            }
-        }
+        result.publication.pendingSessionGenerations.insert(
+            m_postMatchRecordsByGuid.at(pendingGuids[index]).sessionGeneration);
     }
     for (size_t index = 0; index < coveredCount; ++index) {
         m_postMatchRecordsByGuid.erase(pendingGuids[index]);
@@ -595,7 +519,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMRRequest& req,
                                                                        int baselineMmr,
                                                                        int fetchedMmr,
-                                                                       int fetchedMatches,
+                                                                       int,
                                                                        const std::vector<float>& historyY,
                                                                        int sessionInitialMmr) {
     ProvisionalResult result;
@@ -606,15 +530,6 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     auto& record = recordIt->second;
 
     if (record.graphPointAppended) return result;
-    if (record.firstObservedMmr <= 0 && fetchedMmr > 0) {
-        record.firstObservedMmr = fetchedMmr;
-    }
-    if (record.firstObservedMatchesPlayed < 0 &&
-        record.preMatchMatchesPlayed < 0 &&
-        fetchedMatches >= 0) {
-        record.firstObservedMatchesPlayed = fetchedMatches;
-    }
-
     if (record.preMatchMmrIsPlaylistSpecific && record.preMatchMmr > 0) {
         baselineMmr = record.preMatchMmr;
     }
@@ -641,10 +556,6 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
                                    ? EstimatePostMatchMmr(baselineMmr, record.won, historyY)
                                    : baselineMmr;
     if (provisionalMmr <= 0) return result;
-    if (record.preMatchMmr <= 0 && canApplyResultDirection) {
-        record.preMatchMmr = baselineMmr;
-        record.preMatchMmrIsPlaylistSpecific = true;
-    }
 
     record.graphPointAppended = true;
     m_completedPostMatchGuids.insert(req.matchGuid);

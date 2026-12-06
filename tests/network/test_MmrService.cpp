@@ -800,7 +800,7 @@ TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHisto
     EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionTotals.mmrChangeByPlaylist.empty());
 }
 
-TEST_F(MmrServiceTest, FirstObservedZeroCountConfirmsOwnedPointAtOneWithoutMmrChange) {
+TEST_F(MmrServiceTest, ReplyWithZeroCountDoesNotEstablishAnOpening) {
     EnqueuePostMatch("missing-pre-match", true, 0, -1);
 
     ranks->Reply("missing-pre-match", 1200, 0);
@@ -817,9 +817,22 @@ TEST_F(MmrServiceTest, FirstObservedZeroCountConfirmsOwnedPointAtOneWithoutMmrCh
     points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].mmr, 1200);
+    EXPECT_EQ(points[0].trackerMatchesPlayed, -1);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
+}
+
+TEST_F(MmrServiceTest, PlacementCanObservePostWithCapturedCountButNoNumericPre) {
+    EnqueuePostMatch("first-placement", true, 0, 0, "2v2", false);
+    ranks->Reply("first-placement", 1200, 1);
+
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points[0].mmr, 1200);
     EXPECT_EQ(points[0].trackerMatchesPlayed, 1);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionTotals.mmrChangeByPlaylist.empty());
 }
 
 TEST_F(MmrServiceTest, MissingBaselineRemainsPendingUntilPlaylistInitialMmrExists) {
@@ -1009,6 +1022,29 @@ TEST_F(MmrServiceTest, ChangedRatingWithoutMatchAdvanceDoesNotConsumePendingMatc
     EXPECT_EQ(points[0].mmr, 1218);
 }
 
+TEST_F(MmrServiceTest, PlacementCountBeforeRatingDoesNotShiftObservedResults) {
+    EnqueuePostMatch("g1", false, 400, -1, "2v2", false);
+    ranks->Reply("g1", 400, 1);
+    EnqueuePostMatch("g2", true, 440, 1);
+    ranks->Reply("g2", 452, 2);
+    EnqueuePostMatch("g3", true, 452, 2);
+    ranks->Reply("g3", 514, 3);
+
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    const auto game1 = std::ranges::find(points, "g1", &SessionMmrPoint::matchGuid);
+    const auto game2 = std::ranges::find(points, "g2", &SessionMmrPoint::matchGuid);
+    const auto game3 = std::ranges::find(points, "g3", &SessionMmrPoint::matchGuid);
+    if (game1 != points.end()) EXPECT_TRUE(game1->valueEstimated);
+    ASSERT_NE(game2, points.end());
+    EXPECT_EQ(game2->mmr, 452);
+    EXPECT_TRUE(game2->trackerCovered);
+    EXPECT_FALSE(game2->valueEstimated);
+    ASSERT_NE(game3, points.end());
+    EXPECT_EQ(game3->mmr, 514);
+    EXPECT_TRUE(game3->trackerCovered);
+    EXPECT_FALSE(game3->valueEstimated);
+}
+
 TEST_F(MmrServiceTest, MissingFetchedCountLeavesBothMatchesUncovered) {
     EnqueuePostMatch("missing-count-a", true);
     ranks->Reply("missing-count-a", 1209, -1);
@@ -1161,7 +1197,7 @@ TEST_F(MmrServiceTest, FlatReplyAcrossWinAndLossStaysPendingPastRetries) {
     EXPECT_EQ(points[1].mmr, 1202);
 }
 
-TEST_F(MmrServiceTest, KnownPreMatchMmrWithUnknownCountUsesFirstRatingChange) {
+TEST_F(MmrServiceTest, KnownPreMatchRatingWithUnknownCountStaysEstimated) {
     EnqueuePostMatch("unknown-pre-count", true, 1200, -1);
 
     ranks->Reply("unknown-pre-count", 1209, 51);
@@ -1170,9 +1206,9 @@ TEST_F(MmrServiceTest, KnownPreMatchMmrWithUnknownCountUsesFirstRatingChange) {
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "unknown-pre-count");
     EXPECT_EQ(points[0].mmr, 1209);
-    EXPECT_EQ(points[0].trackerMatchesPlayed, 51);
-    EXPECT_TRUE(points[0].trackerCovered);
-    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_EQ(points[0].trackerMatchesPlayed, -1);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
 }
 
 TEST_F(MmrServiceTest, RosterRefreshDoesNotApplyResultToBestMmrFallback) {

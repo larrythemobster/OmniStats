@@ -338,19 +338,19 @@ TEST_F(SessionMmrLifecycleTest, BestPlaylistMmrIsNeverUsedAsAPlaylistBaseline) {
     EXPECT_EQ(TotalChange(), 0);
 }
 
-TEST_F(SessionMmrLifecycleTest, LastConfirmedProfileReconstructsAMissingPreMatchRating) {
+TEST_F(SessionMmrLifecycleTest, UnattachedProfileDoesNotReconstructMissingPreMatchCount) {
     PublishRoster({{"2v2", {1220, 52}}});
     StartNewSession();
 
     EnqueueMatch("s2-g1", "2v2", false, {0, -1});
     ranks->Reply("s2-g1", 1211, 53);
 
-    EXPECT_EQ(Baseline("2v2"), 1220);
-    EXPECT_EQ(SessionChange("2v2"), -9);
+    EXPECT_EQ(Baseline("2v2"), std::nullopt);
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
     const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
-    EXPECT_TRUE(points[0].trackerCovered);
-    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
 }
 
 TEST_F(SessionMmrLifecycleTest, UntrackedMatchesInvalidateTheReconstructedBaseline) {
