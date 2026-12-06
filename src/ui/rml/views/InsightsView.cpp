@@ -219,6 +219,7 @@ bool InsightsView::Create(Rml::Context* context) {
         row.RegisterMember("name", &SeasonPlaylistRow::name);
         row.RegisterMember("record", &SeasonPlaylistRow::record);
         row.RegisterMember("mmr", &SeasonPlaylistRow::mmr);
+        row.RegisterMember("mmr_tooltip", &SeasonPlaylistRow::mmr_tooltip);
         row.RegisterMember("win_width", &SeasonPlaylistRow::win_width);
     }
     constructor.RegisterArray<std::vector<SeasonPlaylistRow>>();
@@ -250,6 +251,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("season_games", &m_seasonGames);
     constructor.Bind("season_rate", &m_seasonRate);
     constructor.Bind("season_mmr", &m_seasonMmr);
+    constructor.Bind("season_mmr_tooltip", &m_seasonMmrTooltip);
     constructor.Bind("season_peak", &m_seasonPeak);
     constructor.Bind("season_reward_next", &m_seasonRewardNext);
     constructor.Bind("season_reward_wins", &m_seasonRewardWins);
@@ -318,6 +320,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
     m_seasonRewardAvailable = false;
     m_seasonRewardEarnedAvailable = false;
     m_seasonPlaylists.clear();
+    m_seasonMmrTooltip.clear();
     m_seasonPrevious.clear();
     auto selected = std::find_if(summaries.begin(), summaries.end(), [now, selectedSeason](const auto& summary) {
         return selectedSeason > 0 ? summary.season.season == selectedSeason : summary.season.startsAt <= now;
@@ -343,6 +346,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         m_seasonGames = std::to_string(season.wins + season.losses) + " ranked games this season";
         m_seasonRate = Percent(static_cast<float>(season.winRate));
         m_seasonMmr = season.totalMmrChange ? SignedNumber(*season.totalMmrChange) : "-";
+        m_seasonMmrTooltip = season.totalMmrChange && season.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
         m_seasonPeak = season.peakMmr > 0 ? std::to_string(season.peakMmr) : "-";
         m_seasonPeakRank = season.peakRank;
         m_seasonPeakColor = season.peakRank.empty() ? "" : CssColor(Format::RankColor(season.peakRank));
@@ -353,7 +357,8 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
                                                                                : name;
             m_seasonPlaylists.push_back({display, std::to_string(row.wins) + "-" + std::to_string(row.losses),
                                          row.mmrChange ? SignedNumber(*row.mmrChange) : "-",
-                                         std::to_string(games ? row.wins * 100 / games : 0) + "%", games});
+                                         std::to_string(games ? row.wins * 100 / games : 0) + "%", games,
+                                         row.mmrChange && row.ratingIncludesLegacy ? kLegacyRatingTooltip : ""});
         }
         std::stable_sort(m_seasonPlaylists.begin(), m_seasonPlaylists.end(),
                          [](const auto& a, const auto& b) { return a.games > b.games; });
@@ -379,7 +384,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
     }
     for (const char* name : {"season_available", "season_has_games", "season_reward_available", "season_reward_earned_available", "season_title", "season_dates", "season_start", "season_end",
                              "season_countdown", "season_source", "season_progress", "season_wins", "season_losses",
-                             "season_games", "season_rate", "season_mmr", "season_peak", "season_peak_rank", "season_peak_color", "season_reward_next",
+                             "season_games", "season_rate", "season_mmr", "season_mmr_tooltip", "season_peak", "season_peak_rank", "season_peak_color", "season_reward_next",
                              "season_reward_wins", "season_reward_earned", "season_reward_width", "season_playlists",
                              "season_previous"})
         Dirty(name);

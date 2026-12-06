@@ -26,6 +26,7 @@ namespace database::repository {
             std::optional<TimedRating> firstLegacy;
             std::optional<TimedRating> lastLegacy;
             size_t legacySamples = 0;
+            bool hasLegacyRating = false;
             std::optional<std::string> segment;
             std::optional<int64_t> ordinal;
             std::optional<RatingSide> first;
@@ -271,6 +272,7 @@ namespace database::repository {
                         if (matches.Get<int>(5) == 0 && matches.Get<int>(4) > 0) {
                             const int mmr = matches.Get<int>(4);
                             track.AddLegacy(matches.Get<int64_t>(3), mmr);
+                            track.hasLegacyRating = true;
                             updatePeak(key, mmr);
                         }
                         continue;
@@ -280,11 +282,14 @@ namespace database::repository {
                     if (rating && rating->ratingKey == key) {
                         if (!sharedPre && rating->pre.state == RatingSideState::Observed)
                             updatePeak(key, *rating->pre.mmr);
-                        if (rating->post.state == RatingSideState::Observed)
+                        if (rating->post.state == RatingSideState::Observed) {
+                            track.AddLegacy(matches.Get<int64_t>(3), *rating->post.mmr);
                             updatePeak(key, *rating->post.mmr);
+                        }
                     }
                 }
                 const bool hasNative = std::any_of(ratings.begin(), ratings.end(), [](const auto& entry) { return entry.second.hasNative; });
+                const bool useLegacy = !hasNative || std::any_of(ratings.begin(), ratings.end(), [](const auto& entry) { return entry.second.hasLegacy; });
                 if (!hasNative && summary.peakMmr > 0)
                     summary.peakRank = RankTiers::GetRankTierForPlaylistMmr(summary.peakPlaylist, summary.peakMmr);
                 sqlite::Statement observed(db, R"(
@@ -299,11 +304,7 @@ namespace database::repository {
                     const std::string key = observed.Get<std::string>(0);
                     if (!TrackedAccounts::IsSupportedPlaylistKey(key) || key == "casual" || key == "t") continue;
                     const int mmr = observed.Get<int>(1);
-                    if (!hasNative) {
-                        ratings[key].AddLegacy(observed.Get<int64_t>(3), mmr);
-                    } else if (auto track = ratings.find(key); mmr > 0 && track != ratings.end() && track->second.hasLegacy) {
-                        track->second.AddLegacy(observed.Get<int64_t>(3), mmr);
-                    }
+                    if (useLegacy) ratings[key].AddLegacy(observed.Get<int64_t>(3), mmr);
                     updatePeak(key, mmr, observed.Get<std::string>(2));
                 }
                 if (summary.peakMmr > 0 && summary.peakRank.empty()) {
@@ -313,12 +314,16 @@ namespace database::repository {
                 bool complete = true;
                 bool hasChange = false;
                 for (const auto& [key, track] : ratings) {
-                    if (!hasNative && track.hasLegacy) summary.playlists.at(key).mmrChange = 0;
-                    if (!hasNative) {
+                    if (useLegacy) {
+                        if (auto row = summary.playlists.find(key); row != summary.playlists.end()) row->second.mmrChange = 0;
                         if (track.legacySamples >= 2) {
                             const int change = track.lastLegacy->mmr - track.firstLegacy->mmr;
                             summary.playlists[key].mmrChange = change;
                             totalChange += change;
+                        }
+                        if (auto row = summary.playlists.find(key); row != summary.playlists.end()) {
+                            row->second.ratingIncludesLegacy = track.hasLegacyRating;
+                            summary.ratingIncludesLegacy |= track.hasLegacyRating;
                         }
                         continue;
                     }
@@ -331,7 +336,7 @@ namespace database::repository {
                         hasChange = true;
                     }
                 }
-                if (!hasNative || (complete && hasChange)) summary.totalMmrChange = totalChange;
+                if (useLegacy || (complete && hasChange)) summary.totalMmrChange = totalChange;
                 const int games = summary.wins + summary.losses;
                 if (games) summary.winRate = static_cast<double>(summary.wins) / games;
             }

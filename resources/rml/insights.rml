@@ -227,7 +227,7 @@
                                 </div>
                                 <div class="recap-hero-divider"></div>
                                 <div class="recap-hero-stat">
-                                    <div class="recap-hero-value win">{{season_mmr}}</div>
+                                    <div class="recap-hero-value win season-mmr-value" data-class-tooltip-host="season_mmr_tooltip != ''">{{season_mmr}}<div class="tooltip-bubble align-right" data-if="season_mmr_tooltip != ''">{{season_mmr_tooltip}}</div></div>
                                     <div class="recap-hero-label">MMR since start</div>
                                 </div>
                                 <div class="recap-hero-divider"></div>
@@ -250,7 +250,7 @@
                                     <div class="recap-mode-name">{{playlist.name}}</div>
                                     <div class="recap-mode-track"><div class="recap-bar-fill" data-style-width="playlist.win_width"></div></div>
                                     <div class="recap-mode-record">{{playlist.record}}</div>
-                                    <div class="recap-mode-mmr">{{playlist.mmr}}</div>
+                                    <div class="recap-mode-mmr season-playlist-mmr" data-class-tooltip-host="playlist.mmr_tooltip != ''">{{playlist.mmr}}<div class="tooltip-bubble align-right" data-if="playlist.mmr_tooltip != ''">{{playlist.mmr_tooltip}}</div></div>
                                 </div>
                             </div>
                         </div>

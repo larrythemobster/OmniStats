@@ -126,6 +126,7 @@ struct PlaystyleMetricRow {
 struct SeasonPlaylistRow {
     Rml::String name, record, mmr, win_width;
     int games = 0;
+    Rml::String mmr_tooltip;
 };
 
 struct SeasonPreviousRow {
@@ -298,7 +299,7 @@ class InsightsView {
     bool m_seasonRewardEarnedAvailable = false;
     Rml::String m_seasonTitle, m_seasonDates, m_seasonCountdown, m_seasonSource, m_seasonProgress;
     Rml::String m_seasonStart, m_seasonEnd, m_seasonPeakRank, m_seasonPeakColor;
-    Rml::String m_seasonWins, m_seasonLosses, m_seasonGames, m_seasonRate, m_seasonMmr, m_seasonPeak;
+    Rml::String m_seasonWins, m_seasonLosses, m_seasonGames, m_seasonRate, m_seasonMmr, m_seasonPeak, m_seasonMmrTooltip;
     Rml::String m_seasonRewardNext, m_seasonRewardWins, m_seasonRewardEarned, m_seasonRewardWidth;
     std::vector<SeasonPlaylistRow> m_seasonPlaylists;
     std::vector<SeasonPreviousRow> m_seasonPrevious;

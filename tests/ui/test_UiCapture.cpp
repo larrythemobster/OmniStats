@@ -470,3 +470,104 @@ TEST(UiCapture, EmitInsightsSessionsScreenshot) {
     ASSERT_NE(recap->QuerySelector(".tooltip-bubble"), nullptr);
     EXPECT_EQ(recap->QuerySelector(".tooltip-bubble")->GetInnerRML(), "Recorded by older versions");
 }
+
+TEST(UiCapture, EmitInsightsSeasonScreenshot) {
+    WarpCaptureDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    const char* envDir = std::getenv("OMNISTATS_CAPTURE_DIR");
+    const auto outDir = envDir && *envDir ? std::filesystem::path(envDir)
+                                          : std::filesystem::temp_directory_path() / "OmniStatsUiCaptures";
+    std::filesystem::create_directories(outDir);
+    Storage::InitializeEnvironment();
+    const ConfigData original = Config::Read();
+    struct RestoreConfig {
+        const ConfigData& original;
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& c) { c = original; }, true);
+        }
+    } restore{original};
+    Config::Update([](ConfigData& c) {
+        c = ConfigData{};
+        c.second_monitor_mode = true;
+        c.onboarding_completed = true;
+        c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+        c.terms_accepted_version = Config::CurrentTermsVersion;
+        c.account_link_prompt_shown = true;
+    },
+                   true);
+    const auto config = Config::Read();
+    const std::string account = "Steam|capture_self";
+    auto state = std::make_shared<UiState>();
+    state->liveMatch->Update([&](MatchState& match) { match.myPrimaryId = account; });
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    using namespace database::repository;
+    database::sqlite::Connection conn(db->GetRawDb(), false);
+    conn.Execute(R"(
+        INSERT INTO Seasons(season,starts_at,ends_at,source) VALUES(20,1700000000,1700400000,'official');
+        INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,rating_generation,rating_owner,rating_order)
+        VALUES (101,datetime(1700200000,'unixepoch'),'DFH Stadium',1,'legacy-a',11,'2v2',NULL,NULL,NULL),
+               (102,datetime(1700200300,'unixepoch'),'DFH Stadium',1,'legacy-b',11,'2v2',NULL,NULL,NULL),
+               (103,datetime(1700200600,'unixepoch'),'DFH Stadium',1,'mixed-native',11,'2v2','mixed','Steam|capture_self',1),
+               (104,datetime(1700300600,'unixepoch'),'DFH Stadium',1,'native-a',10,'1v1','native','Steam|capture_self',1);
+        INSERT INTO MatchPlayers(id,match_id,primary_id,name,team,mmr)
+        VALUES (101,101,'Steam|capture_self','Local',0,1200),
+               (102,102,'Steam|capture_self','Local',0,1225),
+               (103,103,'Steam|capture_self','Local',0,0),
+               (104,104,'Steam|capture_self','Local',0,0);
+    )");
+    MatchRatingAttributions ratings(conn);
+    const auto observed = [](int mmr, int count) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", count, count, "11", count, count}};
+    };
+    ratings.Insert(103, {.ratingKey = "2v2", .segment = "mixed:1", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = observed(1225, 50), .post = observed(1234, 51)});
+    ratings.Insert(104, {.ratingKey = "1v1", .segment = "native:1", .ordinal = 1, .coverage = RatingCoverage::Covered, .post = {RatingSideState::Estimated, 1243}});
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
+    controller.Update(config, false);
+    controller.OpenInsights();
+    auto* context = Rml::GetContext("omnistats");
+    ASSERT_NE(context, nullptr);
+    const auto find = [&](const char* selector) -> Rml::Element* {
+        controller.Update(config, false);
+        controller.Render();
+        for (int i = 0; i < context->GetNumDocuments(); ++i) {
+            if (auto* element = context->GetDocument(i)->QuerySelector(selector); element && element->IsVisible())
+                return element;
+        }
+        return nullptr;
+    };
+    auto* tab = find("[data-tab='season'][data-action='insights-tab']");
+    ASSERT_NE(tab, nullptr);
+    tab->DispatchEvent("click", {});
+    ASSERT_TRUE(WaitForTestCondition([&] { return find(".season-playlist-mmr") != nullptr; }));
+    auto* headline = find(".season-mmr-value");
+    ASSERT_NE(headline, nullptr);
+    EXPECT_TRUE(headline->GetInnerRML().starts_with("+34<"));
+    auto* legacy = find(".season-playlist-mmr");
+    ASSERT_NE(legacy, nullptr);
+    EXPECT_TRUE(legacy->GetInnerRML().starts_with("+34<"));
+    ASSERT_NE(legacy->QuerySelector(".tooltip-bubble"), nullptr);
+    EXPECT_EQ(legacy->QuerySelector(".tooltip-bubble")->GetInnerRML(), "Recorded by older versions");
+    auto* nativeRow = legacy->GetParentNode()->GetNextSibling();
+    ASSERT_NE(nativeRow, nullptr);
+    auto* native = nativeRow->QuerySelector(".season-playlist-mmr");
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->QuerySelector(".tooltip-bubble"), nullptr);
+    EXPECT_TRUE(native->QuerySelector(".tooltip-bubble")->GetInnerRML().empty());
+    ASSERT_NE(headline->QuerySelector(".tooltip-bubble"), nullptr);
+    EXPECT_FALSE(headline->QuerySelector(".tooltip-bubble")->IsVisible());
+    const auto center = headline->GetAbsoluteOffset() + headline->GetBox().GetSize() * 0.5f;
+    context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+    auto* tooltip = find(".season-mmr-value .tooltip-bubble");
+    ASSERT_NE(tooltip, nullptr);
+    EXPECT_EQ(tooltip->GetInnerRML(), "Recorded by older versions");
+    const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+    warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+    controller.Render();
+    std::string error;
+    EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
+                                                        (outDir / "insights-season.png").wstring(), error))
+        << error;
+}

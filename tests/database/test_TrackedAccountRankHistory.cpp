@@ -470,7 +470,7 @@ TEST(SeasonDatabase, NativeBoundariesUseMatchTimeAndNeverBridgeSegmentsOrMonitor
     EXPECT_FALSE(summaries->front().totalMmrChange);
 }
 
-TEST(SeasonDatabase, MixedSeasonShowsLegacyPlaylistsWithoutIncludingThemInTheNativeTotal) {
+static void CheckMixedSeason(database::repository::RatingSideState postState, bool trackedPair = false) {
     using namespace database::repository;
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
@@ -490,17 +490,44 @@ TEST(SeasonDatabase, MixedSeasonShowsLegacyPlaylistsWithoutIncludingThemInTheNat
               SQLITE_OK);
     database::sqlite::Connection conn(db.GetRawDb(), false);
     MatchRatingAttributions ratings(conn);
-    ratings.Insert(4, {.ratingKey = "2v2", .segment = "native", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = {RatingSideState::Observed, 1200, RatingEvidence{"Tracker", 150000, 20, "2v2", 149000, 149000}}, .post = {RatingSideState::Observed, 1211, RatingEvidence{"Tracker", 151000, 21, "2v2", 150000, 150000}}});
+    ratings.Insert(4, {.ratingKey = "2v2", .segment = "native", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = {RatingSideState::Observed, 1200, RatingEvidence{"Tracker", 150000, 20, "2v2", 149000, 149000}}, .post = postState == RatingSideState::Observed ? RatingSide{RatingSideState::Observed, 1211, RatingEvidence{"Tracker", 151000, 21, "2v2", 150000, 150000}} : postState == RatingSideState::Estimated ? RatingSide{RatingSideState::Estimated, 1211}
+                                                                                                                                                                                                                                                                                                                                                                                                                                : RatingSide{}});
     ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("1v1", 1040, 160), Rank("3v3", 1500, 160)}, 160));
+    if (trackedPair) ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("3v3", 1490, 170)}, 170));
 
     auto& model = db.SeasonSummariesModel();
     model.Use(kIdA);
     ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; }));
     const auto& season = model.Read().value->front();
     EXPECT_EQ(season.wins, 4);
-    EXPECT_EQ(season.playlists.at("2v2").mmrChange, 11);
+    const int doublesChange = postState == RatingSideState::Observed ? -189 : 0;
+    EXPECT_EQ(season.playlists.at("2v2").mmrChange, doublesChange);
+    EXPECT_TRUE(season.playlists.at("2v2").ratingIncludesLegacy);
     EXPECT_EQ(season.playlists.at("1v1").mmrChange, 40);
-    EXPECT_FALSE(season.playlists.contains("3v3"));
+    EXPECT_TRUE(season.playlists.at("1v1").ratingIncludesLegacy);
+    if (trackedPair) {
+        EXPECT_EQ(season.playlists.at("3v3").mmrChange, -10);
+        EXPECT_FALSE(season.playlists.at("3v3").ratingIncludesLegacy);
+    } else {
+        EXPECT_FALSE(season.playlists.contains("3v3"));
+    }
     EXPECT_EQ(season.peakMmr, 1500);
-    EXPECT_EQ(season.totalMmrChange, 11);
+    EXPECT_EQ(season.totalMmrChange, doublesChange + 40 - (trackedPair ? 10 : 0));
+    EXPECT_TRUE(season.ratingIncludesLegacy);
+}
+
+TEST(SeasonDatabase, MixedSeasonIncludesLegacyAndObservedPostsInTotal) {
+    CheckMixedSeason(database::repository::RatingSideState::Observed);
+}
+
+TEST(SeasonDatabase, MixedSeasonExcludesEstimatedPosts) {
+    CheckMixedSeason(database::repository::RatingSideState::Estimated);
+}
+
+TEST(SeasonDatabase, MixedSeasonExcludesUnknownPosts) {
+    CheckMixedSeason(database::repository::RatingSideState::Pending);
+}
+
+TEST(SeasonDatabase, MixedSeasonIncludesTrackedOnlyPlaylistWithTwoReadings) {
+    CheckMixedSeason(database::repository::RatingSideState::Observed, true);
 }
