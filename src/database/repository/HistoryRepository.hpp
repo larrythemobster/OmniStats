@@ -18,6 +18,8 @@ namespace database::repository {
     class HistoryRepository {
       public:
         static int GetSchemaVersion(sqlite::Connection& db);
+        static void ProjectLifetimeRating(LifetimeMmrRecord& record, const MatchRatingAttribution& rating);
+        static LifetimeMmrSeries ProjectLifetimeHistory(std::vector<LifetimeMmrRecord> records, std::string_view playlist);
         static LifetimeMmrSeries GetLifetimeMmrHistory(sqlite::Connection& db, std::string_view primaryId, std::string_view playlist);
         static void ProjectRecentRating(SessionMatchSummary& match, const MatchRatingAttribution& rating);
         static std::vector<SessionMatchSummary> GetRecentMatchHistory(sqlite::Connection& db, std::string_view primaryId, int limit);

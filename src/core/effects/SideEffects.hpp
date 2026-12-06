@@ -45,6 +45,7 @@ struct ResolvedDestroyedMatch {
     std::string matchGuid;
     bool won = false;
     std::string account;
+    int64_t endedAtUnixMs = 0;
 };
 
 struct DestroyedMatchConfirmed {

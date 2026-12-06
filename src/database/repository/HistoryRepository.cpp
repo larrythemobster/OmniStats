@@ -186,65 +186,99 @@ namespace database::repository {
         return db.UserVersion();
     }
 
-    LifetimeMmrSeries HistoryRepository::GetLifetimeMmrHistory(sqlite::Connection& db, std::string_view primaryId, std::string_view playlist) {
+    LifetimeMmrSeries HistoryRepository::ProjectLifetimeHistory(std::vector<LifetimeMmrRecord> records, std::string_view playlist) {
         LifetimeMmrSeries result;
-        if (primaryId.empty()) return result;
-
+        result.records = std::move(records);
         const auto* mode = PlaylistMetadata::FindRatingMode(playlist);
         const bool filtered = mode && mode->category != MmrCategory::Best;
+        const LifetimeMmrRecord* previous = nullptr;
+        for (const auto& record : result.records) {
+            if (filtered && record.key != playlist) continue;
+            if (record.pending || !record.post || *record.post <= 0) {
+                previous = nullptr;
+                continue;
+            }
+            const bool legacy = record.status == HistoryRatingStatus::Legacy;
+            const bool previousLegacy = previous && previous->status == HistoryRatingStatus::Legacy;
+            const bool continuous = previous && previous->key == record.key &&
+                                    ((legacy && previousLegacy) ||
+                                     (record.rating && previous->rating && record.rating->segment && record.rating->ordinal &&
+                                      previous->rating->ordinal && record.rating->segment == previous->rating->segment &&
+                                      *record.rating->ordinal == *previous->rating->ordinal + 1 &&
+                                      record.rating->pre.mmr == previous->post &&
+                                      record.rating->coverage != RatingCoverage::ClosedGap &&
+                                      previous->rating->coverage != RatingCoverage::ClosedGap));
+            const bool estimated = record.status == HistoryRatingStatus::Estimated || (legacy && record.legacyEstimated);
+            const auto mmr = static_cast<float>(*record.post);
+            if (continuous && result.ratings.back() == mmr) {
+                if (result.estimated.back() && !estimated) {
+                    result.estimated.back() = false;
+                    result.timestamps.back() = record.endedAtUnixMs / 1000;
+                    result.deltas.back() = record.delta;
+                    result.statuses.back() = record.status;
+                }
+            } else {
+                result.timestamps.push_back(record.endedAtUnixMs / 1000);
+                result.ratings.push_back(mmr);
+                result.estimated.push_back(estimated);
+                result.deltas.push_back(record.delta);
+                result.statuses.push_back(record.status);
+                result.breakBefore.push_back(!continuous);
+            }
+            previous = &record;
+        }
+        return result;
+    }
 
-        auto sql = std::string(R"(
-        SELECT strftime('%s', Matches.timestamp) AS epoch, MatchPlayers.mmr,
-               COALESCE(MatchPlayers.mmr_estimated, 0), )") +
-                   kJoinedRatingColumns + R"(
+    LifetimeMmrSeries HistoryRepository::GetLifetimeMmrHistory(sqlite::Connection& db, std::string_view primaryId, std::string_view playlist) {
+        if (primaryId.empty()) return {};
+        const auto sql = "WITH " + LegacyRatings("?1") + R"(
+        SELECT CAST(ROUND(unixepoch(Matches.timestamp, 'subsec') * 1000) AS INTEGER), MatchPlayers.mmr,
+               COALESCE(MatchPlayers.mmr_estimated, 0), )" +
+                         kJoinedRatingColumns + R"(, Matches.id, Matches.match_guid, Matches.gamemode,
+               COALESCE(Matches.result_pending, 0),
+               CASE WHEN r.player_row_id IS NULL THEN (SELECT previous_mmr FROM LegacyRatings WHERE id = MatchPlayers.id) END,
+               Matches.win
         FROM MatchPlayers
         JOIN Matches ON MatchPlayers.match_id = Matches.id
     )" + kSavedMatchRatingJoin +
-                   R"(
+                         R"(
         WHERE MatchPlayers.primary_id = ?1
-          AND ((r.player_row_id IS NULL AND MatchPlayers.mmr > 0)
-               OR (r.post_mmr > 0 AND COALESCE(Matches.result_pending, 0) = 0 AND Matches.win IS NOT NULL))
+        ORDER BY Matches.timestamp ASC, Matches.id ASC, MatchPlayers.id ASC;
     )";
-        if (filtered) sql += " AND (CASE WHEN r.player_row_id IS NULL THEN Matches.gamemode ELSE r.rating_key END) = ?2";
-        sql += " ORDER BY Matches.timestamp ASC, Matches.id ASC;";
-
         sqlite::Statement stmt(db, sql);
         stmt.Bind(1, primaryId);
-        if (filtered) stmt.Bind(2, playlist);
-        bool previousLegacy = false;
+        std::vector<LifetimeMmrRecord> records;
         while (stmt.Step()) {
-            const auto epoch = stmt.Get<int64_t>(0);
-            const bool legacy = stmt.IsNull(3);
-            std::optional<int> post;
-            bool isEstimated = false;
-            LifetimeMmrDelta delta;
-            if (legacy) {
-                post = AdaptLegacyRating({}, stmt.Get<int>(1)).after;
-                isEstimated = stmt.Get<int>(2) != 0;
-                delta.status = HistoryRatingStatus::Legacy;
+            LifetimeMmrRecord record;
+            record.endedAtUnixMs = stmt.Get<int64_t>(0);
+            record.matchId = stmt.Get<int64_t>(15);
+            record.guid = stmt.Get<std::string>(16);
+            record.key = stmt.Get<std::string>(17);
+            record.pending = stmt.Get<bool>(18) || (!stmt.IsNull(3) && stmt.IsNull(20));
+            if (stmt.IsNull(3)) {
+                const auto legacy = AdaptLegacyRating(stmt.Get<std::optional<int>>(19), stmt.Get<std::optional<int>>(1));
+                record.post = legacy.after;
+                record.status = HistoryRatingStatus::Legacy;
+                record.legacyEstimated = stmt.Get<bool>(2);
+                record.delta = {legacy.delta ? std::optional{legacy.delta->value} : std::nullopt, HistoryRatingStatus::Legacy};
             } else if (const auto rating = MatchRatingAttributions::ReadJoined(stmt, 3)) {
-                post = rating->post.mmr;
-                isEstimated = rating->post.state == RatingSideState::Estimated;
-                if (const auto change = MatchRatingDelta(*rating)) {
-                    delta = {change->value, change->estimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Observed};
-                }
+                ProjectLifetimeRating(record, *rating);
             }
-            if (!post) continue;
-            const auto mmr = static_cast<float>(*post);
-            if (legacy && previousLegacy && result.ratings.back() == mmr) {
-                if (result.estimated.back() && !isEstimated) {
-                    result.estimated.back() = false;
-                    result.timestamps.back() = epoch;
-                }
-                continue;
-            }
-            previousLegacy = legacy;
-            result.timestamps.push_back(epoch);
-            result.ratings.push_back(mmr);
-            result.estimated.push_back(isEstimated);
-            result.deltas.push_back(delta);
+            records.push_back(std::move(record));
         }
-        return result;
+        return ProjectLifetimeHistory(std::move(records), playlist);
+    }
+
+    void HistoryRepository::ProjectLifetimeRating(LifetimeMmrRecord& record, const MatchRatingAttribution& rating) {
+        record.key = rating.ratingKey;
+        record.rating = rating;
+        record.post = rating.post.mmr;
+        record.status = SideStatus(rating.post);
+        record.legacyEstimated = false;
+        record.delta = {};
+        if (const auto change = MatchRatingDelta(rating))
+            record.delta = {change->value, change->estimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Observed};
     }
 
     void HistoryRepository::ProjectRecentRating(SessionMatchSummary& match, const MatchRatingAttribution& native) {

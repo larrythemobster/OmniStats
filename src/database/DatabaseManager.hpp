@@ -108,6 +108,7 @@ class DatabaseManager {
     auto& RecentMatchesModel() {
         return m_recentMatches;
     }
+    database::ReadSnapshot<LifetimeMmrSeries> LifetimeHistory(LifetimeMmrKey::View key);
     auto& LifetimeMmrModel() {
         return m_lifetimeMmr;
     }
@@ -270,22 +271,30 @@ class DatabaseManager {
     bool m_hasStatsTables = false;
     std::mutex m_writeMutex;
 
-    struct RecentFact {
+    struct HistoryFact {
         std::string account;
         std::string guid;
         std::optional<SessionMatchSummary> capture;
         std::optional<bool> win;
         std::optional<database::repository::MatchRatingAttribution> rating;
         bool voided = false;
+        std::string key;
+        int64_t endedAtUnixMs = 0;
     };
     std::mutex m_historyOverlayMutex;
     // Retain accepted facts even after failed writes until saved publication catches up, account changes, deletion or the display cap.
-    std::vector<RecentFact> m_recentFacts;
+    std::vector<HistoryFact> m_recentFacts;
+    std::vector<HistoryFact> m_lifetimeFacts;
     uint64_t m_recentFactRevision = 0;
     uint64_t m_recentProjectedFactRevision = 0;
     uint64_t m_recentSavedRevision = 0;
     std::optional<RecentMatchesKey> m_recentProjectionKey;
     database::ReadSnapshot<std::vector<SessionMatchSummary>> m_recentProjection;
+    uint64_t m_lifetimeFactRevision = 0;
+    uint64_t m_lifetimeProjectedFactRevision = 0;
+    uint64_t m_lifetimeSavedRevision = 0;
+    std::optional<LifetimeMmrKey> m_lifetimeProjectionKey;
+    database::ReadSnapshot<LifetimeMmrSeries> m_lifetimeProjection;
 
     std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>> m_sessionIdByGeneration;
     mutable std::mutex m_dejaVuMutex;

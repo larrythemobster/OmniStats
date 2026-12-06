@@ -66,9 +66,27 @@ struct LifetimeMmrDelta {
     HistoryRatingStatus status = HistoryRatingStatus::Unknown;
 };
 
+inline constexpr int kVisibleLifetimeGraphMatches = 25;
+
+struct LifetimeMmrRecord {
+    int64_t matchId = 0;
+    std::string guid;
+    std::string key;
+    int64_t endedAtUnixMs = 0;
+    bool pending = false;
+    std::optional<int> post;
+    HistoryRatingStatus status = HistoryRatingStatus::Unknown;
+    bool legacyEstimated = false;
+    LifetimeMmrDelta delta;
+    std::optional<database::repository::MatchRatingAttribution> rating;
+};
+
 struct LifetimeMmrSeries {
+    std::vector<LifetimeMmrRecord> records;
     std::vector<int64_t> timestamps;
     std::vector<float> ratings;
     std::vector<bool> estimated;
     std::vector<LifetimeMmrDelta> deltas;
+    std::vector<HistoryRatingStatus> statuses;
+    std::vector<bool> breakBefore;
 };

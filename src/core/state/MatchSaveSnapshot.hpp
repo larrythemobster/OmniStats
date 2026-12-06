@@ -22,6 +22,8 @@ struct MatchRatingWrite {
     database::repository::MatchRatingAttribution attribution;
     std::optional<bool> confirmedWin;
     bool restored = false;
+    int64_t endedAtUnixMs = 0;
+    std::optional<bool> outcome;
 };
 
 struct RestorableRatingMatch {

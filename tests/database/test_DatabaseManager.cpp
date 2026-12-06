@@ -1258,7 +1258,7 @@ TEST_F(DatabaseManagerTest, VoidConfirmationRemovesPendingDestroyedMatch) {
         return recent.Read().state == database::ReadState::Ready && lifetime.Read().state == database::ReadState::Ready;
     }));
     ASSERT_EQ(recent.Read().value->size(), 1u);
-    EXPECT_EQ(lifetime.Read().value->ratings, std::vector<float>{1000.0f});
+    EXPECT_TRUE(lifetime.Read().value->ratings.empty());
 
     snap.resultPending = false;
     snap.validResult = false;

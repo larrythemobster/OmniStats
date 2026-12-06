@@ -24,7 +24,9 @@ namespace {
 
     MatchRatingWrite WriteFor(const PendingPostMatchRecord& record, std::optional<bool> win = {}) {
         return {*record.capture, record.matchGuid, record.primaryId, record.attribution, win,
-                record.sessionGeneration == (std::numeric_limits<uint64_t>::max)()};
+                record.sessionGeneration == (std::numeric_limits<uint64_t>::max)(), record.endedAtUnixMs,
+                win ? win : record.resultKnown ? std::optional{record.won}
+                                               : std::nullopt};
     }
 }
 

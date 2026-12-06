@@ -538,6 +538,113 @@ TEST_F(HistoryReadModels, LifetimeUsesPostSidesAndMatchOwnedDeltas) {
     EXPECT_EQ(series->deltas[4].status, HistoryRatingStatus::Unknown);
 }
 
+TEST(HistoryReadModelsLifetime, AcceptedTailWinsUntilSavedPublicationCatchesUp) {
+    using namespace database::repository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    const auto key = LifetimeMmrKey::View{"Steam|A", "2v2"};
+    db.LifetimeHistory(key);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    EXPECT_TRUE(db.LifetimeHistory(key).value->ratings.empty());
+
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.matchGuid = "tail";
+    match.playlistId = 11;
+    match.myTeam = match.winnerTeam = 0;
+    match.validResult = true;
+    match.myPrimaryId = "Steam|A";
+    match.endedAtUnixMs = 2000;
+    match.ratingCapture = MatchRatingCapture{"tail-generation", 1};
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1200};
+    const auto side = [](int mmr, int count, int64_t at) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", at, count, "11", at, at}};
+    };
+    match.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "tail-generation:1", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = side(1200, 20, 1000), .post = {RatingSideState::Estimated, 1209}};
+    SideEffects insert;
+    insert.saveMatch = true;
+    insert.saveSnapshot = match;
+    db.AcceptHistoryEffects(insert);
+    auto view = db.LifetimeHistory(key);
+    ASSERT_TRUE(view.value);
+    EXPECT_EQ(view.value->ratings, std::vector<float>{1209});
+    EXPECT_EQ(view.value->estimated, std::vector<bool>{true});
+    EXPECT_EQ(view.value->deltas.front().value, 9);
+    EXPECT_TRUE(db.LifetimeMmrModel().Read().value->ratings.empty());
+
+    db.SaveMatch(match);
+    EXPECT_EQ(db.LifetimeHistory(key).value->ratings, std::vector<float>{1209});
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    view = db.LifetimeHistory(key);
+    EXPECT_EQ(view.value->ratings, std::vector<float>{1209});
+    EXPECT_EQ(view.value, db.LifetimeMmrModel().Read().value);
+
+    auto observed = *match.localRating;
+    observed.coverage = RatingCoverage::Covered;
+    observed.post = side(1211, 21, 2000);
+    SideEffects correction;
+    correction.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, observed, {}, false, 2000, true}});
+    db.AcceptHistoryEffects(correction);
+    EXPECT_EQ(db.LifetimeHistory(key).value->ratings, std::vector<float>{1211});
+    EXPECT_EQ(db.LifetimeHistory(key).value->estimated, std::vector<bool>{false});
+    EXPECT_EQ(db.LifetimeMmrModel().Read().value->ratings, std::vector<float>{1209});
+    ASSERT_TRUE(db.ApplyRatingSpan(correction.ratingSpans.front()));
+    EXPECT_EQ(db.LifetimeHistory(key).value->ratings, std::vector<float>{1211});
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    EXPECT_EQ(db.LifetimeHistory(key).value, db.LifetimeMmrModel().Read().value);
+
+    // A void accepted while the reader still publishes the old point must mask that point.
+    SideEffects removal;
+    removal.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = match.matchGuid, .account = match.myPrimaryId, .endedAtUnixMs = 2000};
+    db.AcceptHistoryEffects(removal);
+    EXPECT_TRUE(db.LifetimeHistory(key).value->ratings.empty());
+    EXPECT_EQ(db.LifetimeMmrModel().Read().value->ratings, std::vector<float>{1211});
+    db.LifetimeMmrModel().InvalidateAll();
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    EXPECT_TRUE(db.LifetimeHistory(key).value->ratings.empty());
+}
+
+TEST(HistoryReadModelsLifetime, PendingAndUnknownRowsBreakNativeContinuityAndBestDoesNotStitchBuckets) {
+    using namespace database::repository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, gamemode, win, match_guid, result_pending, rating_generation, rating_owner, rating_order)
+        VALUES (1, '2026-01-01 00:00:00', '2v2', 1, NULL, 0, NULL, NULL, NULL),
+               (2, '2026-01-01 00:00:00', '2v2', 1, NULL, 0, NULL, NULL, NULL),
+               (3, '2026-01-02 00:00:00', '1v1', 1, 'different', 0, NULL, NULL, NULL),
+               (4, '2026-01-03 00:00:00', '2v2', 1, 'native-a', 0, 'g', 'Steam|A', 1),
+               (5, '2026-01-04 00:00:00', '2v2', NULL, 'pending', 1, 'g', 'Steam|A', 2),
+               (6, '2026-01-05 00:00:00', '2v2', 1, 'native-b', 0, 'g', 'Steam|A', 3);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, name, team, mmr)
+        VALUES (1, 1, 'Steam|A', 'A', 0, 1200), (2, 2, 'Steam|A', 'A', 0, 1200),
+               (3, 3, 'Steam|A', 'A', 0, 1200), (4, 4, 'Steam|A', 'A', 0, 9999),
+               (5, 5, 'Steam|A', 'A', 0, 9999), (6, 6, 'Steam|A', 'A', 0, 9999);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    MatchRatingAttributions ratings(conn);
+    ratings.Insert(4, {.ratingKey = "2v2", .segment = "s", .ordinal = 1, .coverage = RatingCoverage::Open, .post = {RatingSideState::Estimated, 1200}});
+    ratings.Insert(5, {.ratingKey = "2v2", .segment = "s", .ordinal = 2, .coverage = RatingCoverage::Open, .pendingOutcomeJson = R"({"v":1,"disappeared":false})", .post = {RatingSideState::Estimated, 1209}});
+    ratings.Insert(6, {.ratingKey = "2v2", .segment = "s", .ordinal = 3, .coverage = RatingCoverage::Open, .pre = {RatingSideState::Estimated, 1209}, .post = {RatingSideState::Estimated, 1200}});
+    const auto key = LifetimeMmrKey::View{"Steam|A", "best"};
+    db.LifetimeHistory(key);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    const auto best = db.LifetimeHistory(key).value;
+    ASSERT_EQ(best->records.size(), 6u);
+    EXPECT_TRUE(best->records[0].guid.empty());
+    EXPECT_TRUE(best->records[1].guid.empty());
+    EXPECT_NE(best->records[0].matchId, best->records[1].matchId);
+    EXPECT_EQ(best->ratings, (std::vector<float>{1200, 1200, 1200, 1200}));
+    EXPECT_EQ(best->breakBefore, (std::vector<bool>{true, true, true, true}));
+    db.LifetimeHistory({"Steam|A", "2v2"});
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    const auto doubles = db.LifetimeHistory({"Steam|A", "2v2"}).value;
+    EXPECT_EQ(doubles->ratings, (std::vector<float>{1200, 1200, 1200}));
+    EXPECT_EQ(doubles->breakBefore, (std::vector<bool>{true, true, true}));
+}
+
 TEST_F(HistoryReadModels, DeltaSortingWorksWithAnActiveStatement) {
     database::sqlite::Connection conn(db.GetRawDb(), false);
     database::sqlite::Statement active(conn, "SELECT id FROM Matches ORDER BY id");

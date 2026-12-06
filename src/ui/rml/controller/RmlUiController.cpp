@@ -525,7 +525,7 @@ void RmlUiController::SnapshotState() {
     if (m_dbManager) {
         const auto& graphOwner = m_snap.graphAccount.empty() ? account : m_snap.graphAccount;
         const auto playlist = PlaylistMetadata::RatingModeFor(m_state->ui.graphMmrCategory).key;
-        auto lifetime = m_dbManager->LifetimeMmrModel().Use(LifetimeMmrKey::View{graphOwner, playlist});
+        auto lifetime = m_dbManager->LifetimeHistory(LifetimeMmrKey::View{graphOwner, playlist});
         if (lifetime.revision != m_snap.lifetimeMmr.revision) {
             const auto count = lifetime.value ? static_cast<int>(lifetime.value->ratings.size()) : 0;
             m_state->ui.lifetimeGraphPointCount = count;

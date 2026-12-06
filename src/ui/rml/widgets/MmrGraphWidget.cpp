@@ -22,7 +22,7 @@
 using namespace RmlUiDetail;
 
 namespace {
-    constexpr int kVisibleGraphMatches = 25;
+    constexpr int kVisibleGraphMatches = kVisibleLifetimeGraphMatches;
 
     struct GraphSeriesData {
         std::string playlist;
@@ -30,6 +30,7 @@ namespace {
         std::span<const int64_t> times;
         const std::vector<bool>* estimated = nullptr;
         const RmlRenderSnapshot::PlaylistGraph* session = nullptr;
+        const LifetimeMmrSeries* lifetime = nullptr;
         float baseline = -1.0f;
     };
 
@@ -38,6 +39,7 @@ namespace {
         if (snap.showLifetimeGraph) {
             data.playlist = MmrCategoryToString(state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo);
             if (const auto& lifetime = snap.lifetimeMmr.value) {
+                data.lifetime = lifetime.get();
                 data.ratings = lifetime->ratings;
                 data.times = lifetime->timestamps;
                 data.estimated = &lifetime->estimated;
@@ -193,6 +195,10 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     }
 
     const auto breakAt = [&](size_t index) {
+        if (series.lifetime) {
+            const size_t at = window.firstIndex + index;
+            return at < series.lifetime->breakBefore.size() && series.lifetime->breakBefore[at];
+        }
         return series.session && index >= firstMatch &&
                series.session->breakBefore.size() > window.firstIndex + index - firstMatch &&
                series.session->breakBefore[window.firstIndex + index - firstMatch];

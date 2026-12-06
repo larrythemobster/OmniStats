@@ -240,6 +240,7 @@ namespace TelemetryReducerDetail {
             const bool won = winner == match.myTeam;
             const std::string resolvedGuid = match.matchGuid;
             const std::string resolvedAccount = match.myPrimaryId;
+            const int64_t resolvedTime = match.endedAtUnixMs;
             FinalizeCapturedMatch(state,
                                   std::move(match),
                                   winner,
@@ -248,7 +249,7 @@ namespace TelemetryReducerDetail {
                                   false,
                                   effects,
                                   ctx);
-            effects.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = resolvedGuid, .won = won, .account = resolvedAccount};
+            effects.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = resolvedGuid, .won = won, .account = resolvedAccount, .endedAtUnixMs = resolvedTime};
             return;
         }
 
