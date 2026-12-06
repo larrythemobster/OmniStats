@@ -272,6 +272,22 @@ TEST_F(SessionMmrLifecycleTest, PreviousSessionMatchConfirmedLateOnlyStartsTheNe
     EXPECT_EQ(Graph("2v2"), (std::vector<float>{1220.0f, 1211.0f}));
 }
 
+TEST_F(SessionMmrLifecycleTest, LateOldBoundaryDoesNotSeedPastAGuidlessNewGame) {
+    EnqueueMatch("old", "2v2", true, {1200, 50});
+    StartNewSession();
+    SideEffects terminal;
+    terminal.saveMatch = true;
+    terminal.saveSnapshot.myPrimaryId = kMe;
+    terminal.saveSnapshot.playlistId = 11;
+    terminal.saveSnapshot.validResult = true;
+    ranks->Prepare(std::move(terminal));
+
+    ranks->Reply("old", 1209, 51);
+    EXPECT_TRUE(Graph("2v2").empty());
+    EXPECT_EQ(Baseline("2v2"), std::nullopt);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.rating->ranked.status, SessionRating::Status::Unknown);
+}
+
 TEST_F(SessionMmrLifecycleTest, NewSessionMatchBehindUnpublishedPreviousSessionMatch) {
     PublishRoster({{"2v2", {1200, 50}}});
     EnqueueMatch("s1-g1", "2v2", true, {1200, 50});

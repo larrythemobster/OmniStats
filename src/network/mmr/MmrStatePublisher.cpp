@@ -85,6 +85,8 @@ namespace MmrPublisher {
             player.fetchFailed = false;
         }
         if (isLocalPlayer && fetchedThisSession) {
+            const bool ownerChanged = data.mmrOwnerPrimaryId != req.primaryId;
+            bool graphChanged = ownerChanged;
             data.SelectMmrOwner(req.primaryId);
             for (const auto& [playlistName, fetchedMmr] : profile.playlistMMRs) {
                 if (fetchedMmr <= 0 || playlistName == "best" || playlistName == "t" ||
@@ -100,9 +102,10 @@ namespace MmrPublisher {
                 if (!history.samples.empty() || history.initialMmr) continue;
                 history.initialMmr = fetchedMmr;
                 history.samples.push_back(static_cast<float>(fetchedMmr));
+                graphChanged = true;
             }
-            match.SyncSessionMmrChange();
-            match.PublishMmrHistory();
+            if (ownerChanged) match.SyncSessionMmrChange();
+            if (graphChanged) match.PublishMmrHistory();
         }
     }
 
@@ -121,7 +124,10 @@ namespace MmrPublisher {
         }
 
         const int seedMmr = pub.currentSessionSeedMmr;
-        if (seedMmr > 0 && history.samples.empty() && !history.initialMmr) {
+        if (seedMmr > 0 && history.samples.empty() && !history.initialMmr &&
+            std::none_of(match.ratingMembers.begin(), match.ratingMembers.end(), [&](const auto& member) {
+                return member.account == pub.primaryId && member.key == pub.playlist;
+            })) {
             history.initialMmr = seedMmr;
             history.samples.push_back(static_cast<float>(seedMmr));
         }
