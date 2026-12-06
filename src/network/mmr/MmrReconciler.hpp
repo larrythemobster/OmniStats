@@ -133,5 +133,6 @@ class MmrReconciler {
         std::string segment;
         int64_t ordinal = 0;
     };
+    static void SetOpening(PendingPostMatchRecord& record, const PublicationBoundary& boundary);
     std::unordered_map<std::string, PublicationBoundary> m_trackerPublicationBaselineByPlaylist;
 };

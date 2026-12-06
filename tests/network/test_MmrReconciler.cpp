@@ -322,3 +322,35 @@ TEST(MmrReconcilerTest, MoreProviderMatchesThanLocalGamesClosesTheGapWithoutAPos
     EXPECT_EQ(fresh.span.front().attribution.pre.mmr, 1227);
     EXPECT_EQ(fresh.span.front().attribution.post.mmr, 1218);
 }
+
+TEST(MmrReconcilerTest, ObservedOpeningForPendingFollowerSurvivesRestart) {
+    using namespace database::repository;
+    for (const bool queuedBefore : {false, true}) {
+        SCOPED_TRACE(queuedBefore);
+        MmrReconciler reconciler;
+        reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1200, 50, true, true, 1, {"Tracker", 11}, 1, 2);
+        reconciler.SetCapture("first", MatchRatingCapture{"session", 1});
+        const auto enqueueFollower = [&] {
+            reconciler.EnqueuePostMatch("Steam|123", "next", "2v2", 0, -1, false, true, 1, {}, 0, 4);
+            reconciler.SetCapture("next", MatchRatingCapture{"session", 2});
+        };
+        if (queuedBefore) enqueueFollower();
+        const auto first = reconciler.ReconcileTrackerResponse(MakeRequest("first"), 1211, 51, {}, 1,
+                                                               "Steam|123", false, true, nullptr, {"Tracker", 11}, 5);
+        ASSERT_EQ(first.span.size(), queuedBefore ? 2u : 1u);
+        if (!queuedBefore) enqueueFollower();
+        const auto* open = reconciler.GetRecord("next");
+        ASSERT_NE(open, nullptr);
+        EXPECT_EQ(open->attribution.pre.state, RatingSideState::Observed);
+        EXPECT_EQ(open->attribution.pre.mmr, 1211);
+
+        MmrReconciler restarted;
+        restarted.Restore({{*open->capture, open->matchGuid, open->primaryId, open->attribution}, "Hero", 4, true, 0});
+        const auto confirmed = restarted.ReconcileTrackerResponse(MakeRequest("next"), 1220, 52, {}, 1,
+                                                                  "Steam|123", false, true, nullptr, {"Tracker", 11}, 6);
+        ASSERT_EQ(confirmed.span.size(), 1u);
+        EXPECT_EQ(confirmed.span.front().attribution.pre, first.span.front().attribution.post);
+        EXPECT_EQ(confirmed.span.front().attribution.ordinal, 2);
+        EXPECT_EQ(confirmed.span.front().attribution.post.mmr, 1220);
+    }
+}

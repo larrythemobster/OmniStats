@@ -430,8 +430,8 @@
           "post_count": null,
           "post_mmr": null,
           "post_state": 0,
-          "pre_mmr": null,
-          "pre_state": 0
+          "pre_mmr": 1211,
+          "pre_state": 2
         },
         "team": 0
       },
