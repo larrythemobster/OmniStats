@@ -505,6 +505,11 @@ TEST_F(
 
     client->Reply(
         "pipeline-catch-up-b", 1200, 13);
+    const auto pending = PlaylistMatchPoints(*session, "1v1");
+    ASSERT_EQ(pending.size(), 2u);
+    EXPECT_FALSE(pending[0].trackerCovered);
+    EXPECT_FALSE(pending[1].trackerCovered);
+    client->Reply("pipeline-catch-up-b", 1201, 13);
     ASSERT_TRUE(WaitForDatabase(
         "pipeline_cumulative_catch_up_barrier"));
 
@@ -520,7 +525,7 @@ TEST_F(
     EXPECT_EQ(points[0].matchGuid, "pipeline-catch-up-a");
     EXPECT_EQ(points[0].mmr, 1191);
     EXPECT_EQ(points[1].matchGuid, "pipeline-catch-up-b");
-    EXPECT_EQ(points[1].mmr, 1200);
+    EXPECT_EQ(points[1].mmr, 1201);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_TRUE(points[1].trackerCovered);
 

@@ -699,6 +699,18 @@ TEST_F(MmrServiceTest, CasualPostMatchUsesTheSingleCasualBucket) {
     EXPECT_EQ(points[0].trackerMatchesPlayed, 31);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_FALSE(points[0].valueEstimated);
+
+    EnqueuePostMatch("casual-flat", false, 912, 31, "casual");
+    ranks->Reply("casual-flat", 912, 32);
+    const auto pending = PlaylistMatchPoints(*sessionState, "casual");
+    ASSERT_EQ(pending.size(), 2u);
+    EXPECT_FALSE(pending.back().trackerCovered);
+    EXPECT_TRUE(pending.back().valueEstimated);
+    ranks->Reply("casual-flat", 903, 32);
+    const auto updated = PlaylistMatchPoints(*sessionState, "casual");
+    ASSERT_EQ(updated.size(), 2u);
+    EXPECT_TRUE(updated.back().trackerCovered);
+    EXPECT_EQ(updated.back().mmr, 903);
 }
 
 TEST_F(MmrServiceTest, StaleResponseStillCreatesOneProvisionalOwnedPoint) {
@@ -1122,21 +1134,31 @@ TEST_F(MmrServiceTest, UnchangedRankedRatingWithMatchAdvanceWaitsForUpdatedRatin
     EXPECT_FALSE(points[0].valueEstimated);
 }
 
-TEST_F(MmrServiceTest, DelayedRatingAcrossWinAndLossPreservesBothMatches) {
+TEST_F(MmrServiceTest, FlatReplyAcrossWinAndLossStaysPendingPastRetries) {
     EnqueuePostMatch("early-win", true, 1200, 50);
     ranks->Reply("early-win", 1200, 51);
     EnqueuePostMatch("quick-loss", false, 1200, 51);
 
     ranks->Reply("quick-loss", 1200, 52);
-    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "early-win");
     EXPECT_GT(points[0].mmr, 1200);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[1].matchGuid, "quick-loss");
     EXPECT_EQ(points[1].mmr, 1200);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_FALSE(points[1].trackerCovered);
+    EXPECT_TRUE(points[1].valueEstimated);
+
+    ranks->Reply("quick-loss", 1202, 52);
+    points = PlaylistMatchPoints(*sessionState, "2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_TRUE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_TRUE(points[1].trackerCovered);
     EXPECT_FALSE(points[1].valueEstimated);
+    EXPECT_EQ(points[1].mmr, 1202);
 }
 
 TEST_F(MmrServiceTest, KnownPreMatchMmrWithUnknownCountUsesFirstRatingChange) {
@@ -1362,6 +1384,8 @@ TEST_F(MmrServiceTest, PartialSameBaselinePublicationKeepsDestroyedMatchPending)
 
     ranks->Reply(
         "partial-publication-b", 1200, 52);
+    EXPECT_TRUE(ranks->confirmations.empty());
+    ranks->Reply("partial-publication-b", 1201, 52);
 
     ASSERT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(
@@ -1385,6 +1409,8 @@ TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
 
     ranks->Reply(
         "catch-up-b", 1200, 13);
+    EXPECT_TRUE(ranks->confirmations.empty());
+    ranks->Reply("catch-up-b", 1201, 13);
 
     ASSERT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(ranks->confirmations[0].first, "catch-up-a");
@@ -1393,9 +1419,10 @@ TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
         PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "catch-up-a");
-    EXPECT_EQ(points[0].mmr, 1195);
+    EXPECT_LT(points[0].mmr, 1200);
+    EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[1].matchGuid, "catch-up-b");
-    EXPECT_EQ(points[1].mmr, 1200);
+    EXPECT_EQ(points[1].mmr, 1201);
     EXPECT_TRUE(points[0].trackerCovered);
     EXPECT_TRUE(points[1].trackerCovered);
     EXPECT_FALSE(

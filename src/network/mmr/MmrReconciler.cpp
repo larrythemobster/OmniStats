@@ -303,6 +303,12 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         }
     }
 
+    const auto& targetRecord = m_postMatchRecordsByGuid.at(pendingGuids[coveredCount - 1]);
+    if ((oldestRecord.preMatchMmrIsPlaylistSpecific && fetchedMmr == oldestRecord.preMatchMmr) ||
+        (targetRecord.preMatchMmrIsPlaylistSpecific && fetchedMmr == targetRecord.preMatchMmr)) {
+        return result;
+    }
+
     std::vector<size_t> unknownResultIndexes;
     for (size_t index = 0; index < coveredCount; ++index) {
         auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[index]);
@@ -448,17 +454,6 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             estimatedPath.push_back(synthesizedMmr);
             lastEstimatedMmr = synthesizedMmr;
         }
-    }
-
-    // Match counts can be published before the corresponding rating. A flat
-    // result cannot confirm a sequence consisting entirely of ranked wins or
-    // entirely of ranked losses. Do not consume the publication counter: a
-    // later response with the same counter may contain the updated rating.
-    if (req.playlist != "casual" && pathBaselineMmr > 0 && fetchedMmr == pathBaselineMmr &&
-        oldestRecord.preMatchMmrIsPlaylistSpecific &&
-        std::all_of(coveredResults.begin(), coveredResults.end(),
-                    [&](bool won) { return won == coveredResults.front(); })) {
-        return result;
     }
 
     const std::vector<int> reconciledPath =
