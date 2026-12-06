@@ -111,9 +111,7 @@ struct PlaylistMmrHistory {
 struct AccountMmrHistory {
     std::map<std::string, PlaylistMmrHistory> playlists;
 
-    std::map<std::string, int> CalculateSessionChanges() const;
     const PlaylistMmrHistory* FindPlaylist(const std::string& playlist) const;
-    std::map<std::string, int> PlaylistBaselines() const;
 };
 
 inline constexpr int kPreviousGamesDefaultLimit = 20;
@@ -143,7 +141,6 @@ struct SessionRecap {
     std::map<std::string, GamemodeStat> gamemodes;
     uint64_t sessionGeneration = 0;
     std::string mmrOwnerPrimaryId;
-    std::map<std::string, int> playlistInitialMmr;
     int64_t id = 0;
     std::string account;
     int64_t startedAtUnix = 0;

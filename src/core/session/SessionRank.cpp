@@ -100,6 +100,7 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         if (applyResult(match.ratingMembers)) match.SyncSessionMmrChange();
         auto& recap = match.lastSessionRecap;
         if (recap.valid && applyResult(recap.ratingMembers)) {
+            recap.totals.SetRating(SessionRating::Fold(recap.ratingMembers, recap.account, true));
             effects.updateSession = recap;
         }
     }
@@ -240,6 +241,7 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
             effects.updateSession->sessionGeneration == recap.sessionGeneration)
             changedRecap = true;
         if (changedRecap) {
+            recap.totals.SetRating(SessionRating::Fold(recap.ratingMembers, recap.account, true));
             effects.updateSession = recap;
         }
         if (!result.span.empty()) effects.ratingSpans.push_back(std::move(result.span));

@@ -744,6 +744,11 @@
     },
     "ownGoals": 0,
     "ownGoalsSelf": 0,
+    "rating_coverage": {
+      "expected": 2,
+      "value": 11,
+      "verified": 1
+    },
     "saves": 0,
     "savesTotal": 0,
     "shots": 0,

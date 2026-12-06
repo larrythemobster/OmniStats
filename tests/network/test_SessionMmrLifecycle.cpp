@@ -144,7 +144,7 @@ TEST_F(SessionMmrLifecycleTest, ConsecutiveSessionsMeasureFromTheirOwnStartingMm
     EXPECT_EQ(TotalChange(), 0);
 
     PublishRoster({{"2v2", {1220, 52}}});
-    EXPECT_EQ(SessionChange("2v2"), 0);
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
 
     PlayMatch("s2-g1", "2v2", false, {1220, 52}, {1211, 53});
     EXPECT_EQ(SessionChange("2v2"), -9);
@@ -208,7 +208,9 @@ TEST_F(SessionMmrLifecycleTest, SwitchingAccountsNeverMixesSessionMmr) {
     PublishRoster({{"2v2", {1200, 50}}});
     PlayMatch("me-win", "2v2", true, {1200, 50}, {1220, 51});
     PlayMatch("me-pending", "2v2", false, {1220, 51}, {1220, 51});
-    ASSERT_EQ(SessionChange("2v2"), 11);
+    ASSERT_EQ(SessionChange("2v2"), 20);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.rating->ranked,
+              (SessionRating::Change{SessionRating::Status::Partial, 20, 1, 2}));
 
     SwitchAccount(kAlt);
     EXPECT_EQ(SessionChange("2v2"), std::nullopt);
@@ -221,8 +223,8 @@ TEST_F(SessionMmrLifecycleTest, SwitchingAccountsNeverMixesSessionMmr) {
     EXPECT_EQ(Graph("2v2"), (std::vector<float>{1500.0f, 1491.0f}));
 
     SwitchAccount(kMe);
-    EXPECT_EQ(SessionChange("2v2"), 11);
-    EXPECT_EQ(TotalChange(), 11);
+    EXPECT_EQ(SessionChange("2v2"), 20);
+    EXPECT_EQ(TotalChange(), 20);
     const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "me-pending");
@@ -263,7 +265,7 @@ TEST_F(SessionMmrLifecycleTest, PreviousSessionMatchConfirmedLateOnlyStartsTheNe
     EXPECT_EQ(Baseline("2v2"), 1220);
     EXPECT_EQ(Graph("2v2"), (std::vector<float>{1220.0f}));
     EXPECT_TRUE(PlaylistMatchPoints(*state, "2v2").empty());
-    EXPECT_EQ(SessionChange("2v2"), 0);
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
 
     PlayMatch("s2-g1", "2v2", false, {1220, 52}, {1211, 53});
     EXPECT_EQ(SessionChange("2v2"), -9);
@@ -401,17 +403,17 @@ TEST_F(SessionMmrLifecycleTest, LateConfirmationFinishesTheEndedSessionRecap) {
     PlayMatch("s1-g1", "2v2", true, {1200, 50}, {1210, 51});
     PlayMatch("s1-g2", "2v2", true, {1210, 51}, {1210, 51});
     RecordCountedGames(2);
-    const std::optional<int> provisional = SessionChange("2v2");
-    ASSERT_TRUE(provisional.has_value());
-    ASSERT_NE(*provisional, 22);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.rating->ranked,
+              (SessionRating::Change{SessionRating::Status::Partial, 10, 1, 2}));
     StartNewSession();
-    ASSERT_EQ(RecapChange("2v2"), provisional);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->lastSessionRecap.totals.rating->ranked,
+              (SessionRating::Change{SessionRating::Status::Unknown, std::nullopt, 1, 2}));
 
     ranks->Reply("s1-g2", 1222, 52);
     EXPECT_EQ(RecapChange("2v2"), 22);
     EXPECT_EQ(RecapTotal(), 22);
     EXPECT_EQ(Baseline("2v2"), 1222);
-    EXPECT_EQ(SessionChange("2v2"), 0);
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
 }
 
 TEST_F(SessionMmrLifecycleTest, RecapAndNewBaselineWaitForTheEndedSessionsLastMatch) {
@@ -420,11 +422,13 @@ TEST_F(SessionMmrLifecycleTest, RecapAndNewBaselineWaitForTheEndedSessionsLastMa
     PlayMatch("s1-g2", "2v2", false, {1210, 51}, {1200, 50});
     RecordCountedGames(2);
     StartNewSession();
-    const std::optional<int> provisional = RecapChange("2v2");
-    ASSERT_TRUE(provisional.has_value());
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->lastSessionRecap.totals.rating->ranked.status,
+              SessionRating::Status::Unknown);
 
     ranks->Reply("s1-g1", 1210, 51);
-    EXPECT_EQ(RecapChange("2v2"), provisional);
+    EXPECT_EQ(RecapTotal(), 0);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->lastSessionRecap.totals.rating->ranked.status,
+              SessionRating::Status::Unknown);
     EXPECT_EQ(Baseline("2v2"), std::nullopt);
     EXPECT_TRUE(Graph("2v2").empty());
 

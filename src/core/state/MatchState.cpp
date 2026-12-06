@@ -28,8 +28,7 @@ void MatchState::PublishMmrHistory() {
 }
 
 void MatchState::SyncSessionMmrChange() {
-    sessionTotals.mmrChangeByPlaylist = mmrHistory.CalculateSessionChanges();
-    sessionTotals.totalMmrChange = static_cast<float>(CalculateTrackedSessionMmrChange(sessionTotals.mmrChangeByPlaylist));
+    sessionTotals.SetRating(SessionRating::Fold(ratingMembers, mmrHistory.mmrOwnerPrimaryId, false));
 }
 
 void MatchState::SelectLocalIdentity(const std::string& primaryId) {
@@ -54,6 +53,7 @@ bool MatchState::StartNewSession(int64_t endedAtUnix) {
     const bool captureRecap = sessionTotals.wins + sessionTotals.losses > 0;
     if (captureRecap) {
         const auto& account = myPrimaryId.empty() ? mmrHistory.mmrOwnerPrimaryId : myPrimaryId;
+        sessionTotals.SetRating(SessionRating::Fold(ratingMembers, account, true));
         const int64_t startedAt = sessionStartedAtUnix > 0 ? (std::min)(sessionStartedAtUnix, endedAtUnix) : 0;
         lastSessionRecap = {
             .valid = true,
@@ -62,7 +62,6 @@ bool MatchState::StartNewSession(int64_t endedAtUnix) {
             .gamemodes = std::move(sessionGamemodes),
             .sessionGeneration = sessionGeneration,
             .mmrOwnerPrimaryId = mmrHistory.mmrOwnerPrimaryId.empty() ? account : mmrHistory.mmrOwnerPrimaryId,
-            .playlistInitialMmr = mmrHistory.PlaylistBaselines(),
             .id = 0,
             .account = account,
             .startedAtUnix = startedAt,
@@ -73,6 +72,7 @@ bool MatchState::StartNewSession(int64_t endedAtUnix) {
     }
 
     static_cast<MatchSessionState&>(*this) = {};
+    sessionTotals.SetRating({});
     sessionGeneration++;
     ratingMembers.clear();
     mmrHistory.ResetSessionMmr();

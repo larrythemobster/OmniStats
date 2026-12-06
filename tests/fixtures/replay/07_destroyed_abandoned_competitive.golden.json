@@ -355,11 +355,14 @@
     "maxBallSpeedSelf": 0.0,
     "maxGoalSpeed": 0.0,
     "maxGoalSpeedSelf": 0.0,
-    "mmrChangeByPlaylist": {
-      "2v2": 0
-    },
+    "mmrChangeByPlaylist": {},
     "ownGoals": 0,
     "ownGoalsSelf": 0,
+    "rating_coverage": {
+      "expected": 1,
+      "value": null,
+      "verified": 0
+    },
     "saves": 0,
     "savesTotal": 0,
     "shots": 0,

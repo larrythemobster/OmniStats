@@ -2,27 +2,9 @@
 #include <algorithm>
 #include <cmath>
 
-std::map<std::string, int> AccountMmrHistory::CalculateSessionChanges() const {
-    std::map<std::string, int> changes;
-    for (const auto& [playlist, history] : playlists) {
-        if (!history.samples.empty() && history.initialMmr && *history.initialMmr > 0) {
-            changes[playlist] = static_cast<int>(std::lround(history.samples.back())) - *history.initialMmr;
-        }
-    }
-    return changes;
-}
-
 const PlaylistMmrHistory* AccountMmrHistory::FindPlaylist(const std::string& playlist) const {
     const auto it = playlists.find(playlist);
     return it == playlists.end() ? nullptr : &it->second;
-}
-
-std::map<std::string, int> AccountMmrHistory::PlaylistBaselines() const {
-    std::map<std::string, int> result;
-    for (const auto& [playlist, history] : playlists) {
-        if (history.initialMmr) result.emplace(playlist, *history.initialMmr);
-    }
-    return result;
 }
 
 bool PlaylistMmrHistory::RecordMatchPoint(SessionMmrPoint point, int sessionStartMmr) {

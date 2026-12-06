@@ -131,26 +131,6 @@ namespace MmrPublisher {
             history.samples.push_back(static_cast<float>(seedMmr));
         }
 
-        auto recap = match.lastSessionRecap;
-        if (recap.valid && recap.sessionGeneration != currentSessionGeneration &&
-            recap.mmrOwnerPrimaryId == pub.primaryId &&
-            pub.pendingSessionGenerations.count(recap.sessionGeneration) == 0) {
-            int recapLatestMmr = 0;
-            for (const auto& update : pub.updates) {
-                if (update.sessionGeneration == recap.sessionGeneration) {
-                    recapLatestMmr = update.mmr;
-                }
-            }
-            const auto recapInitialIt = recap.playlistInitialMmr.find(pub.playlist);
-            if (recapLatestMmr > 0 &&
-                recapInitialIt != recap.playlistInitialMmr.end() && recapInitialIt->second > 0) {
-                recap.totals.mmrChangeByPlaylist[pub.playlist] = recapLatestMmr - recapInitialIt->second;
-                recap.totals.totalMmrChange = static_cast<float>(
-                    CalculateTrackedSessionMmrChange(recap.totals.mmrChangeByPlaylist));
-                match.lastSessionRecap = recap;
-            }
-        }
-
         if (pub.shouldUpdatePreMatchSnapshots && pub.fetchedMatches >= 0 &&
             match.inMatch && !match.matchFinalized && pub.primaryId == match.myPrimaryId &&
             PlaylistMetadata::MmrKey(match.playlistId) == pub.playlist) {

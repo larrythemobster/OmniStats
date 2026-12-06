@@ -435,6 +435,11 @@
     "mmrChangeByPlaylist": {},
     "ownGoals": 0,
     "ownGoalsSelf": 0,
+    "rating_coverage": {
+      "expected": 0,
+      "value": null,
+      "verified": 0
+    },
     "saves": 1,
     "savesTotal": 1,
     "shots": 1,
