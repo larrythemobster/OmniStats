@@ -124,7 +124,10 @@ namespace omnistats::replay {
                     row["arena"] = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
                     row["our_score"] = sqlite3_column_int(stmt, 2);
                     row["their_score"] = sqlite3_column_int(stmt, 3);
-                    row["win"] = sqlite3_column_int(stmt, 4);
+                    if (sqlite3_column_type(stmt, 4) == SQLITE_NULL)
+                        row["win"] = nullptr;
+                    else
+                        row["win"] = sqlite3_column_int(stmt, 4);
                     row["match_guid"] = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
                     if (sqlite3_column_type(stmt, 6) == SQLITE_NULL) {
                         row["playlist_id"] = nullptr;

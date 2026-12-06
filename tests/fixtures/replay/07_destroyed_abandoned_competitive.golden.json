@@ -1,10 +1,250 @@
 {
   "database": {
-    "MatchAnalytics": [],
-    "MatchLocalStats": [],
-    "MatchPlayerStats": [],
-    "MatchPlayers": [],
-    "Matches": [],
+    "MatchAnalytics": [
+      {
+        "data": {
+          "ballSpeedIntegral": 0.0,
+          "departures": [],
+          "endedInOvertime": false,
+          "goals": [],
+          "hitPlayers": [],
+          "hits": [],
+          "kickoffs": [
+            {
+              "firstTouchId": "",
+              "firstTouchTeam": -1,
+              "goalTeam": -1,
+              "possessionTeam": -1,
+              "t": 0.0
+            }
+          ],
+          "maxBallSpeed": 0.0,
+          "pausedSeconds": 0.0,
+          "pauses": 0,
+          "playSeconds": 0.0,
+          "players": [
+            {
+              "aerialHits": 0,
+              "demosInflicted": 0,
+              "demosTaken": 0,
+              "firstTouches": 0,
+              "hardHits": 0,
+              "highAerialHits": 0,
+              "hitSpeedSum": 0.0,
+              "hits": 0,
+              "hitsByThird": [
+                0,
+                0,
+                0
+              ],
+              "id": "steam|76561198000000001",
+              "maxHitSpeed": 0.0,
+              "name": "Hero",
+              "statEvents": {},
+              "team": 0
+            },
+            {
+              "aerialHits": 0,
+              "demosInflicted": 0,
+              "demosTaken": 0,
+              "firstTouches": 0,
+              "hardHits": 0,
+              "highAerialHits": 0,
+              "hitSpeedSum": 0.0,
+              "hits": 0,
+              "hitsByThird": [
+                0,
+                0,
+                0
+              ],
+              "id": "steam|76561198000000002",
+              "maxHitSpeed": 0.0,
+              "name": "Teammate",
+              "statEvents": {},
+              "team": 0
+            },
+            {
+              "aerialHits": 0,
+              "demosInflicted": 0,
+              "demosTaken": 0,
+              "firstTouches": 0,
+              "hardHits": 0,
+              "highAerialHits": 0,
+              "hitSpeedSum": 0.0,
+              "hits": 0,
+              "hitsByThird": [
+                0,
+                0,
+                0
+              ],
+              "id": "epic|opp1111",
+              "maxHitSpeed": 0.0,
+              "name": "Opponent1",
+              "statEvents": {},
+              "team": 1
+            },
+            {
+              "aerialHits": 0,
+              "demosInflicted": 0,
+              "demosTaken": 0,
+              "firstTouches": 0,
+              "hardHits": 0,
+              "highAerialHits": 0,
+              "hitSpeedSum": 0.0,
+              "hits": 0,
+              "hitsByThird": [
+                0,
+                0,
+                0
+              ],
+              "id": "epic|opp2222",
+              "maxHitSpeed": 0.0,
+              "name": "Opponent2",
+              "statEvents": {},
+              "team": 1
+            }
+          ],
+          "possession": [
+            0.0,
+            0.0
+          ],
+          "possessionTimeline": [],
+          "v": 1
+        },
+        "format_version": 1,
+        "match_id": 1
+      }
+    ],
+    "MatchLocalStats": [
+      {
+        "boost_collected": 0,
+        "crossbars": 0,
+        "demoed": 0,
+        "duration_seconds": 0.0,
+        "hardest_crossbar": null,
+        "match_id": 1,
+        "max_ball_speed": null,
+        "overtime_seconds": 0.0,
+        "own_goals": 0,
+        "stats_version": 1
+      }
+    ],
+    "MatchPlayerStats": [
+      {
+        "assists": 0,
+        "car_touches": null,
+        "demos": 0,
+        "fastest_goal_time": null,
+        "goals": 0,
+        "match_id": 1,
+        "max_goal_speed": null,
+        "primary_id": "epic|opp1111",
+        "saves": 0,
+        "score": null,
+        "shots": 0,
+        "touches": null
+      },
+      {
+        "assists": 0,
+        "car_touches": null,
+        "demos": 0,
+        "fastest_goal_time": null,
+        "goals": 0,
+        "match_id": 1,
+        "max_goal_speed": null,
+        "primary_id": "epic|opp2222",
+        "saves": 0,
+        "score": null,
+        "shots": 0,
+        "touches": null
+      },
+      {
+        "assists": 0,
+        "car_touches": null,
+        "demos": 0,
+        "fastest_goal_time": null,
+        "goals": 0,
+        "match_id": 1,
+        "max_goal_speed": null,
+        "primary_id": "steam|76561198000000001",
+        "saves": 0,
+        "score": null,
+        "shots": 0,
+        "touches": null
+      },
+      {
+        "assists": 0,
+        "car_touches": null,
+        "demos": 0,
+        "fastest_goal_time": null,
+        "goals": 0,
+        "match_id": 1,
+        "max_goal_speed": null,
+        "primary_id": "steam|76561198000000002",
+        "saves": 0,
+        "score": null,
+        "shots": 0,
+        "touches": null
+      }
+    ],
+    "MatchPlayers": [
+      {
+        "id": 1,
+        "is_opponent": 0,
+        "match_id": 1,
+        "mmr": 0,
+        "mmr_estimated": 1,
+        "name": "Hero",
+        "primary_id": "steam|76561198000000001",
+        "team": 0
+      },
+      {
+        "id": 2,
+        "is_opponent": 0,
+        "match_id": 1,
+        "mmr": 0,
+        "mmr_estimated": 0,
+        "name": "Teammate",
+        "primary_id": "steam|76561198000000002",
+        "team": 0
+      },
+      {
+        "id": 3,
+        "is_opponent": 1,
+        "match_id": 1,
+        "mmr": 0,
+        "mmr_estimated": 0,
+        "name": "Opponent1",
+        "primary_id": "epic|opp1111",
+        "team": 1
+      },
+      {
+        "id": 4,
+        "is_opponent": 1,
+        "match_id": 1,
+        "mmr": 0,
+        "mmr_estimated": 0,
+        "name": "Opponent2",
+        "primary_id": "epic|opp2222",
+        "team": 1
+      }
+    ],
+    "Matches": [
+      {
+        "arena": "DFH Stadium",
+        "gamemode": "2v2",
+        "id": 1,
+        "match_guid": "ranked-2v2-abandoned-007",
+        "our_score": 1,
+        "player_count": 0,
+        "playlist_id": 11,
+        "result_pending": 1,
+        "session_id": null,
+        "their_score": 1,
+        "timestamp": "<normalized_timestamp>",
+        "win": null
+      }
+    ],
     "Sessions": []
   },
   "emitted_side_effects": [
@@ -56,6 +296,18 @@
     },
     {
       "actions": [
+        {
+          "action": "ProvisionalSaveMatch",
+          "arena": "DFH Stadium",
+          "gamemode": "2v2",
+          "matchGuid": "ranked-2v2-abandoned-007",
+          "playlistId": 11,
+          "score": [
+            1,
+            1
+          ],
+          "winnerTeam": 1
+        },
         {
           "action": "PendingDestroyedMatch",
           "localTeam": 0,

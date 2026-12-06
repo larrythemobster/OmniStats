@@ -342,7 +342,7 @@ namespace database::repository {
             stmtMatches.Bind(1, snapshot.arenaName);
             stmtMatches.Bind(2, ourScore);
             stmtMatches.Bind(3, theirScore);
-            stmtMatches.Bind(4, win ? 1 : 0);
+            if (!snapshot.resultPending) stmtMatches.Bind(4, win ? 1 : 0);
             stmtMatches.Bind(5, snapshot.matchGuid);
             stmtMatches.Bind(6, snapshot.playlistId);
             stmtMatches.Bind(7, gamemode);

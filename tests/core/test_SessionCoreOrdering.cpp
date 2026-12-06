@@ -129,7 +129,7 @@ TEST_F(SessionCoreOrdering, UnmatchedRankResultCannotFinalizeLiveMatch) {
     EXPECT_FALSE(state->liveMatch->GetSnapshot()->matchFinalized);
     auto destroyed = Destroy();
     EXPECT_TRUE(destroyed.pendingDestroyedMatch);
-    EXPECT_FALSE(destroyed.provisionalSaveSnapshot);
+    EXPECT_TRUE(destroyed.provisionalSaveSnapshot);
     Route(std::move(destroyed));
     Route(Confirm());
     ExpectSavedRating(1209);
@@ -139,7 +139,7 @@ TEST_F(SessionCoreOrdering, ConfirmationSavesCaptureBeforeRatingAndSuppressesLat
     StartMatch();
     auto destroyed = Destroy();
     ASSERT_TRUE(destroyed.pendingDestroyedMatch);
-    EXPECT_FALSE(destroyed.provisionalSaveSnapshot);
+    EXPECT_TRUE(destroyed.provisionalSaveSnapshot);
     Route(std::move(destroyed));
     auto confirmation = Confirm();
     ASSERT_TRUE(confirmation.saveMatch);
@@ -155,7 +155,7 @@ TEST_F(SessionCoreOrdering, MatchEndedSavesCaptureBeforeConfirmationRating) {
     StartMatch();
     auto destroyed = Destroy();
     ASSERT_TRUE(destroyed.pendingDestroyedMatch);
-    EXPECT_FALSE(destroyed.provisionalSaveSnapshot);
+    EXPECT_TRUE(destroyed.provisionalSaveSnapshot);
     Route(std::move(destroyed));
     Route(End());
     auto confirmation = Confirm();

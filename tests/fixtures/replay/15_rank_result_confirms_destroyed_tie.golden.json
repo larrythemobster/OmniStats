@@ -297,6 +297,18 @@
     {
       "actions": [
         {
+          "action": "ProvisionalSaveMatch",
+          "arena": "DFH Stadium",
+          "gamemode": "2v2",
+          "matchGuid": "destroyed-tie",
+          "playlistId": 11,
+          "score": [
+            1,
+            1
+          ],
+          "winnerTeam": 1
+        },
+        {
           "action": "PendingDestroyedMatch",
           "localTeam": 0,
           "matchGuid": "destroyed-tie",

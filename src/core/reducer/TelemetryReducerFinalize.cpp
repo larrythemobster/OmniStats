@@ -374,8 +374,7 @@ namespace TelemetryReducerDetail {
                     pendingSummary.endedAtUnix = destroyedAtMs / 1000;
                     effects.pendingMatchHistory = std::move(pendingSummary);
 
-                    if ((localTeam == 0 || localTeam == 1) &&
-                        (disappeared || matchScore[0] != matchScore[1])) {
+                    if (localTeam == 0 || localTeam == 1) {
                         const bool provisionalWin =
                             !disappeared && matchScore[localTeam] > matchScore[1 - localTeam];
                         const int provisionalWinner = provisionalWin ? localTeam : 1 - localTeam;

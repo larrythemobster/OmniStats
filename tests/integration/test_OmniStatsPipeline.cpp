@@ -679,6 +679,20 @@ TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedM
     client->HandleLine(
         nlohmann::json{{"Event", "MatchDestroyed"}, {"Data", {{"MatchGuid", guid}}}}.dump());
 
+    ASSERT_TRUE(WaitForDatabase("destroyed_mmr_provisional_barrier"));
+    sqlite3_stmt* pending = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(),
+                                 "SELECT win, result_pending FROM Matches WHERE match_guid = ?;",
+                                 -1, &pending, nullptr),
+              SQLITE_OK);
+    sqlite3_bind_text(pending, 1, guid.c_str(), -1, SQLITE_TRANSIENT);
+    EXPECT_EQ(sqlite3_step(pending), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_type(pending, 0), SQLITE_NULL);
+    EXPECT_EQ(sqlite3_column_int(pending, 1), 1);
+    EXPECT_EQ(sqlite3_step(pending), SQLITE_DONE);
+    sqlite3_finalize(pending);
+    EXPECT_EQ(session->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
+
     client->Reply(guid, 1209, 51);
     ASSERT_TRUE(WaitForDatabase("destroyed_mmr_persistence_barrier"));
 
@@ -688,13 +702,12 @@ TEST_P(DestroyedMatchMmrPersistenceTest, ConfirmedRatingIsPersistedForDestroyedM
     EXPECT_EQ(saved.estimated, 0);
 }
 
-// A tied score saves no provisional row at destruction; an untied score does.
 INSTANTIATE_TEST_SUITE_P(ProvisionalRow,
                          DestroyedMatchMmrPersistenceTest,
                          ::testing::Values(std::make_pair(1, 1), std::make_pair(2, 1)),
                          [](const auto& info) {
-                             return info.param.first == info.param.second ? std::string("WithoutProvisionalRow")
-                                                                          : std::string("WithProvisionalRow");
+                             return info.param.first == info.param.second ? std::string("TiedScore")
+                                                                          : std::string("UntiedScore");
                          });
 
 TEST_F(OmniStatsPipelineTest, TelemetryReducerPersistsPerPlayerAndLocalStatsAndPendingConfirmationYieldsOneStatsRow) {
