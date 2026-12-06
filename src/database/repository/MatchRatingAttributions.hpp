@@ -66,6 +66,7 @@ namespace database::repository {
         void Insert(int64_t playerRowId, const MatchRatingAttribution& row);
         static std::optional<MatchRatingAttribution> Read(sqlite::Connection& db, int64_t playerRowId);
         static std::optional<MatchRatingAttribution> ReadJoined(const sqlite::Statement& stmt, int column);
+        static std::optional<RatingSide> ReadPre(const sqlite::Statement& stmt, int column);
 
       private:
         sqlite::Statement m_insert;

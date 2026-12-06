@@ -416,37 +416,76 @@ namespace database::repository {
         if (!db.IsOpen() || primaryId.empty()) return;
 
         const char* sql = R"(
-        SELECT m.id, m.playlist_id, m.gamemode, m.player_count, m.win, strftime('%s', m.timestamp),
-               COALESCE(me.mmr, 0) AS my_mmr, COALESCE(me.mmr_estimated, 0),
-               COALESCE(AVG(CASE WHEN p.is_opponent = 0 AND p.mmr > 0 THEN p.mmr END), 0.0) AS team_avg,
-               COALESCE(AVG(CASE WHEN p.is_opponent = 1 AND p.mmr > 0 THEN p.mmr END), 0.0) AS opp_avg,
-               SUM(CASE WHEN p.is_opponent = 0 AND p.mmr > 0 THEN 1 ELSE 0 END) AS team_n,
-               SUM(CASE WHEN p.is_opponent = 1 AND p.mmr > 0 THEN 1 ELSE 0 END) AS opp_n
+        SELECT m.id, m.playlist_id, m.gamemode, m.player_count, m.win,
+               CAST(round(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER), m.rating_generation,
+               p.primary_id = ?1, p.mmr, p.mmr_estimated, p.is_opponent,
+               r.rating_key, r.pre_state, r.pre_mmr, r.pre_evidence_json
         FROM Matches m
-        JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
-        JOIN MatchPlayers p  ON p.match_id = m.id
+        JOIN MatchPlayers p ON p.match_id = m.id
+        LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id AND m.rating_generation IS NOT NULL
         WHERE COALESCE(m.result_pending, 0) = 0
-        GROUP BY m.id
-        ORDER BY m.timestamp ASC, m.id ASC;
+          AND EXISTS (SELECT 1 FROM MatchPlayers me WHERE me.match_id = m.id AND me.primary_id = ?1)
+        ORDER BY m.timestamp, m.id, p.id;
     )";
 
         sqlite::Statement stmt(db, sql);
         stmt.Bind(1, primaryId);
-        while (stmt.Step()) {
-            MatchMmrContext ctx;
-            bool ranked = false;
-            std::string playlist = DescribeMatchPlaylist(stmt, 2, 3, 1, ranked);
-            ctx.playlist = ranked ? std::move(playlist) : "Casual";
-            ctx.win = stmt.Get<int>(4) != 0;
-            ctx.endedAtUnix = stmt.Get<int64_t>(5);
-            ctx.myMmr = stmt.Get<int>(6);
-            ctx.mmrEstimated = stmt.Get<int>(7) != 0;
-            ctx.teamAvg = stmt.Get<double>(8);
-            ctx.oppAvg = stmt.Get<double>(9);
-            ctx.teamCount = stmt.Get<int>(10);
-            ctx.oppCount = stmt.Get<int>(11);
+        std::optional<int64_t> matchId;
+        std::string_view key;
+        bool native = false;
+        MatchMmrContext ctx;
+        const auto finish = [&] {
+            if (!matchId) return;
+            if (ctx.teamCount > 0) ctx.teamAvg /= ctx.teamCount;
+            if (ctx.oppCount > 0) ctx.oppAvg /= ctx.oppCount;
             out.push_back(std::move(ctx));
+        };
+        while (stmt.Step()) {
+            const auto id = stmt.Get<int64_t>(0);
+            const auto endedMs = stmt.Get<int64_t>(5);
+            if (matchId != id) {
+                finish();
+                matchId = id;
+                ctx = {};
+                bool ranked = false;
+                std::string playlist = DescribeMatchPlaylist(stmt, 2, 3, 1, ranked);
+                ctx.playlist = ranked ? std::move(playlist) : "Casual";
+                ctx.win = stmt.Get<int>(4) != 0;
+                ctx.endedAtUnix = endedMs / 1000;
+                native = !stmt.IsNull(6);
+                const auto* playlistMetadata = stmt.IsNull(1) ? nullptr : PlaylistMetadata::Find(stmt.Get<int>(1));
+                key = playlistMetadata ? std::string_view(playlistMetadata->mmrKey) : std::string_view{};
+            }
+            int mmr = 0;
+            if (!native) {
+                mmr = stmt.Get<int>(8);
+            } else if (!key.empty()) {
+                if (stmt.Get<std::string>(11) == key) {
+                    const auto pre = MatchRatingAttributions::ReadPre(stmt, 12);
+                    if (pre && pre->evidence) {
+                        const auto& evidence = *pre->evidence;
+                        if (evidence.rosterReceivedAtMs) {
+                            if (*evidence.rosterReceivedAtMs <= endedMs) mmr = *evidence.rosterMmr;
+                        } else if (pre->state == RatingSideState::Estimated && evidence.receivedAtMs <= endedMs) {
+                            mmr = *pre->mmr;
+                        }
+                    }
+                }
+            }
+            if (stmt.Get<bool>(7)) {
+                ctx.myMmr = mmr;
+                ctx.mmrEstimated = !native && stmt.Get<bool>(9);
+            }
+            if (mmr <= 0 || stmt.IsNull(10)) continue;
+            if (stmt.Get<bool>(10)) {
+                ctx.oppAvg += mmr;
+                ++ctx.oppCount;
+            } else {
+                ctx.teamAvg += mmr;
+                ++ctx.teamCount;
+            }
         }
+        finish();
     }
 
     namespace {

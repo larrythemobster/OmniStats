@@ -2,6 +2,9 @@
 #include "HistoryTestQueries.hpp"
 #include "ui/UiState.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
+#include "database/sqlite/Connection.hpp"
+#include "../TestWait.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -353,4 +356,42 @@ TEST_F(DatabasePlaylistPersistenceTest, LifetimeGraphKeepsEstimatedChangesAndCol
     EXPECT_EQ(series.estimated, (std::vector<bool>{false, true, false, false}));
     EXPECT_EQ(series.timestamps.size(), series.ratings.size());
     EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT count(*) FROM Matches;"), 5);
+}
+
+TEST_F(DatabasePlaylistPersistenceTest, NativeGapAndCarryUseTheLookupNotTheLocalBoundaryOrPost) {
+    using namespace database::repository;
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, playlist_id, gamemode, win, rating_generation, rating_owner, rating_order)
+        VALUES (1, datetime(150,'unixepoch'), 11, '2v2', 1, 'gen', 'Steam|A', 1),
+               (2, datetime(160,'unixepoch'), 11, '2v2', 0, 'gen', 'Steam|A', 2);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, mmr, is_opponent)
+        VALUES (1, 1, 'Steam|A', 2000, 0), (2, 1, 'Steam|B', 2000, 0),
+               (3, 1, 'Steam|C', 2000, 1), (4, 1, 'Steam|D', 2000, 1),
+               (5, 2, 'Steam|A', 2000, 0), (6, 2, 'Steam|B', 2000, 0),
+               (7, 2, 'Steam|C', 2000, 1), (8, 2, 'Steam|D', 2000, 1);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    database::sqlite::Connection connection(db->GetRawDb(), false);
+    MatchRatingAttributions ratings(connection);
+    ratings.Insert(1, {.ratingKey = "2v2", .segment = "local", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = {RatingSideState::Observed, 1400, RatingEvidence{.source = "Tracker", .receivedAtMs = 140000, .count = 20, .scope = "2v2", .effectiveFromMs = 140000, .effectiveToMs = 140000, .rosterMmr = 1200, .rosterReceivedAtMs = 145000}}, .post = {RatingSideState::Observed, 1410, RatingEvidence{"Tracker", 155000, 21, "2v2", 150000, 150000}}});
+    ratings.Insert(5, {.ratingKey = "2v2", .segment = "next", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = {RatingSideState::Estimated, 1500, RatingEvidence{.source = "Tracker", .receivedAtMs = 146000, .rosterMmr = 1200, .rosterReceivedAtMs = 145000}}});
+    for (const auto [id, mmr] : {std::pair{2, 1250}, {3, 1300}, {4, 1350}, {6, 1250}, {7, 1300}, {8, 1350}}) {
+        ratings.Insert(id, {.ratingKey = "2v2",
+                            .pre = {RatingSideState::Estimated, mmr,
+                                    RatingEvidence{.source = "Tracker", .receivedAtMs = id == 8 ? 161000 : 145000}}});
+    }
+    auto& model = db->InsightsModel();
+    model.Use("Steam|A");
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == database::ReadState::Ready; }));
+    const auto& context = model.Read().value->mmrContext;
+    ASSERT_EQ(context.size(), 2u);
+    EXPECT_EQ(context[0].myMmr, 1200);
+    EXPECT_DOUBLE_EQ(context[0].teamAvg, 1225);
+    EXPECT_DOUBLE_EQ(context[0].oppAvg, 1325);
+    EXPECT_EQ(context[1].myMmr, 1200);
+    EXPECT_EQ(context[1].oppCount, 1);
+    const auto gap = Insights::ComputeGapTrends(context, "2v2");
+    EXPECT_EQ(gap.games, 1);
+    EXPECT_EQ(gap.carryHigher.games, 0);
 }

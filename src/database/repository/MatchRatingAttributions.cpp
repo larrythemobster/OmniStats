@@ -237,4 +237,8 @@ namespace database::repository {
             .post = std::move(*post),
         };
     }
+
+    std::optional<RatingSide> MatchRatingAttributions::ReadPre(const sqlite::Statement& stmt, int column) {
+        return ReadSide(stmt, column, true);
+    }
 }
