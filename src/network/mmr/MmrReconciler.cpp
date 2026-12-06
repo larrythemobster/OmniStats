@@ -240,7 +240,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                        int sessionInitialMmr,
                                                                        bool resolveDestroyedMatches) {
     ReconcileResult result;
-    if (fetchedMmr <= 0 || req.playlist.empty()) return result;
+    if (fetchedMmr <= 0 || fetchedMatches < 0 || req.playlist.empty()) return result;
 
     const std::string pendingKey = PendingPostMatchKey(req.primaryId, req.playlist);
     auto pendingIt = m_pendingPostMatchesByPlaylist.find(pendingKey);

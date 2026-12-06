@@ -1009,48 +1009,48 @@ TEST_F(MmrServiceTest, ChangedRatingWithoutMatchAdvanceDoesNotConsumePendingMatc
     EXPECT_EQ(points[0].mmr, 1218);
 }
 
-TEST_F(MmrServiceTest, MissingFetchedCountFallsBackToRatingForOnlyOldestMatch) {
+TEST_F(MmrServiceTest, MissingFetchedCountLeavesBothMatchesUncovered) {
     EnqueuePostMatch("missing-count-a", true);
+    ranks->Reply("missing-count-a", 1209, -1);
     EnqueuePostMatch("missing-count-b", true);
-
-    ranks->Reply("missing-count-b", 1209, -1);
+    ranks->Reply("missing-count-b", 1218, -1);
 
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "missing-count-a");
     EXPECT_EQ(points[0].mmr, 1209);
-    EXPECT_TRUE(points[0].trackerCovered);
-    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[1].matchGuid, "missing-count-b");
     EXPECT_FALSE(points[1].trackerCovered);
     EXPECT_TRUE(points[1].valueEstimated);
 }
 
-TEST_F(MmrServiceTest, RepeatedCountlessResponseRequiresNewRatingForSecondMatch) {
-    EnqueuePostMatch("countless-a", true);
-    EnqueuePostMatch("countless-b", true);
-
-    ranks->Reply("countless-b", 1209, -1);
-    ranks->Reply("countless-b", 1209, -1);
+TEST_F(MmrServiceTest, CountlessRepliesDoNotConsumeAnAttributableLaterCount) {
+    EnqueuePostMatch("countless-a", true, 1200, 50);
+    ranks->Reply("countless-a", 1209, -1);
+    EnqueuePostMatch("countless-b", true, 1209, 51);
+    ranks->Reply("countless-b", 1218, -1);
+    ranks->Reply("countless-b", 1218, -1);
 
     auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "countless-a");
-    EXPECT_TRUE(points[0].trackerCovered);
-    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[1].matchGuid, "countless-b");
     EXPECT_FALSE(points[1].trackerCovered);
     EXPECT_TRUE(points[1].valueEstimated);
 
-    // The count later catching up to match A is not evidence for match B.
     ranks->Reply("countless-b", 1209, 51);
     points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
+    EXPECT_TRUE(points[0].trackerCovered);
+    EXPECT_FALSE(points[0].valueEstimated);
     EXPECT_FALSE(points[1].trackerCovered);
     EXPECT_TRUE(points[1].valueEstimated);
 
-    ranks->Reply("countless-b", 1218, -1);
-
+    ranks->Reply("countless-b", 1218, 52);
     points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "countless-b");
@@ -1059,15 +1059,15 @@ TEST_F(MmrServiceTest, RepeatedCountlessResponseRequiresNewRatingForSecondMatch)
     EXPECT_FALSE(points[1].valueEstimated);
 }
 
-TEST_F(MmrServiceTest, SequentialCountlessFallbackCarriesPlaylistBaseline) {
+TEST_F(MmrServiceTest, ConsecutiveCountlessRepliesRemainEstimates) {
     EnqueuePostMatch("sequential-a", true, 1200, 50);
     ranks->Reply("sequential-a", 1209, -1);
 
     auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "sequential-a");
-    EXPECT_TRUE(points[0].trackerCovered);
-    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
 
     EnqueuePostMatch("sequential-b", true, 1209, 50);
     ranks->Reply("sequential-b", 1209, 51);
@@ -1084,11 +1084,11 @@ TEST_F(MmrServiceTest, SequentialCountlessFallbackCarriesPlaylistBaseline) {
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[1].matchGuid, "sequential-b");
     EXPECT_EQ(points[1].mmr, 1218);
-    EXPECT_TRUE(points[1].trackerCovered);
-    EXPECT_FALSE(points[1].valueEstimated);
+    EXPECT_FALSE(points[1].trackerCovered);
+    EXPECT_TRUE(points[1].valueEstimated);
 }
 
-TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedFallsBackToRating) {
+TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedRemainsAnEstimate) {
     sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
     EnqueuePostMatch("roster-missing-count", true);
     g_mock_response_code = 200;
@@ -1111,8 +1111,8 @@ TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedFallsBackToRating) {
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "roster-missing-count");
     EXPECT_EQ(points[0].mmr, 1209);
-    EXPECT_TRUE(points[0].trackerCovered);
-    EXPECT_FALSE(points[0].valueEstimated);
+    EXPECT_FALSE(points[0].trackerCovered);
+    EXPECT_TRUE(points[0].valueEstimated);
 }
 
 TEST_F(MmrServiceTest, UnchangedRankedRatingWithMatchAdvanceWaitsForUpdatedRating) {
