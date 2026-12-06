@@ -1123,7 +1123,8 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-polyline { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; color: #5480d8; pointer-events: none; }
 .graph-baseline { display: block; position: absolute; left: 0; width: 100%; height: 1dp; color: #e8f300; opacity: 0.4; pointer-events: none; }
 .graph-upgrade-divider { position: absolute; top: 0; bottom: 0; width: 1dp; background-color: #9da6b3; opacity: 0.65; pointer-events: none; }
-.graph-upgrade-label { position: absolute; top: 3dp; font-size: 10dp; color: #c4cbd5; white-space: nowrap; pointer-events: none; }
+.graph-upgrade-label { position: absolute; top: 3dp; width: 86dp; margin-left: 4dp; font-size: 10dp; color: #c4cbd5; white-space: nowrap; pointer-events: none; }
+.graph-upgrade-label.before-divider { margin-left: -4dp; transform: translateX(-100%); text-align: right; }
 .graph-point {
     position: absolute;
     width: 6dp;

@@ -228,7 +228,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
                     const size_t local = i - window.firstIndex;
                     const float x = local > 0 ? (xPct(local - 1) + xPct(local)) * 0.5f : xPct(local);
                     out << "<div class='graph-upgrade-divider' style='left:" << x << "%'></div>"
-                        << "<span class='graph-upgrade-label' style='left:" << std::clamp(x + 1.0f, 2.0f, 65.0f)
+                        << "<span class='graph-upgrade-label' style='left:" << x
                         << "%'>Rating upgrade</span>";
                 }
                 break;

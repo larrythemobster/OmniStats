@@ -271,6 +271,25 @@ void RmlUiController::Render() {
         RebuildVisibleUi(false, false);
     }
     m_context->Update();
+    if (m_document) {
+        Rml::ElementList labels;
+        m_document->QuerySelectorAll(labels, ".graph-upgrade-label");
+        bool repositioned = false;
+        for (auto* label : labels) {
+            if (!label->IsVisible()) continue;
+            auto* plot = label->GetParentNode();
+            auto* divider = plot->QuerySelector(".graph-upgrade-divider");
+            if (!divider) continue;
+            const float right = plot->GetAbsoluteOffset().x + plot->GetClientWidth();
+            const float gap = 4.0f * divider->GetOffsetWidth();
+            const bool before = divider->GetAbsoluteOffset().x + gap + label->GetOffsetWidth() > right;
+            if (before != label->IsClassSet("before-divider")) {
+                label->SetClass("before-divider", before);
+                repositioned = true;
+            }
+        }
+        if (repositioned) m_context->Update();
+    }
     // GetNextUpdateDelay() is a delay value, not a continuously decreasing
     // timer. Convert it to an absolute deadline immediately after Update().
     // Without this, a finite request such as a caret blink in 0.5 seconds would
