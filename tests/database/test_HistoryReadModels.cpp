@@ -33,6 +33,31 @@ namespace {
                       SQLITE_OK);
         }
 
+        void SeedNativePostRatings() {
+            using namespace database::repository;
+            ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+                INSERT INTO Matches(id, timestamp, match_guid, rating_generation, rating_owner, rating_order, playlist_id, gamemode, win)
+                VALUES (3, '2026-01-03 00:00:00', 'observed', 'g', 'Steam|A', 1, 11, '2v2', 1),
+                       (4, '2026-01-04 00:00:00', 'estimated', 'g', 'Steam|A', 2, 11, '2v2', 1),
+                       (5, '2026-01-05 00:00:00', 'unknown', 'g', 'Steam|A', 3, 11, '2v2', 1);
+                INSERT INTO MatchPlayers(id, match_id, primary_id, name, team, mmr)
+                VALUES (10, 3, 'Steam|A', 'A', 0, 9999),
+                       (11, 4, 'Steam|A', 'A', 0, 9999),
+                       (12, 5, 'Steam|A', 'A', 0, 9999);
+            )",
+                                   nullptr, nullptr, nullptr),
+                      SQLITE_OK);
+            const auto observed = [](int mmr, int count, int64_t time) {
+                return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"Tracker", time, count, "2v2", time, time}};
+            };
+            const auto shared = observed(1230, 21, 1'767'398'400'000);
+            database::sqlite::Connection conn(db.GetRawDb(), false);
+            MatchRatingAttributions ratings(conn);
+            ratings.Insert(10, {.ratingKey = "2v2", .segment = "s", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = observed(1220, 20, 1'767'398'399'000), .post = shared});
+            ratings.Insert(11, {.ratingKey = "2v2", .segment = "s", .ordinal = 2, .coverage = RatingCoverage::Open, .pre = shared, .post = {RatingSideState::Estimated, 1239}});
+            ratings.Insert(12, {.ratingKey = "2v2", .segment = "s", .ordinal = 3, .coverage = RatingCoverage::Open});
+        }
+
         DatabaseManager db;
     };
 
@@ -344,6 +369,26 @@ TEST_F(HistoryReadModels, NativeSidesOwnTheDeltaAndRosterUsesPre) {
     EXPECT_EQ(rows[3].mmrDeltaStatus, HistoryRatingStatus::Observed);
     EXPECT_EQ(rows[4].mmrDelta, -10);
     EXPECT_EQ(rows[4].mmrDeltaStatus, HistoryRatingStatus::Legacy);
+}
+
+TEST_F(HistoryReadModels, RecentUsesPostSidesInsteadOfTheSavedRosterRating) {
+    ASSERT_NO_FATAL_FAILURE(SeedNativePostRatings());
+    auto& model = db.RecentMatchesModel();
+    model.Use(RecentMatchesKey::View{"Steam|A", 10});
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    const auto recent = model.Read().value;
+    ASSERT_EQ(recent->size(), 5u);
+    EXPECT_EQ((*recent)[0].matchGuid, "unknown");
+    EXPECT_EQ((*recent)[0].mmr, 0);
+    EXPECT_FALSE((*recent)[0].mmrEstimated);
+    EXPECT_EQ((*recent)[1].matchGuid, "estimated");
+    EXPECT_EQ((*recent)[1].mmr, 1239);
+    EXPECT_TRUE((*recent)[1].mmrEstimated);
+    EXPECT_EQ((*recent)[2].matchGuid, "observed");
+    EXPECT_EQ((*recent)[2].mmr, 1230);
+    EXPECT_FALSE((*recent)[2].mmrEstimated);
+    EXPECT_EQ((*recent)[3].mmr, 1190);
+    EXPECT_EQ((*recent)[4].mmr, 1200);
 }
 
 TEST_F(HistoryReadModels, DeltaSortingWorksWithAnActiveStatement) {

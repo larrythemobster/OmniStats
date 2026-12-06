@@ -126,6 +126,8 @@ namespace database::repository {
 
         constexpr auto kRatingJoin =
             " LEFT JOIN MatchRatingAttributions r ON r.player_row_id = me.id AND m.rating_generation IS NOT NULL ";
+        constexpr auto kSavedMatchRatingJoin =
+            " LEFT JOIN MatchRatingAttributions r ON r.player_row_id = MatchPlayers.id AND Matches.rating_generation IS NOT NULL ";
 
         std::string LegacyRatings(std::string_view accountParameter) {
             return std::string(R"(
@@ -226,12 +228,15 @@ namespace database::repository {
         limit = std::clamp(limit, 10, kPreviousGamesMaxLimit);
 
         // Keep the timestamp-index scan outermost so LIMIT can stop after the newest matches.
-        const char* sql = R"(
+        const auto sql = std::string(R"(
         SELECT Matches.our_score, Matches.their_score, Matches.win, Matches.gamemode, Matches.player_count,
                strftime('%s', Matches.timestamp), COALESCE(MatchPlayers.mmr, 0), Matches.match_guid, Matches.playlist_id,
-               COALESCE(MatchPlayers.mmr_estimated, 0), Matches.id
+               COALESCE(MatchPlayers.mmr_estimated, 0), Matches.id, )") +
+                         kJoinedRatingColumns + R"(
         FROM Matches
         CROSS JOIN MatchPlayers ON MatchPlayers.match_id = Matches.id AND MatchPlayers.primary_id = ?1
+    )" + kSavedMatchRatingJoin +
+                         R"(
         ORDER BY Matches.timestamp DESC, Matches.id DESC
         LIMIT ?2;
     )";
@@ -247,8 +252,13 @@ namespace database::repository {
             summary.matchGuid = stmt.Get<std::string>(7);
             summary.ourScore = stmt.Get<int>(0);
             summary.theirScore = stmt.Get<int>(1);
-            summary.mmr = stmt.Get<int>(6);
-            summary.mmrEstimated = stmt.Get<int>(9) != 0;
+            if (stmt.IsNull(11)) {
+                summary.mmr = AdaptLegacyRating({}, stmt.Get<int>(6)).after.value_or(0);
+                summary.mmrEstimated = stmt.Get<int>(9) != 0;
+            } else if (const auto rating = MatchRatingAttributions::ReadJoined(stmt, 11)) {
+                summary.mmr = rating->post.mmr.value_or(0);
+                summary.mmrEstimated = rating->post.state == RatingSideState::Estimated;
+            }
             summary.win = stmt.Get<int>(2) != 0;
             summary.endedAtUnix = stmt.Get<int64_t>(5);
             matches.push_back(std::move(summary));
