@@ -30,6 +30,26 @@ namespace {
     };
 }
 
+database::HistoryOverlayInput HistoryOverlayInputFromEffects(const SideEffects& effects) {
+    database::HistoryOverlayInput input;
+    const auto capture = [&](const MatchSaveSnapshot& match) {
+        input.captures.push_back({match.matchGuid, match.myPrimaryId, match.endedAtUnixMs, match.playlistId, match.validResult, match.myTeam, match.winnerTeam, {match.score[0], match.score[1]}, match.resultPending, match.localRating});
+    };
+    if (effects.provisionalSaveSnapshot) capture(*effects.provisionalSaveSnapshot);
+    if (effects.saveMatch) capture(effects.saveSnapshot);
+    for (const auto& match : effects.additionalMatchSaves)
+        capture(match);
+    if (effects.resolvedDestroyedMatch && (!effects.saveMatch || !effects.saveSnapshot.validResult)) {
+        const auto& resolved = *effects.resolvedDestroyedMatch;
+        input.voided.emplace(resolved.account, resolved.matchGuid, resolved.endedAtUnixMs);
+    }
+    for (const auto& span : effects.ratingSpans)
+        for (const auto& write : span)
+            input.ratings.push_back({write.account, write.matchGuid, write.attribution, write.endedAtUnixMs,
+                                     write.confirmedWin, write.outcome});
+    return input;
+}
+
 void EffectRouter::Route(SideEffects&& effects,
                          const std::shared_ptr<DatabaseManager>& dbManager,
                          const std::shared_ptr<DiscordManager>& discordManager,
@@ -64,7 +84,7 @@ void EffectRouter::Route(SideEffects&& effects,
         for (const auto& [pid, name] : effects.fetchMmrQueue)
             mmrFetcher->Enqueue(pid, name);
     }
-    if (dbManager) dbManager->AcceptHistoryEffects(effects);
+    if (dbManager) dbManager->AcceptHistoryEffects(HistoryOverlayInputFromEffects(effects));
     if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot ||
                       effects.updateSession || !effects.ratingSpans.empty())) {
         const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;

@@ -1,6 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
-#include "core/effects/SideEffects.hpp"
+#include "core/effects/EffectRouter.hpp"
 #include <RmlUi/Core/DataModelHandle.h>
 
 namespace {
@@ -62,12 +62,12 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0, .mmr = 1200};
     SideEffects pending;
     pending.provisionalSaveSnapshot = match;
-    db->AcceptHistoryEffects(pending);
+    db->AcceptHistoryEffects(HistoryOverlayInputFromEffects(pending));
     auto other = match;
     other.matchGuid = "other-card";
     other.myPrimaryId = "Steam|B";
     pending.provisionalSaveSnapshot = other;
-    db->AcceptHistoryEffects(pending);
+    db->AcceptHistoryEffects(HistoryOverlayInputFromEffects(pending));
     ConfigData config = Config::Read();
     config.previous_games_limit = 2;
     RmlUiController controller(state, db);
@@ -93,7 +93,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     accepted.post = side(1209, 21, 2000);
     SideEffects confirm;
     confirm.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, accepted, true}});
-    db->AcceptHistoryEffects(confirm);
+    db->AcceptHistoryEffects(HistoryOverlayInputFromEffects(confirm));
     controller.Update(config, false);
     html = RenderPreviousGames(controller);
     EXPECT_NE(html.find("1209 (+9)"), std::string::npos);

@@ -2,7 +2,7 @@
 
 #include "../TestWait.hpp"
 #include "database/DatabaseManager.hpp"
-#include "core/effects/SideEffects.hpp"
+#include "core/effects/EffectRouter.hpp"
 #include "TempDirectory.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "database/sqlite/Connection.hpp"
@@ -450,7 +450,7 @@ TEST(HistoryReadModelsRestart, PendingRecentSurvivesRestartAndPromotesSameGuid) 
     observed.post = side(1209, 21, 1400);
     SideEffects confirm;
     confirm.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, observed, true, true}});
-    db.AcceptHistoryEffects(confirm);
+    db.AcceptHistoryEffects(HistoryOverlayInputFromEffects(confirm));
     const auto unsaved = db.RecentHistory(key);
     ASSERT_EQ(unsaved.value->size(), 1u);
     EXPECT_EQ(unsaved.value->front().matchId, id);
@@ -484,7 +484,7 @@ TEST(HistoryReadModelsRestart, RecentRetainsFailedCaptureUntilAccountChangesOrDe
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "A", .team = 0};
     SideEffects pending;
     pending.provisionalSaveSnapshot = match;
-    db.AcceptHistoryEffects(pending);
+    db.AcceptHistoryEffects(HistoryOverlayInputFromEffects(pending));
     ASSERT_EQ(db.RecentHistory(key).value->size(), 1u);
     ASSERT_EQ(sqlite3_exec(db.GetRawDb(), "CREATE TRIGGER reject_match BEFORE INSERT ON Matches BEGIN SELECT RAISE(ABORT, 'test'); END;", nullptr, nullptr, nullptr), SQLITE_OK);
     db.SaveMatch(match);
@@ -496,7 +496,7 @@ TEST(HistoryReadModelsRestart, RecentRetainsFailedCaptureUntilAccountChangesOrDe
     db.RecentHistory(key);
     ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
     EXPECT_TRUE(db.RecentHistory(key).value->empty());
-    db.AcceptHistoryEffects(pending);
+    db.AcceptHistoryEffects(HistoryOverlayInputFromEffects(pending));
     ASSERT_EQ(db.RecentHistory(key).value->size(), 1u);
     std::string error;
     ASSERT_TRUE(db.DeleteLocalMatchHistory(error)) << error;
@@ -564,7 +564,7 @@ TEST(HistoryReadModelsLifetime, AcceptedTailWinsUntilSavedPublicationCatchesUp) 
     SideEffects insert;
     insert.saveMatch = true;
     insert.saveSnapshot = match;
-    db.AcceptHistoryEffects(insert);
+    db.AcceptHistoryEffects(HistoryOverlayInputFromEffects(insert));
     auto view = db.LifetimeHistory(key);
     ASSERT_TRUE(view.value);
     EXPECT_EQ(view.value->ratings, std::vector<float>{1209});
@@ -584,7 +584,7 @@ TEST(HistoryReadModelsLifetime, AcceptedTailWinsUntilSavedPublicationCatchesUp) 
     observed.post = side(1211, 21, 2000);
     SideEffects correction;
     correction.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, observed, {}, false, 2000, true}});
-    db.AcceptHistoryEffects(correction);
+    db.AcceptHistoryEffects(HistoryOverlayInputFromEffects(correction));
     EXPECT_EQ(db.LifetimeHistory(key).value->ratings, std::vector<float>{1211});
     EXPECT_EQ(db.LifetimeHistory(key).value->estimated, std::vector<bool>{false});
     EXPECT_EQ(db.LifetimeMmrModel().Read().value->ratings, std::vector<float>{1209});
@@ -596,7 +596,7 @@ TEST(HistoryReadModelsLifetime, AcceptedTailWinsUntilSavedPublicationCatchesUp) 
     // A void accepted while the reader still publishes the old point must mask that point.
     SideEffects removal;
     removal.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = match.matchGuid, .account = match.myPrimaryId, .endedAtUnixMs = 2000};
-    db.AcceptHistoryEffects(removal);
+    db.AcceptHistoryEffects(HistoryOverlayInputFromEffects(removal));
     EXPECT_TRUE(db.LifetimeHistory(key).value->ratings.empty());
     EXPECT_EQ(db.LifetimeMmrModel().Read().value->ratings, std::vector<float>{1211});
     db.LifetimeMmrModel().InvalidateAll();
@@ -744,4 +744,28 @@ TEST_F(HistoryReadModels, DeltaSortsKeepZeroAmongNumbersAndUnknownAfterThemAcros
     };
     check(MatchQuery::Sort::BiggestWin, {4, 3, 2, 5, 1}, {10, 0, -10});
     check(MatchQuery::Sort::BiggestLoss, {2, 3, 4, 5, 1}, {-10, 0, 10});
+}
+
+TEST(AcceptedHistoryOverlay, EvictsOldestFactsAtEachDisplayCap) {
+    database::AcceptedHistoryOverlay overlay;
+    database::HistoryOverlayInput input;
+    const std::optional<database::repository::MatchRatingAttribution> noRating;
+    std::vector<std::string> guids;
+    guids.reserve(kPreviousGamesMaxLimit + 1);
+    for (int i = 0; i <= kPreviousGamesMaxLimit; ++i) {
+        guids.push_back("cap-" + std::to_string(i));
+        input.captures.push_back({guids.back(), "Steam|A", 1000 + i, 11, true, 0, 0, {3, 1}, false, noRating});
+    }
+    overlay.Accept(input);
+    const auto recent = overlay.Recent({"Steam|A", kPreviousGamesMaxLimit}, {});
+    ASSERT_TRUE(recent.value);
+    ASSERT_EQ(recent.value->size(), kPreviousGamesMaxLimit);
+    EXPECT_EQ(recent.value->front().matchGuid, guids.back());
+    EXPECT_EQ(recent.value->back().matchGuid, guids[1]);
+
+    const auto lifetime = overlay.Lifetime({"Steam|A", "2v2"}, {});
+    ASSERT_TRUE(lifetime.value);
+    ASSERT_EQ(lifetime.value->records.size(), kVisibleLifetimeGraphMatches);
+    EXPECT_EQ(lifetime.value->records.front().guid, guids[guids.size() - kVisibleLifetimeGraphMatches]);
+    EXPECT_EQ(lifetime.value->records.back().guid, guids.back());
 }

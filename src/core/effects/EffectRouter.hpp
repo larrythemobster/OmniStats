@@ -6,6 +6,12 @@
 #include <memory>
 #include "core/effects/SideEffects.hpp"
 
+namespace database {
+    struct HistoryOverlayInput;
+}
+// The input borrows from effects and must be consumed before effects are moved.
+database::HistoryOverlayInput HistoryOverlayInputFromEffects(const SideEffects& effects);
+
 class DatabaseManager;
 class DiscordManager;
 class MmrService;
