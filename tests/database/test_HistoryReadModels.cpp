@@ -409,3 +409,45 @@ TEST_F(HistoryReadModels, LegacyDeltaUsesStoredModeRatherThanPlaylist) {
     ASSERT_TRUE(db.GetMatchDetail(2, detail, "Steam|A"));
     EXPECT_EQ(detail.mmrDelta, -10);
 }
+
+TEST_F(HistoryReadModels, DeltaSortsKeepZeroAmongNumbersAndUnknownAfterThemAcrossPages) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, rating_generation, rating_owner, rating_order, playlist_id, gamemode, win)
+        VALUES (3, '2026-01-03 00:00:00', 'g', 'Steam|A', 1, 11, '2v2', 1),
+               (4, '2026-01-04 00:00:00', 'g', 'Steam|A', 2, 11, '2v2', 1),
+               (5, '2026-01-05 00:00:00', 'g', 'Steam|A', 3, 11, '2v2', 1);
+        INSERT INTO MatchPlayers(id, match_id, primary_id, mmr)
+        VALUES (10, 3, 'Steam|A', 800), (11, 4, 'Steam|A', 800), (12, 5, 'Steam|A', 800);
+        INSERT INTO MatchRatingAttributions(player_row_id, rating_key, segment, ordinal, coverage,
+                                            pre_state, pre_mmr, post_state, post_mmr, post_evidence_json)
+        VALUES (10, '2v2', 's', 1, 1, 1, 1200, 1, 1200, NULL),
+               (11, '2v2', 's', 2, 1, 1, 1200, 1, 1210, NULL),
+               (12, '2v2', 's', 3, 1, 1, 1210, 2, 9999, '{}');
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    const auto check = [&](MatchQuery::Sort sort, std::array<int64_t, 5> order, std::array<int, 3> deltas) {
+        MatchQuery query{.account = "Steam|A", .limit = 2, .sort = sort};
+        std::vector<MatchRow> rows;
+        int total = 0;
+        for (query.offset = 0; query.offset < 6; query.offset += 2) {
+            db.QueryMatches(query, rows, total);
+            ASSERT_EQ(total, 5);
+            ASSERT_EQ(rows.size(), query.offset == 4 ? 1u : 2u);
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto position = static_cast<size_t>(query.offset) + i;
+                EXPECT_EQ(rows[i].matchId, order[position]);
+                if (position < deltas.size())
+                    EXPECT_EQ(rows[i].mmrDelta, deltas[position]);
+                else
+                    EXPECT_FALSE(rows[i].mmrDelta);
+            }
+        }
+        db.QueryMatches(query, rows, total);
+        EXPECT_TRUE(rows.empty());
+        EXPECT_EQ(total, 5);
+    };
+    check(MatchQuery::Sort::BiggestWin, {4, 3, 2, 5, 1}, {10, 0, -10});
+    check(MatchQuery::Sort::BiggestLoss, {2, 3, 4, 5, 1}, {-10, 0, 10});
+}

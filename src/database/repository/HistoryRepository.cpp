@@ -791,10 +791,10 @@ namespace database::repository {
             orderSql = "ORDER BY p.timestamp ASC, p.id ASC";
             break;
         case MatchQuery::Sort::BiggestWin:
-            orderSql = "ORDER BY (p.mmr_delta IS NULL) ASC, p.mmr_delta DESC, p.timestamp DESC, p.id DESC";
+            orderSql = "ORDER BY p.mmr_delta DESC NULLS LAST, p.timestamp DESC, p.id DESC";
             break;
         case MatchQuery::Sort::BiggestLoss:
-            orderSql = "ORDER BY (p.mmr_delta IS NULL) ASC, p.mmr_delta ASC, p.timestamp DESC, p.id DESC";
+            orderSql = "ORDER BY p.mmr_delta ASC NULLS LAST, p.timestamp DESC, p.id DESC";
             break;
         case MatchQuery::Sort::ScoreMargin:
             orderSql = "ORDER BY (p.our_score - p.their_score) DESC, ABS(p.our_score - p.their_score) DESC, p.timestamp DESC, p.id DESC";
