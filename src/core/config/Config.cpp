@@ -291,6 +291,10 @@ namespace Config {
                 needsSave = true;
             }
             if (!Current.show_extra_playlists) {
+                if (ConfigSchema::IsExtraMmrCategory(Current.streaming_playlist)) {
+                    Current.streaming_playlist = "follow";
+                    needsSave = true;
+                }
                 if (ConfigSchema::IsExtraMmrCategory(Current.graph_mmr_category)) {
                     Current.graph_mmr_category = "2v2";
                     needsSave = true;

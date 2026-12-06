@@ -35,6 +35,7 @@ namespace {
             {"position", "top-right"},
             {"themeAccent", {1.0, 0.0, 0.0, 1.0}},
             {"ballchasing_token", "bc_token_abcdef123456"},
+            {"streaming_token", "stream_fixture_key"},
             {"custom_api_key", "omni_key_9876543210"},
             {"pro_api_key", "legacy_pro_key_123"},
             {"account_device_key", "ed25519_private_key_hex"},
@@ -49,6 +50,7 @@ namespace {
         const nlohmann::json redacted = SupportBundle::RedactConfig(input);
 
         EXPECT_FALSE(redacted.contains("ballchasing_token"));
+        EXPECT_FALSE(redacted.contains("streaming_token"));
         EXPECT_FALSE(redacted.contains("custom_api_key"));
         EXPECT_FALSE(redacted.contains("pro_api_key"));
         EXPECT_FALSE(redacted.contains("account_device_key"));

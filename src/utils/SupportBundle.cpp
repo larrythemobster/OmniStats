@@ -41,6 +41,7 @@ namespace SupportBundle {
 
         const std::unordered_set<std::string> kSecretConfigKeys = {
             "ballchasing_token",
+            "streaming_token",
             "custom_api_key",
             "pro_api_key",
             "account_device_key",
@@ -392,6 +393,7 @@ namespace SupportBundle {
         const ConfigData conf = Config::Read();
         std::vector<std::string> secrets;
         if (!conf.ballchasing_token.empty()) secrets.push_back(conf.ballchasing_token);
+        if (!conf.streaming_token.empty()) secrets.push_back(conf.streaming_token);
         if (!conf.custom_api_key.empty()) secrets.push_back(conf.custom_api_key);
         if (!conf.account_device_key.empty()) secrets.push_back(conf.account_device_key);
         if (!conf.account_refresh_token.empty()) secrets.push_back(conf.account_refresh_token);

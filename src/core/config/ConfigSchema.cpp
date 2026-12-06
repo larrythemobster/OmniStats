@@ -39,6 +39,27 @@ namespace ConfigSchema {
 namespace {
     using namespace ConfigSchema;
 
+    static bool IsValidStreamingWidget(const std::string& value) {
+        return value == "rank" || value == "mmr" || value == "session" || value == "history" ||
+               value == "graph" || value == "match" || value == "lobby" || value == "streak";
+    }
+
+    static bool IsValidStreamingPlaylist(const std::string& value) {
+        return value == "follow" || IsGraphMmrCategory(value);
+    }
+
+    static bool IsValidStreamingFont(const std::string& value) {
+        return value == "theme" || value == "ui" || value == "mono" || value == "display";
+    }
+
+    static bool IsValidStreamingColor(const std::string& value) {
+        if (value.empty()) return true;
+        if (value.size() != 7 || value.front() != '#') return false;
+        return std::all_of(value.begin() + 1, value.end(), [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        });
+    }
+
     static bool IsValidBallchasingVisibility(const std::string& visibility) {
         return visibility == "private" || visibility == "unlisted" || visibility == "public";
     }
