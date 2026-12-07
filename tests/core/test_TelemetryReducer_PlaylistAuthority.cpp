@@ -149,6 +149,23 @@ TEST(TelemetryReducerPlaylistAuthority, CasualBackfillUsesCasualRatingKey) {
     EXPECT_EQ(effects.postMatchMmrRefresh->previousMatches, 30);
 }
 
+TEST(TelemetryReducerPlaylistAuthority, CasualMatchIsListedInTheSessionBreakdown) {
+    Storage::InitializeEnvironment();
+    auto state = std::make_shared<TestState>();
+    TestTelemetryReducer reducer(state);
+
+    CreateMatch(reducer, state, "casual-breakdown");
+    reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), Update(53, 1, 1));
+    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{});
+
+    SideEffects effects = EndMatch(reducer, state);
+    ASSERT_TRUE(effects.saveMatch);
+    EXPECT_EQ(effects.saveSnapshot.gamemode, "casual");
+    EXPECT_FALSE(effects.postMatchMmrRefresh.has_value());
+    ASSERT_TRUE(state->game.sessionGamemodes.contains("casual"));
+    EXPECT_EQ(state->game.sessionGamemodes.at("casual").total, 1);
+}
+
 TEST(TelemetryReducerPlaylistAuthority, RankedPlaylistClearsTransientExclusionAndLatchesAcrossUpdates) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<TestState>();

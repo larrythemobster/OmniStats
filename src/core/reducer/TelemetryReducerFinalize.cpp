@@ -91,7 +91,7 @@ namespace TelemetryReducerDetail {
         std::set<std::string, std::less<>> unknownFields;
         SessionAggregate::Add(input, sessionTotals, unknownFields);
 
-        if (GamemodeUtils::IsTrackedCompetitiveMode(match.mode)) {
+        if (GamemodeUtils::IsSessionBreakdownMode(match.mode)) {
             auto& gamemode = sessionGamemodes[match.mode];
             if (iWon) {
                 gamemode.wins++;

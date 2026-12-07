@@ -15,4 +15,8 @@ namespace GamemodeUtils {
         return PlaylistMetadata::IsRankedMode(mode) || mode == "t";
     }
 
+    bool IsSessionBreakdownMode(const std::string& mode) {
+        return IsTrackedCompetitiveMode(mode) || mode == "casual";
+    }
+
 } // namespace GamemodeUtils

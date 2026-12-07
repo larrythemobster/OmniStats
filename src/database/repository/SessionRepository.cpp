@@ -655,7 +655,7 @@ namespace database::repository {
             match.Bind(2, guid);
             if (!match.Step()) return false;
             const auto mode = match.Get<std::string>(0);
-            if (GamemodeUtils::IsTrackedCompetitiveMode(mode)) {
+            if (GamemodeUtils::IsSessionBreakdownMode(mode)) {
                 auto& data = totals["gamemodes"][mode];
                 if (!data.is_object()) data = Json::object();
                 const char* field = *won ? "wins" : "losses";
@@ -752,14 +752,14 @@ namespace database::repository {
                 }
 
                 const bool isCasual = (hasPlaylistId && PlaylistMetadata::IsCasual(playlistId)) || modeKey == "casual";
-                const bool trackedMode = !isCasual && GamemodeUtils::IsTrackedCompetitiveMode(modeKey);
+                const std::string breakdownMode = isCasual ? "casual" : modeKey;
                 if (!pending) {
                     OrdinaryMatchInput input;
                     const bool win = stmt.Get<int>(1) != 0;
                     input.wins = win ? 1 : 0;
                     input.losses = win ? 0 : 1;
-                    if (trackedMode) {
-                        auto& gm = recap.gamemodes[modeKey];
+                    if (GamemodeUtils::IsSessionBreakdownMode(breakdownMode)) {
+                        auto& gm = recap.gamemodes[breakdownMode];
                         gm.wins += *input.wins;
                         gm.losses += *input.losses;
                         gm.total++;
