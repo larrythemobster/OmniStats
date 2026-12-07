@@ -156,15 +156,13 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
     struct Gate {
         std::promise<void> entered;
-        std::shared_future<void> release;
-    };
-    std::promise<void> release;
-    Gate gate{.release = release.get_future().share()};
+        TestReleaseGate release;
+    } gate;
     auto entered = gate.entered.get_future();
     ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "block_selection", 0, SQLITE_UTF8, &gate, [](sqlite3_context* context, int, sqlite3_value**) {
             auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
             gate.entered.set_value();
-            gate.release.wait();
+            gate.release.Wait();
             sqlite3_result_int(context, 1); }, nullptr, nullptr, nullptr), SQLITE_OK);
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
                            "CREATE TEMP TRIGGER block_selection_trigger BEFORE INSERT ON Settings "
@@ -190,7 +188,7 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
         dbManager->InsightsModel().Use("Steam|B");
         dbManager->InsightsModel().Use("Steam|A");
     }
-    release.set_value();
+    EXPECT_TRUE(gate.release.Release()) << "Selection writer gate timed out after 10 seconds";
     const bool accountReady = blocked && WaitForTestCondition([&] {
                                   return dbManager->AccountStatsModel().Read().state == database::ReadState::Ready;
                               });
@@ -216,15 +214,13 @@ TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndI
 TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry) {
     struct Gate {
         std::promise<void> entered;
-        std::shared_future<void> release;
-    };
-    std::promise<void> release;
-    Gate gate{.release = release.get_future().share()};
+        TestReleaseGate release;
+    } gate;
     auto entered = gate.entered.get_future();
     ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "block_overload", 0, SQLITE_UTF8, &gate, [](sqlite3_context* context, int, sqlite3_value**) {
             auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
             gate.entered.set_value();
-            gate.release.wait();
+            gate.release.Wait();
             sqlite3_result_int(context, 1); }, nullptr, nullptr, nullptr), SQLITE_OK);
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
                            "CREATE TEMP TRIGGER block_overload_trigger BEFORE INSERT ON Settings "
@@ -246,7 +242,7 @@ TEST_F(DatabaseManagerTest, WidgetRefreshAdmissionReportsOverloadAndAcceptsRetry
         EXPECT_EQ(dbManager->MatchDetailModel().Use({1, "Steam|A"}).state, database::ReadState::Failed);
         dbManager->AsyncSetSetting("overload-barrier", "done");
     }
-    release.set_value();
+    EXPECT_TRUE(gate.release.Release()) << "Overload writer gate timed out after 10 seconds";
     ASSERT_TRUE(blocked);
     ASSERT_TRUE(WaitForTestCondition([&] { return dbManager->GetSetting("overload-barrier") == "done"; }));
     ASSERT_TRUE(WaitForTestCondition([&] {
@@ -330,15 +326,13 @@ TEST_F(DatabaseManagerTest, SessionReadsAndInsightsDoNotWaitForFileBackedWriter)
 
     struct Gate {
         std::promise<void> entered;
-        std::shared_future<void> release;
-    };
-    std::promise<void> release;
-    Gate gate{.release = release.get_future().share()};
+        TestReleaseGate release;
+    } gate;
     auto entered = gate.entered.get_future();
     ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "hold_writer", 0, SQLITE_UTF8, &gate, [](sqlite3_context* context, int, sqlite3_value**) {
                                                 auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
                                                 gate.entered.set_value();
-                                                gate.release.wait(); }, nullptr, nullptr, nullptr), SQLITE_OK);
+                                                gate.release.Wait(); }, nullptr, nullptr, nullptr), SQLITE_OK);
     // The shared queue would serialize a queued writer and the Insights job.
     auto writer = std::async(std::launch::async, [&] { return dbManager->SetSetting("writer-gate", "done"); });
     const bool held = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
@@ -350,7 +344,7 @@ TEST_F(DatabaseManagerTest, SessionReadsAndInsightsDoNotWaitForFileBackedWriter)
                insights->outcomes.size() == 1;
     });
     const bool readWhileHeld = held && reads.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
-    release.set_value();
+    EXPECT_TRUE(gate.release.Release()) << "File-backed writer gate timed out after 10 seconds";
     EXPECT_TRUE(writer.get());
     EXPECT_TRUE(readWhileHeld);
     EXPECT_TRUE(reads.get());
@@ -536,16 +530,15 @@ TEST_F(DatabaseManagerTest, SeasonReadModelKeepsSameAccountValueAndClearsItOnAcc
 
     struct Gate {
         std::promise<void> entered;
-        std::shared_future<void> release;
+        TestReleaseGate release;
     };
-    std::promise<void> release;
     std::promise<void> entry;
     auto entered = entry.get_future();
-    auto* gate = new Gate{std::move(entry), release.get_future().share()};
+    auto* gate = new Gate{std::move(entry)};
     ASSERT_EQ(sqlite3_create_function_v2(dbManager->GetRawDb(), "block_seasons", 0, SQLITE_UTF8, gate, [](sqlite3_context* context, int, sqlite3_value**) {
             auto& gate = *static_cast<Gate*>(sqlite3_user_data(context));
             gate.entered.set_value();
-            gate.release.wait();
+            gate.release.Wait();
             sqlite3_result_int(context, 1); }, nullptr, nullptr, [](void* gate) { delete static_cast<Gate*>(gate); }), SQLITE_OK);
     ASSERT_EQ(sqlite3_exec(dbManager->GetRawDb(),
                            "CREATE TEMP TRIGGER block_season_refresh BEFORE INSERT ON Settings "
@@ -563,7 +556,7 @@ TEST_F(DatabaseManagerTest, SeasonReadModelKeepsSameAccountValueAndClearsItOnAcc
         EXPECT_EQ(switched.state, ReadState::Loading);
         EXPECT_FALSE(switched.value);
     }
-    release.set_value();
+    EXPECT_TRUE(gate->release.Release()) << "Season writer gate timed out after 10 seconds";
     ASSERT_TRUE(blocked);
     ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
     ASSERT_TRUE(model.Read().value);
@@ -2813,22 +2806,20 @@ TEST_F(DatabaseManagerTest, LateConfirmationUpdatesStoredSessionTotals) {
 
     struct Gate {
         std::promise<void> entered;
-        std::shared_future<void> release;
-    };
-    std::promise<void> release;
-    Gate gate{.release = release.get_future().share()};
+        TestReleaseGate release;
+    } gate;
     auto entered = gate.entered.get_future();
     ASSERT_EQ(sqlite3_trace_v2(dbManager->GetRawDb(), SQLITE_TRACE_STMT, [](unsigned, void* arg, void* stmt, void*) -> int {
                                   if (std::string_view(sqlite3_sql(static_cast<sqlite3_stmt*>(stmt))).find("SELECT pid, name, SUM(ww)") != std::string_view::npos) {
                                       auto& gate = *static_cast<Gate*>(arg);
                                       gate.entered.set_value();
-                                      gate.release.wait();
+                                      gate.release.Wait();
                                   }
                                   return 0; }, &gate), SQLITE_OK);
     const int64_t sid = dbManager->SaveSession(recap);
     const bool loading = entered.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
     const auto reloading = model.Read();
-    release.set_value();
+    EXPECT_TRUE(gate.release.Release()) << "Session Insights read gate timed out after 10 seconds";
     EXPECT_EQ(sqlite3_trace_v2(dbManager->GetRawDb(), 0, nullptr, nullptr), SQLITE_OK);
     ASSERT_TRUE(loading);
     EXPECT_EQ(reloading.state, database::ReadState::Loading);

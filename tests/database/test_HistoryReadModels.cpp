@@ -10,7 +10,6 @@
 
 #include <array>
 #include <future>
-#include <latch>
 
 #include <tuple>
 namespace {
@@ -72,7 +71,7 @@ namespace {
                     return 0;
                 auto& gate = self.gates[self.m_next++];
                 gate.entered.set_value();
-                gate.release.wait();
+                gate.release.Wait();
                 return 0; }, this);
         }
 
@@ -83,7 +82,7 @@ namespace {
         struct Gate {
             std::promise<void> entered;
             std::future<void> started = entered.get_future();
-            std::latch release{1};
+            TestReleaseGate release;
         };
         std::array<Gate, 2> gates;
 
@@ -102,10 +101,10 @@ TEST_F(HistoryReadModels, SupersededPageNeverPublishesWhileLatestQueryIsPaused) 
     const bool began = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     key.query.arena = "Mannfield";
     const auto second = page.Use(key);
-    reads.gates[0].release.count_down();
+    EXPECT_TRUE(reads.gates[0].release.Release()) << "First page read gate timed out after 10 seconds";
     const bool restarted = reads.gates[1].started.wait_for(3s) == std::future_status::ready;
     const auto during = page.Read();
-    reads.gates[1].release.count_down();
+    EXPECT_TRUE(reads.gates[1].release.Release()) << "Second page read gate timed out after 10 seconds";
     ASSERT_TRUE(began && restarted);
     EXPECT_EQ(first.state, ReadState::Loading);
     EXPECT_EQ(second.state, ReadState::Loading);
@@ -125,10 +124,10 @@ TEST_F(HistoryReadModels, SupersededDetailDoesNotPublishForPriorMatchOrAccount) 
     const bool began = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     detail.Use({2, "Steam|A"});
     const auto selected = detail.Use({std::string("second"), "Steam|B"});
-    reads.gates[0].release.count_down();
+    EXPECT_TRUE(reads.gates[0].release.Release()) << "First detail read gate timed out after 10 seconds";
     const bool restarted = reads.gates[1].started.wait_for(3s) == std::future_status::ready;
     const auto during = detail.Read();
-    reads.gates[1].release.count_down();
+    EXPECT_TRUE(reads.gates[1].release.Release()) << "Second detail read gate timed out after 10 seconds";
     ASSERT_TRUE(began && restarted);
     EXPECT_EQ(selected.state, ReadState::Loading);
     EXPECT_EQ(during.state, ReadState::Loading);
@@ -206,8 +205,8 @@ TEST_F(HistoryReadModels, MatchSaveReloadsTheSamePageAndPriorMmrWithoutEmptyingE
     const bool reloading = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     const auto duringPage = page.Read();
     const auto duringDetail = detail.Read();
-    reads.gates[0].release.count_down();
-    reads.gates[1].release.count_down();
+    EXPECT_TRUE(reads.gates[0].release.Release()) << "First page read gate timed out after 10 seconds";
+    EXPECT_TRUE(reads.gates[1].release.Release()) << "Second page read gate timed out after 10 seconds";
     ASSERT_TRUE(reloading);
     EXPECT_EQ(duringPage.state, ReadState::Loading);
     EXPECT_EQ(duringPage.value, oldPage);

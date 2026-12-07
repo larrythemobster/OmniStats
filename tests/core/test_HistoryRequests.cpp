@@ -5,7 +5,6 @@
 
 #include <array>
 #include <future>
-#include <latch>
 
 namespace {
     using namespace std::chrono_literals;
@@ -15,7 +14,7 @@ namespace {
         struct Step {
             std::promise<void> entered;
             std::future<void> started = entered.get_future();
-            std::latch resume{1};
+            TestReleaseGate resume;
         };
         std::array<Step, 2> steps;
         std::string_view needle;
@@ -26,7 +25,7 @@ namespace {
             if (gate.index < gate.steps.size() && std::string_view(static_cast<const char*>(text)).find(gate.needle) != std::string_view::npos) {
                 auto& step = gate.steps[gate.index++];
                 step.entered.set_value();
-                step.resume.wait();
+                step.resume.Wait();
             }
             return 0;
         }
@@ -69,10 +68,10 @@ TEST_F(HistoryReadTest, LifetimeLoadCannotPublishAcrossAccountReselection) {
     const auto switching = lifetime.Use(b);
     const bool began = gate.steps[0].started.wait_for(3s) == std::future_status::ready;
     const auto returning = lifetime.Use(a);
-    gate.steps[0].resume.count_down();
+    EXPECT_TRUE(gate.steps[0].resume.Release()) << "First lifetime MMR read gate timed out after 10 seconds";
     const bool restarted = gate.steps[1].started.wait_for(3s) == std::future_status::ready;
     const auto during = lifetime.Read();
-    gate.steps[1].resume.count_down();
+    EXPECT_TRUE(gate.steps[1].resume.Release()) << "Second lifetime MMR read gate timed out after 10 seconds";
 
     ASSERT_TRUE(began && restarted);
     EXPECT_EQ(switching.state, ReadState::Loading);
@@ -105,10 +104,10 @@ TEST_F(HistoryReadTest, RecentInvalidationDuringLoadKeepsTheLastReadyRows) {
     const bool began = gate.steps[0].started.wait_for(3s) == std::future_status::ready;
     const auto refreshing = recent.Read();
     recent.InvalidateAll();
-    gate.steps[0].resume.count_down();
+    EXPECT_TRUE(gate.steps[0].resume.Release()) << "First recent matches read gate timed out after 10 seconds";
     const bool restarted = gate.steps[1].started.wait_for(3s) == std::future_status::ready;
     const auto during = recent.Read();
-    gate.steps[1].resume.count_down();
+    EXPECT_TRUE(gate.steps[1].resume.Release()) << "Second recent matches read gate timed out after 10 seconds";
 
     ASSERT_TRUE(began && restarted);
     EXPECT_EQ(refreshing.state, ReadState::Loading);

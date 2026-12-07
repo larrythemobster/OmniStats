@@ -1,10 +1,10 @@
 #include <gtest/gtest.h>
 
+#include "../TestWait.hpp"
 #include "database/ReadModel.hpp"
 
 #include <atomic>
 #include <future>
-#include <latch>
 #include <stdexcept>
 #include <vector>
 
@@ -16,11 +16,11 @@ namespace {
     struct Gate {
         std::promise<void> entered;
         std::future<void> started = entered.get_future();
-        std::latch release{1};
+        TestReleaseGate release;
 
         void Pause() {
             entered.set_value();
-            release.wait();
+            release.Wait();
         }
     };
 
@@ -63,10 +63,10 @@ TEST_F(ReadModelTest, RunningLoadCannotPublishAfterTwoKeyChanges) {
     const bool started = before->started.wait_for(3s) == std::future_status::ready;
     const auto b = model->Use(2);
     const auto c = model->Use(3);
-    before->release.count_down();
+    EXPECT_TRUE(before->release.Release()) << "Initial key read gate timed out after 10 seconds";
     const bool latestStarted = after->started.wait_for(3s) == std::future_status::ready;
     const auto during = model->Read();
-    after->release.count_down();
+    EXPECT_TRUE(after->release.Release()) << "Latest key read gate timed out after 10 seconds";
     ASSERT_TRUE(started && latestStarted);
     EXPECT_EQ(a.state, ReadState::Loading);
     EXPECT_EQ(b.revision, a.revision + 1);
@@ -108,10 +108,10 @@ TEST_F(ReadModelTest, InvalidationDuringLoadDiscardsResultAndKeepsPreviousValue)
     const bool started = first->started.wait_for(3s) == std::future_status::ready;
     const auto loading = model->Read();
     model->InvalidateAll();
-    first->release.count_down();
+    EXPECT_TRUE(first->release.Release()) << "First invalidation read gate timed out after 10 seconds";
     const bool restarted = second->started.wait_for(3s) == std::future_status::ready;
     const auto stillLoading = model->Read();
-    second->release.count_down();
+    EXPECT_TRUE(second->release.Release()) << "Second invalidation read gate timed out after 10 seconds";
     ASSERT_TRUE(started && restarted);
     EXPECT_EQ(loading.state, ReadState::Loading);
     EXPECT_EQ(loading.value, ready.value);
@@ -143,7 +143,7 @@ TEST_F(ReadModelTest, CoalescedJobLoadsTheKeySelectedAfterEnqueue) {
     EXPECT_EQ(model->Use(1).revision, a.revision);
     model->Invalidate(1);
     const auto b = model->Use(2);
-    gate->release.count_down();
+    EXPECT_TRUE(gate->release.Release()) << "Coalesced read gate timed out after 10 seconds";
     ASSERT_TRUE(started);
     Flush();
     const auto ready = model->Read();
@@ -166,7 +166,7 @@ TEST_F(ReadModelTest, QueueRejectionRetriesOnlyAfterBackoff) {
         EXPECT_TRUE(queue.Enqueue([] {}));
     EXPECT_TRUE(queue.Enqueue([lastFiller] { lastFiller->set_value(); }));
     const auto failed = model->Use(17);
-    gate->release.count_down();
+    EXPECT_TRUE(gate->release.Release()) << "Queue rejection read gate timed out after 10 seconds";
     ASSERT_TRUE(started);
     ASSERT_EQ(drained.wait_for(3s), std::future_status::ready);
     EXPECT_EQ(failed.state, ReadState::Failed);

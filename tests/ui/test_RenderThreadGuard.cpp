@@ -134,20 +134,20 @@ TEST(TournamentBracketModelTest, ProvisionalSaveRefreshesTheSameKeyAndConfirmati
     struct LoadGate {
         std::thread::id testThread = std::this_thread::get_id();
         std::latch entered{1};
-        std::latch resume{1};
+        TestReleaseGate resume;
     } gate;
     auto* raw = db.GetRawDb();
     ASSERT_EQ(sqlite3_trace_v2(raw, SQLITE_TRACE_STMT, [](unsigned, void* context, void*, void*) {
         auto& gate = *static_cast<LoadGate*>(context);
         if (std::this_thread::get_id() != gate.testThread && !gate.entered.try_wait()) {
             gate.entered.count_down();
-            gate.resume.wait();
+            gate.resume.Wait();
         }
         return 0; }, &gate), SQLITE_OK);
     db.SaveMatch(match);
     const bool entered = WaitForTestCondition([&] { return gate.entered.try_wait(); });
     const auto reloading = model.Read();
-    gate.resume.count_down();
+    EXPECT_TRUE(gate.resume.Release()) << "Tournament bracket read gate timed out after 10 seconds";
     const bool loaded = WaitForTestCondition(ready);
     sqlite3_trace_v2(raw, 0, nullptr, nullptr);
 
