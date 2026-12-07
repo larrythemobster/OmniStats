@@ -152,12 +152,22 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     std::ostringstream out;
     out << header.str() << "<div class='graph-wrap'" << heightStyle << "><div class='graph-plot'>";
     const auto bands = RankProgress::LayoutGraphBands(rankTable, minV, maxV, yMin, yMax);
+    struct TierSpan {
+        std::string_view tier;
+        float topPct = 0.0f;
+        float bottomPct = 0.0f;
+        size_t lowest = 0;
+        bool labelled = false;
+    };
+    std::vector<TierSpan> tiers;
+    const auto fitsLabel = [&](float topPct, float bottomPct) { return (bottomPct - topPct) * plotHeight / 100.0f >= labelRoom - 0.01f; };
     for (const auto& band : bands) {
         ColorRGBA tint = Format::RankColor(band.label);
         tint.a = band.index % 2 == 0 ? 0.10f : 0.17f;
         out << "<div class='graph-band' style='left:0;width:100%;top:" << band.topPct
             << "%;height:" << (band.bottomPct - band.topPct) << "%;background-color:" << CssColor(tint) << "'>";
-        if ((band.bottomPct - band.topPct) * plotHeight / 100.0f >= labelRoom - 0.01f) {
+        const bool fits = fitsLabel(band.topPct, band.bottomPct);
+        if (fits) {
             const auto color = CssColor(Format::RankColor(band.label));
             out << "<div class='graph-band-label' data-rank-color='" << color << "'>"
                 << Escape(Format::RankTier(band.label, config.use_roman_numerals)) << "</div>";
@@ -165,6 +175,26 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             if (band.index > 0 && floor >= minV && floor <= maxV)
                 out << "<div class='graph-rank-label mono' data-rank-color='" << color << "'>" << floor << "</div>";
         }
+        out << "</div>";
+        const std::string_view tier = rankTable[band.index].tier;
+        if (tiers.empty() || tiers.back().tier != tier) tiers.push_back({tier, band.topPct, band.bottomPct, band.index, fits});
+        auto& span = tiers.back();
+        span.bottomPct = band.bottomPct;
+        span.lowest = band.index;
+        span.labelled = span.labelled || fits;
+    }
+    // Divisions too thin to name get one label for their whole tier instead.
+    for (const auto& span : tiers) {
+        if (span.labelled || !fitsLabel(span.topPct, span.bottomPct)) continue;
+        const std::string tier(span.tier);
+        const auto color = CssColor(Format::RankColor(tier));
+        out << "<div class='graph-band' style='left:0;width:100%;top:" << span.topPct << "%;height:" << (span.bottomPct - span.topPct)
+            << "%'><div class='graph-band-label' data-rank-color='" << color << "'>" << Escape(Format::RankTier(tier, config.use_roman_numerals))
+            << "</div>";
+        const auto& lowest = rankTable[span.lowest];
+        const bool tierStart = !lowest.division || lowest.division[0] == '\0' || std::string_view(lowest.division) == "Div I";
+        if (span.lowest > 0 && tierStart && lowest.minMmr >= minV && lowest.minMmr <= maxV)
+            out << "<div class='graph-rank-label mono' data-rank-color='" << color << "'>" << lowest.minMmr << "</div>";
         out << "</div>";
     }
     if (bands.empty()) {

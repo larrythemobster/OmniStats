@@ -3,6 +3,8 @@
 #include "core/game/RankTiers.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include <algorithm>
+#include <regex>
 #include <span>
 
 namespace {
@@ -292,6 +294,23 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
     html = RenderGraph(controller);
     EXPECT_NE(html.find(" starts at " + std::to_string(standard.next->mmr) + " MMR"), std::string::npos);
     EXPECT_EQ(html.find("estimate"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, WideGraphNamesTiersWhenDivisionsAreTooThinToLabel) {
+    auto state = std::make_shared<UiState>();
+    SeedGraph(*state, "2v2", {452.0f, 514.0f, 523.0f, 567.0f, 619.0f, 665.0f}, 452, "Platinum I Div III");
+    RmlUiController controller(state, nullptr);
+    controller.Update(Config::Read());
+
+    const std::string html = RenderGraph(controller);
+    const std::regex label("class='graph-band-label' data-rank-color='[^']*'>([^<]*)<");
+    std::vector<std::string> names;
+    for (auto it = std::sregex_iterator(html.begin(), html.end(), label); it != std::sregex_iterator(); ++it)
+        names.push_back((*it)[1]);
+    ASSERT_FALSE(names.empty());
+    for (const auto& name : names)
+        EXPECT_EQ(name.find("Div"), std::string::npos) << name;
+    EXPECT_NE(std::find(names.begin(), names.end(), "Platinum I"), names.end());
 }
 
 TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
