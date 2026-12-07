@@ -86,8 +86,8 @@ TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
         tm.Shutdown();
     }
 
-    {
-        Config::Update([](ConfigData& c) { c.client_uuid.clear(); }, false);
+    for (const auto* configUuid : {"", "not-a-uuid"}) {
+        Config::Update([configUuid](ConfigData& c) { c.client_uuid = configUuid; }, false);
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         const std::string existingUuid = "11111111-2222-4333-8444-555555555555";
@@ -100,6 +100,7 @@ TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
         EXPECT_TRUE(j.empty());
         EXPECT_EQ(db->GetSetting("last_run_version"), AppVersion::Current);
         EXPECT_EQ(db->GetSetting("client_uuid"), existingUuid);
+        EXPECT_EQ(Config::Read().client_uuid, existingUuid);
 
         tm.Shutdown();
     }
@@ -120,6 +121,21 @@ TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
 
         tm.Shutdown();
     }
+}
+
+TEST(TelemetryManagerTest, ConfigUuidWinsOverRestoredDatabaseUuid) {
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(db->SetSetting("client_uuid", "11111111-2222-4333-8444-555555555555"));
+    const auto original = Config::Read().client_uuid;
+    const std::string installedUuid = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
+    Config::Update([&](ConfigData& c) { c.client_uuid = installedUuid; }, false);
+
+    TelemetryManager tm(db);
+
+    EXPECT_EQ(Config::Read().client_uuid, installedUuid);
+    EXPECT_EQ(db->GetSetting("client_uuid"), installedUuid);
+    Config::Update([&](ConfigData& c) { c.client_uuid = original; }, false);
 }
 
 TEST(TelemetryManagerTest, OpenMinutesAccounting) {

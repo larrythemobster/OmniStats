@@ -77,6 +77,19 @@ namespace {
     // Must match the backend's per-heartbeat limit, or every heartbeat is rejected until the backlog clears.
     constexpr uint32_t kMaxHeartbeatMatches = 1000;
 
+    bool IsValidUuid(std::string_view uuid) {
+        if (uuid.size() != 36) return false;
+        for (size_t i = 0; i < uuid.size(); ++i) {
+            const char c = uuid[i];
+            if (i == 8 || i == 13 || i == 18 || i == 23) {
+                if (c != '-') return false;
+            } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
 } // namespace
 
 std::string TelemetryManager::GenerateUUIDv4() {
@@ -393,25 +406,26 @@ void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db) {
     }
 
     bool isFreshUUID = false;
-    std::string uuid = db->GetSetting("client_uuid");
-    if (uuid.empty()) {
-        ConfigData conf = Config::Read();
-        if (!conf.client_uuid.empty()) {
-            uuid = conf.client_uuid;
-            (void)db->SetSetting("client_uuid", uuid);
-            std::cout << "[Telemetry] Synced client UUID from config: " << PrivacyLog::Sensitive(uuid, "client UUID") << "\n";
-        } else {
-            uuid = GenerateUUIDv4();
-            isFreshUUID = true;
-            (void)db->SetSetting("client_uuid", uuid);
-            std::cout << "[Telemetry] Generated new client UUID: " << PrivacyLog::Sensitive(uuid, "client UUID") << "\n";
+    const std::string configUuid = Config::Read().client_uuid;
+    std::string dbUuid = db->GetSetting("client_uuid");
+    if (IsValidUuid(configUuid)) {
+        if (dbUuid != configUuid) {
+            (void)db->SetSetting("client_uuid", configUuid);
+            std::cout << "[Telemetry] Synced client UUID from config: " << PrivacyLog::Sensitive(configUuid, "client UUID") << "\n";
         }
     } else {
-        std::cout << "[Telemetry] Loaded existing client UUID: " << PrivacyLog::Sensitive(uuid, "client UUID") << "\n";
+        if (dbUuid.empty()) {
+            dbUuid = GenerateUUIDv4();
+            isFreshUUID = true;
+            (void)db->SetSetting("client_uuid", dbUuid);
+            std::cout << "[Telemetry] Generated new client UUID: " << PrivacyLog::Sensitive(dbUuid, "client UUID") << "\n";
+        } else {
+            std::cout << "[Telemetry] Loaded existing client UUID: " << PrivacyLog::Sensitive(dbUuid, "client UUID") << "\n";
+        }
+        if (dbUuid != configUuid) {
+            Config::Update([&dbUuid](ConfigData& c) { c.client_uuid = dbUuid; });
+        }
     }
-    Config::Update([&uuid](ConfigData& c) {
-        c.client_uuid = uuid;
-    });
 
     const std::string lastRunVersion = db->GetSetting("last_run_version");
     const std::string currentVersion = AppVersion::Current;
