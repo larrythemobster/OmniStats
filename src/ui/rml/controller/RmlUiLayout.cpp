@@ -21,7 +21,6 @@
 #include "ui/Formatting.hpp"
 #include "ui/window/KeyNames.hpp"
 #include "ui/rml/backend/RmlInputWin32.hpp"
-#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
@@ -131,21 +130,14 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         if (dashboard && m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
         std::string controls;
         if (dashboard) {
-            const auto graphCategory = m_state ? m_state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
-            std::string mode = m_snap.showLifetimeGraph ? "Lifetime" : "Session";
-            if (m_config.key_lifetime_graph > 0) mode += " (" + GetKeyDisplayName(m_config.key_lifetime_graph) + ")";
-            controls = "<div class='row widget-controls'><span class='label grow'>" + Escape(mode) + "</span>" +
+            controls = "<div class='row widget-controls'><span class='label grow'>{{mmr_graph.mode}}</span>" +
                        SelectControl("graph_playlist", MmrCategoryOptions(false, m_config.show_extra_playlists),
-                                     MmrCategoryToString(graphCategory), "compact-select graph-select") +
+                                     MmrCategoryToString(m_state ? m_state->ui.graphMmrCategory : MmrCategory::TwoVTwo),
+                                     "compact-select graph-select", false, "mmr_graph.category") +
                        RenderGraphPanControls() + "</div>";
         }
         if (!dashboard) return RenderMmrGraph(true, true);
-        const auto& widgets = m_config.dashboard_layout.widgets;
-        const auto placement = std::find_if(widgets.begin(), widgets.end(), [](const auto& widget) {
-            return widget.id == DashboardLayout::WidgetId::MmrGraph;
-        });
-        const float height = DashboardLayout::GraphHeight(placement == widgets.end() ? 0.0f : placement->height);
-        auto graph = RenderMmrGraph(false, false, height);
+        auto graph = RenderMmrGraph(false, false);
         return controls + graph + "<div class='graph-resize-handle' data-action='graph-resize' "
                                   "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
     }
@@ -323,7 +315,7 @@ void RmlUiController::RefreshOverlayCards(const OverlayLayout::VisibilityState& 
         changed |= UpdateOverlayCard(cards[i], containers[i], visibility, nowMs, force);
     if (changed) {
         m_liveModel.DirtyOverlayCards();
-        m_overlayHoverDirty = !force;
+        m_pointerReplayPending |= !force;
         m_renderDirty = true;
     }
     if (m_liveModel.SetOverlayExpanded(m_state && m_state->ui.h2hExpanded)) m_renderDirty = true;
@@ -442,7 +434,7 @@ void RmlUiController::RebuildOverlay() {
         out << "<div class='live-special' data-live-special='match-summary'>" << RenderMatchSummary() << "</div>";
     }
     if (m_state && m_state->ui.showSessionView)
-        out << "<div class='live-special' data-live-special='session-view'>" << RenderSessionView() << "</div>";
+        out << "<div>" << RenderSessionView() << "</div>";
 
     const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     const int64_t nowMs = SteadyNowMs();
@@ -460,11 +452,11 @@ void RmlUiController::RebuildOverlay() {
             << Button("finish-position", "Done positioning", "primary compact") << "</div>";
     }
     SetRootRml("overlay-root", out.str());
-    m_liveDomNeedsPrime = true;
 }
 
 void RmlUiController::RebuildDashboard() {
     if (m_onboarding.IsVisible() || !m_config.second_monitor_mode) return;
+    RefreshMmrGraph();
     const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     DashboardLayout::LayoutConfig layout = m_config.dashboard_layout;
     DashboardLayout::Sanitize(layout);
@@ -593,7 +585,6 @@ void RmlUiController::RebuildDashboard() {
     }
     out << "</div>";
     SetRootRml("dashboard-root", out.str());
-    m_liveDomNeedsPrime = true;
 }
 
 void RmlUiController::MoveDashboardWidget(DashboardLayout::WidgetId widget, DashboardLayout::Zone zone, int insertIndex) {

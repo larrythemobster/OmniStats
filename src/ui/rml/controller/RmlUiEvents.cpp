@@ -652,7 +652,9 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
     if (key == "graph_playlist") {
         if (!m_state) return;
-        m_state->ui.SelectGraphCategory(StringToMmrCategory(value), m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
+        const auto category = StringToMmrCategory(value);
+        if (target->HasAttribute("data-attr-value") && category == m_state->ui.graphMmrCategory) return;
+        m_state->ui.SelectGraphCategory(category, m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
         if (!m_config.graph_follow_current_playlist) {
             Config::Update([&](ConfigData& c) { c.graph_mmr_category = value; });
             m_config = Config::Read();

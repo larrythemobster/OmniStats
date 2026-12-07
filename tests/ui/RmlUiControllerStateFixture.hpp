@@ -121,7 +121,15 @@ class RmlUiControllerStateTest : public ::testing::Test {
     std::string EscapeText(std::string_view text) const {
         return RmlUiDetail::Escape(text);
     }
-    std::string RenderGraph(RmlUiController& controller) {
+    const MmrGraphView& GraphView(const RmlUiController& controller) const {
+        return controller.m_liveModel.MmrGraph();
+    }
+    static bool HasGraphTooltip(const MmrGraphView& graph, std::string_view text) {
+        return std::any_of(graph.points.begin(), graph.points.end(), [&](const auto& point) {
+            return point.tooltip.find(text) != std::string::npos;
+        });
+    }
+    std::string GraphMarkup(RmlUiController& controller) {
         return controller.RenderMmrGraph(true, true);
     }
     std::string RenderCompactSession(RmlUiController& controller) {

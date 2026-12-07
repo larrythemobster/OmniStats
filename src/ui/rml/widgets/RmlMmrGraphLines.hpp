@@ -1,6 +1,7 @@
 #pragma once
 
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementInstancer.h>
 #include <RmlUi/Core/Geometry.h>
 #include <RmlUi/Core/Types.h>
 #include <vector>
@@ -22,4 +23,13 @@ class RmlMmrGraphLines final : public Rml::Element {
 
     std::vector<Rml::Vector2f> m_points;
     Rml::Geometry m_geometry;
+};
+
+class RmlMmrGraphLineInstancer final : public Rml::ElementInstancerGeneric<RmlMmrGraphLines> {
+  public:
+    explicit RmlMmrGraphLineInstancer(bool& upgradeLayoutDirty) : m_upgradeLayoutDirty(upgradeLayoutDirty) {}
+    Rml::ElementPtr InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) override;
+
+  private:
+    bool& m_upgradeLayoutDirty;
 };

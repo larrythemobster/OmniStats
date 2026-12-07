@@ -157,7 +157,8 @@ bool RmlLiveModel::Create(Rml::Context* context) {
         !breakdown.RegisterMember("rows", &GamemodeBreakdownViewModel::rows) ||
         !breakdown.RegisterMember("scope", &GamemodeBreakdownViewModel::ScopeOption) ||
         !constructor.Bind("gamemodes", &m_gamemodes)) return false;
-    if (!BindOverlayCards(constructor) || !BindRankWidgets(constructor) || !BindHistoryWidgets(constructor)) return false;
+    if (!BindOverlayCards(constructor) || !BindRankWidgets(constructor) ||
+        !BindHistoryWidgets(constructor) || !BindMmrGraph(constructor)) return false;
 
     m_handle = constructor.GetModelHandle();
     m_bound = true;
@@ -173,10 +174,75 @@ void RmlLiveModel::Reset() {
     m_lastRankWidgetsInput.reset();
     m_lastPreviousGamesInput.reset();
     m_lastStreaksStatsInput.reset();
+    m_lastMmrGraphInput.reset();
 }
 
 void RmlLiveModel::Dirty(const char* name) {
     if (m_bound) m_handle.DirtyVariable(name);
+}
+
+bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
+    using Graph = MmrGraphView;
+    auto pan = constructor.RegisterStruct<Graph::Pan>();
+    auto band = constructor.RegisterStruct<Graph::Band>();
+    auto boundary = constructor.RegisterStruct<Graph::Boundary>();
+    auto segment = constructor.RegisterStruct<Graph::Segment>();
+    auto point = constructor.RegisterStruct<Graph::Point>();
+    auto graph = constructor.RegisterStruct<Graph>();
+    return pan && band && boundary && segment && point && graph &&
+           pan.RegisterMember("range", &Graph::Pan::range) &&
+           pan.RegisterMember("can_pan_older", &Graph::Pan::can_pan_older) &&
+           pan.RegisterMember("can_pan_newer", &Graph::Pan::can_pan_newer) &&
+           constructor.RegisterArray<Graph::PanRows>() &&
+           band.RegisterMember("top", &Graph::Band::top) &&
+           band.RegisterMember("height", &Graph::Band::height) &&
+           band.RegisterMember("tint", &Graph::Band::tint) &&
+           band.RegisterMember("color", &Graph::Band::color) &&
+           band.RegisterMember("name", &Graph::Band::name) &&
+           band.RegisterMember("floor", &Graph::Band::floor) &&
+           constructor.RegisterArray<decltype(Graph::bands)>() &&
+           boundary.RegisterMember("css_class", &Graph::Boundary::css_class) &&
+           boundary.RegisterMember("top", &Graph::Boundary::top) &&
+           boundary.RegisterMember("color", &Graph::Boundary::color) &&
+           boundary.RegisterMember("tooltip", &Graph::Boundary::tooltip) &&
+           boundary.RegisterMember("below", &Graph::Boundary::below) &&
+           constructor.RegisterArray<decltype(Graph::boundaries)>() &&
+           segment.RegisterMember("points", &Graph::Segment::points) &&
+           constructor.RegisterArray<decltype(Graph::segments)>() &&
+           point.RegisterMember("css_class", &Graph::Point::css_class) &&
+           point.RegisterMember("x", &Graph::Point::x) &&
+           point.RegisterMember("y", &Graph::Point::y) &&
+           point.RegisterMember("hit_width", &Graph::Point::hit_width) &&
+           point.RegisterMember("hit_margin", &Graph::Point::hit_margin) &&
+           point.RegisterMember("tooltip_left", &Graph::Point::tooltip_left) &&
+           point.RegisterMember("tooltip", &Graph::Point::tooltip) &&
+           point.RegisterMember("below", &Graph::Point::below) &&
+           constructor.RegisterArray<decltype(Graph::points)>() &&
+           graph.RegisterMember("category", &Graph::category) &&
+           graph.RegisterMember("category_label", &Graph::category_label) &&
+           graph.RegisterMember("mode", &Graph::mode) &&
+           graph.RegisterMember("session_title", &Graph::session_title) &&
+           graph.RegisterMember("viewing_account", &Graph::viewing_account) &&
+           graph.RegisterMember("height", &Graph::height) &&
+           graph.RegisterMember("empty_text", &Graph::empty_text) &&
+           graph.RegisterMember("empty_hint", &Graph::empty_hint) &&
+           graph.RegisterMember("baseline", &Graph::baseline) &&
+           graph.RegisterMember("upgrade_x", &Graph::upgrade_x) &&
+           graph.RegisterMember("halo_class", &Graph::halo_class) &&
+           graph.RegisterMember("halo_x", &Graph::halo_x) &&
+           graph.RegisterMember("halo_y", &Graph::halo_y) &&
+           graph.RegisterMember("grid_mid", &Graph::grid_mid) &&
+           graph.RegisterMember("grid_mid_label", &Graph::grid_mid_label) &&
+           graph.RegisterMember("grid_upper", &Graph::grid_upper) &&
+           graph.RegisterMember("grid_center", &Graph::grid_center) &&
+           graph.RegisterMember("grid_lower", &Graph::grid_lower) &&
+           graph.RegisterMember("has_points", &Graph::has_points) &&
+           graph.RegisterMember("pan", &Graph::pan) &&
+           graph.RegisterMember("bands", &Graph::bands) &&
+           graph.RegisterMember("boundaries", &Graph::boundaries) &&
+           graph.RegisterMember("segments", &Graph::segments) &&
+           graph.RegisterMember("points", &Graph::points) &&
+           constructor.Bind("mmr_graph", &m_mmrGraph);
 }
 
 bool RmlLiveModel::BindOverlayCards(Rml::DataModelConstructor& constructor) {

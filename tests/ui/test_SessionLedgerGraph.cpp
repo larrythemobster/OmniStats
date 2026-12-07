@@ -18,11 +18,11 @@ TEST_F(RmlUiControllerStateTest, SessionLedgerGraphUsesOwnDeltaAndBreaksAtSegmen
     });
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
-    const auto html = RenderGraph(controller);
-    EXPECT_NE(html.find("1209 MMR (~+9)"), std::string::npos);
-    EXPECT_NE(html.find("900 MMR (-7)"), std::string::npos);
-    EXPECT_EQ(html.find("900 MMR (-309)"), std::string::npos);
-    EXPECT_NE(html.find("estimated MMR, awaiting confirmation"), std::string::npos);
-    EXPECT_EQ(html.find("777 MMR"), std::string::npos);
-    EXPECT_EQ(html.find("class='graph-polyline'"), std::string::npos);
+    const auto& graph = GraphView(controller);
+    EXPECT_TRUE(HasGraphTooltip(graph, "1209 MMR (~+9)"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "900 MMR (-7)"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "900 MMR (-309)"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "estimated MMR, awaiting confirmation"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "777 MMR"));
+    EXPECT_TRUE(graph.segments.empty());
 }

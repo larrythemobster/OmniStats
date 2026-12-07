@@ -1,26 +1,14 @@
 #include "ui/rml/RmlUiPch.hpp"
-#include "core/game/RankTiers.hpp"
-#include "ui/rml/controller/RmlUiController.hpp"
-#include <shobjidl.h>
-#include <commdlg.h>
+
+#include <charconv>
 #include <span>
 
-#include "core/config/AppVersion.hpp"
-#include "utils/Storage.hpp"
-#include "core/config/StatsApiConfig.hpp"
-#include "database/DatabaseManager.hpp"
-#include "ui/UiState.hpp"
-#include "network/ExternalUpdaterLauncher.hpp"
 #include "core/game/RankProgress.hpp"
-#include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
+#include "core/game/RankTiers.hpp"
+#include "ui/UiState.hpp"
 #include "ui/Formatting.hpp"
+#include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/window/KeyNames.hpp"
-#include "ui/rml/backend/RmlInputWin32.hpp"
-#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
-
 #include "ui/rml/controller/RatingCellFormat.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
@@ -33,8 +21,7 @@ namespace {
         std::string playlist;
         std::span<const float> ratings;
         std::span<const int64_t> times;
-        const std::vector<bool>* lifetimeEstimated = nullptr;
-        const RmlRenderSnapshot::PlaylistGraph* session = nullptr;
+        const GraphSeries* session = nullptr;
         const LifetimeMmrSeries* lifetime = nullptr;
         float baseline = -1.0f;
 
@@ -43,91 +30,113 @@ namespace {
         }
     };
 
-    GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, const std::shared_ptr<UiState>& state) {
+    GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, MmrCategory category) {
         GraphSeriesData data;
+        data.playlist = MmrCategoryToString(category);
         if (snap.showLifetimeGraph) {
-            data.playlist = MmrCategoryToString(state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo);
-            if (const auto& lifetime = snap.lifetimeMmr.value) {
-                data.lifetime = lifetime.get();
-                data.ratings = lifetime->ratings;
-                data.times = lifetime->timestamps;
-                data.lifetimeEstimated = &lifetime->estimated;
-                if (!data.ratings.empty()) data.baseline = data.ratings.front();
+            data.lifetime = snap.lifetimeMmr.value.get();
+            if (data.lifetime) {
+                data.ratings = data.lifetime->ratings;
+                data.times = data.lifetime->timestamps;
             }
-        } else {
-            const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
-            data.playlist = MmrCategoryToString(category);
-            data.session = snap.FindPlaylistGraph(data.playlist);
+        } else if (const auto* account = snap.live->sessionGraph->SelectAccount(snap.graphAccount)) {
+            data.session = account->FindPlaylist(data.playlist);
             if (data.session) data.baseline = static_cast<float>(data.session->OpeningMmr());
         }
         return data;
     }
 
-    std::string RenderGraphPanControlsImpl(const GraphWindow& window) {
-        if (window.total <= kVisibleGraphMatches) return {};
-        std::ostringstream out;
-        out << "<span class='label mono graph-range'>" << (window.firstIndex + 1) << '-' << (window.firstIndex + window.count) << " of " << window.total
-            << "</span><div class='graph-zoom'>"
-            << Button("graph-pan-older", "\xE2\x86\x90", "ghost zoom-step", !window.canPanOlder)
-            << Button("graph-pan-newer", "\xE2\x86\x92", "ghost zoom-step", !window.canPanNewer)
-            << "</div>";
-        return out.str();
+    std::string Percent(float value) {
+        char buffer[32];
+        const auto result = std::to_chars(buffer, buffer + sizeof(buffer) - 1, value, std::chars_format::general, 6);
+        *result.ptr = '%';
+        return std::string(buffer, result.ptr + 1);
     }
+
+    constexpr auto kGraphPanRml =
+        R"(<span data-for='pan : mmr_graph.pan' data-attr-class="'label mono graph-range'">{{pan.range}}</span>)"
+        R"(<div data-for='pan : mmr_graph.pan' data-attr-class="'graph-zoom'">)"
+        R"(<button class='ghost zoom-step' data-action='graph-pan-older' data-attrif-disabled='!pan.can_pan_older'>&#x2190;</button>)"
+        R"(<button class='ghost zoom-step' data-action='graph-pan-newer' data-attrif-disabled='!pan.can_pan_newer'>&#x2192;</button></div>)";
+
+    constexpr auto kGraphPlotRml =
+        R"(<div data-if='!mmr_graph.has_points' data-class-graph-empty='!mmr_graph.has_points' data-style-height='mmr_graph.height'>)"
+        R"(<div class='muted'>{{mmr_graph.empty_text}}</div><div class='label'>{{mmr_graph.empty_hint}}</div></div>)"
+        R"(<div data-if='mmr_graph.has_points' data-class-graph-wrap='mmr_graph.has_points' data-style-height='mmr_graph.height'><div class='graph-plot'>)"
+        R"(<div data-for='band : mmr_graph.bands' data-attr-class="'graph-band'" style='left:0;width:100%' data-style-top='band.top' data-style-height='band.height' data-style-background-color='band.tint'>)"
+        R"(<div data-if="band.name != ''" data-class-graph-band-label="band.name != ''" data-attr-data-rank-color='band.color'>{{band.name}}</div>)"
+        R"(<div data-if="band.floor != ''" data-class-graph-rank-label="band.floor != ''" data-class-mono="band.floor != ''" data-attr-data-rank-color='band.color'>{{band.floor}}</div></div>)"
+        R"(<div data-if="mmr_graph.grid_mid != ''" data-class-graph-gridline="mmr_graph.grid_mid != ''" class='graph-boundary' style='left:0;top:0;width:100%'></div>)"
+        R"(<div data-if="mmr_graph.grid_mid != ''" data-class-graph-gridline="mmr_graph.grid_mid != ''" class='graph-boundary' style='left:0;bottom:0;width:100%'></div>)"
+        R"(<div data-if="mmr_graph.grid_mid != ''" data-class-graph-gridline="mmr_graph.grid_mid != ''" style='left:0;width:100%' data-style-top='mmr_graph.grid_mid'></div>)"
+        R"(<div data-if="mmr_graph.grid_mid != ''" class='graph-label' style='right:5dp;top:2dp'>{{mmr_graph.grid_upper}}</div>)"
+        R"(<div data-if="mmr_graph.grid_mid != ''" class='graph-label' style='right:5dp' data-style-top='mmr_graph.grid_mid_label'>{{mmr_graph.grid_center}}</div>)"
+        R"(<div data-if="mmr_graph.grid_mid != ''" class='graph-label' style='right:5dp;bottom:2dp'>{{mmr_graph.grid_lower}}</div>)"
+        R"(<div data-for='boundary : mmr_graph.boundaries' data-attr-class='boundary.css_class' style='left:0;width:100%' data-style-top='boundary.top'>)"
+        R"(<div class='graph-rank-rule' data-style-background-color='boundary.color'></div><span class='tooltip-bubble' data-class-below='boundary.below'>{{boundary.tooltip}}</span></div>)"
+        R"(<mmrgraphlines data-if="mmr_graph.baseline != ''" data-class-graph-baseline="mmr_graph.baseline != ''" dashed='1' data-style-top='mmr_graph.baseline'></mmrgraphlines>)"
+        R"(<mmrgraphlines data-for='segment : mmr_graph.segments' data-attr-class="'graph-polyline'" fill-to='1' data-attr-points='segment.points'></mmrgraphlines>)"
+        R"(<div data-if="mmr_graph.upgrade_x != ''" data-class-graph-upgrade-divider="mmr_graph.upgrade_x != ''" data-style-left='mmr_graph.upgrade_x'></div>)"
+        R"(<mmrgraphupgradelabel data-if="mmr_graph.upgrade_x != ''" data-class-graph-upgrade-label="mmr_graph.upgrade_x != ''" data-style-left='mmr_graph.upgrade_x'>Rating upgrade</mmrgraphupgradelabel>)"
+        R"(<div data-if='mmr_graph.has_points' data-attr-class='mmr_graph.halo_class' data-style-left='mmr_graph.halo_x' data-style-top='mmr_graph.halo_y'></div>)"
+        R"(<div data-for='point : mmr_graph.points' data-attr-class='point.css_class' data-style-left='point.x' data-style-top='point.y'></div>)"
+        R"(<div data-for='point : mmr_graph.points' data-attr-class="'graph-hover-row'" data-style-top='point.y'>)"
+        R"(<div class='graph-hit' data-style-left='point.x' data-style-width='point.hit_width' data-style-margin-left='point.hit_margin'></div>)"
+        R"(<span class='tooltip-bubble' data-class-below='point.below' data-style-left='point.tooltip_left'>{{point.tooltip}}</span></div></div></div>)";
 }
 
-std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, const RmlRenderSnapshot& snap, const ConfigData& config, const std::shared_ptr<UiState>& state, float height) {
-    const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
-    const auto series = ResolveGraphSeries(snap, state);
-    const int offset = state ? state->ui.graphOffset : 0;
-    const auto window = ComputeGraphWindow(static_cast<int>(series.Count()), offset, kVisibleGraphMatches);
-    const auto rankTable = RankTiers::RankThresholdsForPlaylist(series.playlist);
+MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const MmrGraphInput& input) {
+    const auto series = ResolveGraphSeries(snap, input.category);
+    const auto window = ComputeGraphWindow(static_cast<int>(series.Count()), input.offset, kVisibleGraphMatches);
+    const float height = input.height;
 
-    std::ostringstream header;
-    if (!snap.graphAccount.empty()) {
-        header << "<div class='label'>Viewing " << Escape(snap.graphAccountLabel) << "</div>";
+    MmrGraphView view;
+    view.category = series.playlist;
+    view.category_label = MmrLabel(input.category);
+    view.mode = input.lifetime ? "Lifetime" : "Session";
+    if (input.lifetime_key > 0) view.mode += " (" + GetKeyDisplayName(input.lifetime_key) + ")";
+    view.session_title = (input.lifetime ? "LIFETIME MMR \xC2\xB7 " : "SESSION MMR \xC2\xB7 ") + view.category_label;
+    if (!snap.graphAccount.empty()) view.viewing_account = "Viewing " + SanitizeRmlText(snap.graphAccountLabel);
+    if (window.total > kVisibleGraphMatches) {
+        view.pan.value = {std::to_string(window.firstIndex + 1) + '-' + std::to_string(window.firstIndex + window.count) +
+                              " of " + std::to_string(window.total),
+                          window.canPanOlder, window.canPanNewer};
     }
-    const std::string pan = showPanControls ? RenderGraphPanControlsImpl(window) : std::string{};
-    if (showCategoryBadge || !pan.empty()) {
-        header << "<div class='row graph-header'>";
-        if (showCategoryBadge) header << "<span class='badge'>" << Escape(MmrLabel(category)) << "</span>";
-        header << "<div class='grow'></div>" << pan << "</div>";
-    }
-
-    const std::string heightStyle = " style='height:" + std::to_string(static_cast<int>(std::lround(height))) + "dp'";
+    view.height = std::to_string(static_cast<int>(std::lround(height))) + "dp";
     if (window.count == 0) {
-        std::ostringstream empty;
-        empty << header.str();
-        if (snap.showLifetimeGraph) {
-            empty << "<div class='graph-empty'" << heightStyle << "><div class='muted'>No lifetime MMR history in database yet.</div>"
-                  << "<div class='label'>Play matches to populate database records!</div></div>";
+        if (input.lifetime) {
+            view.empty_text = "No lifetime MMR history in database yet.";
+            view.empty_hint = "Play matches to populate database records!";
         } else {
-            empty << "<div class='graph-empty'" << heightStyle << "><div class='muted'>No MMR data for " << Escape(MmrLabel(category))
-                  << " this session.</div><div class='label'>Play a match to start plotting!</div></div>";
+            view.empty_text = "No MMR data for " + view.category_label + " this session.";
+            view.empty_hint = "Play a match to start plotting!";
         }
-        return empty.str();
+        return view;
     }
-
+    view.has_points = true;
+    const auto rankTable = RankTiers::RankThresholdsForPlaylist(series.playlist);
     float baseline = series.baseline;
     if (series.lifetime) baseline = series.ratings[window.firstIndex];
     const bool hasBaseline = baseline > 0.0f;
     // A session graph starts at the rating from before the first match, so a
     // single game still draws a line from where the session began.
     const bool openingInSamples = series.session && series.session->OpeningInRawSamples();
-    const bool sessionStart = !snap.showLifetimeGraph && hasBaseline && window.firstIndex == 0 && !openingInSamples;
+    const bool sessionStart = !input.lifetime && hasBaseline && window.firstIndex == 0 && !openingInSamples;
     std::array<float, kVisibleGraphMatches + 1> plotStorage;
     const size_t firstMatch = sessionStart ? 1 : 0;
-    if (sessionStart) plotStorage[0] = baseline;
+    std::span<const float> plotted;
     if (series.session) {
+        if (sessionStart) plotStorage[0] = baseline;
         for (int i = 0; i < window.count; ++i)
             plotStorage[firstMatch + i] = static_cast<float>(series.session->VisibleAt(window.firstIndex + i).mmr);
+        plotted = std::span<const float>(plotStorage.data(), window.count + firstMatch);
     } else {
-        const auto values = series.ratings.subspan(window.firstIndex, window.count);
-        std::copy(values.begin(), values.end(), plotStorage.begin() + firstMatch);
+        plotted = series.ratings.subspan(window.firstIndex, window.count);
     }
-    const std::span<const float> plotted(plotStorage.data(), window.count + firstMatch);
 
-    float minV = *std::min_element(plotted.begin(), plotted.end());
-    float maxV = *std::max_element(plotted.begin(), plotted.end());
+    const auto [low, high] = std::minmax_element(plotted.begin(), plotted.end());
+    float minV = *low;
+    float maxV = *high;
     if (maxV == minV) {
         maxV += 15.0f;
         minV -= 15.0f;
@@ -157,8 +166,6 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     auto yPct = [&](float value) { return yMax - ((value - minV) / (maxV - minV)) * (yMax - yMin); };
     auto xPct = [&](size_t index) { return plotted.size() <= 1 ? xMax : xMin + static_cast<float>(index) / static_cast<float>(plotted.size() - 1) * (xMax - xMin); };
 
-    std::ostringstream out;
-    out << header.str() << "<div class='graph-wrap'" << heightStyle << "><div class='graph-plot'>";
     const auto bands = RankProgress::LayoutGraphBands(rankTable, minV, maxV, yMin, yMax);
     struct TierSpan {
         std::string_view tier;
@@ -169,21 +176,22 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     };
     std::vector<TierSpan> tiers;
     const auto fitsLabel = [&](float topPct, float bottomPct) { return (bottomPct - topPct) * plotHeight / 100.0f >= labelRoom - 0.01f; };
+    view.bands.reserve(bands.size());
     for (const auto& band : bands) {
         ColorRGBA tint = Format::RankColor(band.label);
         tint.a = band.index % 2 == 0 ? 0.10f : 0.17f;
-        out << "<div class='graph-band' style='left:0;width:100%;top:" << band.topPct
-            << "%;height:" << (band.bottomPct - band.topPct) << "%;background-color:" << CssColor(tint) << "'>";
+        auto& bandView = view.bands.emplace_back();
+        bandView.top = Percent(band.topPct);
+        bandView.height = Percent(band.bottomPct - band.topPct);
+        bandView.tint = CssColor(tint);
         const bool fits = fitsLabel(band.topPct, band.bottomPct);
         if (fits) {
-            const auto color = CssColor(Format::RankColor(band.label));
-            out << "<div class='graph-band-label' data-rank-color='" << color << "'>"
-                << Escape(Format::RankTier(band.label, config.use_roman_numerals)) << "</div>";
+            bandView.color = CssColor(Format::RankColor(band.label));
+            bandView.name = Format::RankTier(band.label, input.roman_numerals);
             const int floor = rankTable[band.index].minMmr;
             if (band.index > 0 && floor >= minV && floor <= maxV)
-                out << "<div class='graph-rank-label mono' data-rank-color='" << color << "'>" << floor << "</div>";
+                bandView.floor = std::to_string(floor);
         }
-        out << "</div>";
         const std::string_view tier = rankTable[band.index].tier;
         if (tiers.empty() || tiers.back().tier != tier) tiers.push_back({tier, band.topPct, band.bottomPct, band.index, fits});
         auto& span = tiers.back();
@@ -195,43 +203,41 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     for (const auto& span : tiers) {
         if (span.labelled || !fitsLabel(span.topPct, span.bottomPct)) continue;
         const std::string tier(span.tier);
-        const auto color = CssColor(Format::RankColor(tier));
-        out << "<div class='graph-band' style='left:0;width:100%;top:" << span.topPct << "%;height:" << (span.bottomPct - span.topPct)
-            << "%'><div class='graph-band-label' data-rank-color='" << color << "'>" << Escape(Format::RankTier(tier, config.use_roman_numerals))
-            << "</div>";
+        auto& bandView = view.bands.emplace_back();
+        bandView.top = Percent(span.topPct);
+        bandView.height = Percent(span.bottomPct - span.topPct);
+        bandView.color = CssColor(Format::RankColor(tier));
+        bandView.name = Format::RankTier(tier, input.roman_numerals);
         const auto& lowest = rankTable[span.lowest];
         const bool tierStart = !lowest.division || lowest.division[0] == '\0' || std::string_view(lowest.division) == "Div I";
         if (span.lowest > 0 && tierStart && lowest.minMmr >= minV && lowest.minMmr <= maxV)
-            out << "<div class='graph-rank-label mono' data-rank-color='" << color << "'>" << lowest.minMmr << "</div>";
-        out << "</div>";
+            bandView.floor = std::to_string(lowest.minMmr);
     }
     if (bands.empty()) {
         const float midV = (minV + maxV) * 0.5f;
-        out << "<div class='graph-gridline graph-boundary' style='left:0;top:0;width:100%'></div>"
-            << "<div class='graph-gridline graph-boundary' style='left:0;bottom:0;width:100%'></div>"
-            << "<div class='graph-gridline' style='left:0;top:" << yPct(midV) << "%;width:100%'></div>"
-            << "<div class='graph-label' style='right:5dp;top:2dp'>" << static_cast<int>(maxV) << "</div>"
-            << "<div class='graph-label' style='right:5dp;top:" << (yPct(midV) + 0.5f) << "%'>" << static_cast<int>(midV) << "</div>"
-            << "<div class='graph-label' style='right:5dp;bottom:2dp'>" << static_cast<int>(minV) << "</div>";
+        view.grid_mid = Percent(yPct(midV));
+        view.grid_mid_label = Percent(yPct(midV) + 0.5f);
+        view.grid_upper = static_cast<int>(maxV);
+        view.grid_center = static_cast<int>(midV);
+        view.grid_lower = static_cast<int>(minV);
     }
 
     RankProgress::GraphLayoutOptions boundaryLayout;
     boundaryLayout.plotTopPct = yMin;
     boundaryLayout.plotBottomPct = yMax;
     const auto boundaries = RankProgress::LayoutGraphBoundaries(rankTable, minV, maxV, plotted.back(), boundaryLayout);
+    view.boundaries.reserve(boundaries.size());
     for (const auto& b : boundaries) {
-        const std::string color = CssColor(Format::RankColor(b.boundary.label));
-        out << "<div class='graph-rank-line tooltip-host" << (b.boundary.tierStart ? " tier-start" : "") << "' style='left:0;top:" << b.topPct << "%;width:100%'><div class='graph-rank-rule' style='background-color:" << color
-            << "'></div><span class='tooltip-bubble" << (b.topPct < 25.0f ? " below" : "") << "'>"
-            << Escape(Format::RankTier(b.boundary.label, config.use_roman_numerals) + " starts at " + std::to_string(b.boundary.mmr) + " MMR")
-            << "</span></div>";
+        view.boundaries.push_back({
+            b.boundary.tierStart ? "graph-rank-line tooltip-host tier-start" : "graph-rank-line tooltip-host",
+            Percent(b.topPct),
+            CssColor(Format::RankColor(b.boundary.label)),
+            Format::RankTier(b.boundary.label, input.roman_numerals) + " starts at " + std::to_string(b.boundary.mmr) + " MMR",
+            b.topPct < 25.0f,
+        });
     }
-
-    if (hasBaseline && baseline >= minV && baseline <= maxV) {
-        out << "<mmrgraphlines class='graph-baseline' dashed='1' style='top:" << yPct(baseline)
-            << "%'></mmrgraphlines>";
-    }
-
+    if (hasBaseline && baseline >= minV && baseline <= maxV)
+        view.baseline = Percent(yPct(baseline));
     const auto breakAt = [&](size_t index) {
         if (series.lifetime) {
             const size_t at = window.firstIndex + index;
@@ -245,48 +251,51 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
         while (end < plotted.size() && !breakAt(end))
             ++end;
         if (end - first > 1 || !series.session) {
-            out << "<mmrgraphlines class='graph-polyline' fill-to='" << (yMax / 100.0f) << "' points='";
+            std::ostringstream points;
             for (size_t i = first; i < end; ++i) {
-                if (i != first) out << ';';
-                out << (xPct(i) / 100.0f) << ',' << (yPct(plotted[i]) / 100.0f);
+                if (i != first) points << ';';
+                points << (xPct(i) / 100.0f) << ',' << (yPct(plotted[i]) / 100.0f);
             }
-            out << "'></mmrgraphlines>";
+            view.segments.push_back({std::move(points).str()});
         }
         first = end;
     }
 
     if (series.lifetime) {
         bool seenLegacy = false;
-        for (size_t i = 0; i < series.lifetime->legacy.size(); ++i) {
+        const size_t end = std::min(series.lifetime->legacy.size(), static_cast<size_t>(window.firstIndex + window.count));
+        for (size_t i = 0; i < end; ++i) {
             if (series.lifetime->legacy[i]) {
                 seenLegacy = true;
             } else if (seenLegacy) {
-                if (i >= static_cast<size_t>(window.firstIndex) && i < static_cast<size_t>(window.firstIndex + window.count)) {
+                if (i >= static_cast<size_t>(window.firstIndex)) {
                     const size_t local = i - window.firstIndex;
                     const float x = local > 0 ? (xPct(local - 1) + xPct(local)) * 0.5f : xPct(local);
-                    out << "<div class='graph-upgrade-divider' style='left:" << x << "%'></div>"
-                        << "<span class='graph-upgrade-label' style='left:" << x
-                        << "%'>Rating upgrade</span>";
+                    view.upgrade_x = Percent(x);
                 }
                 break;
             }
         }
     }
 
+    const float hitWidth = plotted.size() > 2 ? (xMax - xMin) / static_cast<float>(plotted.size() - 1) * 0.96f : 0.0f;
+    const auto hitWidthStyle = hitWidth > 0.0f ? Percent(hitWidth) : "20dp";
+    const auto hitMarginStyle = hitWidth > 0.0f ? '-' + Percent(hitWidth * 0.5f) : "-10dp";
+    view.points.reserve(plotted.size());
     for (size_t i = 0; i < plotted.size(); ++i) {
         const int mmr = static_cast<int>(std::lround(plotted[i]));
         const bool isStart = i == 0 && window.firstIndex == 0 && (sessionStart || openingInSamples);
         std::string cls;
         std::string tip;
         if (isStart) {
-            cls = " start";
+            cls = "start";
             tip = "Session start \xC2\xB7 " + FormatRatingCell(RatingCellStyle::Graph, mmr, HistoryRatingStatus::Unknown).text;
         } else {
             const size_t valueIndex = i - firstMatch;
             const int game = window.firstIndex + static_cast<int>(valueIndex) + (openingInSamples ? 0 : 1);
-            tip = (snap.showLifetimeGraph ? "Point " : "Game ") + std::to_string(game);
+            tip = (input.lifetime ? "Point " : "Game ") + std::to_string(game);
             const size_t timeIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
-            if (snap.showLifetimeGraph && timeIdx < series.times.size())
+            if (input.lifetime && timeIdx < series.times.size())
                 tip += " \xC2\xB7 " + FormatClock(static_cast<int64_t>(series.times[timeIdx]));
             const bool legacy = series.lifetime && timeIdx < series.lifetime->statuses.size() &&
                                 series.lifetime->statuses[timeIdx] == HistoryRatingStatus::Legacy;
@@ -300,12 +309,8 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
                 delta = series.lifetime->deltas[timeIdx].value;
                 estimatedDelta = series.lifetime->deltas[timeIdx].status == HistoryRatingStatus::Estimated;
             }
-            if (delta) {
-                cls = *delta > 0 ? " win" : *delta < 0 ? " loss"
-                                                       : " neutral";
-            } else {
-                cls = " neutral";
-            }
+            cls = delta && *delta > 0 ? "win" : delta && *delta < 0 ? "loss"
+                                                                    : "neutral";
             const auto rating = FormatRatingCell(RatingCellStyle::Graph, mmr, legacy ? HistoryRatingStatus::Legacy : HistoryRatingStatus::Unknown,
                                                  delta, estimatedDelta ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Unknown);
             tip += " \xC2\xB7 ";
@@ -314,51 +319,70 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
                 tip += " \xC2\xB7 ";
                 tip += kLegacyRatingTooltip;
             } else if (sample ? sample->valueEstimated
-                              : series.lifetimeEstimated && timeIdx < series.lifetimeEstimated->size() && (*series.lifetimeEstimated)[timeIdx]) {
+                              : series.lifetime && timeIdx < series.lifetime->estimated.size() && series.lifetime->estimated[timeIdx]) {
                 cls += " estimated";
                 tip += !sample || sample->trackerCovered ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 estimated MMR, awaiting confirmation";
             }
         }
         const float x = xPct(i);
         const float y = yPct(plotted[i]);
-        const bool isCurrent = i + 1 == plotted.size();
-        if (isCurrent) {
-            out << "<div class='graph-point-halo" << cls << "' style='left:" << x << "%;top:" << y << "%'></div>";
-            cls += " current";
+        const bool current = i + 1 == plotted.size();
+        view.points.push_back({"graph-point " + cls, Percent(x), Percent(y), hitWidthStyle, hitMarginStyle,
+                               Percent(std::clamp(x - 27.0f, 4.0f, 38.0f)), std::move(tip), y < 45.0f});
+        if (current) {
+            auto& point = view.points.back();
+            view.halo_class = "graph-point-halo " + cls;
+            view.halo_x = point.x;
+            view.halo_y = point.y;
+            point.css_class += " current";
         }
-        out << "<div class='graph-point" << cls << "' style='left:" << x << "%;top:" << y << "%'></div>"
-            << "<div class='graph-hover-row' style='top:" << y << "%'>";
-        if (plotted.size() <= 2) {
-            out << "<div class='graph-hit' style='left:" << x << "%'></div>";
-        } else {
-            const float xSpacing = (xMax - xMin) / static_cast<float>(plotted.size() - 1);
-            const float hitWidth = xSpacing * 0.96f;
-            out << "<div class='graph-hit' style='left:" << x
-                << "%;width:" << hitWidth << "%;margin-left:-" << (hitWidth * 0.5f) << "%'></div>";
-        }
-        const float tooltipLeft = std::clamp(x - 27.0f, 4.0f, 38.0f);
-        out << "<span class='tooltip-bubble" << (y < 45.0f ? " below" : "")
-            << "' style='left:" << tooltipLeft << "%'>" << Escape(tip)
-            << "</span></div>";
     }
+    return view;
+}
 
-    out << "</div></div>";
-    return out.str();
+bool RmlLiveModel::RefreshMmrGraph(const RmlRenderSnapshot& snap, const ConfigData& config, MmrCategory category, int offset) {
+    float height = DashboardLayout::GraphHeight(0.0f);
+    if (config.second_monitor_mode) {
+        const auto& widgets = config.dashboard_layout.widgets;
+        const auto placement = std::find_if(widgets.begin(), widgets.end(), [](const auto& widget) {
+            return widget.id == DashboardLayout::WidgetId::MmrGraph;
+        });
+        if (placement != widgets.end()) height = DashboardLayout::GraphHeight(placement->height);
+    }
+    MmrGraphInput input{snap.showLifetimeGraph ? nullptr : snap.live->sessionGraph,
+                        snap.showLifetimeGraph ? snap.lifetimeMmr.revision : 0, category, offset,
+                        config.key_lifetime_graph, height, snap.showLifetimeGraph, config.use_roman_numerals};
+    if (m_lastMmrGraphInput == input && m_mmrGraphAccount == snap.graphAccount &&
+        m_mmrGraphAccountLabel == snap.graphAccountLabel) return false;
+
+    auto next = BuildMmrGraph(snap, input);
+    m_lastMmrGraphInput = std::move(input);
+    m_mmrGraphAccount = snap.graphAccount;
+    m_mmrGraphAccountLabel = snap.graphAccountLabel;
+    if (next == m_mmrGraph) return false;
+    m_mmrGraph = std::move(next);
+    Dirty("mmr_graph");
+    return true;
 }
 
 std::string RmlUiController::RenderGraphPanControls() const {
-    const auto series = ResolveGraphSeries(m_snap, m_state);
-    const int offset = m_state ? m_state->ui.graphOffset : 0;
-    return RenderGraphPanControlsImpl(ComputeGraphWindow(static_cast<int>(series.Count()), offset, kVisibleGraphMatches));
+    return kGraphPanRml;
 }
 
-std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height) {
-    return RenderMmrGraphImpl(showCategoryBadge, showPanControls, m_snap, m_config, m_state, height);
+std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPanControls) {
+    std::string rml = R"(<div class='label' data-if="mmr_graph.viewing_account != ''">{{mmr_graph.viewing_account}}</div>)";
+    if (showCategoryBadge) {
+        rml += R"(<div class='row graph-header'><span class='badge'>{{mmr_graph.category_label}}</span><div class='grow'></div>)";
+        if (showPanControls) rml += kGraphPanRml;
+        rml += "</div>";
+    }
+    rml += kGraphPlotRml;
+    return rml;
 }
 
 void RmlUiController::PanGraph(int direction) {
     if (!m_state || direction == 0) return;
-    const auto sampleCount = ResolveGraphSeries(m_snap, m_state).Count();
+    const auto sampleCount = ResolveGraphSeries(m_snap, m_state->ui.graphMmrCategory).Count();
     const int total = static_cast<int>(sampleCount);
     if (total <= kVisibleGraphMatches) return;
     constexpr int step = 5;

@@ -54,7 +54,33 @@ namespace {
         vertex({a.x, bottom}, clear);
         mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     }
+
+    class UpgradeLabel final : public Rml::Element {
+      public:
+        UpgradeLabel(const Rml::String& tag, bool& layoutDirty) : Element(tag), m_layoutDirty(layoutDirty) {}
+
+      protected:
+        void OnLayout() override {
+            auto* plot = GetParentNode();
+            auto* divider = GetPreviousSibling();
+            if (!plot || !divider || !IsVisible(true)) return;
+            const float right = plot->GetAbsoluteOffset().x + plot->GetClientWidth();
+            const float gap = 4.0f * divider->GetOffsetWidth();
+            const bool before = divider->GetAbsoluteOffset().x + gap + GetOffsetWidth() > right;
+            if (before == IsClassSet("before-divider")) return;
+            SetClass("before-divider", before);
+            m_layoutDirty = true;
+        }
+
+      private:
+        bool& m_layoutDirty;
+    };
 } // namespace
+
+Rml::ElementPtr RmlMmrGraphLineInstancer::InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) {
+    if (tag == "mmrgraphupgradelabel") return Rml::ElementPtr(new UpgradeLabel(tag, m_upgradeLayoutDirty));
+    return Rml::ElementInstancerGeneric<RmlMmrGraphLines>::InstanceElement(parent, tag, attributes);
+}
 
 RmlMmrGraphLines::RmlMmrGraphLines(const Rml::String& tag) : Rml::Element(tag) {}
 

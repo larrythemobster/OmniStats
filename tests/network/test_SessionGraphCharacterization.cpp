@@ -87,9 +87,9 @@ namespace {
             ranks.Prepare(std::move(effects));
         }
 
-        std::string DesktopGraph() {
+        const MmrGraphView& DesktopGraph() {
             controller.Update(Config::Read());
-            return RenderGraph(controller);
+            return GraphView(controller);
         }
 
         std::shared_ptr<UiState> state = std::make_shared<UiState>();
@@ -129,11 +129,11 @@ TEST_F(SessionGraphCharacterization, PlacementKeepsObservedRatingsOnTheirOwnGuid
     EXPECT_TRUE(raw.matches[2].covered);
     EXPECT_FALSE(raw.matches[2].estimated);
 
-    const auto html = DesktopGraph();
-    EXPECT_NE(html.find("Game 1 \xC2\xB7 400 MMR \xC2\xB7 estimated MMR, awaiting confirmation"), std::string::npos);
-    EXPECT_NE(html.find("Game 2 \xC2\xB7 452 MMR"), std::string::npos);
-    EXPECT_NE(html.find("Game 3 \xC2\xB7 514 MMR"), std::string::npos);
-    EXPECT_EQ(html.find("Session start"), std::string::npos);
+    const auto& graph = DesktopGraph();
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 1 \xC2\xB7 400 MMR \xC2\xB7 estimated MMR, awaiting confirmation"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 2 \xC2\xB7 452 MMR"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 3 \xC2\xB7 514 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "Session start"));
 }
 
 TEST_F(SessionGraphCharacterization, TiedDestroyedMatchPublishes1200BeforeConfirmationButIsHiddenOnDesktop) {
@@ -145,7 +145,7 @@ TEST_F(SessionGraphCharacterization, TiedDestroyedMatchPublishes1200BeforeConfir
     EXPECT_EQ(raw.opening, 1200);
     ASSERT_EQ(raw.matches.size(), 1u);
     EXPECT_EQ(raw.matches[0], (RawPoint{"tied", 1200, 0, false, true, true, {}, {}}));
-    EXPECT_NE(DesktopGraph().find("No MMR data for 2v2 this session."), std::string::npos);
+    EXPECT_EQ(DesktopGraph().empty_text, "No MMR data for 2v2 this session.");
 }
 
 TEST_F(SessionGraphCharacterization, HiddenVoidedPointBreaksOtherwiseContiguousDesktopLine) {
@@ -172,21 +172,13 @@ TEST_F(SessionGraphCharacterization, HiddenVoidedPointBreaksOtherwiseContiguousD
     ASSERT_TRUE(before.ordinal);
     EXPECT_EQ(after.ordinal, *before.ordinal + 1);
 
-    const auto html = DesktopGraph();
-    EXPECT_NE(html.find("Session start \xC2\xB7 1200 MMR"), std::string::npos);
-    EXPECT_NE(html.find("Game 1 \xC2\xB7 1210 MMR (+10)"), std::string::npos);
-    EXPECT_NE(html.find("Game 2 \xC2\xB7 1221 MMR (+11)"), std::string::npos);
-    EXPECT_EQ(html.find("\xC2\xB7 1201 MMR"), std::string::npos);
-    constexpr std::string_view line = "class='graph-polyline'";
-    const auto polyline = html.find(line);
-    ASSERT_NE(polyline, std::string::npos);
-    EXPECT_EQ(html.find(line, polyline + line.size()), std::string::npos);
-    const auto points = html.find("points='", polyline);
-    ASSERT_NE(points, std::string::npos);
-    const auto end = html.find('\'', points + sizeof("points='") - 1);
-    ASSERT_NE(end, std::string::npos);
-    const auto coordinates = std::string_view(html).substr(points, end - points);
-    EXPECT_EQ(std::ranges::count(coordinates, ';'), 1);
+    const auto& graph = DesktopGraph();
+    EXPECT_TRUE(HasGraphTooltip(graph, "Session start \xC2\xB7 1200 MMR"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 1 \xC2\xB7 1210 MMR (+10)"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 2 \xC2\xB7 1221 MMR (+11)"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "\xC2\xB7 1201 MMR"));
+    ASSERT_EQ(graph.segments.size(), 1u);
+    EXPECT_EQ(std::ranges::count(graph.segments.front().points, ';'), 1);
 }
 
 TEST_F(SessionGraphCharacterization, ImmediateEstimateStartsFromTheLastVisibleMatch) {
@@ -210,9 +202,9 @@ TEST_F(SessionGraphCharacterization, ProfileOnlySeedIsOneRawAndDesktopOpening) {
     EXPECT_EQ(raw.opening, 1200);
     EXPECT_TRUE(raw.matches.empty());
 
-    const auto html = DesktopGraph();
-    EXPECT_NE(html.find("Session start \xC2\xB7 1200 MMR"), std::string::npos);
-    EXPECT_EQ(html.find("Game 1"), std::string::npos);
+    const auto& graph = DesktopGraph();
+    EXPECT_TRUE(HasGraphTooltip(graph, "Session start \xC2\xB7 1200 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "Game 1"));
 }
 
 TEST_F(SessionGraphCharacterization, LatePreviousSessionReplySeedsWithoutCarryingOldGuids) {
@@ -230,9 +222,9 @@ TEST_F(SessionGraphCharacterization, LatePreviousSessionReplySeedsWithoutCarryin
     EXPECT_EQ(seeded.samples, std::vector<float>{1220.0f});
     EXPECT_EQ(seeded.opening, 1220);
     EXPECT_TRUE(seeded.matches.empty());
-    const auto seededHtml = DesktopGraph();
-    EXPECT_NE(seededHtml.find("Session start \xC2\xB7 1220 MMR"), std::string::npos);
-    EXPECT_EQ(seededHtml.find("Game 1"), std::string::npos);
+    const auto& seededGraph = DesktopGraph();
+    EXPECT_TRUE(HasGraphTooltip(seededGraph, "Session start \xC2\xB7 1220 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(seededGraph, "Game 1"));
 
     Enqueue("first-new", false, 1220, 52);
     ranks.Reply("first-new", 1211, 53);
@@ -241,7 +233,7 @@ TEST_F(SessionGraphCharacterization, LatePreviousSessionReplySeedsWithoutCarryin
     ASSERT_EQ(played.matches.size(), 1u);
     EXPECT_EQ(played.matches[0].guid, "first-new");
     EXPECT_EQ(played.matches[0].slot, 1u);
-    EXPECT_NE(DesktopGraph().find("Game 1 \xC2\xB7 1211 MMR (-9)"), std::string::npos);
+    EXPECT_TRUE(HasGraphTooltip(DesktopGraph(), "Game 1 \xC2\xB7 1211 MMR (-9)"));
 }
 
 TEST_F(SessionGraphCharacterization, CoveredCorrectionReplacesANonTerminalSlot) {
@@ -267,10 +259,10 @@ TEST_F(SessionGraphCharacterization, CoveredCorrectionReplacesANonTerminalSlot) 
     EXPECT_FALSE(after.matches[0].estimated);
     EXPECT_EQ(after.matches[1], before.matches[1]);
 
-    const auto html = DesktopGraph();
-    EXPECT_NE(html.find("Session start \xC2\xB7 1200 MMR"), std::string::npos);
-    EXPECT_NE(html.find("Game 1 \xC2\xB7 1218 MMR (+18)"), std::string::npos);
-    EXPECT_NE(html.find("Game 2 \xC2\xB7 1200 MMR \xC2\xB7 estimated MMR, awaiting confirmation"), std::string::npos);
+    const auto& graph = DesktopGraph();
+    EXPECT_TRUE(HasGraphTooltip(graph, "Session start \xC2\xB7 1200 MMR"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 1 \xC2\xB7 1218 MMR (+18)"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 2 \xC2\xB7 1200 MMR \xC2\xB7 estimated MMR, awaiting confirmation"));
 }
 
 TEST_F(SessionGraphCharacterization, InactiveReplyUpdatesOnlyItsOwnAccountAndSurvivesSwitchBack) {
@@ -299,11 +291,11 @@ TEST_F(SessionGraphCharacterization, InactiveReplyUpdatesOnlyItsOwnAccountAndSur
     EXPECT_EQ(inactive.matches[0].mmr, 1212);
     EXPECT_TRUE(inactive.matches[0].covered);
 
-    const auto otherHtml = DesktopGraph();
-    EXPECT_NE(otherHtml.find("Session start \xC2\xB7 1500 MMR"), std::string::npos);
-    EXPECT_EQ(otherHtml.find("\xC2\xB7 1212 MMR"), std::string::npos);
+    const auto& otherGraph = DesktopGraph();
+    EXPECT_TRUE(HasGraphTooltip(otherGraph, "Session start \xC2\xB7 1500 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(otherGraph, "\xC2\xB7 1212 MMR"));
     state->ui.graphAccount = kLocal;
-    EXPECT_NE(DesktopGraph().find("Game 1 \xC2\xB7 1212 MMR (+12)"), std::string::npos);
+    EXPECT_TRUE(HasGraphTooltip(DesktopGraph(), "Game 1 \xC2\xB7 1212 MMR (+12)"));
     EXPECT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, kOther);
 
     state->ui.graphAccount.clear();
@@ -312,5 +304,5 @@ TEST_F(SessionGraphCharacterization, InactiveReplyUpdatesOnlyItsOwnAccountAndSur
     EXPECT_EQ(restored.samples, inactive.samples);
     EXPECT_EQ(restored.opening, inactive.opening);
     EXPECT_EQ(restored.matches, inactive.matches);
-    EXPECT_NE(DesktopGraph().find("Game 1 \xC2\xB7 1212 MMR (+12)"), std::string::npos);
+    EXPECT_TRUE(HasGraphTooltip(DesktopGraph(), "Game 1 \xC2\xB7 1212 MMR (+12)"));
 }

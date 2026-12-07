@@ -226,7 +226,9 @@ class RmlUiController final : public Rml::EventListener {
     void CaptureBaseStyleSheet();
     void ReloadUiResources();
     void RebuildVisibleUi(bool force = false, bool configChanged = false);
-    void RefreshLiveUi(bool force = false, bool allowStructural = true);
+    void RefreshLiveUi(bool allowStructural, bool rebuiltMainStructure = false);
+    void RefreshMmrGraph();
+    void ReplayPointerAfterLayout();
     void SetElementRml(Rml::Element* element, const std::string& rml, bool replayPointer = false);
     void SetElementText(Rml::Element* element, const std::string& text);
     void RebuildOverlay();
@@ -237,7 +239,7 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
     std::string RenderLiveMatchStats();
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
-    std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height = 220.0f);
+    std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls);
     std::string RenderGraphPanControls() const;
 
     std::string RenderDemoTracker();
@@ -364,6 +366,7 @@ class RmlUiController final : public Rml::EventListener {
     bool m_rmlInitialized = false;
     bool m_rmlInterfacesInstalled = false;
     std::unique_ptr<Rml::ElementInstancer> m_graphLineInstancer;
+    bool m_graphUpgradeLayoutDirty = false;
     ID3D11DeviceContext* m_d3dContext = nullptr;
     ModalView<InsightsView> m_insights{"res://insights.rml"};
     ModalView<OnboardingView> m_onboarding{"res://onboarding.rml"};
@@ -402,18 +405,11 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastHideOverlaySequence = 0;
     bool m_showMatchSummary = false;
     uint64_t m_lastHistoryVersion = 0;
-    uint64_t m_lastRenderedGameVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
-    uint64_t m_lastRenderedHistoryVersion = 0;
-    uint64_t m_lastRenderedLifetimeMmrRevision = 0;
     uint64_t m_lastAccountStatusVersion = 0;
     bool m_lastStatsApiConnected = false;
     bool m_lastSecondMonitor = false;
     bool m_lastShowMenu = false;
-    bool m_lastShowLifetimeGraph = false;
-    int m_lastGraphOffset = 0;
-    MmrCategory m_lastGraphMmrCategory = MmrCategory::Best;
-    uint64_t m_lastGraphAccountsVersion = 0;
     uint64_t m_lastRuntimeStructuralHash = 0;
     uint64_t m_lastRenderConfigHash = 0;
     uint64_t m_lastSettingsHash = 0;
@@ -421,12 +417,9 @@ class RmlUiController final : public Rml::EventListener {
     bool m_hasSettingsRosterHash = false;
     uint64_t m_lastSettingsRosterMetadataVersion = std::numeric_limits<uint64_t>::max();
     SettingsPage m_lastSettingsRosterPage = SettingsPage::Display;
-    std::unordered_map<std::string, std::string> m_lastLiveWidgetRml;
     RmlLiveModel m_liveModel;
-    bool m_liveDomNeedsPrime = true;
     bool m_lastLiveMatchHadDemoedRow = false;
     bool m_lastLiveMatchHadOwnGoalsRow = false;
-    std::string m_lastSessionViewRml;
 
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_showBallchasingToken = false;
@@ -480,7 +473,7 @@ class RmlUiController final : public Rml::EventListener {
     // Replayed after an overlay DOM rebuild so RmlUi immediately resolves the
     // new hover chain instead of briefly falling back to the arrow cursor.
     bool m_hasPointerPosition = false;
-    bool m_overlayHoverDirty = false;
+    bool m_pointerReplayPending = false;
     int m_lastPointerX = 0;
     int m_lastPointerY = 0;
 

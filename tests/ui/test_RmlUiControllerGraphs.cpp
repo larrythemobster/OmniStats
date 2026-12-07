@@ -5,10 +5,27 @@
 #include "core/reducer/TelemetryReducer.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include <algorithm>
-#include <regex>
+#include <RmlUi/Core/ElementText.h>
 #include <span>
 
 namespace {
+    std::string TextOf(Rml::Element* element) {
+        if (element) {
+            if (const auto* text = dynamic_cast<Rml::ElementText*>(element->GetFirstChild()))
+                return text->GetText();
+        }
+        return {};
+    }
+
+    bool HasDomGraphTooltip(Rml::Element* graph, std::string_view text) {
+        if (!graph) return false;
+        Rml::ElementList tooltips;
+        graph->QuerySelectorAll(tooltips, ".graph-hover-row .tooltip-bubble");
+        return std::any_of(tooltips.begin(), tooltips.end(), [&](auto* tooltip) {
+            return TextOf(tooltip).find(text) != std::string::npos;
+        });
+    }
+
     void SeedLifetimeGraph(DatabaseManager& db, std::span<const int> ratings, const std::vector<bool>& estimated = {}) {
         MatchSaveSnapshot match;
         match.arenaName = "DFH Stadium";
@@ -159,10 +176,13 @@ TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
 }
 
 TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
     auto state = std::make_shared<UiState>();
     auto telemetry = std::make_shared<TelemetryManager>();
     state->ui.showSessionView = true;
     RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     for (bool lifetime : {false, true}) {
         SCOPED_TRACE(lifetime);
         Config::Update([=](ConfigData& c) { c.graph_default_lifetime = lifetime; }, false);
@@ -170,15 +190,14 @@ TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
         const auto expand = [&] {
             DispatchGraphHotKey(state, InputManager::HotKeyExpand, telemetry);
             controller.Update(Config::Read());
-            return RenderSessionView(controller);
+            controller.Render();
+            return TextOf(OverlayRoot(controller)->QuerySelector("[data-card='session-view'] .card-title"));
         };
-        EXPECT_NE(expand().find(lifetime ? "LIFETIME MMR" : "SESSION MMR"), std::string::npos);
+        EXPECT_EQ(expand(), lifetime ? "LIFETIME MMR · 2v2" : "SESSION MMR · 2v2");
         EXPECT_EQ(state->ui.graphOffset, 0);
         EXPECT_TRUE(telemetry->HasMilestone(TelemetryManager::Milestone::MmrGraphView));
-        EXPECT_NE(expand().find(lifetime ? "SESSION MMR" : "LIFETIME MMR"), std::string::npos);
-        const auto stats = expand();
-        EXPECT_EQ(stats.find("SESSION MMR"), std::string::npos);
-        EXPECT_EQ(stats.find("LIFETIME MMR"), std::string::npos);
+        EXPECT_EQ(expand(), lifetime ? "SESSION MMR · 2v2" : "LIFETIME MMR · 2v2");
+        EXPECT_EQ(expand(), "SESSION · 2v2");
         EXPECT_EQ(state->ui.showLifetimeGraph, lifetime);
     }
 }
@@ -217,22 +236,20 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
     // Session Graph empty state
     state->ui.showLifetimeGraph = false;
     controller.Update(Config::Read());
-    const std::string sessionHtml = RenderGraph(controller);
-    EXPECT_EQ(sessionHtml.find("data-action='graph-pan"), std::string::npos);
-    EXPECT_EQ(sessionHtml.find("data-action='graph-zoom"), std::string::npos);
-    EXPECT_EQ(sessionHtml.find("data-action='graph-mode"), std::string::npos);
-    EXPECT_NE(sessionHtml.find("No MMR data for 2v2 this session."), std::string::npos);
-    EXPECT_NE(sessionHtml.find("Play a match to start plotting!"), std::string::npos);
+    const auto& session = GraphView(controller);
+    EXPECT_FALSE(session.has_points);
+    EXPECT_EQ(session.pan.size(), 0u);
+    EXPECT_EQ(session.empty_text, "No MMR data for 2v2 this session.");
+    EXPECT_EQ(session.empty_hint, "Play a match to start plotting!");
 
     // Lifetime Graph empty state
     state->ui.showLifetimeGraph = true;
     controller.Update(Config::Read());
-    const std::string lifetimeHtml = RenderGraph(controller);
-    EXPECT_EQ(lifetimeHtml.find("data-action='graph-pan"), std::string::npos);
-    EXPECT_EQ(lifetimeHtml.find("data-action='graph-zoom"), std::string::npos);
-    EXPECT_EQ(lifetimeHtml.find("data-action='graph-mode"), std::string::npos);
-    EXPECT_NE(lifetimeHtml.find("No lifetime MMR history in database yet."), std::string::npos);
-    EXPECT_NE(lifetimeHtml.find("Play matches to populate database records!"), std::string::npos);
+    const auto& lifetime = GraphView(controller);
+    EXPECT_FALSE(lifetime.has_points);
+    EXPECT_EQ(lifetime.pan.size(), 0u);
+    EXPECT_EQ(lifetime.empty_text, "No lifetime MMR history in database yet.");
+    EXPECT_EQ(lifetime.empty_hint, "Play matches to populate database records!");
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatchesWithPanButtonsOnly) {
@@ -250,22 +267,14 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     controller.Update(Config::Read());
     ASSERT_TRUE(WaitForLifetimeGraph(*db));
     controller.Update(Config::Read(), false);
-    const std::string html = RenderGraph(controller);
-
-    EXPECT_NE(html.find("26-50 of 50"), std::string::npos);
-    EXPECT_NE(html.find("data-action='graph-pan-older'"), std::string::npos);
-    EXPECT_NE(html.find("data-action='graph-pan-newer'"), std::string::npos);
-    EXPECT_EQ(html.find("data-action='graph-zoom-in'"), std::string::npos);
-    EXPECT_EQ(html.find("data-action='graph-zoom-out'"), std::string::npos);
-    EXPECT_EQ(html.find("data-action='graph-mode'"), std::string::npos);
-    EXPECT_NE(html.find("<mmrgraphlines class='graph-polyline'"), std::string::npos);
-    EXPECT_EQ(html.find("graph-axis-label"), std::string::npos);
-    EXPECT_NE(html.find("class='graph-point"), std::string::npos);
-    const std::string baseline = "<mmrgraphlines class='graph-baseline' dashed='1'";
-    const size_t baselinePos = html.find(baseline);
-    ASSERT_NE(baselinePos, std::string::npos);
-    EXPECT_EQ(html.find(baseline, baselinePos + baseline.size()), std::string::npos);
-    EXPECT_EQ(html.find("class='graph-line baseline'"), std::string::npos);
+    const auto& graph = GraphView(controller);
+    ASSERT_EQ(graph.pan.size(), 1u);
+    EXPECT_EQ(graph.pan.value.range, "26-50 of 50");
+    EXPECT_TRUE(graph.pan.value.can_pan_older);
+    EXPECT_FALSE(graph.pan.value.can_pan_newer);
+    EXPECT_EQ(graph.segments.size(), 1u);
+    EXPECT_EQ(graph.points.size(), 25u);
+    EXPECT_FALSE(graph.baseline.empty());
     DispatchGraphHotKey(state, InputManager::HotKeyPanLeft);
     EXPECT_EQ(state->ui.graphOffset, 5);
 }
@@ -278,12 +287,12 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
 
     const auto doubles = RankProgress::Compute(RankTiers::RankThresholdsForPlaylist("2v2"), 1200, "Champion II Div I");
     ASSERT_TRUE(doubles.next);
-    std::string html = RenderGraph(controller);
-    EXPECT_EQ(html.find("rank-progress"), std::string::npos);
-    EXPECT_NE(html.find("graph-rank-line"), std::string::npos);
-    EXPECT_NE(html.find("graph-band-label"), std::string::npos);
-    EXPECT_NE(html.find("'>" + std::to_string(doubles.next->mmr) + "</div>"), std::string::npos);
-    EXPECT_NE(html.find("mmrgraphlines"), std::string::npos);
+    const auto& doublesGraph = GraphView(controller);
+    EXPECT_FALSE(doublesGraph.boundaries.empty());
+    EXPECT_TRUE(std::any_of(doublesGraph.bands.begin(), doublesGraph.bands.end(), [&](const auto& band) {
+        return !band.name.empty() && band.floor == std::to_string(doubles.next->mmr);
+    }));
+    EXPECT_FALSE(doublesGraph.segments.empty());
 
     // Switching playlists swaps the table.
     SeedGraph(*state, "3v3", {1180.0f, 1190.0f, 1200.0f}, 0, "");
@@ -291,9 +300,11 @@ TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlayli
     controller.Update(Config::Read());
     const auto standard = RankProgress::Compute(RankTiers::RankThresholdsForPlaylist("3v3"), 1200, "");
     ASSERT_TRUE(standard.next);
-    html = RenderGraph(controller);
-    EXPECT_NE(html.find(" starts at " + std::to_string(standard.next->mmr) + " MMR"), std::string::npos);
-    EXPECT_EQ(html.find("estimate"), std::string::npos);
+    const auto& standardGraph = GraphView(controller);
+    EXPECT_TRUE(std::any_of(standardGraph.boundaries.begin(), standardGraph.boundaries.end(), [&](const auto& boundary) {
+        return boundary.tooltip.ends_with(" starts at " + std::to_string(standard.next->mmr) + " MMR");
+    }));
+    EXPECT_FALSE(HasGraphTooltip(standardGraph, "estimate"));
 }
 
 TEST_F(RmlUiControllerStateTest, WideGraphNamesTiersWhenDivisionsAreTooThinToLabel) {
@@ -302,11 +313,9 @@ TEST_F(RmlUiControllerStateTest, WideGraphNamesTiersWhenDivisionsAreTooThinToLab
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
 
-    const std::string html = RenderGraph(controller);
-    const std::regex label("class='graph-band-label' data-rank-color='[^']*'>([^<]*)<");
     std::vector<std::string> names;
-    for (auto it = std::sregex_iterator(html.begin(), html.end(), label); it != std::sregex_iterator(); ++it)
-        names.push_back((*it)[1]);
+    for (const auto& band : GraphView(controller).bands)
+        if (!band.name.empty()) names.push_back(band.name);
     ASSERT_FALSE(names.empty());
     for (const auto& name : names)
         EXPECT_EQ(name.find("Div"), std::string::npos) << name;
@@ -324,29 +333,24 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     appendGame("a", 1009, 9, 1);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
-    std::string html = RenderGraph(controller);
-
-    // One game still draws a segment: session start, then the game.
-    const size_t polyline = html.find("points='");
-    ASSERT_NE(polyline, std::string::npos);
-    EXPECT_NE(html.find(';', polyline), std::string::npos);
-    EXPECT_NE(html.find("graph-point start"), std::string::npos);
-    EXPECT_NE(html.find("Session start \xC2\xB7 1000 MMR"), std::string::npos);
-    EXPECT_NE(html.find("Game 1 \xC2\xB7 1009 MMR (+9)"), std::string::npos);
-    EXPECT_EQ(html.find("graph-axis-label"), std::string::npos);
+    const auto& first = GraphView(controller);
+    ASSERT_EQ(first.segments.size(), 1u);
+    EXPECT_EQ(std::count(first.segments[0].points.begin(), first.segments[0].points.end(), ';'), 1);
+    ASSERT_EQ(first.points.size(), 2u);
+    EXPECT_EQ(first.points[0].css_class, "graph-point start");
+    EXPECT_EQ(first.points[0].tooltip, "Session start \xC2\xB7 1000 MMR");
+    EXPECT_EQ(first.points[1].tooltip, "Game 1 \xC2\xB7 1009 MMR (+9)");
 
     appendGame("b", 1000, -9, 2);
     controller.Update(Config::Read());
-    html = RenderGraph(controller);
-    EXPECT_NE(html.find("Game 2 \xC2\xB7 1000 MMR (-9)"), std::string::npos);
+    EXPECT_TRUE(HasGraphTooltip(GraphView(controller), "Game 2 \xC2\xB7 1000 MMR (-9)"));
 
     // Without a rank table the generic value gridlines come back and no bands are drawn.
     SeedGraph(*state, "casual", {900.0f, 910.0f}, 910, "");
     state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     controller.Update(Config::Read());
-    html = RenderGraph(controller);
-    EXPECT_EQ(html.find("graph-band"), std::string::npos);
-    EXPECT_NE(html.find("graph-gridline"), std::string::npos);
+    EXPECT_TRUE(GraphView(controller).bands.empty());
+    EXPECT_FALSE(GraphView(controller).grid_mid.empty());
 }
 
 TEST_F(RmlUiControllerStateTest, MmrGraphOmitsRankLinesWithoutATableAndExplainsEmptyHistory) {
@@ -355,14 +359,68 @@ TEST_F(RmlUiControllerStateTest, MmrGraphOmitsRankLinesWithoutATableAndExplainsE
     state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());
-    std::string html = RenderGraph(controller);
-    EXPECT_EQ(html.find("graph-rank-line"), std::string::npos);
+    EXPECT_TRUE(GraphView(controller).boundaries.empty());
 
     SeedGraph(*state, "2v2", {}, 0, "");
     state->ui.SelectGraphCategory(MmrCategory::TwoVTwo, 0);
     controller.Update(Config::Read());
-    html = RenderGraph(controller);
-    EXPECT_NE(html.find("No MMR data"), std::string::npos);
+    EXPECT_FALSE(GraphView(controller).has_points);
+    EXPECT_EQ(GraphView(controller).empty_text, "No MMR data for 2v2 this session.");
+}
+
+TEST_F(RmlUiControllerStateTest, FloatingSessionGraphBindsNewPointAndReplaysHoverWithoutReplacingPlot) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    Config::Update([](ConfigData& config) {
+        config.ui_scale = 1.0f;
+        config.session_view_x = 300.0f;
+        config.session_view_y = 30.0f;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showOverlay = false;
+    state->ui.showSessionView = true;
+    state->ui.showGraphView = true;
+    const auto appendGame = [&](const char* guid, int ordinal, int delta) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+            match.mmrOwnerPrimaryId = kSelfId;
+            AddGraphFixtureMatch(match, kSelfId, "2v2", guid, 1009, ordinal, delta, 1000);
+        });
+    };
+    appendGame("first", 1, 9);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Render();
+
+    const auto sessionCard = [&] { return OverlayRoot(controller)->QuerySelector("[data-card='session-view']"); };
+    ASSERT_NE(sessionCard(), nullptr);
+    auto* plot = sessionCard()->QuerySelector(".graph-wrap");
+    ASSERT_NE(plot, nullptr);
+    plot->SetAttribute("data-retained-graph", true);
+    Rml::ElementList hits;
+    plot->QuerySelectorAll(hits, ".graph-hit");
+    ASSERT_EQ(hits.size(), 2u);
+    auto* firstTooltip = hits.back()->GetParentNode()->QuerySelector(".tooltip-bubble");
+    ASSERT_NE(firstTooltip, nullptr);
+    const auto center = hits.back()->GetAbsoluteOffset() + hits.back()->GetBox().GetSize() * 0.5f;
+    RmlContext(controller)->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+    controller.Render();
+    ASSERT_TRUE(firstTooltip->IsVisible(true));
+    EXPECT_EQ(TextOf(firstTooltip), "Game 1 \xC2\xB7 1009 MMR (+9)");
+
+    appendGame("second", 2, 0);
+    controller.Update(Config::Read());
+    controller.Render();
+    ASSERT_NE(sessionCard(), nullptr);
+    ASSERT_EQ(sessionCard()->QuerySelector(".graph-wrap"), plot);
+    EXPECT_TRUE(plot->HasAttribute("data-retained-graph"));
+    hits.clear();
+    plot->QuerySelectorAll(hits, ".graph-hit");
+    ASSERT_EQ(hits.size(), 3u);
+    auto* newTooltip = hits.back()->GetParentNode()->QuerySelector(".tooltip-bubble");
+    ASSERT_NE(newTooltip, nullptr);
+    EXPECT_TRUE(newTooltip->IsVisible(true));
+    EXPECT_EQ(TextOf(newTooltip), "Game 2 \xC2\xB7 1009 MMR (+0)");
 }
 
 TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundaryActions) {
@@ -378,9 +436,19 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     for (int i = 0; i < 40; ++i)
         ratings.push_back(800.0f + i * 2.0f);
     SeedGraph(*state, "casual", std::move(ratings), 878, "", 100);
-    state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1000, 1.0f));
+    controller.Render();
+    state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
+    state->ui.graphOffset = 5;
+    controller.Update(Config::Read());
+    controller.Render();
+    auto* select = dynamic_cast<Rml::ElementFormControl*>(
+        DashboardRoot(controller)->QuerySelector("[data-setting='graph_playlist']"));
+    ASSERT_NE(select, nullptr);
+    EXPECT_EQ(select->GetValue(), "casual");
+    EXPECT_EQ(state->ui.graphOffset, 5);
+    state->ui.graphOffset = 0;
     controller.Update(Config::Read());
     controller.Render();
 
@@ -401,6 +469,11 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     Click(controller, newer);
     EXPECT_EQ(state->ui.graphOffset, 0);
 
+    EXPECT_EQ(TextOf(graph->QuerySelector(".graph-range")), "16-40 of 40");
+    EXPECT_EQ(graph->QuerySelector("[data-action='graph-zoom-in']"), nullptr);
+    EXPECT_EQ(graph->QuerySelector("[data-action='graph-zoom-out']"), nullptr);
+    EXPECT_EQ(graph->QuerySelector("[data-action='graph-mode']"), nullptr);
+    plot->SetAttribute("data-retained-graph", true);
     for (int offset : {5, 10, 15}) {
         auto* older = DashboardRoot(controller)->QuerySelector("[data-action='graph-pan-older']");
         ASSERT_NE(older, nullptr);
@@ -409,6 +482,10 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         controller.Update(Config::Read());
         controller.Render();
         EXPECT_EQ(state->ui.graphOffset, offset);
+        ASSERT_EQ(DashboardRoot(controller)->QuerySelector(".graph-wrap"), plot);
+        EXPECT_TRUE(plot->HasAttribute("data-retained-graph"));
+        EXPECT_EQ(TextOf(graph->QuerySelector(".graph-range")),
+                  std::to_string(16 - offset) + '-' + std::to_string(40 - offset) + " of 40");
     }
     auto* older = DashboardRoot(controller)->QuerySelector("[data-action='graph-pan-older']");
     ASSERT_NE(older, nullptr);
@@ -446,10 +523,11 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         ASSERT_TRUE(WaitForLifetimeGraph(*db));
         SetSettingsPage(controller, 8);
         controller.Update(Config::Read(), true);
+        controller.Render();
         const auto graphRoot = [&]() { return dashboard ? DashboardRoot(controller) : OverlayRoot(controller); };
         ASSERT_NE(graphRoot()->QuerySelector(".graph-wrap"), nullptr);
-        EXPECT_NE(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);
-        EXPECT_EQ(graphRoot()->GetInnerRML().find("1510 MMR"), std::string::npos);
+        EXPECT_TRUE(HasDomGraphTooltip(graphRoot(), "1210 MMR"));
+        EXPECT_FALSE(HasDomGraphTooltip(graphRoot(), "1510 MMR"));
 
         auto* toggle = SettingsRoot(controller)->QuerySelector("[data-setting='graph_default_lifetime']");
         ASSERT_NE(toggle, nullptr);
@@ -461,8 +539,15 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         controller.Render();
         EXPECT_TRUE(Config::Read().graph_default_lifetime);
         EXPECT_EQ(state->ui.graphOffset, 0);
-        EXPECT_NE(graphRoot()->GetInnerRML().find("1510 MMR"), std::string::npos);
-        EXPECT_EQ(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);
+        EXPECT_TRUE(HasDomGraphTooltip(graphRoot(), "1510 MMR"));
+        EXPECT_FALSE(HasDomGraphTooltip(graphRoot(), "1210 MMR"));
+        auto* plot = graphRoot()->QuerySelector(".graph-wrap");
+        ASSERT_NE(plot, nullptr);
+        Rml::ElementList baselines;
+        plot->QuerySelectorAll(baselines, "mmrgraphlines.graph-baseline");
+        ASSERT_EQ(baselines.size(), 1u);
+        EXPECT_EQ(baselines.front()->GetAttribute<Rml::String>("dashed", ""), "1");
+        EXPECT_EQ(plot->QuerySelector(".graph-line.baseline"), nullptr);
 
         if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
             std::filesystem::create_directories(dir);
@@ -480,18 +565,20 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
         Config::Update([](ConfigData& c) { c.show_session_goals = !c.show_session_goals; }, false);
         controller.Update(Config::Read(), true);
+        controller.Render();
         EXPECT_TRUE(Config::Read().graph_default_lifetime);
-        EXPECT_NE(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);
-        EXPECT_EQ(graphRoot()->GetInnerRML().find("1510 MMR"), std::string::npos);
+        EXPECT_TRUE(HasDomGraphTooltip(graphRoot(), "1210 MMR"));
+        EXPECT_FALSE(HasDomGraphTooltip(graphRoot(), "1510 MMR"));
 
         toggle = SettingsRoot(controller)->QuerySelector("[data-setting='graph_default_lifetime']");
         ASSERT_NE(toggle, nullptr);
         parameters["checked"] = false;
         toggle->DispatchEvent("change", parameters);
         controller.Update(Config::Read());
+        controller.Render();
         EXPECT_FALSE(Config::Read().graph_default_lifetime);
-        EXPECT_NE(graphRoot()->GetInnerRML().find("1210 MMR"), std::string::npos);
-        EXPECT_EQ(graphRoot()->GetInnerRML().find("1510 MMR"), std::string::npos);
+        EXPECT_TRUE(HasDomGraphTooltip(graphRoot(), "1210 MMR"));
+        EXPECT_FALSE(HasDomGraphTooltip(graphRoot(), "1510 MMR"));
     }
 }
 
@@ -542,10 +629,10 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
         auto* root = OverlayRoot(controller);
         root->SetInnerRML("<div id='rank-graph-preview' class='card' style='position:absolute;left:20dp;top:20dp;width:390dp;padding:12dp'>"
                           "<div class='card-title'>MMR Graph</div>" +
-                          RenderGraph(controller) + "</div>"
+                          GraphMarkup(controller) + "</div>"
                                                     "<div id='rank-graph-wide' class='card' style='position:absolute;left:460dp;top:20dp;width:580dp;padding:12dp'>"
                                                     "<div class='card-title'>MMR Graph</div>" +
-                          RenderGraph(controller) + "</div>");
+                          GraphMarkup(controller) + "</div>");
         RmlContext(controller)->Update();
         const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         warp.context->ClearRenderTargetView(warp.target.Get(), clear);
@@ -659,7 +746,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
     controller.Update(Config::Read());
     controller.Render();
     EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
-    EXPECT_NE(graph()->GetInnerRML().find("1210 MMR"), std::string::npos);
+    EXPECT_TRUE(HasDomGraphTooltip(graph(), "1210 MMR"));
     EXPECT_EQ(DashboardLayout::GraphHeight(-5.0f), 220.0f);
     EXPECT_EQ(DashboardLayout::GraphHeight(100.0f), 190.0f);
     EXPECT_EQ(DashboardLayout::GraphHeight(9999.0f), 720.0f);
@@ -712,12 +799,12 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
     state->ui.showLifetimeGraph = false;
     controller.Update(Config::Read());
     EXPECT_EQ(Snapshot(controller).sessionGraph, graph);
-    EXPECT_NE(RenderGraph(controller).find("1510 MMR"), std::string::npos);
-    EXPECT_EQ(RenderGraph(controller).find("1010 MMR"), std::string::npos);
+    EXPECT_TRUE(HasGraphTooltip(GraphView(controller), "1510 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(GraphView(controller), "1010 MMR"));
     state->ui.graphAccount.clear();
     controller.Update(Config::Read());
     EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|A", "2v2"}));
-    EXPECT_NE(RenderGraph(controller).find("1010 MMR"), std::string::npos);
+    EXPECT_TRUE(HasGraphTooltip(GraphView(controller), "1010 MMR"));
 }
 
 TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifetimeShortcut) {
@@ -750,21 +837,24 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
     ASSERT_NE(graphCard, nullptr);
     Rml::ElementList controls;
     graphCard->QuerySelectorAll(controls, ".widget-controls");
-    EXPECT_EQ(controls.size(), 1u);
-    EXPECT_NE(graphCard->GetInnerRML().find("Session (F9)"), std::string::npos);
+    ASSERT_EQ(controls.size(), 1u);
+    EXPECT_EQ(TextOf(controls.front()->QuerySelector(".label")), "Session (F9)");
     select("graph_playlist")->SetValue("1v1");
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::OneVOne);
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
-    EXPECT_NE(RenderGraph(controller).find("1020 MMR"), std::string::npos);
+    graphCard = DashboardRoot(controller)->QuerySelector("[data-widget='mmr-graph']");
+    ASSERT_NE(graphCard, nullptr);
+    EXPECT_TRUE(HasDomGraphTooltip(graphCard, "1020 MMR"));
     DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
     controller.Update(Config::Read(), false);
+    controller.Render();
     EXPECT_TRUE(state->ui.showLifetimeGraph);
     EXPECT_FALSE(Config::Read().graph_default_lifetime);
     graphCard = DashboardRoot(controller)->QuerySelector("[data-widget='mmr-graph']");
     ASSERT_NE(graphCard, nullptr);
-    EXPECT_NE(graphCard->GetInnerRML().find("Lifetime (F9)"), std::string::npos);
+    EXPECT_EQ(TextOf(graphCard->QuerySelector(".widget-controls .label")), "Lifetime (F9)");
     DispatchGraphHotKey(state, InputManager::HotKeyLifetimeGraph);
     controller.Update(Config::Read(), false);
     EXPECT_FALSE(state->ui.showLifetimeGraph);
@@ -805,19 +895,23 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConf
     controller.Update(Config::Read());
     ASSERT_TRUE(WaitForLifetimeGraph(*db));
     controller.Update(Config::Read(), false);
-    const auto html = RenderGraph(controller);
-    EXPECT_NE(html.find("class='graph-point loss estimated'"), std::string::npos);
-    EXPECT_NE(html.find("class='graph-point win'"), std::string::npos);
-    EXPECT_NE(html.find("1227 MMR (-9)"), std::string::npos);
-    EXPECT_NE(html.find("1227 MMR (-9) \xC2\xB7 Recorded by older versions"), std::string::npos);
-    EXPECT_NE(html.find("1291 MMR (~-9)"), std::string::npos);
-    EXPECT_NE(html.find("1310 MMR (+11)"), std::string::npos);
-    EXPECT_NE(html.find("1330 MMR</span>"), std::string::npos);
-    EXPECT_EQ(html.find("1310 MMR (+19)"), std::string::npos);
-    const auto divider = html.find("class='graph-upgrade-divider'");
-    ASSERT_NE(divider, std::string::npos);
-    EXPECT_EQ(html.find("class='graph-upgrade-divider'", divider + 1), std::string::npos);
-    EXPECT_NE(html.find("estimated MMR"), std::string::npos);
-    EXPECT_EQ(html.find("pending Tracker confirmation"), std::string::npos);
-    EXPECT_EQ(html.find("class='graph-point neutral estimated'"), std::string::npos);
+    const auto& graph = GraphView(controller);
+    const auto hasPointClass = [&](std::string_view cssClass) {
+        return std::any_of(graph.points.begin(), graph.points.end(), [&](const auto& point) {
+            return point.css_class == cssClass || point.css_class == std::string(cssClass) + " current";
+        });
+    };
+    EXPECT_TRUE(hasPointClass("graph-point loss estimated"));
+    EXPECT_TRUE(hasPointClass("graph-point win"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "1227 MMR (-9)"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "1227 MMR (-9) \xC2\xB7 Recorded by older versions"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "1291 MMR (~-9)"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "1310 MMR (+11)"));
+    ASSERT_FALSE(graph.points.empty());
+    EXPECT_TRUE(graph.points.back().tooltip.ends_with("1330 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "1310 MMR (+19)"));
+    EXPECT_FALSE(graph.upgrade_x.empty());
+    EXPECT_TRUE(HasGraphTooltip(graph, "estimated MMR"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "pending Tracker confirmation"));
+    EXPECT_FALSE(hasPointClass("graph-point neutral estimated"));
 }

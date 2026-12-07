@@ -73,8 +73,9 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
     }
     m_rmlInitialized = true;
 
-    m_graphLineInstancer = std::make_unique<Rml::ElementInstancerGeneric<RmlMmrGraphLines>>();
+    m_graphLineInstancer = std::make_unique<RmlMmrGraphLineInstancer>(m_graphUpgradeLayoutDirty);
     Rml::Factory::RegisterElementInstancer("mmrgraphlines", m_graphLineInstancer.get());
+    Rml::Factory::RegisterElementInstancer("mmrgraphupgradelabel", m_graphLineInstancer.get());
 
     m_context = Rml::CreateContext("omnistats", Rml::Vector2i(m_width, m_height));
     if (!m_context) {
@@ -279,29 +280,11 @@ void RmlUiController::Render() {
         RebuildVisibleUi(false, false);
     }
     m_context->Update();
-    if (m_document) {
-        Rml::ElementList labels;
-        m_document->QuerySelectorAll(labels, ".graph-upgrade-label");
-        bool repositioned = false;
-        for (auto* label : labels) {
-            if (!label->IsVisible(true)) continue;
-            auto* plot = label->GetParentNode();
-            auto* divider = plot->QuerySelector(".graph-upgrade-divider");
-            if (!divider) continue;
-            const float right = plot->GetAbsoluteOffset().x + plot->GetClientWidth();
-            const float gap = 4.0f * divider->GetOffsetWidth();
-            const bool before = divider->GetAbsoluteOffset().x + gap + label->GetOffsetWidth() > right;
-            if (before != label->IsClassSet("before-divider")) {
-                label->SetClass("before-divider", before);
-                repositioned = true;
-            }
-        }
-        if (repositioned) m_context->Update();
-    }
-    if (std::exchange(m_overlayHoverDirty, false) && m_hasPointerPosition) {
+    if (std::exchange(m_graphUpgradeLayoutDirty, false)) m_context->Update();
+    if (std::exchange(m_pointerReplayPending, false) && m_hasPointerPosition) {
         m_rebuildingUi = true;
         m_systemInterface.BeginCursorUpdate();
-        m_context->ProcessMouseMove(m_lastPointerX, m_lastPointerY, 0);
+        ReplayPointerAfterLayout();
         m_systemInterface.EndCursorUpdate();
         m_rebuildingUi = false;
     }
@@ -430,6 +413,13 @@ Rml::Element* RmlUiController::Root(const char* id) const {
     return m_document ? m_document->GetElementById(id) : nullptr;
 }
 
+void RmlUiController::ReplayPointerAfterLayout() {
+    auto* previousHover = m_context->GetHoverElement();
+    m_context->ProcessMouseMove(m_lastPointerX, m_lastPointerY, 0);
+    // The new hover chain can dirty tooltip styles after layout has run.
+    if (m_context->GetHoverElement() != previousHover) m_context->Update();
+}
+
 void RmlUiController::SetElementRml(Rml::Element* element, const std::string& rml, bool replayPointer) {
     if (!element) return;
     const bool prev = m_rebuildingUi;
@@ -438,7 +428,7 @@ void RmlUiController::SetElementRml(Rml::Element* element, const std::string& rm
     element->SetInnerRML(rml);
     if (replayPointer && m_hasPointerPosition && m_context) {
         m_context->Update();
-        m_context->ProcessMouseMove(m_lastPointerX, m_lastPointerY, 0);
+        ReplayPointerAfterLayout();
     }
     m_systemInterface.EndCursorUpdate();
     m_rebuildingUi = prev;
@@ -507,7 +497,9 @@ void RmlUiController::SnapshotState() {
     m_snap.showLifetimeGraph = m_state->ui.showLifetimeGraph;
     const auto& graphAccount = m_state->ui.graphAccount;
     const bool graphAccountChanged = m_snap.graphAccount != graphAccount;
-    if (graphAccountChanged) {
+    const uint64_t graphAccountsRevision = m_accountsService ? m_accountsService->Version() : 0;
+    if (graphAccountChanged || m_snap.graphAccountsRevision != graphAccountsRevision) {
+        m_snap.graphAccountsRevision = graphAccountsRevision;
         m_snap.graphAccount = graphAccount;
         m_snap.graphAccountLabel = graphAccount;
         if (m_accountsService && !graphAccount.empty()) {
@@ -519,9 +511,8 @@ void RmlUiController::SnapshotState() {
             }
         }
     }
-    if (graphAccountChanged || projectionChanged) {
+    if (projectionChanged || graphAccountChanged) {
         m_snap.sessionGraph = graph;
-        m_snap.graphSeries = graph->SelectAccount(graphAccount);
         ++m_lastHistoryVersion;
     }
     if (m_dbManager) {
@@ -591,7 +582,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     // pending and are reconciled as soon as the interaction ends.
     if (m_layoutDrag.m_drag.kind != DragKind::None || (m_pointerPressed && !force)) {
         m_nextVisibilityWakeMs.reset();
-        RefreshLiveUi(false, false);
+        RefreshLiveUi(false);
         return;
     }
     force = force || m_dpiRebuildPending;
@@ -844,156 +835,48 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
 
     m_lastShowMenu = showMenu;
 
-    if (rebuiltMainStructure) m_liveDomNeedsPrime = true;
-
-    RefreshLiveUi(false);
+    RefreshLiveUi(true, rebuiltMainStructure);
     RefreshTournaments(rebuiltMainStructure || renderConfigChanged);
 }
 
-void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
-    auto* app = Root("app");
-    if (!app || !m_state) return;
-
-    if (allowStructural && m_liveModel.RefreshRankWidgets(m_snap, m_config, m_state->ui.rosterMmrCategory,
-                                                          m_state->ui.rankProgressMmrCategory, m_sessionExpired))
+void RmlUiController::RefreshMmrGraph() {
+    if (m_state && m_liveModel.RefreshMmrGraph(m_snap, m_config, m_state->ui.graphMmrCategory, m_state->ui.graphOffset)) {
         m_renderDirty = true;
+        m_pointerReplayPending = true;
+    }
+}
+
+void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStructure) {
+    if (!m_state) return;
+    if (allowStructural) RefreshMmrGraph();
+    auto* app = Root("app");
+    if (!app) return;
 
     if (allowStructural) {
+        const bool rankChanged = m_liveModel.RefreshRankWidgets(m_snap, m_config, m_state->ui.rosterMmrCategory,
+                                                                m_state->ui.rankProgressMmrCategory, m_sessionExpired);
         const bool previousGamesChanged = m_liveModel.RefreshPreviousGames(m_snap, m_config.previous_games_limit, m_lastHistoryVersion);
         const bool streaksChanged = m_liveModel.RefreshStreaksStats(m_snap, m_config.show_longest_loss_streak);
-        if (previousGamesChanged || streaksChanged) m_renderDirty = true;
-    }
+        if (rankChanged || previousGamesChanged || streaksChanged) m_renderDirty = true;
 
-    const bool gameChanged = force || m_lastRenderedGameVersion != m_lastGameVersion;
-    const bool leafGameChanged = force || m_lastLeafGameVersion != m_lastGameVersion;
-    const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
-    const int graphOffset = m_state->ui.graphOffset;
-    const auto graphCategory = m_state->ui.graphMmrCategory;
-    const bool showLifetimeGraph = m_snap.showLifetimeGraph;
-    const bool lifetimeMmrChanged = showLifetimeGraph && (force || m_lastRenderedLifetimeMmrRevision != m_snap.lifetimeMmr.revision);
-    const bool graphCategoryChanged = force || m_lastGraphMmrCategory != graphCategory;
-    const uint64_t graphAccountsVersion = m_accountsService ? m_accountsService->Version() : 0;
-    const bool graphAccountsChanged = m_lastGraphAccountsVersion != graphAccountsVersion;
-    const bool graphOffsetChanged = force || m_lastGraphOffset != graphOffset;
-    const bool lifetimeGraphChanged = force || m_lastShowLifetimeGraph != showLifetimeGraph;
-
-    const bool structuralPending = gameChanged || historyChanged || graphCategoryChanged ||
-                                   graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged;
-    const bool primeStructure = allowStructural && m_liveDomNeedsPrime;
-    if (!leafGameChanged && !primeStructure && (!allowStructural || !structuralPending)) return;
-
-    if (allowStructural) {
-        // Resolve widget wrappers lazily. The ordinary telemetry path updates leaf
-        // values and never needs this scan unless a widget's structure/data source
-        // truly changed.
-        bool widgetGroupsReady = false;
-        std::unordered_map<std::string, std::vector<Rml::Element*>> widgetGroups;
-        const auto ensureWidgetGroups = [&]() {
-            if (widgetGroupsReady) return;
-            widgetGroupsReady = true;
-            Rml::ElementList liveWidgets;
-            app->GetElementsByClassName(liveWidgets, "live-widget");
-            for (Rml::Element* element : liveWidgets) {
-                const std::string id = Attribute(element, "data-live-widget");
-                const std::string surface = Attribute(element, "data-live-surface");
-                if (!id.empty()) widgetGroups[surface + ":" + id].push_back(element);
-            }
-        };
-
-        const auto refreshWidget = [&](DashboardLayout::WidgetId id, bool primeOnly = false) {
-            ensureWidgetGroups();
-            const std::string domId = WidgetDomId(id);
-            for (const char* surfaceName : {"overlay", "dashboard"}) {
-                const std::string groupKey = std::string(surfaceName) + ":" + domId;
-                auto groupIt = widgetGroups.find(groupKey);
-                if (groupIt == widgetGroups.end() || groupIt->second.empty()) continue;
-
-                const bool dashboard = std::string_view(surfaceName) == "dashboard";
-                const std::string rml = RenderWidget(id, dashboard);
-                const std::string cacheKey = "widget:" + groupKey;
-                auto cacheIt = m_lastLiveWidgetRml.find(cacheKey);
-                if (primeOnly || cacheIt == m_lastLiveWidgetRml.end()) {
-                    // A newly built root already contains the current data. Prime the
-                    // cache without immediately compiling identical geometry again.
-                    m_lastLiveWidgetRml[cacheKey] = rml;
-                    continue;
-                }
-                if (!force && cacheIt->second == rml) continue;
-                cacheIt->second = rml;
-                const bool replay = (id == DashboardLayout::WidgetId::MmrGraph);
-                for (Rml::Element* element : groupIt->second)
-                    SetElementRml(element, rml, replay && element->IsVisible(true));
-            }
-        };
-
-        // After startup or a mode/layout rebuild, prime the content caches from the
-        // DOM that was just rendered. This guarantees the *next* data change is
-        // compared against the data actually on screen instead of being mistaken
-        // for the initial cache population.
-        if (m_liveDomNeedsPrime) {
-            for (DashboardLayout::WidgetId id : {DashboardLayout::WidgetId::LiveMatchStats,
-                                                 DashboardLayout::WidgetId::SessionStats,
-                                                 DashboardLayout::WidgetId::DemoTracker,
-                                                 DashboardLayout::WidgetId::MmrGraph})
-                refreshWidget(id, true);
-        }
-
-        // Live Match Stats only changes structure when optional rows appear. All
-        // ordinary counter/speed changes stay on the existing DOM nodes.
-        if (gameChanged || m_liveDomNeedsPrime) {
-            const bool hasDemoed = m_snap.live->currentMatch.demoedSelf > 0;
-            const bool hasOwnGoals = m_snap.live->currentMatch.ownGoals > 0;
-            if (!m_liveDomNeedsPrime && (hasDemoed != m_lastLiveMatchHadDemoedRow || hasOwnGoals != m_lastLiveMatchHadOwnGoalsRow))
-                refreshWidget(DashboardLayout::WidgetId::LiveMatchStats);
-            m_lastLiveMatchHadDemoedRow = hasDemoed;
-            m_lastLiveMatchHadOwnGoalsRow = hasOwnGoals;
-        }
-
-        if (!m_liveDomNeedsPrime &&
-            (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged))
-            refreshWidget(DashboardLayout::WidgetId::MmrGraph);
-
-        // A graph shown inside the floating session card is not one of the normal
-        // layout widgets. It changes only on graph/history navigation, never on each
-        // telemetry packet.
-        const bool sessionViewVisible = m_state->ui.showSessionView;
-        const bool sessionGraphVisible = m_state->ui.showGraphView;
-        const bool sessionViewStructureChanged = graphCategoryChanged ||
-                                                 (sessionGraphVisible && (historyChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged));
-        if (sessionViewVisible && (m_liveDomNeedsPrime || sessionViewStructureChanged)) {
-            if (auto* overlayRoot = Root("overlay-root")) {
-                Rml::ElementList specials;
-                overlayRoot->GetElementsByClassName(specials, "live-special");
-                for (Rml::Element* element : specials) {
-                    if (Attribute(element, "data-live-special") != "session-view") continue;
-                    const std::string rml = RenderSessionView();
-                    if (m_liveDomNeedsPrime || m_lastSessionViewRml.empty()) {
-                        m_lastSessionViewRml = rml;
-                    } else if (force || m_lastSessionViewRml != rml) {
-                        m_lastSessionViewRml = rml;
-                        SetElementRml(element, rml, sessionGraphVisible);
-                    }
-                }
+        const bool hasDemoed = m_snap.live->currentMatch.demoedSelf > 0;
+        const bool hasOwnGoals = m_snap.live->currentMatch.ownGoals > 0;
+        if (!rebuiltMainStructure && (hasDemoed != m_lastLiveMatchHadDemoedRow || hasOwnGoals != m_lastLiveMatchHadOwnGoalsRow)) {
+            Rml::ElementList widgets;
+            app->QuerySelectorAll(widgets, "[data-live-widget='" + WidgetDomId(DashboardLayout::WidgetId::LiveMatchStats) + "']");
+            if (!widgets.empty()) {
+                const auto rml = RenderLiveMatchStats();
+                for (auto* widget : widgets)
+                    SetElementRml(widget, rml, false);
             }
         }
+        m_lastLiveMatchHadDemoedRow = hasDemoed;
+        m_lastLiveMatchHadOwnGoalsRow = hasOwnGoals;
     }
 
-    if (leafGameChanged || primeStructure) {
-        // Bound text views re-evaluate only for the variables marked dirty here.
-        bool changed = m_liveModel.Refresh(m_snap.live, m_config);
-        if (changed) m_renderDirty = true;
-    }
-
-    if (leafGameChanged || primeStructure) m_lastLeafGameVersion = m_lastGameVersion;
-    if (allowStructural) {
-        m_liveDomNeedsPrime = false;
-        m_lastRenderedGameVersion = m_lastGameVersion;
-        m_lastRenderedHistoryVersion = m_lastHistoryVersion;
-        m_lastRenderedLifetimeMmrRevision = m_snap.lifetimeMmr.revision;
-        m_lastShowLifetimeGraph = showLifetimeGraph;
-        m_lastGraphOffset = graphOffset;
-        m_lastGraphMmrCategory = graphCategory;
-        m_lastGraphAccountsVersion = graphAccountsVersion;
+    if (rebuiltMainStructure || m_lastLeafGameVersion != m_lastGameVersion) {
+        if (m_liveModel.Refresh(m_snap.live, m_config)) m_renderDirty = true;
+        m_lastLeafGameVersion = m_lastGameVersion;
     }
 }
 

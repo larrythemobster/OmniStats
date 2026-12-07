@@ -15,7 +15,6 @@
 #include "network/telemetry/TelemetryManager.hpp"
 #include "ui/window/KeyNames.hpp"
 #include "ui/rml/backend/RmlInputWin32.hpp"
-#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
@@ -143,23 +142,19 @@ std::string RmlUiController::RenderSessionView() {
     if (m_telemetry && m_state && m_state->ui.showGraphView) {
         m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
     }
-    const auto& snap = m_snap;
     const auto& config = m_config;
     const auto& state = m_state;
     const bool interactive = WantsInteraction();
     const float dpiScale = m_dpiScale;
     const float viewportWidth = static_cast<float>(m_width);
     const float viewportHeight = static_cast<float>(m_height);
-    const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
     const bool graph = state && state->ui.showGraphView;
-    const bool lifetime = graph && snap.showLifetimeGraph;
     std::ostringstream out;
     out << "<div class='card match-summary" << FloatingCardClassHelper(interactive) << "' data-action='floating-card-drag' data-card='session-view'"
         << FloatingCardStyleHelper(config.session_view_x, config.session_view_y, 450.0f, 200.0f, viewportWidth, viewportHeight, dpiScale, config.ui_scale)
         << "><div class='row session-view-head'><div class='card-title grow'>"
-        << (lifetime ? "LIFETIME MMR · " : graph ? "SESSION MMR · "
-                                                 : "SESSION · ")
-        << Escape(MmrLabel(category)) << "</div>" << (graph ? RenderGraphPanControls() : std::string{})
+        << (graph ? "{{mmr_graph.session_title}}" : "SESSION · {{mmr_graph.category_label}}")
+        << "</div>" << (graph ? RenderGraphPanControls() : std::string{})
         << "<span class='badge'>F7 view · F6 playlist</span></div>";
     out << (graph ? RenderMmrGraph(false, false) : RenderSessionStats(true, true));
     out << "</div>";

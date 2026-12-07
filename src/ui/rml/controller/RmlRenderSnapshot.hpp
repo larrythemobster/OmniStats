@@ -18,12 +18,7 @@ struct RmlRenderSnapshot {
     database::ReadSnapshot<AccountStats> accountStats;
     database::ReadSnapshot<DetailedStatsSummary> detailedStatsSummary;
 
-    using PlaylistGraph = GraphSeries;
     std::shared_ptr<const SessionGraph> sessionGraph;
-    const AccountGraph* graphSeries = nullptr;
-    const PlaylistGraph* FindPlaylistGraph(std::string_view playlist) const {
-        return graphSeries ? graphSeries->FindPlaylist(playlist) : nullptr;
-    }
     database::ReadSnapshot<LifetimeMmrSeries> lifetimeMmr;
     uint64_t recentMatchesRevision = 0;
     std::vector<SessionMatchSummary> recentSavedMatches;
@@ -31,6 +26,7 @@ struct RmlRenderSnapshot {
     bool showLifetimeGraph = false;
     std::string graphAccount;
     std::string graphAccountLabel;
+    uint64_t graphAccountsRevision = 0;
 
     std::unordered_map<std::string, std::string> notePreviews;
     std::unordered_map<std::string, std::vector<std::string>> noteTags;

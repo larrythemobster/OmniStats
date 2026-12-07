@@ -19,6 +19,7 @@
 
 struct LiveMatchSnapshot;
 struct RmlRenderSnapshot;
+struct SessionGraph;
 
 namespace Rml {
     class Context;
@@ -82,6 +83,63 @@ struct OverlayCardView {
     Rml::String width = "220dp";
 };
 
+struct MmrGraphView {
+    struct Pan {
+        Rml::String range;
+        bool can_pan_older = false;
+        bool can_pan_newer = false;
+        bool operator==(const Pan&) const = default;
+    };
+
+    struct PanRows {
+        using value_type = Pan;
+        Pan value;
+        Pan* begin() {
+            return &value;
+        }
+        size_t size() const {
+            return value.range.empty() ? 0 : 1;
+        }
+        bool operator==(const PanRows&) const = default;
+    };
+
+    struct Band {
+        Rml::String top, height, tint, color, name, floor;
+        bool operator==(const Band&) const = default;
+    };
+
+    struct Boundary {
+        Rml::String css_class, top, color, tooltip;
+        bool below = false;
+        bool operator==(const Boundary&) const = default;
+    };
+
+    struct Segment {
+        Rml::String points;
+        bool operator==(const Segment&) const = default;
+    };
+
+    struct Point {
+        Rml::String css_class, x, y, hit_width, hit_margin, tooltip_left, tooltip;
+        bool below = false;
+        bool operator==(const Point&) const = default;
+    };
+
+    Rml::String category, category_label, mode, session_title, viewing_account, height;
+    Rml::String empty_text, empty_hint;
+    Rml::String baseline, upgrade_x;
+    Rml::String halo_class, halo_x, halo_y;
+    Rml::String grid_mid, grid_mid_label;
+    int grid_upper = 0, grid_center = 0, grid_lower = 0;
+    bool has_points = false;
+    PanRows pan;
+    std::vector<Band> bands;
+    std::vector<Boundary> boundaries;
+    std::vector<Segment> segments;
+    std::vector<Point> points;
+    bool operator==(const MmrGraphView&) const = default;
+};
+
 class RmlLiveModel {
   public:
     // Must run before any document that references the model is loaded.
@@ -100,6 +158,10 @@ class RmlLiveModel {
                             MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired);
     bool RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int configuredLimit, uint64_t historyVersion);
     bool RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss);
+    bool RefreshMmrGraph(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category, int offset);
+    const MmrGraphView& MmrGraph() const {
+        return m_mmrGraph;
+    }
     std::vector<OverlayCardView>& OverlayCards() {
         return m_overlayCards;
     }
@@ -282,6 +344,19 @@ class RmlLiveModel {
     bool BindOverlayCards(Rml::DataModelConstructor& constructor);
     bool BindRankWidgets(Rml::DataModelConstructor& constructor);
     bool BindHistoryWidgets(Rml::DataModelConstructor& constructor);
+    struct MmrGraphInput {
+        std::shared_ptr<const SessionGraph> projection;
+        uint64_t lifetime_revision;
+        MmrCategory category;
+        int offset, lifetime_key;
+        float height;
+        bool lifetime, roman_numerals;
+        bool operator==(const MmrGraphInput&) const = default;
+    };
+
+    bool BindMmrGraph(Rml::DataModelConstructor& constructor);
+    static MmrGraphView BuildMmrGraph(const RmlRenderSnapshot& snapshot, const MmrGraphInput& input);
+
     static RosterViewModel BuildRoster(const RmlRenderSnapshot& snapshot, const ConfigData& config,
                                        MmrCategory category, bool ranksOn);
     static LobbyRanksViewModel BuildLobbyRanks(const RmlRenderSnapshot& snapshot, const ConfigData& config, bool ranksOn);
@@ -294,6 +369,9 @@ class RmlLiveModel {
     bool m_bound = false;
     LiveValues m_values;
     std::vector<OverlayCardView> m_overlayCards;
+    MmrGraphView m_mmrGraph;
+    std::optional<MmrGraphInput> m_lastMmrGraphInput;
+    std::string m_mmrGraphAccount, m_mmrGraphAccountLabel;
     bool m_overlayExpanded = false;
     GamemodeBreakdownViewModel m_gamemodes;
     RosterViewModel m_roster;
