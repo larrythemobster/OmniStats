@@ -14,6 +14,9 @@ class LiveMatchStore;
 struct UiStatus;
 class DatabaseManager;
 class TelemetryManager;
+namespace Http {
+    class IHttpClient;
+}
 
 enum class ReplayFilterResult {
     Upload,
@@ -66,6 +69,7 @@ class ReplayUploader {
   private:
     struct WorkerState;
     void SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey);
+    void ProcessPendingUploadsForTests(Http::IHttpClient& client);
 
     friend class ReplayUploaderTestAccess;
 

@@ -1,10 +1,14 @@
 #include <gtest/gtest.h>
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../database/TempDirectory.hpp"
 #include "network/api/ReplayUploader.hpp"
 #include "ui/UiState.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
+#include "database/DatabaseManager.hpp"
+#include "network/http/IHttpClient.hpp"
 #include <condition_variable>
+#include <fstream>
 #include <memory>
 
 class ReplayUploaderTestAccess {
@@ -12,6 +16,10 @@ class ReplayUploaderTestAccess {
     static void SetTasks(ReplayUploader& uploader, std::function<void()> upload,
                          std::function<bool(int, int)> saveKey) {
         uploader.SetTasksForTests(std::move(upload), std::move(saveKey));
+    }
+
+    static void ProcessPendingUploads(ReplayUploader& uploader, Http::IHttpClient& client) {
+        uploader.ProcessPendingUploadsForTests(client);
     }
 };
 
@@ -82,6 +90,98 @@ TEST(ReplayUploaderTest, SaveRequestRunsWhileUploadIsBlocked) {
 
     EXPECT_TRUE(uploadStarted);
     EXPECT_TRUE(saveAttempted);
+}
+
+namespace {
+    class ReplayUploadQueueTest : public ::testing::Test {
+      protected:
+        void SetUp() override {
+            ASSERT_TRUE(db->Initialize(":memory:"));
+            Config::Update([](ConfigData& conf) {
+                conf.auto_upload_replays = true;
+                conf.ballchasing_token = "test-token";
+                conf.ballchasing_filter_ranked_only = false;
+                conf.ballchasing_filter_wins_only = false;
+            },
+                           false);
+        }
+
+        void TearDown() override {
+            Config::Update([this](ConfigData& conf) { conf = original; }, false);
+        }
+
+        std::string QueueReplay(const std::filesystem::path& relativePath) {
+            auto path = (dir.path / relativePath).string();
+            EXPECT_TRUE(db->RecordDiscoveredReplay(path, relativePath.filename().string(), "", "pending", ""));
+            return path;
+        }
+
+        struct TestClient : Http::IHttpClient {
+            bool IsAvailable() const override {
+                return true;
+            }
+            Http::HttpResponse Request(const Http::HttpRequest& request) override {
+                uploadedPaths.push_back(request.multipartFilePath);
+                Http::HttpResponse response;
+                response.statusCode = 201;
+                response.body = R"({"id":"uploaded-replay"})";
+                return response;
+            }
+            std::vector<std::string> uploadedPaths;
+        };
+
+        TempDirectory dir;
+        const ConfigData original = Config::Read();
+        std::shared_ptr<DatabaseManager> db = std::make_shared<DatabaseManager>();
+        TestClient client;
+    };
+}
+
+TEST_F(ReplayUploadQueueTest, RetiresMissingFilesSoNextBatchCanUpload) {
+    const std::vector<std::string> missing{
+        QueueReplay("missing1.replay"), QueueReplay("missing2.replay"), QueueReplay("missing3.replay"),
+        QueueReplay("missing4.replay"), QueueReplay("missing-directory/missing5.replay")};
+    const std::string ready = QueueReplay("ready.replay");
+    ASSERT_TRUE(std::ofstream(ready) << "replay");
+    ReplayUploader uploader(nullptr, nullptr, db);
+
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    for (const auto& path : missing) {
+        const auto record = db->GetReplayUploadByPath(path);
+        ASSERT_TRUE(record);
+        EXPECT_EQ(record->state, "failed");
+        EXPECT_EQ(record->lastError, "Replay file no longer exists");
+    }
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+
+    EXPECT_EQ(client.uploadedPaths, std::vector<std::string>{ready});
+    const auto record = db->GetReplayUploadByPath(ready);
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record->state, "done");
+    EXPECT_EQ(record->ballchasingUrl, "https://ballchasing.com/replay/uploaded-replay");
+}
+
+TEST_F(ReplayUploadQueueTest, LeavesLockedFilesPendingUntilTheyCanUpload) {
+    const std::string path = QueueReplay("locked.replay");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    {
+        HANDLE handle = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        ASSERT_NE(handle, INVALID_HANDLE_VALUE);
+        const std::unique_ptr<void, decltype(&CloseHandle)> lock(handle, CloseHandle);
+
+        ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+
+        EXPECT_TRUE(client.uploadedPaths.empty());
+        const auto record = db->GetReplayUploadByPath(path);
+        ASSERT_TRUE(record);
+        EXPECT_EQ(record->state, "pending");
+    }
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+
+    EXPECT_EQ(client.uploadedPaths, std::vector<std::string>{path});
+    const auto record = db->GetReplayUploadByPath(path);
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record->state, "done");
 }
 
 TEST(ReplayUploaderTest, EvaluateUploadResponse201Done) {

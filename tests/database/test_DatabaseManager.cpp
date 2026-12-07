@@ -1442,6 +1442,39 @@ TEST_F(DatabaseManagerTest, MergeDatabaseDeduplicatesMatches) {
     RemoveTestDbFiles(sourcePath);
 }
 
+TEST_F(DatabaseManagerTest, MergeDatabaseCopiesOnlyFinishedReplayUploadsWithLinks) {
+    const auto sourcePath = (tempDir.path / "replay_uploads.db").string();
+    {
+        DatabaseManager sourceDb;
+        ASSERT_TRUE(sourceDb.Initialize(sourcePath));
+        database::sqlite::Connection connection(sourceDb.GetRawDb(), false);
+        connection.Execute(R"(
+            INSERT INTO ReplayUploads (file_path, file_name, match_guid, state, ballchasing_url, created_at, updated_at)
+            VALUES ('X:/done.replay', 'done.replay', 'match-done', 'done', 'https://ballchasing.com/replay/done', 1, 1),
+                   ('X:/duplicate.replay', 'duplicate.replay', 'match-duplicate', 'duplicate', 'https://ballchasing.com/replay/duplicate', 1, 1),
+                   ('X:/pending.replay', 'pending.replay', NULL, 'pending', 'https://ballchasing.com/replay/pending', 1, 1),
+                   ('X:/uploading.replay', 'uploading.replay', NULL, 'uploading', 'https://ballchasing.com/replay/uploading', 1, 1),
+                   ('X:/failed.replay', 'failed.replay', NULL, 'failed', 'https://ballchasing.com/replay/failed', 1, 1),
+                   ('X:/skipped.replay', 'skipped.replay', NULL, 'skipped', 'https://ballchasing.com/replay/skipped', 1, 1),
+                   ('X:/no-link.replay', 'no-link.replay', NULL, 'done', NULL, 1, 1),
+                   ('X:/empty-link.replay', 'empty-link.replay', NULL, 'duplicate', '', 1, 1);
+        )");
+    }
+
+    const auto result = dbManager->MergeDatabase(sourcePath);
+    ASSERT_TRUE(result.success) << result.error;
+    const auto done = dbManager->GetReplayUploadByPath("X:/done.replay");
+    ASSERT_TRUE(done);
+    EXPECT_EQ(done->state, "done");
+    EXPECT_EQ(done->matchGuid, "match-done");
+    EXPECT_EQ(done->ballchasingUrl, "https://ballchasing.com/replay/done");
+    const auto duplicate = dbManager->GetReplayUploadByPath("X:/duplicate.replay");
+    ASSERT_TRUE(duplicate);
+    EXPECT_EQ(duplicate->state, "duplicate");
+    EXPECT_EQ(duplicate->ballchasingUrl, "https://ballchasing.com/replay/duplicate");
+    EXPECT_EQ(dbManager->GetReplayUploadStatus().total, 2);
+}
+
 TEST_F(DatabaseManagerTest, MergeDatabaseRollsBackWhenReplayCopyFails) {
     const std::string sourcePath = (tempDir.path / "test_source_bad_replays.db").string();
     RemoveTestDbFiles(sourcePath);

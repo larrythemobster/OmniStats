@@ -1006,7 +1006,8 @@ namespace database::repository {
 
             {
                 const char* selReplaySql =
-                    "SELECT file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, ballchasing_id, ballchasing_url, created_at, updated_at FROM ReplayUploads;";
+                    "SELECT file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, ballchasing_id, ballchasing_url, created_at, updated_at "
+                    "FROM ReplayUploads WHERE ballchasing_url != '' AND state NOT IN ('pending', 'uploading', 'failed', 'skipped');";
                 const char* insReplaySql =
                     "INSERT OR IGNORE INTO ReplayUploads (file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, ballchasing_id, ballchasing_url, created_at, updated_at) "
                     "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12);";
