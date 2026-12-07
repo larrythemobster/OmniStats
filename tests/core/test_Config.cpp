@@ -634,7 +634,7 @@ TEST_F(ConfigTest, NewInstallUsesTheMaintainersOverlaySetup) {
 
     Config::Load();
     const ConfigData fresh = Config::Read();
-    EXPECT_FALSE(fresh.show_match_summary);
+    EXPECT_TRUE(fresh.show_match_summary);
     EXPECT_EQ(fresh.match_summary_seconds, 30);
     EXPECT_EQ(fresh.overlay_layout.version, OverlayLayout::kCurrentLayoutVersion);
 

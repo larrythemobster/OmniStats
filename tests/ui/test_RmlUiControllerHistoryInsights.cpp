@@ -744,9 +744,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
         ms.summaryMatchGeneration = ms.activeMatchGeneration;
         ms.matchSummaryStartMs = RmlUiDetail::SteadyNowMs();
     });
-    ConfigData summaryConfig = Config::Read();
-    summaryConfig.show_match_summary = true;
-    controller.Update(summaryConfig, true);
+    controller.Update(Config::Read(), true);
     controller.Render();
     ASSERT_NE(OverlayRoot(controller), nullptr);
     auto* detailsBtn = OverlayRoot(controller)->QuerySelector("[data-action='history-open'][data-source='match-summary']");

@@ -44,7 +44,7 @@ CONFIG_FIELD(bool, rank_progress_follow_current_playlist, true, ControlAndStruct
 CONFIG_FIELD(std::string, last_primary_id, "", Structure)
 
 CONFIG_FIELD(bool, require_rl_focus, true, ControlAndStructure)
-CONFIG_FIELD(bool, show_match_summary, false, ControlAndStructure)
+CONFIG_FIELD(bool, show_match_summary, true, ControlAndStructure)
 CONFIG_FIELD(int, match_summary_seconds, 30, Structure, {5, 60, true})
 CONFIG_FIELD(bool, discord_rpc_enabled, false, Control)
 CONFIG_FIELD(bool, enable_mmr_tracking, false, Control)
