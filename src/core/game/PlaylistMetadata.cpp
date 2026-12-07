@@ -54,6 +54,8 @@ namespace PlaylistMetadata {
             {49, "casual", "casual", "casual", "Spring Loaded", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
             {50, "casual", "casual", "casual", "Speed Demon", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
             {52, "casual", "casual", "casual", "Gotham City Rumble", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
+            // No rating key: an Honor Duel isn't known to move any rating bucket, so it must not open rating work.
+            {53, "casual", "casual", "", "Honor Duel", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
             {54, "casual", "casual", "casual", "Knockout", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
             {55, "casual", "casual", "casual", "Confidential Thirdwheel Test", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
             {61, "casual", "casual", "casual", "Quads", PlaylistClass::Casual, MmrCategory::Casual, "", nullptr},
