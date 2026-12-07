@@ -50,6 +50,16 @@ TEST_F(RmlUiControllerStateTest, DismissedUpdatePromptReopensForDifferentAvailab
     EXPECT_NE(prompt->GetInnerRML().find("v2.7.2"), std::string::npos);
 }
 
+TEST_F(RmlUiControllerStateTest, AvailableUpdateDoesNotBringHiddenOverlayToFront) {
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+
+    state->status->updateAvailableVersion = "2.7.1";
+    state->status->updateAvailable.store(true);
+
+    EXPECT_FALSE(controller.WantsAttention());
+}
+
 TEST_F(RmlUiControllerStateTest, HeadlessControllerDoesNotClearForeignRmlInterfaces) {
     RmlSystemInterfaceWin32 sentinel;
     Rml::SystemInterface* previous = Rml::GetSystemInterface();

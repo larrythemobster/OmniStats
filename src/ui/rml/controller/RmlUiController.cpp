@@ -389,13 +389,6 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     }
 
     const int64_t nowMs = SteadyNowMs();
-    if (m_state && nowMs >= m_nextUpdateCheckPollMs && Config::HasCurrentConsent(m_config)) {
-        ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
-            m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Periodic);
-        // The launcher applies the one-hour success interval and a shorter retry
-        // delay after failures. Poll the gate once per minute instead of every frame.
-        m_nextUpdateCheckPollMs = nowMs + 60 * 1000;
-    }
     RebuildVisibleUi(false, (configChanged && !localConfigEcho) || m_deferredSelectRebuild);
     if (m_snap.live->recapSequence > m_lastRecapSequence && m_insights.Document()) {
         m_lastRecapSequence = m_snap.live->recapSequence;

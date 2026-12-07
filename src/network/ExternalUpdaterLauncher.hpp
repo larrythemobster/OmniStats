@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <memory>
 #include <stop_token>
 #include <string>
@@ -14,6 +15,21 @@ namespace ExternalUpdaterLauncher {
         Initial,
         SettingsOpened,
         Periodic
+    };
+
+    bool IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason reason, uint64_t now,
+                                    uint64_t lastAttempt, uint64_t lastSuccess);
+
+    class PeriodicUpdateCheckPoll {
+      public:
+        bool Due(uint64_t nowMs, bool consented) {
+            if (!consented || nowMs < m_nextPollMs) return false;
+            m_nextPollMs = nowMs + 60'000;
+            return true;
+        }
+
+      private:
+        uint64_t m_nextPollMs = 0;
     };
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm);

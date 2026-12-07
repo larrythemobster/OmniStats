@@ -248,19 +248,6 @@ namespace {
         return kPeriodicUpdateCheckIntervalMs;
     }
 
-    bool UpdateCheckAllowed(ExternalUpdaterLauncher::BackgroundUpdateCheckReason reason, ULONGLONG now) {
-        const ULONGLONG lastAttempt = g_lastUpdateCheckAttemptMs.load(std::memory_order_relaxed);
-        const ULONGLONG lastSuccess = g_backgroundCheck->lastSuccessfulCheckMs.load(std::memory_order_relaxed);
-
-        // A failed request should not turn an always-on check into a tight retry loop.
-        if (lastAttempt > lastSuccess && lastAttempt != 0 && now - lastAttempt < kFailedUpdateCheckRetryMs) {
-            return false;
-        }
-
-        const ULONGLONG minimumInterval = MinimumIntervalFor(reason);
-        return minimumInterval == 0 || lastSuccess == 0 || now - lastSuccess >= minimumInterval;
-    }
-
     constexpr DWORD kStatsApiRepairTimeoutMs = 10 * 60 * 1000;
 
     bool RunStatsApiRepair(const std::string& filePath, int expectedPort, std::stop_token stop) {
@@ -299,6 +286,13 @@ namespace ExternalUpdaterLauncher {
         s_telemetry.store(std::move(tm));
     }
 
+    bool IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason reason, uint64_t now,
+                                    uint64_t lastAttempt, uint64_t lastSuccess) {
+        if (lastAttempt > lastSuccess && now - lastAttempt < kFailedUpdateCheckRetryMs) return false;
+        const auto minimumInterval = MinimumIntervalFor(reason);
+        return minimumInterval == 0 || lastSuccess == 0 || now - lastSuccess >= minimumInterval;
+    }
+
     bool RunStartupUpdateCheck() {
         const ULONGLONG now = GetTickCount64();
         g_lastUpdateCheckAttemptMs.store(now, std::memory_order_relaxed);
@@ -327,7 +321,9 @@ namespace ExternalUpdaterLauncher {
 
         std::lock_guard<std::mutex> lock(g_updateThreadMutex);
         const ULONGLONG now = GetTickCount64();
-        if (g_backgroundCheck->inProgress.load() || !UpdateCheckAllowed(reason, now)) return false;
+        if (g_backgroundCheck->inProgress.load() ||
+            !IsBackgroundUpdateCheckDue(reason, now, g_lastUpdateCheckAttemptMs.load(std::memory_order_relaxed),
+                                        g_backgroundCheck->lastSuccessfulCheckMs.load(std::memory_order_relaxed))) return false;
         g_lastUpdateCheckAttemptMs.store(now, std::memory_order_relaxed);
         g_backgroundCheck->cancelled.store(false);
         g_backgroundCheck->inProgress.store(true);

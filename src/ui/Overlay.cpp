@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "database/RenderThreadGuard.hpp"
+#include "network/ExternalUpdaterLauncher.hpp"
 #include "platform/InputManager.hpp"
 #include "ui/window/WindowUtils.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -301,6 +302,7 @@ void Overlay::RunLoop() {
     auto lastFrameTime = std::chrono::steady_clock::now();
     auto lastUiDataUpdate = lastFrameTime - std::chrono::milliseconds(100);
     uint64_t lastConfigRevision = Config::Revision();
+    bool updateChecksConsented = Config::HasCurrentConsent(m_frameConfig);
     // The revision edge must survive iterations that never reach the UI update
     // below (window hidden, focus-transition delay, device revalidation).
     // Consuming it at read time would drop config commits made while hidden and
@@ -316,6 +318,7 @@ void Overlay::RunLoop() {
                static_cast<unsigned>(ui.dashboardLayoutEditMode) << 5;
     };
     unsigned lastInputSignature = inputSignature();
+    ExternalUpdaterLauncher::PeriodicUpdateCheckPoll updateCheckPoll;
 
     while (!done) {
         if (m_state->ui.appExitRequested) {
@@ -340,13 +343,18 @@ void Overlay::RunLoop() {
         const uint64_t configRevision = Config::Revision();
         if (configRevision != lastConfigRevision) {
             m_frameConfig = Config::Read();
+            updateChecksConsented = Config::HasCurrentConsent(m_frameConfig);
             lastConfigRevision = configRevision;
             configDirty = true;
         }
-        if (m_consentHandler && Config::HasCurrentConsent(m_frameConfig)) {
+        if (m_consentHandler && updateChecksConsented) {
             const auto handler = std::move(m_consentHandler);
             m_consentHandler = nullptr;
             handler();
+        }
+        if (updateCheckPoll.Due(GetTickCount64(), updateChecksConsented)) {
+            ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
+                m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Periodic);
         }
         const bool configChanged = configDirty;
         if (m_frameConfig.second_monitor_mode != m_lastSecondMonitorMode) {

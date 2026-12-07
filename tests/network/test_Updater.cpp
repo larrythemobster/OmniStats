@@ -22,6 +22,30 @@ TEST(UpdaterTest, VersionStringIsPopulated) {
     EXPECT_NE(AppVersion::Current[0], '\0');
 }
 
+TEST(ExternalUpdaterLauncherTest, NonRenderingTicksCheckAgainAfterSuccessAndFailureFloors) {
+    using namespace ExternalUpdaterLauncher;
+    constexpr uint64_t minute = 60'000;
+    constexpr uint64_t startup = minute;
+    PeriodicUpdateCheckPoll poll;
+    uint64_t lastAttempt = startup, lastSuccess = startup;
+    std::vector<uint64_t> attempts;
+    const auto backgroundTick = [&](uint64_t now, bool consented) {
+        if (poll.Due(now, consented) &&
+            IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason::Periodic, now, lastAttempt, lastSuccess)) {
+            lastAttempt = now;
+            attempts.push_back(now);
+        }
+    };
+    backgroundTick(startup - 1, false);
+    for (uint64_t now = startup; now < startup + 65 * minute; now += minute) {
+        backgroundTick(now, true);
+        backgroundTick(now + 50, true);
+    }
+    EXPECT_EQ(attempts, std::vector<uint64_t>{startup + 60 * minute});
+    backgroundTick(startup + 65 * minute, true);
+    EXPECT_EQ(attempts, (std::vector<uint64_t>{startup + 60 * minute, startup + 65 * minute}));
+}
+
 TEST(UpdaterCommonTest, VersionComparison) {
     // Newer major
     EXPECT_TRUE(UpdaterCommon::IsNewerVersion("1.0.0", "2.0.0"));
