@@ -1,11 +1,11 @@
 #pragma once
 
-#include "core/state/LiveMatchStore.hpp"
+#include "LiveMatchStoreTestAccess.hpp"
 #include "core/state/SessionState.hpp"
 
 template <class F>
 void SeedSessionMmr(SessionState& state, F&& fn) {
-    state.liveMatch->Update([&](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state.liveMatch, [&](MatchState& match) {
         std::forward<F>(fn)(match.mmrHistory);
         match.PublishMmrHistory();
     });

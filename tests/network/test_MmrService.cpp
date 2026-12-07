@@ -1,4 +1,5 @@
 #include "../SessionTestState.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include <gtest/gtest.h>
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
@@ -246,7 +247,7 @@ class MmrServiceTest : public ::testing::Test {
         g_mock_perform_res = 0;
         g_mock_custom_api_perform_res = 0;
         sessionState = std::make_shared<SessionState>();
-        sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
+        LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, "Steam|123");
         fetcher = std::make_shared<MmrService>(sessionState->liveMatch, accountClient, nullptr, nullptr, FastMmrTimings());
         core.emplace(*sessionState);
         ranks.emplace(*core, *sessionState);
@@ -364,7 +365,7 @@ class MmrServiceTest : public ::testing::Test {
     }
 
     void PrepareDestroyed(const PendingDestroyedMatchMmrRefresh& pending) {
-        sessionState->liveMatch->Update([&](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) {
             auto& capture = match.pendingDestroyedMatches[pending.matchGuid];
             capture.matchGuid = pending.matchGuid;
             capture.myPrimaryId = pending.primaryId;
@@ -415,7 +416,7 @@ class MmrServiceTest : public ::testing::Test {
     }
 
     bool HasPendingDestroyedMatch(const std::string& guid) {
-        return sessionState->liveMatch->Update([&](MatchState& match) { return match.pendingDestroyedMatches.contains(guid); });
+        return LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { return match.pendingDestroyedMatches.contains(guid); });
     }
 
     std::shared_ptr<SessionState> sessionState;
@@ -433,7 +434,7 @@ TEST_F(MmrServiceTest, StopWaitsForInFlightRankResultAndLeavesQueuedFetchUnpubli
     constexpr auto inFlightId = "Epic|test_epic_id";
     constexpr auto queuedId = "Epic|queued_epic_id";
     SetUpSignedInDeviceAuth();
-    sessionState->liveMatch->Update([&](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) {
         match.roster[inFlightId] = PlayerData{.primaryId = inFlightId};
         match.roster[queuedId] = PlayerData{.primaryId = queuedId};
     });
@@ -705,7 +706,7 @@ TEST_F(MmrServiceTest, StaleResponseStillCreatesOneProvisionalOwnedPoint) {
 }
 
 TEST_F(MmrServiceTest, ProfilePublicationRejectsStaleGenerationAndNonlocalIdentityForHistory) {
-    sessionState->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& match) {
         match.myPrimaryId = "current";
         match.sessionGeneration = 7;
         match.inMatch = true;
@@ -719,20 +720,20 @@ TEST_F(MmrServiceTest, ProfilePublicationRejectsStaleGenerationAndNonlocalIdenti
     profile.bestMmr = 1300;
     profile.playlistMMRs["2v2"] = 1300;
 
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'000LL); });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'000LL); });
     auto snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_FALSE(snapshot->roster.at("other").fetched);
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
     EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
 
     request.primaryId = "current";
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'001LL); });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'001LL); });
     snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
     EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
 
     request.sessionGeneration = 7;
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'002LL); });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProfileResult(match, request, profile, 1'700'000'000'002LL); });
     snapshot = sessionState->liveMatch->GetSnapshot();
     ASSERT_TRUE(snapshot->preMatchMmrByGuid.count("active"));
     EXPECT_EQ(snapshot->preMatchMmrByGuid.at("active").playlistMmrs.at("2v2"), 1300);
@@ -740,7 +741,7 @@ TEST_F(MmrServiceTest, ProfilePublicationRejectsStaleGenerationAndNonlocalIdenti
 }
 
 TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHistoriesSeparate) {
-    sessionState->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& match) {
         match.myPrimaryId = "current";
         match.sessionGeneration = 7;
     });
@@ -756,7 +757,7 @@ TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHisto
     publication.sessionGeneration = 6;
     publication.provisionalMmr = 1209;
     publication.sessionStartMmr = 1200;
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
     auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_EQ(history->mmrOwnerPrimaryId, "current");
     EXPECT_TRUE(history->inactiveMmrHistories.empty());
@@ -764,8 +765,8 @@ TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHisto
 
     publication.sessionGeneration = 7;
     publication.matchGuid = "other-match";
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
-    sessionState->liveMatch->Update([&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
     history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
     EXPECT_EQ(history->mmrOwnerPrimaryId, "current");
     EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1400.0f}));
@@ -1103,7 +1104,7 @@ TEST_F(MmrServiceTest, ConsecutiveCountlessRepliesRemainEstimates) {
 }
 
 TEST_F(MmrServiceTest, RosterResponseWithoutMatchesPlayedRemainsAnEstimate) {
-    sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, "Steam|123");
     EnqueuePostMatch("roster-missing-count", true);
     g_mock_response_code = 200;
     g_mock_response = R"({
@@ -1211,7 +1212,7 @@ TEST_F(MmrServiceTest, KnownPreMatchRatingWithUnknownCountStaysEstimated) {
 }
 
 TEST_F(MmrServiceTest, RosterRefreshDoesNotApplyResultToBestMmrFallback) {
-    sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, "Steam|123");
     EnqueuePostMatch("best-fallback", true, 1300, 50, "2v2", false);
     g_mock_response_code = 200;
     g_mock_response = R"({
@@ -1276,7 +1277,7 @@ TEST_F(MmrServiceTest, WorkerExhaustsThreeStaleResponsesBeforeOneProvisionalPoin
               SQLITE_OK);
     SessionCoreThread workerCore(sessionState, db, nullptr, fetcher);
     const auto& ready = workerCore.Mailbox();
-    sessionState->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& match) {
         match.inMatch = true;
         match.activeMatchGeneration = 1;
         match.matchGuid = "retry-exhausted";
@@ -1494,9 +1495,9 @@ TEST_F(MmrServiceTest, ImpossibleLowMmrPathDoesNotInferDestroyedLoss) {
 }
 
 TEST_F(MmrServiceTest, ConfirmationDuringNextMatchRefreshesItsPreMatchBaseline) {
-    sessionState->liveMatch->SetLocalPrimaryId("Steam|123");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, "Steam|123");
     EnqueueDestroyedMatch("previous-loss", 1015, 46, "2v2", {1, 2});
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.inMatch = true;
         ms.playlistId = 11;
         ms.matchGuid = "next-win";
@@ -1517,7 +1518,7 @@ TEST_F(MmrServiceTest, ConfirmationDuringNextMatchRefreshesItsPreMatchBaseline) 
     EXPECT_EQ(snapshot.playlistMmrs.at("2v2"), 1005);
     EXPECT_EQ(snapshot.playlistMatches.at("2v2"), 47);
 
-    sessionState->liveMatch->Update([](MatchState& ms) { ms.inMatch = false; });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) { ms.inMatch = false; });
     PendingDestroyedMatchMmrRefresh next;
     next.matchGuid = "next-win";
     next.primaryId = "Steam|123";
@@ -1599,7 +1600,7 @@ TEST_F(MmrServiceTest, ConfiguredLegacyKeyAloneCannotAuthorizeRankLookups) {
     EXPECT_EQ(MmrService::ActiveRankProvider(), RankProvider::Tracker);
     EXPECT_FALSE(fetcher->IsCustomApiActiveSource());
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "Epic|test_epic_id|0";
         ms.roster["Epic|test_epic_id|0"] =
             PlayerData{.primaryId = "Epic|test_epic_id|0", .name = "TestPlayer"};
@@ -1633,7 +1634,7 @@ TEST_F(MmrServiceTest, CustomApiMultipleSkillsParsesAllAndSetsBest) {
         }]
     })";
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["Epic|test_epic_id"] = PlayerData{.primaryId = "Epic|test_epic_id", .name = "TestPlayer"};
     });
     FetchRosterProfile("Epic|test_epic_id", "TestPlayer");
@@ -1669,7 +1670,7 @@ TEST_F(MmrServiceTest, CustomApiSingleSkillParsesCorrectly) {
         }]
     })";
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["Steam|76561198000000000|0"] = PlayerData{.primaryId = "Steam|76561198000000000|0", .name = "SteamPlayer"};
     });
     MMRRequest req;
@@ -1822,7 +1823,7 @@ TEST_F(MmrServiceTest, CustomApiXboxPlayerResponseHandledCorrectly) {
         }]
     })";
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["XboxOne|2535421607154237|0"] = PlayerData{.primaryId = "XboxOne|2535421607154237|0", .name = "RollrTraks2x"};
     });
     MMRRequest req;
@@ -1866,7 +1867,7 @@ TEST_F(MmrServiceTest, CustomApiPlatformMappingsSupported) {
             }]
         })";
 
-        sessionState->liveMatch->Update([&](MatchState& ms) { ms.roster[primaryId] = PlayerData{.primaryId = primaryId, .name = "PlatformTestPlayer"}; });
+        LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& ms) { ms.roster[primaryId] = PlayerData{.primaryId = primaryId, .name = "PlatformTestPlayer"}; });
         MMRRequest req;
         req.primaryId = primaryId;
         req.name = "PlatformTestPlayer";
@@ -1880,7 +1881,7 @@ TEST_F(MmrServiceTest, CustomApiPlatformMappingsSupported) {
 }
 
 TEST_F(MmrServiceTest, CustomApiUpdatesLocalPlayerHistoryAndCache) {
-    sessionState->liveMatch->SetLocalPrimaryId("Epic|local_hero_id|0");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, "Epic|local_hero_id|0");
     SetUpSignedInDeviceAuth(false);
     g_mock_custom_api_response_code = 200;
     g_mock_custom_api_response = R"({
@@ -1926,12 +1927,12 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
         return FetchCustom(req);
     };
 
-    sessionState->liveMatch->SetLocalPrimaryId(firstId);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, firstId);
     ASSERT_EQ(fetch(firstId, "first_account", 1425, 63), CustomApiFetchResult::SuccessFinished);
     RegisterMatch({firstId, "First", "first-loss", "2v2", 1425, 63, true, false});
     ranks->Reply("first-loss", 1416, 64);
 
-    sessionState->liveMatch->SetLocalPrimaryId(secondId);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, secondId);
     SeedSessionMmr(*sessionState, [&](auto& history) {
         history.SelectMmrOwner(secondId);
         EXPECT_TRUE(history.playlists.empty());
@@ -1944,7 +1945,7 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
         EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1379.0f}));
     }
 
-    sessionState->liveMatch->SetLocalPrimaryId(firstId);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, firstId);
     SeedSessionMmr(*sessionState, [&](auto& history) {
         history.SelectMmrOwner(firstId);
         EXPECT_EQ(history.playlists.at("2v2").samples,
@@ -1962,7 +1963,7 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
 
 TEST_F(MmrServiceTest, RosterAdmissionSkipsBotsAndUnsupportedIdentities) {
     SetUpSignedInDeviceAuth(false);
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["Unknown|Merlin"] = PlayerData{.primaryId = "Unknown|Merlin", .name = "Merlin", .fetched = true};
         ms.roster["Stadia|123"] = PlayerData{.primaryId = "Stadia|123", .name = "Unsupported"};
         ms.roster["Epic|   "] = PlayerData{.primaryId = "Epic|   ", .name = "Missing account"};
@@ -2002,7 +2003,7 @@ TEST_F(MmrServiceTest, CustomApiBotOnlyBatchDoesNotSendRequest) {
 TEST_F(MmrServiceTest, CustomApiMixedBatchStillPublishesHumanRank) {
     SetUpSignedInDeviceAuth(false);
     const std::string humanId = "Steam|76561198000000001";
-    sessionState->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& ms) {
         ms.roster[humanId] = PlayerData{.primaryId = humanId, .name = "Human"};
     });
     AssembledBatch batch;
@@ -2056,7 +2057,7 @@ TEST_F(MmrServiceTest, SignedInUsesBearerHeadersAndIsPrimaryForAllPlayers) {
         }]
     })";
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "Epic|local_id";
         ms.roster["Epic|opp_id"] = PlayerData{.primaryId = "Epic|opp_id", .name = "Opponent"};
     });
@@ -2181,7 +2182,7 @@ TEST_F(MmrServiceTest, SignedInCustomApiFailureOnlyFallsBackToTrackerWhenMmrTrac
         }
     })";
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["Steam|76561198000000099"] =
             PlayerData{.primaryId = "Steam|76561198000000099", .name = "TestTarget"};
     });
@@ -2473,7 +2474,7 @@ TEST_F(MmrServiceTest, WholeBatchHttpFailureYieldsPerPlayerFailures) {
     AssembledBatch batch;
     for (int i = 1; i <= 3; ++i) {
         const std::string id = "Epic|fail_player_" + std::to_string(i) + "|0";
-        sessionState->liveMatch->Update([&](MatchState& ms) { ms.roster[id] = PlayerData{.primaryId = id, .name = "FailPlayer" + std::to_string(i)}; });
+        LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& ms) { ms.roster[id] = PlayerData{.primaryId = id, .name = "FailPlayer" + std::to_string(i)}; });
         MMRRequest req;
         req.primaryId = id;
         req.name = "FailPlayer" + std::to_string(i);
@@ -2511,7 +2512,7 @@ TEST_F(MmrServiceTest, EndToEndCoalescesQueuedRosterRequestsIntoSingleHttpCall) 
 
     for (int i = 1; i <= 6; ++i) {
         const std::string id = "Epic|batch_player_" + std::to_string(i) + "|0";
-        sessionState->liveMatch->Update([&](MatchState& ms) { ms.roster[id] = PlayerData{.primaryId = id, .name = "LobbyPlayer" + std::to_string(i)}; });
+        LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& ms) { ms.roster[id] = PlayerData{.primaryId = id, .name = "LobbyPlayer" + std::to_string(i)}; });
         fetcher->Enqueue(id, "LobbyPlayer" + std::to_string(i));
     }
 
@@ -2578,7 +2579,7 @@ TEST_F(MmrServiceTest, UpdateRequiredOnRanksDoesNotSignOutAndFallsBackToTracker)
         return res;
     });
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["Epic|test_epic_id|0"] = PlayerData{.primaryId = "Epic|test_epic_id|0", .name = "TrackerPlayer"};
     });
     FetchRosterProfile("Epic|test_epic_id|0", "TrackerPlayer");
@@ -2608,7 +2609,7 @@ TEST_F(MmrServiceTest, UpdateRequiredOnRanksWithoutTrackerFailsWithUpdateMessage
         return res;
     });
 
-    sessionState->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& ms) {
         ms.roster["Epic|test_epic_id|0"] = PlayerData{.primaryId = "Epic|test_epic_id|0", .name = "TestPlayer"};
     });
     FetchRosterProfile("Epic|test_epic_id|0", "TestPlayer");

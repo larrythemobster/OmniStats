@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/effects/EffectRouter.hpp"
 #include <RmlUi/Core/DataModelHandle.h>
@@ -17,7 +18,7 @@ namespace {
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLoadingOrEmpty) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 3;
         ms.sessionTotals.losses = 2;
     });
@@ -42,7 +43,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    state->liveMatch->SetLocalPrimaryId("Steam|A");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
     MatchSaveSnapshot match;
     match.arenaName = "DFH Stadium";
     match.playlistId = 11;
@@ -109,11 +110,11 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     EXPECT_FALSE(Snapshot(controller).recentSavedMatches.front().pendingTrackerConfirmation);
     EXPECT_GT(Snapshot(controller).recentSavedMatches.front().matchId, 0);
 
-    state->liveMatch->SetLocalPrimaryId("Steam|B");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|B");
     controller.Update(config, false);
     EXPECT_EQ(RenderPreviousGames(controller).find("pending-card"), std::string::npos);
     EXPECT_EQ(RenderPreviousGames(controller).find("other-card"), std::string::npos);
-    state->liveMatch->SetLocalPrimaryId("Steam|A");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
     controller.Update(config, false);
     EXPECT_NE(RenderPreviousGames(controller).find("Loading saved match history..."), std::string::npos);
 }
@@ -142,7 +143,7 @@ TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {
     auto state = std::make_shared<UiState>();
     ConfigData config = Config::Read();
     config.show_session_mmr_change = true;
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.totalMmrChange = 0.0f;
     });
 
@@ -156,7 +157,7 @@ TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {
 
 TEST_F(RmlUiControllerStateTest, CompactSessionUsesFinalizedDemoTotalsOnly) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.demos = 3;
         ms.currentMatch.demosSelf = 2;
         ms.matchFinalized = false;
@@ -189,7 +190,7 @@ TEST_F(RmlUiControllerStateTest, TelemetryUpdatesBoundTextWithoutRebuildingWidge
     },
                    true);
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.currentMatch.demosSelf = 2;
         ms.currentMatch.demoedSelf = 1;
     });
@@ -208,7 +209,7 @@ TEST_F(RmlUiControllerStateTest, TelemetryUpdatesBoundTextWithoutRebuildingWidge
     EXPECT_EQ(before->GetInnerRML(), "2.00");
     EXPECT_TRUE(before->IsClassSet("win"));
 
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.currentMatch.demoedSelf = 4;
     });
     controller.Update(Config::Read(), false);
@@ -354,7 +355,7 @@ TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileR
     context->ProcessMouseButtonUp(0, 0);
     ASSERT_EQ(context->GetFocusElement(), select);
     ASSERT_TRUE(select->IsSelectBoxVisible());
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.sessionGamemodes["2v2"] = {5, 2, 7};
     });
     controller.Update(config, false);
@@ -422,7 +423,7 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     EXPECT_NE(RenderDemoTracker(controller).find("style='margin-left:6dp'"), std::string::npos);
 
     // 3. 13-4 formats with two decimals and reads as winning.
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.currentMatch.demosSelf = 13;
         ms.currentMatch.demoedSelf = 4;
     });
@@ -461,17 +462,17 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
     auto* value = valueElement();
     ASSERT_NE(value, nullptr);
     EXPECT_EQ(value->GetInnerRML(), "--");
-    state->liveMatch->Update([](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.95f; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.95f; });
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(valueElement(), value);
     EXPECT_EQ(value->GetInnerRML(), "1.95 s");
     CaptureKickoffView(warp, controller, "kickoff-live.png");
-    state->liveMatch->Update([](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.2f; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.2f; });
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(value->GetInnerRML(), "1.20 s");
-    state->liveMatch->Update([](MatchState& ms) { ms.ResetMatch("Stadium_P"); });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.ResetMatch("Stadium_P"); });
     controller.Update(Config::Read(), false);
     controller.Render();
     value = valueElement();
@@ -544,7 +545,7 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
 
 TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabAndHonorsReplayHide) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.inMatch = true;
     });
     state->SetOverlayVisible(false);
@@ -572,7 +573,7 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
 
     // With hideDuringReplay enabled and inGoalReplay active, DemoTracker also hides.
     demoContainer.visibility.hideDuringReplay = true;
-    state->liveMatch->Update([](MatchState& ms) { ms.inGoalReplay = true; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.inGoalReplay = true; });
     controller.Update(config);
     html = RenderOverlayContainer(controller, demoContainer, false);
     EXPECT_TRUE(html.empty());
@@ -581,7 +582,7 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
 TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurrentMatch) {
     auto state = std::make_shared<UiState>();
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->liveMatch->Update([nowMs](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.inMatch = true;
         ms.matchGuid = "podium";
         ms.matchFinalized = true;
@@ -592,7 +593,7 @@ TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurre
     });
     ReducerContext context;
     context.nowMs = nowMs - 5000;
-    state->liveMatch->ApplyEvent(TelemetryEvents::PodiumStartEvent{"podium"}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::PodiumStartEvent{"podium"}, context);
 
     ConfigData config = Config::Read();
     config.show_match_summary = true;
@@ -609,9 +610,9 @@ TEST_F(RmlUiControllerStateTest, SkippedOverlayResetAndStaleSummaryAreConsumedOn
     config.show_match_summary = true;
     RmlUiController controller(state, nullptr);
     state->ui.showOverlay = true;
-    state->liveMatch->Update([](MatchState& match) { match.ResetMatch("previous"); });
-    state->liveMatch->Update([](MatchState& match) { match.ResetMatch("current"); });
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.ResetMatch("previous"); });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.ResetMatch("current"); });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.summarySequence = 1;
         match.summaryMatchGeneration = 1;
         match.activeMatchGeneration = 2;
@@ -695,7 +696,7 @@ TEST_F(RmlUiControllerStateTest, CompactTournamentCountdownFitsBothSurfaces) {
 
 TEST_F(RmlUiControllerStateTest, RenderFrameRetainsPublishedLiveStateUntilNextUpdate) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.myPrimaryId = "Steam|render";
         match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Player", .team = 0, .mmr = 1200};
         match.sessionTotals.wins = 1;
@@ -705,7 +706,7 @@ TEST_F(RmlUiControllerStateTest, RenderFrameRetainsPublishedLiveStateUntilNextUp
     controller.Update(Config::Read());
     const auto frame = Snapshot(controller).live;
     EXPECT_EQ(frame, state->liveMatch->GetSnapshot());
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.roster.at(match.myPrimaryId).mmr = 1210;
         match.sessionTotals.wins = 2;
         match.sessionGamemodes["2v2"] = {2, 0, 2};

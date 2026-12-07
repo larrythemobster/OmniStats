@@ -1,9 +1,10 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, SessionLedgerGraphUsesOwnDeltaAndBreaksAtSegmentChanges) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->SetLocalPrimaryId("Steam|A");
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         auto& graph = match.mmrHistory.playlists["2v2"];
         graph.RecordMatchPoint({.matchGuid = "a", .mmr = 1209, .trackerCovered = true, .matchDelta = 9, .deltaEstimated = true, .segment = "before", .ordinal = 1}, 0);
         graph.RecordMatchPoint({.matchGuid = "b", .mmr = 900, .trackerCovered = true, .valueEstimated = false, .matchDelta = -7, .segment = "after", .ordinal = 1}, 0);

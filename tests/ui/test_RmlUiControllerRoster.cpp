@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
     auto state = std::make_shared<UiState>();
@@ -8,7 +9,7 @@ TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
     state->SetOverlayVisible(true);
     EXPECT_NO_THROW(controller.Update(config));
 
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.inMatch = true;
         ms.myPrimaryId = "steam|111";
 
@@ -32,7 +33,7 @@ TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
 
 TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClickable) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData bot;
         bot.primaryId = "Unknown|Bot_01";
         bot.name = "Merlin";
@@ -52,7 +53,7 @@ TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClicka
 
 TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncounterRecords) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "Steam|self";
 
         const auto add = [&](const std::string& id, const std::string& name, bool loaded, int ww, int lw, int wa, int la) {
@@ -105,7 +106,7 @@ TEST_F(RmlUiControllerStateTest, RosterSortFallsBackToBestMmrWhenSelectedPlaylis
     auto state = std::make_shared<UiState>();
     state->ui.SelectRosterCategory(MmrCategory::TwoVTwo, 0);
     {
-        state->liveMatch->Update([](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
             PlayerData fallback;
             fallback.primaryId = "Unknown|Fallback";
             fallback.name = "FallbackHigh";
@@ -163,7 +164,7 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksKeepsEnabledPlaylistColumnHeaders) {
 TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEnabled) {
     auto state = std::make_shared<UiState>();
     {
-        state->liveMatch->Update([](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
             PlayerData player;
             player.primaryId = "Epic|unranked";
             player.name = "NoSource";
@@ -197,7 +198,7 @@ TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEn
 TEST_F(RmlUiControllerStateTest, RosterBestUsesUnderlyingPlaylistMatchCountWhenSyntheticBestIsMissing) {
     auto state = std::make_shared<UiState>();
     {
-        state->liveMatch->Update([](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
             PlayerData player;
             player.primaryId = "Epic|test1";
             player.name = "TestPlayer";
@@ -224,7 +225,7 @@ TEST_F(RmlUiControllerStateTest, RosterBestUsesUnderlyingPlaylistMatchCountWhenS
 
 TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnrankedPlacementPlayers) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData player;
         player.primaryId = "Epic|test1";
         player.name = "TestPlayer";
@@ -271,7 +272,7 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnranked
 
 TEST_F(RmlUiControllerStateTest, IdentitySelectorExcludesUnknownLobbyIdsButKeepsSavedIdentity) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData unknown;
         unknown.primaryId = "Unknown|Bot_01";
         unknown.name = "Bot";
@@ -365,7 +366,7 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksContainerWidthGrowsWithEnabledColumns
 TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) {
     auto state = std::make_shared<UiState>();
     state->ui.SelectRosterCategory(MmrCategory::TwoVTwo, 0);
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData player;
         player.primaryId = "Epic|test1";
         player.name = "TestPlayer";
@@ -391,7 +392,7 @@ TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) 
 TEST_F(RmlUiControllerStateTest, RosterShowsEscapedNoteBadgeOnlyForStableIdentities) {
     const std::string otherId = "Epic|fedcba9876543210fedcba9876543210|0";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;
         for (const auto& [id, name] : std::vector<std::pair<std::string, std::string>>{
                  {kSelfId, "Me"}, {kRivalId, "Rival"}, {otherId, "Stranger"}, {"Unknown|Bot", "Bot"}}) {
@@ -439,7 +440,7 @@ TEST_F(RmlUiControllerStateTest, RosterShowsEscapedNoteBadgeOnlyForStableIdentit
 
 TEST_F(RmlUiControllerStateTest, RosterShowsEscapedTagChipsWithOverflow) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;
         for (const auto& [id, name] : std::vector<std::pair<std::string, std::string>>{{kSelfId, "Me"}, {kRivalId, "Rival"}}) {
             PlayerData p;
@@ -492,7 +493,7 @@ TEST_F(RmlUiControllerStateTest, OverlayNoteBadgeOpensTheEditorInsteadOfMovingTh
         true);
     auto state = std::make_shared<UiState>();
     state->ui.showMenu = true;
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;
         PlayerData rival;
         rival.primaryId = kRivalId;
@@ -544,7 +545,7 @@ TEST_F(RmlUiControllerStateTest, PlayerNoteEditorSavesEditsDeletesAndGuardsUnsav
     auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;
         PlayerData rival;
         rival.primaryId = kRivalId;
@@ -631,7 +632,7 @@ TEST_F(RmlUiControllerStateTest, DashboardLobbyRanksFitANarrowColumnWithoutScrol
         },
         true);
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;
         for (const auto& [id, name] : std::vector<std::pair<std::string, std::string>>{{kSelfId, "SparePrinter948"}, {kRivalId, "AVeryLongOpponentName"}}) {
             PlayerData p;

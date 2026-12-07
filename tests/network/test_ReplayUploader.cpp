@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "network/api/ReplayUploader.hpp"
 #include "ui/UiState.hpp"
 #include "core/config/Config.hpp"
@@ -64,7 +65,7 @@ TEST(ReplayUploaderTest, SaveRequestRunsWhileUploadIsBlocked) {
         uploadStarted = cv.wait_for(lock, std::chrono::seconds(5), [&] { return uploadEntered; });
     }
     if (uploadStarted) {
-        state->liveMatch->Update([](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
             match.inMatch = true;
             match.myTeam = 0;
             match.matchGuid = "match-started-during-upload";

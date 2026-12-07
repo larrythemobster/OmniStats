@@ -1,4 +1,5 @@
 #include "../SessionTestState.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "RmlUiControllerStateFixture.hpp"
 #include "core/game/RankTiers.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
@@ -45,12 +46,12 @@ TEST_F(RmlUiControllerStateTest, FollowFlagsSelectIndependentRankCategories) {
     config.graph_follow_current_playlist = true;
     config.rank_progress_follow_current_playlist = false;
     const auto ctx = MakeReducerContext();
-    state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "ones"}, ctx);
-    state->liveMatch->ApplyEvent(TelemetryEvents::MatchInitializedEvent{.matchGuid = "ones"}, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::MatchCreatedEvent{.matchGuid = "ones"}, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::MatchInitializedEvent{.matchGuid = "ones"}, ctx);
     controller.Update(config);
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
 
-    state->liveMatch->ApplyEvent(TelemetryEvents::UpdateStateEvent{.matchGuid = "ones", .playlistId = 10}, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::UpdateStateEvent{.matchGuid = "ones", .playlistId = 10}, ctx);
     controller.Update(config);
     EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Best);
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::OneVOne);
@@ -81,9 +82,9 @@ TEST_F(RmlUiControllerStateTest, CycleOverridesRosterAndGraphUntilTheNextMatch) 
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const auto ctx = MakeReducerContext();
-    state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "first"}, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::MatchCreatedEvent{.matchGuid = "first"}, ctx);
     TelemetryEvents::UpdateStateEvent update{.matchGuid = "first", .playlistId = 11};
-    state->liveMatch->ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, update, ctx);
     DispatchGraphHotKey(state, InputManager::HotKeyCycle);
     controller.Update(Config::Read());
     EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::ThreeVThree);
@@ -92,15 +93,15 @@ TEST_F(RmlUiControllerStateTest, CycleOverridesRosterAndGraphUntilTheNextMatch) 
     EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
 
     state->ui.graphOffset = 5;
-    state->liveMatch->ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, update, ctx);
     controller.Update(Config::Read());
     EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::ThreeVThree);
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
     EXPECT_EQ(state->ui.graphOffset, 5);
 
-    state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "second"}, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::MatchCreatedEvent{.matchGuid = "second"}, ctx);
     update.matchGuid = "second";
-    state->liveMatch->ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, update, ctx);
     controller.Update(Config::Read());
     EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::TwoVTwo);
     EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::TwoVTwo);
@@ -127,11 +128,10 @@ TEST_F(RmlUiControllerStateTest, OnlyPlayableVisiblePlaylistsChangeFollowedCateg
         config.rank_progress_follow_current_playlist = true;
         config.show_extra_playlists = false;
         const auto ctx = MakeReducerContext();
-        state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = "lobby"}, ctx);
-        if (savedReplay) state->liveMatch->ApplyEvent(TelemetryEvents::ReplayCreatedEvent{}, ctx);
-        state->liveMatch->ApplyEvent(TelemetryEvents::UpdateStateEvent{
-                                         .matchGuid = "lobby", .playlistId = playlistId, .bReplay = replay, .bSpectator = spectator},
-                                     ctx);
+        LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::MatchCreatedEvent{.matchGuid = "lobby"}, ctx);
+        if (savedReplay) LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::ReplayCreatedEvent{}, ctx);
+        LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::UpdateStateEvent{.matchGuid = "lobby", .playlistId = playlistId, .bReplay = replay, .bSpectator = spectator},
+                                             ctx);
         controller.Update(config);
         EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Best);
         EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
@@ -149,8 +149,8 @@ TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
     const auto ctx = MakeReducerContext();
     for (const auto [id, category] : {std::pair{2, MmrCategory::Casual}, std::pair{27, MmrCategory::Hoops}}) {
         const auto guid = std::to_string(id);
-        state->liveMatch->ApplyEvent(TelemetryEvents::MatchCreatedEvent{.matchGuid = guid}, ctx);
-        state->liveMatch->ApplyEvent(TelemetryEvents::UpdateStateEvent{.matchGuid = guid, .playlistId = id}, ctx);
+        LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::MatchCreatedEvent{.matchGuid = guid}, ctx);
+        LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, TelemetryEvents::UpdateStateEvent{.matchGuid = guid, .playlistId = id}, ctx);
         controller.Update(config);
         EXPECT_EQ(state->ui.rosterMmrCategory, category);
         EXPECT_EQ(state->ui.graphMmrCategory, category);
@@ -238,7 +238,7 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
 TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatchesWithPanButtonsOnly) {
     auto state = std::make_shared<UiState>();
     state->ui.showLifetimeGraph = true;
-    state->liveMatch->SetLocalPrimaryId("Steam|graph");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|graph");
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     std::vector<int> ratings;
@@ -316,7 +316,7 @@ TEST_F(RmlUiControllerStateTest, WideGraphNamesTiersWhenDivisionsAreTooThinToLab
 TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     auto state = std::make_shared<UiState>();
     const auto appendGame = [&](const std::string& guid, int rating, int delta, int ordinal) {
-        state->liveMatch->Update([&](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
             match.mmrHistory.playlists["2v2"].RecordMatchPoint(
                 {.matchGuid = guid, .mmr = rating, .trackerCovered = true, .valueEstimated = false, .matchDelta = delta, .segment = "segment", .ordinal = ordinal}, 1000);
             match.PublishMmrHistory();
@@ -433,7 +433,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
                        false);
         auto state = std::make_shared<UiState>();
         state->ui.showMenu = true;
-        state->liveMatch->SetLocalPrimaryId("Steam|graph");
+        LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|graph");
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         const int ratings[] = {1500, 1510};
@@ -497,7 +497,7 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
 
 TEST_F(RmlUiControllerStateTest, RenderSnapshotSharesImmutableLifetimeSeries) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->SetLocalPrimaryId("Steam|graph");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|graph");
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     const int ratings[] = {1200};
@@ -683,7 +683,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
 TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdentity) {
     auto state = std::make_shared<UiState>();
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|A"; }, false);
-    state->liveMatch->SetLocalPrimaryId("Steam|A");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
     SeedSessionMmr(*state, [](auto& h) {
         h.SelectMmrOwner("Steam|A");
         h.playlists["2v2"].samples = {1000.0f, 1010.0f};
@@ -769,7 +769,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphUsesOnlyPlaylistSelectorAndLifeti
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDistinguishesEstimatedLossFromConfirmedRecovery) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->SetLocalPrimaryId("Steam|graph");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|graph");
     state->ui.showLifetimeGraph = true;
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));

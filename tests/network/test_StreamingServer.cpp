@@ -1,4 +1,5 @@
 #include <asio.hpp>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include <gtest/gtest.h>
 #include "network/streaming/StreamingServer.hpp"
 
@@ -76,7 +77,7 @@ TEST(StreamingServerTest, RuntimeServiceUsesLiveSnapshotsAndStops) {
     },
                    false);
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](auto& live) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](auto& live) {
         live.myPrimaryId = "fixture|private";
         live.inMatch = true;
         live.playlistId = 11;
@@ -118,7 +119,7 @@ TEST(StreamingServerTest, RuntimeServiceUsesLiveSnapshotsAndStops) {
         const auto reply = Request(port, path);
         return reply.find("#0080ffff") != std::string::npos && reply.find("Fixture Self") == std::string::npos;
     }));
-    state->liveMatch->SetLocalPrimaryId("other-account");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "other-account");
     ASSERT_TRUE(WaitForTestCondition([&] {
         const auto reply = Request(port, historyPath);
         return reply.find("\"history\":[]") != std::string::npos;

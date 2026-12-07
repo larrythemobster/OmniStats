@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersistsColors) {
     WarpDevice warp;
@@ -6,7 +7,7 @@ TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersi
     Config::Update([](ConfigData& c) { c.ResetThemeColors(); c.custom_themes.clear(); c.second_monitor_mode = true; }, false);
     const auto saved = Themes::Read(Config::Read());
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.myPrimaryId = "Steam|theme";
         match.myTeam = 0;
         PlayerData player;
@@ -242,7 +243,7 @@ TEST_F(RmlUiControllerStateTest, SharedSurfacesFollowHexSlidersAndPickerWithoutC
                    false);
     const auto saved = Themes::Read(Config::Read());
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.myPrimaryId = "Steam|theme";
         match.myTeam = 0;
         PlayerData player;

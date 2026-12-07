@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "../TestWait.hpp"
 #include "../database/HistoryTestQueries.hpp"
 #include "core/state/SessionState.hpp"
@@ -155,7 +156,7 @@ class OmniStatsPipelineTest : public ::testing::Test {
         int localScore,
         int opponentScore,
         int previousMatches = 11) {
-        session->liveMatch->Update([&](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*session->liveMatch, [&](MatchState& ms) {
             ms.myPrimaryId = "steam|76561198000000001";
             ms.roster["steam|76561198000000001"] = PlayerData{
                 .primaryId = "steam|76561198000000001",
@@ -263,7 +264,7 @@ TEST_F(OmniStatsPipelineTest, FullLifecycleMatchFlow) {
         }
     })");
 
-    session->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*session->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "steam|76561198000000001";
         ms.myTeam = 0;
     });
@@ -383,7 +384,7 @@ TEST_F(OmniStatsPipelineTest, MatchEndedFollowedByMatchDestroyedDoesNotDoubleSav
         }
     })");
 
-    session->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*session->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "steam|76561198000000001";
         ms.myTeam = 0;
         ms.localPlayerWasActive = true;

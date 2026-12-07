@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "network/api/StatsClient.hpp"
 #include "core/session/SessionCore.hpp"
 #include "network/DiscordManager.hpp"
@@ -101,7 +102,7 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     StatsClient client(state->status, core.Mailbox());
 
     // Setup state
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "Steam|123";
         ms.myTeam = 0;
         ms.arenaName = "Stadium";
@@ -161,7 +162,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
     StatsClient client(state->status, core.Mailbox());
 
     // Seed active-match state that must not leak across a socket reconnect.
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.inMatch = true;
         ms.matchGuid = "stale-disconnect-guid";
         ms.playlistId = 11;
@@ -198,7 +199,7 @@ TEST(StatsClientTest, DisconnectClearsPresenceAndStopInterruptsBackoff) {
 
 namespace {
     void SeedFinishedSession(UiState& state) {
-        state.liveMatch->Update([](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
             match.sessionTotals.wins = 2;
             match.sessionGamemodes["2v2"] = {2, 0, 2};
             match.mmrHistory.SelectMmrOwner("Steam|1");
@@ -245,7 +246,7 @@ TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     ASSERT_TRUE(db->Initialize(":memory:"));
     const auto stamp = SessionTimestamp::Now();
     SeedFinishedSession(*state);
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.inMatch = true;
         ms.inGoalReplay = true;
         ms.matchGuid = "disconnected-match";

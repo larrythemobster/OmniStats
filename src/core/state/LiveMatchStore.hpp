@@ -9,12 +9,8 @@
 #include <utility>
 #include <vector>
 
-#include "core/effects/SideEffects.hpp"
 #include "core/state/LiveMatchSnapshot.hpp"
 #include "core/state/MatchState.hpp"
-#include "network/telemetry/TelemetryEvents.hpp"
-
-struct ReducerContext;
 SessionBackfillContext CaptureSessionBackfill(const LiveMatchSnapshot* live);
 
 class LiveMatchStore {
@@ -24,6 +20,10 @@ class LiveMatchStore {
     ~LiveMatchStore() = default;
 
     std::shared_ptr<const LiveMatchSnapshot> GetSnapshot() const;
+
+  private:
+    friend class SessionCore;
+    friend struct LiveMatchStoreTestAccess;
 
     template <class F>
     auto Update(F&& fn) {
@@ -37,12 +37,6 @@ class LiveMatchStore {
         }
     }
 
-    SideEffects ApplyEvent(const TelemetryEvents::TelemetryEvent& event, const ReducerContext& context);
-
-    void SetLocalPrimaryId(const std::string& primaryId);
-
-  private:
-    friend class SessionCore;
     void PublishSnapshot(bool rosterMetadataChanged = true);
 
     std::atomic<std::shared_ptr<const LiveMatchSnapshot>> m_snapshot;

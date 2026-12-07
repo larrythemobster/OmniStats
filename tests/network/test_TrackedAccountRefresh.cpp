@@ -1,4 +1,5 @@
 #include "../SessionTestState.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include <gtest/gtest.h>
 
 #include "core/accounts/AccountManager.hpp"
@@ -805,7 +806,7 @@ TEST_F(TrackedAccountRefreshTest, TrackerHandleFillsMissingInGameNameOnly) {
 
 TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
     const std::string liveId = kSteam;
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = liveId;
         ms.inMatch = true;
         ms.matchGuid = "live-match";

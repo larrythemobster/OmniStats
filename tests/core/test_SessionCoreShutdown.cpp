@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 
 #include <future>
 
@@ -76,7 +77,7 @@ namespace {
     }
 
     void SeedBaseline(SessionState& state) {
-        state.liveMatch->Update([](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
             match.myPrimaryId = kMe;
             match.roster[kMe] = PlayerData{.primaryId = kMe, .name = "Hero", .team = 0, .playlists = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}};
         });

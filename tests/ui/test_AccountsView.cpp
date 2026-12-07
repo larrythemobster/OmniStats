@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "core/game/RankTiers.hpp"
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -449,7 +450,7 @@ TEST_F(AccountsViewTest, ActiveAccountHighlighting) {
     service->AddManual(TrackedAccounts::Platform::Steam, "76561198000000001", "LocalUser");
     worker->Drain();
 
-    state->liveMatch->SetLocalPrimaryId("Steam|76561198000000001|0");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|76561198000000001|0");
 
     RmlUiController controller(state, db, service);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "ScriptedRanks.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -42,7 +43,7 @@ namespace {
             ranks.reset();
             core.reset();
             state = std::make_shared<SessionState>();
-            state->liveMatch->SetLocalPrimaryId(kMe);
+            LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, kMe);
             core.emplace(*state);
             ranks.emplace(*core, *state);
         }
@@ -80,7 +81,7 @@ namespace {
         }
 
         void StartNewSession() {
-            state->liveMatch->Update([](MatchState& match) { match.StartNewSession(1700000000); });
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.StartNewSession(1700000000); });
         }
         void SwitchAccount(const std::string& primaryId) {
             core->Process({SelectIdentity{primaryId}, SessionTimestamp::Now()});
@@ -110,7 +111,7 @@ namespace {
         }
 
         void RecordCountedGames(int wins) {
-            state->liveMatch->Update([wins](MatchState& ms) {
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [wins](MatchState& ms) {
                 ms.sessionTotals.wins += wins;
             });
         }
@@ -339,7 +340,7 @@ TEST_F(SessionMmrLifecycleTest, MissingPreMatchRatingNeverBecomesTheBaseline) {
     EXPECT_EQ(TotalChange(), 0);
 }
 TEST_F(SessionMmrLifecycleTest, ProfileFetchedMidSessionAfterMatchCompletedNeverBecomesBaseline) {
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionGamemodes["2v2"].total = 1;
         ms.sessionGamemodes["2v2"].losses = 1;
     });
@@ -349,7 +350,7 @@ TEST_F(SessionMmrLifecycleTest, ProfileFetchedMidSessionAfterMatchCompletedNever
 }
 
 TEST_F(SessionMmrLifecycleTest, BestPlaylistMmrIsNeverUsedAsAPlaylistBaseline) {
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.roster[kMe] = PlayerData{.primaryId = kMe, .name = "Player", .mmr = 1500};
     });
     EnqueueMatch("unknown-twos", "2v2", true, {0, -1});
@@ -390,7 +391,7 @@ TEST_F(SessionMmrLifecycleTest, UntrackedMatchesInvalidateTheReconstructedBaseli
 }
 
 TEST_F(SessionMmrLifecycleTest, NewSessionFetchesAFreshProfileInsteadOfTheCachedOne) {
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.roster[kMe] = PlayerData{.primaryId = kMe, .name = "Player"};
     });
     PublishRoster({{"2v2", {1220, 52}}});
@@ -497,7 +498,7 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
         snap.roster[kMe] = PlayerData{
             .primaryId = kMe, .name = "Player", .team = 0, .mmr = pre.mmr, .goals = goals, .saves = saves, .shots = goals + 1};
         snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1, .mmr = pre.mmr};
-        state->liveMatch->Update([won, goals, saves, tsSec, guid](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [won, goals, saves, tsSec, guid](MatchState& ms) {
             if (won)
                 ms.sessionTotals.wins++;
             else
@@ -511,7 +512,7 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
             ms.lastMatchEndedAtUnix = tsSec;
             ms.sessionMatchGuids.push_back(guid);
         });
-        state->liveMatch->Update([&](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
             snap.ratingCapture = MatchRatingCapture{ms.ratingRun + ":" + std::to_string(ms.sessionGeneration),
                                                     static_cast<int64_t>(ms.sessionMatchGuids.size())};
         });
@@ -569,7 +570,7 @@ TEST_F(SessionMmrLifecycleTest, InactivityCloseAfterTwoHoursSavesSessionWithoutR
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
 
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 3;
         ms.sessionTotals.losses = 1;
         ms.sessionStartedAtUnix = 1700000000;
@@ -597,7 +598,7 @@ TEST_F(SessionMmrLifecycleTest, InactivityCloseAfterTwoHoursSavesSessionWithoutR
 
 TEST_F(SessionMmrLifecycleTest, NewMatchAfterIdleGapClosesPreviousSessionWhileConnected) {
     Config::Update([](ConfigData& config) { config.reset_session_on_close = false; }, false);
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 2;
         ms.sessionTotals.losses = 1;
         ms.sessionStartedAtUnix = 1700000000;
@@ -621,7 +622,7 @@ TEST_F(SessionMmrLifecycleTest, NewMatchAfterIdleGapClosesPreviousSessionWhileCo
 TEST_F(SessionMmrLifecycleTest, LateProfileForDepartedPlayerDoesNotRecreateRosterEntry) {
     const std::string departed = "Epic|departed";
     const std::string present = "Epic|present";
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.roster[present] = PlayerData{.primaryId = present, .name = "Present", .team = 1};
     });
     const uint64_t oldGeneration = state->liveMatch->GetSnapshot()->sessionGeneration;

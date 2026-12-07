@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "core/config/Config.hpp"
 #include "utils/Storage.hpp"
 #include "core/state/SessionState.hpp"
@@ -40,7 +41,7 @@ TEST(LiveMatchStoreTest, SessionMmrSnapshotKeepsItsSeriesAndTotalsAcrossIdentity
 TEST(LiveMatchStoreTest, EncountersRequireTheRequestMatchAndAccount) {
     SessionState state("player");
     SessionCore core(state);
-    state.liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
         match.activeMatchGeneration = 2;
         match.roster["opponent"] = PlayerData{.primaryId = "opponent", .team = 1};
     });
@@ -104,7 +105,7 @@ TEST(ConcurrencyTest, SessionStateConcurrentRoster) {
         int i = 0;
         while (running) {
             std::string id = "steam|" + std::to_string(i % 10);
-            session->liveMatch->Update([&](MatchState& ms) {
+            LiveMatchStoreTestAccess::Update(*session->liveMatch, [&](MatchState& ms) {
                 ms.roster[id] = PlayerData{
                     .primaryId = id,
                     .name = "Player" + std::to_string(i % 10),
@@ -141,7 +142,7 @@ TEST(ConcurrencyTest, SessionStateConcurrentRoster) {
 
 TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndOverlaySequence) {
     LiveMatchStore store;
-    store.Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
         match.inMatch = true;
         match.matchGuid = "active";
         match.playlistId = 11;
@@ -154,23 +155,20 @@ TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndOverlaySeque
     ReducerContext context;
     context.nowMs = 1000;
     context.nowSeconds = 1.0;
-    store.ApplyEvent(TelemetryEvents::MatchPausedEvent{"active"}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::MatchPausedEvent{"active"}, context);
     EXPECT_EQ(store.GetSnapshot(), before);
 
     context.nowMs = 2000;
     context.nowSeconds = 2.0;
-    store.ApplyEvent(TelemetryEvents::MatchUnpausedEvent{"active"}, context);
-    store.ApplyEvent(TelemetryEvents::BoostPickupEvent{
-                         .player = {.primaryId = "Steam|A", .team = 0},
-                         .boostType = "BoostType_Pill",
-                         .matchGuid = "active"},
-                     context);
-    store.ApplyEvent(TelemetryEvents::PlayerLeftEvent{"Steam|A", "Player", "active"}, context);
-    store.ApplyEvent(TelemetryEvents::GoalReplayWillEndEvent{}, context);
-    store.ApplyEvent(TelemetryEvents::ClockUpdatedSecondsEvent{42.0f}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::MatchUnpausedEvent{"active"}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::BoostPickupEvent{.player = {.primaryId = "Steam|A", .team = 0}, .boostType = "BoostType_Pill", .matchGuid = "active"},
+                                         context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::PlayerLeftEvent{"Steam|A", "Player", "active"}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::GoalReplayWillEndEvent{}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::ClockUpdatedSecondsEvent{42.0f}, context);
     EXPECT_EQ(store.GetSnapshot(), before);
 
-    const auto analytics = store.Update([](MatchState& match) {
+    const auto analytics = LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
         EXPECT_EQ(match.currentReducerNowMs, 2000);
         EXPECT_EQ(match.pauseIntervals.size(), 1u);
         EXPECT_FALSE(match.currentPauseStartMs);
@@ -184,7 +182,7 @@ TEST(LiveMatchStoreTest, AnalyticsOnlyEventsKeepPublishedSnapshotAndOverlaySeque
     EXPECT_EQ(player->car->bigPads, 1);
 
     const auto prior = store.GetSnapshot();
-    store.ApplyEvent(TelemetryEvents::GoalReplayEndEvent{"active"}, context);
+    LiveMatchStoreTestAccess::ApplyEvent(store, TelemetryEvents::GoalReplayEndEvent{"active"}, context);
     const auto after = store.GetSnapshot();
     EXPECT_NE(after, prior);
     EXPECT_FALSE(after->inGoalReplay);
@@ -243,7 +241,7 @@ TEST(LiveMatchStoreTest, DepartedPlayersAreArchivedOnlyUntilTheyReturn) {
 
 TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
     LiveMatchStore store;
-    store.Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
         match.inMatch = true;
         match.matchGuid = "metadata";
         match.playlistId = 11;
@@ -257,9 +255,9 @@ TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
     update.players = {
         {.primaryId = "Steam|local", .name = "Local", .team = 0, .score = 50},
         {.primaryId = "Steam|other", .name = "Other", .team = 1, .score = 100}};
-    store.ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(store, update, ctx);
     const auto initial = store.GetSnapshot();
-    store.Update([](MatchState& match) { match.roster.at("Steam|other").playlists["2v2"] = 1200; });
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) { match.roster.at("Steam|other").playlists["2v2"] = 1200; });
     const auto ranked = store.GetSnapshot();
     EXPECT_GT(ranked->rosterMetadataVersion, initial->rosterMetadataVersion);
     for (int i = 0; i < 30; ++i) {
@@ -267,7 +265,7 @@ TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
         ctx.nowSeconds = ctx.nowMs / 1000.0;
         update.timeSeconds = 300.0f - i / 30.0f;
         update.players[0].score = 100 + i;
-        store.ApplyEvent(update, ctx);
+        LiveMatchStoreTestAccess::ApplyEvent(store, update, ctx);
     }
     const auto counters = store.GetSnapshot();
     EXPECT_GT(counters->version, ranked->version);
@@ -275,20 +273,20 @@ TEST(LiveMatchStoreTest, RosterMetadataRevisionIgnoresClockAndCounterUpdates) {
     EXPECT_EQ(counters->roster.at("Steam|local").score, 129);
 
     update.players[1].name = "Renamed";
-    store.ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(store, update, ctx);
     const auto renamed = store.GetSnapshot();
     EXPECT_GT(renamed->rosterMetadataVersion, counters->rosterMetadataVersion);
     update.players[1].team = 0;
-    store.ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(store, update, ctx);
     const auto switched = store.GetSnapshot();
     EXPECT_GT(switched->rosterMetadataVersion, renamed->rosterMetadataVersion);
     update.players.pop_back();
     ctx.nowMs += 6000;
     ctx.nowSeconds = ctx.nowMs / 1000.0;
-    store.ApplyEvent(update, ctx);
+    LiveMatchStoreTestAccess::ApplyEvent(store, update, ctx);
     const auto pruned = store.GetSnapshot();
     EXPECT_EQ(pruned->roster.size(), 1u);
     EXPECT_GT(pruned->rosterMetadataVersion, switched->rosterMetadataVersion);
-    store.Update([](MatchState& match) { match.ClearActiveMatchOnDisconnect(); });
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) { match.ClearActiveMatchOnDisconnect(); });
     EXPECT_GT(store.GetSnapshot()->rosterMetadataVersion, pruned->rosterMetadataVersion);
 }

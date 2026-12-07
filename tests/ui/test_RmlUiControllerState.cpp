@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, ExpiredToastClearsInsteadOfBecomingPermanent) {
     auto state = std::make_shared<UiState>();
@@ -92,7 +93,7 @@ TEST_F(RmlUiControllerStateTest, EffectivePrimarySelectsAccountStatsAndLifetimeH
     EXPECT_EQ(Snapshot(controller).lifetimeMmr.revision, savedLifetime.revision);
     EXPECT_EQ(Snapshot(controller).accountStats.revision, saved.revision);
 
-    state->liveMatch->SetLocalPrimaryId("Steam|LIVE456");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|LIVE456");
     controller.Update(config, false);
     EXPECT_EQ(stats.ObservedKey(), AccountStatsKey{"Steam|LIVE456"});
     EXPECT_EQ(Snapshot(controller).accountStats.state, database::ReadState::Loading);

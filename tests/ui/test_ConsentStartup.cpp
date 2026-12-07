@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 #include <future>
 
@@ -123,7 +124,7 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     StartAfterConsent(app);
     constexpr auto account = "Steam|76561198000000001";
     constexpr auto guid = "destroyed-before-app-shutdown";
-    state->liveMatch->Update([&](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
         match.myPrimaryId = account;
         match.roster[account] = PlayerData{.primaryId = account, .name = "Hero", .team = 0, .rankVerificationSource = "Tracker", .rankReceivedAtMs = 1, .playlists = {{"1v1", 1200}}, .playlistMatches = {{"1v1", 50}}, .rankCounterBuckets = {{"1v1", 10}}};
     });

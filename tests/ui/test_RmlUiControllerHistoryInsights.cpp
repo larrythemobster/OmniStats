@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "core/session/SessionCore.hpp"
 #include <sqlite3.h>
 #include <ctime>
@@ -10,7 +11,7 @@ TEST_F(RmlUiControllerStateTest, PendingSessionRecapKeepsOverlayDrawn) {
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     EXPECT_FALSE(controller.WantsAttention());
-    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ++ms.recapSequence; });
     EXPECT_TRUE(controller.WantsAttention());
 }
 
@@ -34,7 +35,7 @@ TEST_F(RmlUiControllerStateTest, MissedRecapSnapshotsShowOnlyLatestWhileBothSess
     SessionCore core(*state);
     SessionTimestamp stamp{std::chrono::steady_clock::now(), std::chrono::system_clock::time_point(1700000000s)};
     const auto closeSession = [&](int wins) {
-        state->liveMatch->Update([&](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
             match.myPrimaryId = "Steam|1";
             match.sessionTotals.wins = wins;
             match.sessionStartedAtUnix = std::chrono::duration_cast<std::chrono::seconds>(stamp.wall.time_since_epoch()).count() - 60;
@@ -72,7 +73,7 @@ TEST_F(RmlUiControllerStateTest, RecapBindsUnknownSeparatelyFromKnownZero) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 800));
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.lastSessionRecap.valid = true;
         ms.lastSessionRecap.source = "backfill";
         ms.lastSessionRecap.totals.wins = 1;
@@ -104,14 +105,14 @@ TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSa
         WarpDevice warp;
         if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
         auto state = std::make_shared<UiState>();
-        state->liveMatch->Update([](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
             ms.lastSessionRecap.valid = true;
             ms.lastSessionRecap.totals.wins = 4;
             ms.lastSessionRecap.totals.losses = 2;
         });
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-        state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ++ms.recapSequence; });
         const int64_t openedAt = RmlUiDetail::SteadyNowMs();
         controller.Update(Config::Read(), false);
         controller.Render();
@@ -121,7 +122,7 @@ TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSa
 
         const int64_t beforeExpiry = RmlUiDetail::SteadyNowMs() + 60'000;
         SetRecapDismissAt(controller, beforeExpiry);
-        state->liveMatch->Update([](MatchState& ms) { ms.currentMatch.goals += 1; });
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.goals += 1; });
         controller.Update(Config::Read(), false);
         controller.Render();
         EXPECT_TRUE(InsightsDocument(controller)->IsVisible());
@@ -151,7 +152,7 @@ TEST_F(RmlUiControllerStateTest, LayoutClicksRestartAutomaticRecapTimeoutButHove
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ++ms.recapSequence; });
     controller.Update(Config::Read(), false);
     controller.Render();
 
@@ -190,7 +191,7 @@ TEST_F(RmlUiControllerStateTest, ClosingAutomaticRecapClearsTimeoutBeforeManualR
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ++ms.recapSequence; });
     controller.Update(Config::Read(), false);
     controller.Render();
     auto* close = InsightsDocument(controller)->QuerySelector("[data-action='insights-close']");
@@ -205,7 +206,7 @@ TEST_F(RmlUiControllerStateTest, ClosingAutomaticRecapClearsTimeoutBeforeManualR
     EXPECT_TRUE(InsightsDocument(controller)->IsVisible());
     EXPECT_FALSE(RecapDismissAt(controller).has_value());
 
-    state->liveMatch->Update([](MatchState& ms) { ++ms.recapSequence; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ++ms.recapSequence; });
     const int64_t reopenedAt = RmlUiDetail::SteadyNowMs();
     controller.Update(Config::Read(), false);
     ASSERT_TRUE(RecapDismissAt(controller).has_value());
@@ -216,7 +217,7 @@ TEST_F(RmlUiControllerStateTest, InsightsButtonShowsEndedSessionAfterReset) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.lastSessionRecap.valid = true;
         ms.lastSessionRecap.totals.wins = 4;
         ms.lastSessionRecap.totals.losses = 2;
@@ -229,7 +230,7 @@ TEST_F(RmlUiControllerStateTest, InsightsButtonShowsEndedSessionAfterReset) {
 
     // With games in the live session, the button shows the live session.
     controller.Shutdown();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 1;
     });
     RmlUiController live(state, nullptr);
@@ -243,7 +244,7 @@ TEST_F(RmlUiControllerStateTest, RecapCardRendersAndCapturesToPng) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 3;
         ms.sessionTotals.losses = 1;
         ms.sessionTotals.goals = 5;
@@ -387,7 +388,7 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummar
     const auto now = static_cast<int64_t>(std::time(nullptr));
     const std::string account = "Steam|76561198000000001";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([&](MatchState& game) { game.myPrimaryId = account; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& game) { game.myPrimaryId = account; });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + 86400 * 30, "rocket_league"}}));
@@ -439,7 +440,7 @@ TEST_F(RmlUiControllerStateTest, SeasonCalendarChangesUpdateTheChipAndOpenHistor
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     const auto now = static_cast<int64_t>(std::time(nullptr));
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& game) { game.myPrimaryId = "Steam|season-history"; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& game) { game.myPrimaryId = "Steam|season-history"; });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + 86400, "rocket_league"}}));
@@ -510,7 +511,7 @@ TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComp
         ASSERT_GT(db->SaveSession(backfilled), 0);
     }
 
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = pid;
         ms.sessionTotals.wins = 1;
         ms.sessionTotals.losses = 0;
@@ -618,7 +619,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string me = "Steam|76561198000000001|0";
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = me;
     });
 
@@ -734,7 +735,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     EXPECT_NE(prevGamesHtml.find("previous-games-view-all"), std::string::npos);
     EXPECT_NE(prevGamesHtml.find("data-action='history-open' data-match-id='2'"), std::string::npos);
 
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.matchGuid = "ui-hist-guid-2";
         ms.lastMatchWasVoid = false;
         ms.matchSummaryMyTeam = 0;
@@ -770,7 +771,7 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrit
     ASSERT_TRUE(db->Initialize(":memory:"));
 
     const std::string me = "Steam|hist_more_user";
-    state->liveMatch->Update([&](MatchState& ms) { ms.myPrimaryId = me; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) { ms.myPrimaryId = me; });
     const int matchCount = HistoryView::kPageSize + 1;
     const auto saveMatch = [&](int i) {
         MatchSaveSnapshot snap;
@@ -895,7 +896,7 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
         )",
                                nullptr, nullptr, nullptr),
                   SQLITE_OK);
-        state->liveMatch->SetLocalPrimaryId("Steam|toast");
+        LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|toast");
 
         RmlUiController controller(state, db);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
@@ -1120,7 +1121,7 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
         WarpDevice warp;
         if (!warp.Create(width, height)) GTEST_SKIP() << "WARP not available.";
         auto state = std::make_shared<UiState>();
-        state->liveMatch->Update([](MatchState& ms) { ms.myPrimaryId = "Steam|badges"; });
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.myPrimaryId = "Steam|badges"; });
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
         controller.Update(Config::Read(), false);
@@ -1193,7 +1194,7 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
               (2,'Steam|second','Second',0,1300,0);
     )";
     ASSERT_EQ(sqlite3_exec(db->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
-    state->liveMatch->SetLocalPrimaryId("Steam|first");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|first");
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -1206,7 +1207,7 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
     Click(controller, row);
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(model.Detail()); }));
     EXPECT_EQ(model.Detail()->accountPrimaryId, "Steam|first");
-    state->liveMatch->SetLocalPrimaryId("Steam|second");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|second");
     controller.Update(Config::Read(), false);
     EXPECT_EQ(model.Account(), "Steam|second");
     EXPECT_FALSE(model.IsDetailOpen());
@@ -1228,7 +1229,7 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->SetLocalPrimaryId("Steam|mixed");
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|mixed");
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);

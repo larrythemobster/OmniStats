@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../LiveMatchStoreTestAccess.hpp"
 
 #include <future>
 #include <latch>
@@ -41,7 +42,7 @@ namespace {
       protected:
         void SetUp() override {
             ASSERT_TRUE(db->Initialize(":memory:"));
-            state->liveMatch->Update([](MatchState& match) {
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
                 match.myPrimaryId = kLocalId;
                 match.roster[kLocalId] = PlayerData{.primaryId = kLocalId,
                                                     .name = "Hero",
@@ -315,7 +316,7 @@ TEST_F(SessionCoreOrdering, CoveredRequestPublishesItsOutstandingProfileOnlyOnce
 }
 
 TEST_F(SessionCoreOrdering, RosterFetchFailureRequiresCurrentMatchSessionAndAccount) {
-    state->liveMatch->Update([](MatchState& match) { match.StartNewSession(1); });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.StartNewSession(1); });
     StartMatch();
     const auto current = state->liveMatch->GetSnapshot();
     ASSERT_GT(current->sessionGeneration, 0u);

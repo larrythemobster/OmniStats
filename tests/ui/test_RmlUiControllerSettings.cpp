@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, CameraPresetSearchOpensAccountsWithImportAndExportControls) {
     WarpDevice warp;
@@ -77,7 +78,7 @@ TEST_F(RmlUiControllerStateTest, LiveTelemetryDoesNotInvalidateOpenSettingsDom) 
     ConfigData config = Config::Read();
     state->ui.showMenu = true;
 
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData local;
         local.primaryId = "Epic|local";
         local.name = "Local Player";
@@ -101,7 +102,7 @@ TEST_F(RmlUiControllerStateTest, LiveTelemetryDoesNotInvalidateOpenSettingsDom) 
     // of the identity/rank fields rendered by the General settings page. The
     // Settings DOM should therefore remain stable instead of being recreated
     // under the mouse every telemetry tick.
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.currentMatch.goals += 1;
         ms.currentMatch.shots += 2;
         ms.sessionTotals.goals += 1;
@@ -431,7 +432,7 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
             const std::string value = "qa-token-with-many-characters";
             for (char ch : value) {
                 controller.ProcessWindowMessage(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 0);
-                state->liveMatch->Update([](MatchState&) {});
+                LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState&) {});
                 // Mirror Overlay::RunLoop: the render loop reports the config
                 // revision it observed, so a local edit is not mistaken for an
                 // external change that would rebuild the focused Settings DOM.
@@ -676,7 +677,7 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
     auto state = std::make_shared<UiState>();
     state->ui.showMenu = true;
     state->SetOverlayVisible(true);
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.inMatch = true;
         PlayerData player;
         player.primaryId = "Steam|76561198000000001|0";

@@ -1,4 +1,5 @@
 #include "../SessionTestState.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include <gtest/gtest.h>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -110,7 +111,7 @@ namespace {
     }
 
     void SeedCaptureFixtureState(UiState& state) {
-        state.liveMatch->Update(SeedMatch);
+        LiveMatchStoreTestAccess::Update(*state.liveMatch, SeedMatch);
         SeedSessionMmr(state, [](auto& history) {
             auto& playlist = history.playlists["2v2"];
             const int deltas[] = {0, 15, -10, 15, 15, 15};
@@ -237,7 +238,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     if (captureOverlay)
         SeedCaptureFixtureState(*state);
     else
-        state->liveMatch->Update(SeedMatch);
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, SeedMatch);
     const auto live = state->liveMatch->GetSnapshot();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -460,7 +461,7 @@ TEST(UiCapture, EmitInsightsSessionsScreenshot) {
     const auto config = Config::Read();
     const std::string account = "Steam|capture_self";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([&](MatchState& match) { match.myPrimaryId = account; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { match.myPrimaryId = account; });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     using namespace database::repository;
@@ -569,7 +570,7 @@ TEST(UiCapture, EmitInsightsSeasonScreenshot) {
     const auto config = Config::Read();
     const std::string account = "Steam|capture_self";
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([&](MatchState& match) { match.myPrimaryId = account; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { match.myPrimaryId = account; });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     using namespace database::repository;

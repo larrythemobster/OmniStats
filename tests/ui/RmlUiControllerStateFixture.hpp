@@ -1,4 +1,5 @@
 #include "../SessionTestState.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #pragma once
 #include "../TestWait.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
@@ -417,7 +418,7 @@ namespace {
 
 namespace {
     void SeedGraph(UiState& state, const std::string& playlist, std::vector<float> points, int rosterMmr, const std::string& rosterTier) {
-        state.liveMatch->Update([&](MatchState& ms) {
+        LiveMatchStoreTestAccess::Update(*state.liveMatch, [&](MatchState& ms) {
             ms.myPrimaryId = kSelfId;
             PlayerData self;
             self.primaryId = kSelfId;

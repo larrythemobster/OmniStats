@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "core/session/SessionCore.hpp"
 
 TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
@@ -535,7 +536,7 @@ TEST_F(RmlUiControllerStateTest, AccountMenuShowsCapturedNamesAndKeepsIdentityVa
     accounts = std::make_shared<AccountManagerService>(db, nullptr, nullptr, worker);
     accounts->Start();
     worker->Drain();
-    state->liveMatch->Update([&](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         PlayerData player;
         player.primaryId = liveId;
         player.name = "Current player";

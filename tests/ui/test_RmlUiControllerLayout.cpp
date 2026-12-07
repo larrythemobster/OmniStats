@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, OverlayRenderSelfRepairsPersistedUndersizedContainer) {
     Config::Update([](ConfigData& c) {
@@ -35,7 +36,7 @@ TEST_F(RmlUiControllerStateTest, OverlayRenderSelfRepairsPersistedUndersizedCont
 
 TEST_F(RmlUiControllerStateTest, DashboardAndOverlaySessionCardsKeepCompactLegacySemantics) {
     auto state = std::make_shared<UiState>();
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 2;
         ms.sessionTotals.losses = 1;
         ms.sessionTotals.shots = 4;
@@ -96,7 +97,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelec
         INSERT INTO MatchPlayers (match_id, primary_id) VALUES (1, 'Steam|breakdown'), (2, 'Steam|breakdown');
     )";
     ASSERT_EQ(sqlite3_exec(db->GetRawDb(), seed, nullptr, nullptr, nullptr), SQLITE_OK);
-    state->liveMatch->Update([](MatchState& match) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.sessionGamemodes["2v2"] = GamemodeStat{.wins = 3, .losses = 0, .total = 3};
     });
     ConfigData config = Config::Read();
@@ -286,7 +287,7 @@ TEST_F(RmlUiControllerStateTest, OverlayControlsStayClickableWhileTelemetryUpdat
     controller.ProcessWindowMessage(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, position);
 
     // A telemetry tick between press and release must not invalidate the target.
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.currentMatch.goals += 1;
     });
     controller.Update(Config::Read());
@@ -337,7 +338,7 @@ TEST_F(RmlUiControllerStateTest, ShortOverlayCardCanBeDraggedToTheBottomOfTheScr
 
     auto state = std::make_shared<UiState>();
     state->ui.showMenu = true;
-    state->liveMatch->Update([](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData player;
         player.primaryId = "Epic|drag";
         player.name = "Dragged Player";
@@ -466,7 +467,7 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     // Trigger FirstCountdown in match: lobby_ranks (AfterEvent FirstCountdown 8s) becomes visible
     // and schedules a wake deadline at firstCountdownMs + 8000 without rendering extra frames in between.
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->liveMatch->Update([nowMs](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.inMatch = true;
         ms.lastMatchStartMs = nowMs - 500;
         ms.firstCountdownOfMatchMs = nowMs;
@@ -479,7 +480,7 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     EXPECT_FALSE(controller.ShouldRender());
 
     // Once the 8s window expires, the wake deadline clears and lobby_ranks hides.
-    state->liveMatch->Update([nowMs](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.lastMatchStartMs = nowMs - 10000;
         ms.firstCountdownOfMatchMs = nowMs - 8000;
     });
@@ -496,7 +497,7 @@ TEST_F(RmlUiControllerStateTest, FloatingCardsSavedForLargerDisplayStayOnScreen)
 
     auto state = std::make_shared<UiState>();
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->liveMatch->Update([nowMs](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.summarySequence = 1;
         ms.summaryMatchGeneration = ms.activeMatchGeneration;
         ms.matchSummaryStartMs = nowMs;
@@ -536,7 +537,7 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
 
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
-    state->liveMatch->Update([nowMs](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.inMatch = true;
         ms.lastMatchStartMs = nowMs - 500;
         ms.firstCountdownOfMatchMs = nowMs;
@@ -554,7 +555,7 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
 
     // Start an active drag while the deadline expires in the past.
     SimulateOverlayDragStart(controller, "main_stack", 1490.0f, 0.0f);
-    state->liveMatch->Update([nowMs](MatchState& ms) {
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.lastMatchStartMs = nowMs - 10000;
         ms.firstCountdownOfMatchMs = nowMs - 9000;
     });

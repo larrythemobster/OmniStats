@@ -1,4 +1,5 @@
 #include "ReplayDriver.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 #include "network/mmr/TrnRankProvider.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "core/config/Config.hpp"
@@ -457,7 +458,7 @@ namespace omnistats::replay {
         const auto dbPath = tempDir / "replay.db";
 
         auto state = std::make_shared<SessionState>();
-        state->liveMatch->Update([this](MatchState& match) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [this](MatchState& match) {
             match.myPrimaryId = m_options.initialPrimaryId;
             match.roster[m_options.initialPrimaryId] = PlayerData{
                 .primaryId = m_options.initialPrimaryId,
