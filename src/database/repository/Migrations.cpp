@@ -451,6 +451,74 @@ namespace database::repository {
             {14, kMigrationV14Sql},
         };
 
+        bool ValidateLatestSchema(sqlite::Connection& db, std::string& error) {
+            static constexpr struct {
+                const char* name;
+                std::string_view columns;
+            } kRequiredTables[] = {
+                {"Matches", "id timestamp arena our_score their_score win match_guid playlist_id gamemode player_count "
+                            "result_pending session_id rating_generation rating_owner rating_order"},
+                {"MatchPlayers", "id match_id primary_id name team mmr mmr_estimated"},
+                {"Settings", "key value"},
+                {"MatchPlayerStats", "match_id primary_id score goals assists saves shots demos touches car_touches max_goal_speed fastest_goal_time"},
+                {"MatchLocalStats", "match_id boost_collected demoed crossbars hardest_crossbar max_ball_speed own_goals duration_seconds "
+                                    "overtime_seconds stats_version"},
+                {"Sessions", "id account started_at ended_at wins losses mmr_change_json totals_json source rating_generation"},
+                {"ReplayUploads", "id file_path file_name match_guid state attempts next_attempt_at last_http_status last_error "
+                                  "ballchasing_id ballchasing_url created_at updated_at"},
+                {"TrackedAccounts", "primary_id platform platform_account_id nickname last_known_name created_at last_seen_at "
+                                    "last_refresh_attempt_at last_successful_refresh_at sort_order discovery_source"},
+                {"TrackedAccountRanks", "primary_id playlist_key mmr rank_tier matches_played source fetched_at"},
+                {"PlayerNotes", "platform account_id splitscreen note last_known_name created_at updated_at"},
+                {"MatchEvents", "id match_id match_guid event_type observed_at_ms match_clock_seconds actor_id actor_name secondary_id "
+                                "secondary_name team value ball_speed source event_key format_version"},
+                {"TrackedAccountRankObservations", "id primary_id playlist_key mmr rank_tier matches_played source observed_at"},
+                {"PlayerTags", "platform account_id splitscreen tag created_at"},
+                {"MatchAnalytics", "match_id format_version data"},
+                {"Seasons", "season starts_at ends_at source updated_at"},
+                {"TrackedAccountRewards", "primary_id season level wins observed_at"},
+                {"RankedSeasonObservation", "primary_id playlist_key matches_played observed_at"},
+                {"ImportedEncounters", "account primary_id playlist_id name wins_with losses_with wins_against losses_against last_seen"},
+                {"MatchRatingAttributions", "player_row_id rating_key segment ordinal coverage counter_origin_json pending_outcome_json "
+                                            "pre_state pre_mmr pre_evidence_json post_state post_mmr post_evidence_json"},
+            };
+
+            constexpr const char* prefix = "The OmniStats database schema is incomplete: ";
+            try {
+                db.Execute(kMigrationV11Sql);
+                sqlite::Statement table(db, "SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = ?1 COLLATE NOCASE;");
+                sqlite::Statement column(db, "SELECT 1 FROM pragma_table_info(?1, 'main') WHERE name = ?2 COLLATE NOCASE;");
+                for (const auto& required : kRequiredTables) {
+                    table.Reset();
+                    table.Bind(1, required.name);
+                    if (!table.Step()) {
+                        error = std::string(prefix) + "missing table " + required.name + ".";
+                        return false;
+                    }
+                    auto columns = required.columns;
+                    while (!columns.empty()) {
+                        const auto separator = columns.find(' ');
+                        const auto name = columns.substr(0, separator);
+                        column.Bind(1, required.name);
+                        column.Bind(2, name);
+                        if (!column.Step()) {
+                            error = std::string(prefix) + "missing column " + required.name + ".";
+                            error += name;
+                            error += '.';
+                            return false;
+                        }
+                        column.Reset();
+                        if (separator == std::string_view::npos) break;
+                        columns.remove_prefix(separator + 1);
+                    }
+                }
+                return true;
+            } catch (const std::exception& e) {
+                error = std::string(prefix) + e.what();
+                return false;
+            }
+        }
+
     } // namespace
 
     bool Migrations::RepairForeignKeyViolations(sqlite::Connection& db, std::string& error) {
@@ -626,14 +694,7 @@ namespace database::repository {
             }
         }
 
-        // Ensure MatchAnalytics exists even if user_version is already >= 11 from another build.
-        try {
-            db.Execute(kMigrationV11Sql);
-        } catch (const std::exception& e) {
-            std::cerr << "[Database] Failed to ensure MatchAnalytics table: " << e.what() << "\n";
-        }
-
-        return db.TableExists("Matches") && db.TableExists("MatchPlayers") && db.TableExists("Settings");
+        return ValidateLatestSchema(db, error);
     }
 
 } // namespace database::repository
