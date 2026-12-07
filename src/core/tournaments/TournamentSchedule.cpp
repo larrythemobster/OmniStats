@@ -5,6 +5,7 @@
 #include "core/config/AppVersion.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/api/AccountClient.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -111,34 +112,62 @@ namespace Tournaments {
         m_fired.push_back({start, event.secondChance != nullptr});
         return true;
     }
+    struct TournamentScheduleService::WorkerState {
+        void Worker();
+        bool Fetch(ScheduleSnapshot& snapshot);
+
+        mutable std::mutex m_mutex;
+        std::condition_variable m_cv;
+        std::atomic<bool> m_stop{false};
+        bool m_refresh = false;
+        std::shared_ptr<const ScheduleSnapshot> m_snapshot = std::make_shared<ScheduleSnapshot>();
+        std::shared_ptr<AccountClient> m_accountClient;
+    };
+
+    TournamentScheduleService::TournamentScheduleService(bool enableWorker)
+        : m_state(std::make_shared<WorkerState>()), m_enableWorker(enableWorker) {}
+
+    void TournamentScheduleService::SetAccountClient(std::shared_ptr<AccountClient> accountClient) {
+        m_state->m_accountClient = std::move(accountClient);
+    }
+
+    bool TournamentScheduleService::FetchForTests(ScheduleSnapshot& snapshot) {
+        return m_state->Fetch(snapshot);
+    }
+
     TournamentScheduleService::~TournamentScheduleService() {
         Stop();
     }
     void TournamentScheduleService::Start() {
         if (!m_enableWorker) return;
-        std::lock_guard lock(m_mutex);
-        if (m_thread.joinable()) return;
-        m_stop = false;
-        m_thread = std::jthread([this] { Worker(); });
+        std::lock_guard lock(m_state->m_mutex);
+        if (m_thread.joinable() || m_detached) return;
+        m_state->m_stop = false;
+        m_thread = std::jthread([state = m_state] { state->Worker(); });
     }
     void TournamentScheduleService::Stop() {
-        m_stop = true;
-        m_cv.notify_all();
-        if (m_thread.joinable()) m_thread.join();
+        {
+            std::lock_guard lock(m_state->m_mutex);
+            m_state->m_stop = true;
+        }
+        m_state->m_cv.notify_all();
+        if (!ShutdownJoin::JoinUntil(m_thread, ShutdownJoin::Deadline(), "TournamentSchedule")) {
+            m_detached = true;
+        }
     }
     void TournamentScheduleService::RequestRefresh() {
         {
-            std::lock_guard lock(m_mutex);
-            m_refresh = true;
+            std::lock_guard lock(m_state->m_mutex);
+            m_state->m_refresh = true;
         }
-        m_cv.notify_all();
+        m_state->m_cv.notify_all();
     }
     std::shared_ptr<const ScheduleSnapshot> TournamentScheduleService::Snapshot() const {
-        std::lock_guard lock(m_mutex);
-        return m_snapshot;
+        std::lock_guard lock(m_state->m_mutex);
+        return m_state->m_snapshot;
     }
 
-    bool TournamentScheduleService::Fetch(ScheduleSnapshot& snapshot) {
+    bool TournamentScheduleService::WorkerState::Fetch(ScheduleSnapshot& snapshot) {
         if (!OmniNet::Available()) return false;
         if (!m_accountClient) return false;
         OmniNet::Request req;
@@ -154,7 +183,7 @@ namespace Tournaments {
         return true;
     }
 
-    void TournamentScheduleService::Worker() {
+    void TournamentScheduleService::WorkerState::Worker() {
         int64_t nextFetch = 0;
         std::string lastRegion;
         bool lastSignedIn = false, lastEnabled = false;
@@ -180,7 +209,10 @@ namespace Tournaments {
             const bool changed = signedIn != lastSignedIn || enabled != lastEnabled ||
                                  config.tournament_region != lastRegion;
             if (changed || requested || now >= nextFetch) {
-                const auto previous = Snapshot();
+                const auto previous = [this] {
+                    std::lock_guard lock(m_mutex);
+                    return m_snapshot;
+                }();
                 ScheduleSnapshot value;
                 if (!changed) value = *previous;
                 value.status = !signedIn ? ScheduleStatus::SignedOut : !enabled ? ScheduleStatus::Disabled
@@ -207,6 +239,7 @@ namespace Tournaments {
                             m_snapshot = std::make_shared<ScheduleSnapshot>(value);
                         }
                         const bool success = Fetch(value);
+                        if (m_stop.load()) return;
                         value.status = success || value.fetchedAtUnix > 0 ? ScheduleStatus::Ready : ScheduleStatus::Unavailable;
                         nextFetch = now + (success ? 1800 : 300);
                     } else

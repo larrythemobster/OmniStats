@@ -3,6 +3,7 @@
 #include "platform/KeyPressSimulator.hpp"
 #include "utils/PrivacyLog.hpp"
 #include "utils/Storage.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include "ui/UiStatus.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
@@ -121,11 +122,42 @@ ReplayFilterResult EvaluateReplayFilter(const ReplayFilterContext& ctx) {
     return ReplayFilterResult::Upload;
 }
 
+struct ReplayUploader::WorkerState {
+    void WorkerLoop();
+    void UploadLoop();
+    void PublishUploadState();
+    static bool IsFileReady(const std::string& path);
+    void CheckAndSaveReplay();
+    void ScanReplayDirectories(const std::vector<std::string>& targetDirs, bool initialScan);
+    void ProcessPendingUploads();
+    void UploadReplayRecord(int64_t id, const std::string& path, const std::string& matchGuid, int currentAttempts);
+
+    std::atomic<bool> m_running{false};
+    std::atomic<ShutdownJoin::Clock::time_point> m_deadline{ShutdownJoin::Clock::time_point::max()};
+    std::mutex m_mutex;
+    std::condition_variable m_cv;
+    std::function<void()> m_uploadTaskForTests;
+    std::function<bool(int, int)> m_saveReplayKeyForTests;
+    std::shared_ptr<const LiveMatchStore> m_live;
+    std::shared_ptr<UiStatus> m_status;
+    std::shared_ptr<DatabaseManager> m_db;
+    std::shared_ptr<TelemetryManager> m_telemetry;
+    std::string m_lastSavedGuid;
+    std::string m_pendingSaveGuid;
+    std::chrono::steady_clock::time_point m_pendingSaveSince{};
+    std::string m_expectingReplayGuid;
+    std::optional<std::chrono::steady_clock::time_point> m_expectingReplayUntil;
+};
+
 ReplayUploader::ReplayUploader(std::shared_ptr<const LiveMatchStore> live, std::shared_ptr<UiStatus> status,
                                std::shared_ptr<DatabaseManager> db, std::shared_ptr<TelemetryManager> telemetry)
-    : m_live(std::move(live)), m_status(std::move(status)), m_db(std::move(db)), m_telemetry(std::move(telemetry)) {
-    if (m_db) {
-        m_db->RecoverStuckUploadingReplays();
+    : m_state(std::make_shared<WorkerState>()) {
+    m_state->m_live = std::move(live);
+    m_state->m_status = std::move(status);
+    m_state->m_db = std::move(db);
+    m_state->m_telemetry = std::move(telemetry);
+    if (m_state->m_db) {
+        m_state->m_db->RecoverStuckUploadingReplays();
     }
 }
 
@@ -133,15 +165,23 @@ ReplayUploader::~ReplayUploader() {
     Stop();
 }
 
+void ReplayUploader::SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey) {
+    m_state->m_uploadTaskForTests = std::move(upload);
+    m_state->m_saveReplayKeyForTests = std::move(saveKey);
+}
+
 void ReplayUploader::Start() {
-    if (m_running.load()) return;
-    m_running.store(true);
+    if (m_detached || m_state->m_running.exchange(true)) return;
+    m_state->m_deadline.store(ShutdownJoin::Clock::time_point::max());
     try {
-        m_worker = std::jthread(&ReplayUploader::WorkerLoop, this);
-        m_uploadWorker = std::jthread(&ReplayUploader::UploadLoop, this);
+        m_worker = std::jthread([state = m_state] { state->WorkerLoop(); });
+        m_uploadWorker = std::jthread([state = m_state] { state->UploadLoop(); });
     } catch (...) {
-        m_running.store(false);
-        m_cv.notify_all();
+        {
+            std::lock_guard lock(m_state->m_mutex);
+            m_state->m_running = false;
+        }
+        m_state->m_cv.notify_all();
         if (m_worker.joinable()) m_worker.join();
         throw;
     }
@@ -149,15 +189,20 @@ void ReplayUploader::Start() {
 }
 
 void ReplayUploader::Stop() {
-    if (!m_running.load()) return;
-    m_running.store(false);
-    m_cv.notify_all();
-    if (m_worker.joinable()) m_worker.join();
-    if (m_uploadWorker.joinable()) m_uploadWorker.join();
-    std::cout << "[ReplayUploader] Stopped\n";
+    const auto deadline = ShutdownJoin::Deadline();
+    {
+        std::lock_guard lock(m_state->m_mutex);
+        if (!m_state->m_running.load()) return;
+        m_state->m_deadline.store(deadline);
+        m_state->m_running.store(false);
+    }
+    m_state->m_cv.notify_all();
+    const bool scanStopped = ShutdownJoin::JoinUntil(m_worker, deadline, "ReplayUploader: scan");
+    const bool uploadStopped = ShutdownJoin::JoinUntil(m_uploadWorker, deadline, "ReplayUploader: upload");
+    m_detached = !scanStopped || !uploadStopped;
 }
 
-bool ReplayUploader::IsFileReady(const std::string& path) {
+bool ReplayUploader::WorkerState::IsFileReady(const std::string& path) {
     HANDLE h = CreateFileA(path.c_str(), GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         return false;
@@ -166,7 +211,7 @@ bool ReplayUploader::IsFileReady(const std::string& path) {
     return true;
 }
 
-void ReplayUploader::CheckAndSaveReplay() {
+void ReplayUploader::WorkerState::CheckAndSaveReplay() {
     if (!m_live) return;
     const ConfigData conf = Config::Read();
 
@@ -210,7 +255,7 @@ void ReplayUploader::CheckAndSaveReplay() {
               << ") for match " << PrivacyLog::Sensitive(guid, "match GUID") << "\n";
 }
 
-void ReplayUploader::ScanReplayDirectories(const std::vector<std::string>& targetDirs, bool initialScan) {
+void ReplayUploader::WorkerState::ScanReplayDirectories(const std::vector<std::string>& targetDirs, bool initialScan) {
     const auto now = std::chrono::steady_clock::now();
     for (const auto& dir : targetDirs) {
         if (!m_running.load()) break;
@@ -240,6 +285,7 @@ void ReplayUploader::ScanReplayDirectories(const std::vector<std::string>& targe
                 if (!IsFileReady(path)) {
                     continue;
                 }
+                if (!m_running.load()) return;
 
                 std::string attributedGuid;
                 if (!m_expectingReplayGuid.empty() && (!m_expectingReplayUntil || now <= *m_expectingReplayUntil)) {
@@ -265,7 +311,7 @@ void ReplayUploader::ScanReplayDirectories(const std::vector<std::string>& targe
     }
 }
 
-void ReplayUploader::ProcessPendingUploads() {
+void ReplayUploader::WorkerState::ProcessPendingUploads() {
     if (!m_db) return;
     ConfigData conf = Config::Read();
     if (!conf.auto_upload_replays) return;
@@ -312,13 +358,14 @@ void ReplayUploader::ProcessPendingUploads() {
         if (!IsFileReady(rec.filePath)) {
             continue;
         }
+        if (!m_running.load()) return;
 
         m_db->SetReplayUploading(rec.id);
         UploadReplayRecord(rec.id, rec.filePath, rec.matchGuid, rec.attempts);
     }
 }
 
-void ReplayUploader::UploadReplayRecord(int64_t id, const std::string& path, const std::string& matchGuid, int currentAttempts) {
+void ReplayUploader::WorkerState::UploadReplayRecord(int64_t id, const std::string& path, const std::string& matchGuid, int currentAttempts) {
     ConfigData conf = Config::Read();
     if (conf.ballchasing_token.empty()) return;
 
@@ -338,6 +385,7 @@ void ReplayUploader::UploadReplayRecord(int64_t id, const std::string& path, con
 
     Http::CurlHttpClient client;
     const auto response = client.Request(request);
+    if (ShutdownJoin::Clock::now() >= m_deadline.load()) return;
     if (response.transportError == -1) return;
     long http_code = response.statusCode;
     if (response.transportError != 0) {
@@ -379,7 +427,7 @@ void ReplayUploader::UploadReplayRecord(int64_t id, const std::string& path, con
               << " -> state: " << decision.newState << " (HTTP " << http_code << ")\n";
 }
 
-void ReplayUploader::PublishUploadState() {
+void ReplayUploader::WorkerState::PublishUploadState() {
     if (!m_db || !m_status) return;
     const ReplayUploadStatus status = m_db->GetReplayUploadStatus();
     std::lock_guard lock(m_status->replayUploadMutex);
@@ -388,7 +436,7 @@ void ReplayUploader::PublishUploadState() {
     m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
-void ReplayUploader::WorkerLoop() {
+void ReplayUploader::WorkerState::WorkerLoop() {
     const std::string base_tagame = Storage::GetRocketLeagueTAGameDirectory();
 
     std::vector<std::string> target_dirs;
@@ -413,6 +461,7 @@ void ReplayUploader::WorkerLoop() {
                 } catch (const std::exception& e) {
                     std::cout << "[ReplayUploader] Initial scan failed: " << e.what() << "\n";
                 }
+                if (!m_running.load()) return;
             }
 
             CheckAndSaveReplay();
@@ -425,6 +474,7 @@ void ReplayUploader::WorkerLoop() {
 
             try {
                 ScanReplayDirectories(target_dirs, false);
+                if (!m_running.load()) return;
                 PublishUploadState();
             } catch (const std::exception& e) {
                 std::cout << "[ReplayUploader] Worker loop error: " << e.what() << "\n";
@@ -438,7 +488,7 @@ void ReplayUploader::WorkerLoop() {
     }
 }
 
-void ReplayUploader::UploadLoop() {
+void ReplayUploader::WorkerState::UploadLoop() {
     while (m_running.load()) {
         try {
             if (m_uploadTaskForTests) {

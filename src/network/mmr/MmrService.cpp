@@ -9,6 +9,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "utils/PrivacyLog.hpp"
+#include "utils/ShutdownJoin.hpp"
 
 #include <iostream>
 #include <numeric>
@@ -17,25 +18,182 @@
 #include <unordered_set>
 
 using namespace MmrServiceDetail;
+struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
+    WorkerState(std::shared_ptr<const LiveMatchStore> live,
+                std::shared_ptr<AccountClient> accountClient,
+                std::shared_ptr<IBatchRankProvider> customProvider,
+                std::shared_ptr<ITrackerRankProvider> trackerProvider,
+                MmrTimings timings,
+                std::shared_ptr<CurlImpersonate> curl);
+    void InitializeProviders();
+    RankProvider CurrentRankProvider() const;
+    void Enqueue(const std::string& primaryId, const std::string& name);
+    void EnqueuePostMatch(MMRRequest req);
+    void RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay);
+    TrackedEnqueueResult EnqueueTrackedAccount(const std::string& primaryId, const std::string& name);
+    void CancelTrackedAccount(const std::string& primaryId);
+    void SetTrackedAccountSink(TrackedAccountSink sink);
+    void PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile);
+    bool FetchProfile(MMRRequest req);
+    void FetchTrackedAccount(const std::string& primaryId, const std::string& name);
+    CustomApiFetchResult FetchProfileFromCustomApi(const MMRRequest& req);
+    void ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch);
+    bool IsCustomApiActiveSource() const;
+    bool IsRateLimited() const;
+    MmrServiceDetail::AssembledBatch TakeNextCustomApiBatch();
+    std::optional<MMRRequest> TakeNextTrackerRequest();
+    void FinishRequest(const MMRRequest& req);
+    void WorkerLoop();
+    void DispatchBatch(RankProvider provider);
+    void DispatchSingle(RankProvider provider);
+    void PublishRosterFailure(const MMRRequest& request);
+    void NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event);
+    bool FetchProfileTracker(MMRRequest req);
+    void StampDispatch(MMRRequest& request) const;
+
+    std::shared_ptr<const LiveMatchStore> m_live;
+    std::weak_ptr<SessionMailbox> m_mailbox;
+    std::shared_ptr<AccountClient> m_accountClient;
+    std::shared_ptr<IBatchRankProvider> m_customProvider;
+    std::shared_ptr<ITrackerRankProvider> m_trackerProvider;
+    std::shared_ptr<CurlImpersonate> m_curlImpersonate;
+    MmrTimings m_timings;
+    MmrRequestQueue m_queue;
+    mutable std::mutex m_sinkMutex;
+    TrackedAccountSink m_trackedSink;
+
+    std::mutex m_cvMutex;
+    std::condition_variable m_cv;
+    std::atomic<bool> m_isRunning{false};
+    std::atomic<ShutdownJoin::Clock::time_point> m_deadline{ShutdownJoin::Clock::time_point::max()};
+
+    bool ShutdownDeadlineReached() const {
+        return ShutdownJoin::Clock::now() >= m_deadline.load();
+    }
+};
 MmrService::MmrService(std::shared_ptr<const LiveMatchStore> live,
                        std::shared_ptr<AccountClient> accountClient,
                        std::shared_ptr<IBatchRankProvider> customProvider,
                        std::shared_ptr<ITrackerRankProvider> trackerProvider,
                        MmrTimings timings,
                        std::shared_ptr<CurlImpersonate> curl)
+    : m_state(std::make_shared<WorkerState>(std::move(live), std::move(accountClient), std::move(customProvider),
+                                            std::move(trackerProvider), timings, std::move(curl))) {
+    m_state->InitializeProviders();
+}
+
+void MmrService::SetMailbox(const std::shared_ptr<SessionMailbox>& mailbox) {
+    m_state->m_mailbox = mailbox;
+}
+const MmrTimings& MmrService::Timings() const {
+    return m_state->m_timings;
+}
+std::shared_ptr<IBatchRankProvider> MmrService::CustomProvider() const {
+    return m_state->m_customProvider;
+}
+std::shared_ptr<ITrackerRankProvider> MmrService::TrackerProvider() const {
+    return m_state->m_trackerProvider;
+}
+MmrRequestQueue& MmrService::Queue() {
+    return m_state->m_queue;
+}
+size_t MmrService::PendingRequestCount() const {
+    return m_state->m_queue.PendingCount();
+}
+
+RankProvider MmrService::CurrentRankProvider() const {
+    return m_state->CurrentRankProvider();
+}
+
+void MmrService::Enqueue(const std::string& primaryId, const std::string& name) {
+    m_state->Enqueue(primaryId, name);
+}
+
+void MmrService::EnqueuePostMatch(MMRRequest req) {
+    m_state->EnqueuePostMatch(std::move(req));
+}
+
+void MmrService::RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay) {
+    m_state->RetryPostMatch(std::move(req), delay);
+}
+
+TrackedEnqueueResult MmrService::EnqueueTrackedAccount(const std::string& primaryId, const std::string& name) {
+    return m_state->EnqueueTrackedAccount(primaryId, name);
+}
+
+void MmrService::CancelTrackedAccount(const std::string& primaryId) {
+    m_state->CancelTrackedAccount(primaryId);
+}
+
+void MmrService::SetTrackedAccountSink(TrackedAccountSink sink) {
+    m_state->SetTrackedAccountSink(std::move(sink));
+}
+
+void MmrService::PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile) {
+    m_state->PublishProfileResult(req, std::move(profile));
+}
+
+bool MmrService::FetchProfile(MMRRequest req) {
+    return m_state->FetchProfile(std::move(req));
+}
+
+void MmrService::FetchTrackedAccount(const std::string& primaryId, const std::string& name) {
+    m_state->FetchTrackedAccount(primaryId, name);
+}
+
+CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req) {
+    return m_state->FetchProfileFromCustomApi(req);
+}
+
+void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
+    m_state->ProcessCustomApiBatch(std::move(batch));
+}
+
+bool MmrService::IsCustomApiActiveSource() const {
+    return m_state->IsCustomApiActiveSource();
+}
+
+bool MmrService::IsRateLimited() const {
+    return m_state->IsRateLimited();
+}
+
+MmrServiceDetail::AssembledBatch MmrService::TakeNextCustomApiBatch() {
+    return m_state->TakeNextCustomApiBatch();
+}
+
+std::optional<MMRRequest> MmrService::TakeNextTrackerRequest() {
+    return m_state->TakeNextTrackerRequest();
+}
+
+void MmrService::FinishRequest(const MMRRequest& req) {
+    m_state->FinishRequest(req);
+}
+
+MmrService::WorkerState::WorkerState(std::shared_ptr<const LiveMatchStore> live,
+                                     std::shared_ptr<AccountClient> accountClient,
+                                     std::shared_ptr<IBatchRankProvider> customProvider,
+                                     std::shared_ptr<ITrackerRankProvider> trackerProvider,
+                                     MmrTimings timings,
+                                     std::shared_ptr<CurlImpersonate> curl)
     : m_live(std::move(live)),
       m_accountClient(std::move(accountClient)),
       m_customProvider(std::move(customProvider)),
       m_trackerProvider(std::move(trackerProvider)),
       m_curlImpersonate(curl ? std::move(curl) : std::make_shared<CurlImpersonate>()),
       m_timings(timings),
-      m_queue(timings) {
+      m_queue(timings) {}
+
+void MmrService::WorkerState::InitializeProviders() {
+    const auto shouldAbort = [weak = weak_from_this()] {
+        const auto state = weak.lock();
+        return !state || !state->m_isRunning.load();
+    };
     if (!m_customProvider && m_accountClient) {
-        m_customProvider = std::make_shared<OmniNetRankProvider>(m_accountClient, [this]() { return !m_isRunning.load(); }, m_timings);
+        m_customProvider = std::make_shared<OmniNetRankProvider>(m_accountClient, shouldAbort, m_timings);
     }
     if (!m_trackerProvider) {
         auto curlClient = std::make_shared<Http::CurlImpersonateHttpClient>(m_curlImpersonate);
-        m_trackerProvider = std::make_shared<TrnRankProvider>(std::move(curlClient), [this]() { return !m_isRunning.load(); }, m_timings);
+        m_trackerProvider = std::make_shared<TrnRankProvider>(std::move(curlClient), shouldAbort, m_timings);
     }
     m_queue.SetRunningCheck([this]() { return m_isRunning.load(); });
     m_queue.SetTrackedRetryCallback([this](const MMRRequest& req, std::chrono::milliseconds delay, bool rateLimited) {
@@ -57,38 +215,42 @@ RankProvider MmrService::ActiveRankProvider() {
     return SelectActiveRankProvider(conf, !conf.account_refresh_token.empty());
 }
 
-RankProvider MmrService::CurrentRankProvider() const {
+RankProvider MmrService::WorkerState::CurrentRankProvider() const {
     const ConfigData conf = Config::Read();
     const bool signedIn = m_accountClient ? m_accountClient->IsSignedIn(conf) : !conf.account_refresh_token.empty();
     return SelectActiveRankProvider(conf, signedIn);
 }
 
 void MmrService::Start() {
-    if (m_isRunning) return;
-
-    m_isRunning = true;
-    m_workerThread = std::jthread(&MmrService::WorkerLoop, this);
+    if (m_detached || m_state->m_isRunning.exchange(true)) return;
+    m_state->m_deadline.store(ShutdownJoin::Clock::time_point::max());
+    m_workerThread = std::jthread([state = m_state] { state->WorkerLoop(); });
     std::cout << "[MmrService] Background worker started.\n";
 }
 std::shared_ptr<CurlImpersonate> MmrService::GetCurlImpersonate() const {
-    return m_curlImpersonate;
+    return m_state->m_curlImpersonate;
 }
 
 void MmrService::Stop() {
-    m_isRunning = false;
-    m_cv.notify_all();
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
+    if (!m_workerThread.joinable()) return;
+    const auto deadline = ShutdownJoin::Deadline();
+    {
+        std::lock_guard lock(m_state->m_cvMutex);
+        m_state->m_deadline.store(deadline);
+        m_state->m_isRunning.store(false);
     }
+    m_state->m_cv.notify_all();
+    m_detached = !ShutdownJoin::JoinUntil(m_workerThread, deadline, "MmrService");
+    if (!m_detached) m_state->m_deadline.store(ShutdownJoin::Clock::time_point::max());
 }
 
-void MmrService::PublishRosterFailure(const MMRRequest& req) {
+void MmrService::WorkerState::PublishRosterFailure(const MMRRequest& req) {
     if (const auto mailbox = m_mailbox.lock()) {
         mailbox->Post(RosterFetchFailed{req.primaryId, req.dispatchSessionGeneration, req.matchGeneration, req.localAccount});
     }
 }
 
-void MmrService::Enqueue(const std::string& primaryId, const std::string& name) {
+void MmrService::WorkerState::Enqueue(const std::string& primaryId, const std::string& name) {
     if (CurrentRankProvider() == RankProvider::Unavailable || primaryId.empty() || primaryId.starts_with("Unknown|")) return;
     CustomApiPlayerTarget target;
     if (!TryParseCustomApiTarget(primaryId, target)) {
@@ -100,18 +262,18 @@ void MmrService::Enqueue(const std::string& primaryId, const std::string& name) 
     if (m_queue.EnqueueRoster(primaryId, name, 0)) m_cv.notify_one();
 }
 
-void MmrService::EnqueuePostMatch(MMRRequest req) {
+void MmrService::WorkerState::EnqueuePostMatch(MMRRequest req) {
     req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
     if (m_queue.EnqueuePostMatch(std::move(req))) m_cv.notify_one();
 }
 
-void MmrService::RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay) {
+void MmrService::WorkerState::RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay) {
     --req.retriesRemaining;
     req.notBefore = std::chrono::steady_clock::now() + delay;
     if (m_queue.EnqueuePostMatch(std::move(req))) m_cv.notify_one();
 }
 
-TrackedEnqueueResult MmrService::EnqueueTrackedAccount(const std::string& primaryId, const std::string& name) {
+TrackedEnqueueResult MmrService::WorkerState::EnqueueTrackedAccount(const std::string& primaryId, const std::string& name) {
     if (CurrentRankProvider() == RankProvider::Unavailable) return TrackedEnqueueResult::ProviderUnavailable;
     auto res = m_queue.EnqueueTrackedAccount(primaryId, name);
     if (res == TrackedEnqueueResult::Queued) {
@@ -120,16 +282,16 @@ TrackedEnqueueResult MmrService::EnqueueTrackedAccount(const std::string& primar
     return res;
 }
 
-void MmrService::CancelTrackedAccount(const std::string& primaryId) {
+void MmrService::WorkerState::CancelTrackedAccount(const std::string& primaryId) {
     m_queue.CancelTrackedAccount(primaryId);
 }
 
-void MmrService::SetTrackedAccountSink(TrackedAccountSink sink) {
+void MmrService::WorkerState::SetTrackedAccountSink(TrackedAccountSink sink) {
     std::lock_guard<std::mutex> lock(m_sinkMutex);
     m_trackedSink = std::move(sink);
 }
 
-void MmrService::NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event) {
+void MmrService::WorkerState::NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event) {
     if (!m_queue.IsCurrent(req)) return;
     event.trackedGeneration = req.trackedGeneration;
     TrackedAccountSink sink;
@@ -140,7 +302,7 @@ void MmrService::NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent e
     if (sink) sink(event);
 }
 
-void MmrService::StampDispatch(MMRRequest& req) const {
+void MmrService::WorkerState::StampDispatch(MMRRequest& req) const {
     if (req.reason == MMRRequestReason::TrackedAccount || !m_live) return;
     const auto snapshot = m_live->GetSnapshot();
     req.dispatchSessionGeneration = snapshot->sessionGeneration;
@@ -150,7 +312,7 @@ void MmrService::StampDispatch(MMRRequest& req) const {
     req.localAccount = snapshot->myPrimaryId;
 }
 
-void MmrService::PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile) {
+void MmrService::WorkerState::PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile) {
     if (req.reason == MMRRequestReason::TrackedAccount) {
         const bool hasPlaylist = std::any_of(profile.playlistMMRs.begin(), profile.playlistMMRs.end(),
                                              [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
@@ -177,7 +339,7 @@ void MmrService::PublishProfileResult(const MMRRequest& req, NormalizedProfileRe
     }
 }
 
-CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req) {
+CustomApiFetchResult MmrService::WorkerState::FetchProfileFromCustomApi(const MMRRequest& req) {
     CustomApiPlayerTarget target;
     if (!TryParseCustomApiTarget(req.primaryId, target)) return CustomApiFetchResult::UnusableData;
     if (!m_customProvider) return CustomApiFetchResult::DisabledOrNotReady;
@@ -186,6 +348,7 @@ CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req
     batch.playlistId = PlaylistMetadata::ApiPlaylistId(req.playlist);
     batch.requests.push_back(req);
     auto res = m_customProvider->FetchBatch(batch);
+    if (ShutdownDeadlineReached()) return CustomApiFetchResult::TransientError;
     if (res.httpResult == CustomApiFetchResult::SuccessFinished) {
         for (auto& pr : res.playerResults) {
             if (pr.request.primaryId == req.primaryId &&
@@ -202,7 +365,7 @@ CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req
     return res.httpResult;
 }
 
-void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
+void MmrService::WorkerState::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
     std::erase_if(batch.requests, [this](const MMRRequest& req) { return !m_queue.IsCurrent(req); });
     if (batch.requests.empty()) return;
     if (!m_customProvider) {
@@ -213,6 +376,11 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
     }
 
     auto res = m_customProvider->FetchBatch(batch);
+    if (ShutdownDeadlineReached()) {
+        for (const auto& req : batch.requests)
+            m_queue.Finish(req);
+        return;
+    }
     const auto now = std::chrono::steady_clock::now();
     if (res.httpResult == CustomApiFetchResult::TransientError && res.httpCode == 429) {
         m_queue.SetRateLimitedUntil(now + (res.rateLimitLockout > std::chrono::steady_clock::duration::zero()
@@ -315,7 +483,7 @@ void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
     return;
 }
 
-bool MmrService::FetchProfile(MMRRequest req) {
+bool MmrService::WorkerState::FetchProfile(MMRRequest req) {
     if (!m_queue.IsCurrent(req)) return false;
 
     const ConfigData config = Config::Read();
@@ -324,6 +492,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
 
     if (signedInPrimary) {
         const auto customResult = FetchProfileFromCustomApi(req);
+        if (ShutdownDeadlineReached()) return false;
         if (!m_queue.IsCurrent(req)) return false;
         if (customResult == CustomApiFetchResult::SuccessFinished) return true;
         if (customResult == CustomApiFetchResult::AuthFailure) {
@@ -388,7 +557,7 @@ bool MmrService::FetchProfile(MMRRequest req) {
     return FetchProfileTracker(std::move(req));
 }
 
-bool MmrService::FetchProfileTracker(MMRRequest req) {
+bool MmrService::WorkerState::FetchProfileTracker(MMRRequest req) {
     if (!m_queue.IsCurrent(req)) return false;
     const ConfigData config = Config::Read();
 
@@ -412,6 +581,7 @@ bool MmrService::FetchProfileTracker(MMRRequest req) {
         result.failure = TrackerFetchFailure::Unavailable;
         result.detail = "The rank lookup component is not available.";
     }
+    if (ShutdownDeadlineReached()) return false;
     if ((result.success || (result.transportError == 0 && result.statusCode == 200)) &&
         m_queue.ResetForbidden()) {
         std::cout << "[MmrService] Tracker.gg requests recovered; circuit breaker reset.\n";
@@ -479,7 +649,7 @@ bool MmrService::FetchProfileTracker(MMRRequest req) {
     }
 }
 
-void MmrService::FetchTrackedAccount(const std::string& primaryId, const std::string& name) {
+void MmrService::WorkerState::FetchTrackedAccount(const std::string& primaryId, const std::string& name) {
     uint64_t generation = 0;
     if (m_queue.EnqueueTrackedAccount(primaryId, name, &generation) != TrackedEnqueueResult::Queued) return;
     auto req = m_queue.TakeTrackedAccount(primaryId, generation);
@@ -487,16 +657,16 @@ void MmrService::FetchTrackedAccount(const std::string& primaryId, const std::st
     if (!FetchProfile(*req)) FinishRequest(*req);
 }
 
-bool MmrService::IsCustomApiActiveSource() const {
+bool MmrService::WorkerState::IsCustomApiActiveSource() const {
     const RankProvider p = CurrentRankProvider();
     return p == RankProvider::OmniStatsApi || p == RankProvider::OmniStatsApiWithTrackerFallback;
 }
 
-bool MmrService::IsRateLimited() const {
+bool MmrService::WorkerState::IsRateLimited() const {
     return m_queue.IsRateLimited(std::chrono::steady_clock::now());
 }
 
-MmrServiceDetail::AssembledBatch MmrService::TakeNextCustomApiBatch() {
+MmrServiceDetail::AssembledBatch MmrService::WorkerState::TakeNextCustomApiBatch() {
     const auto now = std::chrono::steady_clock::now();
     const auto reason = m_queue.NextBatchReason(now);
     if (!reason) return {};
@@ -506,34 +676,32 @@ MmrServiceDetail::AssembledBatch MmrService::TakeNextCustomApiBatch() {
     return batch;
 }
 
-std::optional<MMRRequest> MmrService::TakeNextTrackerRequest() {
+std::optional<MMRRequest> MmrService::WorkerState::TakeNextTrackerRequest() {
     auto req = m_queue.PopNext(std::chrono::steady_clock::now());
     if (req) StampDispatch(*req);
     return req;
 }
 
-void MmrService::FinishRequest(const MMRRequest& req) {
+void MmrService::WorkerState::FinishRequest(const MMRRequest& req) {
     m_queue.Finish(req);
     if (req.reason == MMRRequestReason::PostMatch) {
         if (const auto mailbox = m_mailbox.lock()) mailbox->Post(PostMatchResult{req});
     }
 }
 
-void MmrService::WorkerLoop() {
+void MmrService::WorkerState::WorkerLoop() {
     while (m_isRunning) {
         const RankProvider provider = CurrentRankProvider();
         if (provider == RankProvider::Unavailable) {
             std::unique_lock<std::mutex> lock(m_cvMutex);
-            m_cv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
-                return !m_isRunning || CurrentRankProvider() != RankProvider::Unavailable;
-            });
+            if (m_isRunning) m_cv.wait_for(lock, std::chrono::milliseconds(500));
             continue;
         }
 
         const auto now = std::chrono::steady_clock::now();
         if (m_queue.IsRateLimited(now)) {
             std::unique_lock<std::mutex> lock(m_cvMutex);
-            m_cv.wait_until(lock, now + std::chrono::milliseconds(500));
+            if (m_isRunning) m_cv.wait_until(lock, now + std::chrono::milliseconds(500));
             continue;
         }
         if (m_queue.HasReady(MMRRequestReason::PostMatch, now)) {
@@ -549,7 +717,7 @@ void MmrService::WorkerLoop() {
     }
 }
 
-void MmrService::DispatchBatch(RankProvider provider) {
+void MmrService::WorkerState::DispatchBatch(RankProvider provider) {
     const auto now = std::chrono::steady_clock::now();
     const auto reason = m_queue.NextBatchReason(now);
     if (!reason) {
@@ -585,7 +753,7 @@ void MmrService::DispatchBatch(RankProvider provider) {
     if (!batch.requests.empty()) ProcessCustomApiBatch(std::move(batch));
 }
 
-void MmrService::DispatchSingle(RankProvider /*provider*/) {
+void MmrService::WorkerState::DispatchSingle(RankProvider /*provider*/) {
     const auto now = std::chrono::steady_clock::now();
     auto nextReq = m_queue.PopNextPostMatch(now);
     if (!nextReq) {
@@ -605,7 +773,12 @@ void MmrService::DispatchSingle(RankProvider /*provider*/) {
         event.status = TrackedAccountFetchStatus::Fetching;
         NotifyTracked(req, std::move(event));
     }
-    if (!FetchProfile(req)) FinishRequest(req);
+    if (!FetchProfile(req)) {
+        if (ShutdownDeadlineReached())
+            m_queue.Finish(req);
+        else
+            FinishRequest(req);
+    }
     std::unique_lock<std::mutex> lock(m_cvMutex);
     m_cv.wait_for(lock, m_timings.queueSpacing, [this] { return !m_isRunning; });
 }

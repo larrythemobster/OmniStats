@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "network/api/AccountClient.hpp"
 #include "utils/LogRotation.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include "utils/Storage.hpp"
 
 #include <cstdio>
@@ -187,7 +188,8 @@ namespace AppShell {
 
     ProcessSetup::~ProcessSetup() {
         ReleaseSingleInstance();
-        if (m_initialized) {
+        // A detached HTTP worker may still be using libcurl.
+        if (m_initialized && !ShutdownJoin::AnyDetached()) {
             curl_global_cleanup();
         }
     }

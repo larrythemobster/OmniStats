@@ -11,8 +11,7 @@ class ReplayUploaderTestAccess {
   public:
     static void SetTasks(ReplayUploader& uploader, std::function<void()> upload,
                          std::function<bool(int, int)> saveKey) {
-        uploader.m_uploadTaskForTests = std::move(upload);
-        uploader.m_saveReplayKeyForTests = std::move(saveKey);
+        uploader.SetTasksForTests(std::move(upload), std::move(saveKey));
     }
 };
 

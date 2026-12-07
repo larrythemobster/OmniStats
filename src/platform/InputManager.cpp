@@ -3,6 +3,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "ui/UiState.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include "utils/ShutdownJoin.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
 #include <iostream>
@@ -30,7 +31,6 @@ namespace {
     constexpr int GAMEPAD_STICK_RS_RIGHT = 29;
     constexpr int MAX_TRACKED_BUTTONS = 35;
     constexpr auto SDL_INPUT_FLAGS = SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK;
-    constexpr auto STOP_TIMEOUT = std::chrono::seconds(2);
 
     enum class Action : size_t { Overlay,
                                  Cycle,
@@ -76,22 +76,6 @@ namespace {
             return function(args...);
         }
     };
-
-    bool JoinUntil(std::thread& thread, std::chrono::steady_clock::time_point deadline,
-                   const char* name, const CallStatus& status) {
-        if (!thread.joinable()) return true;
-        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now());
-        const DWORD waitMs = remaining.count() > 0 ? static_cast<DWORD>(remaining.count()) : 0;
-        if (WaitForSingleObject(thread.native_handle(), waitMs) == WAIT_OBJECT_0) {
-            thread.join();
-            return true;
-        }
-        std::cout << "[InputManager] " << name << " thread did not stop before the deadline ("
-                  << status.current.load(std::memory_order_relaxed) << "); detaching.\n";
-        thread.detach();
-        return false;
-    }
 
     bool IsRocketLeagueForeground() {
         HWND foreground = GetForegroundWindow();
@@ -405,7 +389,7 @@ void InputManager::StartMessageWindow() {
 InputManager::StopResult InputManager::Stop() {
     if (g_instance == this) g_instance = nullptr;
     if (!m_window) return m_stopResult;
-    const auto deadline = std::chrono::steady_clock::now() + STOP_TIMEOUT;
+    const auto deadline = ShutdownJoin::Deadline();
     Config::SetRevisionNotificationWindow(nullptr);
 
     auto& workers = *m_workers;
@@ -414,8 +398,8 @@ InputManager::StopResult InputManager::Stop() {
     DestroyWindow(m_window);
     m_window = nullptr;
 
-    const bool keyboardStopped = JoinUntil(m_keyboardThread, deadline, "Keyboard", workers.keyboardCall);
-    const bool gamepadStopped = JoinUntil(m_gamepadThread, deadline, "Gamepad", workers.gamepadCall);
+    const bool keyboardStopped = ShutdownJoin::JoinUntil(m_keyboardThread, deadline, "InputManager: keyboard", &workers.keyboardCall.current);
+    const bool gamepadStopped = ShutdownJoin::JoinUntil(m_gamepadThread, deadline, "InputManager: gamepad", &workers.gamepadCall.current);
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
     workers.Unhook();
 #endif

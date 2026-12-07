@@ -89,9 +89,7 @@ class RemoteConfig {
     bool FetchOnce();
 
     RemoteConfigData GetSnapshot() const;
-    uint64_t Version() const noexcept {
-        return m_version.load(std::memory_order_acquire);
-    }
+    uint64_t Version() const noexcept;
 
     bool IsBelowMinSupportedVersion(std::string_view currentVersion = {}) const;
 
@@ -107,32 +105,9 @@ class RemoteConfig {
     void ResetForTests();
 
   private:
-    void WorkerLoop();
-    int64_t NowUnix() const;
-    std::string CacheFilePath() const;
-    std::string DismissedFilePath() const;
-    bool LoadCachedConfigLocked(RemoteConfigData& outConfig, int64_t& outFetchedAt) const;
-    void SaveCachedConfigLocked(const RemoteConfigData& config, int64_t fetchedAt) const;
-    void LoadDismissedLocked();
-    void SaveDismissedLocked() const;
-
-    mutable std::mutex m_mutex;
-    std::function<void(const RemoteConfigData&)> m_snapshotCallback;
-    RemoteConfigData m_snapshot;
-    int64_t m_lastFetchedAt = 0;
-    bool m_hasCachedSnapshot = false;
-    std::unordered_set<std::string> m_dismissedIds;
-    bool m_dismissedLoaded = false;
-    std::atomic<uint64_t> m_version{1};
-
-    ClockFn m_clock;
-    std::string m_cacheFileOverride;
-    std::string m_dismissedFileOverride;
-
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
     const bool m_enableWorker;
-    std::mutex m_workerMutex;
-    std::condition_variable m_workerCv;
     std::jthread m_workerThread;
-    std::atomic<bool> m_running{false};
-    std::atomic<bool> m_stopRequested{false};
+    bool m_detached = false;
 };

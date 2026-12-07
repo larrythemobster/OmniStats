@@ -104,7 +104,7 @@ class DeviceAuthFlow {
 
   private:
     void SetPollError(const std::string& message, bool clearPublicCode);
-    bool SleepInterruptible(int seconds);
+    bool SleepInterruptible(int seconds, const std::function<bool()>& shouldAbort);
     void OpenUrl(const std::string& url);
 
     mutable std::mutex m_mutex;

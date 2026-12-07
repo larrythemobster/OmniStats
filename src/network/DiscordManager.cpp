@@ -1,6 +1,7 @@
 #include "DiscordManager.hpp"
 #include "core/config/Config.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include "utils/ShutdownJoin.hpp"
 
 #define DISCORDPP_IMPLEMENTATION
 #include <discordpp.h>
@@ -11,8 +12,21 @@
 
 static constexpr uint64_t DISCORD_APP_ID = 1501709499168194590ULL;
 
+struct DiscordManager::WorkerState {
+    void CallbackThread();
+    void ApplyPresence(const DiscordPresenceSnapshot& snapshot);
+
+    std::unique_ptr<discordpp::Client> m_client;
+    std::atomic<bool> m_running{false};
+    std::atomic<bool> m_dirty{false};
+    std::mutex m_snapshotMutex;
+    std::condition_variable m_cv;
+    DiscordPresenceSnapshot m_latestSnapshot;
+    DiscordActivityClock m_activityClock;
+};
+
 DiscordManager::DiscordManager(std::shared_ptr<TelemetryManager> telemetry)
-    : m_telemetry(std::move(telemetry)) {}
+    : m_state(std::make_shared<WorkerState>()), m_telemetry(std::move(telemetry)) {}
 
 DiscordManager::~DiscordManager() {
     Shutdown();
@@ -20,20 +34,22 @@ DiscordManager::~DiscordManager() {
 
 void DiscordManager::Initialize() {
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::DiscordRpcEnabled);
-    if (m_running.exchange(true)) return;
-    m_worker = std::jthread(&DiscordManager::CallbackThread, this);
+    if (m_detached || m_state->m_running.exchange(true)) return;
+    m_worker = std::jthread([state = m_state] { state->CallbackThread(); });
 }
 
 void DiscordManager::Shutdown() {
-    m_running = false;
-    m_cv.notify_all();
-    if (m_worker.joinable()) {
-        m_worker.join();
+    {
+        std::lock_guard lock(m_state->m_snapshotMutex);
+        m_state->m_running = false;
     }
-    m_activityClock.Reset();
+    m_state->m_cv.notify_all();
+    if (!ShutdownJoin::JoinUntil(m_worker, ShutdownJoin::Deadline(), "Discord")) {
+        m_detached = true;
+    }
 }
 
-void DiscordManager::CallbackThread() {
+void DiscordManager::WorkerState::CallbackThread() {
     m_client = std::make_unique<discordpp::Client>();
     // Desktop Rich Presence uses local IPC without OAuth or Client::Connect.
     m_client->SetApplicationId(DISCORD_APP_ID);
@@ -63,19 +79,20 @@ void DiscordManager::CallbackThread() {
     m_client->ClearRichPresence();
     discordpp::RunCallbacks();
     m_client.reset();
+    m_activityClock.Reset();
     std::cout << "[Discord] Social SDK stopped.\n";
 }
 
 void DiscordManager::PushPresenceUpdate(const DiscordPresenceSnapshot& snapshot) {
     {
-        std::lock_guard<std::mutex> lock(m_snapshotMutex);
-        m_latestSnapshot = snapshot;
-        m_dirty = true;
+        std::lock_guard<std::mutex> lock(m_state->m_snapshotMutex);
+        m_state->m_latestSnapshot = snapshot;
+        m_state->m_dirty = true;
     }
-    m_cv.notify_one();
+    m_state->m_cv.notify_one();
 }
 
-void DiscordManager::ApplyPresence(const DiscordPresenceSnapshot& snapshot) {
+void DiscordManager::WorkerState::ApplyPresence(const DiscordPresenceSnapshot& snapshot) {
     if (!m_client) return;
 
     ConfigData conf = Config::Read();

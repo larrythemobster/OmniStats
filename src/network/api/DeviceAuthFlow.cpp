@@ -107,10 +107,11 @@ int64_t DeviceAuthFlow::NowUnix() const {
     return static_cast<int64_t>(std::time(nullptr));
 }
 
-bool DeviceAuthFlow::SleepInterruptible(int seconds) {
+bool DeviceAuthFlow::SleepInterruptible(int seconds, const std::function<bool()>& shouldAbort) {
     if (m_sleep) return m_sleep(seconds);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
     while (std::chrono::steady_clock::now() < deadline) {
+        if (shouldAbort && shouldAbort()) return false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_cancelRequested) return false;
@@ -160,6 +161,7 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
     omniReq.shouldAbort = std::move(shouldAbort);
 
     const OmniNet::Response resp = OmniNet::Send(omniReq);
+    if (omniReq.shouldAbort && omniReq.shouldAbort()) return result;
     if (resp.updateRequired) {
         result.errorCode = "update_required";
         result.errorMessage = "This version of OmniStats is out of date. Update to sign in.";
@@ -282,6 +284,10 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
     omniReq.shouldAbort = shouldAbort;
 
     const OmniNet::Response resp = OmniNet::Send(omniReq);
+    if (shouldAbort && shouldAbort()) {
+        result.outcome = PollOutcome::Cancelled;
+        return result;
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -407,7 +413,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollToken(DeviceIdentity& identity,
         if (expiresAtUnix > 0 && now >= expiresAtUnix) {
             return PollTokenOnce(identity, tokenStore, shouldAbort);
         }
-        if (!SleepInterruptible(sleepSeconds)) {
+        if ((shouldAbort && shouldAbort()) || !SleepInterruptible(sleepSeconds, shouldAbort)) {
             PollResult cancelled;
             cancelled.outcome = PollOutcome::Cancelled;
             return cancelled;

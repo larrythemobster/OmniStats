@@ -1,4 +1,5 @@
 #include "ui/window/TrayIcon.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include "core/config/Config.hpp"
 #include <shellapi.h>
 #include <gdiplus.h>
@@ -44,72 +45,89 @@ HICON LoadAppIcon(int width, int height) {
 #define ID_TRAY_HISTORY 1004
 #define ID_TRAY_ACCOUNTS 1005
 #define WM_TRAY_NOTIFY (WM_APP + 4)
-TrayIcon::TrayIcon(HWND mainHwnd) : m_mainHwnd(mainHwnd) {}
+struct TrayIcon::WorkerState {
+    explicit WorkerState(HWND mainHwnd) : m_mainHwnd(mainHwnd) {}
+    void ThreadFunc();
+    void AddIcon(HWND hwnd);
+    void RemoveIcon();
+    HICON LoadIconFromPNG(bool& owned);
+    HWND m_mainHwnd;
+    HWND m_hWnd = nullptr;
+    DWORD m_threadId = 0;
+    bool m_startupComplete = false;
+    bool m_shutdownRequested = false;
+    std::mutex m_startupMutex;
+    std::condition_variable m_startupCv;
+
+    NOTIFYICONDATAW m_nid = {};
+    HICON m_appIcon = nullptr;
+    bool m_appIconOwned = false;
+    ULONG_PTR m_gdiplusToken = 0;
+    std::mutex m_notificationMutex;
+    std::wstring m_notificationTitle;
+    std::wstring m_notificationText;
+
+    bool IsStopping() {
+        std::lock_guard lock(m_startupMutex);
+        return m_shutdownRequested;
+    }
+
+    void PostToMainWindow(UINT msg) {
+        std::lock_guard lock(m_startupMutex);
+        if (!m_shutdownRequested && m_mainHwnd) PostMessageW(m_mainHwnd, msg, 0, 0);
+    }
+};
+
+TrayIcon::TrayIcon(HWND mainHwnd) : m_state(std::make_shared<WorkerState>(mainHwnd)) {}
 
 TrayIcon::~TrayIcon() {
     Shutdown();
 }
 
 bool TrayIcon::Initialize() {
+    if (m_thread.joinable() || m_detached) return false;
     {
-        std::lock_guard<std::mutex> lock(m_startupMutex);
-        m_startupComplete = false;
-        m_shutdownRequested = false;
+        std::lock_guard lock(m_state->m_startupMutex);
+        m_state->m_startupComplete = false;
+        m_state->m_shutdownRequested = false;
     }
-    m_thread = std::thread(&TrayIcon::ThreadFunc, this);
-    {
-        std::unique_lock<std::mutex> lock(m_startupMutex);
-        m_startupCv.wait_for(lock, std::chrono::seconds(2), [this]() { return m_startupComplete; });
-    }
-    m_initialized = true;
-    {
-        std::lock_guard<std::mutex> lock(m_startupMutex);
-        return m_hWnd != nullptr;
-    }
+    m_thread = std::thread([state = m_state] { state->ThreadFunc(); });
+    std::unique_lock lock(m_state->m_startupMutex);
+    m_state->m_startupCv.wait_for(lock, std::chrono::seconds(2), [this] { return m_state->m_startupComplete; });
+    return m_state->m_hWnd != nullptr;
 }
 
 void TrayIcon::Shutdown() {
-    HWND hwnd = nullptr;
-    DWORD threadId = 0;
+    if (!m_thread.joinable()) return;
+    const auto deadline = ShutdownJoin::Deadline();
     {
-        std::unique_lock<std::mutex> lock(m_startupMutex);
-        m_shutdownRequested = true;
-        if (m_thread.joinable() && !m_startupComplete) {
-            m_startupCv.wait_for(lock, std::chrono::seconds(2), [this]() { return m_startupComplete; });
+        std::lock_guard lock(m_state->m_startupMutex);
+        m_state->m_shutdownRequested = true;
+        if (const HWND hwnd = m_state->m_hWnd) {
+            PostMessageW(hwnd, WM_CANCELMODE, 0, 0);
+            if (!PostMessageW(hwnd, WM_CLOSE, 0, 0)) PostThreadMessageW(m_state->m_threadId, WM_QUIT, 0, 0);
         }
-        hwnd = m_hWnd;
-        threadId = m_threadId;
     }
-
-    if (hwnd) {
-        if (!PostMessageW(hwnd, WM_CLOSE, 0, 0) && threadId != 0) {
-            PostThreadMessageW(threadId, WM_QUIT, 0, 0);
-        }
-    } else if (threadId != 0) {
-        PostThreadMessageW(threadId, WM_QUIT, 0, 0);
-    }
-    if (m_thread.joinable()) {
-        m_thread.join();
-    }
-    m_initialized = false;
+    m_detached = !ShutdownJoin::JoinUntil(m_thread, deadline, "TrayIcon");
 }
 
 void TrayIcon::ShowNotification(std::wstring title, std::wstring text) {
     HWND hwnd = nullptr;
     {
-        std::lock_guard<std::mutex> lock(m_startupMutex);
-        hwnd = m_hWnd;
+        std::lock_guard<std::mutex> lock(m_state->m_startupMutex);
+        if (m_state->m_shutdownRequested) return;
+        hwnd = m_state->m_hWnd;
     }
     if (!hwnd) return;
     {
-        std::lock_guard<std::mutex> lock(m_notificationMutex);
-        m_notificationTitle = std::move(title);
-        m_notificationText = std::move(text);
+        std::lock_guard<std::mutex> lock(m_state->m_notificationMutex);
+        m_state->m_notificationTitle = std::move(title);
+        m_state->m_notificationText = std::move(text);
     }
     PostMessageW(hwnd, WM_TRAY_NOTIFY, 0, 0);
 }
 
-HICON TrayIcon::LoadIconFromPNG(bool& owned) {
+HICON TrayIcon::WorkerState::LoadIconFromPNG(bool& owned) {
     owned = false;
     Gdiplus::GdiplusStartupInput startupInput;
     if (Gdiplus::GdiplusStartup(&m_gdiplusToken, &startupInput, nullptr) != Gdiplus::Ok) {
@@ -176,7 +194,7 @@ HICON TrayIcon::LoadIconFromPNG(bool& owned) {
     return hIcon ? hIcon : LoadIcon(NULL, IDI_APPLICATION);
 }
 
-void TrayIcon::AddIcon(HWND hwnd) {
+void TrayIcon::WorkerState::AddIcon(HWND hwnd) {
     if (!m_appIcon) m_appIcon = LoadIconFromPNG(m_appIconOwned);
 
     memset(&m_nid, 0, sizeof(NOTIFYICONDATAW));
@@ -201,7 +219,7 @@ void TrayIcon::AddIcon(HWND hwnd) {
     }
 }
 
-void TrayIcon::RemoveIcon() {
+void TrayIcon::WorkerState::RemoveIcon() {
     Shell_NotifyIconW(NIM_DELETE, &m_nid);
     if (m_appIcon && m_appIconOwned) {
         DestroyIcon(m_appIcon);
@@ -214,7 +232,7 @@ void TrayIcon::RemoveIcon() {
     }
 }
 
-void TrayIcon::ThreadFunc() {
+void TrayIcon::WorkerState::ThreadFunc() {
     {
         std::lock_guard<std::mutex> lock(m_startupMutex);
         m_threadId = GetCurrentThreadId();
@@ -226,13 +244,15 @@ void TrayIcon::ThreadFunc() {
     wcx.lpfnWndProc = [](HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
         static UINT taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
         if (msg == taskbarCreatedMsg) {
-            TrayIcon* self = reinterpret_cast<TrayIcon*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
-            if (self) self->AddIcon(hWnd);
+            auto* self = reinterpret_cast<WorkerState*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
+            if (self && !self->IsStopping()) self->AddIcon(hWnd);
             return 0;
         }
 
         switch (msg) {
         case WM_TRAYICON: {
+            auto* self = reinterpret_cast<WorkerState*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
+            if (!self || self->IsStopping()) return 0;
             UINT event = LOWORD(lParam);
             if (event == WM_RBUTTONUP || event == WM_CONTEXTMENU || event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK || event == 0x0400 /*NIN_SELECT*/) {
                 POINT pt{};
@@ -266,32 +286,29 @@ void TrayIcon::ThreadFunc() {
                 DestroyMenu(hMenu);
                 PostMessageW(hWnd, WM_NULL, 0, 0);
 
-                TrayIcon* self = reinterpret_cast<TrayIcon*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
-                if (cmd == ID_TRAY_EXIT) {
-                    if (self && self->m_mainHwnd) {
-                        if (!PostMessageW(self->m_mainHwnd, WM_CLOSE, 0, 0)) {
-                            std::cout << "[Tray] Failed to post close message. Error=" << GetLastError() << "\n";
-                        }
-                    }
-                } else if (cmd == ID_TRAY_TOGGLE_MODE) {
-                    if (self && self->m_mainHwnd) {
-                        if (!PostMessageW(self->m_mainHwnd, WM_TOGGLE_MODE, 0, 0)) {
-                            std::cout << "[Tray] Failed to post toggle message. Error=" << GetLastError() << "\n";
-                        }
-                    }
-                } else if (cmd == ID_TRAY_INSIGHTS) {
-                    if (self && self->m_mainHwnd) PostMessageW(self->m_mainHwnd, WM_OPEN_INSIGHTS, 0, 0);
-                } else if (cmd == ID_TRAY_HISTORY) {
-                    if (self && self->m_mainHwnd) PostMessageW(self->m_mainHwnd, WM_OPEN_HISTORY, 0, 0);
-                } else if (cmd == ID_TRAY_ACCOUNTS) {
-                    if (self && self->m_mainHwnd) PostMessageW(self->m_mainHwnd, WM_OPEN_ACCOUNTS, 0, 0);
+                switch (cmd) {
+                case ID_TRAY_EXIT:
+                    self->PostToMainWindow(WM_CLOSE);
+                    break;
+                case ID_TRAY_TOGGLE_MODE:
+                    self->PostToMainWindow(WM_TOGGLE_MODE);
+                    break;
+                case ID_TRAY_INSIGHTS:
+                    self->PostToMainWindow(WM_OPEN_INSIGHTS);
+                    break;
+                case ID_TRAY_HISTORY:
+                    self->PostToMainWindow(WM_OPEN_HISTORY);
+                    break;
+                case ID_TRAY_ACCOUNTS:
+                    self->PostToMainWindow(WM_OPEN_ACCOUNTS);
+                    break;
                 }
             }
             return 0;
         }
         case WM_TRAY_NOTIFY: {
-            TrayIcon* self = reinterpret_cast<TrayIcon*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
-            if (!self) return 0;
+            auto* self = reinterpret_cast<WorkerState*>(GetWindowLongPtrW(hWnd, GWLP_USERDATA));
+            if (!self || self->IsStopping()) return 0;
             NOTIFYICONDATAW nid = self->m_nid;
             nid.uFlags = NIF_INFO;
             nid.dwInfoFlags = NIIF_WARNING;
@@ -368,10 +385,11 @@ void TrayIcon::ThreadFunc() {
     }
 
     MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0)) {
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    if (IsWindow(hwnd)) DestroyWindow(hwnd);
 
     RemoveIcon();
     {

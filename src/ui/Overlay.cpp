@@ -496,9 +496,14 @@ void Overlay::ShutdownBackgroundTasks() {
     if (m_rmlUi) {
         m_rmlUi->ShutdownBackgroundTasks();
     }
+    if (m_trayIcon) {
+        m_trayIcon->Shutdown();
+        m_trayIcon.reset();
+    }
 }
 
 void Overlay::Shutdown() {
+    ShutdownBackgroundTasks();
     if (m_timerPeriodSet) {
         timeEndPeriod(1);
         m_timerPeriodSet = false;
@@ -510,10 +515,6 @@ void Overlay::Shutdown() {
     if (m_rmlUi) {
         m_rmlUi->Shutdown();
         m_rmlUi.reset();
-    }
-    if (m_trayIcon) {
-        m_trayIcon->Shutdown();
-        m_trayIcon.reset();
     }
     if (m_d3d11) {
         m_d3d11->Shutdown();

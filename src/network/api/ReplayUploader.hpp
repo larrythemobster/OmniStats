@@ -64,34 +64,13 @@ class ReplayUploader {
     void Stop();
 
   private:
-    void WorkerLoop();
-    void UploadLoop();
-    void PublishUploadState();
-    bool IsFileReady(const std::string& path);
-    void CheckAndSaveReplay();
-    void ScanReplayDirectories(const std::vector<std::string>& targetDirs, bool initialScan);
-    void ProcessPendingUploads();
-    void UploadReplayRecord(int64_t id, const std::string& path, const std::string& matchGuid, int currentAttempts);
+    struct WorkerState;
+    void SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey);
 
     friend class ReplayUploaderTestAccess;
 
+    std::shared_ptr<WorkerState> m_state;
     std::jthread m_worker;
     std::jthread m_uploadWorker;
-    std::atomic<bool> m_running{false};
-    std::mutex m_mutex;
-    std::condition_variable m_cv;
-    std::function<void()> m_uploadTaskForTests;
-    std::function<bool(int, int)> m_saveReplayKeyForTests;
-
-    std::shared_ptr<const LiveMatchStore> m_live;
-    std::shared_ptr<UiStatus> m_status;
-    std::shared_ptr<DatabaseManager> m_db;
-
-    std::shared_ptr<TelemetryManager> m_telemetry;
-    std::string m_lastSavedGuid;
-    std::string m_pendingSaveGuid;
-    std::chrono::steady_clock::time_point m_pendingSaveSince{};
-
-    std::string m_expectingReplayGuid;
-    std::optional<std::chrono::steady_clock::time_point> m_expectingReplayUntil;
+    bool m_detached = false;
 };

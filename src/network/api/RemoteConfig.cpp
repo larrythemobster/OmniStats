@@ -1,4 +1,5 @@
 #include "network/api/RemoteConfig.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include "network/api/AccountClient.hpp"
 #include "core/config/AppVersion.hpp"
 #include "utils/Storage.hpp"
@@ -100,7 +101,48 @@ namespace {
 
 } // namespace
 
-RemoteConfig::RemoteConfig(bool enableWorker) : m_enableWorker(enableWorker) {}
+struct RemoteConfig::WorkerState {
+    void LoadInitialSnapshot();
+    bool FetchOnce(bool worker);
+    void SetSnapshotCallback(std::function<void(const RemoteConfigData&)> callback);
+    RemoteConfigData GetSnapshot() const;
+    bool IsBelowMinSupportedVersion(std::string_view currentVersion) const;
+    std::vector<RemoteAnnouncement> ActiveAnnouncements(int64_t nowUnix) const;
+    void DismissAnnouncement(const std::string& id);
+    bool IsAnnouncementDismissed(const std::string& id) const;
+    void ClearDismissedAnnouncements();
+    void SetClockForTests(ClockFn clockFn);
+    void SetCacheFilePathForTests(std::string path);
+    void SetDismissedFilePathForTests(std::string path);
+    void SetSnapshotForTests(const RemoteConfigData& data);
+    void WorkerLoop();
+    int64_t NowUnix() const;
+    std::string CacheFilePath() const;
+    std::string DismissedFilePath() const;
+    bool LoadCachedConfigLocked(RemoteConfigData& outConfig, int64_t& outFetchedAt) const;
+    void SaveCachedConfigLocked(const RemoteConfigData& config, int64_t fetchedAt) const;
+    void LoadDismissedLocked() const;
+    void SaveDismissedLocked() const;
+
+    mutable std::mutex m_mutex;
+    std::function<void(const RemoteConfigData&)> m_snapshotCallback;
+    RemoteConfigData m_snapshot;
+    int64_t m_lastFetchedAt = 0;
+    bool m_hasCachedSnapshot = false;
+    mutable std::unordered_set<std::string> m_dismissedIds;
+    mutable bool m_dismissedLoaded = false;
+    std::atomic<uint64_t> m_version{1};
+    ClockFn m_clock;
+    std::string m_cacheFileOverride;
+    std::string m_dismissedFileOverride;
+
+    std::mutex m_workerMutex;
+    std::condition_variable m_workerCv;
+    std::atomic<bool> m_stopRequested{false};
+};
+
+RemoteConfig::RemoteConfig(bool enableWorker)
+    : m_state(std::make_shared<WorkerState>()), m_enableWorker(enableWorker) {}
 
 RemoteConfig::~RemoteConfig() {
     Shutdown();
@@ -417,12 +459,12 @@ std::vector<RemoteAnnouncement> RemoteConfig::FilterActiveAnnouncements(
     return result;
 }
 
-void RemoteConfig::SetSnapshotCallback(std::function<void(const RemoteConfigData&)> callback) {
+void RemoteConfig::WorkerState::SetSnapshotCallback(std::function<void(const RemoteConfigData&)> callback) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshotCallback = std::move(callback);
 }
 
-void RemoteConfig::Start() {
+void RemoteConfig::WorkerState::LoadInitialSnapshot() {
     RemoteConfigData snapshot;
     std::function<void(const RemoteConfigData&)> callback;
     {
@@ -442,28 +484,82 @@ void RemoteConfig::Start() {
         }
     }
     if (callback) callback(snapshot);
+}
 
+void RemoteConfig::SetSnapshotCallback(std::function<void(const RemoteConfigData&)> callback) {
+    m_state->SetSnapshotCallback(std::move(callback));
+}
+
+RemoteConfigData RemoteConfig::GetSnapshot() const {
+    return m_state->GetSnapshot();
+}
+
+bool RemoteConfig::IsBelowMinSupportedVersion(std::string_view currentVersion) const {
+    return m_state->IsBelowMinSupportedVersion(currentVersion);
+}
+
+std::vector<RemoteAnnouncement> RemoteConfig::ActiveAnnouncements(int64_t nowUnix) const {
+    return m_state->ActiveAnnouncements(nowUnix);
+}
+
+void RemoteConfig::DismissAnnouncement(const std::string& id) {
+    m_state->DismissAnnouncement(id);
+}
+
+bool RemoteConfig::IsAnnouncementDismissed(const std::string& id) const {
+    return m_state->IsAnnouncementDismissed(id);
+}
+
+void RemoteConfig::ClearDismissedAnnouncements() {
+    m_state->ClearDismissedAnnouncements();
+}
+
+void RemoteConfig::SetClockForTests(ClockFn clockFn) {
+    m_state->SetClockForTests(std::move(clockFn));
+}
+
+void RemoteConfig::SetCacheFilePathForTests(std::string path) {
+    m_state->SetCacheFilePathForTests(std::move(path));
+}
+
+void RemoteConfig::SetDismissedFilePathForTests(std::string path) {
+    m_state->SetDismissedFilePathForTests(std::move(path));
+}
+
+void RemoteConfig::SetSnapshotForTests(const RemoteConfigData& data) {
+    m_state->SetSnapshotForTests(data);
+}
+
+uint64_t RemoteConfig::Version() const noexcept {
+    return m_state->m_version.load(std::memory_order_acquire);
+}
+
+bool RemoteConfig::FetchOnce() {
+    return m_state->FetchOnce(false);
+}
+
+void RemoteConfig::Start() {
+    if (m_workerThread.joinable() || m_detached) return;
+    m_state->LoadInitialSnapshot();
     if (!m_enableWorker) return;
-
-    std::lock_guard<std::mutex> workerLock(m_workerMutex);
-    if (m_running.load(std::memory_order_relaxed)) return;
-    m_stopRequested.store(false, std::memory_order_relaxed);
-    m_running.store(true, std::memory_order_relaxed);
-    m_workerThread = std::jthread(&RemoteConfig::WorkerLoop, this);
+    m_state->m_stopRequested.store(false, std::memory_order_relaxed);
+    m_workerThread = std::jthread([state = m_state] { state->WorkerLoop(); });
 }
 
 void RemoteConfig::Shutdown() {
-    m_stopRequested.store(true, std::memory_order_relaxed);
-    m_workerCv.notify_all();
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
+    {
+        std::lock_guard lock(m_state->m_workerMutex);
+        m_state->m_stopRequested.store(true, std::memory_order_relaxed);
     }
-    m_running.store(false, std::memory_order_relaxed);
+    m_state->m_workerCv.notify_all();
+    if (!ShutdownJoin::JoinUntil(m_workerThread, ShutdownJoin::Deadline(), "RemoteConfig")) {
+        m_detached = true;
+    }
 }
 
-void RemoteConfig::WorkerLoop() {
+void RemoteConfig::WorkerState::WorkerLoop() {
     while (!m_stopRequested.load(std::memory_order_relaxed)) {
-        (void)FetchOnce();
+        (void)FetchOnce(true);
         if (m_stopRequested.load(std::memory_order_relaxed)) break;
 
         int ttlSeconds = kDefaultTtlSeconds;
@@ -479,16 +575,17 @@ void RemoteConfig::WorkerLoop() {
     }
 }
 
-bool RemoteConfig::FetchOnce() {
+bool RemoteConfig::WorkerState::FetchOnce(bool worker) {
     if (!OmniNet::Available()) {
         return false;
     }
 
     OmniNet::Request req;
     req.op = OmniNet::Op::ClientConfig;
-    req.shouldAbort = [this]() { return m_stopRequested.load(std::memory_order_relaxed); };
+    if (worker) req.shouldAbort = [this]() { return m_stopRequested.load(std::memory_order_relaxed); };
 
     const OmniNet::Response resp = OmniNet::Send(req);
+    if (worker && m_stopRequested.load(std::memory_order_relaxed)) return false;
     const int64_t now = NowUnix();
 
     RemoteConfigData parsed;
@@ -539,27 +636,27 @@ bool RemoteConfig::FetchOnce() {
     return false;
 }
 
-RemoteConfigData RemoteConfig::GetSnapshot() const {
+RemoteConfigData RemoteConfig::WorkerState::GetSnapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_snapshot;
 }
 
-bool RemoteConfig::IsBelowMinSupportedVersion(std::string_view currentVersion) const {
+bool RemoteConfig::WorkerState::IsBelowMinSupportedVersion(std::string_view currentVersion) const {
     const std::string_view effectiveVersion = currentVersion.empty() ? std::string_view(AppVersion::Current) : currentVersion;
     std::lock_guard<std::mutex> lock(m_mutex);
     return IsVersionBelowMinimum(effectiveVersion, m_snapshot.min_supported_version);
 }
 
-std::vector<RemoteAnnouncement> RemoteConfig::ActiveAnnouncements(int64_t nowUnix) const {
+std::vector<RemoteAnnouncement> RemoteConfig::WorkerState::ActiveAnnouncements(int64_t nowUnix) const {
     const int64_t effectiveNow = nowUnix > 0 ? nowUnix : NowUnix();
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_dismissedLoaded) {
-        const_cast<RemoteConfig*>(this)->LoadDismissedLocked();
+        LoadDismissedLocked();
     }
     return FilterActiveAnnouncements(m_snapshot.announcements, m_dismissedIds, effectiveNow);
 }
 
-void RemoteConfig::DismissAnnouncement(const std::string& id) {
+void RemoteConfig::WorkerState::DismissAnnouncement(const std::string& id) {
     if (id.empty() || id.size() > 64) return;
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_dismissedLoaded) {
@@ -574,15 +671,15 @@ void RemoteConfig::DismissAnnouncement(const std::string& id) {
     }
 }
 
-bool RemoteConfig::IsAnnouncementDismissed(const std::string& id) const {
+bool RemoteConfig::WorkerState::IsAnnouncementDismissed(const std::string& id) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (!m_dismissedLoaded) {
-        const_cast<RemoteConfig*>(this)->LoadDismissedLocked();
+        LoadDismissedLocked();
     }
     return m_dismissedIds.count(id) != 0;
 }
 
-void RemoteConfig::ClearDismissedAnnouncements() {
+void RemoteConfig::WorkerState::ClearDismissedAnnouncements() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_dismissedIds.clear();
     m_dismissedLoaded = true;
@@ -590,28 +687,28 @@ void RemoteConfig::ClearDismissedAnnouncements() {
     m_version.fetch_add(1, std::memory_order_release);
 }
 
-int64_t RemoteConfig::NowUnix() const {
+int64_t RemoteConfig::WorkerState::NowUnix() const {
     if (m_clock) {
         return m_clock();
     }
     return static_cast<int64_t>(std::time(nullptr));
 }
 
-std::string RemoteConfig::CacheFilePath() const {
+std::string RemoteConfig::WorkerState::CacheFilePath() const {
     if (!m_cacheFileOverride.empty()) {
         return m_cacheFileOverride;
     }
     return Storage::GetDataDirectory() + "remote_config_cache.json";
 }
 
-std::string RemoteConfig::DismissedFilePath() const {
+std::string RemoteConfig::WorkerState::DismissedFilePath() const {
     if (!m_dismissedFileOverride.empty()) {
         return m_dismissedFileOverride;
     }
     return Storage::GetDataDirectory() + "remote_config_dismissed.json";
 }
 
-bool RemoteConfig::LoadCachedConfigLocked(RemoteConfigData& outConfig, int64_t& outFetchedAt) const {
+bool RemoteConfig::WorkerState::LoadCachedConfigLocked(RemoteConfigData& outConfig, int64_t& outFetchedAt) const {
     outFetchedAt = 0;
     const std::string path = CacheFilePath();
     std::error_code ec;
@@ -641,7 +738,7 @@ bool RemoteConfig::LoadCachedConfigLocked(RemoteConfigData& outConfig, int64_t& 
     }
 }
 
-void RemoteConfig::SaveCachedConfigLocked(const RemoteConfigData& config, int64_t fetchedAt) const {
+void RemoteConfig::WorkerState::SaveCachedConfigLocked(const RemoteConfigData& config, int64_t fetchedAt) const {
     try {
         Storage::InitializeEnvironment();
         const std::string path = CacheFilePath();
@@ -658,7 +755,7 @@ void RemoteConfig::SaveCachedConfigLocked(const RemoteConfigData& config, int64_
     }
 }
 
-void RemoteConfig::LoadDismissedLocked() {
+void RemoteConfig::WorkerState::LoadDismissedLocked() const {
     m_dismissedLoaded = true;
     m_dismissedIds.clear();
     const std::string path = DismissedFilePath();
@@ -685,7 +782,7 @@ void RemoteConfig::LoadDismissedLocked() {
     }
 }
 
-void RemoteConfig::SaveDismissedLocked() const {
+void RemoteConfig::WorkerState::SaveDismissedLocked() const {
     try {
         Storage::InitializeEnvironment();
         const std::string path = DismissedFilePath();
@@ -704,23 +801,23 @@ void RemoteConfig::SaveDismissedLocked() const {
     }
 }
 
-void RemoteConfig::SetClockForTests(ClockFn clockFn) {
+void RemoteConfig::WorkerState::SetClockForTests(ClockFn clockFn) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_clock = std::move(clockFn);
 }
 
-void RemoteConfig::SetCacheFilePathForTests(std::string path) {
+void RemoteConfig::WorkerState::SetCacheFilePathForTests(std::string path) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_cacheFileOverride = std::move(path);
 }
 
-void RemoteConfig::SetDismissedFilePathForTests(std::string path) {
+void RemoteConfig::WorkerState::SetDismissedFilePathForTests(std::string path) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_dismissedFileOverride = std::move(path);
     m_dismissedLoaded = false;
 }
 
-void RemoteConfig::SetSnapshotForTests(const RemoteConfigData& data) {
+void RemoteConfig::WorkerState::SetSnapshotForTests(const RemoteConfigData& data) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_snapshot = data;
     m_hasCachedSnapshot = true;
@@ -730,14 +827,15 @@ void RemoteConfig::SetSnapshotForTests(const RemoteConfigData& data) {
 
 void RemoteConfig::ResetForTests() {
     Shutdown();
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_snapshot = RemoteConfigData{};
-    m_lastFetchedAt = 0;
-    m_hasCachedSnapshot = false;
-    m_dismissedIds.clear();
-    m_dismissedLoaded = false;
-    m_clock = nullptr;
-    m_cacheFileOverride.clear();
-    m_dismissedFileOverride.clear();
-    m_version.fetch_add(1, std::memory_order_release);
+    if (m_detached) return;
+    std::lock_guard<std::mutex> lock(m_state->m_mutex);
+    m_state->m_snapshot = RemoteConfigData{};
+    m_state->m_lastFetchedAt = 0;
+    m_state->m_hasCachedSnapshot = false;
+    m_state->m_dismissedIds.clear();
+    m_state->m_dismissedLoaded = false;
+    m_state->m_clock = nullptr;
+    m_state->m_cacheFileOverride.clear();
+    m_state->m_dismissedFileOverride.clear();
+    m_state->m_version.fetch_add(1, std::memory_order_release);
 }

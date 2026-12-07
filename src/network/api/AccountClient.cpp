@@ -4,6 +4,7 @@
 #include "core/config/AppVersion.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include "utils/ShutdownJoin.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -11,7 +12,25 @@
 #include <ctime>
 #include <iostream>
 
-AccountClient::AccountClient() {
+struct AccountClient::WorkerState {
+    StartAuthResult StartAuthorization();
+    PollResult PollToken();
+    void OpenVerificationBrowser();
+    bool SendLogoutRequest(const std::string& refreshToken);
+    bool ExchangeAPIKey(uint64_t generation);
+    void WorkerLoop();
+
+    DeviceIdentity m_identity;
+    DeviceAuthFlow m_authFlow;
+    TokenStore m_tokenStore;
+    std::mutex m_workerMutex;
+    std::condition_variable m_workerCv;
+    std::deque<WorkerJob> m_workerQueue;
+    std::atomic<bool> m_stopWorker{false};
+    std::atomic<std::shared_ptr<TelemetryManager>> m_telemetry;
+};
+
+AccountClient::AccountClient() : m_state(std::make_shared<WorkerState>()) {
     EnsureSodiumInitialized();
     SyncFromConfig();
 }
@@ -20,41 +39,67 @@ AccountClient::~AccountClient() {
     Shutdown();
 }
 
-bool AccountClient::EnsureDeviceKey(DeviceKeyPair* outKey) {
-    return m_identity.EnsureDeviceKey(outKey);
+AccountClient::StartAuthResult AccountClient::StartAuthorization() {
+    return m_state->StartAuthorization();
 }
 
-AccountClient::StartAuthResult AccountClient::StartAuthorization() {
+AccountClient::PollResult AccountClient::PollToken() {
+    return m_state->PollToken();
+}
+
+void AccountClient::OpenVerificationBrowser() {
+    m_state->OpenVerificationBrowser();
+}
+
+void AccountClient::SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
+    m_state->m_telemetry.store(std::move(tm));
+}
+
+DeviceIdentity& AccountClient::Identity() {
+    return m_state->m_identity;
+}
+DeviceAuthFlow& AccountClient::AuthFlow() {
+    return m_state->m_authFlow;
+}
+TokenStore& AccountClient::Tokens() {
+    return m_state->m_tokenStore;
+}
+
+bool AccountClient::EnsureDeviceKey(DeviceKeyPair* outKey) {
+    return m_state->m_identity.EnsureDeviceKey(outKey);
+}
+
+AccountClient::StartAuthResult AccountClient::WorkerState::StartAuthorization() {
     return m_authFlow.StartAuthorization(m_identity, [this]() {
         return m_stopWorker.load(std::memory_order_relaxed);
     });
 }
 
 AccountClient::PollResult AccountClient::PollTokenOnce() {
-    auto result = m_authFlow.PollTokenOnce(m_identity, m_tokenStore, [this]() {
-        return m_stopWorker.load(std::memory_order_relaxed);
+    auto result = m_state->m_authFlow.PollTokenOnce(m_state->m_identity, m_state->m_tokenStore, [this]() {
+        return m_state->m_stopWorker.load(std::memory_order_relaxed);
     });
-    if (result.outcome == PollOutcome::Approved && m_telemetry) {
-        m_telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
+    if (const auto telemetry = m_state->m_telemetry.load(); result.outcome == PollOutcome::Approved && telemetry) {
+        telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
     }
     return result;
 }
 
-AccountClient::PollResult AccountClient::PollToken() {
+AccountClient::PollResult AccountClient::WorkerState::PollToken() {
     auto result = m_authFlow.PollToken(m_identity, m_tokenStore, [this]() {
         return m_stopWorker.load(std::memory_order_relaxed);
     });
-    if (result.outcome == PollOutcome::Approved && m_telemetry) {
-        m_telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
+    if (const auto telemetry = m_telemetry.load(); result.outcome == PollOutcome::Approved && telemetry) {
+        telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
     }
     return result;
 }
 
 bool AccountClient::Refresh() {
-    return m_tokenStore.Refresh(
-        m_identity,
+    return m_state->m_tokenStore.Refresh(
+        m_state->m_identity,
         [this]() {
-            return m_stopWorker.load(std::memory_order_relaxed);
+            return m_state->m_stopWorker.load(std::memory_order_relaxed);
         },
         [this](const std::string& previousToken, std::string rotatedToken) {
             QueueLogoutForRotatedToken(previousToken, std::move(rotatedToken));
@@ -63,19 +108,19 @@ bool AccountClient::Refresh() {
             MarkSignedOut("Your OmniStats session expired or this device was revoked. Sign in again in Settings > Accounts.");
         },
         [this]() {
-            m_authFlow.SetState(AccountAuthState::SignedIn);
+            m_state->m_authFlow.SetState(AccountAuthState::SignedIn);
         });
 }
 
 std::string AccountClient::AccessToken() {
-    const int64_t now = m_authFlow.NowUnix();
-    std::string token = m_tokenStore.AccessToken(now);
+    const int64_t now = m_state->m_authFlow.NowUnix();
+    std::string token = m_state->m_tokenStore.AccessToken(now);
     if (!token.empty()) {
         return token;
     }
-    if (m_tokenStore.IsSignedIn()) {
+    if (m_state->m_tokenStore.IsSignedIn()) {
         if (Refresh()) {
-            return m_tokenStore.AccessToken(now);
+            return m_state->m_tokenStore.AccessToken(now);
         }
     }
     return {};
@@ -98,6 +143,7 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (policy == AuthenticatedRequestPolicy::Schedule && request.shouldAbort && request.shouldAbort()) return result;
         request.accessToken = AccessToken();
+        if (policy == AuthenticatedRequestPolicy::Schedule && request.shouldAbort && request.shouldAbort()) return result;
         request.devicePublicId = DevicePublicId();
         if (request.accessToken.empty() || request.devicePublicId.empty()) {
             result.missingCredentials = true;
@@ -109,6 +155,7 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
         }
         result.response = OmniNet::Send(request);
         if (result.response.updateRequired || result.response.transportError != 0 || result.response.status != 401) return result;
+        if (policy == AuthenticatedRequestPolicy::Schedule && request.shouldAbort && request.shouldAbort()) return result;
         if (attempt == 0) {
             if (!Refresh()) {
                 result.refreshFailed = true;
@@ -127,78 +174,78 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
 bool AccountClient::Logout() {
     const ConfigData conf = Config::Read();
     const std::string refreshToken = conf.account_refresh_token;
-    m_authFlow.CancelAuthorization();
-    m_tokenStore.Clear();
-    m_authFlow.SetState(AccountAuthState::SignedOut);
+    m_state->m_authFlow.CancelAuthorization();
+    m_state->m_tokenStore.Clear();
+    m_state->m_authFlow.SetState(AccountAuthState::SignedOut);
     if (!refreshToken.empty()) {
-        return SendLogoutRequest(refreshToken);
+        return m_state->SendLogoutRequest(refreshToken);
     }
     return true;
 }
 
 void AccountClient::BeginSignInAsync(bool openBrowser) {
-    m_authFlow.CancelAuthorization();
-    m_tokenStore.BumpAuthGeneration();
-    std::lock_guard<std::mutex> lock(m_workerMutex);
-    EnsureWorkerRunningLocked();
-    m_workerQueue.clear();
+    m_state->m_authFlow.CancelAuthorization();
+    m_state->m_tokenStore.BumpAuthGeneration();
+    std::lock_guard<std::mutex> lock(m_state->m_workerMutex);
+    if (!EnsureWorkerRunningLocked()) return;
+    m_state->m_workerQueue.clear();
     WorkerJob job;
     job.command = WorkerCommand::StartSignIn;
     job.openBrowser = openBrowser;
-    job.authGeneration = m_tokenStore.AuthGeneration();
-    m_workerQueue.push_back(std::move(job));
-    m_workerCv.notify_all();
+    job.authGeneration = m_state->m_tokenStore.AuthGeneration();
+    m_state->m_workerQueue.push_back(std::move(job));
+    m_state->m_workerCv.notify_all();
 }
 
 void AccountClient::CancelAuthorization() {
-    m_authFlow.CancelAuthorization();
+    m_state->m_authFlow.CancelAuthorization();
 }
 
 void AccountClient::LogoutAsync() {
     const ConfigData conf = Config::Read();
     const std::string refreshToken = conf.account_refresh_token;
-    m_authFlow.CancelAuthorization();
-    m_tokenStore.Clear();
-    m_authFlow.SetState(AccountAuthState::SignedOut);
+    m_state->m_authFlow.CancelAuthorization();
+    m_state->m_tokenStore.Clear();
+    m_state->m_authFlow.SetState(AccountAuthState::SignedOut);
 
     if (refreshToken.empty()) return;
-    std::lock_guard<std::mutex> lock(m_workerMutex);
-    EnsureWorkerRunningLocked();
+    std::lock_guard<std::mutex> lock(m_state->m_workerMutex);
+    if (!EnsureWorkerRunningLocked()) return;
     WorkerJob job;
     job.command = WorkerCommand::Logout;
     job.refreshToken = refreshToken;
-    job.authGeneration = m_tokenStore.AuthGeneration();
-    m_workerQueue.push_back(std::move(job));
-    m_workerCv.notify_all();
+    job.authGeneration = m_state->m_tokenStore.AuthGeneration();
+    m_state->m_workerQueue.push_back(std::move(job));
+    m_state->m_workerCv.notify_all();
 }
 
-void AccountClient::OpenVerificationBrowser() {
+void AccountClient::WorkerState::OpenVerificationBrowser() {
     m_authFlow.OpenVerificationBrowser();
 }
 
 void AccountClient::OpenManageDevicesBrowser() {
-    m_authFlow.OpenManageDevicesBrowser();
+    m_state->m_authFlow.OpenManageDevicesBrowser();
 }
 
 void AccountClient::MarkSignedOut(std::string reason) {
-    m_tokenStore.Clear();
-    m_authFlow.MarkSignedOut(std::move(reason));
+    m_state->m_tokenStore.Clear();
+    m_state->m_authFlow.MarkSignedOut(std::move(reason));
 }
 
 bool AccountClient::ConsumeSignedOutNotification(std::string& outReason) {
-    return m_authFlow.ConsumeSignedOutNotification(outReason);
+    return m_state->m_authFlow.ConsumeSignedOutNotification(outReason);
 }
 
 bool AccountClient::IsSignedIn() const {
-    return m_tokenStore.IsSignedIn() && !m_authFlow.IsAwaitingApproval();
+    return m_state->m_tokenStore.IsSignedIn() && !m_state->m_authFlow.IsAwaitingApproval();
 }
 
 bool AccountClient::IsSignedIn(const ConfigData& conf) const {
-    return m_tokenStore.IsSignedIn(conf) && !m_authFlow.IsAwaitingApproval();
+    return m_state->m_tokenStore.IsSignedIn(conf) && !m_state->m_authFlow.IsAwaitingApproval();
 }
 
 AccountStatusSnapshot AccountClient::GetStatus() const {
-    return m_authFlow.GetStatus(m_tokenStore);
+    return m_state->m_authFlow.GetStatus(m_state->m_tokenStore);
 }
 
 void AccountClient::SyncFromConfig() {
@@ -207,87 +254,88 @@ void AccountClient::SyncFromConfig() {
         Config::Update([](ConfigData& c) { c.custom_api_key.clear(); });
         Config::Save();
     }
-    m_tokenStore.SyncFromConfig();
+    m_state->m_tokenStore.SyncFromConfig();
     bool migrateAPIKey = false;
     uint64_t generation = 0;
     {
         if (conf.account_refresh_token.empty() && !conf.custom_api_key.empty() &&
-            !m_keyExchangeAttempted && m_authFlow.GetStatus(m_tokenStore).state != AccountAuthState::AwaitingApproval) {
+            !m_keyExchangeAttempted && m_state->m_authFlow.GetStatus(m_state->m_tokenStore).state != AccountAuthState::AwaitingApproval) {
             m_keyExchangeAttempted = true;
             migrateAPIKey = true;
-            generation = m_tokenStore.AuthGeneration();
-            m_authFlow.SetState(AccountAuthState::Migrating);
+            generation = m_state->m_tokenStore.AuthGeneration();
+            m_state->m_authFlow.SetState(AccountAuthState::Migrating);
         } else if (!conf.account_refresh_token.empty()) {
-            if (m_authFlow.GetStatus(m_tokenStore).state != AccountAuthState::AwaitingApproval) {
-                m_authFlow.SetState(AccountAuthState::SignedIn);
+            if (m_state->m_authFlow.GetStatus(m_state->m_tokenStore).state != AccountAuthState::AwaitingApproval) {
+                m_state->m_authFlow.SetState(AccountAuthState::SignedIn);
             }
         } else if (conf.credentials_decryption_failed && !conf.account_device_public_id.empty()) {
-            m_authFlow.SetState(AccountAuthState::Error, "Saved credentials could not be decrypted on this device. Sign in again in Settings > Accounts.");
-            m_tokenStore.Clear();
-        } else if (m_authFlow.GetStatus(m_tokenStore).state == AccountAuthState::SignedIn) {
-            m_authFlow.SetState(AccountAuthState::SignedOut);
-            m_tokenStore.Clear();
+            m_state->m_authFlow.SetState(AccountAuthState::Error, "Saved credentials could not be decrypted on this device. Sign in again in Settings > Accounts.");
+            m_state->m_tokenStore.Clear();
+        } else if (m_state->m_authFlow.GetStatus(m_state->m_tokenStore).state == AccountAuthState::SignedIn) {
+            m_state->m_authFlow.SetState(AccountAuthState::SignedOut);
+            m_state->m_tokenStore.Clear();
         }
     }
     if (migrateAPIKey) {
-        std::lock_guard<std::mutex> lock(m_workerMutex);
-        EnsureWorkerRunningLocked();
+        std::lock_guard<std::mutex> lock(m_state->m_workerMutex);
+        if (!EnsureWorkerRunningLocked()) return;
         WorkerJob job;
         job.command = WorkerCommand::ExchangeAPIKey;
         job.authGeneration = generation;
-        m_workerQueue.push_back(std::move(job));
-        m_workerCv.notify_all();
+        m_state->m_workerQueue.push_back(std::move(job));
+        m_state->m_workerCv.notify_all();
     }
 }
 
 void AccountClient::RetryKeyMigrationAsync() {
-    if (m_authFlow.GetStatus(m_tokenStore).state != AccountAuthState::Error) return;
+    if (m_state->m_authFlow.GetStatus(m_state->m_tokenStore).state != AccountAuthState::Error) return;
     m_keyExchangeAttempted = false;
     SyncFromConfig();
 }
 
 void AccountClient::Shutdown() {
-    m_stopWorker.store(true, std::memory_order_relaxed);
+    const auto deadline = ShutdownJoin::Deadline();
     {
-        std::lock_guard<std::mutex> lock(m_workerMutex);
-        m_workerQueue.clear();
-        m_workerCv.notify_all();
+        std::lock_guard lock(m_state->m_workerMutex);
+        m_state->m_stopWorker.store(true, std::memory_order_relaxed);
+        m_state->m_workerQueue.clear();
     }
-    if (m_workerThread.joinable()) {
-        m_workerThread.join();
+    m_state->m_workerCv.notify_all();
+    if (!ShutdownJoin::JoinUntil(m_workerThread, deadline, "AccountClient")) {
+        m_workerStoppedWithTimeout = true;
     }
-    m_workerStarted = false;
 }
 
 void AccountClient::SetClockForTests(ClockFn clockFn) {
-    m_authFlow.SetClockForTests(clockFn);
-    m_tokenStore.SetClockForTests(std::move(clockFn));
+    m_state->m_authFlow.SetClockForTests(clockFn);
+    m_state->m_tokenStore.SetClockForTests(std::move(clockFn));
 }
 
 void AccountClient::SetSleepForTests(SleepFn sleepFn) {
-    m_authFlow.SetSleepForTests(std::move(sleepFn));
+    m_state->m_authFlow.SetSleepForTests(std::move(sleepFn));
 }
 
 void AccountClient::SetOpenUrlForTests(OpenUrlFn openUrlFn) {
-    m_authFlow.SetOpenUrlForTests(std::move(openUrlFn));
+    m_state->m_authFlow.SetOpenUrlForTests(std::move(openUrlFn));
 }
 
 void AccountClient::SetCachedAccessTokenForTests(std::string token, int64_t expiresAtUnix) {
-    m_tokenStore.SetCachedAccessTokenForTests(std::move(token), expiresAtUnix);
+    m_state->m_tokenStore.SetCachedAccessTokenForTests(std::move(token), expiresAtUnix);
 }
 
 void AccountClient::ResetForTests() {
     Shutdown();
-    m_stopWorker.store(false, std::memory_order_relaxed);
+    if (m_workerStoppedWithTimeout) return;
+    m_state->m_stopWorker.store(false, std::memory_order_relaxed);
     m_keyExchangeAttempted = false;
-    m_tokenStore.ResetForTests();
-    m_authFlow.ResetForTests();
+    m_state->m_tokenStore.ResetForTests();
+    m_state->m_authFlow.ResetForTests();
 }
 
-bool AccountClient::SendLogoutRequest(const std::string& refreshToken) {
+bool AccountClient::WorkerState::SendLogoutRequest(const std::string& refreshToken) {
     if (refreshToken.empty()) return true;
     DeviceKeyPair keyPair;
-    if (!EnsureDeviceKey(&keyPair)) return false;
+    if (!m_identity.EnsureDeviceKey(&keyPair)) return false;
 
     const int64_t now = m_authFlow.NowUnix();
     const DeviceProof proof = CreateProof(keyPair.secretKeyBase64Url, "logout", keyPair.publicId, refreshToken, now);
@@ -304,7 +352,7 @@ bool AccountClient::SendLogoutRequest(const std::string& refreshToken) {
     return resp.transportError == 0 && resp.status == 200;
 }
 
-bool AccountClient::ExchangeAPIKey(uint64_t generation) {
+bool AccountClient::WorkerState::ExchangeAPIKey(uint64_t generation) {
     if (generation != m_tokenStore.AuthGeneration()) return false;
 
     const ConfigData conf = Config::Read();
@@ -318,7 +366,7 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
     };
 
     DeviceKeyPair keyPair;
-    if (!EnsureDeviceKey(&keyPair)) {
+    if (!m_identity.EnsureDeviceKey(&keyPair)) {
         return fail("Unable to read this device's key. Sign in again in Settings > Accounts.");
     }
 
@@ -339,6 +387,7 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
     omniReq.shouldAbort = [this]() { return m_stopWorker.load(std::memory_order_relaxed); };
 
     const OmniNet::Response resp = OmniNet::Send(omniReq);
+    if (m_stopWorker.load(std::memory_order_relaxed)) return false;
     if (resp.updateRequired) {
         return fail("This version of OmniStats is out of date. Update from omnistats.org to sign in.");
     }
@@ -375,7 +424,9 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
         }
         m_tokenStore.SetTokens(accessToken, now + expiresIn, refreshToken, displayName, keyPair.publicId);
         m_authFlow.SetState(AccountAuthState::SignedIn);
-        if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
+        if (const auto telemetry = m_telemetry.load()) {
+            telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);
+        }
         return true;
     } catch (...) {
         return fail("OmniStats returned an invalid device session. Restart to retry, or sign in in Settings > Accounts.");
@@ -383,31 +434,32 @@ bool AccountClient::ExchangeAPIKey(uint64_t generation) {
 }
 
 void AccountClient::QueueLogoutForRotatedToken(const std::string& previousToken, std::string rotatedToken) {
-    std::lock_guard<std::mutex> lock(m_workerMutex);
-    for (auto& job : m_workerQueue) {
+    std::lock_guard<std::mutex> lock(m_state->m_workerMutex);
+    for (auto& job : m_state->m_workerQueue) {
         if (job.command == WorkerCommand::Logout && job.refreshToken == previousToken) {
             job.refreshToken = std::move(rotatedToken);
-            m_workerCv.notify_all();
+            m_state->m_workerCv.notify_all();
             return;
         }
     }
-    EnsureWorkerRunningLocked();
-    m_workerQueue.push_back(WorkerJob{
+    if (m_state->m_stopWorker.load(std::memory_order_relaxed) || !EnsureWorkerRunningLocked()) return;
+    m_state->m_workerQueue.push_back(WorkerJob{
         .command = WorkerCommand::Logout,
         .openBrowser = false,
         .refreshToken = std::move(rotatedToken),
-        .authGeneration = m_tokenStore.AuthGeneration()});
-    m_workerCv.notify_all();
+        .authGeneration = m_state->m_tokenStore.AuthGeneration()});
+    m_state->m_workerCv.notify_all();
 }
 
-void AccountClient::EnsureWorkerRunningLocked() {
-    if (m_workerStarted) return;
-    m_stopWorker.store(false, std::memory_order_relaxed);
-    m_workerStarted = true;
-    m_workerThread = std::jthread(&AccountClient::WorkerLoop, this);
+bool AccountClient::EnsureWorkerRunningLocked() {
+    if (m_workerStoppedWithTimeout) return false;
+    if (m_workerThread.joinable()) return true;
+    m_state->m_stopWorker.store(false, std::memory_order_relaxed);
+    m_workerThread = std::jthread([state = m_state] { state->WorkerLoop(); });
+    return true;
 }
 
-void AccountClient::WorkerLoop() {
+void AccountClient::WorkerState::WorkerLoop() {
     while (!m_stopWorker.load(std::memory_order_relaxed)) {
         WorkerJob job;
         {
@@ -424,10 +476,11 @@ void AccountClient::WorkerLoop() {
         switch (job.command) {
         case WorkerCommand::StartSignIn: {
             auto startRes = StartAuthorization();
+            if (m_stopWorker.load(std::memory_order_relaxed)) return;
             if (startRes.ok && job.openBrowser) {
                 OpenVerificationBrowser();
             }
-            if (startRes.ok) {
+            if (startRes.ok && !m_stopWorker.load(std::memory_order_relaxed)) {
                 PollToken();
             }
             break;

@@ -22,6 +22,7 @@
 #include "ui/Overlay.hpp"
 #include "ui/streaming/StreamingService.hpp"
 #include "utils/Storage.hpp"
+#include "utils/ShutdownJoin.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -192,6 +193,7 @@ void App::StartConsentedServicesAsync() {
 void App::Stop() {
     if (m_stopped) return;
     m_stopped = true;
+    const ShutdownJoin::Budget shutdownBudget(std::chrono::seconds(5));
     if (m_consentStartup.joinable()) m_consentStartup.join();
 
     std::cout << "[Main] Shutting down components...\n";

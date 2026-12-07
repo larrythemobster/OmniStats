@@ -27,26 +27,8 @@ class TrayIcon {
     void ShowNotification(std::wstring title, std::wstring text);
 
   private:
-    void ThreadFunc();
-    void AddIcon(HWND hwnd);
-    void RemoveIcon();
-    HICON LoadIconFromPNG(bool& owned);
-
-    HWND m_mainHwnd;
-    HWND m_hWnd = nullptr;
-    DWORD m_threadId = 0;
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
     std::thread m_thread;
-    bool m_initialized = false;
-    bool m_startupComplete = false;
-    bool m_shutdownRequested = false;
-    std::mutex m_startupMutex;
-    std::condition_variable m_startupCv;
-
-    NOTIFYICONDATAW m_nid = {};
-    HICON m_appIcon = nullptr;
-    bool m_appIconOwned = false;
-    ULONG_PTR m_gdiplusToken = 0;
-    std::mutex m_notificationMutex;
-    std::wstring m_notificationTitle;
-    std::wstring m_notificationText;
+    bool m_detached = false;
 };

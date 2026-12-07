@@ -20,6 +20,7 @@
 #include "ui/Overlay.hpp"
 #include "ui/rml/services/BackgroundTaskService.hpp"
 #include "ui/window/TrayIcon.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include "utils/Storage.hpp"
 
 #include <chrono>
@@ -38,6 +39,46 @@ namespace {
         stop();
         const auto elapsed = std::chrono::steady_clock::now() - start;
         ::testing::Test::RecordProperty("stop_us", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count());
+    }
+
+    struct BlockedRequest {
+        std::promise<void> entered;
+        std::promise<void> release;
+        std::promise<bool> cancelled;
+        std::shared_future<void> released = release.get_future().share();
+
+        OmniNet::Response Run(const OmniNet::Request& request) {
+            entered.set_value();
+            const bool ownerDestroyed = released.wait_for(2s) == std::future_status::ready;
+            cancelled.set_value(ownerDestroyed && request.shouldAbort && request.shouldAbort());
+            return {.status = 503};
+        }
+    };
+
+    void StopBeforeUnblocking(auto& owner, auto stop, BlockedRequest& request,
+                              std::future<bool> cancelled, std::future<void> workerStateDestroyed) {
+        EXPECT_EQ(request.entered.get_future().wait_for(1s), std::future_status::ready);
+        {
+            const ShutdownJoin::Budget budget(30ms);
+            const auto started = ShutdownJoin::Clock::now();
+            (owner.get()->*stop)();
+            owner.reset();
+            EXPECT_LT(ShutdownJoin::Clock::now() - started, 1s);
+        }
+        EXPECT_EQ(cancelled.wait_for(0ms), std::future_status::timeout);
+        request.release.set_value();
+        if (const auto status = cancelled.wait_for(1s); status == std::future_status::ready) {
+            EXPECT_TRUE(cancelled.get());
+        } else {
+            ADD_FAILURE() << "The blocked transport did not return";
+        }
+        EXPECT_EQ(workerStateDestroyed.wait_for(1s), std::future_status::ready);
+    }
+
+    auto ObserveWorkerLifetime(std::future<void>& workerStateDestroyed) {
+        auto finished = std::make_shared<std::promise<void>>();
+        workerStateDestroyed = finished->get_future();
+        return std::shared_ptr<void>(nullptr, [finished](void*) { finished->set_value(); });
     }
 
     class ServiceShutdownTest : public ::testing::Test {
@@ -203,6 +244,47 @@ TEST_F(ServiceShutdownTest, RemoteConfigCanStopBeforeAndAfterARefresh) {
     EXPECT_EQ(started.wait_for(2s), std::future_status::ready);
     MeasureStop([&] { config.Shutdown(); });
     config.Shutdown();
+}
+
+TEST_F(ServiceShutdownTest, AccountClientCanBeDestroyedBeforeBlockedAuthorizationReturns) {
+    Config::Update([](ConfigData& config) {
+        config.custom_api_enabled = true;
+        config.custom_api_key.clear();
+        config.account_refresh_token.clear();
+    },
+                   false);
+
+    auto blocked = std::make_shared<BlockedRequest>();
+    auto cancelled = blocked->cancelled.get_future();
+    OmniNet::SetTransportForTesting([blocked](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op == OmniNet::Op::AuthStart) return blocked->Run(request);
+        return {};
+    });
+    auto account = std::make_unique<AccountClient>();
+    std::future<void> workerStateDestroyed;
+    account->SetOpenUrlForTests([lifetime = ObserveWorkerLifetime(workerStateDestroyed)](const std::string&) {
+        (void)lifetime;
+    });
+    account->BeginSignInAsync(false);
+    StopBeforeUnblocking(account, &AccountClient::Shutdown, *blocked, std::move(cancelled),
+                         std::move(workerStateDestroyed));
+}
+
+TEST_F(ServiceShutdownTest, RemoteConfigCanBeDestroyedBeforeBlockedFetchReturns) {
+    auto blocked = std::make_shared<BlockedRequest>();
+    auto cancelled = blocked->cancelled.get_future();
+    OmniNet::SetTransportForTesting([blocked](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op == OmniNet::Op::ClientConfig) return blocked->Run(request);
+        return {};
+    });
+    auto config = std::make_unique<RemoteConfig>();
+    std::future<void> workerStateDestroyed;
+    config->SetSnapshotCallback([lifetime = ObserveWorkerLifetime(workerStateDestroyed)](const RemoteConfigData&) {
+        (void)lifetime;
+    });
+    config->Start();
+    StopBeforeUnblocking(config, &RemoteConfig::Shutdown, *blocked, std::move(cancelled),
+                         std::move(workerStateDestroyed));
 }
 
 TEST_F(ServiceShutdownTest, TelemetrySendsOnlyOneShutdownHeartbeat) {

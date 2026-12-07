@@ -174,6 +174,7 @@ bool TokenStore::Refresh(DeviceIdentity& identity,
     omniReq.shouldAbort = std::move(shouldAbort);
 
     const OmniNet::Response resp = OmniNet::Send(omniReq);
+    if (omniReq.shouldAbort && omniReq.shouldAbort()) return finish(false);
     if (resp.updateRequired) {
         return finish(false);
     }

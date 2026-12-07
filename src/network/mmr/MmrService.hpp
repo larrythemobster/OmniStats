@@ -36,12 +36,8 @@ class MmrService {
     std::shared_ptr<CurlImpersonate> GetCurlImpersonate() const;
     void Start();
     void Stop();
-    void SetMailbox(const std::shared_ptr<SessionMailbox>& mailbox) {
-        m_mailbox = mailbox;
-    }
-    const MmrTimings& Timings() const {
-        return m_timings;
-    }
+    void SetMailbox(const std::shared_ptr<SessionMailbox>& mailbox);
+    const MmrTimings& Timings() const;
 
     void Enqueue(const std::string& primaryId, const std::string& name);
 
@@ -71,41 +67,14 @@ class MmrService {
     std::optional<MMRRequest> TakeNextTrackerRequest();
     void FinishRequest(const MMRRequest& req);
 
-    std::shared_ptr<IBatchRankProvider> CustomProvider() const {
-        return m_customProvider;
-    }
-    std::shared_ptr<ITrackerRankProvider> TrackerProvider() const {
-        return m_trackerProvider;
-    }
-    MmrRequestQueue& Queue() {
-        return m_queue;
-    }
-    size_t PendingRequestCount() const {
-        return m_queue.PendingCount();
-    }
+    std::shared_ptr<IBatchRankProvider> CustomProvider() const;
+    std::shared_ptr<ITrackerRankProvider> TrackerProvider() const;
+    MmrRequestQueue& Queue();
+    size_t PendingRequestCount() const;
 
   private:
-    void WorkerLoop();
-    void DispatchBatch(RankProvider provider);
-    void DispatchSingle(RankProvider provider);
-    void PublishRosterFailure(const MMRRequest& request);
-    void NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event);
-    bool FetchProfileTracker(MMRRequest req);
-    void StampDispatch(MMRRequest& request) const;
-
-    std::shared_ptr<const LiveMatchStore> m_live;
-    std::weak_ptr<SessionMailbox> m_mailbox;
-    std::shared_ptr<AccountClient> m_accountClient;
-    std::shared_ptr<IBatchRankProvider> m_customProvider;
-    std::shared_ptr<ITrackerRankProvider> m_trackerProvider;
-    std::shared_ptr<CurlImpersonate> m_curlImpersonate;
-    MmrTimings m_timings;
-    MmrRequestQueue m_queue;
-    mutable std::mutex m_sinkMutex;
-    TrackedAccountSink m_trackedSink;
-
-    std::mutex m_cvMutex;
-    std::condition_variable m_cv;
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
     std::jthread m_workerThread;
-    std::atomic<bool> m_isRunning{false};
+    bool m_detached = false;
 };

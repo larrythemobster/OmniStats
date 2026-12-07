@@ -31,9 +31,7 @@ class AccountClient {
     using ClockFn = DeviceAuthFlow::ClockFn;
     using SleepFn = DeviceAuthFlow::SleepFn;
     using OpenUrlFn = DeviceAuthFlow::OpenUrlFn;
-    void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
-        m_telemetry = std::move(tm);
-    }
+    void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm);
 
     AccountClient();
     ~AccountClient();
@@ -137,15 +135,9 @@ class AccountClient {
     void SetCachedAccessTokenForTests(std::string token, int64_t expiresAtUnix);
     void ResetForTests();
 
-    DeviceIdentity& Identity() {
-        return m_identity;
-    }
-    DeviceAuthFlow& AuthFlow() {
-        return m_authFlow;
-    }
-    TokenStore& Tokens() {
-        return m_tokenStore;
-    }
+    DeviceIdentity& Identity();
+    DeviceAuthFlow& AuthFlow();
+    TokenStore& Tokens();
 
   private:
     enum class WorkerCommand {
@@ -161,22 +153,12 @@ class AccountClient {
         uint64_t authGeneration = 0;
     };
 
-    bool SendLogoutRequest(const std::string& refreshToken);
-    bool ExchangeAPIKey(uint64_t generation);
     void QueueLogoutForRotatedToken(const std::string& previousToken, std::string rotatedToken);
-    void EnsureWorkerRunningLocked();
-    void WorkerLoop();
+    bool EnsureWorkerRunningLocked();
 
-    DeviceIdentity m_identity;
-    DeviceAuthFlow m_authFlow;
-    TokenStore m_tokenStore;
-
-    mutable std::mutex m_workerMutex;
-    std::condition_variable m_workerCv;
-    std::deque<WorkerJob> m_workerQueue;
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
     std::jthread m_workerThread;
-    bool m_workerStarted = false;
+    bool m_workerStoppedWithTimeout = false;
     bool m_keyExchangeAttempted = false;
-    std::atomic<bool> m_stopWorker{false};
-    std::shared_ptr<TelemetryManager> m_telemetry;
 };

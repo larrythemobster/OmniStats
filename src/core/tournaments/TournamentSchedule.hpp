@@ -79,30 +79,20 @@ namespace Tournaments {
     };
     class TournamentScheduleService {
       public:
-        explicit TournamentScheduleService(bool enableWorker = true) : m_enableWorker(enableWorker) {}
+        explicit TournamentScheduleService(bool enableWorker = true);
         ~TournamentScheduleService();
         void Start();
         void Stop();
         void RequestRefresh();
         std::shared_ptr<const ScheduleSnapshot> Snapshot() const;
-        void SetAccountClient(std::shared_ptr<AccountClient> accountClient) {
-            m_accountClient = std::move(accountClient);
-        }
-
-        bool FetchForTests(ScheduleSnapshot& snapshot) {
-            return Fetch(snapshot);
-        }
+        void SetAccountClient(std::shared_ptr<AccountClient> accountClient);
+        bool FetchForTests(ScheduleSnapshot& snapshot);
 
       private:
-        void Worker();
-        bool Fetch(ScheduleSnapshot& snapshot);
+        struct WorkerState;
+        std::shared_ptr<WorkerState> m_state;
         const bool m_enableWorker;
-        mutable std::mutex m_mutex;
-        std::condition_variable m_cv;
         std::jthread m_thread;
-        std::atomic<bool> m_stop{false};
-        bool m_refresh = false;
-        std::shared_ptr<const ScheduleSnapshot> m_snapshot = std::make_shared<ScheduleSnapshot>();
-        std::shared_ptr<AccountClient> m_accountClient;
+        bool m_detached = false;
     };
 }

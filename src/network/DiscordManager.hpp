@@ -27,16 +27,9 @@ class DiscordManager {
     virtual void PushPresenceUpdate(const DiscordPresenceSnapshot& snapshot);
 
   private:
-    void CallbackThread();
-    void ApplyPresence(const DiscordPresenceSnapshot& snapshot);
-
-    std::unique_ptr<discordpp::Client> m_client;
-    std::atomic<bool> m_running{false};
-    std::atomic<bool> m_dirty{false};
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
     std::jthread m_worker;
-    std::mutex m_snapshotMutex;
-    std::condition_variable m_cv;
-    DiscordPresenceSnapshot m_latestSnapshot;
-    DiscordActivityClock m_activityClock;
+    bool m_detached = false;
     std::shared_ptr<TelemetryManager> m_telemetry;
 };

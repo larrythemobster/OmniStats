@@ -2,6 +2,7 @@
 #include "ui/UiState.hpp"
 #include "core/config/AppVersion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include "utils/ShutdownJoin.hpp"
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -32,10 +33,13 @@ namespace {
 
     std::mutex g_updateThreadMutex;
     std::thread g_updateThread;
-    std::atomic<bool> g_updateCheckInProgress{false};
-    std::atomic<bool> g_cancelUpdateCheck{false};
+    struct BackgroundCheckState {
+        std::atomic<bool> inProgress{false};
+        std::atomic<bool> cancelled{false};
+        std::atomic<ULONGLONG> lastSuccessfulCheckMs{0};
+    };
+    const auto g_backgroundCheck = std::make_shared<BackgroundCheckState>();
     std::atomic<ULONGLONG> g_lastUpdateCheckAttemptMs{0};
-    std::atomic<ULONGLONG> g_lastSuccessfulUpdateCheckMs{0};
 
     std::string GetCurrentExecutablePath() {
         char path[MAX_PATH] = {0};
@@ -163,13 +167,16 @@ namespace {
         return true;
     }
 
-    UpdateCheckResult RunInstalledUpdaterCheck(std::string& latestVersion) {
+    UpdateCheckResult RunInstalledUpdaterCheck(std::string& latestVersion,
+                                               const std::shared_ptr<TelemetryManager>& telemetry,
+                                               const BackgroundCheckState* state = nullptr) {
         latestVersion.clear();
+        if (state && state->cancelled.load()) return UpdateCheckResult::Failed;
 
         std::string updaterPath;
         if (!FindUpdaterExecutable(updaterPath)) {
             std::cout << "[UpdaterLauncher] Installed updater not found; skipping update check.\n";
-            if (auto telemetry = s_telemetry.load()) telemetry->RecordUpdaterEvent("update_check_failed", "", "updater_missing", AppVersion::Current);
+            if (telemetry) telemetry->RecordUpdaterEvent("update_check_failed", "", "updater_missing", AppVersion::Current);
             return UpdateCheckResult::Failed;
         }
 
@@ -184,7 +191,7 @@ namespace {
         const std::string arguments = "--check --result-file \"" + resultPath + "\"";
         if (!LaunchUpdater(arguments, &processHandle) || !processHandle) {
             DeleteFileA(resultPath.c_str());
-            if (auto telemetry = s_telemetry.load()) telemetry->RecordUpdaterEvent("update_check_failed", "", "launch_failed", AppVersion::Current);
+            if (telemetry) telemetry->RecordUpdaterEvent("update_check_failed", "", "launch_failed", AppVersion::Current);
             return UpdateCheckResult::Failed;
         }
 
@@ -192,7 +199,7 @@ namespace {
         const ULONGLONG deadline = GetTickCount64() + kUpdateCheckTimeoutMs;
         DWORD waitResult = WAIT_TIMEOUT;
         while ((waitResult = WaitForSingleObject(processHandle, 100)) == WAIT_TIMEOUT) {
-            cancelled = g_cancelUpdateCheck.load();
+            cancelled = state && state->cancelled.load();
             if (cancelled || GetTickCount64() >= deadline) break;
         }
         if (waitResult != WAIT_OBJECT_0) {
@@ -200,7 +207,7 @@ namespace {
             TerminateProcess(processHandle, 1);
             CloseHandle(processHandle);
             DeleteFileA(resultPath.c_str());
-            if (auto telemetry = s_telemetry.load(); telemetry && !cancelled) {
+            if (telemetry && !cancelled) {
                 telemetry->RecordUpdaterEvent("update_check_failed", "", "timeout", AppVersion::Current);
             }
             return UpdateCheckResult::Failed;
@@ -243,7 +250,7 @@ namespace {
 
     bool UpdateCheckAllowed(ExternalUpdaterLauncher::BackgroundUpdateCheckReason reason, ULONGLONG now) {
         const ULONGLONG lastAttempt = g_lastUpdateCheckAttemptMs.load(std::memory_order_relaxed);
-        const ULONGLONG lastSuccess = g_lastSuccessfulUpdateCheckMs.load(std::memory_order_relaxed);
+        const ULONGLONG lastSuccess = g_backgroundCheck->lastSuccessfulCheckMs.load(std::memory_order_relaxed);
 
         // A failed request should not turn an always-on check into a tight retry loop.
         if (lastAttempt > lastSuccess && lastAttempt != 0 && now - lastAttempt < kFailedUpdateCheckRetryMs) {
@@ -276,9 +283,8 @@ namespace {
 
     void JoinBackgroundThread() {
         std::lock_guard<std::mutex> lock(g_updateThreadMutex);
-        if (g_updateThread.joinable()) {
-            g_updateThread.join();
-        }
+        g_backgroundCheck->cancelled.store(true);
+        ShutdownJoin::JoinUntil(g_updateThread, ShutdownJoin::Deadline(), "UpdaterLauncher");
     }
     struct BackgroundThreadGuard {
         ~BackgroundThreadGuard() {
@@ -298,9 +304,9 @@ namespace ExternalUpdaterLauncher {
         g_lastUpdateCheckAttemptMs.store(now, std::memory_order_relaxed);
 
         std::string latestVersion;
-        const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion);
+        const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion, s_telemetry.load());
         if (result != UpdateCheckResult::Failed) {
-            g_lastSuccessfulUpdateCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
+            g_backgroundCheck->lastSuccessfulCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
         }
         if (result != UpdateCheckResult::UpdateAvailable) {
             return false;
@@ -319,36 +325,23 @@ namespace ExternalUpdaterLauncher {
             return false;
         }
 
-        const ULONGLONG now = GetTickCount64();
-        if (!UpdateCheckAllowed(reason, now)) {
-            return false;
-        }
-
-        bool expected = false;
-        if (!g_updateCheckInProgress.compare_exchange_strong(expected, true)) {
-            return false;
-        }
-
-        // Re-check after claiming the slot so two callers racing from the render
-        // thread and Settings cannot both pass the interval gate.
-        const ULONGLONG claimedAt = GetTickCount64();
-        if (!UpdateCheckAllowed(reason, claimedAt)) {
-            g_updateCheckInProgress.store(false);
-            return false;
-        }
-        g_lastUpdateCheckAttemptMs.store(claimedAt, std::memory_order_relaxed);
-
         std::lock_guard<std::mutex> lock(g_updateThreadMutex);
+        const ULONGLONG now = GetTickCount64();
+        if (g_backgroundCheck->inProgress.load() || !UpdateCheckAllowed(reason, now)) return false;
+        g_lastUpdateCheckAttemptMs.store(now, std::memory_order_relaxed);
+        g_backgroundCheck->cancelled.store(false);
+        g_backgroundCheck->inProgress.store(true);
         if (g_updateThread.joinable()) {
             g_updateThread.join();
         }
         try {
-            g_updateThread = std::thread([status = std::move(status)]() {
+            g_updateThread = std::thread([status = std::move(status), state = g_backgroundCheck,
+                                          telemetry = s_telemetry.load()] {
                 std::string latestVersion;
-                const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion);
+                const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion, telemetry, state.get());
 
-                if (result != UpdateCheckResult::Failed) {
-                    g_lastSuccessfulUpdateCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
+                if (result != UpdateCheckResult::Failed && !state->cancelled.load()) {
+                    state->lastSuccessfulCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
                     const bool updateAvailable = result == UpdateCheckResult::UpdateAvailable;
                     {
                         std::lock_guard<std::mutex> lock(status->updateMutex);
@@ -366,10 +359,10 @@ namespace ExternalUpdaterLauncher {
                               : result == UpdateCheckResult::UpToDate      ? "up to date"
                                                                            : "failed")
                           << (latestVersion.empty() ? "" : ", latest version: ") << latestVersion << "\n";
-                g_updateCheckInProgress.store(false);
+                state->inProgress.store(false);
             });
         } catch (...) {
-            g_updateCheckInProgress.store(false);
+            g_backgroundCheck->inProgress.store(false);
             throw;
         }
         return true;
@@ -414,9 +407,7 @@ namespace ExternalUpdaterLauncher {
     }
 
     void ShutdownBackgroundTasks() {
-        g_cancelUpdateCheck.store(true);
         JoinBackgroundThread();
-        g_cancelUpdateCheck.store(false);
         s_telemetry.store(nullptr);
     }
 
