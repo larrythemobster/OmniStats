@@ -120,7 +120,7 @@ TEST_F(HistoryReadModels, SupersededPageNeverPublishesWhileLatestQueryIsPaused) 
 
 TEST_F(HistoryReadModels, SupersededDetailDoesNotPublishForPriorMatchOrAccount) {
     auto& detail = db.MatchDetailModel();
-    PauseReads reads(db.GetRawDb(), "WHERE id = ?1 AND COALESCE(result_pending, 0) = 0;");
+    PauseReads reads(db.GetRawDb(), "WHERE id = ?1 AND (COALESCE(result_pending, 0) = 0 OR rating_generation IS NULL);");
     detail.Use({1, "Steam|A"});
     const bool began = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     detail.Use({2, "Steam|A"});
@@ -201,7 +201,8 @@ TEST_F(HistoryReadModels, MatchSaveReloadsTheSamePageAndPriorMmrWithoutEmptyingE
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1225};
 
     PauseReads reads(db.GetRawDb(), "WITH AccountMatches");
-    db.SaveMatch(match);
+    // In-memory reads hold the writer lock while paused, so a session backfill inside SaveMatch would deadlock.
+    db.SaveMatch(match, std::nullopt);
     const bool reloading = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     const auto duringPage = page.Read();
     const auto duringDetail = detail.Read();
@@ -261,6 +262,7 @@ TEST_F(HistoryReadModels, PendingMatchInsertAndVoidReloadOnlyDetailsUntilConfirm
     match.validResult = match.resultPending = true;
     match.endedAtUnixMs = 1'767'268'800'000LL;
     match.myPrimaryId = "Steam|A";
+    match.ratingCapture = MatchRatingCapture{"pending-rating", 1};
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1225};
     db.SaveMatch(match);
     ASSERT_TRUE(WaitForTestCondition(ready));
@@ -702,6 +704,129 @@ TEST_F(HistoryReadModels, LegacyDeltaUsesStoredModeRatherThanPlaylist) {
     MatchDetail detail;
     ASSERT_TRUE(db.GetMatchDetail(2, detail, "Steam|A"));
     EXPECT_EQ(detail.mmrDelta, -10);
+}
+
+TEST_F(HistoryReadModels, StuckLegacyMatchSharesTheChangeToTheNextRealRatingByResult) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, match_guid, gamemode, win, result_pending)
+        VALUES (3, '2026-01-03 00:00:00', 'stuck', '2v2', 0, 1),
+               (4, '2026-01-04 00:00:00', 'after-stuck', '2v2', 0, 0),
+               (5, '2026-01-05 00:00:00', 'later', '2v2', 1, 0);
+        INSERT INTO MatchPlayers(match_id, primary_id, name, team, mmr, mmr_estimated)
+        VALUES (3, 'Steam|A', 'A', 0, 1190, 1), (4, 'Steam|A', 'A', 0, 1141, 0), (5, 'Steam|A', 'A', 0, 1165, 0);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    const RecentMatchesKey::View recentKey{"Steam|A", 10};
+    db.RecentHistory(recentKey);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    const auto recent = db.RecentHistory(recentKey).value;
+    ASSERT_EQ(recent->size(), 5u);
+    const auto& stuck = (*recent)[2];
+    EXPECT_EQ(stuck.matchId, 3);
+    EXPECT_FALSE(stuck.pendingTrackerConfirmation);
+    EXPECT_FALSE(stuck.win);
+    EXPECT_EQ(stuck.mmr, 1165);
+    EXPECT_EQ(stuck.mmrStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(stuck.mmrDelta, -25);
+    const auto& next = (*recent)[1];
+    EXPECT_EQ(next.mmr, 1141);
+    EXPECT_EQ(next.mmrStatus, HistoryRatingStatus::Legacy);
+    EXPECT_EQ(next.mmrDelta, -24);
+    EXPECT_EQ(next.mmrDeltaStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ((*recent)[0].mmrDelta, 24);
+    EXPECT_EQ((*recent)[0].mmrDeltaStatus, HistoryRatingStatus::Legacy);
+
+    MatchDetail detail;
+    ASSERT_TRUE(db.GetMatchDetail(3, detail, "Steam|A"));
+    EXPECT_FALSE(detail.win);
+    EXPECT_EQ(detail.mmrBefore, 1190);
+    EXPECT_EQ(detail.mmrBeforeStatus, HistoryRatingStatus::Legacy);
+    EXPECT_EQ(detail.mmrAfter, 1165);
+    EXPECT_EQ(detail.mmrAfterStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(detail.mmrDelta, -25);
+    EXPECT_EQ(detail.mmrDeltaStatus, HistoryRatingStatus::Estimated);
+
+    int total = 0;
+    std::vector<MatchRow> rows;
+    db.QueryMatches({.account = "Steam|A", .limit = 10, .sort = MatchQuery::Sort::BiggestLoss}, rows, total);
+    EXPECT_EQ(total, 4);
+    ASSERT_EQ(rows.size(), 4u);
+    EXPECT_EQ(rows[0].matchId, 4);
+    EXPECT_EQ(rows[0].mmrBefore, 1165);
+    EXPECT_EQ(rows[0].mmrDelta, -24);
+    EXPECT_EQ(rows[0].mmrDeltaStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(rows[1].matchId, 2);
+
+    const LifetimeMmrKey::View lifetimeKey{"Steam|A", "2v2"};
+    db.LifetimeHistory(lifetimeKey);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    const auto lifetime = db.LifetimeHistory(lifetimeKey).value;
+    EXPECT_EQ(lifetime->ratings, (std::vector<float>{1200, 1190, 1165, 1141, 1165}));
+    EXPECT_EQ(lifetime->breakBefore, (std::vector<bool>{true, false, false, false, false}));
+    EXPECT_EQ(lifetime->estimated, (std::vector<bool>{false, false, true, false, false}));
+    EXPECT_EQ(lifetime->legacy, (std::vector<bool>{true, true, true, true, true}));
+    ASSERT_EQ(lifetime->deltas.size(), 5u);
+    EXPECT_EQ(lifetime->deltas[2].value, -25);
+    EXPECT_EQ(lifetime->deltas[3].value, -24);
+    EXPECT_EQ(lifetime->deltas[3].status, HistoryRatingStatus::Estimated);
+}
+
+TEST_F(HistoryReadModels, StuckLegacyMatchWhosePlaceholderContradictsTheRatingsGetsTheRemainder) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, match_guid, gamemode, win, result_pending)
+        VALUES (10, '2026-02-01 00:00:00', 'c1', '3v3', 1, 0),
+               (11, '2026-02-02 00:00:00', 'c2', '3v3', 1, 0),
+               (12, '2026-02-03 00:00:00', 'c3', '3v3', 0, 0),
+               (13, '2026-02-04 00:00:00', 'c4', '3v3', 1, 0),
+               (14, '2026-02-05 00:00:00', 'stuck', '3v3', 0, 1),
+               (15, '2026-02-06 00:00:00', 'after-stuck', '3v3', 1, 0);
+        INSERT INTO MatchPlayers(match_id, primary_id, name, team, mmr)
+        VALUES (10, 'Steam|C', 'C', 0, 1000), (11, 'Steam|C', 'C', 0, 1010), (12, 'Steam|C', 'C', 0, 1000),
+               (13, 'Steam|C', 'C', 0, 1010), (14, 'Steam|C', 'C', 0, 1010), (15, 'Steam|C', 'C', 0, 1030);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    const RecentMatchesKey::View recentKey{"Steam|C", 10};
+    db.RecentHistory(recentKey);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    const auto recent = db.RecentHistory(recentKey).value;
+    ASSERT_EQ(recent->size(), 6u);
+    EXPECT_EQ((*recent)[0].mmrDelta, 10);
+    EXPECT_EQ((*recent)[1].matchId, 14);
+    EXPECT_TRUE((*recent)[1].win);
+    EXPECT_EQ((*recent)[1].mmr, 1020);
+    EXPECT_EQ((*recent)[1].mmrDelta, 10);
+}
+
+TEST_F(HistoryReadModels, StuckLegacyMatchWithNoLaterRatingKeepsItsOwnPointWithoutAChange) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, match_guid, gamemode, win, result_pending)
+        VALUES (3, '2026-01-03 00:00:00', 'stuck', '2v2', 0, 1);
+        INSERT INTO MatchPlayers(match_id, primary_id, name, team, mmr, mmr_estimated) VALUES (3, 'Steam|A', 'A', 0, 1190, 1);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+
+    const RecentMatchesKey::View recentKey{"Steam|A", 10};
+    db.RecentHistory(recentKey);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
+    const auto stuck = db.RecentHistory(recentKey).value->front();
+    EXPECT_EQ(stuck.matchId, 3);
+    EXPECT_FALSE(stuck.pendingTrackerConfirmation);
+    EXPECT_EQ(stuck.mmr, 1190);
+    EXPECT_EQ(stuck.mmrStatus, HistoryRatingStatus::Estimated);
+    EXPECT_FALSE(stuck.mmrDelta);
+
+    const LifetimeMmrKey::View lifetimeKey{"Steam|A", "2v2"};
+    db.LifetimeHistory(lifetimeKey);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
+    const auto lifetime = db.LifetimeHistory(lifetimeKey).value;
+    EXPECT_EQ(lifetime->ratings, (std::vector<float>{1200, 1190, 1190}));
+    EXPECT_EQ(lifetime->statuses.back(), HistoryRatingStatus::Estimated);
+    EXPECT_FALSE(lifetime->deltas.back().value);
 }
 
 TEST_F(HistoryReadModels, DeltaSortsKeepZeroAmongNumbersAndUnknownAfterThemAcrossPages) {

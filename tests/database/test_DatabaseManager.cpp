@@ -1177,6 +1177,7 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchIsExcludedFromStreakUntilConfir
     EXPECT_EQ(beforePending.value->currentLosses, 1);
     MatchSaveSnapshot provisional = makeMatch("pending-destroyed", false, baseTimeMs + 3000);
     provisional.resultPending = true;
+    provisional.ratingCapture = MatchRatingCapture{"pending-streak", 1};
     dbManager->SaveMatch(provisional);
     EXPECT_EQ(account.Read().revision, beforePending.revision);
     ASSERT_TRUE(WaitForTestCondition([&] { return summary.Read().state == database::ReadState::Ready; }));
@@ -1240,6 +1241,7 @@ TEST_F(DatabaseManagerTest, VoidConfirmationRemovesPendingDestroyedMatch) {
     snap.winnerTeam = 0;
     snap.validResult = true;
     snap.resultPending = true;
+    snap.ratingCapture = MatchRatingCapture{"pending-void", 1};
     snap.score[0] = 3;
     snap.myPrimaryId = pid;
     snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Player", .team = 0, .mmr = 1000};

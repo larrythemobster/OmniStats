@@ -77,6 +77,7 @@ struct LifetimeMmrRecord {
     std::optional<int> post;
     HistoryRatingStatus status = HistoryRatingStatus::Unknown;
     bool legacyEstimated = false;
+    bool legacyPending = false;
     LifetimeMmrDelta delta;
     std::optional<database::repository::MatchRatingAttribution> rating;
 };
@@ -89,4 +90,5 @@ struct LifetimeMmrSeries {
     std::vector<LifetimeMmrDelta> deltas;
     std::vector<HistoryRatingStatus> statuses;
     std::vector<bool> breakBefore;
+    std::vector<bool> legacy;
 };

@@ -250,8 +250,8 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
 
     if (series.lifetime) {
         bool seenLegacy = false;
-        for (size_t i = 0; i < series.lifetime->statuses.size(); ++i) {
-            if (series.lifetime->statuses[i] == HistoryRatingStatus::Legacy) {
+        for (size_t i = 0; i < series.lifetime->legacy.size(); ++i) {
+            if (series.lifetime->legacy[i]) {
                 seenLegacy = true;
             } else if (seenLegacy) {
                 if (i >= static_cast<size_t>(window.firstIndex) && i < static_cast<size_t>(window.firstIndex + window.count)) {
