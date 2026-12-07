@@ -955,7 +955,7 @@ TEST_F(TrackedAccountRefreshTest, ManualRefreshCooldownAndStaleRefresh) {
     EXPECT_EQ(service->Refresh(kSteam), AccountManagerService::RefreshRequest::Queued);
 }
 
-TEST_F(TrackedAccountRefreshTest, OnlyLaunchQueuesStaleAccountsAndDiscoveryDoesNotFetch) {
+TEST_F(TrackedAccountRefreshTest, LaunchQueuesStaleAccountsAndDiscoveryDoesNotFetch) {
     RegisterInDb(kEpic);
     RegisterInDb(kSteam);
     ASSERT_TRUE(db->SaveTrackedAccountRanks(kSteam, {TrackedAccounts::PlaylistRank{"2v2", 1500, "", std::nullopt, "OmniStats API", 0}}, 1'800'000'000));
@@ -977,6 +977,42 @@ TEST_F(TrackedAccountRefreshTest, OnlyLaunchQueuesStaleAccountsAndDiscoveryDoesN
     const auto* discovered = FindView(snapshot, kEpicOther);
     ASSERT_NE(discovered, nullptr);
     EXPECT_EQ(discovered->refreshState, AccountManagerService::RefreshState::Idle);
+}
+
+TEST_F(TrackedAccountRefreshTest, PeriodicRefreshRespectsStalenessAndAvailability) {
+    constexpr int64_t start = 1'800'000'000;
+    constexpr int64_t period = AccountManagerService::kStaleAfterSeconds;
+    RegisterInDb(kEpic);
+    ASSERT_TRUE(db->SaveTrackedAccountRanks(kEpic, {TrackedAccounts::PlaylistRank{"2v2", 1500, "", std::nullopt, "OmniStats API", 0}}, start));
+    StartService(start);
+    service->QueueStartupRefresh();
+    worker->Drain();
+
+    clock = start + period - 1;
+    worker->Drain();
+    EXPECT_EQ(fetcher->PendingRequestCount(), 0u);
+
+    clock = start + period;
+    worker->Drain();
+    ASSERT_EQ(fetcher->PendingRequestCount(), 1u);
+    g_apiBody = Players({Player("Epic", "0123456789abcdef0123456789abcdef", {Skill(11, 1300)})});
+    ProcessNextBatch();
+    worker->Drain();
+
+    Config::Update([](ConfigData& config) { config.custom_api_enabled = false; }, false);
+    clock += period;
+    worker->Drain();
+    EXPECT_EQ(fetcher->PendingRequestCount(), 0u);
+
+    UseTrackerOnly();
+    clock += period;
+    worker->Drain();
+    EXPECT_EQ(fetcher->PendingRequestCount(), 0u);
+
+    UseCustomApi();
+    clock += period;
+    worker->Drain();
+    EXPECT_EQ(fetcher->PendingRequestCount(), 1u);
 }
 
 TEST_F(TrackedAccountRefreshTest, RemovingDuringInFlightRefreshDoesNotRecreateAccount) {

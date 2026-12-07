@@ -129,6 +129,19 @@ void AccountManagerService::Start() {
         ResolveNamesOnWorker(unnamed, false);
     },
                       true);
+
+    const auto refresh = [this] {
+        if (!m_fetcher || !Config::HasAccountRefreshToken() || CurrentProvider() == RankProvider::Unavailable) return;
+        RefreshStale();
+    };
+    const auto interval = std::chrono::seconds(kStaleAfterSeconds);
+    if (m_clock) {
+        m_worker->SetPeriodicTask(interval, refresh, [this] {
+            return WorkQueue::Clock::time_point{std::chrono::seconds(NowUnix())};
+        });
+    } else {
+        m_worker->SetPeriodicTask(interval, refresh);
+    }
 }
 
 void AccountManagerService::Stop() {
