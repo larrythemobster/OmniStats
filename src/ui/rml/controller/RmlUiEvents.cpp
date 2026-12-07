@@ -19,7 +19,9 @@
 #include "ui/streaming/StreamingUrls.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <functional>
+#include <string>
+#include <string_view>
 #include "network/api/RemoteConfig.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "ui/Formatting.hpp"

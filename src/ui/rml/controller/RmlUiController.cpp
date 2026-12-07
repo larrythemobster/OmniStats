@@ -16,7 +16,13 @@
 #include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "network/api/AccountClient.hpp"
 #include "network/api/RemoteConfig.hpp"
 #include "ui/Formatting.hpp"

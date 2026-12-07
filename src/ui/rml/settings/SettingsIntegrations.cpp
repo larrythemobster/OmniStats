@@ -9,7 +9,9 @@
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <memory>
+#include <mutex>
+#include <string>
 #include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "platform/KeyPressSimulator.hpp"

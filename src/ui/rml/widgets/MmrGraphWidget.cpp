@@ -11,7 +11,11 @@
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "core/game/RankProgress.hpp"
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "ui/Formatting.hpp"
 #include "ui/window/KeyNames.hpp"
 #include "ui/rml/backend/RmlInputWin32.hpp"

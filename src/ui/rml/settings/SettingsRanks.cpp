@@ -8,7 +8,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <string>
 #include "network/omninet/OmniNet.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/window/KeyNames.hpp"

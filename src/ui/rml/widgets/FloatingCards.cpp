@@ -8,7 +8,9 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <mutex>
+#include <string>
+#include <vector>
 #include "ui/Formatting.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "ui/window/KeyNames.hpp"

@@ -13,9 +13,10 @@
 
 #include "utils/WorkQueue.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "network/mmr/IRankProvider.hpp"
 
 class DatabaseManager;
+class MmrService;
 
 class AccountManagerService {
   public:

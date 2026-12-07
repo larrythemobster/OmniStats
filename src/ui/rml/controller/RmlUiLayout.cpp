@@ -12,7 +12,9 @@
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/api/AccountClient.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <mutex>
+#include <string>
+#include <vector>
 #include "network/api/RemoteConfig.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/telemetry/TelemetryManager.hpp"

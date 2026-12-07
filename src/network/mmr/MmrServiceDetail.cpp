@@ -1,7 +1,11 @@
 #include "network/mmr/MmrServiceDetail.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "network/mmr/MmrTypes.hpp"
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include <algorithm>
 #include <cctype>

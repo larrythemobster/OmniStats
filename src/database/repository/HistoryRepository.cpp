@@ -5,7 +5,9 @@
 #include "core/game/PlaylistMetadata.hpp"
 #include <stdexcept>
 #include "database/sqlite/Statement.hpp"
-#include "network/mmr/MmrService.hpp"
+#include <string>
+#include <string_view>
+#include <vector>
 #include <algorithm>
 #include <cctype>
 #include <cmath>

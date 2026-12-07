@@ -4,6 +4,7 @@
 #include "core/game/SeasonCalendar.hpp"
 #include "utils/PrivacyLog.hpp"
 #include "database/DatabaseManager.hpp"
+#include "network/mmr/MmrService.hpp"
 
 #include <algorithm>
 #include <chrono>
