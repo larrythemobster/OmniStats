@@ -14,6 +14,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "core/config/Config.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/sqlite/Connection.hpp"
 
 using namespace MmrServiceDetail;
 #include <chrono>
@@ -2519,6 +2520,133 @@ TEST_F(MmrServiceTest, CustomApiStalePostMatchKeepsRetryWithoutProvisionalPoint)
 
     EXPECT_TRUE(PlaylistMatchPoints(*sessionState, "2v2").empty());
     EXPECT_EQ(fetcher->PendingRequestCount(), 1u);
+}
+
+TEST_F(MmrServiceTest, EpicServerARankedPostsPersistAfterTournament) {
+    using database::repository::RatingSideState;
+    using namespace std::chrono_literals;
+    SetUpSignedInDeviceAuth(false);
+    fetcher->Queue().SetRunningCheck([] { return true; });
+    const std::string epic = "Epic|fixture_epic_id|0";
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, epic);
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+
+    const auto profile = [](int mmr, int count, int tournamentMmr, int tournamentCount) {
+        const auto skills = nlohmann::json::array({
+            {{"playlist", 11}, {"mmr", 0}, {"matches_played", 3}},
+            {{"playlist", 13}, {"mmr", mmr}, {"matches_played", count}},
+            {{"playlist", 34}, {"mmr", tournamentMmr}, {"matches_played", tournamentCount}},
+        });
+        return nlohmann::json{{"players", nlohmann::json::array({
+                                              {{"platform", "Epic"}, {"account_id", "fixture_epic_id"}, {"skills", skills}},
+                                          })}}
+            .dump();
+    };
+    const auto pump = [&] {
+        ranks->PumpEffects(*mailbox, [&](const SideEffects& effects) {
+            for (const auto& span : effects.ratingSpans)
+                EXPECT_TRUE(db.ApplyRatingSpan(span));
+            if (effects.retryPostMatch)
+                fetcher->RetryPostMatch(effects.retryPostMatch->request, effects.retryPostMatch->delay);
+        });
+    };
+    g_mock_custom_api_response_code = 200;
+    g_mock_custom_api_response = profile(1059, 22, 1040, 0);
+    fetcher->Enqueue(epic, "Player");
+    const auto roster = fetcher->TakeNextTrackerRequest();
+    ASSERT_TRUE(roster);
+    ASSERT_TRUE(fetcher->FetchProfile(*roster));
+    pump();
+
+    const auto beginMatch = [&](const char* guid, int playlistId) {
+        core->Process({TelemetryEvents::MatchCreatedEvent{.matchGuid = guid}, SessionTimestamp::Now()});
+        LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) {
+            match.inMatch = true;
+            match.playlistId = playlistId;
+            match.arenaName = "DFH Stadium";
+            match.myTeam = 0;
+            match.roundEverStarted = true;
+            match.localPlayerWasActive = true;
+            match.score = {1, 2};
+            auto& player = match.roster[epic];
+            player.primaryId = epic;
+            player.team = 0;
+        });
+    };
+    const auto fetchPost = [&](const SideEffects& terminal, bool transient) {
+        ASSERT_TRUE(terminal.fetchPostMatch);
+        fetcher->EnqueuePostMatch(*terminal.fetchPostMatch);
+        if (transient) g_mock_custom_api_status_sequence = {500, 200};
+        for (int attempt = 0; attempt < (transient ? 2 : 1); ++attempt) {
+            const auto post = fetcher->Queue().PopNextPostMatch(std::chrono::steady_clock::now() + 1s);
+            ASSERT_TRUE(post);
+            ASSERT_TRUE(fetcher->FetchProfile(*post));
+            pump();
+        }
+    };
+    const auto terminal = [&](auto event) {
+        return core->Process({std::move(event), SessionTimestamp::Now()});
+    };
+    beginMatch("tournament", 34);
+    const auto tournament = terminal(TelemetryEvents::MatchEndedEvent{.matchGuid = "tournament", .winnerTeam = 0});
+    ASSERT_TRUE(tournament.saveMatch);
+    db.SaveMatch(tournament.saveSnapshot);
+    g_mock_custom_api_response = profile(1059, 22, 1060, 1);
+    fetchPost(tournament, false);
+    terminal(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "tournament"});
+
+    beginMatch("standard-win", 13);
+    const auto win = terminal(TelemetryEvents::MatchEndedEvent{.matchGuid = "standard-win", .winnerTeam = 0});
+    ASSERT_TRUE(win.saveMatch);
+    db.SaveMatch(win.saveSnapshot);
+    g_mock_custom_api_response = profile(1079, 23, 1060, 1);
+    fetchPost(win, true);
+    terminal(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "standard-win"});
+
+    beginMatch("standard-loss", 13);
+    const auto loss = terminal(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "standard-loss"});
+    ASSERT_TRUE(loss.provisionalSaveSnapshot);
+    db.SaveMatch(*loss.provisionalSaveSnapshot);
+    database::sqlite::Connection connection(db.GetRawDb(), false);
+    {
+        database::sqlite::Statement pending(connection, R"(
+            SELECT result_pending, win FROM Matches WHERE match_guid = 'standard-loss';
+        )");
+        ASSERT_TRUE(pending.Step());
+        EXPECT_TRUE(pending.Get<bool>(0));
+        EXPECT_TRUE(pending.IsNull(1));
+    }
+    g_mock_custom_api_response = profile(1060, 24, 1060, 1);
+    fetchPost(loss, false);
+
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) {
+        ASSERT_EQ(match.ratingMembers.size(), 3u);
+        for (const auto& member : match.ratingMembers) {
+            ASSERT_TRUE(member.attribution);
+            EXPECT_EQ(member.attribution->post.state, RatingSideState::Observed) << member.guid;
+            EXPECT_FALSE(member.outcomePending) << member.guid;
+        }
+    });
+
+    database::sqlite::Statement rows(connection, R"(
+        SELECT a.post_state, a.post_mmr, m.result_pending, m.win,
+               json_extract(a.post_evidence_json, '$.count'), json_extract(a.post_evidence_json, '$.scope')
+        FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = m.rating_owner
+        JOIN MatchRatingAttributions a ON a.player_row_id = p.id
+        WHERE m.playlist_id = 13 ORDER BY m.rating_order;
+    )");
+    int count = 23;
+    for (const int expected : {1079, 1060}) {
+        ASSERT_TRUE(rows.Step());
+        EXPECT_EQ(rows.Get<int>(0), static_cast<int>(RatingSideState::Observed));
+        EXPECT_EQ(rows.Get<int>(1), expected);
+        EXPECT_FALSE(rows.Get<bool>(2));
+        EXPECT_EQ(rows.Get<std::optional<bool>>(3), count == 23);
+        EXPECT_EQ(rows.Get<int>(4), count++);
+        EXPECT_EQ(rows.Get<std::string>(5), "13");
+    }
+    EXPECT_FALSE(rows.Step());
 }
 
 TEST_F(MmrServiceTest, WholeBatchHttpFailureYieldsPerPlayerFailures) {
