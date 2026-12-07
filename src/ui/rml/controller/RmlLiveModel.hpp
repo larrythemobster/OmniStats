@@ -10,7 +10,9 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "core/config/Config.hpp"
 #include "core/game/StatsScope.hpp"
@@ -77,6 +79,8 @@ class RmlLiveModel {
     bool Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config);
 
     bool RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, const ConfigData& config);
+    bool RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
+                            MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired);
 
   private:
     struct GamemodeBreakdownViewModel {
@@ -108,6 +112,107 @@ class RmlLiveModel {
         bool operator==(const GamemodeBreakdownViewModel&) const = default;
     };
 
+    struct DisplayLabel {
+        std::string text;
+        bool operator==(const DisplayLabel&) const = default;
+    };
+
+    struct Scout {
+        std::string css_class, label, preview;
+        bool has_preview = false;
+        bool operator==(const Scout&) const = default;
+    };
+
+    struct ScoutAction {
+        using value_type = Scout;
+        Scout value;
+        Scout* begin() {
+            return &value;
+        }
+        size_t size() const {
+            return value.label.empty() ? 0 : 1;
+        }
+        bool operator==(const ScoutAction&) const = default;
+    };
+
+    struct RosterPlayer {
+        std::string name, primary_id, tracker_url, tracker_action;
+        std::string platform, platform_class;
+        std::string mmr, rank_color, rank_tip, rank_icon;
+        std::array<std::string, 4> divisions;
+        std::string match_count, wins;
+        ScoutAction scout;
+        std::vector<DisplayLabel> tags;
+        std::string with_record, with_tip, against_record, against_tip;
+        bool self = false;
+        bool first_encounter = false;
+        bool operator==(const RosterPlayer&) const = default;
+    };
+
+    struct RosterTeam {
+        std::string label, line_class;
+        std::vector<RosterPlayer> players;
+        bool operator==(const RosterTeam&) const = default;
+    };
+
+    struct RosterViewModel {
+        std::string category, category_label, playlist_icon;
+        std::array<RosterTeam, 2> teams;
+        bool operator==(const RosterViewModel&) const = default;
+    };
+
+    struct RankSourceHint {
+        std::string message, action, button;
+        bool operator==(const RankSourceHint&) const = default;
+    };
+
+    struct LobbyCell {
+        std::string rank, rating, matches, tooltip, color, placeholder;
+        bool operator==(const LobbyCell&) const = default;
+    };
+
+    struct LobbyRow {
+        std::string name, platform, platform_class;
+        std::vector<LobbyCell> cells;
+        bool self = false;
+        bool operator==(const LobbyRow&) const = default;
+    };
+
+    struct LobbyRanksViewModel {
+        std::vector<DisplayLabel> columns;
+        std::vector<LobbyRow> rows;
+        bool operator==(const LobbyRanksViewModel&) const = default;
+    };
+
+    struct RankDelta {
+        std::string value, tooltip, css_class;
+        bool operator==(const RankDelta&) const = default;
+    };
+
+    struct RankProgressViewModel {
+        std::string playlist, empty_text, rank, rank_color, next_rank, next_color;
+        std::string note, position, track_color;
+        RankDelta lower, upper;
+        bool available = false;
+        bool placement = false;
+        bool operator==(const RankProgressViewModel&) const = default;
+    };
+
+    struct RankWidgetsInput {
+        uint64_t roster_version, notes_version;
+        MmrCategory roster_category, progress_category;
+        decltype(ConfigData::lobby_rank_columns) columns;
+        bool extra_playlists, rank_icons, roman_numerals, account_wins;
+        bool ranks_on, network_available, session_expired;
+        bool operator==(const RankWidgetsInput&) const = default;
+    };
+
+    bool BindRankWidgets(Rml::DataModelConstructor& constructor);
+    static RosterViewModel BuildRoster(const RmlRenderSnapshot& snapshot, const ConfigData& config,
+                                       MmrCategory category, bool ranksOn);
+    static LobbyRanksViewModel BuildLobbyRanks(const RmlRenderSnapshot& snapshot, const ConfigData& config, bool ranksOn);
+    static RankProgressViewModel BuildRankProgress(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category);
+
     bool SetValues(LiveValues values);
     void Dirty(const char* name);
 
@@ -115,6 +220,12 @@ class RmlLiveModel {
     bool m_bound = false;
     LiveValues m_values;
     GamemodeBreakdownViewModel m_gamemodes;
+    RosterViewModel m_roster;
+    RankSourceHint m_rankSourceHint;
+    LobbyRanksViewModel m_lobbyRanks;
+    RankProgressViewModel m_rankProgress;
+    std::optional<RankWidgetsInput> m_lastRankWidgetsInput;
+    std::string m_lastRankWidgetsPrimaryId;
     std::shared_ptr<const LiveMatchSnapshot> m_lastInput;
     bool m_lastImperial = false;
     bool m_lastCrossbarSpeed = false;

@@ -437,9 +437,9 @@ namespace RmlUiDetail {
         return -1;
     }
 
-    std::string Escape(std::string_view text) {
+    static std::string PrepareRmlText(std::string_view text, bool escape) {
         std::string out;
-        out.reserve(text.size() + 16);
+        out.reserve(text.size() + (escape ? 16 : 0));
 
         const auto appendAscii = [&out](unsigned char c) {
             switch (c) {
@@ -477,7 +477,10 @@ namespace RmlUiDetail {
         for (size_t i = 0; i < text.size();) {
             const auto lead = static_cast<unsigned char>(text[i]);
             if (lead < 0x80u) {
-                appendAscii(lead);
+                if (escape)
+                    appendAscii(lead);
+                else
+                    out.push_back(static_cast<char>(lead));
                 ++i;
                 continue;
             }
@@ -521,6 +524,14 @@ namespace RmlUiDetail {
             i += length;
         }
         return out;
+    }
+
+    std::string Escape(std::string_view text) {
+        return PrepareRmlText(text, true);
+    }
+
+    std::string SanitizeRmlText(std::string_view text) {
+        return PrepareRmlText(text, false);
     }
 
     std::string FormatNumber(float value, int precision) {

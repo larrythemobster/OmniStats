@@ -1,97 +1,76 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
-#include "ui/rml/controller/RmlUiController.hpp"
-#include <shobjidl.h>
-#include <commdlg.h>
-
-#include "core/config/AppVersion.hpp"
-#include "utils/Storage.hpp"
-#include "core/config/StatsApiConfig.hpp"
-#include "database/DatabaseManager.hpp"
-#include "network/ExternalUpdaterLauncher.hpp"
-#include "network/mmr/MmrService.hpp"
 #include "ui/Formatting.hpp"
-#include "ui/window/KeyNames.hpp"
-#include "ui/rml/backend/RmlInputWin32.hpp"
-#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
-
-#include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/controller/RmlUiController.hpp"
 
 using namespace RmlUiDetail;
 
-std::string RenderLobbyRanksImpl(const RmlRenderSnapshot& snap, const ConfigData& config) {
+RmlLiveModel::LobbyRanksViewModel RmlLiveModel::BuildLobbyRanks(const RmlRenderSnapshot& snap, const ConfigData& config,
+                                                                bool ranksOn) {
+    LobbyRanksViewModel view;
+    std::array<const PlaylistMetadata::RatingMode*, PlaylistMetadata::kRatingModes.size()> columns{};
+    size_t columnCount = 0;
+    for (const auto& pl : PlaylistMetadata::kRatingModes) {
+        if (!config.ShowsLobbyRankColumn(pl)) continue;
+        columns[columnCount++] = &pl;
+        view.columns.push_back({std::string(pl.lobbyLabel)});
+    }
     std::vector<const PlayerData*> players;
+    players.reserve(snap.live->roster.size());
     for (const auto& [_, p] : snap.live->roster)
         players.push_back(&p);
     std::sort(players.begin(), players.end(), [](const PlayerData* a, const PlayerData* b) {
         if (a->team != b->team) return a->team < b->team;
-        auto mmr = [](const PlayerData* p) { auto it = p->playlists.find("2v2"); return it == p->playlists.end() ? p->mmr : it->second; };
-        if (mmr(a) != mmr(b)) return mmr(a) > mmr(b);
+        const auto mmr = [](const PlayerData* p) {
+            const auto it = p->playlists.find("2v2");
+            return it == p->playlists.end() ? p->mmr : it->second;
+        };
+        const int ma = mmr(a), mb = mmr(b);
+        if (ma != mb) return ma > mb;
         return a->name < b->name;
     });
-    std::ostringstream out;
-    out << "<div class='lobby-rank-table'><div class='player-row lobby-rank-row lobby-rank-header'><div class='player-name'><div class='lobby-rank-heading'>Name</div></div>";
-    for (const auto& pl : PlaylistMetadata::kRatingModes) {
-        if (!config.ShowsLobbyRankColumn(pl)) continue;
-        out << "<div class='lobby-rank-cell'><div class='lobby-rank-heading'>" << Escape(pl.lobbyLabel) << "</div></div>";
-    }
-    out << "</div>";
-    const bool rankSource = RankSourceAvailable(config, snap.accountSignedIn);
+    view.rows.reserve(players.size());
     for (const auto* p : players) {
-        std::string platform;
-        if (const auto pos = p->primaryId.find('|'); pos != std::string::npos) platform = p->primaryId.substr(0, pos);
-        const PlatformKind platformKind = PlatformKindFor(platform);
-
-        const bool self = p->primaryId == snap.myPrimaryId;
-        out << "<div class='player-row lobby-rank-row" << (self ? " self" : "") << "'><div class='player-name'><span class='value'>" << Escape(p->name) << "</span>";
-        if (!platform.empty())
-            out << "<div class='label " << PlatformClass(platformKind) << "'>"
-                << Escape(PlatformDisplayName(platformKind, platform)) << "</div>";
-        out << "</div>";
-        for (const auto& pl : PlaylistMetadata::kRatingModes) {
-            if (!config.ShowsLobbyRankColumn(pl)) continue;
-            int mmr = 0;
-            if (auto it = p->playlists.find(pl.key); it != p->playlists.end()) mmr = it->second;
-            const int matches = [&]() { auto it = p->playlistMatches.find(pl.key); return it == p->playlistMatches.end() ? 0 : it->second; }();
-            std::string tier = "Unranked";
-            if (auto it = p->playlistTiers.find(pl.key); it != p->playlistTiers.end()) tier = it->second;
-            if (std::string_view(pl.key) != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0) {
-                tier = RankTiers::GetRankTierForPlaylistMmr(pl.key, mmr);
-            }
-            out << "<div class='lobby-rank-cell tooltip-host' data-rank-color='" << CssColor(Format::RankColor(tier)) << "'>";
-            if (mmr > 0) {
-                out << "<div class='lobby-rank-value'>";
-                if (tier != "Unranked" && !tier.empty() && std::string_view(pl.key) != "casual") {
-                    out << "<div class='mono'>" << Escape(Format::AbbreviateRank(tier)) << "</div>";
-                }
-                out << "<div><span class='mono'>" << mmr << "</span>";
-                if (matches > 0) out << "<span class='lobby-rank-matches'>(" << matches << ")</span>";
-                out << "</div></div>";
-                out << "<span class='tooltip-bubble'>";
-                if (std::string_view(pl.key) == "casual") {
-                    out << "Casual · MMR " << mmr;
-                } else if (tier != "Unranked" && !tier.empty()) {
-                    out << Escape(Format::RankTier(tier, config.use_roman_numerals)) << " · MMR " << mmr;
-                } else {
-                    out << "Unranked · MMR " << mmr;
-                }
-                if (matches > 0) out << " · " << matches << " games this season";
-                out << "</span>";
-            } else {
-                const bool pending = rankSource && !p->fetched;
-                out << "<div class='lobby-rank-value'><div>" << (pending ? "..." : "-") << "</div></div>";
-                if (pending) out << "<span class='tooltip-bubble'>Fetching rank...</span>";
-            }
-            out << "</div>";
+        auto& row = view.rows.emplace_back();
+        row.name = SanitizeRmlText(p->name);
+        row.self = p->primaryId == snap.myPrimaryId;
+        if (const auto pos = p->primaryId.find('|'); pos != std::string::npos && pos > 0) {
+            const auto platform = p->primaryId.substr(0, pos);
+            const auto kind = PlatformKindFor(platform);
+            row.platform = SanitizeRmlText(PlatformDisplayName(kind, platform));
+            row.platform_class = "label " + std::string(PlatformClass(kind));
         }
-        out << "</div>";
+        row.cells.reserve(columnCount);
+        for (size_t index = 0; index < columnCount; ++index) {
+            const auto& pl = *columns[index];
+            auto& cell = row.cells.emplace_back();
+            const auto ratingIt = p->playlists.find(pl.key);
+            const int mmr = ratingIt == p->playlists.end() ? 0 : ratingIt->second;
+            const auto tierIt = p->playlistTiers.find(pl.key);
+            std::string tier = tierIt == p->playlistTiers.end() ? "Unranked" : tierIt->second;
+            const bool casual = std::string_view(pl.key) == "casual";
+            if (!casual && (tier.empty() || tier == "Unranked") && mmr > 0)
+                tier = RankTiers::GetRankTierForPlaylistMmr(pl.key, mmr);
+            cell.color = CssColor(Format::RankColor(tier));
+            if (mmr <= 0) {
+                const bool pending = ranksOn && !p->fetched;
+                cell.placeholder = pending ? "..." : "-";
+                if (pending) cell.tooltip = "Fetching rank...";
+                continue;
+            }
+            cell.rating = std::to_string(mmr);
+            const bool ranked = !tier.empty() && tier != "Unranked";
+            if (!casual && ranked) cell.rank = SanitizeRmlText(Format::AbbreviateRank(tier));
+            cell.tooltip = casual ? "Casual" : ranked ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
+                                                      : "Unranked";
+            cell.tooltip += " · MMR " + cell.rating;
+            if (const auto matches = p->playlistMatches.find(pl.key); matches != p->playlistMatches.end() && matches->second > 0) {
+                const auto count = std::to_string(matches->second);
+                cell.matches = "(" + count + ")";
+                cell.tooltip += " · " + count + " games this season";
+            }
+        }
     }
-    if (players.empty()) out << "<div class='muted'>Waiting for lobby ranks...</div>";
-    out << "</div>";
-    return out.str();
-}
-
-std::string RmlUiController::RenderLobbyRanks() {
-    return RenderLobbyRanksImpl(m_snap, m_config);
+    return view;
 }

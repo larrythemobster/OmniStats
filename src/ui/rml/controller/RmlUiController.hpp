@@ -235,20 +235,14 @@ class RmlUiController final : public Rml::EventListener {
     void RebuildToast();
 
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
-    std::string RenderPlayerRoster(int team, const char* label);
     std::string RenderLiveMatchStats();
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
     std::string RenderStreaksStats();
     std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height = 220.0f);
     std::string RenderGraphPanControls() const;
 
-    // Rank Progress widget for the roster playlist: the bare bar on the overlay,
-    // or with a playlist badge and an empty-state line when `card`.
-    std::string RenderSelfRankProgress(bool card) const;
     std::string RenderDemoTracker();
     std::string RenderPreviousGames(bool includeHeading = true);
-    std::string RenderLobbyRanks();
-    std::string RenderRankSourceHint(bool interactive) const;
     void OpenStatsApiFixIfNeeded();
     // prompt-root shows one card: the Stats API prompt, then session expiry, then the DejaVu import offer.
     void RebuildPromptRoot();
@@ -299,7 +293,6 @@ class RmlUiController final : public Rml::EventListener {
     static bool ValidateStatsApiPath(std::string input, std::string& normalized, std::string& error);
     static const char* SettingsPageName(SettingsPage page);
     static const char* ZoneName(DashboardLayout::Zone zone);
-    static std::string PlaylistImageForName(const std::string& playlist);
     // The roster's "best" rank: the reported tier, else the tier implied by the player's best MMR.
     std::string BestRankTier(const PlayerData& player) const;
 
@@ -407,7 +400,6 @@ class RmlUiController final : public Rml::EventListener {
     bool m_showMatchSummary = false;
     uint64_t m_lastHistoryVersion = 0;
     uint64_t m_lastRenderedGameVersion = 0;
-    uint64_t m_lastRenderedRosterMetadataVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
     uint64_t m_lastRenderedHistoryVersion = 0;
     uint64_t m_lastRenderedRecentMatchesRevision = 0;
@@ -419,10 +411,8 @@ class RmlUiController final : public Rml::EventListener {
     bool m_lastShowMenu = false;
     bool m_lastShowLifetimeGraph = false;
     int m_lastGraphOffset = 0;
-    MmrCategory m_lastRosterMmrCategory = MmrCategory::Best;
     MmrCategory m_lastGraphMmrCategory = MmrCategory::Best;
     uint64_t m_lastGraphAccountsVersion = 0;
-    MmrCategory m_lastRankProgressMmrCategory = MmrCategory::Best;
     uint64_t m_lastRuntimeStructuralHash = 0;
     uint64_t m_lastRenderConfigHash = 0;
     uint64_t m_lastSettingsHash = 0;
@@ -433,9 +423,6 @@ class RmlUiController final : public Rml::EventListener {
     std::unordered_map<std::string, std::string> m_lastLiveWidgetRml;
     RmlLiveModel m_liveModel;
     bool m_liveDomNeedsPrime = true;
-    uint64_t m_lastRosterStructureHash = 0;
-    bool m_hasRosterStructureHash = false;
-    uint64_t m_lastRenderedNotesVersion = 0;
     bool m_lastLiveMatchHadDemoedRow = false;
     bool m_lastLiveMatchHadOwnGoalsRow = false;
     std::string m_lastSessionViewRml;

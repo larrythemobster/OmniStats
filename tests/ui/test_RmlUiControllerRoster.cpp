@@ -1,5 +1,61 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "core/game/RankProgress.hpp"
+#include "core/game/RankTiers.hpp"
+#include <RmlUi/Core/ElementText.h>
+
+namespace {
+    ConfigData RankWidgetsConfig() {
+        auto config = Config::Read();
+        config.second_monitor_mode = true;
+        config.dashboard_layout = DashboardLayout::DefaultLayout();
+        config.second_monitor_show_roster = config.show_lobby_ranks_overlay = config.show_rank_progress = true;
+        config.mmr_category = "best";
+        config.auto_switch_mmr_category = false;
+        config.rank_progress_mmr_category = "2v2";
+        config.rank_progress_follow_current_playlist = false;
+        config.LobbyRankColumn(MmrCategory::TwoVTwo) = true;
+        return config;
+    }
+
+    std::string DirectText(Rml::Element* element) {
+        if (element) {
+            if (auto* text = dynamic_cast<Rml::ElementText*>(element->GetFirstChild())) return text->GetText();
+        }
+        return {};
+    }
+
+    Rml::ElementList Elements(Rml::Element* root, const char* selector) {
+        Rml::ElementList elements;
+        root->QuerySelectorAll(elements, selector);
+        return elements;
+    }
+
+    Rml::Element* RosterRow(Rml::Element* root, std::string_view name) {
+        const auto rows = Elements(root, "[data-live-widget='live-roster'] .player-row");
+        const auto it = std::find_if(rows.begin(), rows.end(), [&](auto* row) {
+            return DirectText(row->QuerySelector(".player-name-text")) == name;
+        });
+        return it != rows.end() ? *it : nullptr;
+    }
+
+    void SeedRankPlayer(UiState& state) {
+        state.ui.SelectRosterCategory(MmrCategory::Best, 0);
+        LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
+            match.myPrimaryId = kSelfId;
+            PlayerData player;
+            player.primaryId = kSelfId;
+            player.name = "Ranked Player";
+            player.team = 0;
+            player.mmr = 1114;
+            player.fetched = true;
+            player.rankTier = "Champion I Div II";
+            player.playlists["2v2"] = 1114;
+            player.playlistTiers["2v2"] = player.rankTier;
+            match.roster[kSelfId] = std::move(player);
+        });
+    }
+}
 
 TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
     auto state = std::make_shared<UiState>();
@@ -32,6 +88,8 @@ TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
 }
 
 TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClickable) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData bot;
@@ -43,15 +101,18 @@ TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClicka
     });
 
     RmlUiController controller(state, nullptr);
-    controller.Update(Config::Read());
-    const std::string html = RenderRoster(controller);
-
-    EXPECT_NE(html.find(">BOT</span>"), std::string::npos);
-    EXPECT_EQ(html.find(">Unknown</span>"), std::string::npos);
-    EXPECT_EQ(html.find("data-action='open-player-tracker'"), std::string::npos);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    auto* row = RosterRow(DashboardRoot(controller), "Merlin");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(DirectText(row->QuerySelector(".player-headline .badge")), "BOT");
+    EXPECT_EQ(row->QuerySelector("[data-action='open-player-tracker']"), nullptr);
 }
 
 TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncounterRecords) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.myPrimaryId = "Steam|self";
@@ -76,33 +137,35 @@ TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncou
     });
 
     RmlUiController controller(state, nullptr);
-    controller.Update(Config::Read());
-    const std::string html = RenderRoster(controller);
-    const auto rowFor = [&](const std::string& name) {
-        const size_t start = html.find(name);
-        if (start == std::string::npos) return std::string{};
-        const size_t end = html.find("player-row", start);
-        return html.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    auto* dashboard = DashboardRoot(controller);
+    auto* pending = RosterRow(dashboard, "StillLoading");
+    auto* first = RosterRow(dashboard, "FirstEncounter");
+    auto* both = RosterRow(dashboard, "BothSides");
+    ASSERT_NE(pending, nullptr);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(both, nullptr);
+    const auto firstMeeting = [](Rml::Element* row) {
+        for (auto* badge : Elements(row, ".player-flags .badge"))
+            if (badge->IsVisible() && DirectText(badge) == "NEW") return badge;
+        return static_cast<Rml::Element*>(nullptr);
     };
-
-    const std::string pending = rowFor("StillLoading");
-    ASSERT_FALSE(pending.empty());
-    EXPECT_EQ(pending.find("NEW"), std::string::npos);
-
-    const std::string first = rowFor("FirstEncounter");
-    ASSERT_FALSE(first.empty());
-    EXPECT_NE(first.find(">NEW<"), std::string::npos);
-
-    const std::string both = rowFor("BothSides");
-    ASSERT_FALSE(both.empty());
-    EXPECT_NE(both.find("with 5-3"), std::string::npos);
-    EXPECT_NE(both.find("vs 4-2"), std::string::npos);
-    EXPECT_NE(both.find("8 matches · 5W 3L · 63%"), std::string::npos);
-    EXPECT_NE(both.find("6 matches · 4W 2L · 67%"), std::string::npos);
-    EXPECT_EQ(both.find(">NEW<"), std::string::npos);
+    EXPECT_EQ(firstMeeting(pending), nullptr);
+    EXPECT_NE(firstMeeting(first), nullptr);
+    EXPECT_EQ(firstMeeting(both), nullptr);
+    const auto encounters = Elements(both, ".encounter");
+    ASSERT_EQ(encounters.size(), 2u);
+    EXPECT_EQ(DirectText(encounters[0]), "with 5-3");
+    EXPECT_EQ(DirectText(encounters[1]), "vs 4-2");
+    EXPECT_EQ(DirectText(encounters[0]->QuerySelector(".tooltip-bubble")), "As teammates: 8 matches · 5W 3L · 63%");
+    EXPECT_EQ(DirectText(encounters[1]->QuerySelector(".tooltip-bubble")), "As opponents: 6 matches · 4W 2L · 67%");
 }
 
 TEST_F(RmlUiControllerStateTest, RosterSortFallsBackToBestMmrWhenSelectedPlaylistIsMissing) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     state->ui.SelectRosterCategory(MmrCategory::TwoVTwo, 0);
     {
@@ -128,19 +191,20 @@ TEST_F(RmlUiControllerStateTest, RosterSortFallsBackToBestMmrWhenSelectedPlaylis
     }
 
     RmlUiController controller(state, nullptr);
-    controller.Update(Config::Read());
-    const std::string html = RenderRoster(controller);
-
-    const size_t fallbackPos = html.find("FallbackHigh");
-    const size_t selectedPos = html.find("SelectedLow");
-    ASSERT_NE(fallbackPos, std::string::npos);
-    ASSERT_NE(selectedPos, std::string::npos);
-    EXPECT_LT(fallbackPos, selectedPos);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    const auto names = Elements(DashboardRoot(controller), "[data-live-widget='live-roster'] .player-name-text");
+    ASSERT_EQ(names.size(), 2u);
+    EXPECT_EQ(DirectText(names[0]), "FallbackHigh");
+    EXPECT_EQ(DirectText(names[1]), "SelectedLow");
 }
 
 TEST_F(RmlUiControllerStateTest, LobbyRanksKeepsEnabledPlaylistColumnHeaders) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
-    ConfigData config = Config::Read();
+    auto config = RankWidgetsConfig();
     config.LobbyRankColumn(MmrCategory::OneVOne) = true;
     config.LobbyRankColumn(MmrCategory::TwoVTwo) = true;
     config.LobbyRankColumn(MmrCategory::ThreeVThree) = false;
@@ -149,19 +213,19 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksKeepsEnabledPlaylistColumnHeaders) {
     config.show_extra_playlists = false;
 
     RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
-    const std::string html = RenderLobbyRanks(controller);
-
-    EXPECT_NE(html.find("lobby-rank-header"), std::string::npos);
-    EXPECT_NE(html.find(">1v1</div>"), std::string::npos);
-    EXPECT_NE(html.find(">2v2</div>"), std::string::npos);
-    EXPECT_NE(html.find(">Casual</div>"), std::string::npos);
-    EXPECT_NE(html.find(">Tourney</div>"), std::string::npos);
-    EXPECT_EQ(html.find(">3v3</div>"), std::string::npos);
-    EXPECT_EQ(html.find(">Hoops</div>"), std::string::npos);
+    RmlContext(controller)->Update();
+    const auto headings = Elements(DashboardRoot(controller), ".lobby-rank-header .lobby-rank-heading");
+    std::vector<std::string> names;
+    for (auto* heading : headings)
+        names.push_back(DirectText(heading));
+    EXPECT_EQ(names, (std::vector<std::string>{"Name", "1v1", "2v2", "Casual", "Tourney"}));
 }
 
 TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEnabled) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     {
         LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
@@ -172,31 +236,56 @@ TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEn
             ms.roster[player.primaryId] = player;
         });
     }
-    ConfigData config = Config::Read();
+    auto config = RankWidgetsConfig();
+    config.use_rank_icons = false;
     config.enable_mmr_tracking = false;
     config.custom_api_enabled = true;
 
     RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
-    const std::string dashboardRoster = RenderWidgetHtml(controller, DashboardLayout::WidgetId::LiveRoster, true);
-    EXPECT_NE(dashboardRoster.find("rank-source-hint"), std::string::npos);
-    EXPECT_NE(dashboardRoster.find("data-action='open-rank-settings'"), std::string::npos);
-    EXPECT_EQ(dashboardRoster.find("Fetching"), std::string::npos);
-    EXPECT_EQ(RenderWidgetHtml(controller, DashboardLayout::WidgetId::LiveRoster, false).find("open-rank-settings"),
-              std::string::npos);
-    const std::string lobby = RenderWidgetHtml(controller, DashboardLayout::WidgetId::LobbyRanks, true);
-    EXPECT_NE(lobby.find("rank-source-hint"), std::string::npos);
-    EXPECT_EQ(lobby.find("Fetching rank..."), std::string::npos);
+    RmlContext(controller)->Update();
+    auto* dashboard = DashboardRoot(controller);
+    auto* roster = dashboard->QuerySelector("[data-live-widget='live-roster']");
+    auto* lobby = dashboard->QuerySelector("[data-live-widget='lobby-ranks']");
+    ASSERT_NE(roster, nullptr);
+    ASSERT_NE(lobby, nullptr);
+    for (auto* widget : {roster, lobby}) {
+        auto* hint = widget->QuerySelector(".rank-source-hint");
+        ASSERT_NE(hint, nullptr);
+        EXPECT_TRUE(hint->IsVisible());
+        EXPECT_NE(hint->QuerySelector("[data-action='open-rank-settings']"), nullptr);
+    }
+    EXPECT_EQ(DirectText(roster->QuerySelector(".chip-mmr")), "-");
+    EXPECT_EQ(DirectText(roster->QuerySelector(".chip-mmr .tooltip-bubble")), "Ranks are off");
+    EXPECT_EQ(DirectText(lobby->QuerySelector(".tooltip-bubble")), "");
 
-    config.enable_mmr_tracking = true;
+    config.second_monitor_mode = false;
+    config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
+    state->ui.showMenu = true;
     controller.Update(config);
-    EXPECT_EQ(RenderWidgetHtml(controller, DashboardLayout::WidgetId::LiveRoster, true).find("rank-source-hint"),
-              std::string::npos);
-    EXPECT_NE(RenderLobbyRanks(controller).find("Fetching rank..."), std::string::npos);
+    RmlContext(controller)->Update();
+    auto* overlayHint = OverlayRoot(controller)->QuerySelector("[data-live-widget='live-roster'] .rank-source-hint");
+    ASSERT_NE(overlayHint, nullptr);
+    EXPECT_TRUE(overlayHint->IsVisible());
+    EXPECT_EQ(overlayHint->QuerySelector("button"), nullptr);
+
+    config.second_monitor_mode = true;
+    config.enable_mmr_tracking = true;
+    state->ui.showMenu = false;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    auto* hint = dashboard->QuerySelector("[data-live-widget='live-roster'] .rank-source-hint");
+    ASSERT_NE(hint, nullptr);
+    EXPECT_FALSE(hint->IsVisible());
+    EXPECT_EQ(DirectText(dashboard->QuerySelector(".lobby-rank-cell .tooltip-bubble")), "Fetching rank...");
 }
 
 TEST_F(RmlUiControllerStateTest, RosterBestUsesUnderlyingPlaylistMatchCountWhenSyntheticBestIsMissing) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
+    state->ui.SelectRosterCategory(MmrCategory::Best, 0);
     {
         LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
             PlayerData player;
@@ -214,16 +303,21 @@ TEST_F(RmlUiControllerStateTest, RosterBestUsesUnderlyingPlaylistMatchCountWhenS
     }
 
     RmlUiController controller(state, nullptr);
-    controller.Update(Config::Read());
-
-    const std::string rosterHtml = RenderRoster(controller);
-    EXPECT_NE(rosterHtml.find("<span class='chip'>45 matches</span>"), std::string::npos);
-
-    const std::string lobbyHtml = RenderLobbyRanks(controller);
-    EXPECT_NE(lobbyHtml.find("<span class='lobby-rank-matches'>(45)</span>"), std::string::npos);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    auto* dashboard = DashboardRoot(controller);
+    auto* row = RosterRow(dashboard, "TestPlayer");
+    ASSERT_NE(row, nullptr);
+    const auto chips = Elements(row, ".chip");
+    EXPECT_TRUE(std::any_of(chips.begin(), chips.end(), [](auto* chip) { return DirectText(chip) == "45 matches"; }));
+    const auto matches = Elements(dashboard, ".lobby-rank-matches");
+    EXPECT_TRUE(std::any_of(matches.begin(), matches.end(), [](auto* cell) { return DirectText(cell) == "(45)"; }));
 }
 
 TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnrankedPlacementPlayers) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         PlayerData player;
@@ -243,31 +337,36 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnranked
         ms.roster[player.primaryId] = player;
     });
 
-    ConfigData config = Config::Read();
+    auto config = RankWidgetsConfig();
+    config.show_extra_playlists = false;
     config.LobbyRankColumn(MmrCategory::OneVOne) = true;
     config.LobbyRankColumn(MmrCategory::TwoVTwo) = true;
     config.LobbyRankColumn(MmrCategory::ThreeVThree) = true;
     config.LobbyRankColumn(MmrCategory::Casual) = true;
     config.LobbyRankColumn(MmrCategory::Tourny) = true;
     RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
-    const std::string html = RenderLobbyRanks(controller);
-
-    // Rank sits on its own line above the rating, which carries the games played.
-    const auto stacked = [](const char* tier, const char* mmr) {
-        return std::string("<div class='mono'>") + tier + "</div><div><span class='mono'>" + mmr + "</span>";
+    RmlContext(controller)->Update();
+    auto* dashboard = DashboardRoot(controller);
+    const auto cells = Elements(dashboard, ".lobby-rank-value");
+    ASSERT_EQ(cells.size(), 5u);
+    const auto check = [&](const char* mmr, const char* tier) {
+        for (auto* cell : cells) {
+            if (DirectText(cell->QuerySelector("span.mono")) != mmr) continue;
+            auto* rank = cell->QuerySelector("div.mono");
+            ASSERT_NE(rank, nullptr);
+            EXPECT_EQ(DirectText(rank), tier);
+            EXPECT_EQ(rank->IsVisible(), *tier != '\0');
+            return;
+        }
+        ADD_FAILURE() << "Missing lobby rating " << mmr;
     };
-    // 2v2 has an actual rank from Tracker Network.
-    EXPECT_NE(html.find(stacked("C1.D2", "1114")), std::string::npos);
-    // Tourney maps tournament MMR to a tournament tier.
-    EXPECT_NE(html.find(stacked("C1.D2", "1122")), std::string::npos);
-    // Unranked 1v1 maps MMR to 1v1 specific thresholds (586 is G3.D2 in 1v1).
-    EXPECT_NE(html.find(stacked("G3.D2", "586")), std::string::npos);
-    // Unranked 3v3 maps MMR to 3v3 specific thresholds (699 is P1.D4 in 3v3).
-    EXPECT_NE(html.find(stacked("P1.D4", "699")), std::string::npos);
-    // Casual is not a ranked playlist: raw MMR only, no rank line.
-    EXPECT_NE(html.find("<span class='mono'>698</span>"), std::string::npos);
-    EXPECT_EQ(html.find(stacked("P1.D4", "698")), std::string::npos);
+    check("1114", "C1.D2");
+    check("1122", "C1.D2");
+    check("586", "G3.D2");
+    check("699", "P1.D4");
+    check("698", "");
 }
 
 TEST_F(RmlUiControllerStateTest, IdentitySelectorExcludesUnknownLobbyIdsButKeepsSavedIdentity) {
@@ -364,6 +463,8 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksContainerWidthGrowsWithEnabledColumns
 }
 
 TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     state->ui.SelectRosterCategory(MmrCategory::TwoVTwo, 0);
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
@@ -378,18 +479,37 @@ TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) 
         ms.roster[player.primaryId] = player;
     });
 
-    ConfigData config = Config::Read();
+    auto config = RankWidgetsConfig();
     config.use_rank_icons = true;
     RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
-    const std::string html = RenderRoster(controller);
+    RmlContext(controller)->Update();
+    auto* row = RosterRow(DashboardRoot(controller), "TestPlayer");
+    ASSERT_NE(row, nullptr);
+    auto* chip = row->QuerySelector(".chip-mmr");
+    ASSERT_NE(chip, nullptr);
+    EXPECT_EQ(DirectText(chip), "1114");
+    EXPECT_FALSE(chip->IsClassSet("tooltip-host"));
+    auto* icon = row->QuerySelector(".rank-icon");
+    ASSERT_NE(icon, nullptr);
+    EXPECT_EQ(icon->GetAttribute<Rml::String>("src", ""), "res://images/Tiers/" + std::to_string(RmlUiDetail::TierResourceIndex("Champion I Division II")) + ".png");
 
-    EXPECT_NE(html.find("chip-mmr"), std::string::npos);
-    EXPECT_NE(html.find(">1114</span>"), std::string::npos);
-    EXPECT_EQ(html.find("C1.D2"), std::string::npos);
+    config.use_rank_icons = false;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    row = RosterRow(DashboardRoot(controller), "TestPlayer");
+    ASSERT_NE(row, nullptr);
+    chip = row->QuerySelector(".chip-mmr");
+    ASSERT_NE(chip, nullptr);
+    EXPECT_EQ(DirectText(chip), "1114");
+    EXPECT_TRUE(chip->IsClassSet("tooltip-host"));
+    EXPECT_EQ(DirectText(chip->QuerySelector(".tooltip-bubble")), Format::RankTier("Champion I Division II", config.use_roman_numerals));
 }
 
 TEST_F(RmlUiControllerStateTest, RosterShowsEscapedNoteBadgeOnlyForStableIdentities) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     const std::string otherId = "Epic|fedcba9876543210fedcba9876543210|0";
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
@@ -413,32 +533,41 @@ TEST_F(RmlUiControllerStateTest, RosterShowsEscapedNoteBadgeOnlyForStableIdentit
         return notes && notes->loaded;
     }));
     RmlUiController controller(state, db);
-    controller.Update(Config::Read());
-    const std::string html = RenderRoster(controller);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    auto* dashboard = DashboardRoot(controller);
+    auto* rival = RosterRow(dashboard, "Rival");
+    auto* stranger = RosterRow(dashboard, "Stranger");
+    auto* bot = RosterRow(dashboard, "Bot");
+    auto* self = RosterRow(dashboard, "Me");
+    ASSERT_NE(rival, nullptr);
+    ASSERT_NE(stranger, nullptr);
+    ASSERT_NE(bot, nullptr);
+    ASSERT_NE(self, nullptr);
+    auto* badge = rival->QuerySelector(".note-badge");
+    ASSERT_NE(badge, nullptr);
+    EXPECT_EQ(badge->GetAttribute<Rml::String>("data-pid", ""), kRivalId);
+    EXPECT_EQ(badge->GetAttribute<Rml::String>("data-name", ""), "Rival");
+    auto* preview = badge->QuerySelector(".note-preview");
+    EXPECT_EQ(DirectText(preview), "Toxic <b>{{match_saves}}</b> reports");
+    ASSERT_NE(preview, nullptr);
+    EXPECT_EQ(preview->QuerySelector("b"), nullptr);
+    EXPECT_NE(stranger->QuerySelector(".note-add"), nullptr);
+    EXPECT_EQ(stranger->QuerySelector(".note-badge"), nullptr);
+    EXPECT_EQ(bot->QuerySelector("[data-action='player-note-open']"), nullptr);
+    EXPECT_EQ(self->QuerySelector("[data-action='player-note-open']"), nullptr);
 
-    const size_t rival = html.find(">Rival<");
-    const size_t stranger = html.find(">Stranger<");
-    const size_t bot = html.find(">Bot<");
-    ASSERT_NE(rival, std::string::npos);
-    ASSERT_NE(stranger, std::string::npos);
-    ASSERT_NE(bot, std::string::npos);
-    EXPECT_NE(html.find("note-badge", rival), std::string::npos);
-    EXPECT_NE(html.find("Toxic &lt;b&gt;&#123;&#123;match_saves&#125;&#125;&lt;/b&gt; reports"), std::string::npos);
-    EXPECT_EQ(html.find("{{match_saves}}"), std::string::npos);
-    EXPECT_EQ(html.find("Toxic <b>"), std::string::npos);
-
-    const auto rowOf = [&](size_t start) { return html.substr(start, html.find("player-row", start) - start); };
-    EXPECT_NE(rowOf(stranger).find("note-add"), std::string::npos);
-    EXPECT_EQ(rowOf(stranger).find("note-badge"), std::string::npos);
-    EXPECT_EQ(rowOf(bot).find("player-note-open"), std::string::npos);
-    EXPECT_EQ(rowOf(html.find(">Me<")).find("player-note-open"), std::string::npos);
-
-    const std::string lobby = RenderLobbyRanks(controller);
-    EXPECT_NE(lobby.find(">Rival<"), std::string::npos);
-    EXPECT_EQ(lobby.find("player-note-open"), std::string::npos);
+    auto* lobby = dashboard->QuerySelector("[data-live-widget='lobby-ranks']");
+    ASSERT_NE(lobby, nullptr);
+    const auto players = Elements(lobby, ".player-name .value");
+    EXPECT_TRUE(std::any_of(players.begin(), players.end(), [](auto* name) { return DirectText(name) == "Rival"; }));
+    EXPECT_EQ(lobby->QuerySelector("[data-action='player-note-open']"), nullptr);
 }
 
 TEST_F(RmlUiControllerStateTest, RosterShowsEscapedTagChipsWithOverflow) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
         ms.myPrimaryId = kSelfId;
@@ -464,20 +593,22 @@ TEST_F(RmlUiControllerStateTest, RosterShowsEscapedTagChipsWithOverflow) {
         return notes && notes->loaded;
     }));
     RmlUiController controller(state, db);
-    controller.Update(Config::Read());
-    const std::string html = RenderRoster(controller);
-
-    const size_t rival = html.find(">Rival<");
-    ASSERT_NE(rival, std::string::npos);
-    const std::string row = html.substr(rival, html.find("player-row", rival) - rival);
-    EXPECT_NE(row.find("note-badge"), std::string::npos);
-    EXPECT_NE(row.find("chip-tag'>Fast &lt;b&gt;&#123;&#123;x&#125;&#125;&lt;/b&gt;<"), std::string::npos);
-    EXPECT_NE(row.find("chip-tag'>Ball chaser<"), std::string::npos);
-    EXPECT_EQ(row.find(">Tilts<"), std::string::npos);
-    EXPECT_NE(row.find("chip-tag'>+1<"), std::string::npos);
-    EXPECT_NE(row.find("Tags: Fast"), std::string::npos);
-    EXPECT_EQ(html.find("{{x}}"), std::string::npos);
-    EXPECT_EQ(html.find("Me tag"), std::string::npos);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    auto* dashboard = DashboardRoot(controller);
+    auto* rival = RosterRow(dashboard, "Rival");
+    auto* self = RosterRow(dashboard, "Me");
+    ASSERT_NE(rival, nullptr);
+    ASSERT_NE(self, nullptr);
+    const auto chips = Elements(rival, ".chip-tag");
+    ASSERT_EQ(chips.size(), 3u);
+    EXPECT_EQ(DirectText(chips[0]), "Fast <b>{{x}}</b>");
+    EXPECT_EQ(chips[0]->QuerySelector("b"), nullptr);
+    EXPECT_EQ(DirectText(chips[1]), "Ball chaser");
+    EXPECT_EQ(DirectText(chips[2]), "+1");
+    EXPECT_EQ(DirectText(rival->QuerySelector(".note-badge .note-preview")), "Tags: Fast <b>{{x}}</b>, Ball chaser, Tilts");
+    EXPECT_EQ(self->QuerySelector(".chip-tag"), nullptr);
 }
 
 TEST_F(RmlUiControllerStateTest, OverlayNoteBadgeOpensTheEditorInsteadOfMovingTheCard) {
@@ -562,10 +693,13 @@ TEST_F(RmlUiControllerStateTest, PlayerNoteEditorSavesEditsDeletesAndGuardsUnsav
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
     };
 
+    const auto config = RankWidgetsConfig();
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     drain();
-    controller.Update(Config::Read(), false);
+    controller.Update(config);
+    auto* context = RmlContext(controller);
+    const auto rivalRow = [&] { return RosterRow(DashboardRoot(controller), "Rival"); };
 
     OpenNote(controller, kRivalId, "Rival");
     ASSERT_TRUE(IsNoteVisible(controller));
@@ -587,13 +721,15 @@ TEST_F(RmlUiControllerStateTest, PlayerNoteEditorSavesEditsDeletesAndGuardsUnsav
     EXPECT_TRUE(ViewAction(controller, "player-note-save"));
     EXPECT_TRUE(NoteModel(controller).IsSaving());
     drain();
-    controller.Update(Config::Read(), false);
+    controller.Update(config, false);
+    context->Update();
     EXPECT_FALSE(NoteModel(controller).IsSaving());
     EXPECT_FALSE(NoteModel(controller).IsDirty());
     const auto identity = *PlayerNotes::IdentityFromPrimaryId(kRivalId);
     ASSERT_TRUE(db->GetPlayerNote(identity));
     EXPECT_EQ(db->GetPlayerNote(identity)->text, "Strong teammate\nrotates well");
-    EXPECT_NE(RenderRoster(controller, 1).find("note-badge"), std::string::npos);
+    ASSERT_NE(rivalRow(), nullptr);
+    EXPECT_NE(rivalRow()->QuerySelector(".note-badge"), nullptr);
 
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
     EXPECT_FALSE(IsNoteVisible(controller));
@@ -604,9 +740,11 @@ TEST_F(RmlUiControllerStateTest, PlayerNoteEditorSavesEditsDeletesAndGuardsUnsav
     EXPECT_TRUE(NoteModel(controller).ConfirmingDelete());
     EXPECT_TRUE(ViewAction(controller, "player-note-confirm-delete"));
     drain();
-    controller.Update(Config::Read(), false);
+    controller.Update(config, false);
+    context->Update();
     EXPECT_FALSE(db->GetPlayerNote(identity));
-    EXPECT_EQ(RenderRoster(controller, 1).find("note-badge"), std::string::npos);
+    ASSERT_NE(rivalRow(), nullptr);
+    EXPECT_EQ(rivalRow()->QuerySelector(".note-badge"), nullptr);
     EXPECT_TRUE(ViewAction(controller, "player-note-close"));
     EXPECT_FALSE(IsNoteVisible(controller));
 
@@ -662,4 +800,104 @@ TEST_F(RmlUiControllerStateTest, DashboardLobbyRanksFitANarrowColumnWithoutScrol
         EXPECT_GE(cell->GetOffsetWidth(), 44.0f);
         EXPECT_LE(cell->GetAbsoluteLeft() + cell->GetOffsetWidth(), tableRight + 1.0f);
     }
+}
+
+TEST_F(RmlUiControllerStateTest, RosterUpdatesRatingWithoutReplacingThePlayerRow) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    const auto config = RankWidgetsConfig();
+    auto state = std::make_shared<UiState>();
+    SeedRankPlayer(*state);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto* context = RmlContext(controller);
+    context->Update();
+
+    auto* dashboard = DashboardRoot(controller);
+    auto* widget = dashboard->QuerySelector("[data-live-widget='live-roster']");
+    auto* row = RosterRow(dashboard, "Ranked Player");
+    ASSERT_NE(widget, nullptr);
+    ASSERT_NE(row, nullptr);
+    auto* chip = row->QuerySelector(".chip-mmr");
+    ASSERT_NE(chip, nullptr);
+    EXPECT_EQ(DirectText(chip), "1114");
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.roster.at(kSelfId).mmr = 1115; });
+    controller.Update(config, false);
+    context->Update();
+
+    ASSERT_EQ(DashboardRoot(controller)->QuerySelector("[data-live-widget='live-roster']"), widget);
+    ASSERT_EQ(RosterRow(dashboard, "Ranked Player"), row);
+    ASSERT_EQ(row->QuerySelector(".chip-mmr"), chip);
+    EXPECT_EQ(DirectText(chip), "1115");
+}
+
+TEST_F(RmlUiControllerStateTest, LobbyRanksUpdatesAPlaylistRatingWithoutReplacingTheTable) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = RankWidgetsConfig();
+    config.lobby_rank_columns.fill(false);
+    config.LobbyRankColumn(MmrCategory::TwoVTwo) = true;
+    auto state = std::make_shared<UiState>();
+    SeedRankPlayer(*state);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto* context = RmlContext(controller);
+    context->Update();
+
+    auto* widget = DashboardRoot(controller)->QuerySelector("[data-live-widget='lobby-ranks']");
+    ASSERT_NE(widget, nullptr);
+    auto* table = widget->QuerySelector(".lobby-rank-table");
+    ASSERT_NE(table, nullptr);
+    auto* rating = table->QuerySelector(".lobby-rank-value span.mono");
+    ASSERT_NE(rating, nullptr);
+    EXPECT_EQ(DirectText(rating), "1114");
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.roster.at(kSelfId).playlists["2v2"] = 1115;
+    });
+    controller.Update(config, false);
+    context->Update();
+
+    ASSERT_EQ(DashboardRoot(controller)->QuerySelector("[data-live-widget='lobby-ranks']"), widget);
+    ASSERT_EQ(widget->QuerySelector(".lobby-rank-table"), table);
+    ASSERT_EQ(table->QuerySelector(".lobby-rank-value span.mono"), rating);
+    EXPECT_EQ(DirectText(rating), "1115");
+}
+
+TEST_F(RmlUiControllerStateTest, RankProgressUpdatesThePromotionDeltaWithoutReplacingTheBar) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    const auto config = RankWidgetsConfig();
+    auto state = std::make_shared<UiState>();
+    SeedRankPlayer(*state);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto* context = RmlContext(controller);
+    context->Update();
+
+    auto* widget = DashboardRoot(controller)->QuerySelector("[data-live-widget='rank-progress']");
+    ASSERT_NE(widget, nullptr);
+    auto* bar = widget->QuerySelector(".rank-progress");
+    ASSERT_NE(bar, nullptr);
+    auto* delta = bar->QuerySelector(".rank-progress-delta.win");
+    ASSERT_NE(delta, nullptr);
+    const auto before = DirectText(delta);
+    const auto expected = RankProgress::Compute(RankTiers::RankThresholdsForPlaylist("2v2"), 1114, "Champion I Div II");
+    ASSERT_GT(expected.toNext, 1);
+    EXPECT_EQ(before, "+" + std::to_string(expected.toNext));
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.roster.at(kSelfId).playlists["2v2"] = 1115;
+    });
+    controller.Update(config, false);
+    context->Update();
+
+    ASSERT_EQ(DashboardRoot(controller)->QuerySelector("[data-live-widget='rank-progress']"), widget);
+    ASSERT_EQ(widget->QuerySelector(".rank-progress"), bar);
+    ASSERT_EQ(bar->QuerySelector(".rank-progress-delta.win"), delta);
+    EXPECT_EQ(DirectText(delta), "+" + std::to_string(expected.toNext - 1));
 }

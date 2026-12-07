@@ -25,21 +25,59 @@
 
 using namespace RmlUiDetail;
 
-std::string RmlUiController::RenderRankSourceHint(bool interactive) const {
-    if (RankSourceAvailable(m_config, m_accountClient && m_accountClient->IsSignedIn())) return {};
-    std::string html = "<div class='rank-source-hint row'>";
-    if (m_sessionExpired) {
-        html += "<div class='grow'>Your OmniStats session expired. Sign in again to load player ranks.</div>";
-        if (interactive) html += "<button class='primary compact' data-action='session-sign-in'>Sign in</button>";
-        return html + "</div>";
+namespace {
+    std::string RankSourceHintRml(bool interactive) {
+        std::string rml = R"(<div class='rank-source-hint row' data-if="rank_source_hint.message != ''"><div class='grow'>{{rank_source_hint.message}}</div>)";
+        if (interactive)
+            rml += R"(<button class='primary compact' data-attr-data-action='rank_source_hint.action'>{{rank_source_hint.button}}</button>)";
+        return rml + "</div>";
     }
-    if (!OmniNet::Available()) {
-        html += "<div class='grow'>Ranks are off. Enable Tracker Network rank lookup in Settings &#x203A; Accounts.</div>";
-    } else {
-        html += "<div class='grow'>Ranks are off. Connect live ranks in Settings &#x203A; Accounts.</div>";
-    }
-    if (interactive) html += "<button class='primary compact' data-action='open-rank-settings'>" + std::string(OmniNet::Available() ? "Connect" : "Configure") + "</button>";
-    return html + "</div>";
+
+    // RmlUi keeps hidden data-for templates in the DOM, so selectors must match the generated elements only.
+    constexpr auto kRosterRml =
+        R"(<div class='team-block' data-for='team : roster.teams'><div class='team-header'><div data-attr-class='team.line_class'></div><div class='grow value'>{{team.label}}</div></div>)"
+        R"(<div class='muted' data-if='team.players.size == 0'>Waiting for players...</div>)"
+        R"(<div class='player-row' data-for='player : team.players' data-class-self='player.self'>)"
+        R"(<div class='player-crest' data-if="player.rank_icon != ''"><span class='rank-badge tooltip-host'><img class='rank-icon' data-attr-src='player.rank_icon'/>)"
+        R"(<span class='division-stack' data-if="player.divisions[0] != ''"><img class='division-pill' data-for='pill : player.divisions' data-attr-src='pill'/></span>)"
+        R"(<span class='tooltip-bubble' data-if="player.rank_tip != ''">{{player.rank_tip}}</span></span></div>)"
+        R"(<div class='player-identity'><div class='player-headline'><span class='value player-name-text' data-class-player-link="player.tracker_url != ''" data-attr-data-action='player.tracker_action' data-attr-data-url='player.tracker_url'>{{player.name}}</span>)"
+        R"(<span data-attr-class='player.platform_class' data-if="player.platform_class != ''">{{player.platform}}</span>)"
+        R"(<span data-for='scout : player.scout' data-attr-class='scout.css_class' data-attr-data-action="'player-note-open'" data-attr-data-pid='player.primary_id' data-attr-data-name='player.name'>{{scout.label}})"
+        R"(<span class='tooltip-bubble note-preview' data-if='scout.has_preview'>{{scout.preview}}</span></span></div>)"
+        R"(<div class='player-chips'><span class='chip chip-mmr' data-class-tooltip-host="player.rank_icon == ''" data-attr-data-rank-color='player.rank_color'>{{player.mmr}})"
+        R"(<span class='tooltip-bubble' data-if="player.rank_icon == ''">{{player.rank_tip}}</span></span>)"
+        R"(<span class='chip' data-if="player.match_count != ''">{{player.match_count}}</span><span class='chip' data-if="player.wins != ''">{{player.wins}}</span>)"
+        R"(<span data-for='tag : player.tags' data-attr-class="'chip chip-tag'">{{tag.text}}</span></div></div>)"
+        R"(<div class='player-flags'><span class='badge accent' data-if='player.self'>YOU</span>)"
+        R"(<div class='label encounter tooltip-host' data-if="player.with_record != ''">{{player.with_record}}<span class='tooltip-bubble align-right'>{{player.with_tip}}</span></div>)"
+        R"(<div class='label encounter tooltip-host' data-if="player.against_record != ''">{{player.against_record}}<span class='tooltip-bubble align-right'>{{player.against_tip}}</span></div>)"
+        R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div></div>)";
+
+    constexpr auto kLobbyRanksRml =
+        R"(<div class='lobby-rank-table'><div class='player-row lobby-rank-row lobby-rank-header'><div class='player-name'><div class='lobby-rank-heading'>Name</div></div>)"
+        R"(<div data-for='column : lobby_ranks.columns' data-attr-class="'lobby-rank-cell'"><div class='lobby-rank-heading'>{{column.text}}</div></div></div>)"
+        R"(<div class='player-row lobby-rank-row' data-for='player : lobby_ranks.rows' data-class-self='player.self'><div class='player-name'><span class='value'>{{player.name}}</span>)"
+        R"(<div data-attr-class='player.platform_class' data-if="player.platform_class != ''">{{player.platform}}</div></div>)"
+        R"(<div data-for='cell : player.cells' data-attr-class="'lobby-rank-cell tooltip-host'" data-attr-data-rank-color='cell.color'><div class='lobby-rank-value'>)"
+        R"(<div class='mono' data-if="cell.rank != ''">{{cell.rank}}</div><div data-if="cell.rating != ''"><span class='mono'>{{cell.rating}}</span>)"
+        R"(<span class='lobby-rank-matches' data-if="cell.matches != ''">{{cell.matches}}</span></div>)"
+        R"(<div data-if="cell.placeholder != ''">{{cell.placeholder}}</div></div><span class='tooltip-bubble' data-if="cell.tooltip != ''">{{cell.tooltip}}</span></div></div>)"
+        R"(<div class='muted' data-if='lobby_ranks.rows.size == 0'>Waiting for lobby ranks...</div></div>)";
+
+    constexpr auto kRankProgressRml =
+        R"(<div class='rank-progress' data-if='rank_progress.available'><div class='row rank-progress-names'>)"
+        R"(<span class='rank-progress-tier' data-attr-data-rank-color='rank_progress.rank_color'>{{rank_progress.rank}}</span>)"
+        R"(<span class='label' data-if='rank_progress.placement'>placement</span><div class='grow' data-if='!rank_progress.placement'></div>)"
+        R"(<span class='rank-progress-tier' data-if="rank_progress.next_rank != ''" data-attr-data-rank-color='rank_progress.next_color'>{{rank_progress.next_rank}}</span>)"
+        R"(<span class='label' data-if="!rank_progress.placement && rank_progress.next_rank == ''">Top rank</span></div>)"
+        R"(<div class='row rank-progress-bar' data-if='!rank_progress.placement'>)"
+        R"(<span data-attr-class='rank_progress.lower.css_class' data-if="rank_progress.lower.value != ''">{{rank_progress.lower.value}}<span class='tooltip-bubble'>{{rank_progress.lower.tooltip}}</span></span>)"
+        R"(<div class='rank-progress-track' data-if="rank_progress.position != ''" data-style-background-color='rank_progress.track_color'>)"
+        R"(<div class='rank-progress-fill' data-style-width='rank_progress.position' data-style-background-color='rank_progress.rank_color'></div>)"
+        R"(<div class='rank-progress-marker' data-style-left='rank_progress.position'></div></div><div class='grow' data-if="rank_progress.position == ''"></div>)"
+        R"(<span data-attr-class='rank_progress.upper.css_class' data-if="rank_progress.upper.value != ''">{{rank_progress.upper.value}}<span class='tooltip-bubble align-right'>{{rank_progress.upper.tooltip}}</span></span></div>)"
+        R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";
 }
 
 std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool dashboard) {
@@ -52,16 +90,14 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         const auto rosterCategory = m_state ? m_state->ui.rosterMmrCategory : MmrCategory::Best;
         std::ostringstream html;
         if (dashboard) {
-            html << controlRow("Rank view", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists), MmrCategoryToString(rosterCategory), "compact-select"));
+            html << controlRow("Rank view", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists),
+                                                          MmrCategoryToString(rosterCategory), "compact-select", false, "roster.category"));
         } else {
-            const std::string categoryName = MmrLabel(rosterCategory);
-            const std::string playlistImage = PlaylistImageForName(MmrCategoryToString(rosterCategory));
-            html << "<div class='roster-header'><div class='row'><div class='brand-mini grow'>OMNISTATS</div><div class='row gap-xs'>";
-            if (m_config.use_rank_icons && !playlistImage.empty()) html << "<img class='playlist-icon' src='" << playlistImage << "'/>";
-            html << "<span class='badge'>MMR · " << Escape(categoryName) << "</span></div></div>"
-                 << "<div class='label'>{{roster_arena}}</div></div>";
+            html << R"(<div class='roster-header'><div class='row'><div class='brand-mini grow'>OMNISTATS</div><div class='row gap-xs'>)"
+                    R"(<img class='playlist-icon' data-if="roster.playlist_icon != ''" data-attr-src='roster.playlist_icon'/>)"
+                    R"(<span class='badge'>{{roster.category_label}}</span></div></div><div class='label'>{{roster_arena}}</div></div>)";
         }
-        html << RenderRankSourceHint(dashboard) << RenderPlayerRoster(0, "BLUE") << RenderPlayerRoster(1, "ORANGE");
+        html << RankSourceHintRml(dashboard) << kRosterRml;
         return html.str();
     }
     case DashboardLayout::WidgetId::LiveMatchStats:
@@ -106,14 +142,17 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
                           "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
     }
     case DashboardLayout::WidgetId::LobbyRanks:
-        return RenderRankSourceHint(dashboard) + RenderLobbyRanks();
+        return RankSourceHintRml(dashboard) + kLobbyRanksRml;
     case DashboardLayout::WidgetId::DemoTracker:
         return RenderDemoTracker();
     case DashboardLayout::WidgetId::PreviousGames:
         return RenderPreviousGames(!dashboard);
     case DashboardLayout::WidgetId::RankProgress:
-        // The overlay keeps the bare bar so it reads as part of the card it is docked to.
-        return RenderSelfRankProgress(dashboard);
+        if (dashboard)
+            return std::string(R"(<div class='label' data-if='!rank_progress.available'>{{rank_progress.empty_text}}</div>)"
+                               R"(<div class='row rank-progress-card-head' data-if='rank_progress.available'><span class='badge'>{{rank_progress.playlist}}</span></div>)") +
+                   kRankProgressRml;
+        return std::string("<div class='roster-rank-progress' data-if='rank_progress.available'>") + kRankProgressRml + "</div>";
     case DashboardLayout::WidgetId::Tournaments:
         return TournamentUi::RenderWidget(m_tournamentService ? *m_tournamentService->Snapshot() : Tournaments::ScheduleSnapshot{}, static_cast<int64_t>(std::time(nullptr)), m_telemetry.get());
     }

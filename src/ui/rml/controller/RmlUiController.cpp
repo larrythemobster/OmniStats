@@ -626,9 +626,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(h2hExpanded));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_snap.live->inMatch));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_config.second_monitor_mode));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(RankSourceAvailable(m_config, m_accountClient && m_accountClient->IsSignedIn())));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_sessionExpired));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_config.show_tournaments && m_accountClient && m_accountClient->IsSignedIn()));
+    HashAppend(runtimeStructuralHash, static_cast<uint64_t>((m_config.show_tournaments || (editMode && !m_config.second_monitor_mode)) && m_snap.accountSignedIn));
     if (!m_config.second_monitor_mode) {
         for (const auto& container : m_config.overlay_layout.containers) {
             for (auto widget : container.widgets) {
@@ -853,31 +851,29 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     auto* app = Root("app");
     if (!app || !m_state) return;
 
+    if (allowStructural && m_liveModel.RefreshRankWidgets(m_snap, m_config, m_state->ui.rosterMmrCategory,
+                                                          m_state->ui.rankProgressMmrCategory, m_sessionExpired))
+        m_renderDirty = true;
+
     const uint64_t accountStatsRevision = m_snap.accountStats.revision;
     const bool gameChanged = force || m_lastRenderedGameVersion != m_lastGameVersion;
     const bool leafGameChanged = force || m_lastLeafGameVersion != m_lastGameVersion;
-    const bool rosterMetadataChanged = force || m_lastRenderedRosterMetadataVersion != m_snap.live->rosterMetadataVersion;
     const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
     const bool recentMatchesChanged = force || m_lastRenderedRecentMatchesRevision != m_snap.recentMatchesRevision;
     const bool accountStatsChanged = force || m_lastRenderedAccountStatsRevision != accountStatsRevision;
     const int graphOffset = m_state->ui.graphOffset;
-    const auto rosterCategory = m_state->ui.rosterMmrCategory;
     const auto graphCategory = m_state->ui.graphMmrCategory;
-    const auto rankProgressCategory = m_state->ui.rankProgressMmrCategory;
     const bool showLifetimeGraph = m_snap.showLifetimeGraph;
     const bool lifetimeMmrChanged = showLifetimeGraph && (force || m_lastRenderedLifetimeMmrRevision != m_snap.lifetimeMmr.revision);
-    const bool rosterCategoryChanged = force || m_lastRosterMmrCategory != rosterCategory;
     const bool graphCategoryChanged = force || m_lastGraphMmrCategory != graphCategory;
     const uint64_t graphAccountsVersion = m_accountsService ? m_accountsService->Version() : 0;
     const bool graphAccountsChanged = m_lastGraphAccountsVersion != graphAccountsVersion;
-    const bool rankProgressCategoryChanged = force || m_lastRankProgressMmrCategory != rankProgressCategory;
     const bool graphOffsetChanged = force || m_lastGraphOffset != graphOffset;
     const bool lifetimeGraphChanged = force || m_lastShowLifetimeGraph != showLifetimeGraph;
-    const bool notesChanged = force || m_lastRenderedNotesVersion != m_snap.notesVersion;
 
-    const bool structuralPending = gameChanged || historyChanged || accountStatsChanged || rosterCategoryChanged ||
-                                   graphCategoryChanged || graphAccountsChanged || rankProgressCategoryChanged || graphOffsetChanged ||
-                                   lifetimeGraphChanged || recentMatchesChanged || lifetimeMmrChanged || notesChanged;
+    const bool structuralPending = gameChanged || historyChanged || accountStatsChanged || graphCategoryChanged ||
+                                   graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged ||
+                                   recentMatchesChanged || lifetimeMmrChanged;
     const bool primeStructure = allowStructural && m_liveDomNeedsPrime;
     if (!leafGameChanged && !primeStructure && (!allowStructural || !structuralPending)) return;
 
@@ -930,97 +926,13 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         // compared against the data actually on screen instead of being mistaken
         // for the initial cache population.
         if (m_liveDomNeedsPrime) {
-            for (DashboardLayout::WidgetId id : {DashboardLayout::WidgetId::LiveRoster,
-                                                 DashboardLayout::WidgetId::LobbyRanks,
-                                                 DashboardLayout::WidgetId::LiveMatchStats,
+            for (DashboardLayout::WidgetId id : {DashboardLayout::WidgetId::LiveMatchStats,
                                                  DashboardLayout::WidgetId::SessionStats,
                                                  DashboardLayout::WidgetId::DemoTracker,
                                                  DashboardLayout::WidgetId::MmrGraph,
                                                  DashboardLayout::WidgetId::PreviousGames,
-                                                 DashboardLayout::WidgetId::StreaksStats,
-                                                 DashboardLayout::WidgetId::RankProgress})
+                                                 DashboardLayout::WidgetId::StreaksStats})
                 refreshWidget(id, true);
-        }
-
-        // Ordinary UpdateState packets cannot change fetched ranks. Inspect
-        // the roster hash only after a possible metadata or presentation change.
-        if (rosterMetadataChanged || rosterCategoryChanged || notesChanged || m_liveDomNeedsPrime) {
-            uint64_t rosterHash = kFnvOffset;
-            HashAppend(rosterHash, m_snap.myPrimaryId);
-            HashAppend(rosterHash, static_cast<uint64_t>(rosterCategory));
-            HashAppend(rosterHash, static_cast<uint64_t>(m_snap.live->roster.size()));
-            HashAppend(rosterHash, m_snap.notesVersion);
-
-            const std::string category = MmrCategoryToString(rosterCategory);
-            uint64_t membersHash = 0;
-            for (const auto& [id, p] : m_snap.live->roster) {
-                int selectedMmr = p.mmr;
-                const std::string* selectedTier = &p.rankTier;
-                int selectedMatches = 0;
-                if (category != "best") {
-                    if (auto it = p.playlists.find(category); it != p.playlists.end()) selectedMmr = it->second;
-                    if (auto it = p.playlistTiers.find(category); it != p.playlistTiers.end()) selectedTier = &it->second;
-                    if (auto it = p.playlistMatches.find(category); it != p.playlistMatches.end()) selectedMatches = it->second;
-                }
-
-                uint64_t playerHash = kFnvOffset;
-                HashAppend(playerHash, id);
-                HashAppend(playerHash, p.name);
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(p.team)));
-                HashAppend(playerHash, static_cast<uint64_t>(p.fetched));
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(selectedMmr)));
-                HashAppend(playerHash, *selectedTier);
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(selectedMatches)));
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(p.totalWins)));
-
-                // LobbyRanks renders all fetched playlist columns, not only the
-                // currently selected roster category. Fold all rank payload maps
-                // into the structural hash so an async rank result refreshes the
-                // table without tying the whole root to game.version.
-                uint64_t playlistHash = 0;
-                for (const auto& [key, value] : p.playlists) {
-                    uint64_t entryHash = kFnvOffset;
-                    HashAppend(entryHash, key);
-                    HashAppend(entryHash, static_cast<uint64_t>(static_cast<int64_t>(value)));
-                    playlistHash ^= AvalancheHash(entryHash);
-                }
-                HashAppend(playerHash, playlistHash);
-                uint64_t tierHash = 0;
-                for (const auto& [key, value] : p.playlistTiers) {
-                    uint64_t entryHash = kFnvOffset;
-                    HashAppend(entryHash, key);
-                    HashAppend(entryHash, value);
-                    tierHash ^= AvalancheHash(entryHash);
-                }
-                HashAppend(playerHash, tierHash);
-                uint64_t matchesHash = 0;
-                for (const auto& [key, value] : p.playlistMatches) {
-                    uint64_t entryHash = kFnvOffset;
-                    HashAppend(entryHash, key);
-                    HashAppend(entryHash, static_cast<uint64_t>(static_cast<int64_t>(value)));
-                    matchesHash ^= AvalancheHash(entryHash);
-                }
-                HashAppend(playerHash, matchesHash);
-
-                HashAppend(playerHash, static_cast<uint64_t>(p.hasLifetimeData));
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(p.lifetimeWinsWith)));
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(p.lifetimeLossesWith)));
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(p.lifetimeWinsAgainst)));
-                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(p.lifetimeLossesAgainst)));
-                membersHash ^= AvalancheHash(playerHash);
-            }
-            HashAppend(rosterHash, membersHash);
-
-            if (m_liveDomNeedsPrime || !m_hasRosterStructureHash) {
-                // A freshly built root already contains this exact roster.
-                m_lastRosterStructureHash = rosterHash;
-                m_hasRosterStructureHash = true;
-            } else if (m_lastRosterStructureHash != rosterHash) {
-                m_lastRosterStructureHash = rosterHash;
-                refreshWidget(DashboardLayout::WidgetId::LiveRoster);
-                refreshWidget(DashboardLayout::WidgetId::LobbyRanks);
-                refreshWidget(DashboardLayout::WidgetId::RankProgress);
-            }
         }
 
         // Live Match Stats only changes structure when optional rows appear. All
@@ -1036,8 +948,6 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
 
         if (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged)
             refreshWidget(DashboardLayout::WidgetId::MmrGraph);
-        if (rankProgressCategoryChanged)
-            refreshWidget(DashboardLayout::WidgetId::RankProgress);
         if (historyChanged || recentMatchesChanged) refreshWidget(DashboardLayout::WidgetId::PreviousGames);
         if (accountStatsChanged) refreshWidget(DashboardLayout::WidgetId::StreaksStats);
 
@@ -1076,18 +986,14 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     if (allowStructural) {
         m_liveDomNeedsPrime = false;
         m_lastRenderedGameVersion = m_lastGameVersion;
-        m_lastRenderedRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
         m_lastRenderedHistoryVersion = m_lastHistoryVersion;
         m_lastRenderedRecentMatchesRevision = m_snap.recentMatchesRevision;
         m_lastRenderedLifetimeMmrRevision = m_snap.lifetimeMmr.revision;
         m_lastRenderedAccountStatsRevision = accountStatsRevision;
         m_lastShowLifetimeGraph = showLifetimeGraph;
         m_lastGraphOffset = graphOffset;
-        m_lastRosterMmrCategory = rosterCategory;
         m_lastGraphMmrCategory = graphCategory;
         m_lastGraphAccountsVersion = graphAccountsVersion;
-        m_lastRankProgressMmrCategory = rankProgressCategory;
-        m_lastRenderedNotesVersion = m_snap.notesVersion;
     }
 }
 
@@ -1177,11 +1083,6 @@ const char* RmlUiController::ZoneName(DashboardLayout::Zone zone) {
         return "top";
     }
     return "left";
-}
-
-std::string RmlUiController::PlaylistImageForName(const std::string& playlist) {
-    const int index = PlaylistResourceIndex(playlist);
-    return index >= 0 ? "res://images/Playlists/" + std::to_string(index) + ".png" : "";
 }
 
 database::ReadSnapshot<std::vector<SeasonSummary>> RmlUiController::RefreshSeasonSummaries() {

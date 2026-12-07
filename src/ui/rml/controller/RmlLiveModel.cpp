@@ -152,6 +152,7 @@ bool RmlLiveModel::Create(Rml::Context* context) {
         !breakdown.RegisterMember("rows", &GamemodeBreakdownViewModel::rows) ||
         !breakdown.RegisterMember("scope", &GamemodeBreakdownViewModel::ScopeOption) ||
         !constructor.Bind("gamemodes", &m_gamemodes)) return false;
+    if (!BindRankWidgets(constructor)) return false;
 
     m_handle = constructor.GetModelHandle();
     m_bound = true;
@@ -162,6 +163,7 @@ void RmlLiveModel::Reset() {
     m_handle = {};
     m_bound = false;
     m_lastInput.reset();
+    m_lastRankWidgetsInput.reset();
 }
 
 void RmlLiveModel::Dirty(const char* name) {
@@ -225,6 +227,163 @@ bool RmlLiveModel::RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, c
     m_gamemodes = std::move(next);
     Dirty("gamemodes");
     return true;
+}
+
+bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
+    if (!constructor.RegisterArray<decltype(RosterPlayer::divisions)>()) return false;
+
+    auto label = constructor.RegisterStruct<DisplayLabel>();
+    if (!label ||
+        !label.RegisterMember("text", &DisplayLabel::text)) return false;
+    if (!constructor.RegisterArray<std::vector<DisplayLabel>>()) return false;
+
+    auto scout = constructor.RegisterStruct<Scout>();
+    if (!scout ||
+        !scout.RegisterMember("css_class", &Scout::css_class) ||
+        !scout.RegisterMember("label", &Scout::label) ||
+        !scout.RegisterMember("preview", &Scout::preview) ||
+        !scout.RegisterMember("has_preview", &Scout::has_preview)) return false;
+    if (!constructor.RegisterArray<ScoutAction>()) return false;
+
+    auto player = constructor.RegisterStruct<RosterPlayer>();
+    if (!player ||
+        !player.RegisterMember("name", &RosterPlayer::name) ||
+        !player.RegisterMember("primary_id", &RosterPlayer::primary_id) ||
+        !player.RegisterMember("tracker_url", &RosterPlayer::tracker_url) ||
+        !player.RegisterMember("tracker_action", &RosterPlayer::tracker_action) ||
+        !player.RegisterMember("platform", &RosterPlayer::platform) ||
+        !player.RegisterMember("platform_class", &RosterPlayer::platform_class) ||
+        !player.RegisterMember("mmr", &RosterPlayer::mmr) ||
+        !player.RegisterMember("rank_color", &RosterPlayer::rank_color) ||
+        !player.RegisterMember("rank_tip", &RosterPlayer::rank_tip) ||
+        !player.RegisterMember("rank_icon", &RosterPlayer::rank_icon) ||
+        !player.RegisterMember("divisions", &RosterPlayer::divisions) ||
+        !player.RegisterMember("match_count", &RosterPlayer::match_count) ||
+        !player.RegisterMember("wins", &RosterPlayer::wins) ||
+        !player.RegisterMember("scout", &RosterPlayer::scout) ||
+        !player.RegisterMember("tags", &RosterPlayer::tags) ||
+        !player.RegisterMember("with_record", &RosterPlayer::with_record) ||
+        !player.RegisterMember("with_tip", &RosterPlayer::with_tip) ||
+        !player.RegisterMember("against_record", &RosterPlayer::against_record) ||
+        !player.RegisterMember("against_tip", &RosterPlayer::against_tip) ||
+        !player.RegisterMember("self", &RosterPlayer::self) ||
+        !player.RegisterMember("first_encounter", &RosterPlayer::first_encounter)) return false;
+    if (!constructor.RegisterArray<std::vector<RosterPlayer>>()) return false;
+
+    auto team = constructor.RegisterStruct<RosterTeam>();
+    if (!team ||
+        !team.RegisterMember("label", &RosterTeam::label) ||
+        !team.RegisterMember("line_class", &RosterTeam::line_class) ||
+        !team.RegisterMember("players", &RosterTeam::players)) return false;
+    if (!constructor.RegisterArray<decltype(RosterViewModel::teams)>()) return false;
+
+    auto roster = constructor.RegisterStruct<RosterViewModel>();
+    if (!roster ||
+        !roster.RegisterMember("category", &RosterViewModel::category) ||
+        !roster.RegisterMember("category_label", &RosterViewModel::category_label) ||
+        !roster.RegisterMember("playlist_icon", &RosterViewModel::playlist_icon) ||
+        !roster.RegisterMember("teams", &RosterViewModel::teams)) return false;
+
+    auto hint = constructor.RegisterStruct<RankSourceHint>();
+    if (!hint ||
+        !hint.RegisterMember("message", &RankSourceHint::message) ||
+        !hint.RegisterMember("action", &RankSourceHint::action) ||
+        !hint.RegisterMember("button", &RankSourceHint::button)) return false;
+
+    auto cell = constructor.RegisterStruct<LobbyCell>();
+    if (!cell ||
+        !cell.RegisterMember("rank", &LobbyCell::rank) ||
+        !cell.RegisterMember("rating", &LobbyCell::rating) ||
+        !cell.RegisterMember("matches", &LobbyCell::matches) ||
+        !cell.RegisterMember("tooltip", &LobbyCell::tooltip) ||
+        !cell.RegisterMember("color", &LobbyCell::color) ||
+        !cell.RegisterMember("placeholder", &LobbyCell::placeholder)) return false;
+    if (!constructor.RegisterArray<std::vector<LobbyCell>>()) return false;
+
+    auto lobbyRow = constructor.RegisterStruct<LobbyRow>();
+    if (!lobbyRow ||
+        !lobbyRow.RegisterMember("name", &LobbyRow::name) ||
+        !lobbyRow.RegisterMember("platform", &LobbyRow::platform) ||
+        !lobbyRow.RegisterMember("platform_class", &LobbyRow::platform_class) ||
+        !lobbyRow.RegisterMember("cells", &LobbyRow::cells) ||
+        !lobbyRow.RegisterMember("self", &LobbyRow::self)) return false;
+    if (!constructor.RegisterArray<std::vector<LobbyRow>>()) return false;
+
+    auto lobby = constructor.RegisterStruct<LobbyRanksViewModel>();
+    if (!lobby ||
+        !lobby.RegisterMember("columns", &LobbyRanksViewModel::columns) ||
+        !lobby.RegisterMember("rows", &LobbyRanksViewModel::rows)) return false;
+
+    auto delta = constructor.RegisterStruct<RankDelta>();
+    if (!delta ||
+        !delta.RegisterMember("value", &RankDelta::value) ||
+        !delta.RegisterMember("tooltip", &RankDelta::tooltip) ||
+        !delta.RegisterMember("css_class", &RankDelta::css_class)) return false;
+
+    auto progress = constructor.RegisterStruct<RankProgressViewModel>();
+    if (!progress ||
+        !progress.RegisterMember("playlist", &RankProgressViewModel::playlist) ||
+        !progress.RegisterMember("empty_text", &RankProgressViewModel::empty_text) ||
+        !progress.RegisterMember("rank", &RankProgressViewModel::rank) ||
+        !progress.RegisterMember("rank_color", &RankProgressViewModel::rank_color) ||
+        !progress.RegisterMember("next_rank", &RankProgressViewModel::next_rank) ||
+        !progress.RegisterMember("next_color", &RankProgressViewModel::next_color) ||
+        !progress.RegisterMember("note", &RankProgressViewModel::note) ||
+        !progress.RegisterMember("position", &RankProgressViewModel::position) ||
+        !progress.RegisterMember("track_color", &RankProgressViewModel::track_color) ||
+        !progress.RegisterMember("lower", &RankProgressViewModel::lower) ||
+        !progress.RegisterMember("upper", &RankProgressViewModel::upper) ||
+        !progress.RegisterMember("available", &RankProgressViewModel::available) ||
+        !progress.RegisterMember("placement", &RankProgressViewModel::placement)) return false;
+
+    return constructor.Bind("roster", &m_roster) &&
+           constructor.Bind("rank_source_hint", &m_rankSourceHint) &&
+           constructor.Bind("lobby_ranks", &m_lobbyRanks) &&
+           constructor.Bind("rank_progress", &m_rankProgress);
+}
+
+bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
+                                      MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired) {
+    const bool ranksOn = RmlUiDetail::RankSourceAvailable(config, snapshot.accountSignedIn);
+    const RankWidgetsInput input{
+        snapshot.live->rosterMetadataVersion,
+        snapshot.notesVersion,
+        rosterCategory,
+        progressCategory,
+        config.lobby_rank_columns,
+        config.show_extra_playlists,
+        config.use_rank_icons,
+        config.use_roman_numerals,
+        config.show_account_wins_overlay,
+        ranksOn,
+        !ranksOn && OmniNet::Available(),
+        !ranksOn && sessionExpired,
+    };
+    if (m_lastRankWidgetsInput == input && m_lastRankWidgetsPrimaryId == snapshot.myPrimaryId) return false;
+    m_lastRankWidgetsInput = input;
+    m_lastRankWidgetsPrimaryId = snapshot.myPrimaryId;
+
+    RankSourceHint hint;
+    if (input.session_expired) {
+        hint = {"Your OmniStats session expired. Sign in again to load player ranks.", "session-sign-in", "Sign in"};
+    } else if (!ranksOn) {
+        hint = input.network_available
+                   ? RankSourceHint{"Ranks are off. Connect live ranks in Settings › Accounts.", "open-rank-settings", "Connect"}
+                   : RankSourceHint{"Ranks are off. Enable Tracker Network rank lookup in Settings › Accounts.", "open-rank-settings", "Configure"};
+    }
+
+    bool changed = false;
+    const auto update = [&]<class T>(const char* name, T& current, T next) {
+        if (next == current) return;
+        current = std::move(next);
+        Dirty(name);
+        changed = true;
+    };
+    update("roster", m_roster, BuildRoster(snapshot, config, rosterCategory, ranksOn));
+    update("rank_source_hint", m_rankSourceHint, std::move(hint));
+    update("lobby_ranks", m_lobbyRanks, BuildLobbyRanks(snapshot, config, ranksOn));
+    update("rank_progress", m_rankProgress, BuildRankProgress(snapshot, config, progressCategory));
+    return changed;
 }
 
 bool RmlLiveModel::SetValues(LiveValues values) {

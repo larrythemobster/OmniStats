@@ -174,18 +174,6 @@ class RmlUiControllerStateTest : public ::testing::Test {
     std::string SaveReplayBindTarget() const {
         return std::to_string(static_cast<int>(RmlUiController::BindCaptureTarget::KeySaveReplay));
     }
-    std::string RenderRoster(RmlUiController& controller, int team = 0) {
-        return controller.RenderPlayerRoster(team, team == 0 ? "BLUE" : "ORANGE");
-    }
-    std::string RenderRosterCard(RmlUiController& controller) {
-        return controller.RenderWidget(DashboardLayout::WidgetId::LiveRoster, false);
-    }
-    std::string RenderWidgetHtml(RmlUiController& controller, DashboardLayout::WidgetId id, bool dashboard) {
-        return controller.RenderWidget(id, dashboard);
-    }
-    std::string RenderLobbyRanks(RmlUiController& controller) {
-        return controller.RenderLobbyRanks();
-    }
     std::string RenderPreviousGames(RmlUiController& controller) {
         return controller.RenderPreviousGames();
     }

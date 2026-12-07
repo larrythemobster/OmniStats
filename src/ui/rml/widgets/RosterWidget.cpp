@@ -1,22 +1,8 @@
 #include "ui/rml/RmlUiPch.hpp"
-#include "core/game/RankTiers.hpp"
-#include "ui/rml/controller/RmlUiController.hpp"
-#include <shobjidl.h>
-#include <commdlg.h>
-
-#include "core/config/AppVersion.hpp"
-#include "utils/Storage.hpp"
-#include "core/config/StatsApiConfig.hpp"
-#include "database/DatabaseManager.hpp"
-#include "network/ExternalUpdaterLauncher.hpp"
 #include "core/game/RankProgress.hpp"
-#include "network/mmr/MmrService.hpp"
+#include "core/game/RankTiers.hpp"
 #include "ui/Formatting.hpp"
-#include "ui/window/KeyNames.hpp"
-#include "ui/rml/backend/RmlInputWin32.hpp"
-#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
-
-#include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/controller/RmlUiController.hpp"
 
 using namespace RmlUiDetail;
 
@@ -46,86 +32,9 @@ namespace {
         return RankProgress::Compute(RankTiers::RankThresholdsForPlaylist(playlist), mmr, reportedTier);
     }
 
-    std::string RenderRankProgress(const RankProgress::Progress& progress, const ConfigData& config) {
-        using RankProgress::Status;
-        if (progress.status == Status::Unavailable) return {};
-
-        const auto rankName = [&](const std::string& label) { return Format::RankTier(label, config.use_roman_numerals); };
-        const auto coloredName = [&](const std::string& label) {
-            return "<span class='rank-progress-tier' data-rank-color='" + CssColor(Format::RankColor(label)) + "'>" + Escape(rankName(label)) + "</span>";
-        };
-        const auto delta = [&](const char* tone, const std::string& value, const std::string& tip, bool alignRight) {
-            return std::string("<span class='rank-progress-delta mono tooltip-host ") + tone + "'>" + Escape(value) + "<span class='tooltip-bubble" +
-                   (alignRight ? " align-right" : "") + "'>" + Escape(tip) + "</span></span>";
-        };
-
-        std::ostringstream out;
-        out << "<div class='rank-progress'><div class='row rank-progress-names'>" << coloredName(progress.rank);
-        if (progress.status == Status::Placement) {
-            out << "<span class='label'>placement</span></div>"
-                << "<div class='label rank-progress-note'>Division progress appears once Rocket League assigns a rank.</div></div>";
-            return out.str();
-        }
-        out << "<div class='grow'></div>";
-        if (progress.next)
-            out << coloredName(progress.next->label);
-        else
-            out << "<span class='label'>Top rank</span>";
-        out << "</div><div class='row rank-progress-bar'>";
-
-        std::string note;
-        if (progress.floor && progress.previous) {
-            const std::string floorText = rankName(progress.floor->label) + " (starts at " + std::to_string(progress.floor->mmr) + " MMR)";
-            if (progress.aboveFloor > 0) {
-                out << delta("loss", "-" + std::to_string(progress.aboveFloor),
-                             "Lose " + std::to_string(progress.aboveFloor) + " MMR to reach lower boundary of " + floorText + ". Rocket League's demotion buffer can delay the drop to " +
-                                 rankName(progress.previous->label) + ".",
-                             false);
-            } else if (progress.aboveFloor == 0) {
-                out << delta("loss", "0",
-                             "At lower boundary of " + floorText + ". Rocket League's demotion buffer can delay the drop to " +
-                                 rankName(progress.previous->label) + ".",
-                             false);
-            } else {
-                out << delta("neutral", "Grace",
-                             "Rocket League gives you a grace period before demoting you, so falling below the MMR threshold does not immediately remove your rank.",
-                             false);
-                note = std::to_string(-progress.aboveFloor) + " MMR below the " + rankName(progress.floor->label) + " threshold";
-            }
-        }
-
-        if (progress.floor && progress.next) {
-            const float span = static_cast<float>(progress.next->mmr - progress.floor->mmr);
-            const float position = span > 0.0f ? std::clamp(static_cast<float>(progress.mmr - progress.floor->mmr) / span, 0.0f, 1.0f) * 100.0f : 0.0f;
-            ColorRGBA tint = Format::RankColor(progress.rank);
-            const std::string solid = CssColor(tint);
-            tint.a = 0.18f;
-            out << "<div class='rank-progress-track' style='background-color:" << CssColor(tint) << "'><div class='rank-progress-fill' style='width:"
-                << position << "%;background-color:" << solid << "'></div><div class='rank-progress-marker' style='left:" << position << "%'></div></div>";
-        } else {
-            out << "<div class='grow'></div>";
-        }
-
-        if (progress.next) {
-            const std::string nextText = rankName(progress.next->label) + " (starts at " + std::to_string(progress.next->mmr) + " MMR)";
-            if (progress.toNext <= 0) {
-                out << delta("neutral", "Rank unchanged",
-                             "You have reached the " + rankName(progress.next->label) + " MMR threshold, but your reported division has not changed.",
-                             true);
-                note = progress.toNext == 0
-                           ? "At the " + rankName(progress.next->label) + " MMR threshold"
-                           : std::to_string(progress.mmr - progress.next->mmr) + " MMR above the " + rankName(progress.next->label) + " threshold";
-            } else {
-                out << delta("win", "+" + std::to_string(progress.toNext),
-                             "Gain " + std::to_string(progress.toNext) + " MMR to reach " + nextText + ".", true);
-            }
-        }
-        out << "</div>";
-        if (!note.empty()) {
-            out << "<div class='label rank-progress-note'>" << Escape(note) << "</div>";
-        }
-        out << "</div>";
-        return out.str();
+    std::string PlaylistImageForName(const std::string& playlist) {
+        const int index = PlaylistResourceIndex(playlist);
+        return index >= 0 ? "res://images/Playlists/" + std::to_string(index) + ".png" : "";
     }
 }
 
@@ -135,178 +44,205 @@ std::string RmlUiController::BestRankTier(const PlayerData& p) const {
     return RankTiers::GetRankTierForPlaylistMmr(BestRankSource(p, p.mmr, m_config.show_extra_playlists), p.mmr);
 }
 
-std::string RmlUiController::RenderPlayerRoster(int team, const char* label) {
-    const auto& snap = m_snap;
-    const auto& config = m_config;
-    const auto& state = m_state;
-    std::vector<const PlayerData*> players;
-    const std::string category = MmrCategoryToString(state ? state->ui.rosterMmrCategory : MmrCategory::Best);
-    for (const auto& [_, player] : snap.live->roster)
-        if (player.team == team) players.push_back(&player);
-    auto mmrFor = [&](const PlayerData& p) {
+RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot& snap, const ConfigData& config,
+                                                        MmrCategory selectedCategory, bool ranksOn) {
+    RosterViewModel view;
+    view.category = MmrCategoryToString(selectedCategory);
+    view.category_label = "MMR · " + MmrLabel(selectedCategory);
+    if (config.use_rank_icons) view.playlist_icon = PlaylistImageForName(view.category);
+    const auto& category = view.category;
+    const auto mmrFor = [&](const PlayerData& p) {
         if (category == "best") return p.mmr;
-        if (auto it = p.playlists.find(category); it != p.playlists.end()) return it->second;
-        return 0;
+        const auto it = p.playlists.find(category);
+        return it != p.playlists.end() ? it->second : 0;
     };
-    auto sortMmrFor = [&](const PlayerData& p) {
+    const auto sortMmrFor = [&](const PlayerData& p) {
         const int selected = mmrFor(p);
         return selected > 0 ? selected : p.mmr;
     };
-    std::sort(players.begin(), players.end(), [&](const PlayerData* a, const PlayerData* b) {
-        const int ma = sortMmrFor(*a), mb = sortMmrFor(*b);
-        if (ma != mb) return ma > mb;
-        return a->name < b->name;
-    });
+    std::array<std::vector<const PlayerData*>, 2> teams;
+    for (const auto& [_, p] : snap.live->roster)
+        if (p.team == 0 || p.team == 1) teams[p.team].push_back(&p);
 
-    std::ostringstream out;
-    const char* cls = team == 0 ? "blue" : "orange";
-    out << "<div class='team-block'><div class='team-header'><div class='team-line " << cls << "'></div><div class='grow value'>" << label
-        << "</div></div>";
-    if (players.empty()) out << "<div class='muted'>Waiting for players...</div>";
-    const bool ranksOn = RankSourceAvailable(config, snap.accountSignedIn);
-    for (const auto* p : players) {
-        const bool settled = p->fetched || !ranksOn;
-        const bool self = !snap.myPrimaryId.empty() && p->primaryId == snap.myPrimaryId;
-        const int mmr = mmrFor(*p);
-        std::string tier = p->rankTier;
-        std::string rankSource = category;
-        if (category != "best") {
-            if (auto it = p->playlistTiers.find(category); it != p->playlistTiers.end())
-                tier = it->second;
-            else
-                tier = "Unranked";
-        } else if (mmr > 0) {
-            rankSource = BestRankSource(*p, mmr, config.show_extra_playlists);
-        }
-        if (category != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0) {
-            tier = RankTiers::GetRankTierForPlaylistMmr(category == "best" ? rankSource : category, mmr);
-        }
-        std::string platform;
-        if (const auto pos = p->primaryId.find('|'); pos != std::string::npos) platform = p->primaryId.substr(0, pos);
-        const auto color = Format::RankColor(tier);
+    for (size_t index = 0; index < teams.size(); ++index) {
+        auto& players = teams[index];
+        std::sort(players.begin(), players.end(), [&](const PlayerData* a, const PlayerData* b) {
+            const int ma = sortMmrFor(*a), mb = sortMmrFor(*b);
+            if (ma != mb) return ma > mb;
+            return a->name < b->name;
+        });
+        auto& team = view.teams[index];
+        team.label = index == 0 ? "BLUE" : "ORANGE";
+        team.line_class = index == 0 ? "team-line blue" : "team-line orange";
+        team.players.reserve(players.size());
 
-        const std::string matchSource = category == "best" && rankSource != "best" ? rankSource : category;
-        auto matchesIt = p->playlistMatches.find(matchSource);
-        if (matchesIt == p->playlistMatches.end() && category == "best") {
-            matchesIt = p->playlistMatches.find("best");
-        }
-        const int matchCount = matchesIt != p->playlistMatches.end() ? matchesIt->second : 0;
-
-        out << "<div class='player-row" << (self ? " self" : "") << "'>";
-        if (config.use_rank_icons) {
-            const std::string rankTooltip = mmr > 0 || p->fetched ? Format::RankTier(tier, config.use_roman_numerals)
-                                            : ranksOn             ? "Fetching rank..."
-                                                                  : "Ranks are off";
-            const int tierIndex = (settled || mmr > 0) ? TierResourceIndex(tier) : 23;
-            const int division = (settled || mmr > 0) ? DivisionLevel(tier) : 0;
-            const int filledDivisionIndex = DivisionColorResourceIndex(tier);
-            out << "<div class='player-crest'><span class='rank-badge tooltip-host'><img class='rank-icon' src='res://images/Tiers/" << tierIndex << ".png'/>";
-            if (division > 0) {
-                out << "<span class='division-stack'>";
-                for (int d = 4; d >= 1; --d) {
-                    const int resource = d <= division ? filledDivisionIndex : 0;
-                    out << "<img class='division-pill' src='res://images/Divisions/" << resource << ".png'/>";
-                }
-                out << "</span>";
+        for (const auto* p : players) {
+            auto& row = team.players.emplace_back();
+            row.name = SanitizeRmlText(p->name);
+            row.self = !snap.myPrimaryId.empty() && p->primaryId == snap.myPrimaryId;
+            const bool settled = p->fetched || !ranksOn;
+            const int mmr = mmrFor(*p);
+            std::string tier = p->rankTier;
+            std::string rankSource = category;
+            if (category != "best") {
+                const auto it = p->playlistTiers.find(category);
+                tier = it != p->playlistTiers.end() ? it->second : "Unranked";
+            } else if (mmr > 0) {
+                rankSource = BestRankSource(*p, mmr, config.show_extra_playlists);
             }
-            if (!rankTooltip.empty()) out << "<span class='tooltip-bubble'>" << Escape(rankTooltip) << "</span>";
-            out << "</span></div>";
-        }
+            if (category != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0)
+                tier = RankTiers::GetRankTierForPlaylistMmr(rankSource, mmr);
 
-        const std::string trackerUrl = TrackerUrlForPlayer(p->primaryId, p->name);
-        out << "<div class='player-identity'><div class='player-headline'><span class='value player-name-text"
-            << (trackerUrl.empty() ? "" : " player-link") << "'";
-        if (!trackerUrl.empty()) out << " data-action='open-player-tracker' data-url='" << Escape(trackerUrl) << "'";
-        out << ">" << Escape(p->name) << "</span>";
-        if (!platform.empty()) {
-            const PlatformKind platformKind = PlatformKindFor(platform);
-            out << "<span class='badge " << PlatformClass(platformKind) << "'>"
-                << Escape(PlatformBadgeLabel(platformKind, platform)) << "</span>";
-        }
-        if (!self) {
-            if (PlayerNotes::IdentityFromPrimaryId(p->primaryId)) {
-                const std::string attrs = " data-action='player-note-open' data-pid='" + Escape(p->primaryId) + "' data-name='" + Escape(p->name) + "'";
-                const auto identity = PlayerNotes::IdentityFromPrimaryId(p->primaryId);
-                auto noteIt = identity ? snap.notePreviews.find(identity->Key()) : snap.notePreviews.end();
-                if (noteIt != snap.notePreviews.end()) {
-                    out << "<span class='note-badge tooltip-host'" + attrs + ">SCOUT<span class='tooltip-bubble note-preview'>" + Escape(noteIt->second) + "</span></span>";
-                } else if (snap.notesLoaded) {
-                    out << "<span class='note-add'" + attrs + ">Scout</span>";
+            row.mmr = mmr > 0 ? std::to_string(mmr) : settled ? "-"
+                                                              : "...";
+            row.rank_color = CssColor(Format::RankColor(tier));
+            if (config.use_rank_icons) {
+                row.rank_tip = mmr > 0 || p->fetched ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
+                               : ranksOn             ? "Fetching rank..."
+                                                     : "Ranks are off";
+                const int tierIndex = (settled || mmr > 0) ? TierResourceIndex(tier) : 23;
+                row.rank_icon = "res://images/Tiers/" + std::to_string(tierIndex) + ".png";
+                const int division = (settled || mmr > 0) ? DivisionLevel(tier) : 0;
+                if (division > 0) {
+                    const int filled = DivisionColorResourceIndex(tier);
+                    for (int d = 4; d >= 1; --d)
+                        row.divisions[4 - d] = "res://images/Divisions/" + std::to_string(d <= division ? filled : 0) + ".png";
+                }
+            } else {
+                row.rank_tip = mmr > 0      ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
+                               : p->fetched ? "Unranked"
+                               : ranksOn    ? "Fetching rank..."
+                                            : "Ranks are off";
+            }
+            if (mmr > 0) {
+                auto matchesIt = p->playlistMatches.find(rankSource);
+                if (matchesIt == p->playlistMatches.end() && category == "best") matchesIt = p->playlistMatches.find("best");
+                if (matchesIt != p->playlistMatches.end() && matchesIt->second > 0) {
+                    const int count = matchesIt->second;
+                    row.match_count = std::to_string(count) + (count == 1 ? " match" : " matches");
                 }
             }
-        }
-        out << "</div><div class='player-chips'>";
+            if (config.show_account_wins_overlay && p->totalWins >= 0) row.wins = std::to_string(p->totalWins) + " wins";
 
-        // The MMR chip shows only the rating; without rank crests the tier moves to its tooltip.
-        out << "<span class='chip chip-mmr" << (config.use_rank_icons ? "" : " tooltip-host") << "' data-rank-color='" << CssColor(color) << "'>"
-            << (mmr > 0 ? std::to_string(mmr) : (settled ? "-" : "..."));
-        if (!config.use_rank_icons)
-            out << "<span class='tooltip-bubble'>"
-                << Escape(mmr > 0 ? Format::RankTier(tier, config.use_roman_numerals) : (p->fetched ? "Unranked" : ranksOn ? "Fetching rank..."
-                                                                                                                           : "Ranks are off"))
-                << "</span>";
-        out << "</span>";
-        if (mmr > 0 && matchCount > 0) out << "<span class='chip'>" << matchCount << (matchCount == 1 ? " match" : " matches") << "</span>";
-        if (config.show_account_wins_overlay && p->totalWins >= 0) out << "<span class='chip'>" << p->totalWins << " wins</span>";
-        if (!self) {
-            if (const auto identity = PlayerNotes::IdentityFromPrimaryId(p->primaryId)) {
-                auto tagIt = snap.noteTags.find(identity->Key());
-                if (tagIt != snap.noteTags.end()) {
-                    for (size_t t = 0; t < tagIt->second.size() && t < 2; ++t)
-                        out << "<span class='chip chip-tag'>" + Escape(tagIt->second[t]) + "</span>";
-                    if (tagIt->second.size() > 2) out << "<span class='chip chip-tag'>+" + std::to_string(tagIt->second.size() - 2) + "</span>";
+            row.tracker_url = TrackerUrlForPlayer(p->primaryId, p->name);
+            if (!row.tracker_url.empty()) row.tracker_action = "open-player-tracker";
+            if (const auto pos = p->primaryId.find('|'); pos != std::string::npos && pos > 0) {
+                const auto platform = p->primaryId.substr(0, pos);
+                const auto kind = PlatformKindFor(platform);
+                row.platform = SanitizeRmlText(PlatformBadgeLabel(kind, platform));
+                row.platform_class = "badge " + std::string(PlatformClass(kind));
+            }
+
+            if (!row.self) {
+                if (const auto identity = PlayerNotes::IdentityFromPrimaryId(p->primaryId)) {
+                    const auto key = identity->Key();
+                    const auto note = snap.notePreviews.find(key);
+                    if (note != snap.notePreviews.end()) {
+                        row.scout.value = {"note-badge tooltip-host", "SCOUT", SanitizeRmlText(note->second), true};
+                    } else if (snap.notesLoaded) {
+                        row.scout.value = {"note-add", "Scout", {}};
+                    }
+                    if (row.scout.size()) row.primary_id = SanitizeRmlText(p->primaryId);
+                    if (const auto tags = snap.noteTags.find(key); tags != snap.noteTags.end()) {
+                        const auto count = tags->second.size();
+                        row.tags.reserve(std::min<size_t>(count, 3));
+                        for (size_t i = 0; i < std::min<size_t>(count, 2); ++i)
+                            row.tags.push_back({SanitizeRmlText(tags->second[i])});
+                        if (count > 2) row.tags.push_back({"+" + std::to_string(count - 2)});
+                    }
+                }
+                if (p->hasLifetimeData) {
+                    const int withGames = p->lifetimeWinsWith + p->lifetimeLossesWith;
+                    const int againstGames = p->lifetimeWinsAgainst + p->lifetimeLossesAgainst;
+                    row.first_encounter = withGames <= 0 && againstGames <= 0;
+                    if (!row.first_encounter && withGames) {
+                        row.with_record = "with " + FormatRecord(p->lifetimeWinsWith, p->lifetimeLossesWith);
+                        row.with_tip = "As teammates: " + EncounterDetail(p->lifetimeWinsWith, p->lifetimeLossesWith);
+                    }
+                    if (!row.first_encounter && againstGames) {
+                        row.against_record = "vs " + FormatRecord(p->lifetimeWinsAgainst, p->lifetimeLossesAgainst);
+                        row.against_tip = "As opponents: " + EncounterDetail(p->lifetimeWinsAgainst, p->lifetimeLossesAgainst);
+                    }
                 }
             }
         }
-        out << "</div></div>";
-
-        // Trailing status column: yourself, both shared-history records, or a
-        // confirmed first meeting. Nothing is shown until the record has loaded,
-        // so a slow or failed lookup is never presented as NEW.
-        const int withGames = p->lifetimeWinsWith + p->lifetimeLossesWith;
-        const int againstGames = p->lifetimeWinsAgainst + p->lifetimeLossesAgainst;
-        out << "<div class='player-flags'>";
-        if (self) {
-            out << "<span class='badge accent'>YOU</span>";
-        } else if (p->hasLifetimeData && (withGames > 0 || againstGames > 0)) {
-            if (withGames)
-                out << "<div class='label encounter tooltip-host'>with " << FormatRecord(p->lifetimeWinsWith, p->lifetimeLossesWith)
-                    << "<span class='tooltip-bubble align-right'>As teammates: " << Escape(EncounterDetail(p->lifetimeWinsWith, p->lifetimeLossesWith))
-                    << "</span></div>";
-            if (againstGames)
-                out << "<div class='label encounter tooltip-host'>vs " << FormatRecord(p->lifetimeWinsAgainst, p->lifetimeLossesAgainst)
-                    << "<span class='tooltip-bubble align-right'>As opponents: " << Escape(EncounterDetail(p->lifetimeWinsAgainst, p->lifetimeLossesAgainst))
-                    << "</span></div>";
-        } else if (p->hasLifetimeData) {
-            out << "<span class='badge'>NEW</span>";
-        }
-        out << "</div></div>";
     }
-    out << "</div>";
-    return out.str();
+    return view;
 }
 
-std::string RmlUiController::RenderSelfRankProgress(bool card) const {
-    const auto& snap = m_snap;
-    const auto& config = m_config;
-    const auto& state = m_state;
+RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRenderSnapshot& snap, const ConfigData& config,
+                                                                    MmrCategory selectedCategory) {
     const PlayerData* self = nullptr;
     if (!snap.myPrimaryId.empty()) {
         if (auto it = snap.live->roster.find(snap.myPrimaryId); it != snap.live->roster.end()) self = &it->second;
     }
-    const std::string category = MmrCategoryToString(state ? state->ui.rankProgressMmrCategory : MmrCategory::TwoVTwo);
-    std::string playlist = category;
+    std::string playlist = MmrCategoryToString(selectedCategory);
     int mmr = 0;
-    if (self && category == "best") {
+    if (self && playlist == "best") {
         mmr = self->mmr;
         if (mmr > 0) playlist = BestRankSource(*self, mmr, config.show_extra_playlists);
     } else if (self) {
-        if (auto rating = self->playlists.find(category); rating != self->playlists.end()) mmr = rating->second;
+        if (auto rating = self->playlists.find(playlist); rating != self->playlists.end()) mmr = rating->second;
     }
-    const std::string progress = RenderRankProgress(RankProgressFor(self, playlist, mmr), config);
-    if (!card) return progress.empty() ? std::string{} : "<div class='roster-rank-progress'>" + progress + "</div>";
 
-    const std::string label = MmrLabel(StringToMmrCategory(playlist));
-    if (progress.empty()) return "<div class='label'>No rank to show for " + Escape(label) + ".</div>";
-    return "<div class='row rank-progress-card-head'><span class='badge'>" + Escape(label) + "</span></div>" + progress;
+    RankProgressViewModel view;
+    const auto progress = RankProgressFor(self, playlist, mmr);
+    using RankProgress::Status;
+    const auto playlistLabel = MmrLabel(StringToMmrCategory(playlist));
+    if (progress.status == Status::Unavailable) {
+        view.empty_text = "No rank to show for " + playlistLabel + ".";
+        return view;
+    }
+    view.available = true;
+    view.playlist = playlistLabel;
+    const auto rankName = [&](const std::string& label) { return Format::RankTier(label, config.use_roman_numerals); };
+    view.rank = rankName(progress.rank);
+    view.rank_color = CssColor(Format::RankColor(progress.rank));
+    if (progress.status == Status::Placement) {
+        view.placement = true;
+        view.note = "Division progress appears once Rocket League assigns a rank.";
+        return view;
+    }
+    if (progress.next) {
+        view.next_rank = rankName(progress.next->label);
+        view.next_color = CssColor(Format::RankColor(progress.next->label));
+    }
+    constexpr auto loss = "rank-progress-delta mono tooltip-host loss";
+    constexpr auto neutral = "rank-progress-delta mono tooltip-host neutral";
+    constexpr auto win = "rank-progress-delta mono tooltip-host win";
+    if (progress.floor && progress.previous) {
+        const auto floorName = rankName(progress.floor->label);
+        const std::string floorText = floorName + " (starts at " + std::to_string(progress.floor->mmr) + " MMR)";
+        if (progress.aboveFloor > 0) {
+            const auto amount = std::to_string(progress.aboveFloor);
+            view.lower = {"-" + amount, "Lose " + amount + " MMR to reach lower boundary of " + floorText + ". Rocket League's demotion buffer can delay the drop to " + rankName(progress.previous->label) + ".", loss};
+        } else if (progress.aboveFloor == 0) {
+            view.lower = {"0", "At lower boundary of " + floorText + ". Rocket League's demotion buffer can delay the drop to " + rankName(progress.previous->label) + ".", loss};
+        } else {
+            view.lower = {"Grace", "Rocket League gives you a grace period before demoting you, so falling below the MMR threshold does not immediately remove your rank.", neutral};
+            view.note = std::to_string(-progress.aboveFloor) + " MMR below the " + floorName + " threshold";
+        }
+    }
+    if (progress.floor && progress.next) {
+        const float span = static_cast<float>(progress.next->mmr - progress.floor->mmr);
+        const float position = span > 0.0f ? std::clamp(static_cast<float>(progress.mmr - progress.floor->mmr) / span, 0.0f, 1.0f) * 100.0f : 0.0f;
+        std::ostringstream length;
+        length << position << '%';
+        view.position = length.str();
+        auto tint = Format::RankColor(progress.rank);
+        tint.a = 0.18f;
+        view.track_color = CssColor(tint);
+    }
+    if (progress.next) {
+        if (progress.toNext <= 0) {
+            view.upper = {"Rank unchanged", "You have reached the " + view.next_rank + " MMR threshold, but your reported division has not changed.", neutral};
+            view.note = progress.toNext == 0
+                            ? "At the " + view.next_rank + " MMR threshold"
+                            : std::to_string(progress.mmr - progress.next->mmr) + " MMR above the " + view.next_rank + " threshold";
+        } else {
+            const auto amount = std::to_string(progress.toNext);
+            view.upper = {"+" + amount, "Gain " + amount + " MMR to reach " + view.next_rank + " (starts at " + std::to_string(progress.next->mmr) + " MMR).", win};
+        }
+    }
+    return view;
 }
