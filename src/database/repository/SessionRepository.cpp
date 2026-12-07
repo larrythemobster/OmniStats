@@ -313,12 +313,8 @@ namespace database::repository {
         update.Execute();
     }
 
-    bool SessionRepository::HasSessionsTable(sqlite::Connection& db) {
-        return db.TableExists("Sessions") && db.TableHasColumn("Matches", "session_id");
-    }
-
     bool SessionRepository::HasUnversionedBackfills(sqlite::Connection& db) {
-        if (!db.IsOpen() || !HasSessionsTable(db)) return false;
+        if (!db.IsOpen()) return false;
         try {
             sqlite::Statement stmt(db, R"(
                 SELECT 1 FROM Sessions WHERE source = 'backfill' AND
@@ -334,7 +330,7 @@ namespace database::repository {
     }
 
     bool SessionRepository::HasUnlinkedMatches(sqlite::Connection& db) {
-        if (!db.IsOpen() || !HasSessionsTable(db)) return false;
+        if (!db.IsOpen()) return false;
 
         const char* sql = "SELECT 1 FROM Matches WHERE session_id IS NULL AND COALESCE(result_pending, 0) = 0 LIMIT 1;";
         try {
@@ -355,7 +351,7 @@ namespace database::repository {
                                                int64_t& outLatestMatchTs) {
         outEarliestMatchTs = 0;
         outLatestMatchTs = 0;
-        if (!db.IsOpen() || !HasSessionsTable(db) || sessionId <= 0) return;
+        if (!db.IsOpen() || sessionId <= 0) return;
 
         if (!matchGuids.empty()) {
             const char* guidSql =
@@ -465,7 +461,7 @@ namespace database::repository {
 
     int64_t SessionRepository::SaveSession(sqlite::Connection& db, const SessionRecap& recap,
                                            std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration) {
-        if (!db.IsOpen() || !HasSessionsTable(db)) return 0;
+        if (!db.IsOpen()) return 0;
         if (recap.totals.wins + recap.totals.losses <= 0 && !recap.valid) return 0;
 
         const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
@@ -549,7 +545,7 @@ namespace database::repository {
 
     bool SessionRepository::UpdateSession(sqlite::Connection& db, const SessionRecap& recap,
                                           std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration) {
-        if (!db.IsOpen() || !HasSessionsTable(db)) return false;
+        if (!db.IsOpen()) return false;
 
         const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
         int64_t sessionId = recap.id;
@@ -675,44 +671,31 @@ namespace database::repository {
     }
 
     bool SessionRepository::RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account, bool ordinaryOnly) {
-        if (!db.IsOpen() || sessionId <= 0 || !HasSessionsTable(db)) return false;
+        if (!db.IsOpen() || sessionId <= 0) return false;
 
-        const bool hasPlayerStats = db.TableExists("MatchPlayerStats");
-        const bool hasLocalStats = db.TableExists("MatchLocalStats");
-        std::string sql = R"(
+        const char* sql = R"(
             SELECT CAST(strftime('%s', m.timestamp) AS INTEGER),
                    m.win, m.our_score, m.gamemode,
                    COALESCE(m.player_count, 0), m.playlist_id,
                    mp.mmr, COALESCE(mp.mmr_estimated, 0), COALESCE(m.result_pending, 0), mp.id,
-        )";
-        sql += hasPlayerStats ? R"(
-            mps.match_id, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,
-            mps.max_goal_speed, mps.fastest_goal_time,
-        )"
-                              : "NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,";
-        sql += hasLocalStats ? R"(
-            mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars,
-            mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals
-        )"
-                             : "NULL,NULL,NULL,NULL,NULL,NULL,NULL";
-        sql += hasPlayerStats ? R"(
-            , CASE WHEN m.our_score <= 0 THEN
-                (SELECT CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ps.goals)
-                             THEN MAX(0, SUM(ps.goals)) ELSE NULL END
-                 FROM MatchPlayers teammate
-                 LEFT JOIN MatchPlayerStats ps ON ps.match_id = teammate.match_id AND ps.primary_id = teammate.primary_id
-                 WHERE teammate.match_id = m.id AND teammate.team = mp.team AND mp.team IN (0, 1))
-              END
-        )"
-                              : ", NULL";
-        sql += ", m.rating_generation";
-        sql += R"(
+                   mps.match_id, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,
+                   mps.max_goal_speed, mps.fastest_goal_time,
+                   mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars,
+                   mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals,
+                   CASE WHEN m.our_score <= 0 THEN
+                       (SELECT CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ps.goals)
+                                    THEN MAX(0, SUM(ps.goals)) ELSE NULL END
+                        FROM MatchPlayers teammate
+                        LEFT JOIN MatchPlayerStats ps ON ps.match_id = teammate.match_id AND ps.primary_id = teammate.primary_id
+                        WHERE teammate.match_id = m.id AND teammate.team = mp.team AND mp.team IN (0, 1))
+                   END,
+                   m.rating_generation
             FROM Matches m
             LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
+            LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2
+            LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id
+            WHERE m.session_id = ?1 ORDER BY m.timestamp ASC, m.id ASC;
         )";
-        if (hasPlayerStats) sql += " LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2";
-        if (hasLocalStats) sql += " LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id";
-        sql += " WHERE m.session_id = ?1 ORDER BY m.timestamp ASC, m.id ASC;";
         SessionRecap recap;
         recap.id = sessionId;
         recap.account = account;
@@ -871,7 +854,7 @@ namespace database::repository {
     }
 
     int SessionRepository::UpgradeUnversionedBackfills(sqlite::Connection& db) {
-        if (!db.IsOpen() || !HasSessionsTable(db)) return 0;
+        if (!db.IsOpen()) return 0;
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
             std::vector<std::pair<int64_t, std::string>> sessions;
@@ -902,7 +885,7 @@ namespace database::repository {
                                                  const std::vector<std::string>& activeSessionGuids) {
         outMoreRemaining = false;
         outLinked = 0;
-        if (!db.IsOpen() || !HasSessionsTable(db)) return 0;
+        if (!db.IsOpen()) return 0;
         if (chunkSize <= 0) chunkSize = 500;
 
         std::unordered_set<std::string> activeGuidsSet(activeSessionGuids.begin(), activeSessionGuids.end());
@@ -1164,7 +1147,7 @@ namespace database::repository {
 
     std::vector<SessionRecap> SessionRepository::ListSessions(sqlite::Connection& db, const std::string& account, int offset, int limit) {
         std::vector<SessionRecap> out;
-        if (account.empty() || !db.IsOpen() || !HasSessionsTable(db)) return out;
+        if (account.empty() || !db.IsOpen()) return out;
 
         const int clampedOffset = (std::max)(0, offset);
         const int clampedLimit = limit <= 0 ? 50 : limit;
@@ -1195,7 +1178,7 @@ namespace database::repository {
 
     SessionRecap SessionRepository::GetSession(sqlite::Connection& db, int64_t id) {
         SessionRecap recap;
-        if (id <= 0 || !db.IsOpen() || !HasSessionsTable(db)) return recap;
+        if (id <= 0 || !db.IsOpen()) return recap;
 
         const char* sql = R"(
         SELECT id, account, COALESCE(started_at, 0), COALESCE(ended_at, 0),

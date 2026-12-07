@@ -26,7 +26,7 @@ namespace database::repository {
     } // namespace
 
     std::optional<std::vector<PlayerNotes::Tag>> PlayerNotesRepository::ListPlayerTags(sqlite::Connection& db) {
-        if (!db.IsOpen() || !db.TableExists("PlayerTags")) return std::nullopt;
+        if (!db.IsOpen()) return std::nullopt;
 
         const char* sql = "SELECT platform,account_id,splitscreen,tag,created_at FROM PlayerTags ORDER BY created_at, tag;";
         try {
@@ -48,7 +48,7 @@ namespace database::repository {
     }
 
     std::optional<std::vector<std::string>> PlayerNotesRepository::GetPlayerTags(sqlite::Connection& db, const PlayerNotes::Identity& identity) {
-        if (!db.IsOpen() || !db.TableExists("PlayerTags")) return std::nullopt;
+        if (!db.IsOpen()) return std::nullopt;
 
         const char* sql =
             "SELECT tag FROM PlayerTags WHERE platform=?1 AND account_id=?2 AND splitscreen=?3 ORDER BY created_at, tag;";
@@ -75,7 +75,7 @@ namespace database::repository {
         if (identity.platform.empty() || identity.accountId.empty() || identity.splitscreen < 0 || identity.splitscreen > 99)
             return fail("Player identity is unavailable.");
         if (tag.empty()) return fail("Enter a tag first.");
-        if (!db.IsOpen() || !db.TableExists("PlayerTags")) return fail("The local database is unavailable.");
+        if (!db.IsOpen()) return fail("The local database is unavailable.");
 
         try {
             if (add) {
@@ -176,7 +176,7 @@ namespace database::repository {
     }
 
     std::optional<std::vector<PlayerNotes::Note>> PlayerNotesRepository::ListPlayerNotes(sqlite::Connection& db) {
-        if (!db.IsOpen() || !db.TableExists("PlayerNotes")) return std::nullopt;
+        if (!db.IsOpen()) return std::nullopt;
 
         const char* sql =
             "SELECT platform, account_id, splitscreen, note, last_known_name, created_at, updated_at "
@@ -194,7 +194,7 @@ namespace database::repository {
     }
 
     std::optional<PlayerNotes::Note> PlayerNotesRepository::GetPlayerNote(sqlite::Connection& db, const PlayerNotes::Identity& identity) {
-        if (!db.IsOpen() || !db.TableExists("PlayerNotes")) return std::nullopt;
+        if (!db.IsOpen()) return std::nullopt;
 
         const char* sql =
             "SELECT platform, account_id, splitscreen, note, last_known_name, created_at, updated_at "
@@ -220,7 +220,7 @@ namespace database::repository {
         if (normalized.empty()) return fail("The note is empty.");
         if (identity.platform.empty() || identity.accountId.empty()) return fail("This player has no account ID to attach a note to.");
         const std::string name = TrackedAccounts::NormalizeLabel(lastKnownName, TrackedAccounts::kMaxDisplayNameLength);
-        if (!db.IsOpen() || !db.TableExists("PlayerNotes")) return fail("The local database is unavailable.");
+        if (!db.IsOpen()) return fail("The local database is unavailable.");
 
         const char* sql = R"(
         INSERT INTO PlayerNotes (platform, account_id, splitscreen, note, last_known_name, created_at, updated_at)
@@ -247,7 +247,7 @@ namespace database::repository {
     }
 
     bool PlayerNotesRepository::DeletePlayerNote(sqlite::Connection& db, const PlayerNotes::Identity& identity, std::string* error) {
-        if (!db.IsOpen() || !db.TableExists("PlayerNotes")) {
+        if (!db.IsOpen()) {
             if (error) *error = "The local database is unavailable.";
             return false;
         }

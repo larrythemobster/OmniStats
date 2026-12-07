@@ -130,13 +130,13 @@ TEST(MatchRepositoryRating, FailureRollsBackMatchRosterStatsAndSidesTogether) {
         CREATE TRIGGER reject_stats BEFORE INSERT ON MatchLocalStats
         BEGIN SELECT RAISE(ABORT, 'forced stats failure'); END;
     )");
-    EXPECT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Failed);
+    EXPECT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Failed);
     for (const char* sql : {"SELECT 1 FROM Matches;", "SELECT 1 FROM MatchPlayers;", "SELECT 1 FROM MatchRatingAttributions;",
                             "SELECT 1 FROM MatchPlayerStats;", "SELECT 1 FROM MatchLocalStats;"}) {
         EXPECT_FALSE(Statement(db, sql).Step()) << sql;
     }
     db.Execute("DROP TRIGGER reject_stats;");
-    EXPECT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+    EXPECT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Inserted);
     EXPECT_TRUE(Statement(db, "SELECT 1 FROM Matches WHERE rating_generation = 'generation';").Step());
     EXPECT_TRUE(Statement(db, "SELECT 1 FROM MatchRatingAttributions WHERE post_state = 0 AND post_mmr IS NULL;").Step());
     EXPECT_TRUE(Statement(db, "SELECT 1 FROM MatchLocalStats;").Step());
@@ -148,17 +148,17 @@ TEST(MatchRepositoryRating, ProvisionalConfirmationAndDuplicatesKeepAcceptedSide
     Connection db(manager.GetRawDb(), false);
     auto snap = Snapshot("provisional-rating");
     snap.resultPending = true;
-    ASSERT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+    ASSERT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Inserted);
     db.Execute(R"(
         UPDATE MatchRatingAttributions SET post_state = 2, post_mmr = 1210, coverage = 1,
             post_evidence_json = '{"v":1,"source":"Tracker","receivedAtMs":30,"count":51,"scope":"duel","effectiveFromMs":10,"effectiveToMs":20}'
         WHERE segment IS NOT NULL;
     )");
     snap.ratingCapture = MatchRatingCapture{"must-not-overwrite", 10};
-    EXPECT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Skipped);
+    EXPECT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Skipped);
     snap.resultPending = false;
-    EXPECT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Confirmed);
-    EXPECT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Skipped);
+    EXPECT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Confirmed);
+    EXPECT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Skipped);
 
     Statement match(db, "SELECT rating_generation, rating_owner, rating_order, result_pending FROM Matches;");
     ASSERT_TRUE(match.Step());
@@ -182,7 +182,7 @@ TEST(MatchRepositoryRating, GuidlessCaptureKeepsMembershipButHasNoAttributions) 
     ASSERT_TRUE(manager.Initialize(":memory:"));
     Connection db(manager.GetRawDb(), false);
     const auto snap = Snapshot("");
-    ASSERT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+    ASSERT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Inserted);
     EXPECT_TRUE(Statement(db, "SELECT 1 FROM Matches WHERE rating_generation = 'generation' AND rating_order = 3;").Step());
     EXPECT_FALSE(Statement(db, "SELECT 1 FROM MatchRatingAttributions;").Step());
 }
@@ -191,7 +191,7 @@ TEST(MatchRepositoryRating, ObservedPreRetainsSeparateRosterContext) {
     DatabaseManager manager;
     ASSERT_TRUE(manager.Initialize(":memory:"));
     Connection db(manager.GetRawDb(), false);
-    ASSERT_EQ(MatchRepository::SaveMatch(db, Snapshot("roster-context"), true), MatchRepository::SaveOutcome::Inserted);
+    ASSERT_EQ(MatchRepository::SaveMatch(db, Snapshot("roster-context")), MatchRepository::SaveOutcome::Inserted);
     Statement player(db, "SELECT id FROM MatchPlayers WHERE primary_id = 'Steam|123';");
     ASSERT_TRUE(player.Step());
     const auto id = player.Get<int64_t>(0);
@@ -212,10 +212,10 @@ TEST(MatchRepositoryRating, SpanRollsBackOutcomeAndSharedSidesAndKeepsFirstObser
     Connection db(manager.GetRawDb(), false);
     auto first = Snapshot("first");
     first.resultPending = true;
-    ASSERT_EQ(MatchRepository::SaveMatch(db, first, true), MatchRepository::SaveOutcome::Inserted);
+    ASSERT_EQ(MatchRepository::SaveMatch(db, first), MatchRepository::SaveOutcome::Inserted);
     auto second = Snapshot("second");
     second.ratingCapture->order = 4;
-    ASSERT_EQ(MatchRepository::SaveMatch(db, second, true), MatchRepository::SaveOutcome::Inserted);
+    ASSERT_EQ(MatchRepository::SaveMatch(db, second), MatchRepository::SaveOutcome::Inserted);
 
     const auto side = [](int mmr, int count) {
         return RatingSide{.state = RatingSideState::Observed, .mmr = mmr, .evidence = RatingEvidence{.source = "Tracker", .receivedAtMs = count + 5, .count = count, .scope = "1v1", .effectiveFromMs = count, .effectiveToMs = count}};
@@ -261,7 +261,7 @@ namespace {
         snap.ratingCapture.reset();
         snap.endedAtUnixMs = kReceiptTime + offset;
         snap.roster.at(kLocal).mmr = mmr;
-        ASSERT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+        ASSERT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Inserted);
     }
 
     void SaveMixedNative(Connection& db, const std::string& guid, int before, int after, int order,
@@ -275,7 +275,7 @@ namespace {
         };
         snap.localRating = MatchRatingAttribution{
             .ratingKey = "1v1", .segment = "generation:1", .ordinal = order, .coverage = state == RatingSideState::Observed ? RatingCoverage::Covered : RatingCoverage::Open, .pre = {RatingSideState::Observed, before, evidence(50 + order)}, .post = state == RatingSideState::Observed ? RatingSide{state, after, evidence(51 + order)} : RatingSide{state, state == RatingSideState::Estimated ? std::optional<int>(after) : std::nullopt, {}}};
-        ASSERT_EQ(MatchRepository::SaveMatch(db, snap, true), MatchRepository::SaveOutcome::Inserted);
+        ASSERT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Inserted);
     }
 }
 

@@ -12,7 +12,6 @@ namespace database::repository {
 
     class SessionRepository {
       public:
-        static bool HasSessionsTable(sqlite::Connection& db);
         static bool HasUnlinkedMatches(sqlite::Connection& db);
         static bool HasUnversionedBackfills(sqlite::Connection& db);
         static int UpgradeUnversionedBackfills(sqlite::Connection& db);

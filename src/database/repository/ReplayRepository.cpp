@@ -38,7 +38,7 @@ namespace database::repository {
     bool ReplayRepository::RecordDiscoveredReplay(sqlite::Connection& db, const std::string& filePath, const std::string& fileName,
                                                   const std::string& matchGuid, const std::string& initialState,
                                                   const std::string& error) {
-        if (!db.IsOpen() || filePath.empty() || !db.TableExists("ReplayUploads")) return false;
+        if (!db.IsOpen() || filePath.empty()) return false;
 
         const char* sql =
             "INSERT OR IGNORE INTO ReplayUploads (file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, created_at, updated_at) "
@@ -62,7 +62,7 @@ namespace database::repository {
     bool ReplayRepository::UpdateReplayUploadState(sqlite::Connection& db, int64_t id, const std::string& state, int attempts,
                                                    int64_t nextAttemptAt, int lastHttpStatus, const std::string& lastError,
                                                    const std::string& ballchasingId, const std::string& ballchasingUrl) {
-        if (!db.IsOpen() || id <= 0 || !db.TableExists("ReplayUploads")) return false;
+        if (!db.IsOpen() || id <= 0) return false;
 
         const char* sql =
             "UPDATE ReplayUploads SET state = ?1, attempts = ?2, next_attempt_at = ?3, last_http_status = ?4, "
@@ -88,7 +88,7 @@ namespace database::repository {
     }
 
     bool ReplayRepository::SetReplayUploading(sqlite::Connection& db, int64_t id) {
-        if (!db.IsOpen() || id <= 0 || !db.TableExists("ReplayUploads")) return false;
+        if (!db.IsOpen() || id <= 0) return false;
 
         try {
             sqlite::Statement stmt(db, "UPDATE ReplayUploads SET state = 'uploading', updated_at = ?1 WHERE id = ?2;");
@@ -102,7 +102,7 @@ namespace database::repository {
     }
 
     bool ReplayRepository::RecoverStuckUploadingReplays(sqlite::Connection& db) {
-        if (!db.IsOpen() || !db.TableExists("ReplayUploads")) return false;
+        if (!db.IsOpen()) return false;
 
         const char* sql =
             "UPDATE ReplayUploads SET state = 'pending', updated_at = ?1 "
@@ -120,7 +120,7 @@ namespace database::repository {
 
     std::vector<ReplayUploadRecord> ReplayRepository::GetPendingReplayUploads(sqlite::Connection& db, int limit) {
         std::vector<ReplayUploadRecord> records;
-        if (!db.IsOpen() || !db.TableExists("ReplayUploads")) return records;
+        if (!db.IsOpen()) return records;
 
         const char* sql =
             "SELECT id, file_path, file_name, COALESCE(match_guid, ''), state, attempts, next_attempt_at, "
@@ -142,7 +142,7 @@ namespace database::repository {
     }
 
     std::optional<ReplayUploadRecord> ReplayRepository::GetReplayUploadByPath(sqlite::Connection& db, const std::string& filePath) {
-        if (!db.IsOpen() || filePath.empty() || !db.TableExists("ReplayUploads")) return std::nullopt;
+        if (!db.IsOpen() || filePath.empty()) return std::nullopt;
 
         const char* sql =
             "SELECT id, file_path, file_name, COALESCE(match_guid, ''), state, attempts, next_attempt_at, "
@@ -162,7 +162,7 @@ namespace database::repository {
 
     ReplayUploadStatus ReplayRepository::GetReplayUploadStatus(sqlite::Connection& db) {
         ReplayUploadStatus status;
-        if (!db.IsOpen() || !db.TableExists("ReplayUploads")) return status;
+        if (!db.IsOpen()) return status;
 
         auto now = std::chrono::system_clock::now();
         std::time_t nowTime = std::chrono::system_clock::to_time_t(now);
@@ -196,7 +196,7 @@ namespace database::repository {
     }
 
     bool ReplayRepository::RetryFailedReplayUploads(sqlite::Connection& db) {
-        if (!db.IsOpen() || !db.TableExists("ReplayUploads")) return false;
+        if (!db.IsOpen()) return false;
 
         const char* sql = "UPDATE ReplayUploads SET state = 'pending', next_attempt_at = 0, last_error = NULL WHERE state = 'failed';";
         try {

@@ -21,7 +21,7 @@ namespace database::repository {
     } // namespace
 
     TrackedAccountInsertResult TrackedAccountsRepository::RegisterTrackedAccount(sqlite::Connection& db, const TrackedAccounts::AccountRecord& record) {
-        if (record.primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) {
+        if (record.primaryId.empty() || !db.IsOpen()) {
             return TrackedAccountInsertResult::Failed;
         }
 
@@ -95,7 +95,7 @@ namespace database::repository {
             insStmt.Bind(11, TrackedAccounts::DiscoverySourceKey(record.discoverySource));
             insStmt.Execute();
 
-            if (!record.ranks.empty() && db.TableExists("TrackedAccountRanks")) {
+            if (!record.ranks.empty()) {
                 const char* rankSql = R"(
                     INSERT INTO TrackedAccountRanks
                     (primary_id, playlist_key, mmr, rank_tier, matches_played, source, fetched_at)
@@ -118,27 +118,25 @@ namespace database::repository {
                     rankStmt.Execute();
                 }
 
-                if (db.TableExists("TrackedAccountRankObservations")) {
-                    const char* obsSql = R"(
-                        INSERT OR IGNORE INTO TrackedAccountRankObservations
-                        (primary_id, playlist_key, mmr, rank_tier, matches_played, source, observed_at)
-                        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);
-                    )";
-                    sqlite::Statement obsStmt(db, obsSql);
-                    for (const auto& [key, rank] : record.ranks) {
-                        if (!rank.mmr || *rank.mmr <= 0 || rank.fetchedAtUnix <= 0) continue;
-                        const std::string& playlistKey = rank.playlistKey.empty() ? key : rank.playlistKey;
-                        if (!TrackedAccounts::IsSupportedPlaylistKey(playlistKey)) continue;
-                        obsStmt.Reset();
-                        obsStmt.Bind(1, record.primaryId);
-                        obsStmt.Bind(2, playlistKey);
-                        obsStmt.Bind(3, *rank.mmr);
-                        obsStmt.Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
-                        obsStmt.Bind(5, rank.matchesPlayed);
-                        obsStmt.Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
-                        obsStmt.Bind(7, rank.fetchedAtUnix);
-                        obsStmt.Execute();
-                    }
+                const char* obsSql = R"(
+                    INSERT OR IGNORE INTO TrackedAccountRankObservations
+                    (primary_id, playlist_key, mmr, rank_tier, matches_played, source, observed_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);
+                )";
+                sqlite::Statement obsStmt(db, obsSql);
+                for (const auto& [key, rank] : record.ranks) {
+                    if (!rank.mmr || *rank.mmr <= 0 || rank.fetchedAtUnix <= 0) continue;
+                    const std::string& playlistKey = rank.playlistKey.empty() ? key : rank.playlistKey;
+                    if (!TrackedAccounts::IsSupportedPlaylistKey(playlistKey)) continue;
+                    obsStmt.Reset();
+                    obsStmt.Bind(1, record.primaryId);
+                    obsStmt.Bind(2, playlistKey);
+                    obsStmt.Bind(3, *rank.mmr);
+                    obsStmt.Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
+                    obsStmt.Bind(5, rank.matchesPlayed);
+                    obsStmt.Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
+                    obsStmt.Bind(7, rank.fetchedAtUnix);
+                    obsStmt.Execute();
                 }
             }
 
@@ -181,7 +179,7 @@ namespace database::repository {
 
     std::vector<TrackedAccounts::AccountRecord> TrackedAccountsRepository::ListTrackedAccounts(sqlite::Connection& db) {
         std::vector<TrackedAccounts::AccountRecord> records;
-        if (!db.IsOpen() || !db.TableExists("TrackedAccounts")) return records;
+        if (!db.IsOpen()) return records;
 
         const char* sql = R"(
             SELECT primary_id, platform, platform_account_id, nickname, last_known_name,
@@ -196,7 +194,7 @@ namespace database::repository {
                 records.push_back(ReadAccountRecord(stmt));
             }
 
-            if (!records.empty() && db.TableExists("TrackedAccountRanks")) {
+            if (!records.empty()) {
                 const char* rankSql = R"(
                 SELECT primary_id, playlist_key, mmr, rank_tier, matches_played, source, fetched_at
                 FROM TrackedAccountRanks;
@@ -221,7 +219,7 @@ namespace database::repository {
     }
 
     std::optional<TrackedAccounts::AccountRecord> TrackedAccountsRepository::GetTrackedAccount(sqlite::Connection& db, const std::string& primaryId) {
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return std::nullopt;
+        if (primaryId.empty() || !db.IsOpen()) return std::nullopt;
 
         const char* sql = R"(
             SELECT primary_id, platform, platform_account_id, nickname, last_known_name,
@@ -237,9 +235,7 @@ namespace database::repository {
             if (!stmt.Step()) return std::nullopt;
 
             auto rec = ReadAccountRecord(stmt);
-            if (db.TableExists("TrackedAccountRanks")) {
-                rec.ranks = GetTrackedAccountRanks(db, primaryId);
-            }
+            rec.ranks = GetTrackedAccountRanks(db, primaryId);
             return rec;
         } catch (const std::exception& e) {
             std::cerr << "[Database] GetTrackedAccount failed: " << e.what() << "\n";
@@ -248,7 +244,7 @@ namespace database::repository {
     }
 
     bool TrackedAccountsRepository::UpdateTrackedAccountNickname(sqlite::Connection& db, const std::string& primaryId, const std::string& nickname) {
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return false;
+        if (primaryId.empty() || !db.IsOpen()) return false;
 
         try {
             const char* sql = "UPDATE TrackedAccounts SET nickname = ?1 WHERE primary_id = ?2;";
@@ -263,7 +259,7 @@ namespace database::repository {
     }
 
     bool TrackedAccountsRepository::UpdateTrackedAccountLastSeen(sqlite::Connection& db, const std::string& primaryId, const std::string& lastKnownName, int64_t seenAtUnix) {
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return false;
+        if (primaryId.empty() || !db.IsOpen()) return false;
 
         try {
             if (!lastKnownName.empty()) {
@@ -285,7 +281,7 @@ namespace database::repository {
     }
 
     bool TrackedAccountsRepository::UpdateTrackedAccountRefreshAttempt(sqlite::Connection& db, const std::string& primaryId, int64_t attemptedAtUnix) {
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return false;
+        if (primaryId.empty() || !db.IsOpen()) return false;
 
         try {
             const char* sql = "UPDATE TrackedAccounts SET last_refresh_attempt_at = ?1 WHERE primary_id = ?2;";
@@ -303,7 +299,7 @@ namespace database::repository {
     }
 
     bool TrackedAccountsRepository::UpdateTrackedAccountLastKnownName(sqlite::Connection& db, const std::string& primaryId, const std::string& lastKnownName) {
-        if (primaryId.empty() || lastKnownName.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return false;
+        if (primaryId.empty() || lastKnownName.empty() || !db.IsOpen()) return false;
 
         try {
             const char* sql = "UPDATE TrackedAccounts SET last_known_name = ?1 WHERE primary_id = ?2;";
@@ -344,7 +340,7 @@ namespace database::repository {
     bool TrackedAccountsRepository::SaveTrackedAccountRanks(sqlite::Connection& db, const std::string& primaryId,
                                                             const std::vector<TrackedAccounts::PlaylistRank>& ranks,
                                                             int64_t fetchedAtUnix) {
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts") || !db.TableExists("TrackedAccountRanks")) {
+        if (primaryId.empty() || !db.IsOpen()) {
             return false;
         }
 
@@ -395,8 +391,7 @@ namespace database::repository {
                     rankStmt.Execute();
                 }
 
-                if (db.TableExists("TrackedAccountRankObservations")) {
-                    const char* observeSql = R"(
+                const char* observeSql = R"(
                     INSERT OR IGNORE INTO TrackedAccountRankObservations
                     (primary_id, playlist_key, mmr, rank_tier, matches_played, source, observed_at)
                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
@@ -408,30 +403,29 @@ namespace database::repository {
                           AND observed_at BETWEEN ?7 - 21600 AND ?7
                     );
                 )";
-                    sqlite::Statement observeStmt(db, observeSql);
-                    for (const auto& rank : ranks) {
-                        if (!rank.mmr || *rank.mmr <= 0 || !TrackedAccounts::IsSupportedPlaylistKey(rank.playlistKey)) continue;
-                        const int64_t observedAt = rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : effectiveFetched;
-                        if (observedAt <= 0) continue;
-                        observeStmt.Reset();
-                        observeStmt.Bind(1, primaryId);
-                        observeStmt.Bind(2, rank.playlistKey);
-                        observeStmt.Bind(3, *rank.mmr);
-                        if (rank.rankTier.empty())
-                            observeStmt.BindNull(4);
-                        else
-                            observeStmt.Bind(4, rank.rankTier);
-                        if (rank.matchesPlayed)
-                            observeStmt.Bind(5, *rank.matchesPlayed);
-                        else
-                            observeStmt.BindNull(5);
-                        if (rank.source.empty())
-                            observeStmt.BindNull(6);
-                        else
-                            observeStmt.Bind(6, rank.source);
-                        observeStmt.Bind(7, observedAt);
-                        observeStmt.Execute();
-                    }
+                sqlite::Statement observeStmt(db, observeSql);
+                for (const auto& rank : ranks) {
+                    if (!rank.mmr || *rank.mmr <= 0 || !TrackedAccounts::IsSupportedPlaylistKey(rank.playlistKey)) continue;
+                    const int64_t observedAt = rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : effectiveFetched;
+                    if (observedAt <= 0) continue;
+                    observeStmt.Reset();
+                    observeStmt.Bind(1, primaryId);
+                    observeStmt.Bind(2, rank.playlistKey);
+                    observeStmt.Bind(3, *rank.mmr);
+                    if (rank.rankTier.empty())
+                        observeStmt.BindNull(4);
+                    else
+                        observeStmt.Bind(4, rank.rankTier);
+                    if (rank.matchesPlayed)
+                        observeStmt.Bind(5, *rank.matchesPlayed);
+                    else
+                        observeStmt.BindNull(5);
+                    if (rank.source.empty())
+                        observeStmt.BindNull(6);
+                    else
+                        observeStmt.Bind(6, rank.source);
+                    observeStmt.Bind(7, observedAt);
+                    observeStmt.Execute();
                 }
             }
 
@@ -445,7 +439,7 @@ namespace database::repository {
 
     std::map<std::string, TrackedAccounts::PlaylistRank> TrackedAccountsRepository::GetTrackedAccountRanks(sqlite::Connection& db, const std::string& primaryId) {
         std::map<std::string, TrackedAccounts::PlaylistRank> ranks;
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccountRanks")) return ranks;
+        if (primaryId.empty() || !db.IsOpen()) return ranks;
 
         const char* sql =
             "SELECT playlist_key, mmr, rank_tier, matches_played, source, fetched_at "
@@ -465,7 +459,7 @@ namespace database::repository {
     std::vector<TrackedAccounts::RankHistorySeries> TrackedAccountsRepository::GetTrackedAccountRankHistory(
         sqlite::Connection& db, const std::vector<std::string>& primaryIds, const std::string& playlistKey, int64_t sinceUnix) {
         std::vector<TrackedAccounts::RankHistorySeries> result;
-        if (!TrackedAccounts::IsSupportedPlaylistKey(playlistKey) || !db.IsOpen() || !db.TableExists("TrackedAccountRankObservations")) {
+        if (!TrackedAccounts::IsSupportedPlaylistKey(playlistKey) || !db.IsOpen()) {
             return result;
         }
 
@@ -529,16 +523,14 @@ namespace database::repository {
     }
 
     bool TrackedAccountsRepository::DeleteTrackedAccount(sqlite::Connection& db, const std::string& primaryId) {
-        if (primaryId.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return false;
+        if (primaryId.empty() || !db.IsOpen()) return false;
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
 
-            if (db.TableExists("TrackedAccountRanks")) {
-                sqlite::Statement rStmt(db, "DELETE FROM TrackedAccountRanks WHERE primary_id = ?1;");
-                rStmt.Bind(1, primaryId);
-                rStmt.Execute();
-            }
+            sqlite::Statement rStmt(db, "DELETE FROM TrackedAccountRanks WHERE primary_id = ?1;");
+            rStmt.Bind(1, primaryId);
+            rStmt.Execute();
 
             sqlite::Statement accStmt(db, "DELETE FROM TrackedAccounts WHERE primary_id = ?1;");
             accStmt.Bind(1, primaryId);
@@ -554,7 +546,7 @@ namespace database::repository {
     }
 
     int TrackedAccountsRepository::ImportTrackedAccounts(sqlite::Connection& db, const std::vector<TrackedAccounts::AccountRecord>& records) {
-        if (records.empty() || !db.IsOpen() || !db.TableExists("TrackedAccounts")) return 0;
+        if (records.empty() || !db.IsOpen()) return 0;
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
@@ -582,7 +574,6 @@ namespace database::repository {
             )";
             sqlite::Statement insStmt(db, insSql);
 
-            const bool hasRanks = db.TableExists("TrackedAccountRanks");
             const char* rankSql = R"(
                 INSERT INTO TrackedAccountRanks
                 (primary_id, playlist_key, mmr, rank_tier, matches_played, source, fetched_at)
@@ -591,10 +582,7 @@ namespace database::repository {
                 mmr = excluded.mmr, rank_tier = excluded.rank_tier, matches_played = excluded.matches_played,
                 source = excluded.source, fetched_at = excluded.fetched_at;
             )";
-            std::unique_ptr<sqlite::Statement> rankStmt;
-            if (hasRanks) {
-                rankStmt = std::make_unique<sqlite::Statement>(db, rankSql);
-            }
+            sqlite::Statement rankStmt(db, rankSql);
 
             int importedCount = 0;
             for (const auto& rec : records) {
@@ -651,19 +639,17 @@ namespace database::repository {
                 knownPlatformAccounts.insert({platKey, platformAccountId});
                 ++importedCount;
 
-                if (rankStmt && !rec.ranks.empty()) {
-                    for (const auto& [key, rank] : rec.ranks) {
-                        rankStmt->Reset();
-                        rankStmt->Bind(1, rec.primaryId);
-                        const std::string& playlistKey = rank.playlistKey.empty() ? key : rank.playlistKey;
-                        rankStmt->Bind(2, playlistKey);
-                        rankStmt->Bind(3, rank.mmr);
-                        rankStmt->Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
-                        rankStmt->Bind(5, rank.matchesPlayed);
-                        rankStmt->Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
-                        rankStmt->Bind(7, rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : createdAt);
-                        rankStmt->Execute();
-                    }
+                for (const auto& [key, rank] : rec.ranks) {
+                    rankStmt.Reset();
+                    rankStmt.Bind(1, rec.primaryId);
+                    const std::string& playlistKey = rank.playlistKey.empty() ? key : rank.playlistKey;
+                    rankStmt.Bind(2, playlistKey);
+                    rankStmt.Bind(3, rank.mmr);
+                    rankStmt.Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
+                    rankStmt.Bind(5, rank.matchesPlayed);
+                    rankStmt.Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
+                    rankStmt.Bind(7, rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : createdAt);
+                    rankStmt.Execute();
                 }
             }
 

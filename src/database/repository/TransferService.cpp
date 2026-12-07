@@ -1,5 +1,6 @@
 #include "TransferService.hpp"
 #include "MatchRatingAttributions.hpp"
+#include "Migrations.hpp"
 #include "SessionRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -85,9 +87,47 @@ namespace database::repository {
             return ss.str();
         }
 
-        bool HasStatsTables(sqlite::Connection& db) {
-            return db.TableExists("MatchPlayerStats") && db.TableExists("MatchLocalStats");
-        }
+        class MergeWorkspace {
+          public:
+            explicit MergeWorkspace(const fs::path& root) {
+                for (int attempt = 0; attempt < 100; ++attempt) {
+                    uint64_t suffix;
+                    sqlite3_randomness(sizeof(suffix), &suffix);
+                    m_path = root / ("omnistats-merge-" + std::to_string(suffix));
+                    if (fs::create_directory(m_path)) return;
+                }
+                throw std::runtime_error("Could not create a temporary merge directory.");
+            }
+
+            ~MergeWorkspace() {
+                std::error_code ignored;
+                fs::remove_all(m_path, ignored);
+            }
+
+            MergeWorkspace(const MergeWorkspace&) = delete;
+            MergeWorkspace& operator=(const MergeWorkspace&) = delete;
+
+            sqlite::Connection CopySource(const std::string& sourcePath) const {
+                auto source = sqlite::Connection::OpenReadOnly(sourcePath);
+                source.BusyTimeout(5000);
+                const auto path = (m_path / "source.db").u8string();
+                auto copy = sqlite::Connection::Open(std::string(path.begin(), path.end()));
+                auto* backup = sqlite3_backup_init(copy.Handle(), "main", source.Handle(), "main");
+                if (!backup) {
+                    throw sqlite::SqliteError::FromDb(copy.Handle(), sqlite3_errcode(copy.Handle()));
+                }
+                const int copied = sqlite3_backup_step(backup, -1);
+                const int finished = sqlite3_backup_finish(backup);
+                if (copied != SQLITE_DONE || finished != SQLITE_OK) {
+                    const int error = finished != SQLITE_OK ? finished : copied;
+                    throw sqlite::SqliteError(error, sqlite3_errstr(error));
+                }
+                return copy;
+            }
+
+          private:
+            fs::path m_path;
+        };
 
     } // namespace
 
@@ -156,53 +196,21 @@ namespace database::repository {
         }
         eventsCsv << "match_id,event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,secondary_id,secondary_name,team,value,ball_speed,source,event_key\n";
 
-        if (db.TableExists("MatchEvents")) {
-            try {
-                const char* sql = "SELECT match_id,event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,secondary_id,secondary_name,team,value,ball_speed,source,event_key FROM MatchEvents ORDER BY match_id,observed_at_ms,id;";
-                sqlite::Statement events(db, sql);
-                while (events.Step()) {
-                    for (int c = 0; c < 13; ++c) {
-                        if (c) eventsCsv << ',';
-                        if (!events.IsNull(c)) {
-                            eventsCsv << CsvEscape(events.Get<std::string>(c));
-                        }
+        try {
+            const char* sql = "SELECT match_id,event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,secondary_id,secondary_name,team,value,ball_speed,source,event_key FROM MatchEvents ORDER BY match_id,observed_at_ms,id;";
+            sqlite::Statement events(db, sql);
+            while (events.Step()) {
+                for (int c = 0; c < 13; ++c) {
+                    if (c) eventsCsv << ',';
+                    if (!events.IsNull(c)) {
+                        eventsCsv << CsvEscape(events.Get<std::string>(c));
                     }
-                    eventsCsv << '\n';
                 }
-            } catch (...) {
-                error = "Failed to query match events for export.";
-                return false;
+                eventsCsv << '\n';
             }
-        }
-
-        const bool hasStatsTables = HasStatsTables(db);
-        std::unique_ptr<sqlite::Statement> localStatsStmt;
-        std::unique_ptr<sqlite::Statement> playerStatsStmt;
-        if (hasStatsTables) {
-            try {
-                const char* localStatsSql =
-                    "SELECT boost_collected, demoed, crossbars, hardest_crossbar, max_ball_speed, own_goals, "
-                    "duration_seconds, overtime_seconds, stats_version FROM MatchLocalStats WHERE match_id = ?;";
-                localStatsStmt = std::make_unique<sqlite::Statement>(db, localStatsSql);
-                const char* playerStatsSql =
-                    "SELECT score, goals, assists, saves, shots, demos, touches, car_touches, max_goal_speed, fastest_goal_time "
-                    "FROM MatchPlayerStats WHERE match_id = ? AND primary_id = ?;";
-                playerStatsStmt = std::make_unique<sqlite::Statement>(db, playerStatsSql);
-            } catch (...) {
-                error = "Failed to query match statistics for export.";
-                return false;
-            }
-        }
-
-        std::unique_ptr<sqlite::Statement> analyticsStmt;
-        if (db.TableExists("MatchAnalytics")) {
-            try {
-                const char* analyticsSql = "SELECT format_version, data FROM MatchAnalytics WHERE match_id = ?;";
-                analyticsStmt = std::make_unique<sqlite::Statement>(db, analyticsSql);
-            } catch (...) {
-                error = "Failed to query match analytics for export.";
-                return false;
-            }
+        } catch (...) {
+            error = "Failed to query match events for export.";
+            return false;
         }
 
         const char* matchesSql =
@@ -222,6 +230,13 @@ namespace database::repository {
         try {
             sqlite::Statement matchStmt(db, matchesSql);
             sqlite::Statement playerStmt(db, playersSql);
+            sqlite::Statement localStatsStmt(
+                db, "SELECT boost_collected, demoed, crossbars, hardest_crossbar, max_ball_speed, own_goals, "
+                    "duration_seconds, overtime_seconds, stats_version FROM MatchLocalStats WHERE match_id = ?;");
+            sqlite::Statement playerStatsStmt(
+                db, "SELECT score, goals, assists, saves, shots, demos, touches, car_touches, max_goal_speed, fastest_goal_time "
+                    "FROM MatchPlayerStats WHERE match_id = ? AND primary_id = ?;");
+            sqlite::Statement analyticsStmt(db, "SELECT format_version, data FROM MatchAnalytics WHERE match_id = ?;");
             while (matchStmt.Step()) {
                 nlohmann::json match;
                 int64_t matchId = matchStmt.Get<int64_t>(0);
@@ -249,46 +264,42 @@ namespace database::repository {
                 match["players"] = nlohmann::json::array();
                 match["analytics"] = nullptr;
 
-                if (analyticsStmt) {
-                    analyticsStmt->Reset();
-                    analyticsStmt->Bind(1, matchId);
-                    if (analyticsStmt->Step()) {
-                        nlohmann::json aObj;
-                        aObj["format_version"] = analyticsStmt->Get<int>(0);
-                        std::string aData = analyticsStmt->Get<std::string>(1);
-                        aObj["data"] = nlohmann::json::parse(aData, nullptr, false);
-                        if (aObj["data"].is_discarded()) aObj["data"] = aData;
-                        match["analytics"] = std::move(aObj);
-                    }
+                analyticsStmt.Reset();
+                analyticsStmt.Bind(1, matchId);
+                if (analyticsStmt.Step()) {
+                    nlohmann::json aObj;
+                    aObj["format_version"] = analyticsStmt.Get<int>(0);
+                    std::string aData = analyticsStmt.Get<std::string>(1);
+                    aObj["data"] = nlohmann::json::parse(aData, nullptr, false);
+                    if (aObj["data"].is_discarded()) aObj["data"] = aData;
+                    match["analytics"] = std::move(aObj);
                 }
 
                 match["local_stats"] = nullptr;
-                if (localStatsStmt) {
-                    localStatsStmt->Reset();
-                    localStatsStmt->Bind(1, matchId);
-                    if (localStatsStmt->Step()) {
-                        const auto optionalInt = [&](int column) -> nlohmann::json {
-                            return localStatsStmt->IsNull(column)
-                                       ? nlohmann::json(nullptr)
-                                       : nlohmann::json(localStatsStmt->Get<int>(column));
-                        };
-                        const auto optionalDouble = [&](int column) -> nlohmann::json {
-                            return localStatsStmt->IsNull(column)
-                                       ? nlohmann::json(nullptr)
-                                       : nlohmann::json(localStatsStmt->Get<double>(column));
-                        };
-                        match["local_stats"] = {
-                            {"boost_collected", optionalInt(0)},
-                            {"demoed", optionalInt(1)},
-                            {"crossbars", optionalInt(2)},
-                            {"hardest_crossbar", optionalDouble(3)},
-                            {"max_ball_speed", optionalDouble(4)},
-                            {"own_goals", optionalInt(5)},
-                            {"duration_seconds", optionalDouble(6)},
-                            {"overtime_seconds", optionalDouble(7)},
-                            {"stats_version", localStatsStmt->Get<int>(8)},
-                        };
-                    }
+                localStatsStmt.Reset();
+                localStatsStmt.Bind(1, matchId);
+                if (localStatsStmt.Step()) {
+                    const auto optionalInt = [&](int column) -> nlohmann::json {
+                        return localStatsStmt.IsNull(column)
+                                   ? nlohmann::json(nullptr)
+                                   : nlohmann::json(localStatsStmt.Get<int>(column));
+                    };
+                    const auto optionalDouble = [&](int column) -> nlohmann::json {
+                        return localStatsStmt.IsNull(column)
+                                   ? nlohmann::json(nullptr)
+                                   : nlohmann::json(localStatsStmt.Get<double>(column));
+                    };
+                    match["local_stats"] = {
+                        {"boost_collected", optionalInt(0)},
+                        {"demoed", optionalInt(1)},
+                        {"crossbars", optionalInt(2)},
+                        {"hardest_crossbar", optionalDouble(3)},
+                        {"max_ball_speed", optionalDouble(4)},
+                        {"own_goals", optionalInt(5)},
+                        {"duration_seconds", optionalDouble(6)},
+                        {"overtime_seconds", optionalDouble(7)},
+                        {"stats_version", localStatsStmt.Get<int>(8)},
+                    };
                 }
 
                 matchesCsv << matchId << ","
@@ -324,34 +335,32 @@ namespace database::repository {
                         player["rating"] = ExportRating(playerStmt);
                         player["stats"] = nullptr;
 
-                        if (playerStatsStmt) {
-                            playerStatsStmt->Reset();
-                            playerStatsStmt->Bind(1, matchId);
-                            playerStatsStmt->Bind(2, pid);
-                            if (playerStatsStmt->Step()) {
-                                const auto optionalInt = [&](int column) -> nlohmann::json {
-                                    return playerStatsStmt->IsNull(column)
-                                               ? nlohmann::json(nullptr)
-                                               : nlohmann::json(playerStatsStmt->Get<int>(column));
-                                };
-                                const auto optionalDouble = [&](int column) -> nlohmann::json {
-                                    return playerStatsStmt->IsNull(column)
-                                               ? nlohmann::json(nullptr)
-                                               : nlohmann::json(playerStatsStmt->Get<double>(column));
-                                };
-                                player["stats"] = {
-                                    {"score", optionalInt(0)},
-                                    {"goals", optionalInt(1)},
-                                    {"assists", optionalInt(2)},
-                                    {"saves", optionalInt(3)},
-                                    {"shots", optionalInt(4)},
-                                    {"demos", optionalInt(5)},
-                                    {"touches", optionalInt(6)},
-                                    {"car_touches", optionalInt(7)},
-                                    {"max_goal_speed", optionalDouble(8)},
-                                    {"fastest_goal_time", optionalDouble(9)},
-                                };
-                            }
+                        playerStatsStmt.Reset();
+                        playerStatsStmt.Bind(1, matchId);
+                        playerStatsStmt.Bind(2, pid);
+                        if (playerStatsStmt.Step()) {
+                            const auto optionalInt = [&](int column) -> nlohmann::json {
+                                return playerStatsStmt.IsNull(column)
+                                           ? nlohmann::json(nullptr)
+                                           : nlohmann::json(playerStatsStmt.Get<int>(column));
+                            };
+                            const auto optionalDouble = [&](int column) -> nlohmann::json {
+                                return playerStatsStmt.IsNull(column)
+                                           ? nlohmann::json(nullptr)
+                                           : nlohmann::json(playerStatsStmt.Get<double>(column));
+                            };
+                            player["stats"] = {
+                                {"score", optionalInt(0)},
+                                {"goals", optionalInt(1)},
+                                {"assists", optionalInt(2)},
+                                {"saves", optionalInt(3)},
+                                {"shots", optionalInt(4)},
+                                {"demos", optionalInt(5)},
+                                {"touches", optionalInt(6)},
+                                {"car_touches", optionalInt(7)},
+                                {"max_goal_speed", optionalDouble(8)},
+                                {"fastest_goal_time", optionalDouble(9)},
+                            };
                         }
 
                         const auto& rating = player["rating"];
@@ -461,7 +470,7 @@ namespace database::repository {
             if (!finishFile(sessionsCsv, "sessions.csv") || !finishFile(sessJsonFile, "sessions.json")) return false;
         }
 
-        if (db.TableExists("ReplayUploads")) {
+        {
             nlohmann::json replaysJson = nlohmann::json::array();
             std::ofstream replaysCsv(exportPath + "replay_uploads.csv", std::ios::trunc);
             if (!replaysCsv.is_open()) {
@@ -533,10 +542,10 @@ namespace database::repository {
             if (!finishFile(replaysCsv, "replay_uploads.csv") || !finishFile(ruJsonFile, "replay_uploads.json")) return false;
         }
 
-        if (db.TableExists("TrackedAccounts")) {
+        {
             nlohmann::json accountsJson = nlohmann::json::array();
             std::map<std::string, nlohmann::json> ranksByPrimary;
-            if (db.TableExists("TrackedAccountRanks")) {
+            {
                 const char* ranksSql =
                     "SELECT primary_id, playlist_key, mmr, rank_tier, matches_played, source, fetched_at "
                     "FROM TrackedAccountRanks ORDER BY primary_id ASC, playlist_key ASC;";
@@ -625,7 +634,7 @@ namespace database::repository {
             if (!finishFile(taJsonFile, "tracked_accounts.json")) return false;
         }
 
-        if (db.TableExists("TrackedAccountRankObservations")) {
+        {
             std::ofstream historyCsv(exportPath + "tracked_account_rank_observations.csv", std::ios::trunc);
             if (!historyCsv.is_open()) {
                 error = "Failed to open account rank history export.";
@@ -652,7 +661,7 @@ namespace database::repository {
             if (!finishFile(historyCsv, "tracked_account_rank_observations.csv")) return false;
         }
 
-        if (db.TableExists("PlayerNotes")) {
+        {
             nlohmann::json notesJson = nlohmann::json::array();
             const char* notesSql =
                 "SELECT platform, account_id, splitscreen, note, last_known_name, created_at, updated_at "
@@ -682,7 +691,7 @@ namespace database::repository {
             if (!finishFile(notesFile, "player_notes.json")) return false;
         }
 
-        if (db.TableExists("PlayerTags")) {
+        {
             std::ofstream tagsCsv(exportPath + "player_tags.csv", std::ios::trunc);
             if (!tagsCsv.is_open()) {
                 error = "Couldn't open the local player tags export.";
@@ -722,15 +731,15 @@ namespace database::repository {
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-            if (db.TableExists("MatchEvents")) db.Execute("DELETE FROM MatchEvents;");
-            if (db.TableExists("MatchPlayerStats")) db.Execute("DELETE FROM MatchPlayerStats;");
-            if (db.TableExists("MatchLocalStats")) db.Execute("DELETE FROM MatchLocalStats;");
-            if (db.TableExists("MatchAnalytics")) db.Execute("DELETE FROM MatchAnalytics;");
+            db.Execute("DELETE FROM MatchEvents;");
+            db.Execute("DELETE FROM MatchPlayerStats;");
+            db.Execute("DELETE FROM MatchLocalStats;");
+            db.Execute("DELETE FROM MatchAnalytics;");
             db.Execute("DELETE FROM MatchPlayers;");
             db.Execute("DELETE FROM Matches;");
-            if (db.TableExists("Sessions")) db.Execute("DELETE FROM Sessions;");
-            if (db.TableExists("ImportedEncounters")) db.Execute("DELETE FROM ImportedEncounters;");
-            if (db.TableExists("ReplayUploads")) db.Execute("UPDATE ReplayUploads SET match_guid = NULL;");
+            db.Execute("DELETE FROM Sessions;");
+            db.Execute("DELETE FROM ImportedEncounters;");
+            db.Execute("UPDATE ReplayUploads SET match_guid = NULL;");
             db.Execute("DELETE FROM sqlite_sequence WHERE name IN ('Matches', 'MatchPlayers', 'Sessions');");
             tx.Commit();
             error.clear();
@@ -741,7 +750,8 @@ namespace database::repository {
         }
     }
 
-    DbMergeResult TransferService::MergeDatabase(sqlite::Connection& db, const std::string& sourceDbPath, const std::string& activeDbPath) {
+    DbMergeResult TransferService::MergeDatabase(sqlite::Connection& db, const std::string& sourceDbPath,
+                                                 const std::string& activeDbPath, const fs::path& temporaryRoot) {
         DbMergeResult result;
         if (sourceDbPath.empty()) {
             result.error = "No database file selected.";
@@ -768,30 +778,31 @@ namespace database::repository {
             }
         }
 
-        sqlite::Connection srcDb;
+        const char* failureContext = "Failed to copy the source database: ";
         try {
-            srcDb = sqlite::Connection::OpenReadOnly(srcPath.string());
-        } catch (const std::exception& e) {
-            result.error = "Failed to open source database: " + std::string(e.what());
-            return result;
-        }
+            const MergeWorkspace workspace(temporaryRoot.empty() ? fs::temp_directory_path() : temporaryRoot);
+            auto srcDb = workspace.CopySource(sourceDbPath);
+            failureContext = "Failed to upgrade the source database: ";
+            const int version = srcDb.UserVersion();
+            if (version > Migrations::LatestVersion()) {
+                result.error = "The source database uses schema version " + std::to_string(version) +
+                               ", which is newer than this version of OmniStats supports. Update OmniStats to merge it.";
+                return result;
+            }
+            if (!srcDb.TableExists("Matches") || !srcDb.TableExists("MatchPlayers")) {
+                result.error = "Selected file is not an OmniStats database (missing Matches or MatchPlayers table).";
+                return result;
+            }
 
-        if (!srcDb.TableExists("Matches") || !srcDb.TableExists("MatchPlayers")) {
-            result.error = "Selected file is not an OmniStats database (missing Matches or MatchPlayers table).";
-            return result;
-        }
+            std::string migrationError;
+            srcDb.Execute("PRAGMA foreign_keys = ON;");
+            if (!Migrations::Migrate(srcDb, version, migrationError)) {
+                if (migrationError.empty()) migrationError = "Required OmniStats database tables are missing.";
+                result.error = failureContext + migrationError;
+                return result;
+            }
 
-        const bool srcHasPlaylistId = srcDb.TableHasColumn("Matches", "playlist_id");
-        const bool srcHasResultPending = srcDb.TableHasColumn("Matches", "result_pending");
-        const bool srcHasMmrEstimated = srcDb.TableHasColumn("MatchPlayers", "mmr_estimated");
-        const bool srcHasIsOpponent = srcDb.TableHasColumn("MatchPlayers", "is_opponent");
-
-        const bool copyPlayerStats = srcDb.TableExists("MatchPlayerStats") && db.TableExists("MatchPlayerStats");
-        const bool copyLocalStats = srcDb.TableExists("MatchLocalStats") && db.TableExists("MatchLocalStats");
-        const bool copyAnalytics = srcDb.TableExists("MatchAnalytics") && db.TableExists("MatchAnalytics");
-        const bool copyEvents = srcDb.TableExists("MatchEvents") && db.TableExists("MatchEvents");
-
-        try {
+            failureContext = "Failed to merge the source database: ";
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
 
             const char* checkGuidSql = "SELECT id FROM Matches WHERE match_guid = ? AND match_guid != '' LIMIT 1;";
@@ -812,69 +823,43 @@ namespace database::repository {
                 "VALUES (?, ?, ?, ?, ?, ?, ?);";
             sqlite::Statement insertPlayerStmt(db, insertPlayerSql);
 
-            std::string selectMatchesSql = "SELECT id, timestamp, arena, our_score, their_score, win, match_guid, ";
-            selectMatchesSql += srcHasPlaylistId ? "playlist_id, " : "NULL, ";
-            selectMatchesSql += "gamemode, player_count, ";
-            selectMatchesSql += srcHasResultPending ? "COALESCE(result_pending, 0) " : "0 ";
-            selectMatchesSql += "FROM Matches ORDER BY id ASC;";
-            sqlite::Statement selectMatchesStmt(srcDb, selectMatchesSql);
-
-            std::string selectPlayersSql = "SELECT primary_id, name, team, mmr, ";
-            selectPlayersSql += srcHasMmrEstimated ? "mmr_estimated, " : "0, ";
-            selectPlayersSql += srcHasIsOpponent ? "is_opponent " : "0 ";
-            selectPlayersSql += "FROM MatchPlayers WHERE match_id = ? ORDER BY id ASC;";
+            sqlite::Statement selectMatchesStmt(
+                srcDb, "SELECT id, timestamp, arena, our_score, their_score, win, match_guid, playlist_id, "
+                       "gamemode, player_count, COALESCE(result_pending, 0) FROM Matches ORDER BY id ASC;");
+            const char* selectPlayersSql = srcDb.TableHasColumn("MatchPlayers", "is_opponent")
+                                               ? "SELECT primary_id, name, team, mmr, mmr_estimated, is_opponent "
+                                                 "FROM MatchPlayers WHERE match_id = ? ORDER BY id ASC;"
+                                               : "SELECT primary_id, name, team, mmr, mmr_estimated, 0 "
+                                                 "FROM MatchPlayers WHERE match_id = ? ORDER BY id ASC;";
             sqlite::Statement selectPlayersStmt(srcDb, selectPlayersSql);
 
-            std::unique_ptr<sqlite::Statement> selectPlayerStatsStmt;
-            std::unique_ptr<sqlite::Statement> insertPlayerStatsStmt;
-            if (copyPlayerStats) {
-                selectPlayerStatsStmt = std::make_unique<sqlite::Statement>(
-                    srcDb,
-                    "SELECT primary_id, score, goals, assists, saves, shots, demos, touches, car_touches, "
-                    "max_goal_speed, fastest_goal_time FROM MatchPlayerStats WHERE match_id = ?;");
-                insertPlayerStatsStmt = std::make_unique<sqlite::Statement>(
-                    db,
-                    "INSERT OR REPLACE INTO MatchPlayerStats (match_id, primary_id, score, goals, assists, saves, "
+            sqlite::Statement selectPlayerStatsStmt(
+                srcDb, "SELECT primary_id, score, goals, assists, saves, shots, demos, touches, car_touches, "
+                       "max_goal_speed, fastest_goal_time FROM MatchPlayerStats WHERE match_id = ?;");
+            sqlite::Statement insertPlayerStatsStmt(
+                db, "INSERT OR REPLACE INTO MatchPlayerStats (match_id, primary_id, score, goals, assists, saves, "
                     "shots, demos, touches, car_touches, max_goal_speed, fastest_goal_time) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
-            }
 
-            std::unique_ptr<sqlite::Statement> selectLocalStatsStmt;
-            std::unique_ptr<sqlite::Statement> insertLocalStatsStmt;
-            if (copyLocalStats) {
-                selectLocalStatsStmt = std::make_unique<sqlite::Statement>(
-                    srcDb,
-                    "SELECT boost_collected, demoed, crossbars, hardest_crossbar, max_ball_speed, own_goals, "
-                    "duration_seconds, overtime_seconds, stats_version FROM MatchLocalStats WHERE match_id = ?;");
-                insertLocalStatsStmt = std::make_unique<sqlite::Statement>(
-                    db,
-                    "INSERT OR REPLACE INTO MatchLocalStats (match_id, boost_collected, demoed, crossbars, "
+            sqlite::Statement selectLocalStatsStmt(
+                srcDb, "SELECT boost_collected, demoed, crossbars, hardest_crossbar, max_ball_speed, own_goals, "
+                       "duration_seconds, overtime_seconds, stats_version FROM MatchLocalStats WHERE match_id = ?;");
+            sqlite::Statement insertLocalStatsStmt(
+                db, "INSERT OR REPLACE INTO MatchLocalStats (match_id, boost_collected, demoed, crossbars, "
                     "hardest_crossbar, max_ball_speed, own_goals, duration_seconds, overtime_seconds, stats_version) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);");
-            }
 
-            std::unique_ptr<sqlite::Statement> selectAnalyticsStmt;
-            std::unique_ptr<sqlite::Statement> insertAnalyticsStmt;
-            if (copyAnalytics) {
-                selectAnalyticsStmt = std::make_unique<sqlite::Statement>(
-                    srcDb, "SELECT format_version, data FROM MatchAnalytics WHERE match_id = ?;");
-                insertAnalyticsStmt = std::make_unique<sqlite::Statement>(
-                    db, "INSERT OR REPLACE INTO MatchAnalytics (match_id, format_version, data) VALUES (?, ?, ?);");
-            }
+            sqlite::Statement selectAnalyticsStmt(srcDb, "SELECT format_version, data FROM MatchAnalytics WHERE match_id = ?;");
+            sqlite::Statement insertAnalyticsStmt(
+                db, "INSERT OR REPLACE INTO MatchAnalytics (match_id, format_version, data) VALUES (?, ?, ?);");
 
-            std::unique_ptr<sqlite::Statement> selectEventsStmt;
-            std::unique_ptr<sqlite::Statement> insertEventsStmt;
-            if (copyEvents) {
-                selectEventsStmt = std::make_unique<sqlite::Statement>(
-                    srcDb,
-                    "SELECT event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,secondary_id,secondary_name,"
-                    "team,value,ball_speed,source,event_key,format_version FROM MatchEvents WHERE match_id=? ORDER BY id LIMIT 512;");
-                insertEventsStmt = std::make_unique<sqlite::Statement>(
-                    db,
-                    "INSERT OR IGNORE INTO MatchEvents (match_id,event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,"
+            sqlite::Statement selectEventsStmt(
+                srcDb, "SELECT event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,secondary_id,secondary_name,"
+                       "team,value,ball_speed,source,event_key,format_version FROM MatchEvents WHERE match_id=? ORDER BY id LIMIT 512;");
+            sqlite::Statement insertEventsStmt(
+                db, "INSERT OR IGNORE INTO MatchEvents (match_id,event_type,observed_at_ms,match_clock_seconds,actor_id,actor_name,"
                     "secondary_id,secondary_name,team,value,ball_speed,source,event_key,format_version,match_guid) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);");
-            }
 
             while (selectMatchesStmt.Step()) {
                 int64_t oldMatchId = selectMatchesStmt.Get<int64_t>(0);
@@ -962,96 +947,64 @@ namespace database::repository {
                     result.playersImported++;
                 }
 
-                if (selectEventsStmt && insertEventsStmt) {
-                    selectEventsStmt->Reset();
-                    selectEventsStmt->Bind(1, oldMatchId);
-                    while (selectEventsStmt->Step()) {
-                        insertEventsStmt->Reset();
-                        insertEventsStmt->Bind(1, newMatchId);
-                        for (int col = 0; col < 13; ++col) {
-                            const int dst = col + 2;
-                            if (selectEventsStmt->IsNull(col)) {
-                                insertEventsStmt->BindNull(dst);
-                            } else {
-                                insertEventsStmt->Bind(dst, selectEventsStmt->Get<std::string>(col));
-                            }
-                        }
-                        insertEventsStmt->Bind(15, matchGuid);
-                        insertEventsStmt->Execute();
+                selectEventsStmt.Reset();
+                selectEventsStmt.Bind(1, oldMatchId);
+                while (selectEventsStmt.Step()) {
+                    insertEventsStmt.Reset();
+                    insertEventsStmt.Bind(1, newMatchId);
+                    for (int col = 0; col < 13; ++col) {
+                        insertEventsStmt.Bind(col + 2, selectEventsStmt.Get<std::optional<std::string>>(col));
                     }
+                    insertEventsStmt.Bind(15, matchGuid);
+                    insertEventsStmt.Execute();
                 }
 
-                if (copyPlayerStats && selectPlayerStatsStmt && insertPlayerStatsStmt) {
-                    selectPlayerStatsStmt->Reset();
-                    selectPlayerStatsStmt->Bind(1, oldMatchId);
-                    while (selectPlayerStatsStmt->Step()) {
-                        std::string primaryId = selectPlayerStatsStmt->Get<std::string>(0);
-                        insertPlayerStatsStmt->Reset();
-                        insertPlayerStatsStmt->Bind(1, newMatchId);
-                        insertPlayerStatsStmt->Bind(2, primaryId);
-                        for (int col = 1; col <= 8; ++col) {
-                            if (selectPlayerStatsStmt->IsNull(col))
-                                insertPlayerStatsStmt->BindNull(col + 2);
-                            else
-                                insertPlayerStatsStmt->Bind(col + 2, selectPlayerStatsStmt->Get<int>(col));
-                        }
-                        for (int col = 9; col <= 10; ++col) {
-                            if (selectPlayerStatsStmt->IsNull(col))
-                                insertPlayerStatsStmt->BindNull(col + 2);
-                            else
-                                insertPlayerStatsStmt->Bind(col + 2, selectPlayerStatsStmt->Get<double>(col));
-                        }
-                        insertPlayerStatsStmt->Execute();
+                selectPlayerStatsStmt.Reset();
+                selectPlayerStatsStmt.Bind(1, oldMatchId);
+                while (selectPlayerStatsStmt.Step()) {
+                    insertPlayerStatsStmt.Reset();
+                    insertPlayerStatsStmt.Bind(1, newMatchId);
+                    insertPlayerStatsStmt.Bind(2, selectPlayerStatsStmt.Get<std::string>(0));
+                    for (int col = 1; col <= 8; ++col) {
+                        insertPlayerStatsStmt.Bind(col + 2, selectPlayerStatsStmt.Get<std::optional<int>>(col));
                     }
+                    for (int col = 9; col <= 10; ++col) {
+                        insertPlayerStatsStmt.Bind(col + 2, selectPlayerStatsStmt.Get<std::optional<double>>(col));
+                    }
+                    insertPlayerStatsStmt.Execute();
                 }
 
-                if (copyLocalStats && selectLocalStatsStmt && insertLocalStatsStmt) {
-                    selectLocalStatsStmt->Reset();
-                    selectLocalStatsStmt->Bind(1, oldMatchId);
-                    if (selectLocalStatsStmt->Step()) {
-                        insertLocalStatsStmt->Reset();
-                        insertLocalStatsStmt->Bind(1, newMatchId);
-                        for (int i = 0; i <= 2; ++i) {
-                            if (selectLocalStatsStmt->IsNull(i))
-                                insertLocalStatsStmt->BindNull(i + 2);
-                            else
-                                insertLocalStatsStmt->Bind(i + 2, selectLocalStatsStmt->Get<int>(i));
-                        }
-                        for (int i = 3; i <= 4; ++i) {
-                            if (selectLocalStatsStmt->IsNull(i))
-                                insertLocalStatsStmt->BindNull(i + 2);
-                            else
-                                insertLocalStatsStmt->Bind(i + 2, selectLocalStatsStmt->Get<double>(i));
-                        }
-                        if (selectLocalStatsStmt->IsNull(5))
-                            insertLocalStatsStmt->BindNull(7);
-                        else
-                            insertLocalStatsStmt->Bind(7, selectLocalStatsStmt->Get<int>(5));
-                        for (int i = 6; i <= 7; ++i) {
-                            if (selectLocalStatsStmt->IsNull(i))
-                                insertLocalStatsStmt->BindNull(i + 2);
-                            else
-                                insertLocalStatsStmt->Bind(i + 2, selectLocalStatsStmt->Get<double>(i));
-                        }
-                        insertLocalStatsStmt->Bind(10, selectLocalStatsStmt->Get<int>(8));
-                        insertLocalStatsStmt->Execute();
+                selectLocalStatsStmt.Reset();
+                selectLocalStatsStmt.Bind(1, oldMatchId);
+                if (selectLocalStatsStmt.Step()) {
+                    insertLocalStatsStmt.Reset();
+                    insertLocalStatsStmt.Bind(1, newMatchId);
+                    for (int i = 0; i <= 2; ++i) {
+                        insertLocalStatsStmt.Bind(i + 2, selectLocalStatsStmt.Get<std::optional<int>>(i));
                     }
+                    for (int i = 3; i <= 4; ++i) {
+                        insertLocalStatsStmt.Bind(i + 2, selectLocalStatsStmt.Get<std::optional<double>>(i));
+                    }
+                    insertLocalStatsStmt.Bind(7, selectLocalStatsStmt.Get<std::optional<int>>(5));
+                    for (int i = 6; i <= 7; ++i) {
+                        insertLocalStatsStmt.Bind(i + 2, selectLocalStatsStmt.Get<std::optional<double>>(i));
+                    }
+                    insertLocalStatsStmt.Bind(10, selectLocalStatsStmt.Get<int>(8));
+                    insertLocalStatsStmt.Execute();
                 }
 
-                if (copyAnalytics && selectAnalyticsStmt && insertAnalyticsStmt) {
-                    selectAnalyticsStmt->Reset();
-                    selectAnalyticsStmt->Bind(1, oldMatchId);
-                    if (selectAnalyticsStmt->Step()) {
-                        insertAnalyticsStmt->Reset();
-                        insertAnalyticsStmt->Bind(1, newMatchId);
-                        insertAnalyticsStmt->Bind(2, selectAnalyticsStmt->Get<int>(0));
-                        insertAnalyticsStmt->Bind(3, selectAnalyticsStmt->Get<std::string>(1));
-                        insertAnalyticsStmt->Execute();
-                    }
+                selectAnalyticsStmt.Reset();
+                selectAnalyticsStmt.Bind(1, oldMatchId);
+                if (selectAnalyticsStmt.Step()) {
+                    insertAnalyticsStmt.Reset();
+                    insertAnalyticsStmt.Bind(1, newMatchId);
+                    insertAnalyticsStmt.Bind(2, selectAnalyticsStmt.Get<int>(0));
+                    insertAnalyticsStmt.Bind(3, selectAnalyticsStmt.Get<std::string>(1));
+                    insertAnalyticsStmt.Execute();
                 }
             }
 
-            if (srcDb.TableExists("ReplayUploads") && db.TableExists("ReplayUploads")) {
+            {
                 const char* selReplaySql =
                     "SELECT file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, ballchasing_id, ballchasing_url, created_at, updated_at FROM ReplayUploads;";
                 const char* insReplaySql =
@@ -1089,7 +1042,7 @@ namespace database::repository {
             result.success = true;
             return result;
         } catch (const std::exception& e) {
-            result.error = e.what();
+            result.error = failureContext + std::string(e.what());
             return result;
         }
     }

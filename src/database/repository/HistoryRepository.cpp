@@ -115,10 +115,6 @@ namespace database::repository {
             return filter;
         }
 
-        bool HasStatsTables(sqlite::Connection& db) {
-            return db.TableExists("MatchPlayerStats") && db.TableExists("MatchLocalStats");
-        }
-
         using BoundSqlParam = std::variant<std::string, int, int64_t>;
 
         void BindParams(sqlite::Statement& stmt, const std::vector<BoundSqlParam>& params) {
@@ -620,15 +616,13 @@ namespace database::repository {
                 GROUP BY m.id, p.primary_id
             )
     )";
-        if (db.TableExists("ImportedEncounters")) {
-            sql += R"(
+        sql += R"(
             UNION ALL
             SELECT primary_id, name, wins_with, losses_with, wins_against, losses_against, last_seen
             FROM ImportedEncounters
             WHERE account = ?1 AND primary_id != ?1
     )";
-            if (!onlyPlayer.empty()) sql += " AND primary_id = ?2";
-        }
+        if (!onlyPlayer.empty()) sql += " AND primary_id = ?2";
         sql += R"(
         )
         GROUP BY pid
@@ -873,7 +867,7 @@ namespace database::repository {
                                                                       const std::string& playlistFilter,
                                                                       int limit) {
         std::vector<PlayerStatRow> rows;
-        if (!db.IsOpen() || primaryId.empty() || !HasStatsTables(db)) return rows;
+        if (!db.IsOpen() || primaryId.empty()) return rows;
 
         if (limit <= 0) limit = 100;
         const std::string normalizedFilter = NormalizeStatSeriesPlaylistFilter(playlistFilter);
@@ -953,8 +947,6 @@ namespace database::repository {
     }
 
     DetailedStatsSummary HistoryRepository::GetDetailedStatsSummary(sqlite::Connection& db) {
-        if (!HasStatsTables(db)) return {};
-
         const char* sql = R"(
         SELECT COUNT(*), COALESCE(MIN(substr(Matches.timestamp, 1, 10)), '')
         FROM Matches
@@ -1103,10 +1095,6 @@ namespace database::repository {
         const int pLimit = addParam(limit);
         const int pOffset = addParam(offset);
 
-        const bool hasStats = HasStatsTables(db);
-        const bool hasReplays = db.TableExists("ReplayUploads");
-        const bool hasAnalytics = db.TableExists("MatchAnalytics");
-
         const bool sortByDelta = query.sort == MatchQuery::Sort::BiggestWin || query.sort == MatchQuery::Sort::BiggestLoss;
         const bool chronological = query.sort == MatchQuery::Sort::Newest || query.sort == MatchQuery::Sort::Oldest;
         const auto estimates = EstimateLegacyRuns(db, query.account);
@@ -1136,40 +1124,19 @@ namespace database::repository {
                " LIMIT ?" + std::to_string(pLimit) + " OFFSET ?" + std::to_string(pOffset) + ") ";
         sql += "SELECT p.id, CAST(strftime('%s', p.timestamp) AS INTEGER), p.arena,"
                "       p.our_score, p.their_score, p.win, p.match_guid, p.playlist_id,"
-               "       p.gamemode, p.player_count, p.total_count, p.my_team, ";
-        if (hasReplays) {
-            sql += "COALESCE(ru.ballchasing_url, ''), ";
-        } else {
-            sql += "'', ";
-        }
-        if (hasStats) {
-            sql +=
-                "mps.score, mps.goals, mps.assists, mps.saves, mps.shots,"
-                "(CASE WHEN p.win = 1 AND mps.score > 0 AND mps.score = (SELECT MAX(score) FROM MatchPlayerStats WHERE match_id = p.id) THEN 1 ELSE 0 END),"
-                "(COALESCE(mls.overtime_seconds, 0) > 0), ";
-        } else {
-            sql += "NULL, NULL, NULL, NULL, NULL, 0, 0, ";
-        }
-        if (hasAnalytics) {
-            sql += "ma.data, ";
-        } else {
-            sql += "NULL, ";
-        }
+               "       p.gamemode, p.player_count, p.total_count, p.my_team, "
+               "       COALESCE(ru.ballchasing_url, ''), mps.score, mps.goals, mps.assists, mps.saves, mps.shots,"
+               "       (CASE WHEN p.win = 1 AND mps.score > 0 AND mps.score = (SELECT MAX(score) FROM MatchPlayerStats WHERE match_id = p.id) THEN 1 ELSE 0 END),"
+               "       (COALESCE(mls.overtime_seconds, 0) > 0), ma.data, ";
         sql += std::string("me.mmr, ") + kPreviousLegacyMmr + ", " + kJoinedRatingColumns + ", ";
         sql += chronological ? "(p.timestamp < upgrade.timestamp OR (p.timestamp = upgrade.timestamp AND p.id < upgrade.id)), " : "0, ";
         sql += "p.player_row_id ";
         sql += std::string("FROM Paged p JOIN Matches m ON m.id = p.id JOIN MatchPlayers me ON me.id = p.player_row_id ") + kRatingJoin;
         if (chronological) sql += "LEFT JOIN RatingUpgrade upgrade ON 1 ";
-        if (hasReplays) {
-            sql += "LEFT JOIN (SELECT match_guid, ballchasing_url FROM ReplayUploads WHERE match_guid IS NOT NULL AND match_guid != '' AND ballchasing_url IS NOT NULL AND ballchasing_url != '' GROUP BY match_guid) ru ON ru.match_guid = p.match_guid ";
-        }
-        if (hasStats) {
-            sql += "LEFT JOIN MatchPlayerStats mps ON mps.match_id = p.id AND mps.primary_id = ?1 ";
-            sql += "LEFT JOIN MatchLocalStats mls ON mls.match_id = p.id ";
-        }
-        if (hasAnalytics) {
-            sql += "LEFT JOIN MatchAnalytics ma ON ma.match_id = p.id ";
-        }
+        sql += "LEFT JOIN (SELECT match_guid, ballchasing_url FROM ReplayUploads WHERE match_guid IS NOT NULL AND match_guid != '' AND ballchasing_url IS NOT NULL AND ballchasing_url != '' GROUP BY match_guid) ru ON ru.match_guid = p.match_guid "
+               "LEFT JOIN MatchPlayerStats mps ON mps.match_id = p.id AND mps.primary_id = ?1 "
+               "LEFT JOIN MatchLocalStats mls ON mls.match_id = p.id "
+               "LEFT JOIN MatchAnalytics ma ON ma.match_id = p.id ";
         sql += orderSql;
         sql += ";";
 
@@ -1270,44 +1237,23 @@ namespace database::repository {
         if (primaryId.empty() || !db.IsOpen()) return rows;
         if (limit <= 0) limit = 100;
 
-        const bool hasStats = HasStatsTables(db);
-        const bool hasAnalytics = db.TableExists("MatchAnalytics");
-
-        std::string sql =
-            "SELECT m.id, CAST(strftime('%s', m.timestamp) AS INTEGER), "
-            "       m.arena, m.our_score, m.their_score, m.win, "
-            "       m.playlist_id, m.gamemode, m.player_count, "
-            "       COALESCE(me.team, -1), ";
-        if (hasStats) {
-            sql +=
-                "mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos, mps.touches, "
-                "mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars, mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals, "
-                "mls.duration_seconds, mls.overtime_seconds, ";
-        } else {
-            sql +=
-                "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, "
-                "NULL, NULL, NULL, NULL, NULL, NULL, NULL, "
-                "NULL, NULL, ";
-        }
-        if (hasAnalytics) {
-            sql += "ma.data ";
-        } else {
-            sql += "NULL ";
-        }
-        sql +=
-            "FROM Matches m "
-            "JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1 ";
-        if (hasStats) {
-            sql += "LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?1 ";
-            sql += "LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id ";
-        }
-        if (hasAnalytics) {
-            sql += "LEFT JOIN MatchAnalytics ma ON ma.match_id = m.id ";
-        }
-        sql +=
-            "WHERE COALESCE(m.result_pending, 0) = 0 "
-            "ORDER BY m.timestamp DESC, m.id DESC "
-            "LIMIT ?2;";
+        const char* sql = R"(
+            SELECT m.id, CAST(strftime('%s', m.timestamp) AS INTEGER),
+                   m.arena, m.our_score, m.their_score, m.win,
+                   m.playlist_id, m.gamemode, m.player_count,
+                   COALESCE(me.team, -1),
+                   mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos, mps.touches,
+                   mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars, mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals,
+                   mls.duration_seconds, mls.overtime_seconds, ma.data
+            FROM Matches m
+            JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
+            LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?1
+            LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id
+            LEFT JOIN MatchAnalytics ma ON ma.match_id = m.id
+            WHERE COALESCE(m.result_pending, 0) = 0
+            ORDER BY m.timestamp DESC, m.id DESC
+            LIMIT ?2;
+        )";
 
         sqlite::Statement stmt(db, sql);
         stmt.Bind(1, primaryId);
@@ -1403,7 +1349,7 @@ namespace database::repository {
             ratingOwner = matchStmt.Get<std::string>(10);
         }
 
-        if (!outDetail.matchGuid.empty() && db.TableExists("ReplayUploads")) {
+        if (!outDetail.matchGuid.empty()) {
             const char* bcSql =
                 "SELECT ballchasing_id, ballchasing_url FROM ReplayUploads WHERE match_guid = ?1 AND ballchasing_url IS NOT NULL AND ballchasing_url != '' ORDER BY id DESC LIMIT 1;";
             sqlite::Statement bcStmt(db, bcSql);
@@ -1414,7 +1360,7 @@ namespace database::repository {
             }
         }
 
-        if (db.TableExists("MatchEvents")) {
+        {
             const char* eventsSql = R"(
             SELECT event_type, observed_at_ms, match_clock_seconds, actor_id, actor_name,
                    secondary_id, secondary_name, team, value, ball_speed, source, event_key
@@ -1440,8 +1386,7 @@ namespace database::repository {
             }
         }
 
-        const bool hasStats = HasStatsTables(db);
-        if (hasStats) {
+        {
             const char* localSql =
                 "SELECT duration_seconds, overtime_seconds, boost_collected, demoed, crossbars, "
                 "hardest_crossbar, max_ball_speed, own_goals FROM MatchLocalStats WHERE match_id = ?1;";
@@ -1470,7 +1415,7 @@ namespace database::repository {
             }
         }
 
-        if (db.TableExists("MatchAnalytics")) {
+        {
             const char* analyticsSql = "SELECT data FROM MatchAnalytics WHERE match_id = ?1;";
             sqlite::Statement analyticsStmt(db, analyticsSql);
             analyticsStmt.Bind(1, matchId);
@@ -1487,13 +1432,11 @@ namespace database::repository {
         std::string playersSql = std::string("SELECT me.primary_id, me.name, COALESCE(me.team, 0),"
                                              "me.mmr, COALESCE(me.is_opponent, 0), ") +
                                  kJoinedRatingColumns;
-        if (hasStats) {
-            playersSql += ", mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,"
-                          "mps.touches, mps.car_touches, mps.max_goal_speed, mps.fastest_goal_time";
-        }
+        playersSql += ", mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,"
+                      "mps.touches, mps.car_touches, mps.max_goal_speed, mps.fastest_goal_time";
         playersSql += std::string(" FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id ") + kRatingJoin;
-        if (hasStats) playersSql += " LEFT JOIN MatchPlayerStats mps ON mps.match_id = me.match_id AND mps.primary_id = me.primary_id";
-        playersSql += " WHERE me.match_id = ?1 ORDER BY COALESCE(me.is_opponent, 0), me.id;";
+        playersSql += " LEFT JOIN MatchPlayerStats mps ON mps.match_id = me.match_id AND mps.primary_id = me.primary_id"
+                      " WHERE me.match_id = ?1 ORDER BY COALESCE(me.is_opponent, 0), me.id;";
 
         std::vector<MatchDetailPlayer> allPlayers;
         {
@@ -1515,7 +1458,7 @@ namespace database::repository {
                     p.mmrStatus = SideStatus(native->pre);
                 }
                 p.tier = RankTiers::GetRankTierForPlaylistMmr(tierKey, p.mmr);
-                if (hasStats && !playerStmt.IsNull(17)) {
+                if (!playerStmt.IsNull(17)) {
                     p.hasStats = true;
                     outDetail.hasPlayerStats = true;
                     p.score = playerStmt.Get<std::optional<int>>(18);

@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 #include "../TestWait.hpp"
 #include "HistoryTestQueries.hpp"
+#include "RatingSchemaFixture.hpp"
 #include "TempDirectory.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
+#include "database/repository/Migrations.hpp"
 #include "database/repository/SessionRepository.hpp"
+#include "database/repository/TransferService.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include <memory>
@@ -119,19 +122,19 @@ TEST_F(DatabaseManagerTest, MatchRepositoryReportsCommittedPersistenceOutcome) {
     match.myPrimaryId = "Steam|outcome";
     match.roster[match.myPrimaryId] = PlayerData{
         .primaryId = match.myPrimaryId, .name = "Player", .team = 0};
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Skipped);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Inserted);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Skipped);
     match.resultPending = false;
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Confirmed);
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Skipped);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Confirmed);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Skipped);
 
     match.matchGuid = "outcome-void";
     match.resultPending = true;
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Inserted);
     match.resultPending = false;
     match.validResult = false;
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Removed);
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Skipped);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Removed);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Skipped);
 
     match.validResult = true;
     match.matchGuid = "outcome-failed";
@@ -139,9 +142,9 @@ TEST_F(DatabaseManagerTest, MatchRepositoryReportsCommittedPersistenceOutcome) {
                            "CREATE TRIGGER reject_outcome BEFORE INSERT ON Matches BEGIN SELECT RAISE(ABORT, 'test'); END;",
                            nullptr, nullptr, nullptr),
               SQLITE_OK);
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Failed);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Failed);
     ASSERT_EQ(sqlite3_exec(connection.Handle(), "DROP TRIGGER reject_outcome;", nullptr, nullptr, nullptr), SQLITE_OK);
-    EXPECT_EQ(Repository::SaveMatch(connection, match, true), Outcome::Inserted);
+    EXPECT_EQ(Repository::SaveMatch(connection, match), Outcome::Inserted);
 }
 
 TEST_F(DatabaseManagerTest, QueuedSelectionReselectionPublishesLatestHistoryAndInsights) {
@@ -502,13 +505,13 @@ TEST_F(DatabaseManagerTest, StatsReadModelsDistinguishSqlFailuresFromEmptyResult
     EXPECT_EQ(restoredSummary.value->sinceDate, "2026-01-01");
     EXPECT_EQ(restoredSummary.revision, oldSummary.revision + 4);
 
-    ASSERT_EQ(sqlite3_exec(raw, "DROP TABLE MatchLocalStats", nullptr, nullptr, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(raw, "DELETE FROM MatchLocalStats; DELETE FROM MatchPlayerStats;", nullptr, nullptr, nullptr), SQLITE_OK);
     summary.InvalidateAll();
     ASSERT_TRUE(WaitForTestCondition([&] { return summary.Read().state == ReadState::Ready; }));
-    const auto legacyEmpty = summary.Read().value;
-    ASSERT_TRUE(legacyEmpty);
-    EXPECT_EQ(legacyEmpty->matchCount, 0);
-    EXPECT_TRUE(legacyEmpty->sinceDate.empty());
+    const auto emptySummary = summary.Read().value;
+    ASSERT_TRUE(emptySummary);
+    EXPECT_EQ(emptySummary->matchCount, 0);
+    EXPECT_TRUE(emptySummary->sinceDate.empty());
 }
 
 TEST_F(DatabaseManagerTest, SeasonReadModelKeepsSameAccountValueAndClearsItOnAccountSwitch) {
@@ -1285,6 +1288,14 @@ TEST_F(DatabaseManagerTest, MergeDatabaseRejectsInvalidOrMissingFile) {
     auto resultMissing = dbManager->MergeDatabase((tempDir.path / "missing.db").string());
     EXPECT_FALSE(resultMissing.success);
     EXPECT_NE(resultMissing.error.find("does not exist"), std::string::npos);
+
+    const auto otherPath = (tempDir.path / "other.db").string();
+    auto other = database::sqlite::Connection::Open(otherPath);
+    other.Execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY);");
+    const auto resultOther = dbManager->MergeDatabase(otherPath);
+    EXPECT_FALSE(resultOther.success);
+    EXPECT_NE(resultOther.error.find("not an OmniStats database"), std::string::npos);
+    EXPECT_EQ(other.UserVersion(), 0);
 }
 
 TEST_F(DatabaseManagerTest, MergeDatabaseRejectsSelfMerge) {
@@ -1563,6 +1574,122 @@ static int QueryIntScalar(sqlite3* db, const char* sql) {
     }
     sqlite3_finalize(stmt);
     return val;
+}
+
+TEST_F(DatabaseManagerTest, MergeDatabaseUpgradesOnlyTheCopyAndIncludesCommittedWalRows) {
+    using database::repository::Migrations;
+    using database::repository::TransferService;
+    using database::sqlite::Connection;
+    const auto path = (tempDir.path / "v13.db").string();
+    TempDirectory workspace;
+    auto source = Connection::Open(path);
+    std::string error;
+    ASSERT_TRUE(Migrations::Migrate(source, 0, error)) << error;
+    ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(source.Handle()), SQLITE_OK);
+    source.Execute(R"(
+        PRAGMA journal_mode = WAL;
+        PRAGMA wal_autocheckpoint = 0;
+    )");
+    auto reader = Connection::OpenReadOnly(path);
+    reader.Execute("BEGIN;");
+    ASSERT_EQ(QueryIntScalar(reader.Handle(), "SELECT COUNT(*) FROM Matches;"), 0);
+    source.Execute(R"(
+        BEGIN;
+        INSERT INTO Matches (id, timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode)
+        VALUES (1, '2025-05-01 10:00:00', 'DFH Stadium', 2, 1, 1, 'v13-wal-match', 11, '2v2');
+        INSERT INTO MatchPlayers (match_id, primary_id, team, mmr, mmr_estimated, is_opponent)
+        VALUES (1, 'Steam|v13', 0, 1130, 1, 0);
+        COMMIT;
+    )");
+
+    Connection target(dbManager->GetRawDb(), false);
+    const auto result = TransferService::MergeDatabase(target, path, ":memory:", workspace.path);
+    ASSERT_TRUE(result.success) << result.error;
+    EXPECT_EQ(result.matchesImported, 1);
+    EXPECT_EQ(result.playersImported, 1);
+    EXPECT_EQ(QueryIntScalar(target.Handle(), R"(
+        SELECT p.mmr FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id
+        WHERE m.match_guid = 'v13-wal-match' AND p.primary_id = 'Steam|v13' AND p.mmr_estimated = 1;
+    )"),
+              1130);
+    EXPECT_EQ(source.UserVersion(), 13);
+    EXPECT_FALSE(source.TableExists("MatchRatingAttributions"));
+    EXPECT_TRUE(std::filesystem::is_empty(workspace.path));
+}
+
+TEST_F(DatabaseManagerTest, MergeDatabaseDefaultsOpponentFlagForLegacySourceWithoutColumn) {
+    using database::repository::Migrations;
+    using database::sqlite::Connection;
+    const auto path = (tempDir.path / "legacy-opponent.db").string();
+    auto source = Connection::Open(path);
+    std::string error;
+    ASSERT_TRUE(Migrations::Migrate(source, 0, error)) << error;
+    ASSERT_EQ(RemoveRatingSchemaForLegacyFixture(source.Handle()), SQLITE_OK);
+    source.Execute(R"(
+        ALTER TABLE MatchPlayers DROP COLUMN is_opponent;
+        INSERT INTO Matches (id, arena, match_guid) VALUES (1, 'DFH Stadium', 'legacy-opponent');
+        INSERT INTO MatchPlayers (match_id, primary_id, team, mmr)
+        VALUES (1, 'Steam|legacy-player', 1, 1234);
+    )");
+
+    const auto result = dbManager->MergeDatabase(path);
+    ASSERT_TRUE(result.success) << result.error;
+    EXPECT_EQ(result.playersImported, 1);
+    EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), R"(
+        SELECT p.is_opponent FROM MatchPlayers p JOIN Matches m ON m.id = p.match_id
+        WHERE p.primary_id = 'Steam|legacy-player' AND m.match_guid = 'legacy-opponent';
+    )"),
+              0);
+    EXPECT_EQ(source.UserVersion(), 13);
+    EXPECT_FALSE(source.TableHasColumn("MatchPlayers", "is_opponent"));
+}
+
+TEST_F(DatabaseManagerTest, MergeDatabaseRefusesFutureSchemaWithoutChangingTarget) {
+    using database::repository::Migrations;
+    using database::sqlite::Connection;
+    const auto path = (tempDir.path / "future-merge.db").string();
+    auto source = Connection::Open(path);
+    std::string error;
+    ASSERT_TRUE(Migrations::Migrate(source, 0, error)) << error;
+    source.Execute("INSERT INTO Matches (arena, match_guid, our_score) VALUES ('DFH Stadium', 'future-source', 4);");
+    const int futureVersion = Migrations::LatestVersion() + 1;
+    source.SetUserVersion(futureVersion);
+
+    Connection target(dbManager->GetRawDb(), false);
+    target.Execute("INSERT INTO Matches (arena, match_guid, our_score) VALUES ('Mannfield', 'resident', 2);");
+    const auto result = dbManager->MergeDatabase(path);
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.matchesCommitted);
+    EXPECT_EQ(result.matchesImported, 0);
+    EXPECT_NE(result.error.find("newer than this version of OmniStats supports"), std::string::npos) << result.error;
+    EXPECT_EQ(QueryIntScalar(target.Handle(), "SELECT COUNT(*) FROM Matches;"), 1);
+    EXPECT_EQ(QueryIntScalar(target.Handle(), "SELECT our_score FROM Matches WHERE match_guid = 'resident';"), 2);
+    EXPECT_EQ(source.UserVersion(), futureVersion);
+}
+
+TEST_F(DatabaseManagerTest, MergeDatabaseCleansUpSnapshotWhenMigrationFails) {
+    using database::repository::Migrations;
+    using database::repository::TransferService;
+    using database::sqlite::Connection;
+    const auto path = (tempDir.path / "failed-upgrade.db").string();
+    TempDirectory workspace;
+    auto source = Connection::Open(path);
+    std::string error;
+    ASSERT_TRUE(Migrations::Migrate(source, 0, error)) << error;
+    source.Execute(R"(
+        INSERT INTO Matches (arena, match_guid) VALUES ('DFH Stadium', 'broken-source');
+        PRAGMA user_version = 13;
+    )");
+
+    Connection target(dbManager->GetRawDb(), false);
+    const auto result = TransferService::MergeDatabase(target, path, ":memory:", workspace.path);
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.matchesCommitted);
+    EXPECT_EQ(result.matchesImported, 0);
+    EXPECT_NE(result.error.find("upgrade stopped at schema version 14"), std::string::npos) << result.error;
+    EXPECT_EQ(QueryIntScalar(target.Handle(), "SELECT COUNT(*) FROM Matches;"), 0);
+    EXPECT_EQ(source.UserVersion(), 13);
+    EXPECT_TRUE(std::filesystem::is_empty(workspace.path));
 }
 
 TEST_F(DatabaseManagerTest, DeletingMatchesCascadesStatsAndRejectsOrphanStats) {
@@ -2157,8 +2284,11 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
                 team INTEGER,
                 mmr INTEGER,
                 mmr_estimated BOOLEAN DEFAULT 0,
-                is_opponent BOOLEAN DEFAULT 0
+                is_opponent BOOLEAN DEFAULT 0,
+                FOREIGN KEY(match_id) REFERENCES Matches(id)
             );
+            CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);
+            PRAGMA user_version = 1;
             INSERT INTO Matches (timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count)
             VALUES ('2025-05-01 10:00:00', 'DFH Stadium', 2, 1, 1, 'v1-only-guid', 11, '2v2', 0);
             INSERT INTO MatchPlayers (match_id, primary_id, name, team, mmr, mmr_estimated, is_opponent)
@@ -2517,7 +2647,7 @@ TEST_F(DatabaseManagerTest, BackfillStopsWhenLinkingFailsAndLeavesNoOrphanSessio
         snap.endedAtUnixMs = (1'750'000'000LL + i * 600) * 1000;
         snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0};
         snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1};
-        ASSERT_EQ(database::repository::MatchRepository::SaveMatch(connection, snap, true),
+        ASSERT_EQ(database::repository::MatchRepository::SaveMatch(connection, snap),
                   database::repository::MatchRepository::SaveOutcome::Inserted);
     }
     sqlite3* db = dbManager->GetRawDb();
@@ -2595,7 +2725,7 @@ TEST_F(DatabaseManagerTest, BackfillTeamGoalsUsesRosterOnlyForNonpositiveScore) 
     EXPECT_FALSE(recap.HasKnownOrdinary("goalParticipations"));
 }
 
-TEST_F(DatabaseManagerTest, BackfillOrdinaryCompletenessAndIndependentStatsTables) {
+TEST_F(DatabaseManagerTest, BackfillOrdinaryCompletenessWithMissingStatsRows) {
     database::sqlite::Connection db(dbManager->GetRawDb(), false);
     db.Execute(R"(
         INSERT INTO Sessions (id, account, source) VALUES (1, 'Steam|hero', 'backfill');
@@ -2632,7 +2762,7 @@ TEST_F(DatabaseManagerTest, BackfillOrdinaryCompletenessAndIndependentStatsTable
         EXPECT_FALSE(recap.HasKnownOrdinary(field)) << field;
     }
 
-    db.Execute("DROP TABLE MatchPlayerStats;");
+    db.Execute("DELETE FROM MatchPlayerStats;");
     ASSERT_TRUE(Repo::RecomputeBackfillSession(db, 1, "Steam|hero"));
     recap = Repo::GetSession(db, 1);
     EXPECT_FALSE(recap.HasKnownOrdinary("shots"));
@@ -2756,7 +2886,7 @@ TEST_F(DatabaseManagerTest, BackfillMatchesComputeTrendsSittingCountAndIsIdempot
         snap.endedAtUnixMs = schedule[i].first * 1000;
         snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0, .mmr = 0, .goals = 1, .saves = 2};
         snap.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1, .mmr = 0};
-        ASSERT_EQ(database::repository::MatchRepository::SaveMatch(connection, snap, true),
+        ASSERT_EQ(database::repository::MatchRepository::SaveMatch(connection, snap),
                   database::repository::MatchRepository::SaveOutcome::Inserted);
     }
 
@@ -3854,6 +3984,55 @@ TEST_F(DatabaseManagerTest, FutureSchemaIsRefusedBeforeAnyDatabaseChanges) {
     for (const auto& entry : std::filesystem::directory_iterator(tempDir.path)) {
         EXPECT_EQ(entry.path(), std::filesystem::path(path));
     }
+}
+
+TEST_F(DatabaseManagerTest, LatestSchemaWithoutRequiredTableOrColumnIsRefused) {
+    using database::repository::Migrations;
+    using database::sqlite::Connection;
+    struct TestCase {
+        const char* file;
+        const char* change;
+        const char* problem;
+    };
+    const TestCase cases[] = {
+        {"missing-table.db", "DROP TABLE MatchEvents;", "missing table MatchEvents"},
+        {"missing-column.db", "ALTER TABLE Matches RENAME COLUMN session_id TO old_session_id;", "missing column Matches.session_id"},
+        {"incomplete-analytics.db", "ALTER TABLE MatchAnalytics RENAME COLUMN data TO old_data;", "missing column MatchAnalytics.data"},
+        {"analytics-view.db", "DROP TABLE MatchAnalytics; CREATE VIEW MatchAnalytics AS SELECT 0 AS match_id, 1 AS format_version, '' AS data;",
+         "MatchAnalytics"},
+    };
+    for (const auto& test : cases) {
+        SCOPED_TRACE(test.file);
+        const auto path = (tempDir.path / test.file).string();
+        {
+            auto source = Connection::Open(path);
+            std::string error;
+            ASSERT_TRUE(Migrations::Migrate(source, 0, error)) << error;
+            source.Execute(test.change);
+            ASSERT_EQ(source.UserVersion(), Migrations::LatestVersion());
+        }
+
+        DatabaseManager db;
+        ASSERT_FALSE(db.Initialize(path));
+        EXPECT_EQ(db.GetRawDb(), nullptr);
+        const auto error = db.InitializationError();
+        EXPECT_NE(error.find("schema is incomplete"), std::string::npos) << error;
+        EXPECT_NE(error.find(test.problem), std::string::npos) << error;
+    }
+}
+
+TEST_F(DatabaseManagerTest, CompleteLatestSchemaReopens) {
+    using database::repository::Migrations;
+    const auto path = (tempDir.path / "complete-latest.db").string();
+    {
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(path)) << db.InitializationError();
+        ASSERT_EQ(db.GetSchemaVersion(), Migrations::LatestVersion());
+    }
+
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(path)) << db.InitializationError();
+    EXPECT_EQ(db.GetSchemaVersion(), Migrations::LatestVersion());
 }
 
 TEST_F(DatabaseManagerTest, StreamingHistoryHasIndependentConfirmedMatchCache) {

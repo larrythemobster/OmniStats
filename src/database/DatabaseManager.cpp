@@ -179,7 +179,6 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         m_db.Close();
         return false;
     }
-    m_hasStatsTables = repository::Migrations::HasStatsTables(m_db);
     repository::Migrations::RepairArenaNames(m_db);
 
     if (repository::SessionRepository::HasUnlinkedMatches(m_db) ||
@@ -203,7 +202,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
     {
         auto lock = LockWriter();
         using Outcome = repository::MatchRepository::SaveOutcome;
-        const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot, m_hasStatsTables);
+        const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot);
         if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
             const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
@@ -235,7 +234,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             m_lifetimeMmr.InvalidateAll();
         }
         if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
-            if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
+            m_detailedStatsSummary.InvalidateAll();
             m_tournamentBracket.InvalidateAll();
         }
         if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed)
@@ -285,7 +284,7 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
         m_streamingRecentMatches.InvalidateAll();
         m_lifetimeMmr.InvalidateAll();
         m_seasonSummaries.InvalidateAll();
-        if (m_hasStatsTables) m_detailedStatsSummary.InvalidateAll();
+        m_detailedStatsSummary.InvalidateAll();
         m_tournamentBracket.InvalidateAll();
     } else {
         const auto& account = span.front().account;

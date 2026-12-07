@@ -16,10 +16,6 @@
 namespace database::repository {
 
     bool MatchRepository::UpsertMatchStats(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot) {
-        if (!db.TableExists("MatchPlayerStats") || !db.TableExists("MatchLocalStats")) {
-            return true;
-        }
-
         const char* sqlPlayerStats = R"(
         INSERT INTO MatchPlayerStats (
             match_id, primary_id, score, goals, assists, saves, shots, demos,
@@ -130,7 +126,7 @@ namespace database::repository {
     }
 
     bool MatchRepository::InsertMatchEvents(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot) {
-        if (!db.TableExists("MatchEvents")) return snapshot.events.empty();
+        if (snapshot.events.empty()) return true;
 
         const char* sql = R"(
         INSERT OR IGNORE INTO MatchEvents
@@ -189,10 +185,6 @@ namespace database::repository {
         if (!snapshot.analytics.has_value() || snapshot.analytics->Empty()) {
             return true;
         }
-        if (!db.TableExists("MatchAnalytics")) {
-            return true;
-        }
-
         const char* sql = R"(
         INSERT OR REPLACE INTO MatchAnalytics (match_id, format_version, data)
         VALUES (?, ?, ?);
@@ -212,7 +204,7 @@ namespace database::repository {
         }
     }
 
-    MatchRepository::SaveOutcome MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot, bool hasStatsTables) {
+    MatchRepository::SaveOutcome MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot) {
         const bool validResult =
             snapshot.validResult &&
             (snapshot.myTeam == 0 || snapshot.myTeam == 1) &&
@@ -226,21 +218,11 @@ namespace database::repository {
                 const auto token = generation.Step() ? generation.Get<std::string>(0) : std::string{};
                 const auto sessionId = generation.Get<int64_t>(1);
                 generation.Reset();
-                if (hasStatsTables) {
-                    for (const char* sql : {"DELETE FROM MatchEvents WHERE match_id = ?;",
-                                            "DELETE FROM MatchPlayerStats WHERE match_id = ?;",
-                                            "DELETE FROM MatchLocalStats WHERE match_id = ?;"}) {
-                        sqlite::Statement stmt(db, sql);
-                        stmt.Bind(1, matchId);
-                        stmt.Execute();
-                    }
-                }
-                if (db.TableExists("MatchAnalytics")) {
-                    sqlite::Statement stmt(db, "DELETE FROM MatchAnalytics WHERE match_id = ?;");
-                    stmt.Bind(1, matchId);
-                    stmt.Execute();
-                }
-                for (const char* sql : {"DELETE FROM MatchPlayers WHERE match_id = ?;",
+                for (const char* sql : {"DELETE FROM MatchEvents WHERE match_id = ?;",
+                                        "DELETE FROM MatchPlayerStats WHERE match_id = ?;",
+                                        "DELETE FROM MatchLocalStats WHERE match_id = ?;",
+                                        "DELETE FROM MatchAnalytics WHERE match_id = ?;",
+                                        "DELETE FROM MatchPlayers WHERE match_id = ?;",
                                         "DELETE FROM Matches WHERE id = ?;"}) {
                     sqlite::Statement stmt(db, sql);
                     stmt.Bind(1, matchId);
@@ -301,7 +283,7 @@ namespace database::repository {
         return SaveOutcome::Failed;
     }
 
-    MatchRepository::SaveOutcome MatchRepository::SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot, bool hasStatsTables) {
+    MatchRepository::SaveOutcome MatchRepository::SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot) {
         if (!db.IsOpen()) return SaveOutcome::Failed;
         if (snapshot.arenaName.empty()) return SaveOutcome::Skipped;
 
@@ -329,7 +311,7 @@ namespace database::repository {
         }
 
         if (pendingMatchId != 0) {
-            return ResolvePendingMatch(db, pendingMatchId, snapshot, hasStatsTables);
+            return ResolvePendingMatch(db, pendingMatchId, snapshot);
         }
 
         if (!snapshot.validResult) {
