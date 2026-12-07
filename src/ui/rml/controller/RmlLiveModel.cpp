@@ -8,6 +8,7 @@
 
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
+#include "ui/rml/controller/RatingCellFormat.hpp"
 
 namespace {
     struct StringField {
@@ -38,6 +39,8 @@ namespace {
         {"session_goals", &LiveValues::session_goals},
         {"session_saves", &LiveValues::session_saves},
         {"session_assists", &LiveValues::session_assists},
+        {"session_wins", &LiveValues::session_wins},
+        {"session_losses", &LiveValues::session_losses},
         {"session_demos", &LiveValues::session_demos},
         {"session_boost", &LiveValues::session_boost},
         {"session_goal_participation", &LiveValues::session_goal_participation},
@@ -98,6 +101,8 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
                                     : "--";
 
     v.session_record = RmlUiDetail::FormatRecord(session.wins, session.losses);
+    v.session_wins = std::to_string(session.wins);
+    v.session_losses = std::to_string(session.losses);
     v.session_goals = std::to_string(session.goals);
     v.session_saves = std::to_string(session.saves);
     v.session_assists = std::to_string(session.assists);
@@ -152,7 +157,7 @@ bool RmlLiveModel::Create(Rml::Context* context) {
         !breakdown.RegisterMember("rows", &GamemodeBreakdownViewModel::rows) ||
         !breakdown.RegisterMember("scope", &GamemodeBreakdownViewModel::ScopeOption) ||
         !constructor.Bind("gamemodes", &m_gamemodes)) return false;
-    if (!BindRankWidgets(constructor)) return false;
+    if (!BindRankWidgets(constructor) || !BindHistoryWidgets(constructor)) return false;
 
     m_handle = constructor.GetModelHandle();
     m_bound = true;
@@ -164,6 +169,8 @@ void RmlLiveModel::Reset() {
     m_bound = false;
     m_lastInput.reset();
     m_lastRankWidgetsInput.reset();
+    m_lastPreviousGamesInput.reset();
+    m_lastStreaksStatsInput.reset();
 }
 
 void RmlLiveModel::Dirty(const char* name) {
@@ -227,6 +234,43 @@ bool RmlLiveModel::RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, c
     m_gamemodes = std::move(next);
     Dirty("gamemodes");
     return true;
+}
+
+bool RmlLiveModel::BindHistoryWidgets(Rml::DataModelConstructor& constructor) {
+    if (!constructor.RegisterArray<LegacyRatingCell>()) return false;
+
+    auto card = constructor.RegisterStruct<PreviousGameCard>();
+    if (!card ||
+        !card.RegisterMember("css_class", &PreviousGameCard::css_class) ||
+        !card.RegisterMember("action", &PreviousGameCard::action) ||
+        !card.RegisterMember("match_id", &PreviousGameCard::match_id) ||
+        !card.RegisterMember("guid", &PreviousGameCard::guid) ||
+        !card.RegisterMember("playlist", &PreviousGameCard::playlist) ||
+        !card.RegisterMember("score", &PreviousGameCard::score) ||
+        !card.RegisterMember("rating", &PreviousGameCard::rating) ||
+        !card.RegisterMember("time", &PreviousGameCard::time) ||
+        !card.RegisterMember("legacy", &PreviousGameCard::legacy) ||
+        !constructor.RegisterArray<decltype(PreviousGamesViewModel::cards)>()) return false;
+
+    auto previous = constructor.RegisterStruct<PreviousGamesViewModel>();
+    if (!previous ||
+        !previous.RegisterMember("heading", &PreviousGamesViewModel::heading) ||
+        !previous.RegisterMember("empty_text", &PreviousGamesViewModel::empty_text) ||
+        !previous.RegisterMember("limit", &PreviousGamesViewModel::limit) ||
+        !previous.RegisterMember("cards", &PreviousGamesViewModel::cards) ||
+        !constructor.Bind("previous_games", &m_previousGames)) return false;
+
+    auto streaks = constructor.RegisterStruct<StreaksStatsViewModel>();
+    if (!streaks ||
+        !streaks.RegisterMember("current", &StreaksStatsViewModel::current) ||
+        !streaks.RegisterMember("current_tone", &StreaksStatsViewModel::current_tone) ||
+        !streaks.RegisterMember("longest_win", &StreaksStatsViewModel::longest_win) ||
+        !streaks.RegisterMember("longest_loss", &StreaksStatsViewModel::longest_loss) ||
+        !streaks.RegisterMember("show_longest_loss", &StreaksStatsViewModel::show_longest_loss) ||
+        !constructor.Bind("streaks_stats", &m_streaksStats)) return false;
+
+    m_legacyRatingTooltip = RmlUiDetail::kLegacyRatingTooltip;
+    return constructor.Bind("legacy_rating_tooltip", &m_legacyRatingTooltip);
 }
 
 bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {

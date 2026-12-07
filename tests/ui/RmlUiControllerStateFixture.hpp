@@ -174,8 +174,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
     std::string SaveReplayBindTarget() const {
         return std::to_string(static_cast<int>(RmlUiController::BindCaptureTarget::KeySaveReplay));
     }
-    std::string RenderPreviousGames(RmlUiController& controller) {
-        return controller.RenderPreviousGames();
+    void RefreshPreviousGamesBinding(RmlUiController& controller, const RmlRenderSnapshot& snapshot) {
+        controller.m_liveModel.RefreshPreviousGames(snapshot, controller.m_config.previous_games_limit, controller.m_lastHistoryVersion);
+        controller.m_context->Update();
     }
     std::string RenderDemoTracker(RmlUiController& controller) {
         return controller.RenderDemoTracker();

@@ -3,6 +3,7 @@
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/effects/EffectRouter.hpp"
 #include <RmlUi/Core/DataModelHandle.h>
+#include <RmlUi/Core/ElementText.h>
 
 namespace {
     struct ProbeMode {
@@ -14,9 +15,47 @@ namespace {
         "<span id='binding-probe-if' data-if='probe_visible'>Visible</span>"
         "<span data-for='mode : probe_modes'><span class='binding-probe-row'>{{mode.label}}</span></span>"
         "</span>";
+
+    ConfigData HistoryWidgetsConfig() {
+        auto config = Config::Read();
+        config.second_monitor_mode = true;
+        config.dashboard_layout = DashboardLayout::DefaultLayout();
+        config.show_previous_games_summary = true;
+        config.show_streaks_stats = true;
+        config.show_longest_loss_streak = true;
+        return config;
+    }
+
+    std::string DirectText(Rml::Element* element) {
+        if (element) {
+            if (auto* text = dynamic_cast<Rml::ElementText*>(element->GetFirstChild())) return text->GetText();
+        }
+        return {};
+    }
+
+    MatchSaveSnapshot SavedWidgetMatch(bool win) {
+        MatchSaveSnapshot match;
+        match.arenaName = "DFH Stadium";
+        match.playlistId = 11;
+        match.matchGuid = "saved-widget-match";
+        match.endedAtUnixMs = 1'700'100'000'000LL;
+        match.myPrimaryId = "Steam|A";
+        match.myTeam = 0;
+        match.winnerTeam = win ? 0 : 1;
+        match.validResult = true;
+        match.score[0] = win ? 3 : 1;
+        match.score[1] = win ? 1 : 3;
+        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Player", .team = 0, .mmr = 1200};
+        return match;
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLoadingOrEmpty) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = HistoryWidgetsConfig();
+    config.second_monitor_mode = false;
+    config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.sessionTotals.wins = 3;
@@ -26,19 +65,32 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     RmlUiController controller(state, db);
-    controller.Update(Config::Read());
-    std::string html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("Loading saved match history..."), std::string::npos);
-    EXPECT_NE(html.find("Current session: <span class='win'>W:3</span> <span class='loss'>L:2</span>"), std::string::npos);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
+    state->SetOverlayVisible(true);
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    auto* widget = OverlayRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
+    ASSERT_NE(widget, nullptr);
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-header .card-title")), "PREVIOUS GAMES");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".muted")), "Loading saved match history...");
+    EXPECT_TRUE(DirectText(widget->QuerySelector(".previous-games-footer > div")).starts_with("Current session:"));
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win")), "W:3");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .loss")), "L:2");
 
     ASSERT_TRUE(WaitForTestCondition([&] { return db->RecentMatchesModel().Read().state == database::ReadState::Ready; }));
-    controller.Update(Config::Read());
-    html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("No saved games in local history."), std::string::npos);
-    EXPECT_NE(html.find("Current session: <span class='win'>W:3</span> <span class='loss'>L:2</span>"), std::string::npos);
+    controller.Update(config, false);
+    RmlContext(controller)->Update();
+    widget = OverlayRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
+    ASSERT_NE(widget, nullptr);
+    EXPECT_EQ(DirectText(widget->QuerySelector(".muted")), "No saved games in local history.");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win")), "W:3");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .loss")), "L:2");
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWithTheSavedRating) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     using namespace database::repository;
     auto state = std::make_shared<UiState>();
     auto db = std::make_shared<DatabaseManager>();
@@ -69,18 +121,26 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     other.myPrimaryId = "Steam|B";
     pending.provisionalSaveSnapshot = other;
     db->AcceptHistoryEffects(HistoryOverlayInputFromEffects(pending));
-    ConfigData config = Config::Read();
+    auto config = HistoryWidgetsConfig();
     config.previous_games_limit = 2;
     RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     auto& recent = db->RecentMatchesModel();
     EXPECT_EQ(recent.ObservedKey(), RecentMatchesKey({"Steam|A", 10 + kPreviousGamesMaxLimit}));
-    std::string html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("class='match-mmr'>Pending"), std::string::npos);
-    EXPECT_NE(html.find("match-pending"), std::string::npos);
-    EXPECT_EQ(html.find("match-loss"), std::string::npos);
-    EXPECT_EQ(html.find("match-win"), std::string::npos);
-    EXPECT_EQ(html.find("other-card"), std::string::npos);
+    auto* context = RmlContext(controller);
+    const auto widget = [&] { return DashboardRoot(controller)->QuerySelector("[data-live-widget='previous-games']"); };
+    context->Update();
+    ASSERT_NE(widget(), nullptr);
+    auto* pendingCard = widget()->QuerySelector(".match-pending");
+    ASSERT_NE(pendingCard, nullptr);
+    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-mmr")), "Pending");
+    EXPECT_EQ(pendingCard->GetAttribute<Rml::String>("data-match-guid", ""), "pending-card");
+    EXPECT_TRUE(pendingCard->GetAttribute<Rml::String>("data-action", "").empty());
+    EXPECT_TRUE(pendingCard->GetAttribute<Rml::String>("data-match-id", "").empty());
+    EXPECT_EQ(widget()->QuerySelector(".match-loss"), nullptr);
+    EXPECT_EQ(widget()->QuerySelector(".match-win"), nullptr);
+    EXPECT_EQ(widget()->QuerySelector("[data-match-guid='other-card']"), nullptr);
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
     db->SaveMatch(match);
     ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
@@ -96,10 +156,14 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     confirm.ratingSpans.push_back({MatchRatingWrite{*match.ratingCapture, match.matchGuid, match.myPrimaryId, accepted, true}});
     db->AcceptHistoryEffects(HistoryOverlayInputFromEffects(confirm));
     controller.Update(config, false);
-    html = RenderPreviousGames(controller);
-    EXPECT_NE(html.find("1209 (+9)"), std::string::npos);
-    EXPECT_EQ(html.find("match-pending"), std::string::npos);
-    EXPECT_NE(html.find("match-win"), std::string::npos);
+    context->Update();
+    ASSERT_NE(widget(), nullptr);
+    EXPECT_EQ(widget()->QuerySelector(".match-pending"), nullptr);
+    auto* winCard = widget()->QuerySelector(".match-win");
+    ASSERT_NE(winCard, nullptr);
+    EXPECT_EQ(DirectText(winCard->QuerySelector(".match-mmr")), "1209 (+9)");
+    EXPECT_EQ(winCard->GetAttribute<Rml::String>("data-action", ""), "history-open");
+    EXPECT_FALSE(winCard->GetAttribute<Rml::String>("data-match-id", "").empty());
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
     EXPECT_TRUE(Snapshot(controller).recentSavedMatches.front().win);
     ASSERT_TRUE(db->ApplyRatingSpan(confirm.ratingSpans.front()));
@@ -112,17 +176,25 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
 
     LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|B");
     controller.Update(config, false);
-    EXPECT_EQ(RenderPreviousGames(controller).find("pending-card"), std::string::npos);
-    EXPECT_EQ(RenderPreviousGames(controller).find("other-card"), std::string::npos);
+    context->Update();
+    ASSERT_NE(widget(), nullptr);
+    EXPECT_EQ(widget()->QuerySelector("[data-match-guid='pending-card']"), nullptr);
+    EXPECT_EQ(widget()->QuerySelector("[data-match-guid='other-card']"), nullptr);
     LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
     controller.Update(config, false);
-    EXPECT_NE(RenderPreviousGames(controller).find("Loading saved match history..."), std::string::npos);
+    context->Update();
+    ASSERT_NE(widget(), nullptr);
+    EXPECT_EQ(DirectText(widget()->QuerySelector(".muted")), "Loading saved match history...");
 }
 
-std::string RenderPreviousGamesImpl(bool includeHeading, const RmlRenderSnapshot& snap, const ConfigData& config);
-
-TEST(RmlUiControllerWidgets, RecentCardsUseMatchOwnedDeltas) {
+TEST_F(RmlUiControllerStateTest, RecentCardsUseMatchOwnedDeltas) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    RmlUiController controller(std::make_shared<UiState>(), nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(HistoryWidgetsConfig());
     RmlRenderSnapshot snap;
+    snap.recentMatchesRevision = 1;
     snap.recentSavedMatchesLoaded = true;
     snap.recentSavedMatches = {
         {.mmr = 1230, .mmrStatus = HistoryRatingStatus::Observed, .mmrDelta = 10, .mmrDeltaStatus = HistoryRatingStatus::Observed},
@@ -130,13 +202,126 @@ TEST(RmlUiControllerWidgets, RecentCardsUseMatchOwnedDeltas) {
         {.mmr = 1300, .mmrStatus = HistoryRatingStatus::Observed},
         {.mmr = 1190, .mmrStatus = HistoryRatingStatus::Legacy, .mmrDelta = -10, .mmrDeltaStatus = HistoryRatingStatus::Legacy},
         {.mmr = 1300, .mmrStatus = HistoryRatingStatus::Observed, .mmrDelta = 0, .mmrDeltaStatus = HistoryRatingStatus::Observed},
+        {.mmr = 1281, .mmrStatus = HistoryRatingStatus::Observed, .mmrDelta = 10, .mmrDeltaStatus = HistoryRatingStatus::Estimated},
+        {},
     };
-    const auto html = RenderPreviousGamesImpl(true, snap, ConfigData{});
-    EXPECT_NE(html.find("1230 (+10)"), std::string::npos);
-    EXPECT_NE(html.find("~1239 (+9)"), std::string::npos);
-    EXPECT_NE(html.find("1300</div>"), std::string::npos);
-    EXPECT_NE(html.find("1190 (-10)<span class='tooltip-bubble'>Recorded by older versions"), std::string::npos);
-    EXPECT_NE(html.find("1300 (+0)"), std::string::npos);
+    RefreshPreviousGamesBinding(controller, snap);
+    auto* widget = DashboardRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
+    ASSERT_NE(widget, nullptr);
+    Rml::ElementList ratings;
+    widget->QuerySelectorAll(ratings, ".match-data .match-mmr");
+    ASSERT_EQ(ratings.size(), 7u);
+    EXPECT_EQ(DirectText(ratings[0]), "1230 (+10)");
+    EXPECT_EQ(DirectText(ratings[1]), "~1239 (+9)");
+    EXPECT_EQ(DirectText(ratings[2]), "1300");
+    EXPECT_EQ(DirectText(ratings[3]), "1190 (-10)");
+    EXPECT_TRUE(ratings[3]->IsClassSet("tooltip-host"));
+    EXPECT_EQ(DirectText(ratings[3]->QuerySelector(".tooltip-bubble")), "Recorded by older versions");
+    EXPECT_EQ(DirectText(ratings[4]), "1300 (+0)");
+    EXPECT_EQ(DirectText(ratings[5]), "1281 (~+10)");
+    EXPECT_EQ(DirectText(ratings[6]), "--");
+}
+
+TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacingTheWidget) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
+    auto config = HistoryWidgetsConfig();
+    config.previous_games_limit = 10;
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto& recent = db->RecentMatchesModel();
+    ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
+    controller.Update(config, false);
+    auto* context = RmlContext(controller);
+    context->Update();
+    const auto widget = [&] { return DashboardRoot(controller)->QuerySelector("[data-live-widget='previous-games']"); };
+    auto* before = widget();
+    ASSERT_NE(before, nullptr);
+    auto* header = before->QuerySelector(".previous-games-header");
+    ASSERT_NE(header, nullptr);
+    EXPECT_EQ(header->QuerySelector(".card-title"), nullptr);
+    EXPECT_EQ(before->QuerySelector(".match-data"), nullptr);
+    EXPECT_EQ(DirectText(before->QuerySelector(".muted")), "No saved games in local history.");
+
+    const auto match = SavedWidgetMatch(true);
+    db->SaveMatch(match);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto read = recent.Read();
+        return read.state == database::ReadState::Ready && read.value && !read.value->empty();
+    }));
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_EQ(widget(), before);
+    EXPECT_EQ(before->QuerySelector(".previous-games-header"), header);
+    auto* card = before->QuerySelector(".match-data[data-match-guid='saved-widget-match']");
+    ASSERT_NE(card, nullptr);
+    EXPECT_EQ(DirectText(card->QuerySelector(".match-score")), "3-1");
+    EXPECT_TRUE(card->IsClassSet("match-win"));
+
+    config.previous_games_limit = 20;
+    controller.Update(config);
+    context->Update();
+    ASSERT_EQ(widget(), before);
+    ASSERT_EQ(before->QuerySelector(".previous-games-header"), header);
+    EXPECT_EQ(DirectText(header->QuerySelector(".label")), "last 20 games");
+}
+
+TEST_F(RmlUiControllerStateTest, StreaksStatsShowsChangedAccountStatsWithoutReplacingTheWidget) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
+    auto config = HistoryWidgetsConfig();
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto& stats = db->AccountStatsModel();
+    ASSERT_TRUE(WaitForTestCondition([&] { return stats.Read().state == database::ReadState::Ready; }));
+    controller.Update(config, false);
+    auto* context = RmlContext(controller);
+    context->Update();
+    const auto widget = [&] { return DashboardRoot(controller)->QuerySelector("[data-live-widget='streaks']"); };
+    auto* before = widget();
+    ASSERT_NE(before, nullptr);
+    auto* list = before->QuerySelector(".metric-list");
+    ASSERT_NE(list, nullptr);
+    auto* current = list->QuerySelector(".metric-value");
+    ASSERT_NE(current, nullptr);
+    EXPECT_EQ(DirectText(current), "0");
+
+    db->SaveMatch(SavedWidgetMatch(false));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto read = stats.Read();
+        return read.state == database::ReadState::Ready && read.value && read.value->currentLosses == 1;
+    }));
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_EQ(widget(), before);
+    ASSERT_EQ(before->QuerySelector(".metric-list"), list);
+    ASSERT_EQ(list->QuerySelector(".metric-value"), current);
+    EXPECT_EQ(DirectText(current), "-1");
+    EXPECT_TRUE(current->IsClassSet("loss"));
+    Rml::ElementList rows;
+    list->QuerySelectorAll(rows, ".metric-row");
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_EQ(DirectText(rows[2]->QuerySelector(".metric-label")), "Longest loss");
+    EXPECT_EQ(DirectText(rows[2]->QuerySelector(".metric-value")), "1");
+
+    config.show_longest_loss_streak = false;
+    controller.Update(config);
+    context->Update();
+    ASSERT_EQ(widget(), before);
+    ASSERT_EQ(before->QuerySelector(".metric-list"), list);
+    rows.clear();
+    list->QuerySelectorAll(rows, ".metric-row");
+    EXPECT_EQ(rows.size(), 2u);
 }
 
 TEST_F(RmlUiControllerStateTest, CompactSessionKeepsLegacySignedZeroMmrChange) {

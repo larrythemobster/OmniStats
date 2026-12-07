@@ -21,6 +21,7 @@
 #include "ui/rml/backend/RmlInputWin32.hpp"
 #include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
+#include "ui/rml/controller/RatingCellFormat.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
 using namespace RmlUiDetail;
@@ -279,7 +280,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
         std::string tip;
         if (isStart) {
             cls = " start";
-            tip = "Session start \xC2\xB7 " + std::to_string(mmr) + " MMR";
+            tip = "Session start \xC2\xB7 " + FormatRatingCell(RatingCellStyle::Graph, mmr, HistoryRatingStatus::Unknown).text;
         } else {
             const size_t valueIndex = i - firstMatch;
             const int game = window.firstIndex + static_cast<int>(valueIndex) + (openingInSamples ? 0 : 1);
@@ -287,7 +288,6 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             const size_t timeIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
             if (snap.showLifetimeGraph && timeIdx < series.times.size())
                 tip += " \xC2\xB7 " + FormatClock(static_cast<int64_t>(series.times[timeIdx]));
-            tip += " \xC2\xB7 " + std::to_string(mmr) + " MMR";
             const bool legacy = series.lifetime && timeIdx < series.lifetime->statuses.size() &&
                                 series.lifetime->statuses[timeIdx] == HistoryRatingStatus::Legacy;
             std::optional<int> delta;
@@ -303,12 +303,16 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             if (delta) {
                 cls = *delta > 0 ? " win" : *delta < 0 ? " loss"
                                                        : " neutral";
-                tip += std::string(" (") + (estimatedDelta ? "~" : "") + (*delta >= 0 ? "+" : "") + std::to_string(*delta) + ")";
             } else {
                 cls = " neutral";
             }
-            if (legacy) {
-                tip += " \xC2\xB7 Recorded by older versions";
+            const auto rating = FormatRatingCell(RatingCellStyle::Graph, mmr, legacy ? HistoryRatingStatus::Legacy : HistoryRatingStatus::Unknown,
+                                                 delta, estimatedDelta ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Unknown);
+            tip += " \xC2\xB7 ";
+            tip += rating.text;
+            if (rating.legacy) {
+                tip += " \xC2\xB7 ";
+                tip += kLegacyRatingTooltip;
             } else if (sample ? sample->valueEstimated
                               : series.lifetimeEstimated && timeIdx < series.lifetimeEstimated->size() && (*series.lifetimeEstimated)[timeIdx]) {
                 cls += " estimated";

@@ -14,17 +14,13 @@
 #include "core/game/MatchStory.hpp"
 #include "core/config/Config.hpp"
 #include "ui/Formatting.hpp"
+#include "ui/rml/controller/RatingCellFormat.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
 using namespace RmlUiDetail;
 
 namespace {
-    std::string SignedDelta(int value) {
-        if (value > 0) return "+" + std::to_string(value);
-        return std::to_string(value);
-    }
-
     int DeltaTone(int value) {
         return value > 0 ? 1 : value < 0 ? -1
                                          : 0;
@@ -137,10 +133,8 @@ namespace {
         return buf;
     }
 
-    constexpr auto kLegacyRatingTooltip = "Recorded by older versions";
-
     std::string FormatRating(int value, HistoryRatingStatus status) {
-        return (status == HistoryRatingStatus::Estimated ? "~" : "") + std::to_string(value);
+        return FormatRatingCell(RatingCellStyle::History, value, status).text;
     }
 
     template <typename Match>
@@ -160,8 +154,9 @@ namespace {
 
     template <typename Match>
     std::string FormatRatingDelta(const Match& match) {
-        if (!match.mmrDelta) return "--";
-        return (match.mmrDeltaStatus == HistoryRatingStatus::Estimated ? "~" : "") + SignedDelta(*match.mmrDelta);
+        return FormatRatingCell(RatingCellStyle::History, std::nullopt, HistoryRatingStatus::Unknown,
+                                match.mmrDelta, match.mmrDeltaStatus)
+            .text;
     }
 
     HistoryDetailPlayerRow FormatDetailPlayer(const MatchDetailPlayer& p,

@@ -40,6 +40,8 @@ struct LiveValues {
     Rml::String match_kickoff_first_hit;
 
     Rml::String session_record;
+    Rml::String session_wins;
+    Rml::String session_losses;
     Rml::String session_goals;
     Rml::String session_saves;
     Rml::String session_assists;
@@ -81,6 +83,8 @@ class RmlLiveModel {
     bool RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, const ConfigData& config);
     bool RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
                             MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired);
+    bool RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int configuredLimit, uint64_t historyVersion);
+    bool RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss);
 
   private:
     struct GamemodeBreakdownViewModel {
@@ -207,7 +211,56 @@ class RmlLiveModel {
         bool operator==(const RankWidgetsInput&) const = default;
     };
 
+    struct LegacyRatingCell {
+        using value_type = bool;
+        bool present = false;
+        bool* begin() {
+            return &present;
+        }
+        size_t size() const {
+            return present ? 1 : 0;
+        }
+        bool operator==(const LegacyRatingCell&) const = default;
+    };
+
+    struct PreviousGameCard {
+        Rml::String css_class, action, match_id, guid;
+        Rml::String playlist, score, rating, time;
+        LegacyRatingCell legacy;
+        bool operator==(const PreviousGameCard&) const = default;
+    };
+
+    struct PreviousGamesViewModel {
+        Rml::String heading = "PREVIOUS GAMES";
+        Rml::String empty_text;
+        int limit = 0;
+        std::vector<PreviousGameCard> cards;
+        bool operator==(const PreviousGamesViewModel&) const = default;
+    };
+
+    struct PreviousGamesInput {
+        uint64_t recent_revision, history_version;
+        int limit;
+        bool operator==(const PreviousGamesInput&) const = default;
+    };
+
+    struct StreaksStatsViewModel {
+        Rml::String current;
+        int current_tone = 0;
+        int longest_win = 0;
+        int longest_loss = 0;
+        bool show_longest_loss = false;
+        bool operator==(const StreaksStatsViewModel&) const = default;
+    };
+
+    struct StreaksStatsInput {
+        uint64_t account_stats_revision;
+        bool show_longest_loss;
+        bool operator==(const StreaksStatsInput&) const = default;
+    };
+
     bool BindRankWidgets(Rml::DataModelConstructor& constructor);
+    bool BindHistoryWidgets(Rml::DataModelConstructor& constructor);
     static RosterViewModel BuildRoster(const RmlRenderSnapshot& snapshot, const ConfigData& config,
                                        MmrCategory category, bool ranksOn);
     static LobbyRanksViewModel BuildLobbyRanks(const RmlRenderSnapshot& snapshot, const ConfigData& config, bool ranksOn);
@@ -226,6 +279,11 @@ class RmlLiveModel {
     RankProgressViewModel m_rankProgress;
     std::optional<RankWidgetsInput> m_lastRankWidgetsInput;
     std::string m_lastRankWidgetsPrimaryId;
+    PreviousGamesViewModel m_previousGames;
+    StreaksStatsViewModel m_streaksStats;
+    Rml::String m_legacyRatingTooltip;
+    std::optional<PreviousGamesInput> m_lastPreviousGamesInput;
+    std::optional<StreaksStatsInput> m_lastStreaksStatsInput;
     std::shared_ptr<const LiveMatchSnapshot> m_lastInput;
     bool m_lastImperial = false;
     bool m_lastCrossbarSpeed = false;

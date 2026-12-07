@@ -60,30 +60,28 @@ std::string RmlUiController::RenderLiveMatchStats() {
            "<div class='stat-section-title' style='margin-top:7dp'>FUN</div>" + fun;
 }
 
-std::string RmlUiController::RenderStreaksStats() {
-    const auto* stats = m_snap.accountStats.value.get();
-    const auto& config = m_config;
-    const int cw = stats ? stats->currentWins : 0;
-    const int cl = stats ? stats->currentLosses : 0;
-    const int lw = stats ? stats->longestWins : 0;
-    const int ll = stats ? stats->longestLosses : 0;
-    std::ostringstream out;
-    out << "<div class='metric-list'><div class='metric-row'><div class='metric-label'>Current streak</div><div class='metric-value "
-        << (cw ? "win" : cl ? "loss"
-                            : "")
-        << "'>";
-    if (cw)
-        out << '+' << cw;
-    else if (cl)
-        out << '-' << cl;
-    else
-        out << "0";
-    out << "</div></div><div class='metric-row'><div class='metric-label'>Longest win</div><div class='metric-value'>" << lw << "</div></div>";
-    if (config.show_longest_loss_streak) {
-        out << "<div class='metric-row'><div class='metric-label'>Longest loss</div><div class='metric-value loss'>" << ll << "</div></div>";
+bool RmlLiveModel::RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss) {
+    const StreaksStatsInput input{snapshot.accountStats.revision, showLongestLoss};
+    if (m_lastStreaksStatsInput == input) return false;
+    m_lastStreaksStatsInput = input;
+
+    StreaksStatsViewModel next;
+    next.show_longest_loss = showLongestLoss;
+    const auto* stats = snapshot.accountStats.value.get();
+    const int wins = stats ? stats->currentWins : 0;
+    const int losses = stats ? stats->currentLosses : 0;
+    next.current = wins ? "+" + std::to_string(wins) : losses ? "-" + std::to_string(losses)
+                                                              : "0";
+    next.current_tone = wins ? 1 : losses ? -1
+                                          : 0;
+    if (stats) {
+        next.longest_win = stats->longestWins;
+        if (showLongestLoss) next.longest_loss = stats->longestLosses;
     }
-    out << "</div>";
-    return out.str();
+    if (next == m_streaksStats) return false;
+    m_streaksStats = std::move(next);
+    Dirty("streaks_stats");
+    return true;
 }
 
 std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak) {

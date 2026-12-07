@@ -80,6 +80,27 @@ namespace {
         R"(<div class='rank-progress-marker' data-style-left='rank_progress.position'></div></div><div class='grow' data-if="rank_progress.position == ''"></div>)"
         R"(<span data-attr-class='rank_progress.upper.css_class' data-if="rank_progress.upper.value != ''">{{rank_progress.upper.value}}<span class='tooltip-bubble align-right'>{{rank_progress.upper.tooltip}}</span></span></div>)"
         R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";
+
+    constexpr auto kPreviousGamesBodyRml =
+        R"(<div class='label'>last {{previous_games.limit}} games</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button></div>)"
+        R"(<div class='muted' data-if="previous_games.empty_text != ''">{{previous_games.empty_text}}</div>)"
+        R"(<div class='match-row match-header' data-if='previous_games.cards.size != 0'><div class='match-mode'>PLAYLIST</div><div class='match-score'>SCORE</div>)"
+        R"(<div class='match-mmr'>MMR</div><div class='match-time'>TIME</div></div>)"
+        R"(<div class='previous-games-list' data-if='previous_games.cards.size != 0'>)"
+        R"(<div data-for='card : previous_games.cards' data-attr-class='card.css_class' data-attr-data-action='card.action' data-attr-data-match-id='card.match_id' data-attr-data-match-guid='card.guid'>)"
+        R"(<div class='match-mode'>{{card.playlist}}</div><div class='match-score'>{{card.score}}</div>)"
+        R"(<div data-class-match-mmr='card.legacy.size == 0' data-if='card.legacy.size == 0'>{{card.rating}}</div>)"
+        R"(<div data-for='legacy : card.legacy' data-attr-class="'match-mmr tooltip-host'">{{card.rating}}<span class='tooltip-bubble'>{{legacy_rating_tooltip}}</span></div>)"
+        R"(<div class='match-time'>{{card.time}}</div></div></div>)"
+        R"(<div class='previous-games-footer'><div>Current session: <span class='win'>W:{{session_wins}}</span> <span class='loss'>L:{{session_losses}}</span></div>)"
+        R"(<div class='dim'>Stored locally</div></div>)";
+
+    constexpr auto kStreaksStatsRml =
+        R"(<div class='metric-list'><div class='metric-row'><div class='metric-label'>Current streak</div>)"
+        R"(<div class='metric-value' data-class-win='streaks_stats.current_tone == 1' data-class-loss='streaks_stats.current_tone == -1'>{{streaks_stats.current}}</div></div>)"
+        R"(<div class='metric-row'><div class='metric-label'>Longest win</div><div class='metric-value'>{{streaks_stats.longest_win}}</div></div>)"
+        R"(<div data-if='streaks_stats.show_longest_loss' data-class-metric-row='streaks_stats.show_longest_loss'>)"
+        R"(<div class='metric-label'>Longest loss</div><div class='metric-value loss'>{{streaks_stats.longest_loss}}</div></div></div>)";
 }
 
 std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool dashboard) {
@@ -129,7 +150,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
                                   "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
     }
     case DashboardLayout::WidgetId::StreaksStats:
-        return RenderStreaksStats();
+        return kStreaksStatsRml;
     case DashboardLayout::WidgetId::GamemodeBreakdown: {
         std::string controls;
         if (dashboard) {
@@ -148,7 +169,9 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
     case DashboardLayout::WidgetId::DemoTracker:
         return RenderDemoTracker();
     case DashboardLayout::WidgetId::PreviousGames:
-        return RenderPreviousGames(!dashboard);
+        return std::string("<div class='row previous-games-header'>") +
+               (dashboard ? "<div class='grow'></div>" : "<div class='card-title grow'>{{previous_games.heading}}</div>") +
+               kPreviousGamesBodyRml;
     case DashboardLayout::WidgetId::RankProgress:
         if (dashboard)
             return std::string(R"(<div class='label' data-if='!rank_progress.available'>{{rank_progress.empty_text}}</div>)"

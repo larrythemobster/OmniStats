@@ -861,12 +861,15 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
                                                           m_state->ui.rankProgressMmrCategory, m_sessionExpired))
         m_renderDirty = true;
 
-    const uint64_t accountStatsRevision = m_snap.accountStats.revision;
+    if (allowStructural) {
+        const bool previousGamesChanged = m_liveModel.RefreshPreviousGames(m_snap, m_config.previous_games_limit, m_lastHistoryVersion);
+        const bool streaksChanged = m_liveModel.RefreshStreaksStats(m_snap, m_config.show_longest_loss_streak);
+        if (previousGamesChanged || streaksChanged) m_renderDirty = true;
+    }
+
     const bool gameChanged = force || m_lastRenderedGameVersion != m_lastGameVersion;
     const bool leafGameChanged = force || m_lastLeafGameVersion != m_lastGameVersion;
     const bool historyChanged = force || m_lastRenderedHistoryVersion != m_lastHistoryVersion;
-    const bool recentMatchesChanged = force || m_lastRenderedRecentMatchesRevision != m_snap.recentMatchesRevision;
-    const bool accountStatsChanged = force || m_lastRenderedAccountStatsRevision != accountStatsRevision;
     const int graphOffset = m_state->ui.graphOffset;
     const auto graphCategory = m_state->ui.graphMmrCategory;
     const bool showLifetimeGraph = m_snap.showLifetimeGraph;
@@ -877,9 +880,8 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
     const bool graphOffsetChanged = force || m_lastGraphOffset != graphOffset;
     const bool lifetimeGraphChanged = force || m_lastShowLifetimeGraph != showLifetimeGraph;
 
-    const bool structuralPending = gameChanged || historyChanged || accountStatsChanged || graphCategoryChanged ||
-                                   graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged ||
-                                   recentMatchesChanged || lifetimeMmrChanged;
+    const bool structuralPending = gameChanged || historyChanged || graphCategoryChanged ||
+                                   graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged;
     const bool primeStructure = allowStructural && m_liveDomNeedsPrime;
     if (!leafGameChanged && !primeStructure && (!allowStructural || !structuralPending)) return;
 
@@ -935,9 +937,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             for (DashboardLayout::WidgetId id : {DashboardLayout::WidgetId::LiveMatchStats,
                                                  DashboardLayout::WidgetId::SessionStats,
                                                  DashboardLayout::WidgetId::DemoTracker,
-                                                 DashboardLayout::WidgetId::MmrGraph,
-                                                 DashboardLayout::WidgetId::PreviousGames,
-                                                 DashboardLayout::WidgetId::StreaksStats})
+                                                 DashboardLayout::WidgetId::MmrGraph})
                 refreshWidget(id, true);
         }
 
@@ -954,8 +954,6 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
 
         if (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged)
             refreshWidget(DashboardLayout::WidgetId::MmrGraph);
-        if (historyChanged || recentMatchesChanged) refreshWidget(DashboardLayout::WidgetId::PreviousGames);
-        if (accountStatsChanged) refreshWidget(DashboardLayout::WidgetId::StreaksStats);
 
         // A graph shown inside the floating session card is not one of the normal
         // layout widgets. It changes only on graph/history navigation, never on each
@@ -993,9 +991,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
         m_liveDomNeedsPrime = false;
         m_lastRenderedGameVersion = m_lastGameVersion;
         m_lastRenderedHistoryVersion = m_lastHistoryVersion;
-        m_lastRenderedRecentMatchesRevision = m_snap.recentMatchesRevision;
         m_lastRenderedLifetimeMmrRevision = m_snap.lifetimeMmr.revision;
-        m_lastRenderedAccountStatsRevision = accountStatsRevision;
         m_lastShowLifetimeGraph = showLifetimeGraph;
         m_lastGraphOffset = graphOffset;
         m_lastGraphMmrCategory = graphCategory;

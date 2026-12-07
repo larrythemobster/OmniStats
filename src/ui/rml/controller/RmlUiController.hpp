@@ -237,12 +237,10 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
     std::string RenderLiveMatchStats();
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
-    std::string RenderStreaksStats();
     std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height = 220.0f);
     std::string RenderGraphPanControls() const;
 
     std::string RenderDemoTracker();
-    std::string RenderPreviousGames(bool includeHeading = true);
     void OpenStatsApiFixIfNeeded();
     // prompt-root shows one card: the Stats API prompt, then session expiry, then the DejaVu import offer.
     void RebuildPromptRoot();
@@ -402,9 +400,7 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastRenderedGameVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
     uint64_t m_lastRenderedHistoryVersion = 0;
-    uint64_t m_lastRenderedRecentMatchesRevision = 0;
     uint64_t m_lastRenderedLifetimeMmrRevision = 0;
-    uint64_t m_lastRenderedAccountStatsRevision = 0;
     uint64_t m_lastAccountStatusVersion = 0;
     bool m_lastStatsApiConnected = false;
     bool m_lastSecondMonitor = false;

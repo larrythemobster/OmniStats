@@ -648,7 +648,13 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
 
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
-    controller.Update(Config::Read(), false);
+    auto config = Config::Read();
+    config.show_previous_games_summary = true;
+    config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
+    for (auto& container : config.overlay_layout.containers) {
+        if (container.id == "previous_games") container.visibility.mode = OverlayLayout::Visibility::Always;
+    }
+    controller.Update(config);
     EXPECT_FALSE(controller.WantsAttention());
     EXPECT_FALSE(IsHistoryVisible(controller));
 
@@ -730,10 +736,12 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     EXPECT_FALSE(controller.WantsAttention());
 
     // 5. Previous Games widget has "View all" and row click action, and Match Summary has "Details"
-    controller.Update(Config::Read(), false);
-    const std::string prevGamesHtml = RenderPreviousGames(controller);
-    EXPECT_NE(prevGamesHtml.find("previous-games-view-all"), std::string::npos);
-    EXPECT_NE(prevGamesHtml.find("data-action='history-open' data-match-id='2'"), std::string::npos);
+    controller.Update(config, false);
+    RmlContext(controller)->Update();
+    auto* previousGames = OverlayRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
+    ASSERT_NE(previousGames, nullptr);
+    EXPECT_NE(previousGames->QuerySelector(".previous-games-view-all[data-action='history-open']"), nullptr);
+    EXPECT_NE(previousGames->QuerySelector(".match-data[data-action='history-open'][data-match-id='2']"), nullptr);
 
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.matchGuid = "ui-hist-guid-2";
