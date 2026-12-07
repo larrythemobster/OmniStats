@@ -237,7 +237,7 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         if (provisional && request.sessionGeneration == match.sessionGeneration &&
             !match.HasGraphSlot(request.primaryId, request.playlist, request.matchGuid)) {
             std::array<float, MatchState::GraphTailCapacity> buffer;
-            const auto tail = match.RawGraphTail(request.primaryId, request.playlist, buffer);
+            const auto tail = match.VisibleGraphTail(request.primaryId, request.playlist, buffer);
             auto result = m_reconciler.EnsureProvisionalPoint(request, request.previousMmr, request.previousMmr,
                                                               tail, match.GraphOpeningMmr(request.primaryId, request.playlist));
             if (result.applied) {
@@ -278,7 +278,7 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
     bool confirmed = false;
     m_state.liveMatch->Update([&](MatchState& match) {
         std::array<float, MatchState::GraphTailCapacity> buffer;
-        const auto tail = match.RawGraphTail(req.primaryId, req.playlist, buffer);
+        const auto tail = match.VisibleGraphTail(req.primaryId, req.playlist, buffer);
         const auto rawRating = [&](std::string_view guid) {
             return match.PublishedGraphRating(req.primaryId, req.playlist, guid);
         };

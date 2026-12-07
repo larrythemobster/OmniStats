@@ -82,21 +82,17 @@ std::optional<GraphRating> MatchState::PublishedGraphRating(const std::string& a
     return ResolveGraphSlot(*slot, FindGraphAttribution(account, playlist, guid));
 }
 
-std::span<const float> MatchState::RawGraphTail(const std::string& account, const std::string& playlist,
-                                                std::span<float, GraphTailCapacity> buffer) const {
-    const auto* input = FindGraphInput(account, playlist);
-    if (!input) return {};
-    const bool seeded = input->opening && input->opening->InRawSamples();
-    const auto size = input->slots.size() + static_cast<size_t>(seeded);
+std::span<const float> MatchState::VisibleGraphTail(const std::string& account, const std::string& playlist,
+                                                    std::span<float, GraphTailCapacity> buffer) const {
+    if (sessionGraph->sessionGeneration != sessionGeneration) return {};
+    assert(!m_graphDirty);
+    const auto* owner = sessionGraph->FindAccount(account);
+    const auto* series = owner ? owner->FindPlaylist(playlist) : nullptr;
+    if (!series) return {};
+    const auto size = series->visible.size();
     const auto count = (std::min)(buffer.size(), size);
-    for (size_t i = size - count, out = 0; i < size; ++i, ++out) {
-        if (seeded && i == 0) {
-            buffer[out] = static_cast<float>(input->opening->mmr);
-        } else {
-            const auto& slot = input->slots[i - seeded];
-            buffer[out] = static_cast<float>(ResolveGraphSlot(slot, FindGraphAttribution(account, playlist, slot.guid)).mmr);
-        }
-    }
+    for (size_t i = 0; i < count; ++i)
+        buffer[i] = static_cast<float>(series->VisibleAt(size - count + i).mmr);
     return buffer.first(count);
 }
 

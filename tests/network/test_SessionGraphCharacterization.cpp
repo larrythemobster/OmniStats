@@ -189,6 +189,18 @@ TEST_F(SessionGraphCharacterization, HiddenVoidedPointBreaksOtherwiseContiguousD
     EXPECT_EQ(std::ranges::count(coordinates, ';'), 1);
 }
 
+TEST_F(SessionGraphCharacterization, ImmediateEstimateStartsFromTheLastVisibleMatch) {
+    Enqueue("covered", true, 1200, 50);
+    ranks.Reply("covered", 1210, 51);
+    DestroyTiedMatch("hidden", 1210, 51);
+    Enqueue("next", true, 1210, 51, true, true);
+
+    const auto raw = ReadRawGraph(*state);
+    ASSERT_EQ(raw.matches.size(), 3u);
+    EXPECT_EQ(raw.matches[1], (RawPoint{"hidden", 1201, 1, false, true, true, {}, {}}));
+    EXPECT_EQ(raw.matches[2], (RawPoint{"next", 1219, 2, false, true, false, {}, {}}));
+}
+
 TEST_F(SessionGraphCharacterization, ProfileOnlySeedIsOneRawAndDesktopOpening) {
     Profile(1200, 50);
     Profile(1210, 51);

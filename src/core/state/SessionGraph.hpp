@@ -56,8 +56,8 @@ struct GraphSeries {
     int OpeningMmr(int absent = -1) const {
         return opening ? opening->mmr : absent;
     }
-    bool HasMatchSamples() const {
-        return raw.size() > static_cast<size_t>(OpeningInRawSamples());
+    bool HasVisibleMatchSamples() const {
+        return visible.size() > static_cast<size_t>(OpeningInRawSamples());
     }
     const GraphSample& VisibleAt(size_t index) const {
         return raw[visible[index].rawIndex];

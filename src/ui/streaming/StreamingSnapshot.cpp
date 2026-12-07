@@ -122,8 +122,8 @@ namespace Streaming {
 
         if (widget == "rank" || widget == "mmr") {
             Rating rating = m_self ? PlayerRating(*m_self, key) : Rating{};
-            if ((!IsLiveMatch(live) || rating.mmr <= 0) && series && !series->raw.empty()) {
-                const int current = static_cast<int>(std::lround(static_cast<float>(series->raw.back().mmr)));
+            if ((!IsLiveMatch(live) || rating.mmr <= 0) && series && !series->visible.empty()) {
+                const int current = series->VisibleAt(series->visible.size() - 1).mmr;
                 if (current != rating.mmr) {
                     rating.mmr = current;
                     rating.tier = key == "casual" ? "" : RankTiers::GetRankTierForPlaylistMmr(key, current);
@@ -150,9 +150,9 @@ namespace Streaming {
         if (widget == "graph") {
             auto points = Json::array();
             if (series) {
-                if (series->opening && series->HasMatchSamples()) points.push_back(static_cast<float>(series->opening->mmr));
-                for (const auto& sample : series->raw)
-                    points.push_back(static_cast<float>(sample.mmr));
+                if (series->opening && series->HasVisibleMatchSamples()) points.push_back(static_cast<float>(series->opening->mmr));
+                for (size_t i = 0; i < series->visible.size(); ++i)
+                    points.push_back(static_cast<float>(series->VisibleAt(i).mmr));
             }
             result["graph"] = {{"points", std::move(points)},
                                {"baseline", series && series->opening ? Json(series->opening->mmr) : Json(nullptr)}};

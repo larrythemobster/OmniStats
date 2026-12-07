@@ -100,7 +100,7 @@ class MmrReconciler {
     ReconcileResult ReconcileTrackerResponse(const MMRRequest& req,
                                              int fetchedMmr,
                                              int fetchedMatches,
-                                             std::span<const float> rawTail,
+                                             std::span<const float> visibleTail,
                                              uint64_t currentSessionGeneration,
                                              const std::string& myPrimaryId,
                                              bool inMatch,
@@ -113,7 +113,7 @@ class MmrReconciler {
     ProvisionalResult EnsureProvisionalPoint(const MMRRequest& req,
                                              int baselineMmr,
                                              int fetchedMmr,
-                                             std::span<const float> rawTail,
+                                             std::span<const float> visibleTail,
                                              int sessionInitialMmr);
 
     bool HasPendingDestroyedMatch(const std::string& matchGuid) const;

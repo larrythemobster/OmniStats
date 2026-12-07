@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../SessionTestState.hpp"
 #include "platform/InputManager.hpp"
 #include "platform/KeyPressSimulator.hpp"
 #include "core/config/Config.hpp"
@@ -304,6 +305,24 @@ TEST_F(InputManagerActionTest, PanHotkeysScrollGraphWindow) {
     // Pan newer (right)
     Dispatch(InputManager::HotKeyPanRight);
     EXPECT_EQ(m_state->ui.graphOffset, 5);
+}
+
+TEST_F(InputManagerActionTest, SessionPanHotkeyClampsToVisibleSamples) {
+    m_state->ui.showSessionView = true;
+    m_state->SetGraphVisible(true);
+    m_state->ui.showLifetimeGraph = false;
+    m_state->ui.graphMmrCategory = MmrCategory::TwoVTwo;
+    LiveMatchStoreTestAccess::Update(*m_state->liveMatch, [](MatchState& match) {
+        match.mmrOwnerPrimaryId = "fixture";
+        for (int i = 0; i < 26; ++i)
+            AddGraphFixtureMatch(match, "fixture", "2v2", std::to_string(i), 1200 + i, i + 1);
+        match.RecordGraphSlot("fixture", "2v2", "hidden", 0, MatchState::GraphProvisional{76, 1216});
+    });
+
+    Dispatch(InputManager::HotKeyPanLeft);
+    EXPECT_EQ(m_state->ui.graphOffset, 1);
+    Dispatch(InputManager::HotKeyPanRight);
+    EXPECT_EQ(m_state->ui.graphOffset, 0);
 }
 
 TEST_F(InputManagerActionTest, WindowHotkeyMessagesAreNotAnInputPath) {

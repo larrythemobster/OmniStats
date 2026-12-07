@@ -140,7 +140,7 @@ TEST(StreamingSnapshotTest, FlatFirstMatchIncludesGraphBaselineAndRankFormatting
     EXPECT_EQ(builder.Build(config, {}, "mmr", "follow", false)["session"]["startMmr"], 1672);
 }
 
-TEST(StreamingSnapshotTest, HiddenVoidedEstimateRemainsInRawGraphAndRankFallback) {
+TEST(StreamingSnapshotTest, HiddenVoidedEstimateDoesNotAffectGraphOrRankFallback) {
     LiveMatchStore store;
     LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
         match.myPrimaryId = "fixture";
@@ -152,9 +152,25 @@ TEST(StreamingSnapshotTest, HiddenVoidedEstimateRemainsInRawGraphAndRankFallback
     Streaming::SnapshotBuilder builder;
     builder.Observe(store.GetSnapshot(), config);
     const auto graph = builder.Build(config, {}, "graph", "2v2", false)["graph"];
-    EXPECT_EQ(graph["points"], nlohmann::json::array({1200, 1200, 1191}));
+    EXPECT_EQ(graph["points"], nlohmann::json::array({1200}));
     EXPECT_EQ(graph["baseline"], 1200);
-    EXPECT_EQ(builder.Build(config, {}, "rank", "2v2", false)["rank"]["mmr"], 1191);
+    EXPECT_EQ(builder.Build(config, {}, "rank", "2v2", false)["rank"]["mmr"], 1200);
+}
+
+TEST(StreamingSnapshotTest, GraphOmitsHiddenEstimateBetweenVisibleMatches) {
+    LiveMatchStore store;
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
+        match.myPrimaryId = "fixture";
+        match.mmrOwnerPrimaryId = "fixture";
+        AddGraphFixtureMatch(match, "fixture", "2v2", "before", 1210, 1, 10, 1200);
+        match.RecordGraphSlot("fixture", "2v2", "hidden", 0, MatchState::GraphProvisional{51, 1201});
+        AddGraphFixtureMatch(match, "fixture", "2v2", "after", 1221, 2, 11);
+    });
+    ConfigData config;
+    Streaming::SnapshotBuilder builder;
+    builder.Observe(store.GetSnapshot(), config);
+    const auto graph = builder.Build(config, {}, "graph", "2v2", false)["graph"];
+    EXPECT_EQ(graph["points"], nlohmann::json::array({1200, 1210, 1221}));
 }
 
 TEST(StreamingSnapshotTest, UnidentifiedOutcomesDoNotLeakAcrossAccounts) {

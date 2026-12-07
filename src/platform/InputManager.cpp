@@ -181,7 +181,7 @@ namespace {
             const auto graph = state.liveMatch->GetSnapshot()->sessionGraph;
             if (const auto* account = graph->SelectAccount(state.ui.graphAccount)) {
                 if (const auto* series = account->FindPlaylist(playlist))
-                    total = static_cast<int>(series->raw.size());
+                    total = static_cast<int>(series->visible.size());
             }
         }
         constexpr int kVisibleMatches = 25;

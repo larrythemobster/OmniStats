@@ -85,8 +85,8 @@ struct MatchState : MatchSnapshotData, MatchLedger {
                          int openingMmr, std::optional<GraphProvisional> provisional = {});
     bool HasGraphSlot(const std::string& account, const std::string& playlist, std::string_view guid) const;
     int GraphOpeningMmr(const std::string& account, const std::string& playlist) const;
-    std::span<const float> RawGraphTail(const std::string& account, const std::string& playlist,
-                                        std::span<float, GraphTailCapacity> buffer) const;
+    std::span<const float> VisibleGraphTail(const std::string& account, const std::string& playlist,
+                                            std::span<float, GraphTailCapacity> buffer) const;
     std::optional<GraphRating> PublishedGraphRating(const std::string& account, const std::string& playlist,
                                                     std::string_view guid) const;
     void ProjectSessionGraph();

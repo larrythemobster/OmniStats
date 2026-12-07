@@ -341,7 +341,7 @@ void MmrReconciler::ResetPublicationBaselineForCounterRollback(const std::string
 MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMRRequest& req,
                                                                        int fetchedMmr,
                                                                        int fetchedMatches,
-                                                                       std::span<const float> rawTail,
+                                                                       std::span<const float> visibleTail,
                                                                        uint64_t currentSessionGeneration,
                                                                        const std::string& myPrimaryId,
                                                                        bool inMatch,
@@ -616,7 +616,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             resolvedMmr = reconciledPath[index];
         } else if (valueEstimated) {
             const auto point = inSession && rawRating ? rawRating(guid) : std::nullopt;
-            resolvedMmr = point && point->mmr > 0 ? point->mmr : EstimatePostMatchMmr(chainMmr, record.won, rawTail);
+            resolvedMmr = point && point->mmr > 0 ? point->mmr : EstimatePostMatchMmr(chainMmr, record.won, visibleTail);
         }
         if (resolvedMmr <= 0) resolvedMmr = (std::max)(1, chainMmr);
 
@@ -683,7 +683,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMRRequest& req,
                                                                        int baselineMmr,
                                                                        int fetchedMmr,
-                                                                       std::span<const float> rawTail,
+                                                                       std::span<const float> visibleTail,
                                                                        int sessionInitialMmr) {
     ProvisionalResult result;
     if (req.matchGuid.empty() || req.playlist.empty()) return result;
@@ -702,8 +702,8 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
             : 0;
     bool canApplyResultDirection =
         record.resultKnown && record.preMatchMmrIsPlaylistSpecific && baselineMmr > 0;
-    if (!rawTail.empty()) {
-        const int historyMmr = static_cast<int>(std::lround(rawTail.back()));
+    if (!visibleTail.empty()) {
+        const int historyMmr = static_cast<int>(std::lround(visibleTail.back()));
         if (historyMmr > 0) {
             baselineMmr = historyMmr;
             canApplyResultDirection = true;
@@ -715,7 +715,7 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     }
     if (!canApplyResultDirection && fetchedMmr > 0) baselineMmr = fetchedMmr;
     const int provisionalMmr = canApplyResultDirection
-                                   ? EstimatePostMatchMmr(baselineMmr, record.won, rawTail)
+                                   ? EstimatePostMatchMmr(baselineMmr, record.won, visibleTail)
                                    : baselineMmr;
     if (provisionalMmr <= 0) return result;
 

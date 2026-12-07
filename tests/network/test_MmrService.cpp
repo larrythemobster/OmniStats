@@ -1374,6 +1374,27 @@ TEST_F(MmrServiceTest, UnpublishedDestroyedMatchRemainsUnconfirmed) {
     EXPECT_FALSE(points[0].trackerCovered);
 }
 
+TEST_F(MmrServiceTest, FinalPassEstimateIgnoresVoidedDestroyedMatch) {
+    EnqueuePostMatch("covered", true);
+    ranks->Reply("covered", 1210, 51);
+    EnqueueDestroyedMatch("voided", 1210, 51);
+    SideEffects terminal;
+    terminal.resolvedDestroyedMatch = ResolvedDestroyedMatch{.matchGuid = "voided", .account = "Steam|123"};
+    ranks->Prepare(std::move(terminal));
+
+    EnqueuePostMatch("next", true, 1210, 51);
+    ranks->Reply("next", 1210, 51);
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    ASSERT_EQ(points.size(), 3u);
+    EXPECT_EQ(points[1].matchGuid, "voided");
+    EXPECT_EQ(points[1].mmr, 1201);
+    EXPECT_TRUE(points[1].outcomePending);
+    EXPECT_EQ(points[2].matchGuid, "next");
+    EXPECT_EQ(points[2].mmr, 1219);
+    EXPECT_FALSE(points[2].trackerCovered);
+    EXPECT_TRUE(points[2].valueEstimated);
+}
+
 TEST_F(MmrServiceTest, UniqueCountPrefixConfirmsDestroyedMatchBeforeLaterPublication) {
     EnqueueDestroyedMatch(
         "partial-publication-a", 1200, 50);
