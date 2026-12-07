@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../SessionTestState.hpp"
 #include "network/mmr/MmrService.hpp"
 #include "ScriptedRanks.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -99,15 +100,14 @@ namespace {
         }
 
         std::vector<float> Graph(const std::string& playlist) {
-            const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
-            const auto* series = history->FindPlaylist(playlist);
-            return series ? series->samples : std::vector<float>{};
+            const auto graph = state->liveMatch->GetSnapshot()->sessionGraph;
+            return RawGraphValues(graph->FindPlaylist(playlist));
         }
 
         std::optional<int> Baseline(const std::string& playlist) {
-            const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
-            const auto* series = history->FindPlaylist(playlist);
-            return series ? series->initialMmr : std::nullopt;
+            const auto graph = state->liveMatch->GetSnapshot()->sessionGraph;
+            const auto* series = graph->FindPlaylist(playlist);
+            return series && series->opening ? std::optional{series->opening->mmr} : std::nullopt;
         }
 
         void RecordCountedGames(int wins) {
@@ -164,14 +164,19 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     PublishRoster({{"2v2", {1200, 50}}, {"3v3", {900, 100}}});
     PlayMatch("s1-g1", "2v2", true, {1200, 50}, {1210, 51});
     PlayMatch("s1-g2", "3v3", true, {900, 100}, {909, 101});
-    const uint64_t historyVersion = state->liveMatch->GetSnapshot()->sessionMmr->version;
+    const auto previous = state->liveMatch->GetSnapshot()->sessionGraph;
 
     StartNewSession();
-    {
-        const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
-        EXPECT_TRUE(history->playlists.empty());
-    }
-    EXPECT_GT(state->liveMatch->GetSnapshot()->sessionMmr->version, historyVersion);
+    const auto reset = state->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_TRUE(reset->accounts.empty());
+    EXPECT_NE(reset, previous);
+    EXPECT_GT(reset->sessionGeneration, previous->sessionGeneration);
+    EXPECT_EQ(RawGraphValues(previous->FindPlaylist("2v2")), (std::vector<float>{1200.0f, 1210.0f}));
+    StartNewSession();
+    const auto emptyReset = state->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_TRUE(emptyReset->accounts.empty());
+    EXPECT_NE(emptyReset, reset);
+    EXPECT_GT(emptyReset->sessionGeneration, reset->sessionGeneration);
 
     PublishRoster({{"2v2", {1210, 51}}, {"3v3", {909, 101}}});
     PlayMatch("s2-g1", "2v2", false, {1210, 51}, {1201, 52});
@@ -180,7 +185,8 @@ TEST_F(SessionMmrLifecycleTest, NewSessionGraphStartsWithoutPreviousSessionPoint
     const auto points = PlaylistMatchPoints(*state, "2v2");
     ASSERT_EQ(points.size(), 1u);
     EXPECT_EQ(points[0].matchGuid, "s2-g1");
-    EXPECT_EQ(points[0].historyIndex, 1u);
+    const auto graph = state->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_EQ(graph->FindPlaylist("2v2")->raw.at(1).matchGuid, "s2-g1");
 }
 
 TEST_F(SessionMmrLifecycleTest, EachPlaylistKeepsAnIndependentSessionBaseline) {

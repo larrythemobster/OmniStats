@@ -194,12 +194,10 @@ namespace {
             total = state.ui.lifetimeGraphPointCount;
         } else {
             const auto playlist = MmrCategoryToString(state.ui.graphMmrCategory);
-            const auto history = state.liveMatch->GetSnapshot()->sessionMmr;
-            const auto& graphAccount = state.ui.graphAccount;
-            const auto* account = graphAccount.empty() ? history.get() : (!history->mmrOwnerPrimaryId.empty() ? history->FindAccountHistory(graphAccount) : nullptr);
-            if (account) {
+            const auto graph = state.liveMatch->GetSnapshot()->sessionGraph;
+            if (const auto* account = graph->SelectAccount(state.ui.graphAccount)) {
                 if (const auto* series = account->FindPlaylist(playlist))
-                    total = static_cast<int>(series->samples.size());
+                    total = static_cast<int>(series->raw.size());
             }
         }
         constexpr int kVisibleMatches = 25;

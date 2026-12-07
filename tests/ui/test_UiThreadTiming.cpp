@@ -193,15 +193,14 @@ namespace {
         addPlayer(kRivalId, "Opponent One", 1, 1260, "Champion II Div III");
         addPlayer("Steam|76561198000000003|0", "Opponent Two", 1, 1240, "Champion II Div II");
 
-        match.mmrHistory.SelectMmrOwner(kSelfId);
-        auto& history = match.mmrHistory.playlists[kPlaylist];
+        match.mmrOwnerPrimaryId = kSelfId;
         int mmr = kGraphStartMmr;
         for (int i = 1; i <= kSessionMatches; ++i) {
             const int delta = i % 3 == 0 ? -8 : 7;
             mmr += delta;
-            history.RecordMatchPoint({.matchGuid = "ui-timing-session-" + std::to_string(i), .mmr = mmr, .trackerCovered = true, .valueEstimated = false, .matchDelta = delta, .segment = "ui-timing", .ordinal = i}, kGraphStartMmr);
+            AddGraphFixtureMatch(match, kSelfId, kPlaylist, "ui-timing-session-" + std::to_string(i),
+                                 mmr, i, delta, kGraphStartMmr, "ui-timing");
         }
-        match.PublishMmrHistory();
     }
 
     void SeedTimingHistory(DatabaseManager& db, const LiveMatchSnapshot& live) {
@@ -341,15 +340,12 @@ namespace {
                 RefreshTimingModel(*db, db->AccountStatsModel(), alternate ? "UPDATE Matches SET win=0 WHERE match_guid='ui-timing-5';" : "UPDATE Matches SET win=1 WHERE match_guid='ui-timing-5';");
                 break;
             case Scenario::GraphPoint:
-                SeedSessionMmr(*state, [&](auto& history) {
-                    auto& playlist = history.playlists.at(kPlaylist);
-                    if (alternate) {
-                        const int mmr = static_cast<int>(playlist.samples.back()) + 9;
-                        playlist.RecordMatchPoint({.matchGuid = "ui-timing-session-extra", .mmr = mmr, .trackerCovered = true, .valueEstimated = false, .matchDelta = 9, .segment = "ui-timing", .ordinal = kSessionMatches + 1}, kGraphStartMmr);
-                    } else {
-                        playlist.samples.pop_back();
-                        playlist.matches.pop_back();
-                    }
+                LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+                    auto& last = match.ratingMembers.back();
+                    const auto& pre = last.attribution->pre.mmr;
+                    const int delta = kSessionMatches % 3 == 0 ? -8 : 7;
+                    last.attribution->post.mmr = *pre + delta + (alternate ? 9 : 0);
+                    match.RecordGraphSlot(last.account, last.key, last.guid, kGraphStartMmr);
                 });
                 break;
             case Scenario::GraphPan:

@@ -9,12 +9,9 @@
 #include <limits>
 
 namespace {
-    const PlaylistMmrHistory& PlaylistHistory(const SessionMmrHistory& data, const MMRRequest& req) {
-        static const PlaylistMmrHistory empty;
-        if (const auto* account = data.FindAccountHistory(req.primaryId)) {
-            if (const auto* playlist = account->FindPlaylist(req.playlist)) return *playlist;
-        }
-        return empty;
+    void SelectGraphOwnerForResult(MatchState& match, const std::string& account) {
+        if (match.myPrimaryId.empty() || match.mmrOwnerPrimaryId.empty())
+            match.mmrOwnerPrimaryId = match.myPrimaryId.empty() ? account : match.myPrimaryId;
     }
 
     MMRRequest FromRecord(const PendingPostMatchRecord& record) {
@@ -100,12 +97,52 @@ namespace {
         }
     }
 
+    void SeedProfileGraph(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
+                          const std::unordered_set<std::string>& awaiting) {
+        if (req.primaryId != match.myPrimaryId || req.sessionGeneration != match.sessionGeneration) return;
+        const bool ownerChanged = match.mmrOwnerPrimaryId != req.primaryId;
+        match.mmrOwnerPrimaryId = req.primaryId;
+        for (const auto& [playlist, mmr] : profile.playlistMMRs) {
+            if (mmr <= 0 || playlist == "best" || playlist == "t" || playlist == "casual" || awaiting.contains(playlist))
+                continue;
+            if (req.reason == MMRRequestReason::PostMatch && playlist == req.playlist) continue;
+            const auto gm = match.sessionGamemodes.find(playlist);
+            if (gm != match.sessionGamemodes.end() && gm->second.total > 0) continue;
+            match.SeedGraphOpening(req.primaryId, playlist, {mmr, GraphOpeningSource::Profile});
+        }
+        if (ownerChanged) match.SyncSessionMmrChange();
+    }
+
+    void PatchPreMatchSnapshot(MatchState& match, const MMRRequest& req, const MmrReconciler& reconciler,
+                               const database::repository::RatingSide& post) {
+        if (PlaylistMetadata::MmrKey(match.playlistId) != req.playlist ||
+            reconciler.IsCompletedPostMatch(match.matchGuid) || reconciler.GetRecord(match.matchGuid)) return;
+        const auto snapshot = match.preMatchMmrByGuid.find(match.matchGuid);
+        if (snapshot == match.preMatchMmrByGuid.end()) return;
+        auto& baseline = snapshot->second;
+        const auto matches = baseline.playlistMatches.find(req.playlist);
+        const auto fetchedMatches = *post.evidence->count;
+        if (matches == baseline.playlistMatches.end() || baseline.source != post.evidence->source ||
+            (matches->second != fetchedMatches && matches->second != fetchedMatches - 1)) return;
+        const auto bucket = baseline.counterBuckets.find(req.playlist);
+        if (bucket == baseline.counterBuckets.end() || std::to_string(bucket->second) != post.evidence->scope) return;
+        matches->second = static_cast<int>(fetchedMatches);
+        baseline.receivedAtMs = post.evidence->receivedAtMs;
+        baseline.playlistMmrs[req.playlist] = *post.mmr;
+    }
+
     SessionRating::Member* RatingMember(std::vector<SessionRating::Member>& members,
                                         std::string_view account, std::string_view guid) {
         const auto it = std::find_if(members.begin(), members.end(), [&](const auto& member) {
             return member.guid == guid && member.account == account;
         });
         return it == members.end() ? nullptr : &*it;
+    }
+
+    void RecordProvisionalSlot(MatchState& match, const MMRRequest& req, const MmrReconciler::ProvisionalResult& result) {
+        SelectGraphOwnerForResult(match, req.primaryId);
+        match.RecordGraphSlot(req.primaryId, req.playlist, req.matchGuid, result.openingMmr,
+                              MatchState::GraphProvisional{result.capturedCount, result.unresolvedMmr});
     }
 
     void AppendMember(MatchState& match, const std::optional<MatchRatingCapture>& capture,
@@ -115,10 +152,11 @@ namespace {
         const auto order = capture ? capture->order : match.ratingMembers.empty() ? 1
                                                                                   : match.ratingMembers.back().order + 1;
         const auto compareOrder = [](const auto& member, int64_t n) { return member.order < n; };
-        const auto it = std::lower_bound(match.ratingMembers.begin(), match.ratingMembers.end(), order, compareOrder);
-        if (it != match.ratingMembers.end() && it->order == order) return;
+        auto it = std::lower_bound(match.ratingMembers.begin(), match.ratingMembers.end(), order, compareOrder);
+        for (; it != match.ratingMembers.end() && it->order == order; ++it) {
+            if (it->guid == guid && it->account == account && it->key == key) return;
+        }
         match.ratingMembers.insert(it, {order, std::move(account), std::move(guid), std::move(key), pending, std::move(rating)});
-        match.SyncSessionMmrChange();
     }
 }
 
@@ -193,19 +231,23 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         auto request = FromRecord(*m_reconciler.GetRecord(refresh.matchGuid));
         request.name = refresh.name;
         m_postMatchRetries.emplace(request.matchGuid, request.retriesRemaining);
-        if (provisional && request.sessionGeneration == match.sessionGeneration) {
-            const auto& history = PlaylistHistory(match.mmrHistory, request);
-            auto result = m_reconciler.EnsureProvisionalPoint(request, request.previousMmr, request.previousMmr,
-                                                              request.previousMatches, history.samples, history.initialMmr.value_or(0));
-            if (result.applied) {
-                MmrPublisher::PublishProvisionalPoint(match, result.publication);
-                changed = true;
-            }
-        }
         const auto* record = m_reconciler.GetRecord(refresh.matchGuid);
-        if (save && save->ratingCapture) save->localRating = record->attribution;
         AppendMember(match, record->capture, refresh.primaryId, refresh.matchGuid,
                      refresh.playlist, !record->resultKnown, record->attribution);
+        if (provisional && request.sessionGeneration == match.sessionGeneration &&
+            !match.HasGraphSlot(request.primaryId, request.playlist, request.matchGuid)) {
+            std::array<float, MatchState::GraphTailCapacity> buffer;
+            const auto tail = match.RawGraphTail(request.primaryId, request.playlist, buffer);
+            auto result = m_reconciler.EnsureProvisionalPoint(request, request.previousMmr, request.previousMmr,
+                                                              tail, match.GraphOpeningMmr(request.primaryId, request.playlist));
+            if (result.applied) {
+                if (result.attribution)
+                    RatingMember(match.ratingMembers, request.primaryId, request.matchGuid)->attribution = std::move(result.attribution);
+                RecordProvisionalSlot(match, request, result);
+            }
+        }
+        if (save && save->ratingCapture) save->localRating = record->attribution;
+        match.SyncSessionMmrChange();
         changed = true;
         effects.fetchPostMatch = std::move(request);
     };
@@ -223,6 +265,7 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         const auto& save = effects.saveSnapshot;
         AppendMember(match, save.ratingCapture, save.myPrimaryId, save.matchGuid,
                      PlaylistMetadata::MmrKey(save.playlistId), false, save.localRating);
+        match.SyncSessionMmrChange();
         changed = true;
     }
     return changed;
@@ -234,20 +277,25 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
     const auto req = FromRecord(record);
     bool confirmed = false;
     m_state.liveMatch->Update([&](MatchState& match) {
-        const auto& history = PlaylistHistory(match.mmrHistory, req);
-        auto result = m_reconciler.ReconcileTrackerResponse(req, fetchedMmr, fetchedMatches, history.samples,
+        std::array<float, MatchState::GraphTailCapacity> buffer;
+        const auto tail = match.RawGraphTail(req.primaryId, req.playlist, buffer);
+        const auto rawRating = [&](std::string_view guid) {
+            return match.PublishedGraphRating(req.primaryId, req.playlist, guid);
+        };
+        auto result = m_reconciler.ReconcileTrackerResponse(req, fetchedMmr, fetchedMatches, tail,
                                                             match.sessionGeneration, match.myPrimaryId, match.inMatch,
-                                                            match.matchFinalized, &history.matches, scope, context.nowUnixMs);
+                                                            match.matchFinalized, rawRating, scope, context.nowUnixMs);
         confirmed = result.requestConfirmed;
         MmrReconciler::ProvisionalResult provisional;
-        if (!confirmed && finalPass && req.sessionGeneration == match.sessionGeneration) {
+        if (!confirmed && finalPass && req.sessionGeneration == match.sessionGeneration &&
+            !match.HasGraphSlot(req.primaryId, req.playlist, req.matchGuid)) {
             int baseline = req.previousMmr;
             if (baseline <= 0) {
                 const auto player = match.roster.find(req.primaryId);
                 if (player != match.roster.end()) baseline = Rating(player->second.playlists, req.playlist, 0);
             }
-            provisional = m_reconciler.EnsureProvisionalPoint(req, baseline, fetchedMmr, fetchedMatches,
-                                                              history.samples, history.initialMmr.value_or(0));
+            provisional = m_reconciler.EnsureProvisionalPoint(req, baseline, fetchedMmr, tail,
+                                                              match.GraphOpeningMmr(req.primaryId, req.playlist));
         }
         auto& recap = match.lastSessionRecap;
         bool changedRecap = false;
@@ -269,16 +317,31 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
                 }
             }
         };
-        for (const auto& update : result.publication.updates)
+        for (const auto& update : result.updates)
             updateMember(req.primaryId, update.matchGuid, update.attribution);
         for (const auto& write : result.span) {
             if (write.attribution.coverage != database::repository::RatingCoverage::Covered)
                 updateMember(write.account, write.matchGuid, write.attribution);
         }
-        if (result.applied)
-            MmrPublisher::PublishReconciledPoints(match, result.publication);
-        else if (changedLive)
+        if (result.applied) {
+            SelectGraphOwnerForResult(match, req.primaryId);
+            match.EnsureGraphKey(req.primaryId, req.playlist);
+            for (const auto& update : result.updates) {
+                if (update.sessionGeneration == match.sessionGeneration)
+                    match.RecordGraphSlot(req.primaryId, req.playlist, update.matchGuid, update.openingMmr);
+            }
+            if (result.currentSessionSeedMmr > 0 &&
+                std::none_of(match.ratingMembers.begin(), match.ratingMembers.end(), [&](const auto& member) {
+                    return member.account == req.primaryId && member.key == req.playlist;
+                })) {
+                match.SeedGraphOpening(req.primaryId, req.playlist, {result.currentSessionSeedMmr, GraphOpeningSource::PreviousSession});
+            }
+            if (result.shouldUpdatePreMatchSnapshot)
+                PatchPreMatchSnapshot(match, req, m_reconciler, result.updates.back().attribution.post);
+            if (req.primaryId == match.myPrimaryId) match.SyncSessionMmrChange();
+        } else if (changedLive) {
             match.SyncSessionMmrChange();
+        }
         for (auto& confirmation : result.confirmations) {
             auto finalized = TelemetryReducer::ConfirmPendingDestroyedMatch(match, confirmation.matchGuid, confirmation.won, context);
             if (finalized.saveMatch) {
@@ -299,7 +362,10 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
         if (provisional.applied) {
             if (provisional.pendingWrite)
                 updateMember(req.primaryId, req.matchGuid, provisional.pendingWrite->attribution);
-            MmrPublisher::PublishProvisionalPoint(match, provisional.publication);
+            else if (provisional.attribution)
+                RatingMember(match.ratingMembers, req.primaryId, req.matchGuid)->attribution = std::move(provisional.attribution);
+            RecordProvisionalSlot(match, req, provisional);
+            if (req.primaryId == match.myPrimaryId) match.SyncSessionMmrChange();
             if (provisional.pendingWrite) effects.ratingSpans.push_back({std::move(*provisional.pendingWrite)});
         }
         if (effects.updateSession && recap.valid &&
@@ -363,7 +429,7 @@ void SessionCore::ApplyProfileResult(MMRRequest req, NormalizedProfileResult pro
     }
     m_state.liveMatch->Update([&](MatchState& match) {
         PublishFetchedRoster(match, req, profile, context.nowUnixMs);
-        MmrPublisher::PublishProfileResult(match, req, profile, awaiting);
+        SeedProfileGraph(match, req, profile, awaiting);
     });
     if (isLocal && req.sessionGeneration == snapshot->sessionGeneration && awaiting.empty()) {
         if (profile.totalWins < 0) profile.totalWins = m_localProfile.totalWins;

@@ -5,12 +5,16 @@ TEST_F(RmlUiControllerStateTest, SessionLedgerGraphUsesOwnDeltaAndBreaksAtSegmen
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
-        auto& graph = match.mmrHistory.playlists["2v2"];
-        graph.RecordMatchPoint({.matchGuid = "a", .mmr = 1209, .trackerCovered = true, .matchDelta = 9, .deltaEstimated = true, .segment = "before", .ordinal = 1}, 0);
-        graph.RecordMatchPoint({.matchGuid = "b", .mmr = 900, .trackerCovered = true, .valueEstimated = false, .matchDelta = -7, .segment = "after", .ordinal = 1}, 0);
-        graph.RecordMatchPoint({.matchGuid = "c", .mmr = 891}, 0);
-        graph.RecordMatchPoint({.matchGuid = "pending-outcome", .mmr = 777, .outcomePending = true}, 0);
-        match.PublishMmrHistory();
+        const std::string account = "Steam|A";
+        match.mmrOwnerPrimaryId = account;
+        AddGraphFixtureMatch(match, account, "2v2", "a", 1209, 1, 9, 0, "before", true);
+        AddGraphFixtureMatch(match, account, "2v2", "b", 900, 1, -7, 0, "after");
+        using namespace database::repository;
+        match.ratingMembers.push_back({3, account, "c", "2v2", false,
+                                       MatchRatingAttribution{.ratingKey = "2v2", .post = {RatingSideState::Estimated, 891}}});
+        match.RecordGraphSlot(account, "2v2", "c", 0, MatchState::GraphProvisional{-1, {}});
+        match.ratingMembers.push_back({4, account, "pending-outcome", "2v2", true, {}});
+        match.RecordGraphSlot(account, "2v2", "pending-outcome", 0, MatchState::GraphProvisional{-1, 777});
     });
     RmlUiController controller(state, nullptr);
     controller.Update(Config::Read());

@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <span>
 #include <unordered_set>
 #include <vector>
 
@@ -70,10 +71,25 @@ struct MatchState : MatchSnapshotData, MatchLedger {
         int64_t startMs = 0;
         int64_t endMs = 0;
     };
-    SessionMmrHistory mmrHistory;
+    std::string mmrOwnerPrimaryId;
     std::vector<SessionRating::Member> ratingMembers;
 
-    void PublishMmrHistory();
+    static constexpr size_t GraphTailCapacity = 13;
+    void EnsureGraphKey(const std::string& account, const std::string& playlist);
+    void SeedGraphOpening(const std::string& account, const std::string& playlist, GraphOpening opening);
+    struct GraphProvisional {
+        int capturedCount;
+        std::optional<int> unresolvedMmr;
+    };
+    void RecordGraphSlot(const std::string& account, const std::string& playlist, const std::string& guid,
+                         int openingMmr, std::optional<GraphProvisional> provisional = {});
+    bool HasGraphSlot(const std::string& account, const std::string& playlist, std::string_view guid) const;
+    int GraphOpeningMmr(const std::string& account, const std::string& playlist) const;
+    std::span<const float> RawGraphTail(const std::string& account, const std::string& playlist,
+                                        std::span<float, GraphTailCapacity> buffer) const;
+    std::optional<GraphRating> PublishedGraphRating(const std::string& account, const std::string& playlist,
+                                                    std::string_view guid) const;
+    void ProjectSessionGraph();
     void SelectLocalIdentity(const std::string& primaryId);
     void SyncSessionMmrChange();
     std::vector<PauseInterval> pauseIntervals;
@@ -85,4 +101,25 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     bool CloseIdleSession(int64_t nowUnix);
     void ResetTiming();
     float PausedSecondsWithin(int64_t windowStartMs, int64_t windowEndMs) const;
+
+  private:
+    struct GraphSlot {
+        std::string guid;
+        std::optional<GraphProvisional> provisional;
+    };
+    struct GraphInput {
+        std::optional<GraphOpening> opening;
+        std::vector<GraphSlot> slots;
+        bool dirty = true;
+    };
+    using RatingAttribution = database::repository::MatchRatingAttribution;
+    const RatingAttribution* FindGraphAttribution(const std::string& account, const std::string& playlist,
+                                                  std::string_view guid) const;
+    const GraphInput* FindGraphInput(const std::string& account, const std::string& playlist) const;
+    const GraphSlot* FindGraphSlot(const std::string& account, const std::string& playlist,
+                                   std::string_view guid) const;
+    GraphInput& GraphInputFor(const std::string& account, const std::string& playlist);
+    static GraphRating ResolveGraphSlot(const GraphSlot& slot, const RatingAttribution* attribution);
+    std::map<std::string, std::map<std::string, GraphInput>> m_graphInputs;
+    bool m_graphDirty = false;
 };

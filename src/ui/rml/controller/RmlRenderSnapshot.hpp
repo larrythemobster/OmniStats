@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -19,17 +18,12 @@ struct RmlRenderSnapshot {
     database::ReadSnapshot<AccountStats> accountStats;
     database::ReadSnapshot<DetailedStatsSummary> detailedStatsSummary;
 
-    struct PlaylistGraph {
-        std::vector<float> samples;
-        std::vector<bool> estimated;
-        std::vector<bool> covered;
-        std::vector<bool> breakBefore;
-        std::vector<std::optional<int>> matchDelta;
-        std::vector<bool> deltaEstimated;
-        float baseline = -1.0f;
-        bool openingInSamples = false;
-    };
-    std::map<std::string, PlaylistGraph> playlistGraphs;
+    using PlaylistGraph = GraphSeries;
+    std::shared_ptr<const SessionGraph> sessionGraph;
+    const AccountGraph* graphSeries = nullptr;
+    const PlaylistGraph* FindPlaylistGraph(std::string_view playlist) const {
+        return graphSeries ? graphSeries->FindPlaylist(playlist) : nullptr;
+    }
     database::ReadSnapshot<LifetimeMmrSeries> lifetimeMmr;
     uint64_t recentMatchesRevision = 0;
     std::vector<SessionMatchSummary> recentSavedMatches;

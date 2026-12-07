@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/state/MatchTypes.hpp"
-#include "core/state/SessionMmrHistory.hpp"
+#include "core/state/SessionGraph.hpp"
 
 #include <array>
 #include <cstdint>
@@ -76,7 +76,7 @@ struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     uint64_t recapSequence = 0;
     uint64_t summarySequence = 0;
     uint64_t hideOverlaySequence = 0;
-    std::shared_ptr<const SessionMmrHistory> sessionMmr = EmptySessionMmrHistory();
+    std::shared_ptr<const SessionGraph> sessionGraph = EmptySessionGraph();
 };
 
 struct LiveMatchSnapshot : MatchSnapshotData {

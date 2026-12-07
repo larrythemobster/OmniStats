@@ -20,6 +20,7 @@ LiveMatchStore::LiveMatchStore()
 
 LiveMatchStore::LiveMatchStore(MatchState initialState)
     : m_state(std::move(initialState)) {
+    m_state.ProjectSessionGraph();
     m_snapshot.store(std::make_shared<LiveMatchSnapshot>(m_state), std::memory_order_relaxed);
 }
 
@@ -30,5 +31,6 @@ std::shared_ptr<const LiveMatchSnapshot> LiveMatchStore::GetSnapshot() const {
 void LiveMatchStore::PublishSnapshot(bool rosterMetadataChanged) {
     m_state.version++;
     if (rosterMetadataChanged) ++m_state.rosterMetadataVersion;
+    m_state.ProjectSessionGraph();
     m_snapshot.store(std::make_shared<LiveMatchSnapshot>(m_state), std::memory_order_release);
 }

@@ -32,15 +32,17 @@ namespace {
     };
 
     RawGraph ReadRawGraph(const SessionState& state, const std::string& account = {}) {
-        const auto history = state.liveMatch->GetSnapshot()->sessionMmr;
-        const auto* owner = account.empty() ? history.get() : history->FindAccountHistory(account);
+        const auto graph = state.liveMatch->GetSnapshot()->sessionGraph;
+        const auto* owner = account.empty() ? graph->Owner() : graph->FindAccount(account);
         const auto* playlist = owner ? owner->FindPlaylist(kPlaylist) : nullptr;
         if (!playlist) return {};
 
-        RawGraph raw{.samples = playlist->samples, .opening = playlist->initialMmr};
-        raw.matches.reserve(playlist->matches.size());
-        for (const auto& point : playlist->matches) {
-            raw.matches.push_back({point.matchGuid, point.mmr, point.historyIndex, point.trackerCovered,
+        RawGraph raw{.opening = playlist->opening ? std::optional{playlist->opening->mmr} : std::nullopt};
+        for (size_t i = 0; i < playlist->raw.size(); ++i) {
+            const auto& point = playlist->raw[i];
+            raw.samples.push_back(static_cast<float>(point.mmr));
+            if (point.matchGuid.empty()) continue;
+            raw.matches.push_back({point.matchGuid, point.mmr, i, point.trackerCovered,
                                    point.valueEstimated, point.outcomePending, point.segment, point.ordinal});
         }
         return raw;

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "../SessionTestState.hpp"
 #include "core/config/Config.hpp"
 #include "ui/streaming/StreamingSnapshot.hpp"
 
@@ -126,18 +127,34 @@ TEST(StreamingSnapshotTest, FlatFirstMatchIncludesGraphBaselineAndRankFormatting
     live->inMatch = true;
     live->playlistId = 11;
     live->roster.emplace("fixture", PlayerData{.primaryId = "fixture", .name = "Self", .team = 0, .playlists = {{"2v2", 1672}}, .playlistTiers = {{"2v2", "Grand Champion II Div III"}}});
-    auto mmr = std::make_shared<SessionMmrHistory>();
-    mmr->mmrOwnerPrimaryId = "fixture";
-    auto& series = mmr->playlists["2v2"];
-    series.initialMmr = 1672;
-    series.samples = {1672};
-    series.matches.push_back({.matchGuid = "flat", .mmr = 1672});
-    live->sessionMmr = mmr;
+    LiveMatchStore store;
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
+        match.mmrOwnerPrimaryId = "fixture";
+        AddGraphFixtureMatch(match, "fixture", "2v2", "flat", 1672, 1, 0, 1672);
+    });
+    live->sessionGraph = store.GetSnapshot()->sessionGraph;
     Streaming::SnapshotBuilder builder;
     builder.Observe(live, config);
     EXPECT_EQ(builder.Build(config, {}, "graph", "follow", false)["graph"]["points"], nlohmann::json::array({1672, 1672}));
     EXPECT_EQ(builder.Build(config, {}, "rank", "follow", false)["rank"]["division"], "Division 3");
     EXPECT_EQ(builder.Build(config, {}, "mmr", "follow", false)["session"]["startMmr"], 1672);
+}
+
+TEST(StreamingSnapshotTest, HiddenVoidedEstimateRemainsInRawGraphAndRankFallback) {
+    LiveMatchStore store;
+    LiveMatchStoreTestAccess::Update(store, [](MatchState& match) {
+        match.myPrimaryId = "fixture";
+        match.mmrOwnerPrimaryId = "fixture";
+        match.SeedGraphOpening("fixture", "2v2", {1200, GraphOpeningSource::Profile});
+        match.RecordGraphSlot("fixture", "2v2", "voided", 0, MatchState::GraphProvisional{50, 1191});
+    });
+    ConfigData config;
+    Streaming::SnapshotBuilder builder;
+    builder.Observe(store.GetSnapshot(), config);
+    const auto graph = builder.Build(config, {}, "graph", "2v2", false)["graph"];
+    EXPECT_EQ(graph["points"], nlohmann::json::array({1200, 1200, 1191}));
+    EXPECT_EQ(graph["baseline"], 1200);
+    EXPECT_EQ(builder.Build(config, {}, "rank", "2v2", false)["rank"]["mmr"], 1191);
 }
 
 TEST(StreamingSnapshotTest, UnidentifiedOutcomesDoNotLeakAcrossAccounts) {

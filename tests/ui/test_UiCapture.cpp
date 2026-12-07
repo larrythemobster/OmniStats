@@ -111,17 +111,17 @@ namespace {
     }
 
     void SeedCaptureFixtureState(UiState& state) {
-        LiveMatchStoreTestAccess::Update(*state.liveMatch, SeedMatch);
-        SeedSessionMmr(state, [](auto& history) {
-            auto& playlist = history.playlists["2v2"];
+        LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
+            SeedMatch(match);
+            match.mmrOwnerPrimaryId = match.myPrimaryId;
             const int deltas[] = {0, 15, -10, 15, 15, 15};
             int rating = 1200;
             int64_t ordinal = 0;
             for (const int delta : deltas) {
                 rating += delta;
                 ++ordinal;
-                playlist.RecordMatchPoint({.matchGuid = "capture-" + std::to_string(ordinal), .mmr = rating, .trackerCovered = true, .valueEstimated = false, .matchDelta = delta, .segment = "capture", .ordinal = ordinal},
-                                          1200);
+                AddGraphFixtureMatch(match, match.myPrimaryId, "2v2", "capture-" + std::to_string(ordinal),
+                                     rating, ordinal, delta, 1200, "capture");
             }
         });
     }

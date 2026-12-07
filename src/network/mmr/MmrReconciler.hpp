@@ -2,10 +2,12 @@
 
 #include "core/effects/SideEffects.hpp"
 #include "network/mmr/MmrServiceDetail.hpp"
-#include "network/mmr/MmrStatePublisher.hpp"
+#include "core/state/SessionGraph.hpp"
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -28,7 +30,6 @@ struct PendingPostMatchRecord {
     int64_t destroyedAtUnixMs = 0;
     bool validCompetitiveMatch = false;
     bool databaseMatchFinalized = false;
-    bool graphPointAppended = false;
     uint64_t sessionGeneration = 0;
     // preMatchMmr may predate an unresolved ended-session match.
     bool followsPreviousSessionMatch = false;
@@ -41,9 +42,20 @@ struct PendingPostMatchRecord {
 
 class MmrReconciler {
   public:
+    using RawRatingLookup = std::function<std::optional<GraphRating>(std::string_view)>;
+
+    struct CoveredUpdate {
+        std::string matchGuid;
+        uint64_t sessionGeneration;
+        int openingMmr;
+        database::repository::MatchRatingAttribution attribution;
+    };
+
     struct ReconcileResult {
         bool applied = false;
-        MmrPublisher::ReconcilePublication publication;
+        std::vector<CoveredUpdate> updates;
+        int currentSessionSeedMmr = 0;
+        bool shouldUpdatePreMatchSnapshot = false;
         std::vector<MatchRatingWrite> span;
         std::vector<DestroyedMatchConfirmed> confirmations;
         bool allPendingCovered = false;
@@ -52,7 +64,10 @@ class MmrReconciler {
 
     struct ProvisionalResult {
         bool applied = false;
-        MmrPublisher::ProvisionalPublication publication;
+        int openingMmr = 0;
+        int capturedCount = -1;
+        std::optional<int> unresolvedMmr;
+        std::optional<database::repository::MatchRatingAttribution> attribution;
         std::optional<MatchRatingWrite> pendingWrite;
     };
 
@@ -85,12 +100,12 @@ class MmrReconciler {
     ReconcileResult ReconcileTrackerResponse(const MMRRequest& req,
                                              int fetchedMmr,
                                              int fetchedMatches,
-                                             const std::vector<float>& historyY,
+                                             std::span<const float> rawTail,
                                              uint64_t currentSessionGeneration,
                                              const std::string& myPrimaryId,
                                              bool inMatch,
                                              bool matchFinalized,
-                                             const std::vector<SessionMmrPoint>* points = nullptr,
+                                             const RawRatingLookup& rawRating = {},
                                              const RankCounterScope& replyScope = {"Tracker", 11},
                                              int64_t receivedAtMs = 1,
                                              bool resolveDestroyedMatches = true);
@@ -98,8 +113,7 @@ class MmrReconciler {
     ProvisionalResult EnsureProvisionalPoint(const MMRRequest& req,
                                              int baselineMmr,
                                              int fetchedMmr,
-                                             int fetchedMatches,
-                                             const std::vector<float>& historyY,
+                                             std::span<const float> rawTail,
                                              int sessionInitialMmr);
 
     bool HasPendingDestroyedMatch(const std::string& matchGuid) const;
@@ -111,8 +125,8 @@ class MmrReconciler {
         return m_completedPostMatchGuids.count(matchGuid) > 0;
     }
 
-    static int ResolvePostMatchBaseline(int requestedPreviousMmr, bool previousMmrIsPlaylistSpecific, const std::vector<float>& recentHistory);
-    static int EstimatePostMatchMmr(int previousMmr, bool won, const std::vector<float>& recentHistory);
+    static int ResolvePostMatchBaseline(int requestedPreviousMmr, bool previousMmrIsPlaylistSpecific, std::span<const float> recentHistory);
+    static int EstimatePostMatchMmr(int previousMmr, bool won, std::span<const float> recentHistory);
 
   private:
     static std::string PendingPostMatchKey(const std::string& primaryId, const std::string& playlist) {

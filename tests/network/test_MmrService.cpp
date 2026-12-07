@@ -10,7 +10,6 @@
 #include "network/http/CurlImpersonate.hpp"
 #include "network/api/AccountClient.hpp"
 #include "network/mmr/MmrServiceDetail.hpp"
-#include "network/mmr/MmrStatePublisher.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/config/Config.hpp"
@@ -621,12 +620,12 @@ TEST(MmrServiceProfileTotalsTest, ExtractsOverviewWins) {
 }
 
 TEST(MmrServicePostMatchTest, UsesPlaylistHistoryInsteadOfIncorrectBestMmrFallback) {
-    EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(788, false, {630.0f}), 630);
+    EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(788, false, std::array{630.0f}), 630);
     EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(788, false, {}), 788);
 }
 
 TEST(MmrServicePostMatchTest, KeepsFinalizedPlaylistBaselineWhenRosterFetchMovesAhead) {
-    EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(630, true, {630.0f, 667.0f}), 630);
+    EXPECT_EQ(MmrReconciler::ResolvePostMatchBaseline(630, true, std::array{630.0f, 667.0f}), 630);
 }
 
 TEST(MmrServicePostMatchTest, EstimatesFromRecentNormalChanges) {
@@ -724,58 +723,53 @@ TEST_F(MmrServiceTest, ProfilePublicationRejectsStaleGenerationAndNonlocalIdenti
     auto snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_FALSE(snapshot->roster.at("other").fetched);
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
-    EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
+    EXPECT_TRUE(snapshot->sessionGraph->accounts.empty());
 
     request.primaryId = "current";
     core->Process({ProfileResult{request, profile}, SessionTimestamp::Now()});
     snapshot = sessionState->liveMatch->GetSnapshot();
     EXPECT_TRUE(snapshot->preMatchMmrByGuid.empty());
-    EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.empty());
+    EXPECT_TRUE(snapshot->sessionGraph->accounts.empty());
 
     request.sessionGeneration = 7;
     core->Process({ProfileResult{request, profile}, SessionTimestamp::Now()});
     snapshot = sessionState->liveMatch->GetSnapshot();
     ASSERT_TRUE(snapshot->preMatchMmrByGuid.count("active"));
     EXPECT_EQ(snapshot->preMatchMmrByGuid.at("active").playlistMmrs.at("2v2"), 1300);
-    EXPECT_EQ(sessionState->liveMatch->GetSnapshot()->sessionMmr->mmrOwnerPrimaryId, "current");
+    EXPECT_EQ(snapshot->sessionGraph->mmrOwnerPrimaryId, "current");
 }
 
 TEST_F(MmrServiceTest, ProvisionalPublicationRejectsOldSessionAndKeepsOwnerHistoriesSeparate) {
+    core->Process({SelectIdentity{"current"}, SessionTimestamp::Now()});
+    RegisterMatch({"other", "Other", "old-session", "2v2", 1200, 50, true, true});
     LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& match) {
-        match.myPrimaryId = "current";
-        match.sessionGeneration = 7;
+        match.StartNewSession(1700000000);
+        match.SeedGraphOpening("current", "2v2", {1400, GraphOpeningSource::Profile});
     });
-    SeedSessionMmr(*sessionState, [](auto& history) {
-        history.SelectMmrOwner("current");
-        history.playlists["2v2"].samples = {1400.0f};
-        history.playlists["2v2"].initialMmr = 1400;
-    });
-    MmrPublisher::ProvisionalPublication publication;
-    publication.primaryId = "other";
-    publication.playlist = "2v2";
-    publication.matchGuid = "old-session";
-    publication.sessionGeneration = 6;
-    publication.provisionalMmr = 1209;
-    publication.sessionStartMmr = 1200;
-    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
-    auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
-    EXPECT_EQ(history->mmrOwnerPrimaryId, "current");
-    EXPECT_TRUE(history->inactiveMmrHistories.empty());
-    EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1400.0f}));
+    const auto before = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    ranks->Reply("old-session", 1200, 50);
+    const auto afterOldReply = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_EQ(afterOldReply->mmrOwnerPrimaryId, "current");
+    EXPECT_EQ(afterOldReply->FindAccount("other"), nullptr);
+    EXPECT_EQ(RawGraphValues(afterOldReply->FindPlaylist("2v2")), (std::vector<float>{1400.0f}));
+    EXPECT_EQ(afterOldReply, before);
 
-    publication.sessionGeneration = 7;
-    publication.matchGuid = "other-match";
-    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
-    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) { MmrPublisher::PublishProvisionalPoint(match, publication); });
-    history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
-    EXPECT_EQ(history->mmrOwnerPrimaryId, "current");
-    EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1400.0f}));
-    ASSERT_TRUE(history->inactiveMmrHistories.count("other"));
-    const auto& other = history->inactiveMmrHistories.at("other");
-    EXPECT_EQ(other.playlists.at("2v2").samples, (std::vector<float>{1209.0f}));
-    ASSERT_EQ(other.playlists.at("2v2").matches.size(), 1u);
-    EXPECT_EQ(other.playlists.at("2v2").matches[0].matchGuid, "other-match");
-    EXPECT_TRUE(other.playlists.at("2v2").matches[0].valueEstimated);
+    RegisterMatch({"other", "Other", "other-match", "2v2", 1200, 50, true, true, true});
+    const auto afterProvisional = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    ranks->Reply("other-match", 1200, 50);
+    const auto graph = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_EQ(graph, afterProvisional);
+    EXPECT_EQ(graph->mmrOwnerPrimaryId, "current");
+    EXPECT_EQ(graph->FindPlaylist("2v2"), before->FindPlaylist("2v2"));
+    EXPECT_EQ(RawGraphValues(graph->FindPlaylist("2v2")), (std::vector<float>{1400.0f}));
+    const auto* other = graph->FindAccount("other");
+    ASSERT_NE(other, nullptr);
+    const auto* series = other->FindPlaylist("2v2");
+    ASSERT_NE(series, nullptr);
+    EXPECT_EQ(RawGraphValues(series), (std::vector<float>{1209.0f}));
+    ASSERT_EQ(series->raw.size(), 1u);
+    EXPECT_EQ(series->raw[0].matchGuid, "other-match");
+    EXPECT_TRUE(series->raw[0].valueEstimated);
     EXPECT_TRUE(sessionState->liveMatch->GetSnapshot()->sessionTotals.mmrChangeByPlaylist.empty());
 }
 
@@ -819,7 +813,9 @@ TEST_F(MmrServiceTest, MissingBaselineRemainsPendingUntilPlaylistInitialMmrExist
     ranks->Reply("delayed-baseline", 0, -1);
     EXPECT_TRUE(PlaylistMatchPoints(*sessionState, "2v2").empty());
 
-    SeedSessionMmr(*sessionState, [](auto& history) { history.playlists["2v2"].initialMmr = 1200; });
+    LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& match) {
+        match.SeedGraphOpening("Steam|123", "2v2", {1200, GraphOpeningSource::Covered});
+    });
     ranks->Reply("delayed-baseline", 0, -1);
 
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
@@ -897,7 +893,7 @@ TEST_F(MmrServiceTest, DelayedCumulativeUpdatePreservesOnePointPerMatch) {
     EXPECT_EQ(points[1].mmr, 1218);
     EXPECT_TRUE(points[1].trackerCovered);
     EXPECT_FALSE(points[1].valueEstimated);
-    ASSERT_EQ(sessionState->liveMatch->GetSnapshot()->sessionMmr->playlists.at("2v2").samples.size(), 2u);
+    ASSERT_EQ(sessionState->liveMatch->GetSnapshot()->sessionGraph->FindPlaylist("2v2")->raw.size(), 2u);
 }
 
 TEST_F(MmrServiceTest, WinThenLossKeepsDirectionalPointsAndConfirmsNewest) {
@@ -1010,9 +1006,9 @@ TEST_F(MmrServiceTest, PlacementCountBeforeRatingDoesNotShiftObservedResults) {
     ranks->Reply("g3", 514, 3);
 
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
-    const auto game1 = std::ranges::find(points, "g1", &SessionMmrPoint::matchGuid);
-    const auto game2 = std::ranges::find(points, "g2", &SessionMmrPoint::matchGuid);
-    const auto game3 = std::ranges::find(points, "g3", &SessionMmrPoint::matchGuid);
+    const auto game1 = std::ranges::find(points, "g1", &GraphSample::matchGuid);
+    const auto game2 = std::ranges::find(points, "g2", &GraphSample::matchGuid);
+    const auto game3 = std::ranges::find(points, "g3", &GraphSample::matchGuid);
     if (game1 != points.end()) EXPECT_TRUE(game1->valueEstimated);
     ASSERT_NE(game2, points.end());
     EXPECT_EQ(game2->mmr, 452);
@@ -1902,10 +1898,12 @@ TEST_F(MmrServiceTest, CustomApiUpdatesLocalPlayerHistoryAndCache) {
     EXPECT_EQ(res, CustomApiFetchResult::SuccessFinished);
 
     {
-        const auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
-        EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1250);
-        ASSERT_FALSE(history->playlists.at("2v2").samples.empty());
-        EXPECT_EQ(static_cast<int>(history->playlists.at("2v2").samples.back()), 1250);
+        const auto graph = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+        const auto* series = graph->FindPlaylist("2v2");
+        ASSERT_NE(series, nullptr);
+        EXPECT_EQ(series->OpeningMmr(), 1250);
+        ASSERT_FALSE(series->raw.empty());
+        EXPECT_EQ(series->raw.back().mmr, 1250);
     }
 }
 
@@ -1932,33 +1930,27 @@ TEST_F(MmrServiceTest, SwitchingAccountsKeepsEachSessionGraphOnItsOwnRating) {
     RegisterMatch({firstId, "First", "first-loss", "2v2", 1425, 63, true, false});
     ranks->Reply("first-loss", 1416, 64);
 
-    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, secondId);
-    SeedSessionMmr(*sessionState, [&](auto& history) {
-        history.SelectMmrOwner(secondId);
-        EXPECT_TRUE(history.playlists.empty());
-    });
+    core->Process({SelectIdentity{secondId}, SessionTimestamp::Now()});
+    EXPECT_EQ(sessionState->liveMatch->GetSnapshot()->sessionGraph->Owner(), nullptr);
     ASSERT_EQ(fetch(secondId, "second_account", 1379, 22), CustomApiFetchResult::SuccessFinished);
     RegisterMatch({firstId, "First", "late-loss", "2v2", 1416, 64, true, false});
     ranks->Reply("late-loss", 1407, 65);
     {
-        const auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
-        EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1379.0f}));
+        const auto graph = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+        EXPECT_EQ(RawGraphValues(graph->FindPlaylist("2v2")), (std::vector<float>{1379.0f}));
     }
 
-    LiveMatchStoreTestAccess::SetLocalPrimaryId(*sessionState->liveMatch, firstId);
-    SeedSessionMmr(*sessionState, [&](auto& history) {
-        history.SelectMmrOwner(firstId);
-        EXPECT_EQ(history.playlists.at("2v2").samples,
-                  (std::vector<float>{1425.0f, 1416.0f, 1407.0f}));
-    });
+    core->Process({SelectIdentity{firstId}, SessionTimestamp::Now()});
+    const auto before = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_EQ(RawGraphValues(before->FindPlaylist("2v2")), (std::vector<float>{1425.0f, 1416.0f, 1407.0f}));
     ASSERT_EQ(fetch(firstId, "first_account", 1407, 65), CustomApiFetchResult::SuccessFinished);
 
-    const auto history = sessionState->liveMatch->GetSnapshot()->sessionMmr;
-    EXPECT_EQ(history->playlists.at("2v2").samples,
-              (std::vector<float>{1425.0f, 1416.0f, 1407.0f}));
-    ASSERT_EQ(history->playlists.at("2v2").matches.size(), 2u);
-    EXPECT_EQ(history->playlists.at("2v2").matches[0].mmr, 1416);
-    EXPECT_EQ(history->playlists.at("2v2").matches[1].mmr, 1407);
+    const auto graph = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_EQ(RawGraphValues(graph->FindPlaylist("2v2")), (std::vector<float>{1425.0f, 1416.0f, 1407.0f}));
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_EQ(points[0].mmr, 1416);
+    EXPECT_EQ(points[1].mmr, 1407);
 }
 
 TEST_F(MmrServiceTest, RosterAdmissionSkipsBotsAndUnsupportedIdentities) {

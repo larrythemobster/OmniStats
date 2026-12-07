@@ -22,28 +22,22 @@ void MatchState::ResetMatch(const std::string& newArena, const std::string& newA
     ++hideOverlaySequence;
 }
 
-void MatchState::PublishMmrHistory() {
-    ++mmrHistory.version;
-    sessionMmr = std::make_shared<const SessionMmrHistory>(mmrHistory);
-}
-
 void MatchState::SyncSessionMmrChange() {
-    sessionTotals.SetRating(SessionRating::Fold(ratingMembers, mmrHistory.mmrOwnerPrimaryId, false));
+    sessionTotals.SetRating(SessionRating::Fold(ratingMembers, mmrOwnerPrimaryId, false));
 }
 
 void MatchState::SelectLocalIdentity(const std::string& primaryId) {
-    mmrHistory.SelectMmrOwner(primaryId);
+    mmrOwnerPrimaryId = primaryId;
     myPrimaryId = primaryId;
     const auto local = roster.find(primaryId);
     myTeam = primaryId.empty() || local == roster.end() ? -1 : local->second.team;
     SyncSessionMmrChange();
-    PublishMmrHistory();
 }
 
 bool MatchState::StartNewSession(int64_t endedAtUnix) {
     const bool captureRecap = sessionTotals.wins + sessionTotals.losses > 0;
     if (captureRecap) {
-        const auto& account = myPrimaryId.empty() ? mmrHistory.mmrOwnerPrimaryId : myPrimaryId;
+        const auto& account = myPrimaryId.empty() ? mmrOwnerPrimaryId : myPrimaryId;
         sessionTotals.SetRating(SessionRating::Fold(ratingMembers, account, true));
         const int64_t startedAt = sessionStartedAtUnix > 0 ? (std::min)(sessionStartedAtUnix, endedAtUnix) : 0;
         lastSessionRecap = {
@@ -52,7 +46,7 @@ bool MatchState::StartNewSession(int64_t endedAtUnix) {
             .totals = std::move(sessionTotals),
             .gamemodes = std::move(sessionGamemodes),
             .sessionGeneration = sessionGeneration,
-            .mmrOwnerPrimaryId = mmrHistory.mmrOwnerPrimaryId.empty() ? account : mmrHistory.mmrOwnerPrimaryId,
+            .mmrOwnerPrimaryId = mmrOwnerPrimaryId.empty() ? account : mmrOwnerPrimaryId,
             .id = 0,
             .account = account,
             .startedAtUnix = startedAt,
@@ -66,8 +60,8 @@ bool MatchState::StartNewSession(int64_t endedAtUnix) {
     sessionTotals.SetRating({});
     sessionGeneration++;
     ratingMembers.clear();
-    mmrHistory.ResetSessionMmr();
-    PublishMmrHistory();
+    m_graphInputs.clear();
+    m_graphDirty = false;
     return captureRecap;
 }
 

@@ -116,13 +116,14 @@ namespace Streaming {
         if (!m_live) return result;
         const auto& live = *m_live;
         const auto key = Playlist(c, m_lastMatch.get(), playlist);
-        const auto* history = live.sessionMmr ? live.sessionMmr->FindAccountHistory(m_account) : nullptr;
-        const auto* series = history ? history->FindPlaylist(key) : nullptr;
+        const auto& graph = *live.sessionGraph;
+        const auto* account = graph.mmrOwnerPrimaryId.empty() ? graph.Owner() : graph.FindAccount(m_account);
+        const auto* series = account ? account->FindPlaylist(key) : nullptr;
 
         if (widget == "rank" || widget == "mmr") {
             Rating rating = m_self ? PlayerRating(*m_self, key) : Rating{};
-            if ((!IsLiveMatch(live) || rating.mmr <= 0) && series && !series->samples.empty()) {
-                const int current = static_cast<int>(std::lround(series->samples.back()));
+            if ((!IsLiveMatch(live) || rating.mmr <= 0) && series && !series->raw.empty()) {
+                const int current = static_cast<int>(std::lround(static_cast<float>(series->raw.back().mmr)));
                 if (current != rating.mmr) {
                     rating.mmr = current;
                     rating.tier = key == "casual" ? "" : RankTiers::GetRankTierForPlaylistMmr(key, current);
@@ -144,14 +145,17 @@ namespace Streaming {
                 change = it->second;
             }
             result["session"] = {{"mmrChange", change ? Json(*change) : Json(nullptr)},
-                                 {"startMmr", series && series->initialMmr ? Json(*series->initialMmr) : Json(nullptr)}};
+                                 {"startMmr", series && series->opening ? Json(series->opening->mmr) : Json(nullptr)}};
         }
         if (widget == "graph") {
-            auto points = series ? series->samples : std::vector<float>{};
-            if (series && series->initialMmr && !series->matches.empty())
-                points.insert(points.begin(), static_cast<float>(*series->initialMmr));
+            auto points = Json::array();
+            if (series) {
+                if (series->opening && series->HasMatchSamples()) points.push_back(static_cast<float>(series->opening->mmr));
+                for (const auto& sample : series->raw)
+                    points.push_back(static_cast<float>(sample.mmr));
+            }
             result["graph"] = {{"points", std::move(points)},
-                               {"baseline", series && series->initialMmr ? Json(*series->initialMmr) : Json(nullptr)}};
+                               {"baseline", series && series->opening ? Json(series->opening->mmr) : Json(nullptr)}};
         }
         if (widget == "history" || widget == "streak") {
 

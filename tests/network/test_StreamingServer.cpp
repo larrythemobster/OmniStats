@@ -1,5 +1,6 @@
 #include <asio.hpp>
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../SessionTestState.hpp"
 #include <gtest/gtest.h>
 #include "network/streaming/StreamingServer.hpp"
 
@@ -227,10 +228,13 @@ TEST(StreamingServerTest, ManualObsCaptureFixture) {
     live->currentMatch.shotsSelf = 5;
     live->sessionTotals.wins = 12;
     live->sessionTotals.losses = 5;
-    auto history = std::make_shared<SessionMmrHistory>();
-    history->playlists["2v2"].samples = {1609, 1619, 1629, 1620, 1630, 1640, 1631, 1641, 1651, 1662, 1672};
-    history->playlists["2v2"].initialMmr = 1609;
-    live->sessionMmr = history;
+    LiveMatchStore store;
+    LiveMatchStoreTestAccess::Update(store, [&](MatchState& match) {
+        match.mmrOwnerPrimaryId = live->myPrimaryId;
+        const float values[] = {1619, 1629, 1620, 1630, 1640, 1631, 1641, 1651, 1662, 1672};
+        SeedGraphFixtureSeries(match, match.mmrOwnerPrimaryId, "2v2", values, 1609);
+    });
+    live->sessionGraph = store.GetSnapshot()->sessionGraph;
     const auto player = [&](std::string id, std::string name, int team, int mmr, std::string tier) {
         PlayerData p;
         p.primaryId = id;

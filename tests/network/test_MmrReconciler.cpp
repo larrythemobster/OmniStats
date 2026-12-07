@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 #include "network/mmr/MmrReconciler.hpp"
-#include "core/state/LiveMatchStore.hpp"
-#include <mutex>
-#include <shared_mutex>
-#include <thread>
+#include "ScriptedRanks.hpp"
+
+using database::repository::RatingCoverage;
+using database::repository::RatingSideState;
 
 namespace {
 
@@ -40,14 +40,14 @@ TEST(MmrReconcilerTest, TrackerLagCreatesProvisionalThenReplacesWithConfirmed) {
     // 1. Initial poll returns stale data (Tracker hasn't updated yet)
     auto staleResult = reconciler.ReconcileTrackerResponse(req, 1200, 50, {}, 1, "Steam|123", false, false);
     EXPECT_FALSE(staleResult.applied);
-    EXPECT_TRUE(staleResult.publication.updates.empty());
+    EXPECT_TRUE(staleResult.updates.empty());
 
     // 2. Provisional point is generated while waiting for Tracker
-    auto provResult = reconciler.EnsureProvisionalPoint(req, 1200, 1200, 50, {}, 1200);
+    auto provResult = reconciler.EnsureProvisionalPoint(req, 1200, 1200, {}, 1200);
     EXPECT_TRUE(provResult.applied);
-    EXPECT_EQ(provResult.publication.matchGuid, matchGuid);
-    EXPECT_EQ(provResult.publication.provisionalMmr, 1209);
-    EXPECT_EQ(provResult.publication.matchesPlayed, 50);
+    ASSERT_TRUE(provResult.attribution);
+    EXPECT_EQ(provResult.attribution->post.mmr, 1209);
+    EXPECT_EQ(provResult.capturedCount, 50);
     ASSERT_TRUE(provResult.pendingWrite);
     EXPECT_EQ(provResult.pendingWrite->matchGuid, matchGuid);
     EXPECT_EQ(provResult.pendingWrite->attribution.post.mmr, 1209);
@@ -57,46 +57,52 @@ TEST(MmrReconcilerTest, TrackerLagCreatesProvisionalThenReplacesWithConfirmed) {
     EXPECT_FALSE(stillLagged.applied);
 
     // 4. Tracker lag resolves: matchesPlayed increments and confirmed MMR is published
-    auto confirmedResult = reconciler.ReconcileTrackerResponse(req, 1211, 51, {1209.0f}, 1, "Steam|123", false, false);
+    const float tail[] = {1209.0f};
+    const auto rating = [&](std::string_view guid) -> std::optional<GraphRating> {
+        if (guid == matchGuid) return GraphRating{1209, true};
+        return std::nullopt;
+    };
+    auto confirmedResult = reconciler.ReconcileTrackerResponse(req, 1211, 51, tail, 1, "Steam|123", false, false, rating);
     EXPECT_TRUE(confirmedResult.applied);
     EXPECT_TRUE(confirmedResult.allPendingCovered);
-    ASSERT_EQ(confirmedResult.publication.updates.size(), 1u);
-    EXPECT_EQ(confirmedResult.publication.updates[0].matchGuid, matchGuid);
-    EXPECT_EQ(confirmedResult.publication.updates[0].mmr, 1211);
-    EXPECT_EQ(confirmedResult.publication.updates[0].matchesPlayed, 51);
-    EXPECT_FALSE(confirmedResult.publication.updates[0].valueEstimated);
+    ASSERT_EQ(confirmedResult.updates.size(), 1u);
+    EXPECT_EQ(confirmedResult.updates[0].matchGuid, matchGuid);
+    const auto& post = confirmedResult.updates[0].attribution.post;
+    EXPECT_EQ(post.mmr, 1211);
+    ASSERT_TRUE(post.evidence);
+    EXPECT_EQ(post.evidence->count, 51);
+    EXPECT_EQ(post.state, RatingSideState::Observed);
     ASSERT_EQ(confirmedResult.span.size(), 1u);
     EXPECT_EQ(confirmedResult.span[0].matchGuid, matchGuid);
     EXPECT_EQ(confirmedResult.span[0].attribution.post.mmr, 1211);
 }
 
 TEST(MmrReconcilerTest, ConfirmedRatingReplacesTheProvisionalMatchPoint) {
-    MatchState match;
-    match.myPrimaryId = "Steam|123";
-    match.sessionGeneration = 1;
-    MmrReconciler reconciler;
+    SessionState state("Steam|123");
+    SessionCore core(state);
+    ScriptedRanks ranks(core, state);
     const std::string matchGuid = "provisional-match";
-    const auto req = MakeRequest(matchGuid);
-    reconciler.EnqueuePostMatch(req.primaryId, matchGuid, req.playlist, 1200, 50, true, true, 1);
+    SideEffects effects;
+    effects.postMatchMmrRefresh = PostMatchMmrRefresh{"Steam|123", "Player", matchGuid, "2v2", 1200, 50, true, true, true};
+    SeedTrackerBoundary(*effects.postMatchMmrRefresh);
+    ranks.Prepare(std::move(effects));
+    const auto previous = state.liveMatch->GetSnapshot()->sessionGraph;
+    const auto* provisional = previous->FindPlaylist("2v2");
+    ASSERT_NE(provisional, nullptr);
+    ASSERT_EQ(provisional->raw.size(), 1u);
+    EXPECT_EQ(provisional->raw[0].matchGuid, matchGuid);
+    EXPECT_EQ(provisional->raw[0].mmr, 1209);
+    EXPECT_FALSE(provisional->raw[0].trackerCovered);
 
-    auto& history = match.mmrHistory;
-    const auto provisional = reconciler.EnsureProvisionalPoint(req, 1200, 1200, 50, {}, 1200);
-    ASSERT_TRUE(provisional.applied);
-    MmrPublisher::PublishProvisionalPoint(match, provisional.publication);
-    ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);
-    EXPECT_EQ(history.playlists["2v2"].matches[0].mmr, 1209);
-    EXPECT_FALSE(history.playlists["2v2"].matches[0].trackerCovered);
-
-    const auto confirmed = reconciler.ReconcileTrackerResponse(
-        req, 1211, 51, history.playlists["2v2"].samples, 1, req.primaryId, false, false,
-        &history.playlists["2v2"].matches);
-    ASSERT_TRUE(confirmed.applied);
-    MmrPublisher::PublishReconciledPoints(match, confirmed.publication);
-    ASSERT_EQ(history.playlists["2v2"].matches.size(), 1u);
-    EXPECT_EQ(history.playlists["2v2"].matches[0].mmr, 1211);
-    EXPECT_TRUE(history.playlists["2v2"].matches[0].trackerCovered);
-    ASSERT_EQ(history.playlists["2v2"].samples.size(), 1u);
-    EXPECT_FLOAT_EQ(history.playlists["2v2"].samples[0], 1211.0f);
+    ranks.Reply(matchGuid, 1211, 51);
+    const auto current = state.liveMatch->GetSnapshot()->sessionGraph;
+    const auto* confirmed = current->FindPlaylist("2v2");
+    ASSERT_NE(confirmed, nullptr);
+    ASSERT_EQ(confirmed->raw.size(), 1u);
+    EXPECT_EQ(confirmed->raw[0].matchGuid, matchGuid);
+    EXPECT_EQ(confirmed->raw[0].mmr, 1211);
+    EXPECT_TRUE(confirmed->raw[0].trackerCovered);
+    EXPECT_EQ(provisional->raw[0].mmr, 1209);
 }
 
 TEST(MmrReconcilerTest, DestroyedMatchLossConfirmedByRatingDecrease) {
@@ -171,31 +177,42 @@ TEST(MmrReconcilerTest, CumulativeCatchUpReplacesMultipleProvisionalPoints) {
     const auto req1 = MakeRequest("match-1", "2v2", 1200, 50, true);
     const auto req2 = MakeRequest("match-2", "2v2", 1209, 50, true);
 
-    auto prov1 = reconciler.EnsureProvisionalPoint(req1, 1200, 1200, 50, {}, 1200);
+    auto prov1 = reconciler.EnsureProvisionalPoint(req1, 1200, 1200, {}, 1200);
     EXPECT_TRUE(prov1.applied);
-    EXPECT_EQ(prov1.publication.provisionalMmr, 1209);
+    ASSERT_TRUE(prov1.attribution);
+    EXPECT_EQ(prov1.attribution->post.mmr, 1209);
 
-    auto prov2 = reconciler.EnsureProvisionalPoint(req2, 1209, 1200, 50, {1209.0f}, 1200);
+    const float first[] = {1209.0f};
+    auto prov2 = reconciler.EnsureProvisionalPoint(req2, 1209, 1200, first, 1200);
     EXPECT_TRUE(prov2.applied);
-    EXPECT_EQ(prov2.publication.provisionalMmr, 1218);
+    ASSERT_TRUE(prov2.attribution);
+    EXPECT_EQ(prov2.attribution->post.mmr, 1218);
 
     // Cumulative Tracker update: matches played jumped from 50 to 52, covering both matches
-    auto recResult = reconciler.ReconcileTrackerResponse(req2, 1220, 52, {1209.0f, 1218.0f}, 1, "Steam|123", false, false);
+    const float tail[] = {1209.0f, 1218.0f};
+    const auto rating = [&](std::string_view guid) -> std::optional<GraphRating> {
+        if (guid == req1.matchGuid) return GraphRating{*prov1.attribution->post.mmr, true};
+        if (guid == req2.matchGuid) return GraphRating{*prov2.attribution->post.mmr, true};
+        return std::nullopt;
+    };
+    auto recResult = reconciler.ReconcileTrackerResponse(req2, 1220, 52, tail, 1, "Steam|123", false, false, rating);
     EXPECT_TRUE(recResult.applied);
     EXPECT_TRUE(recResult.allPendingCovered);
-    ASSERT_EQ(recResult.publication.updates.size(), 2u);
+    ASSERT_EQ(recResult.updates.size(), 2u);
 
     // Match 1 was intermediate: estimated
-    EXPECT_EQ(recResult.publication.updates[0].matchGuid, "match-1");
-    EXPECT_EQ(recResult.publication.updates[0].matchesPlayed, -1);
-    EXPECT_FALSE(recResult.publication.updates[0].attribution.post.evidence);
-    EXPECT_TRUE(recResult.publication.updates[0].valueEstimated);
+    EXPECT_EQ(recResult.updates[0].matchGuid, "match-1");
+    EXPECT_EQ(recResult.updates[0].attribution.coverage, RatingCoverage::Covered);
+    EXPECT_FALSE(recResult.updates[0].attribution.post.evidence);
+    EXPECT_EQ(recResult.updates[0].attribution.post.state, RatingSideState::Estimated);
 
     // Match 2 was latest: confirmed with exact Tracker rating
-    EXPECT_EQ(recResult.publication.updates[1].matchGuid, "match-2");
-    EXPECT_EQ(recResult.publication.updates[1].mmr, 1220);
-    EXPECT_EQ(recResult.publication.updates[1].matchesPlayed, 52);
-    EXPECT_FALSE(recResult.publication.updates[1].valueEstimated);
+    EXPECT_EQ(recResult.updates[1].matchGuid, "match-2");
+    const auto& post = recResult.updates[1].attribution.post;
+    EXPECT_EQ(post.mmr, 1220);
+    ASSERT_TRUE(post.evidence);
+    EXPECT_EQ(post.evidence->count, 52);
+    EXPECT_EQ(post.state, RatingSideState::Observed);
 
     ASSERT_EQ(recResult.span.size(), 2u);
     EXPECT_EQ(recResult.span[0].matchGuid, "match-1");
@@ -242,9 +259,10 @@ TEST(MmrReconcilerTest, CounterRollbackResetsBaseline) {
     const auto reqNew = MakeRequest("match-new", "2v2", 1000, 0, true, "Steam|123", 2);
     auto resNew = reconciler.ReconcileTrackerResponse(reqNew, 1009, 1, {}, 2, "Steam|123", false, false);
     EXPECT_TRUE(resNew.applied);
-    ASSERT_EQ(resNew.publication.updates.size(), 1u);
-    EXPECT_EQ(resNew.publication.updates[0].matchGuid, "match-new");
-    EXPECT_EQ(resNew.publication.updates[0].matchesPlayed, 1);
+    ASSERT_EQ(resNew.updates.size(), 1u);
+    EXPECT_EQ(resNew.updates[0].matchGuid, "match-new");
+    ASSERT_TRUE(resNew.updates[0].attribution.post.evidence);
+    EXPECT_EQ(resNew.updates[0].attribution.post.evidence->count, 1);
 }
 
 TEST(MmrReconcilerTest, CountDropClosesOldWorkWithoutJoiningTheNextSegment) {
@@ -256,7 +274,7 @@ TEST(MmrReconcilerTest, CountDropClosesOldWorkWithoutJoiningTheNextSegment) {
     reconciler.SetCapture("new", MatchRatingCapture{"session", 2});
 
     const auto reply = reconciler.ReconcileTrackerResponse(MakeRequest("new"), 909, 4, {}, 1,
-                                                           "Steam|123", false, true, nullptr, {"Tracker", 11}, 5);
+                                                           "Steam|123", false, true, {}, {"Tracker", 11}, 5);
     ASSERT_EQ(reply.span.size(), 2u);
     EXPECT_EQ(reply.span[0].matchGuid, "old");
     EXPECT_EQ(reply.span[0].attribution.coverage, RatingCoverage::ClosedGap);
@@ -274,13 +292,13 @@ TEST(MmrReconcilerTest, AnotherScopeCannotResolveAnOpenCounterButCanStartItsOwnS
     reconciler.EnqueuePostMatch("Steam|123", "old", "2v2", 1200, 50, true, true, 1, {"Tracker", 11}, 1, 2);
     reconciler.SetCapture("old", MatchRatingCapture{"session", 1});
     EXPECT_TRUE(reconciler.ReconcileTrackerResponse(MakeRequest("old"), 1209, 51, {}, 1,
-                                                    "Steam|123", false, true, nullptr, {"ServerA", 11}, 3)
+                                                    "Steam|123", false, true, {}, {"ServerA", 11}, 3)
                     .span.empty());
 
     reconciler.EnqueuePostMatch("Steam|123", "new", "2v2", 1310, 99, true, true, 1, {"ServerA", 11}, 4, 5);
     reconciler.SetCapture("new", MatchRatingCapture{"session", 2});
     const auto reply = reconciler.ReconcileTrackerResponse(MakeRequest("new"), 1319, 100, {}, 1,
-                                                           "Steam|123", false, true, nullptr, {"ServerA", 11}, 6);
+                                                           "Steam|123", false, true, {}, {"ServerA", 11}, 6);
     ASSERT_EQ(reply.span.size(), 2u);
     EXPECT_EQ(reply.span[0].attribution.coverage, RatingCoverage::ClosedGap);
     EXPECT_EQ(reply.span[1].attribution.post.evidence->source, "ServerA");
@@ -297,7 +315,7 @@ TEST(MmrReconcilerTest, VoidedDestroyedMatchDoesNotConsumeNextObservedBoundary) 
     reconciler.SetCapture("kept", MatchRatingCapture{"session", 2});
     reconciler.VoidPendingDestroyedMatch("void");
     const auto reply = reconciler.ReconcileTrackerResponse(MakeRequest("kept"), 1209, 51, {}, 1,
-                                                           "Steam|123", false, true, nullptr, {"Tracker", 11}, 5);
+                                                           "Steam|123", false, true, {}, {"Tracker", 11}, 5);
     ASSERT_EQ(reply.span.size(), 1u);
     EXPECT_EQ(reply.span[0].matchGuid, "kept");
     EXPECT_EQ(reply.span[0].attribution.post.mmr, 1209);
@@ -309,14 +327,14 @@ TEST(MmrReconcilerTest, MoreProviderMatchesThanLocalGamesClosesTheGapWithoutAPos
     reconciler.EnqueuePostMatch("Steam|123", "old", "2v2", 1200, 50, true, true, 1, {"Tracker", 11}, 1, 2);
     reconciler.SetCapture("old", MatchRatingCapture{"session", 1});
     const auto jump = reconciler.ReconcileTrackerResponse(MakeRequest("old"), 1227, 53, {}, 1,
-                                                          "Steam|123", false, true, nullptr, {"Tracker", 11}, 3);
+                                                          "Steam|123", false, true, {}, {"Tracker", 11}, 3);
     ASSERT_EQ(jump.span.size(), 1u);
     EXPECT_EQ(jump.span.front().attribution.coverage, database::repository::RatingCoverage::ClosedGap);
     EXPECT_FALSE(jump.span.front().attribution.post.mmr);
     reconciler.EnqueuePostMatch("Steam|123", "next", "2v2", 1227, 53, true, false, 1, {"Tracker", 11}, 4, 5);
     reconciler.SetCapture("next", MatchRatingCapture{"session", 2});
     const auto fresh = reconciler.ReconcileTrackerResponse(MakeRequest("next"), 1218, 54, {}, 1,
-                                                           "Steam|123", false, true, nullptr, {"Tracker", 11}, 6);
+                                                           "Steam|123", false, true, {}, {"Tracker", 11}, 6);
     ASSERT_EQ(fresh.span.size(), 1u);
     EXPECT_NE(fresh.span.front().attribution.segment, jump.span.front().attribution.segment);
     EXPECT_EQ(fresh.span.front().attribution.pre.mmr, 1227);
@@ -336,7 +354,7 @@ TEST(MmrReconcilerTest, ObservedOpeningForPendingFollowerSurvivesRestart) {
         };
         if (queuedBefore) enqueueFollower();
         const auto first = reconciler.ReconcileTrackerResponse(MakeRequest("first"), 1211, 51, {}, 1,
-                                                               "Steam|123", false, true, nullptr, {"Tracker", 11}, 5);
+                                                               "Steam|123", false, true, {}, {"Tracker", 11}, 5);
         ASSERT_EQ(first.span.size(), queuedBefore ? 2u : 1u);
         if (!queuedBefore) enqueueFollower();
         const auto* open = reconciler.GetRecord("next");
@@ -347,7 +365,7 @@ TEST(MmrReconcilerTest, ObservedOpeningForPendingFollowerSurvivesRestart) {
         MmrReconciler restarted;
         restarted.Restore({{*open->capture, open->matchGuid, open->primaryId, open->attribution}, "Hero", 4, true, 0});
         const auto confirmed = restarted.ReconcileTrackerResponse(MakeRequest("next"), 1220, 52, {}, 1,
-                                                                  "Steam|123", false, true, nullptr, {"Tracker", 11}, 6);
+                                                                  "Steam|123", false, true, {}, {"Tracker", 11}, 6);
         ASSERT_EQ(confirmed.span.size(), 1u);
         EXPECT_EQ(confirmed.span.front().attribution.pre, first.span.front().attribution.post);
         EXPECT_EQ(confirmed.span.front().attribution.ordinal, 2);

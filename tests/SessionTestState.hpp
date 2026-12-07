@@ -2,11 +2,39 @@
 
 #include "LiveMatchStoreTestAccess.hpp"
 #include "core/state/SessionState.hpp"
+#include <span>
 
-template <class F>
-void SeedSessionMmr(SessionState& state, F&& fn) {
-    LiveMatchStoreTestAccess::Update(*state.liveMatch, [&](MatchState& match) {
-        std::forward<F>(fn)(match.mmrHistory);
-        match.PublishMmrHistory();
-    });
+inline std::vector<float> RawGraphValues(const GraphSeries* series) {
+    std::vector<float> values;
+    if (series) {
+        values.reserve(series->raw.size());
+        for (const auto& sample : series->raw)
+            values.push_back(static_cast<float>(sample.mmr));
+    }
+    return values;
+}
+
+inline void AddGraphFixtureMatch(MatchState& match, const std::string& account, const std::string& playlist,
+                                 std::string guid, int mmr, int64_t ordinal, std::optional<int> delta = {},
+                                 int opening = 0, const std::string& segment = "fixture", bool estimated = false) {
+    using namespace database::repository;
+    const auto observed = [&](int value, int64_t count) {
+        return RatingSide{RatingSideState::Observed, value, RatingEvidence{.source = "Tracker", .receivedAtMs = count, .count = count, .scope = playlist, .effectiveFromMs = count, .effectiveToMs = count}};
+    };
+    MatchRatingAttribution row{.ratingKey = playlist, .segment = segment, .ordinal = ordinal, .coverage = RatingCoverage::Covered};
+    if (delta) row.pre = observed(mmr - *delta, ordinal + 49);
+    row.post = estimated ? RatingSide{RatingSideState::Estimated, mmr} : observed(mmr, ordinal + 50);
+    const auto order = match.ratingMembers.empty() ? 1 : match.ratingMembers.back().order + 1;
+    match.ratingMembers.push_back({order, account, guid, playlist, false, std::move(row)});
+    match.RecordGraphSlot(account, playlist, guid, opening);
+}
+
+inline void SeedGraphFixtureSeries(MatchState& match, const std::string& account, const std::string& playlist,
+                                   std::span<const float> values, int opening = 0) {
+    for (size_t i = 0; i < values.size(); ++i) {
+        const int mmr = static_cast<int>(values[i]);
+        const auto delta = i == 0 && opening > 0 ? std::optional{mmr - opening} : std::nullopt;
+        AddGraphFixtureMatch(match, account, playlist, "graph-fixture-" + playlist + "-" + std::to_string(i),
+                             mmr, static_cast<int64_t>(i + 1), delta, opening);
+    }
 }

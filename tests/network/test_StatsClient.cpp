@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../SessionTestState.hpp"
 #include "network/api/StatsClient.hpp"
 #include "core/session/SessionCore.hpp"
 #include "network/DiscordManager.hpp"
@@ -202,10 +203,6 @@ namespace {
         LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
             match.sessionTotals.wins = 2;
             match.sessionGamemodes["2v2"] = {2, 0, 2};
-            match.mmrHistory.SelectMmrOwner("Steam|1");
-            auto& series = match.mmrHistory.playlists["2v2"];
-            series.initialMmr = 1200;
-            series.samples = {1200.0f, 1210.0f, 1220.0f};
             using namespace database::repository;
             const auto side = [](int mmr, int count) {
                 return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{.source = "Tracker", .receivedAtMs = 1, .count = count, .scope = "11", .effectiveFromMs = 1, .effectiveToMs = 1}};
@@ -216,6 +213,9 @@ namespace {
                 {2, "Steam|1", "second", "2v2", false,
                  MatchRatingAttribution{.ratingKey = "2v2", .segment = "segment", .ordinal = 2, .coverage = RatingCoverage::Covered, .pre = side(1210, 51), .post = side(1220, 52)}},
             };
+            match.SeedGraphOpening("Steam|1", "2v2", {1200, GraphOpeningSource::Profile});
+            match.RecordGraphSlot("Steam|1", "2v2", "first", 1200);
+            match.RecordGraphSlot("Steam|1", "2v2", "second", 1210);
             match.SelectLocalIdentity("Steam|1");
         });
     }
@@ -286,8 +286,7 @@ TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     EXPECT_EQ(snap->sessionGeneration, 1u);
     EXPECT_EQ(snap->sessionTotals.wins, 0);
     EXPECT_TRUE(snap->sessionTotals.mmrChangeByPlaylist.empty());
-    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
-    EXPECT_TRUE(history->playlists.empty());
+    EXPECT_TRUE(snap->sessionGraph->accounts.empty());
     ASSERT_TRUE(lifetime.Read().value);
     EXPECT_EQ(lifetime.Read().value->ratings, std::vector<float>{1100.0f});
     ASSERT_TRUE(snap->lastSessionRecap.valid);
@@ -355,8 +354,9 @@ TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {
     EXPECT_EQ(snap->sessionGeneration, 0u);
     EXPECT_EQ(snap->sessionTotals.wins, 2);
     EXPECT_EQ(snap->sessionTotals.mmrChangeByPlaylist.at("2v2"), 20);
-    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
-    EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1200.0f, 1210.0f, 1220.0f}));
-    EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1200);
+    const auto* series = snap->sessionGraph->FindPlaylist("2v2");
+    ASSERT_NE(series, nullptr);
+    EXPECT_EQ(RawGraphValues(series), (std::vector<float>{1200.0f, 1210.0f, 1220.0f}));
+    EXPECT_EQ(series->OpeningMmr(), 1200);
     EXPECT_FALSE(snap->lastSessionRecap.valid);
 }

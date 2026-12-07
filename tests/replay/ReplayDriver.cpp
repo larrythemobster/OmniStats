@@ -54,22 +54,27 @@ namespace omnistats::replay {
             return std::round(v * 10.0f) / 10.0f;
         }
 
-        nlohmann::json BuildSessionMmrSeries(const SessionMmrHistory& history) {
+        nlohmann::json BuildSessionMmrSeries(const SessionGraph& graph) {
             auto series = nlohmann::json::object();
-            for (const auto& [playlist, historyForPlaylist] : history.playlists) {
+            const auto* owner = graph.Owner();
+            if (!owner) return series;
+            for (const auto& [playlist, projected] : owner->playlists) {
                 auto points = nlohmann::json::array();
-                for (const auto& point : historyForPlaylist.matches) {
+                auto samples = nlohmann::json::array();
+                for (size_t i = 0; i < projected->raw.size(); ++i) {
+                    const auto& point = projected->raw[i];
+                    samples.push_back(static_cast<float>(point.mmr));
+                    if (point.matchGuid.empty()) continue;
                     points.push_back({{"match_guid", point.matchGuid},
-                                      {"history_index", point.historyIndex},
+                                      {"history_index", i},
                                       {"mmr", point.mmr},
                                       {"tracker_matches_played", point.trackerMatchesPlayed},
                                       {"tracker_covered", point.trackerCovered},
                                       {"mmr_estimated", point.valueEstimated}});
                 }
                 series[playlist] = {
-                    {"initial_mmr", historyForPlaylist.initialMmr ? nlohmann::json(*historyForPlaylist.initialMmr)
-                                                                  : nlohmann::json(nullptr)},
-                    {"samples", historyForPlaylist.samples},
+                    {"initial_mmr", projected->opening ? nlohmann::json(projected->opening->mmr) : nlohmann::json(nullptr)},
+                    {"samples", std::move(samples)},
                     {"matches", std::move(points)}};
             }
             return series;
@@ -533,7 +538,7 @@ namespace omnistats::replay {
         }
         result.goldenObj = BuildCanonicalGolden(dbManager->GetRawDb(), state, emittedEffects);
         if (ctx.hasScriptedRankResults) {
-            result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->liveMatch->GetSnapshot()->sessionMmr);
+            result.goldenObj["session_mmr_series"] = BuildSessionMmrSeries(*state->liveMatch->GetSnapshot()->sessionGraph);
         }
         result.goldenJson = result.goldenObj.dump(2);
         if (m_options.verifyOrdinary)

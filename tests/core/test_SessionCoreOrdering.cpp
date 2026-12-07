@@ -203,11 +203,11 @@ TEST_F(SessionCoreOrdering, AccountSwitchPreservesHistoryCorrectionForOriginalAc
     Route(Process(result));
     EXPECT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, "Epic|alt");
     EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
-    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
-    const auto* original = history->FindAccountHistory(kLocalId);
+    const auto graph = state->liveMatch->GetSnapshot()->sessionGraph;
+    const auto* original = graph->FindAccount(kLocalId);
     ASSERT_NE(original, nullptr);
     ASSERT_NE(original->FindPlaylist("1v1"), nullptr);
-    EXPECT_EQ(original->FindPlaylist("1v1")->matches.at(0).mmr, 1209);
+    EXPECT_EQ(original->FindPlaylist("1v1")->raw.at(0).mmr, 1209);
     ExpectSavedRating(1209);
 }
 
@@ -272,9 +272,10 @@ TEST_F(SessionCoreOrdering, PostMatchProfileUsesDispatchSessionAfterReset) {
     const auto live = state->liveMatch->GetSnapshot();
     ASSERT_TRUE(live->roster.contains(kLocalId));
     EXPECT_EQ(live->roster.at(kLocalId).playlists.at("2v2"), 1350);
-    const auto* other = live->sessionMmr->FindPlaylist("2v2");
+    const auto* other = live->sessionGraph->FindPlaylist("2v2");
     ASSERT_NE(other, nullptr);
-    EXPECT_EQ(other->samples, std::vector<float>{1350});
+    ASSERT_EQ(other->raw.size(), 1u);
+    EXPECT_EQ(other->raw.front().mmr, 1350);
     EXPECT_TRUE(PlaylistMatchPoints(*state, "1v1").empty());
     EXPECT_TRUE(core.PrepareEffects(SideEffects{.fetchMmrQueue = {{kLocalId, "Hero"}}}).fetchMmrQueue.empty());
     ExpectSavedRating(1209);
@@ -475,16 +476,16 @@ TEST_F(SessionCoreOrdering, SimultaneousRankResultsKeepAccountsAndMatchesSeparat
     }
     producers.clear();
     ranks.Drain(mailbox);
-    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
+    const auto graph = state->liveMatch->GetSnapshot()->sessionGraph;
     for (int account = 0; account < accounts; ++account) {
         const std::string id = "Epic|rank-stress-" + std::to_string(account);
-        const auto* owner = history->FindAccountHistory(id);
+        const auto* owner = graph->FindAccount(id);
         ASSERT_NE(owner, nullptr);
         const auto* playlist = owner->FindPlaylist("1v1");
         ASSERT_NE(playlist, nullptr);
-        ASSERT_EQ(playlist->matches.size(), matches);
+        ASSERT_EQ(playlist->raw.size(), matches);
         for (int match = 0; match < matches; ++match) {
-            const auto& point = playlist->matches[match];
+            const auto& point = playlist->raw[match];
             EXPECT_EQ(point.matchGuid, id + "-" + std::to_string(match));
             EXPECT_EQ(point.mmr, 1200 + account * 100 + (match + 1) * 9);
             EXPECT_TRUE(point.trackerCovered);

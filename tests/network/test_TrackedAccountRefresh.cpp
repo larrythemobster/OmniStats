@@ -812,14 +812,12 @@ TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
         ms.matchGuid = "live-match";
         ms.roster[liveId] = PlayerData{.primaryId = liveId, .name = "Me", .team = 0, .mmr = 1200, .fetched = true};
         ms.roster[liveId].playlists = {{"2v2", 1200}};
-    });
-    SeedSessionMmr(*state, [&](auto& history) {
-        history.SelectMmrOwner(liveId);
-        history.playlists["2v2"].samples = {1190.0f, 1200.0f};
-        history.playlists["2v2"].initialMmr = 1190;
+        ms.mmrOwnerPrimaryId = liveId;
+        ms.SeedGraphOpening(liveId, "2v2", {1190, GraphOpeningSource::Profile});
+        AddGraphFixtureMatch(ms, liveId, "2v2", "previous-match", 1200, 1, 10);
     });
     const uint64_t gameVersion = state->liveMatch->GetSnapshot()->version;
-    const uint64_t historyVersion = state->liveMatch->GetSnapshot()->sessionMmr->version;
+    const auto graphBefore = state->liveMatch->GetSnapshot()->sessionGraph;
 
     g_apiBody = Players({Player("Steam", "76561198000000001", {Skill(11, 1777)}),
                          Player("Epic", "0123456789abcdef0123456789abcdef", {Skill(11, 1500)})});
@@ -833,7 +831,6 @@ TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
     ProcessNextBatch();
     ASSERT_EQ(LastTerminal(liveId)->status, TrackedAccountFetchStatus::Failed);
 
-    const auto history = state->liveMatch->GetSnapshot()->sessionMmr;
     auto snap = state->liveMatch->GetSnapshot();
     EXPECT_EQ(snap->myPrimaryId, liveId);
     ASSERT_EQ(snap->roster.size(), 1u);
@@ -842,12 +839,15 @@ TEST_F(TrackedAccountRefreshTest, TrackedRefreshNeverTouchesLiveGameState) {
     EXPECT_TRUE(snap->roster.at(liveId).fetched);
     EXPECT_FALSE(snap->roster.at(liveId).fetchFailed);
     EXPECT_TRUE(snap->preMatchMmrByGuid.empty());
-    EXPECT_EQ(history->mmrOwnerPrimaryId, liveId);
-    EXPECT_EQ(history->playlists.at("2v2").samples, (std::vector<float>{1190.0f, 1200.0f}));
-    EXPECT_EQ(history->playlists.at("2v2").initialMmr, 1190);
-    EXPECT_TRUE(history->playlists.at("2v2").matches.empty());
+    EXPECT_EQ(snap->sessionGraph->mmrOwnerPrimaryId, liveId);
+    const auto* series = snap->sessionGraph->FindPlaylist("2v2");
+    ASSERT_NE(series, nullptr);
+    EXPECT_EQ(RawGraphValues(series), (std::vector<float>{1190.0f, 1200.0f}));
+    EXPECT_EQ(series->OpeningMmr(), 1190);
+    ASSERT_EQ(series->raw.size(), 2u);
+    EXPECT_EQ(series->raw[1].matchGuid, "previous-match");
     EXPECT_EQ(snap->version, gameVersion);
-    EXPECT_EQ(history->version, historyVersion);
+    EXPECT_EQ(snap->sessionGraph, graphBefore);
 }
 
 TEST_F(TrackedAccountRefreshTest, PostMatchReconciliationIsUnaffectedByQueuedTrackedRefreshes) {

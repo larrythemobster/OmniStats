@@ -1,5 +1,6 @@
 #include "network/mmr/MmrReconciler.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <limits>
 #include <cmath>
@@ -32,7 +33,7 @@ namespace {
 
 int MmrReconciler::ResolvePostMatchBaseline(int requestedPreviousMmr,
                                             bool previousMmrIsPlaylistSpecific,
-                                            const std::vector<float>& recentHistory) {
+                                            std::span<const float> recentHistory) {
     if (previousMmrIsPlaylistSpecific && requestedPreviousMmr > 0) {
         return requestedPreviousMmr;
     }
@@ -43,11 +44,12 @@ int MmrReconciler::ResolvePostMatchBaseline(int requestedPreviousMmr,
     return requestedPreviousMmr;
 }
 
-int MmrReconciler::EstimatePostMatchMmr(int previousMmr, bool won, const std::vector<float>& recentHistory) {
+int MmrReconciler::EstimatePostMatchMmr(int previousMmr, bool won, std::span<const float> recentHistory) {
     const int baselineMmr = ResolvePostMatchBaseline(previousMmr, false, recentHistory);
     if (baselineMmr <= 0) return 0;
-    std::vector<int> deltas;
     constexpr size_t kMaximumTransitions = 12;
+    std::array<int, kMaximumTransitions> deltas;
+    size_t count = 0;
     const size_t firstIndex = recentHistory.size() > kMaximumTransitions + 1
                                   ? recentHistory.size() - kMaximumTransitions
                                   : 1;
@@ -55,14 +57,14 @@ int MmrReconciler::EstimatePostMatchMmr(int previousMmr, bool won, const std::ve
         const int current = static_cast<int>(std::lround(recentHistory[i]));
         const int previous = static_cast<int>(std::lround(recentHistory[i - 1]));
         const int delta = std::abs(current - previous);
-        if (delta >= 3 && delta <= 15) deltas.push_back(delta);
+        if (delta >= 3 && delta <= 15) deltas[count++] = delta;
     }
 
     int estimatedDelta = 9;
-    if (!deltas.empty()) {
-        std::sort(deltas.begin(), deltas.end());
-        const size_t middle = deltas.size() / 2;
-        estimatedDelta = deltas.size() % 2 == 0
+    if (count > 0) {
+        std::sort(deltas.begin(), deltas.begin() + count);
+        const size_t middle = count / 2;
+        estimatedDelta = count % 2 == 0
                              ? (deltas[middle - 1] + deltas[middle]) / 2
                              : deltas[middle];
     }
@@ -339,12 +341,12 @@ void MmrReconciler::ResetPublicationBaselineForCounterRollback(const std::string
 MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMRRequest& req,
                                                                        int fetchedMmr,
                                                                        int fetchedMatches,
-                                                                       const std::vector<float>& historyY,
+                                                                       std::span<const float> rawTail,
                                                                        uint64_t currentSessionGeneration,
                                                                        const std::string& myPrimaryId,
                                                                        bool inMatch,
                                                                        bool matchFinalized,
-                                                                       const std::vector<SessionMmrPoint>* points,
+                                                                       const RawRatingLookup& rawRating,
                                                                        const RankCounterScope& replyScope,
                                                                        int64_t receivedAtMs,
                                                                        bool resolveDestroyedMatches) {
@@ -560,14 +562,8 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         bool won = recordIt != m_postMatchRecordsByGuid.end() ? recordIt->second.won : (index == 0 ? req.won : true);
         coveredResults.push_back(won);
 
-        const SessionMmrPoint* point = nullptr;
-        if (points) {
-            const auto pointIt = std::find_if(points->begin(), points->end(), [&](const SessionMmrPoint& candidate) {
-                return candidate.matchGuid == guid;
-            });
-            if (pointIt != points->end()) point = &*pointIt;
-        }
-        if (point && point->mmr > 0 && point->valueEstimated) {
+        const auto point = rawRating ? rawRating(guid) : std::nullopt;
+        if (point && point->mmr > 0 && point->estimated) {
             estimatedPath.push_back(point->mmr);
             lastEstimatedMmr = point->mmr;
         } else {
@@ -591,10 +587,6 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                 oldestRecord.preReceivedAtMs, oldestRecord.preReceivedAtMs));
     const auto segment = usesCarried ? carried->second.segment : *oldestRecord.attribution.segment;
     const auto firstOrdinal = usesCarried ? carried->second.ordinal + 1 : *oldestRecord.attribution.ordinal;
-    result.publication.primaryId = req.primaryId;
-    result.publication.playlist = req.playlist;
-    result.publication.sessionGeneration = currentSessionGeneration;
-    result.publication.fetchedMatches = fetchedMatches;
 
     for (size_t index = 0; index < coveredCount; ++index) {
         const std::string guid = pendingGuids[index];
@@ -622,32 +614,16 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         const bool valueEstimated = !evidence;
         if (valueEstimated && reconciledPathAvailable) {
             resolvedMmr = reconciledPath[index];
-        } else if (valueEstimated && inSession && points) {
-            const auto pointIt = std::find_if(points->begin(), points->end(), [&](const SessionMmrPoint& point) {
-                return point.matchGuid == guid;
-            });
-            resolvedMmr = pointIt != points->end() && pointIt->mmr > 0
-                              ? pointIt->mmr
-                              : EstimatePostMatchMmr(chainMmr, record.won, historyY);
         } else if (valueEstimated) {
-            resolvedMmr = EstimatePostMatchMmr(chainMmr, record.won, historyY);
+            const auto point = inSession && rawRating ? rawRating(guid) : std::nullopt;
+            resolvedMmr = point && point->mmr > 0 ? point->mmr : EstimatePostMatchMmr(chainMmr, record.won, rawTail);
         }
         if (resolvedMmr <= 0) resolvedMmr = (std::max)(1, chainMmr);
 
-        const int matchesPlayed = valueEstimated ? -1 : boundaryCount;
         const int sessionStartMmr = previousSide.state == RatingSideState::Observed
                                         ? previousSide.mmr.value_or(0)
                                         : 0;
 
-        MmrPublisher::ReconciledMatchUpdate update;
-        update.matchGuid = guid;
-        update.mmr = resolvedMmr;
-        update.matchesPlayed = matchesPlayed;
-        update.sessionStartMmr = sessionStartMmr;
-        update.won = record.won;
-        update.valueEstimated = valueEstimated;
-        update.inSession = inSession;
-        update.sessionGeneration = record.sessionGeneration;
         auto& facts = record.attribution;
         facts.segment = segment;
         facts.ordinal = firstOrdinal + static_cast<int64_t>(index);
@@ -659,8 +635,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         previousSide = facts.post;
         const bool confirm = record.destroyedMatch && !record.databaseMatchFinalized;
         if (record.capture) result.span.push_back(WriteFor(record, confirm ? std::optional{record.won} : std::nullopt));
-        update.attribution = facts;
-        result.publication.updates.push_back(std::move(update));
+        result.updates.push_back({guid, record.sessionGeneration, sessionStartMmr, facts});
 
         if (confirm) result.confirmations.push_back({guid, record.won});
 
@@ -671,9 +646,9 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         chainMmr = resolvedMmr;
     }
 
-    if (coveredCount == pendingGuids.size() && !result.publication.updates.back().inSession &&
+    if (coveredCount == pendingGuids.size() && result.updates.back().sessionGeneration != currentSessionGeneration &&
         oldestRecord.sessionGeneration != (std::numeric_limits<uint64_t>::max)())
-        result.publication.currentSessionSeedMmr = fetchedMmr;
+        result.currentSessionSeedMmr = fetchedMmr;
 
     const bool allPendingCovered = coveredCount >= pendingGuids.size();
     result.allPendingCovered = allPendingCovered;
@@ -699,14 +674,8 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         pendingGuids.erase(pendingGuids.begin(), pendingGuids.begin() + static_cast<std::ptrdiff_t>(coveredCount));
     }
 
-    result.publication.shouldUpdatePreMatchSnapshots =
-        (allPendingCovered && fetchedMatches >= 0 && inMatch && !matchFinalized && req.primaryId == myPrimaryId);
-    if (result.publication.shouldUpdatePreMatchSnapshots) {
-        result.publication.protectedSnapshotGuids = m_completedPostMatchGuids;
-        for (const auto& [guid, record] : m_postMatchRecordsByGuid) {
-            result.publication.protectedSnapshotGuids.insert(guid);
-        }
-    }
+    result.shouldUpdatePreMatchSnapshot =
+        allPendingCovered && inMatch && !matchFinalized && req.primaryId == myPrimaryId;
     result.applied = true;
     return result;
 }
@@ -714,8 +683,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMRRequest& req,
                                                                        int baselineMmr,
                                                                        int fetchedMmr,
-                                                                       int,
-                                                                       const std::vector<float>& historyY,
+                                                                       std::span<const float> rawTail,
                                                                        int sessionInitialMmr) {
     ProvisionalResult result;
     if (req.matchGuid.empty() || req.playlist.empty()) return result;
@@ -724,7 +692,6 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     if (recordIt == m_postMatchRecordsByGuid.end()) return result;
     auto& record = recordIt->second;
 
-    if (record.graphPointAppended) return result;
     if (record.preMatchMmrIsPlaylistSpecific && record.preMatchMmr > 0) {
         baselineMmr = record.preMatchMmr;
     }
@@ -735,8 +702,8 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
             : 0;
     bool canApplyResultDirection =
         record.resultKnown && record.preMatchMmrIsPlaylistSpecific && baselineMmr > 0;
-    if (!historyY.empty()) {
-        const int historyMmr = static_cast<int>(std::lround(historyY.back()));
+    if (!rawTail.empty()) {
+        const int historyMmr = static_cast<int>(std::lround(rawTail.back()));
         if (historyMmr > 0) {
             baselineMmr = historyMmr;
             canApplyResultDirection = true;
@@ -748,24 +715,17 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     }
     if (!canApplyResultDirection && fetchedMmr > 0) baselineMmr = fetchedMmr;
     const int provisionalMmr = canApplyResultDirection
-                                   ? EstimatePostMatchMmr(baselineMmr, record.won, historyY)
+                                   ? EstimatePostMatchMmr(baselineMmr, record.won, rawTail)
                                    : baselineMmr;
     if (provisionalMmr <= 0) return result;
 
-    record.graphPointAppended = true;
-
-    result.publication.primaryId = req.primaryId;
-    result.publication.playlist = req.playlist;
-    result.publication.matchGuid = req.matchGuid;
-    result.publication.sessionGeneration = record.sessionGeneration;
-    result.publication.provisionalMmr = provisionalMmr;
-    result.publication.sessionStartMmr = sessionStartMmr;
-    result.publication.matchesPlayed = record.preMatchMatchesPlayed;
-    result.publication.won = record.won;
-    result.publication.outcomePending = record.destroyedMatch && !record.databaseMatchFinalized;
-
-    if (!record.destroyedMatch || record.databaseMatchFinalized) {
+    result.openingMmr = sessionStartMmr;
+    result.capturedCount = record.preMatchMatchesPlayed;
+    if (record.destroyedMatch && !record.databaseMatchFinalized) {
+        result.unresolvedMmr = provisionalMmr;
+    } else {
         record.attribution.post = Estimated(provisionalMmr);
+        result.attribution = record.attribution;
         if (record.capture) result.pendingWrite = WriteFor(record);
     }
     result.applied = true;

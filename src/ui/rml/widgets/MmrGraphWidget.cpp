@@ -28,10 +28,14 @@ namespace {
         std::string playlist;
         std::span<const float> ratings;
         std::span<const int64_t> times;
-        const std::vector<bool>* estimated = nullptr;
+        const std::vector<bool>* lifetimeEstimated = nullptr;
         const RmlRenderSnapshot::PlaylistGraph* session = nullptr;
         const LifetimeMmrSeries* lifetime = nullptr;
         float baseline = -1.0f;
+
+        size_t Count() const {
+            return session ? session->visible.size() : ratings.size();
+        }
     };
 
     GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, const std::shared_ptr<UiState>& state) {
@@ -42,18 +46,14 @@ namespace {
                 data.lifetime = lifetime.get();
                 data.ratings = lifetime->ratings;
                 data.times = lifetime->timestamps;
-                data.estimated = &lifetime->estimated;
+                data.lifetimeEstimated = &lifetime->estimated;
                 if (!data.ratings.empty()) data.baseline = data.ratings.front();
             }
         } else {
             const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
             data.playlist = MmrCategoryToString(category);
-            if (auto it = snap.playlistGraphs.find(data.playlist); it != snap.playlistGraphs.end()) {
-                data.session = &it->second;
-                data.ratings = it->second.samples;
-                data.estimated = &it->second.estimated;
-                data.baseline = it->second.baseline;
-            }
+            data.session = snap.FindPlaylistGraph(data.playlist);
+            if (data.session) data.baseline = static_cast<float>(data.session->OpeningMmr());
         }
         return data;
     }
@@ -74,7 +74,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
     const auto category = state ? state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
     const auto series = ResolveGraphSeries(snap, state);
     const int offset = state ? state->ui.graphOffset : 0;
-    const auto window = ComputeGraphWindow(static_cast<int>(series.ratings.size()), offset, kVisibleGraphMatches);
+    const auto window = ComputeGraphWindow(static_cast<int>(series.Count()), offset, kVisibleGraphMatches);
     const auto rankTable = RankTiers::RankThresholdsForPlaylist(series.playlist);
 
     std::ostringstream header;
@@ -102,21 +102,24 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
         return empty.str();
     }
 
-    const auto windowRatings = series.ratings.subspan(window.firstIndex, window.count);
     float baseline = series.baseline;
-    if (snap.showLifetimeGraph && !windowRatings.empty()) {
-        baseline = windowRatings.front();
-    }
+    if (series.lifetime) baseline = series.ratings[window.firstIndex];
     const bool hasBaseline = baseline > 0.0f;
     // A session graph starts at the rating from before the first match, so a
     // single game still draws a line from where the session began.
-    const bool openingInSamples = series.session && series.session->openingInSamples;
+    const bool openingInSamples = series.session && series.session->OpeningInRawSamples();
     const bool sessionStart = !snap.showLifetimeGraph && hasBaseline && window.firstIndex == 0 && !openingInSamples;
     std::array<float, kVisibleGraphMatches + 1> plotStorage;
     const size_t firstMatch = sessionStart ? 1 : 0;
     if (sessionStart) plotStorage[0] = baseline;
-    std::copy(windowRatings.begin(), windowRatings.end(), plotStorage.begin() + firstMatch);
-    const std::span<const float> plotted(plotStorage.data(), windowRatings.size() + firstMatch);
+    if (series.session) {
+        for (int i = 0; i < window.count; ++i)
+            plotStorage[firstMatch + i] = static_cast<float>(series.session->VisibleAt(window.firstIndex + i).mmr);
+    } else {
+        const auto values = series.ratings.subspan(window.firstIndex, window.count);
+        std::copy(values.begin(), values.end(), plotStorage.begin() + firstMatch);
+    }
+    const std::span<const float> plotted(plotStorage.data(), window.count + firstMatch);
 
     float minV = *std::min_element(plotted.begin(), plotted.end());
     float maxV = *std::max_element(plotted.begin(), plotted.end());
@@ -230,8 +233,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             return at < series.lifetime->breakBefore.size() && series.lifetime->breakBefore[at];
         }
         return series.session && index >= firstMatch &&
-               series.session->breakBefore.size() > window.firstIndex + index - firstMatch &&
-               series.session->breakBefore[window.firstIndex + index - firstMatch];
+               series.session->visible[window.firstIndex + index - firstMatch].breakBefore;
     };
     for (size_t first = 0; first < plotted.size();) {
         size_t end = first + 1;
@@ -286,9 +288,10 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
                                 series.lifetime->statuses[timeIdx] == HistoryRatingStatus::Legacy;
             std::optional<int> delta;
             bool estimatedDelta = false;
-            if (series.session) {
-                if (timeIdx < series.session->matchDelta.size()) delta = series.session->matchDelta[timeIdx];
-                estimatedDelta = timeIdx < series.session->deltaEstimated.size() && series.session->deltaEstimated[timeIdx];
+            const auto* sample = series.session ? &series.session->VisibleAt(timeIdx) : nullptr;
+            if (sample) {
+                delta = sample->matchDelta;
+                estimatedDelta = sample->deltaEstimated;
             } else if (series.lifetime && timeIdx < series.lifetime->deltas.size()) {
                 delta = series.lifetime->deltas[timeIdx].value;
                 estimatedDelta = series.lifetime->deltas[timeIdx].status == HistoryRatingStatus::Estimated;
@@ -300,13 +303,12 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
             } else {
                 cls = " neutral";
             }
-            const size_t estIdx = static_cast<size_t>(window.firstIndex) + valueIndex;
             if (legacy) {
                 tip += " \xC2\xB7 Recorded by older versions";
-            } else if (series.estimated && estIdx < series.estimated->size() && (*series.estimated)[estIdx]) {
+            } else if (sample ? sample->valueEstimated
+                              : series.lifetimeEstimated && timeIdx < series.lifetimeEstimated->size() && (*series.lifetimeEstimated)[timeIdx]) {
                 cls += " estimated";
-                const bool covered = series.session && estIdx < series.session->covered.size() && series.session->covered[estIdx];
-                tip += !series.session || covered ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 estimated MMR, awaiting confirmation";
+                tip += !sample || sample->trackerCovered ? " \xC2\xB7 estimated MMR" : " \xC2\xB7 estimated MMR, awaiting confirmation";
             }
         }
         const float x = xPct(i);
@@ -339,7 +341,7 @@ std::string RenderMmrGraphImpl(bool showCategoryBadge, bool showPanControls, con
 std::string RmlUiController::RenderGraphPanControls() const {
     const auto series = ResolveGraphSeries(m_snap, m_state);
     const int offset = m_state ? m_state->ui.graphOffset : 0;
-    return RenderGraphPanControlsImpl(ComputeGraphWindow(static_cast<int>(series.ratings.size()), offset, kVisibleGraphMatches));
+    return RenderGraphPanControlsImpl(ComputeGraphWindow(static_cast<int>(series.Count()), offset, kVisibleGraphMatches));
 }
 
 std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPanControls, float height) {
@@ -348,11 +350,7 @@ std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPan
 
 void RmlUiController::PanGraph(int direction) {
     if (!m_state || direction == 0) return;
-    size_t sampleCount = m_snap.showLifetimeGraph && m_snap.lifetimeMmr.value ? m_snap.lifetimeMmr.value->ratings.size() : 0;
-    if (!m_snap.showLifetimeGraph) {
-        const auto playlist = MmrCategoryToString(m_state->ui.graphMmrCategory);
-        if (const auto it = m_snap.playlistGraphs.find(playlist); it != m_snap.playlistGraphs.end()) sampleCount = it->second.samples.size();
-    }
+    const auto sampleCount = ResolveGraphSeries(m_snap, m_state).Count();
     const int total = static_cast<int>(sampleCount);
     if (total <= kVisibleGraphMatches) return;
     constexpr int step = 5;

@@ -64,20 +64,6 @@ struct SessionTotals {
     bool operator==(const SessionTotals&) const = default;
 };
 
-struct SessionMmrPoint {
-    std::string matchGuid;
-    size_t historyIndex = 0;
-    int mmr = 0;
-    int trackerMatchesPlayed = -1;
-    bool trackerCovered = false;
-    bool valueEstimated = true;
-    std::optional<int> matchDelta;
-    bool deltaEstimated = false;
-    std::optional<std::string> segment;
-    std::optional<int64_t> ordinal;
-    bool outcomePending = false;
-};
-
 struct LocalPreMatchMmrSnapshot {
     std::map<std::string, int> playlistMmrs;
     std::map<std::string, int> playlistMatches;
@@ -109,20 +95,6 @@ struct SessionMatchSummary {
     HistoryRatingStatus mmrDeltaStatus = HistoryRatingStatus::Unknown;
     int64_t endedAtUnixMs = 0;
     std::optional<database::repository::MatchRatingAttribution> nativeRating;
-};
-
-struct PlaylistMmrHistory {
-    std::vector<float> samples;
-    std::vector<SessionMmrPoint> matches;
-    std::optional<int> initialMmr;
-
-    bool RecordMatchPoint(SessionMmrPoint point, int sessionStartMmr);
-};
-
-struct AccountMmrHistory {
-    std::map<std::string, PlaylistMmrHistory> playlists;
-
-    const PlaylistMmrHistory* FindPlaylist(const std::string& playlist) const;
 };
 
 inline constexpr int kPreviousGamesDefaultLimit = 20;

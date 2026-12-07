@@ -417,7 +417,8 @@ namespace {
 }
 
 namespace {
-    void SeedGraph(UiState& state, const std::string& playlist, std::vector<float> points, int rosterMmr, const std::string& rosterTier) {
+    void SeedGraph(UiState& state, const std::string& playlist, std::vector<float> points, int rosterMmr,
+                   const std::string& rosterTier, int opening = 0) {
         LiveMatchStoreTestAccess::Update(*state.liveMatch, [&](MatchState& ms) {
             ms.myPrimaryId = kSelfId;
             PlayerData self;
@@ -428,9 +429,8 @@ namespace {
             if (rosterMmr > 0) self.playlists[playlist] = rosterMmr;
             if (!rosterTier.empty()) self.playlistTiers[playlist] = rosterTier;
             ms.roster[kSelfId] = self;
-        });
-        SeedSessionMmr(state, [&](auto& history) {
-            if (!points.empty()) history.playlists[playlist].samples = std::move(points);
+            ms.mmrOwnerPrimaryId = kSelfId;
+            SeedGraphFixtureSeries(ms, kSelfId, playlist, points, opening);
         });
     }
 }

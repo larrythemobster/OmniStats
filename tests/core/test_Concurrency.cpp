@@ -21,20 +21,29 @@ TEST(LiveMatchStoreTest, SessionMmrSnapshotKeepsItsSeriesAndTotalsAcrossIdentity
         return ProfileResult{MMRRequest{.primaryId = "player"}, std::move(result)};
     };
     core.Process({profile(1200), SessionTimestamp::Now()});
+    const auto seeded = state.liveMatch->GetSnapshot()->sessionGraph;
     core.Process({profile(1210), SessionTimestamp::Now()});
     const auto previous = state.liveMatch->GetSnapshot();
+    core.Process({TelemetryEvents::MatchCreatedEvent{"graph-independent-match"}, SessionTimestamp::Now()});
+    EXPECT_EQ(state.liveMatch->GetSnapshot()->sessionGraph, seeded);
     core.Process({SelectIdentity{"other"}, SessionTimestamp::Now()});
     const auto current = state.liveMatch->GetSnapshot();
-    EXPECT_TRUE(before->sessionMmr->playlists.empty());
+    EXPECT_TRUE(before->sessionGraph->accounts.empty());
     EXPECT_EQ(previous->myPrimaryId, "player");
-    EXPECT_EQ(previous->sessionMmr->mmrOwnerPrimaryId, "player");
-    EXPECT_EQ(previous->sessionMmr->playlists.at("2v2").samples, (std::vector<float>{1200.0f}));
+    EXPECT_EQ(previous->sessionGraph->mmrOwnerPrimaryId, "player");
+    EXPECT_EQ(previous->sessionGraph, seeded);
+    const auto* original = seeded->FindPlaylist("2v2");
+    ASSERT_NE(original, nullptr);
+    ASSERT_EQ(original->raw.size(), 1u);
+    EXPECT_EQ(original->raw.front().mmr, 1200);
     EXPECT_EQ(previous->roster.at("player").playlists.at("2v2"), 1210);
     ASSERT_TRUE(previous->sessionTotals.rating);
     EXPECT_EQ(previous->sessionTotals.rating->ranked.status, SessionRating::Status::NoRatedMatches);
     EXPECT_EQ(current->myPrimaryId, "other");
-    EXPECT_EQ(current->sessionMmr->mmrOwnerPrimaryId, "other");
-    EXPECT_TRUE(current->sessionMmr->playlists.empty());
+    EXPECT_EQ(current->sessionGraph->mmrOwnerPrimaryId, "other");
+    EXPECT_EQ(current->sessionGraph->Owner(), nullptr);
+    ASSERT_NE(current->sessionGraph->FindAccount("player"), nullptr);
+    EXPECT_EQ(current->sessionGraph->FindAccount("player")->FindPlaylist("2v2"), original);
     EXPECT_TRUE(current->sessionTotals.mmrChangeByPlaylist.empty());
 }
 

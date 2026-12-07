@@ -317,9 +317,8 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     auto state = std::make_shared<UiState>();
     const auto appendGame = [&](const std::string& guid, int rating, int delta, int ordinal) {
         LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
-            match.mmrHistory.playlists["2v2"].RecordMatchPoint(
-                {.matchGuid = guid, .mmr = rating, .trackerCovered = true, .valueEstimated = false, .matchDelta = delta, .segment = "segment", .ordinal = ordinal}, 1000);
-            match.PublishMmrHistory();
+            match.mmrOwnerPrimaryId = kSelfId;
+            AddGraphFixtureMatch(match, kSelfId, "2v2", guid, rating, ordinal, delta, 1000);
         });
     };
     appendGame("a", 1009, 9, 1);
@@ -378,9 +377,8 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     std::vector<float> ratings;
     for (int i = 0; i < 40; ++i)
         ratings.push_back(800.0f + i * 2.0f);
-    SeedGraph(*state, "casual", std::move(ratings), 878, "");
+    SeedGraph(*state, "casual", std::move(ratings), 878, "", 100);
     state->ui.SelectGraphCategory(MmrCategory::Casual, 0);
-    SeedSessionMmr(*state, [](auto& history) { history.playlists["casual"].initialMmr = 100; });
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1000, 1.0f));
     controller.Update(Config::Read());
@@ -438,8 +436,10 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllo
         ASSERT_TRUE(db->Initialize(":memory:"));
         const int ratings[] = {1500, 1510};
         SeedLifetimeGraph(*db, ratings);
-        SeedSessionMmr(*state, [](auto& history) {
-            history.playlists["2v2"].samples = {1200.0f, 1210.0f};
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+            match.mmrOwnerPrimaryId = match.myPrimaryId;
+            const float values[] = {1200.0f, 1210.0f};
+            SeedGraphFixtureSeries(match, match.myPrimaryId, "2v2", values);
         });
         RmlUiController controller(state, db);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
@@ -536,8 +536,8 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
         {"long-session", {1190.0f, 1200.0f, 1191.0f, 1204.0f, 1217.0f, 1205.0f, 1216.0f, 1225.0f, 1237.0f, 1228.0f, 1238.0f, 1250.0f, 1262.0f, 1251.0f, 1263.0f, 1275.0f, 1287.0f, 1277.0f, 1289.0f, 1301.0f, 1314.0f, 1303.0f, 1315.0f, 1326.0f, 1338.0f}}};
     for (const auto& [name, ratings] : examples) {
         SCOPED_TRACE(name);
-        SeedGraph(*state, "2v2", ratings, static_cast<int>(ratings.back()), "");
-        SeedSessionMmr(*state, [&](auto& history) { history.playlists["2v2"].initialMmr = static_cast<int>(ratings.front()) - 10; });
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.StartNewSession(1700000000); });
+        SeedGraph(*state, "2v2", ratings, static_cast<int>(ratings.back()), "", static_cast<int>(ratings.front()) - 10);
         controller.Update(config, true);
         auto* root = OverlayRoot(controller);
         root->SetInnerRML("<div id='rank-graph-preview' class='card' style='position:absolute;left:20dp;top:20dp;width:390dp;padding:12dp'>"
@@ -652,7 +652,10 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
     EXPECT_NEAR(placement->height, 420.0f, 2.0f);
     ASSERT_NE(graph(), nullptr);
     EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
-    SeedGraph(*state, "2v2", {1180.0f, 1190.0f, 1200.0f, 1210.0f}, 1210, "Champion II Div I");
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.roster.at(kSelfId).playlists.at("2v2") = 1210;
+        AddGraphFixtureMatch(match, kSelfId, "2v2", "graph-refresh", 1210, 4);
+    });
     controller.Update(Config::Read());
     controller.Render();
     EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
@@ -684,18 +687,19 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
     auto state = std::make_shared<UiState>();
     Config::Update([](ConfigData& c) { c.last_primary_id = "Steam|A"; }, false);
     LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
-    SeedSessionMmr(*state, [](auto& h) {
-        h.SelectMmrOwner("Steam|A");
-        h.playlists["2v2"].samples = {1000.0f, 1010.0f};
-        h.SelectMmrOwner("Steam|B");
-        h.playlists["2v2"].samples = {1500.0f, 1510.0f};
-        h.SelectMmrOwner("Steam|A");
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.mmrOwnerPrimaryId = "Steam|A";
+        const float local[] = {1000.0f, 1010.0f};
+        const float other[] = {1500.0f, 1510.0f};
+        SeedGraphFixtureSeries(match, "Steam|A", "2v2", local);
+        SeedGraphFixtureSeries(match, "Steam|B", "2v2", other);
     });
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     auto& lifetime = db->LifetimeMmrModel();
     RmlUiController controller(state, db);
     controller.Update(Config::Read());
+    const auto graph = Snapshot(controller).sessionGraph;
     EXPECT_EQ(lifetime.ObservedKey(), LifetimeMmrKey({"Steam|A", "2v2"}));
     state->ui.graphAccount = "Steam|B";
     state->ui.showLifetimeGraph = true;
@@ -707,6 +711,7 @@ TEST_F(RmlUiControllerStateTest, ViewingGraphAccountDoesNotChangeRecordingIdenti
     EXPECT_TRUE(Snapshot(controller).showLifetimeGraph);
     state->ui.showLifetimeGraph = false;
     controller.Update(Config::Read());
+    EXPECT_EQ(Snapshot(controller).sessionGraph, graph);
     EXPECT_NE(RenderGraph(controller).find("1510 MMR"), std::string::npos);
     EXPECT_EQ(RenderGraph(controller).find("1010 MMR"), std::string::npos);
     state->ui.graphAccount.clear();

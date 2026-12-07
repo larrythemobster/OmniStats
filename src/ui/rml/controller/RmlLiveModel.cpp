@@ -72,7 +72,7 @@ namespace {
 LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config) {
     const auto& match = snapshot.currentMatch;
     const auto& session = snapshot.sessionTotals;
-    const int sessionMmr = static_cast<int>(std::lround(session.totalMmrChange));
+    const int ratingChange = static_cast<int>(std::lround(session.totalMmrChange));
     const float gp = session.teamGoals > 0
                          ? 100.0f * static_cast<float>(session.goalParticipations) / static_cast<float>(session.teamGoals)
                          : 0.0f;
@@ -107,11 +107,11 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
     if (session.rating && !session.rating->ranked.value) {
         v.session_mmr = "--";
     } else {
-        v.session_mmr = (sessionMmr >= 0 ? "+" : "") + std::to_string(sessionMmr);
+        v.session_mmr = (ratingChange >= 0 ? "+" : "") + std::to_string(ratingChange);
         if (session.rating && session.rating->ranked.status == SessionRating::Status::Partial)
             v.session_mmr += " (partial)";
-        v.session_mmr_tone = sessionMmr > 0 ? 1 : sessionMmr < 0 ? -1
-                                                                 : 0;
+        v.session_mmr_tone = ratingChange > 0 ? 1 : ratingChange < 0 ? -1
+                                                                     : 0;
     }
     v.session_net = std::to_string(session.wins - session.losses);
 

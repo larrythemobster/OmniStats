@@ -478,7 +478,8 @@ void RmlUiController::SnapshotState() {
     const bool accountChanged = m_snap.myPrimaryId != account;
     if (accountChanged) m_snap.myPrimaryId = account;
 
-    const auto& mmr = *m_snap.live->sessionMmr;
+    const auto& graph = m_snap.live->sessionGraph;
+    const bool projectionChanged = graph != m_snap.sessionGraph;
     database::ReadSnapshot<std::vector<SessionMatchSummary>> recent;
     if (m_dbManager) {
         const int limit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
@@ -504,43 +505,10 @@ void RmlUiController::SnapshotState() {
             }
         }
     }
-    if (graphAccountChanged || mmr.version != m_lastSessionMmrVersion) {
-        m_lastSessionMmrVersion = mmr.version;
+    if (graphAccountChanged || projectionChanged) {
+        m_snap.sessionGraph = graph;
+        m_snap.graphSeries = graph->SelectAccount(graphAccount);
         ++m_lastHistoryVersion;
-        m_snap.playlistGraphs.clear();
-        const auto* graphHistory = graphAccount.empty() ? &mmr : (!mmr.mmrOwnerPrimaryId.empty() ? mmr.FindAccountHistory(graphAccount) : nullptr);
-        if (graphHistory) {
-            for (const auto& [playlist, history] : graphHistory->playlists) {
-                auto& graph = m_snap.playlistGraphs[playlist];
-                graph.baseline = static_cast<float>(history.initialMmr.value_or(-1));
-                graph.openingInSamples = history.initialMmr && !history.samples.empty() &&
-                                         history.samples.front() == graph.baseline &&
-                                         (history.matches.empty() || history.matches.front().historyIndex != 0);
-                graph.samples.reserve(history.samples.size());
-                auto next = history.matches.begin();
-                const SessionMmrPoint* previous = nullptr;
-                bool gap = false;
-                for (size_t i = 0; i < history.samples.size(); ++i) {
-                    const auto* point = next != history.matches.end() && next->historyIndex == i ? &*next++ : nullptr;
-                    if (point && point->outcomePending) {
-                        gap = true;
-                        continue;
-                    }
-                    graph.samples.push_back(history.samples[i]);
-                    graph.estimated.push_back(point && point->valueEstimated);
-                    graph.covered.push_back(point && point->trackerCovered);
-                    graph.matchDelta.push_back(point ? point->matchDelta : std::nullopt);
-                    graph.deltaEstimated.push_back(point && point->deltaEstimated);
-                    const bool broken = gap || (point && (previous
-                                                              ? !point->ordinal || !previous->ordinal || point->segment != previous->segment ||
-                                                                    *point->ordinal != *previous->ordinal + 1
-                                                              : !point->matchDelta || point->mmr - *point->matchDelta != graph.baseline));
-                    graph.breakBefore.push_back(broken);
-                    previous = point;
-                    gap = false;
-                }
-            }
-        }
     }
     if (m_dbManager) {
         const auto& graphOwner = m_snap.graphAccount.empty() ? account : m_snap.graphAccount;

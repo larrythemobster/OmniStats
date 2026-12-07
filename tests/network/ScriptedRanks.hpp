@@ -100,8 +100,9 @@ class ScriptedRanks {
     std::unordered_map<std::string, MMRRequest> m_requests;
 };
 
-inline std::vector<SessionMmrPoint> PlaylistMatchPoints(const SessionState& state, const std::string& playlist) {
-    const auto snapshot = state.liveMatch->GetSnapshot()->sessionMmr;
-    const auto* history = snapshot->FindPlaylist(playlist);
-    return history ? history->matches : std::vector<SessionMmrPoint>{};
+inline std::vector<GraphSample> PlaylistMatchPoints(const SessionState& state, const std::string& playlist) {
+    const auto snapshot = state.liveMatch->GetSnapshot()->sessionGraph;
+    const auto* series = snapshot->FindPlaylist(playlist);
+    if (!series) return {};
+    return {series->raw.begin() + series->OpeningInRawSamples(), series->raw.end()};
 }
