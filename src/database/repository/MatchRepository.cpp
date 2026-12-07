@@ -393,17 +393,18 @@ namespace database::repository {
                 stmtPlayers.Bind(2, p.primaryId);
                 stmtPlayers.Bind(3, p.name);
                 stmtPlayers.Bind(4, p.team);
-                int mmrVal = p.mmr;
+                const bool local = !snapshot.myPrimaryId.empty() && p.primaryId == snapshot.myPrimaryId;
+                // Without a rating key the roster value belongs to another playlist, so it is no rating for this match.
+                int mmrVal = mmrKey.empty() && local ? 0 : p.mmr;
                 const auto playlistMmr = p.playlists.find(mmrKey);
                 if (!mmrKey.empty() && playlistMmr != p.playlists.end()) mmrVal = playlistMmr->second;
                 stmtPlayers.Bind(5, mmrVal);
-                const bool mmrEstimated = snapshot.localMmrNeedsReconciliation && p.primaryId == snapshot.myPrimaryId;
+                const bool mmrEstimated = snapshot.localMmrNeedsReconciliation && local;
                 stmtPlayers.Bind(6, mmrEstimated ? 1 : 0);
                 stmtPlayers.Bind(7, isOpponent ? 1 : 0);
                 stmtPlayers.Execute();
 
                 if (!attributions) return;
-                const bool local = !snapshot.myPrimaryId.empty() && p.primaryId == snapshot.myPrimaryId;
                 MatchRatingAttribution row = local && snapshot.localRating
                                                  ? *snapshot.localRating
                                                  : MatchRatingAttribution{.ratingKey = mmrKey};

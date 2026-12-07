@@ -191,6 +191,24 @@ TEST_F(DatabasePlaylistPersistenceTest, UnknownAuthoritativePlaylistIsNotReinfer
     EXPECT_EQ(matches[0].mode, "Unknown Playlist (999)");
 }
 
+TEST_F(DatabasePlaylistPersistenceTest, HonorDuelKeepsNoLocalRatingFromAnotherPlaylist) {
+    const std::string primaryId = "Steam|honor-duel";
+    auto snap = MakeSnapshot("honor-duel-guid", primaryId, 53);
+    AddPlayer(snap, primaryId, 0, 1059, {{"casual", 1059}});
+    AddPlayer(snap, "Steam|opponent", 1, 658);
+
+    db->SaveMatch(snap);
+
+    EXPECT_EQ(ScalarText(db->GetRawDb(), "SELECT gamemode FROM Matches LIMIT 1;"), "casual");
+    EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT mmr FROM MatchPlayers WHERE primary_id = 'Steam|honor-duel';"), 0);
+    EXPECT_EQ(ScalarInt(db->GetRawDb(), "SELECT mmr FROM MatchPlayers WHERE primary_id = 'Steam|opponent';"), 658);
+    const auto matches = ReadStoredRecentMatches(*db, primaryId, 10);
+    ASSERT_EQ(matches.size(), 1u);
+    EXPECT_FALSE(matches[0].ranked);
+    EXPECT_EQ(matches[0].mmr, 0);
+    EXPECT_FALSE(matches[0].mmrDelta);
+}
+
 TEST_F(DatabasePlaylistPersistenceTest, HeatseekerLifetimeHistoryFiltersInsteadOfMixingModes) {
     const std::string primaryId = "Steam|heatseeker-history";
 
