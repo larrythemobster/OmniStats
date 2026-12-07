@@ -257,7 +257,12 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderMatchSummary();
     int64_t MatchSummaryEndMs(int64_t nowMs);
     std::string RenderSessionView();
-    std::string RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode);
+    bool OverlayWidgetEnabled(DashboardLayout::WidgetId widget, bool editMode) const;
+    bool UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
+                           const OverlayLayout::VisibilityState& visibility, int64_t nowMs, bool force);
+    void RefreshOverlayCards(const OverlayLayout::VisibilityState& visibility, int64_t nowMs, bool force);
+    std::string RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode,
+                                       size_t index, const OverlayCardView& card);
     // Overlay key hints (cycle / expand / session) that close the roster block.
     std::string RenderRosterFooter() const;
     std::string RenderOverlayToolbox(bool editMode);
@@ -475,6 +480,7 @@ class RmlUiController final : public Rml::EventListener {
     // Replayed after an overlay DOM rebuild so RmlUi immediately resolves the
     // new hover chain instead of briefly falling back to the arrow cursor.
     bool m_hasPointerPosition = false;
+    bool m_overlayHoverDirty = false;
     int m_lastPointerX = 0;
     int m_lastPointerY = 0;
 

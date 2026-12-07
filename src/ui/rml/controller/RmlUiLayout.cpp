@@ -128,7 +128,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
     case DashboardLayout::WidgetId::SessionStats:
         return RenderSessionStats(true, true);
     case DashboardLayout::WidgetId::MmrGraph: {
-        if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
+        if (dashboard && m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
         std::string controls;
         if (dashboard) {
             const auto graphCategory = m_state ? m_state->ui.graphMmrCategory : MmrCategory::TwoVTwo;
@@ -178,61 +178,90 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
                                R"(<div class='row rank-progress-card-head' data-if='rank_progress.available'><span class='badge'>{{rank_progress.playlist}}</span></div>)") +
                    kRankProgressRml;
         return std::string("<div class='roster-rank-progress' data-if='rank_progress.available'>") + kRankProgressRml + "</div>";
-    case DashboardLayout::WidgetId::Tournaments:
-        return TournamentUi::RenderWidget(m_tournamentService ? *m_tournamentService->Snapshot() : Tournaments::ScheduleSnapshot{}, static_cast<int64_t>(std::time(nullptr)), m_telemetry.get());
+    case DashboardLayout::WidgetId::Tournaments: {
+        static const Tournaments::ScheduleSnapshot empty;
+        const auto snapshot = m_tournamentService ? m_tournamentService->Snapshot() : nullptr;
+        return TournamentUi::RenderWidget(snapshot ? *snapshot : empty, static_cast<int64_t>(std::time(nullptr)),
+                                          dashboard ? m_telemetry.get() : nullptr);
+    }
     }
     return {};
 }
 
-std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode) {
+bool RmlUiController::OverlayWidgetEnabled(DashboardLayout::WidgetId widget, bool editMode) const {
+    return editMode || (WidgetSettings::Enabled(m_config, widget, false) &&
+                        (widget != DashboardLayout::WidgetId::Tournaments ||
+                         (m_accountClient && m_accountClient->IsSignedIn())));
+}
+
+bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
+                                        const OverlayLayout::VisibilityState& state, int64_t nowMs, bool force) {
+    using Id = DashboardLayout::WidgetId;
     const bool settingsOpen = m_state && m_state->ui.showMenu;
     const bool expanded = m_state && m_state->ui.h2hExpanded;
-    const int64_t nowMs = SteadyNowMs();
-    const OverlayLayout::VisibilityState visState =
-        OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode);
-    const bool replayHidden = container.visibility.hideDuringReplay && visState.inReplay;
-    auto visible = [&](DashboardLayout::WidgetId widget) {
-        if (editMode) return true;
-        if (!WidgetSettings::Enabled(m_config, widget, false)) return false;
-        if (widget == DashboardLayout::WidgetId::Tournaments && (!m_config.show_tournaments || !m_accountClient || !m_accountClient->IsSignedIn())) return false;
-        if (settingsOpen) return true;
+    const auto isVisible = [&](Id widget) {
+        if (!OverlayWidgetEnabled(widget, state.editMode)) return false;
+        if (state.editMode || settingsOpen) return true;
 
         const auto vis = OverlayLayout::GetWidgetVisibility(m_config.overlay_layout, widget);
-        const bool widgetVisible = OverlayLayout::IsVisibilityActive(vis, visState, nowMs);
-
-        switch (widget) {
-        case DashboardLayout::WidgetId::LiveRoster:
-        case DashboardLayout::WidgetId::MmrGraph:
-        case DashboardLayout::WidgetId::SessionStats:
-        case DashboardLayout::WidgetId::Tournaments:
-            return widgetVisible;
-        case DashboardLayout::WidgetId::LiveMatchStats:
-            return widgetVisible && expanded;
-        case DashboardLayout::WidgetId::StreaksStats:
-            return widgetVisible && m_config.show_streaks_stats;
-        case DashboardLayout::WidgetId::GamemodeBreakdown:
-            return widgetVisible && m_config.show_gamemode_breakdown;
-        case DashboardLayout::WidgetId::LobbyRanks:
-            return widgetVisible && m_config.show_lobby_ranks_overlay;
-        case DashboardLayout::WidgetId::DemoTracker:
-            if (!m_config.show_demo_tracker_overlay) return false;
-            if (replayHidden || (vis.hideDuringReplay && visState.inReplay)) return false;
-            if (vis.mode == OverlayLayout::Visibility::KeyHeld || container.visibility.mode == OverlayLayout::Visibility::KeyHeld) return m_snap.live->inMatch;
-            return widgetVisible;
-        case DashboardLayout::WidgetId::PreviousGames:
-            return widgetVisible && m_config.show_previous_games_summary;
-        case DashboardLayout::WidgetId::RankProgress:
-            return widgetVisible && m_config.show_rank_progress;
+        if (widget == Id::DemoTracker) {
+            if (state.inReplay && (vis.hideDuringReplay || container.visibility.hideDuringReplay)) return false;
+            if (vis.mode == OverlayLayout::Visibility::KeyHeld || container.visibility.mode == OverlayLayout::Visibility::KeyHeld)
+                return state.inMatch;
         }
-        return false;
+        return (widget != Id::LiveMatchStats || expanded) && OverlayLayout::IsVisibilityActive(vis, state, nowMs);
     };
-    std::vector<DashboardLayout::WidgetId> widgets;
-    for (auto widget : container.widgets)
-        if (visible(widget)) widgets.push_back(widget);
-    if (widgets.empty()) return {};
 
-    OverlayLayout::ContainerConfig visibleContainer = container;
-    visibleContainer.widgets = widgets;
+    const size_t size = container.widgets.size();
+    card.widgets.resize(size);
+    bool changed = force;
+    size_t count = 0;
+    size_t first = size;
+    size_t previous = size;
+    size_t footer = size;
+    for (size_t i = 0; i < size; ++i) {
+        const Id widget = container.widgets[i];
+        const bool visible = isVisible(widget);
+        if (visible && (force || !card.widgets[i].visible) && m_context && m_telemetry) {
+            using Milestone = TelemetryManager::Milestone;
+            if (widget == Id::MmrGraph) {
+                m_telemetry->RecordMilestone(Milestone::MmrGraphView);
+            } else if (widget == Id::Tournaments && m_tournamentService && !m_telemetry->HasMilestone(Milestone::TournamentsView)) {
+                using Tournaments::ScheduleStatus;
+                const auto schedule = m_tournamentService->Snapshot();
+                if ((schedule->status == ScheduleStatus::Ready || schedule->status == ScheduleStatus::Loading) &&
+                    Tournaments::NextEvent(schedule->slots, static_cast<int64_t>(std::time(nullptr)), false))
+                    m_telemetry->RecordMilestone(Milestone::TournamentsView);
+            }
+        }
+        if (card.widgets[i].visible != visible) {
+            card.widgets[i].visible = visible;
+            changed = true;
+        }
+        if (!visible) continue;
+        if (count++ == 0) first = i;
+        if (widget == Id::LiveRoster ||
+            (!state.editMode && widget == Id::RankProgress && previous != size && container.widgets[previous] == Id::LiveRoster))
+            footer = i;
+        previous = i;
+    }
+    if (!changed) return false;
+
+    card.visible = count != 0;
+    card.multiple = count > 1;
+    for (size_t i = 0; i < size; ++i) {
+        card.widgets[i].first = i == first;
+        card.widgets[i].roster_footer = i == footer;
+    }
+    if (!card.visible) return true;
+
+    OverlayLayout::ContainerConfig visibleContainer;
+    visibleContainer.w = container.w;
+    visibleContainer.h = container.h;
+    auto& widgets = visibleContainer.widgets;
+    widgets.reserve(count);
+    for (size_t i = 0; i < size; ++i)
+        if (card.widgets[i].visible) widgets.push_back(container.widgets[i]);
     const auto [minW, minH] = OverlayContainerMinSize(visibleContainer, m_dpiScale, &m_config);
     const auto [w, h] = OverlayContainerSize(visibleContainer, m_dpiScale, &m_config);
     const auto lobby = DashboardLayout::WidgetId::LobbyRanks;
@@ -274,7 +303,42 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     float y = container.y;
     const float visibleHeight = std::min(h, minH);
     if (y + visibleHeight > static_cast<float>(m_height)) y = std::max(0.0f, static_cast<float>(m_height) - visibleHeight);
-    const auto toDp = [rmlScale](float pixels) { return pixels / std::max(rmlScale, 0.5f); };
+    const auto toDp = [rmlScale](float pixels) {
+        std::ostringstream css;
+        css << pixels / std::max(rmlScale, 0.5f) << "dp";
+        return std::move(css).str();
+    };
+    card.left = toDp(x);
+    card.top = toDp(y);
+    card.width = toDp(w);
+    return true;
+}
+
+void RmlUiController::RefreshOverlayCards(const OverlayLayout::VisibilityState& visibility, int64_t nowMs, bool force) {
+    const auto& containers = m_config.overlay_layout.containers;
+    auto& cards = m_liveModel.OverlayCards();
+    cards.resize(containers.size());
+    bool changed = false;
+    for (size_t i = 0; i < containers.size(); ++i)
+        changed |= UpdateOverlayCard(cards[i], containers[i], visibility, nowMs, force);
+    if (changed) {
+        m_liveModel.DirtyOverlayCards();
+        m_overlayHoverDirty = !force;
+        m_renderDirty = true;
+    }
+    if (m_liveModel.SetOverlayExpanded(m_state && m_state->ui.h2hExpanded)) m_renderDirty = true;
+}
+
+std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode,
+                                                    size_t index, const OverlayCardView& card) {
+    using Id = DashboardLayout::WidgetId;
+    const auto enabled = [&](Id widget) { return OverlayWidgetEnabled(widget, editMode); };
+    const auto enabledCount = std::count_if(container.widgets.begin(), container.widgets.end(), enabled);
+    if (enabledCount == 0) return {};
+
+    const bool settingsOpen = m_state && m_state->ui.showMenu;
+    const std::string binding = "overlay_cards[" + std::to_string(index) + "]";
+    const bool containsRoster = std::find(container.widgets.begin(), container.widgets.end(), Id::LiveRoster) != container.widgets.end();
 
     std::ostringstream out;
     out << "<div class='card overlay-card";
@@ -282,30 +346,34 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     if (editMode) out << " overlay-edit";
     out << "' data-container='" << Escape(container.id) << "'";
     if (settingsOpen || editMode) out << " data-action='overlay-drag'";
-    out << " style='left:" << toDp(x) << "dp;top:" << toDp(y) << "dp;width:" << toDp(w) << "dp;'>";
-    for (size_t i = 0; i < widgets.size(); ++i) {
-        const auto widget = widgets[i];
-        out << "<div class='card-text-" << m_config.CardTextPercent(widget) << "'>";
-        if (editMode && widgets.size() > 1) {
-            out << "<div class='row overlay-widget-title overlay-widget-handle' data-action='overlay-widget-drag' data-container='" << Escape(container.id)
-                << "' data-widget='" << WidgetDomId(widget) << "' style='margin-top:" << (i ? 8 : 2) << "dp'>"
-                << "<span class='grow'>" << Escape(DashboardLayout::GetWidgetDisplayName(widget)) << "</span>"
-                << "<span class='undock-hint'>Drag to undock</span></div>";
-        } else if (widgets.size() > 1 && widget != DashboardLayout::WidgetId::PreviousGames && widget != DashboardLayout::WidgetId::RankProgress && widget != DashboardLayout::WidgetId::Tournaments) {
-            out << "<div class='overlay-widget-title' style='margin-top:" << (i ? 8 : 2) << "dp'>" << Escape(DashboardLayout::GetWidgetDisplayName(widget)) << "</div>";
+    out << " style='left:" << card.left << ";top:" << card.top << ";width:" << card.width << ";'"
+        << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'"
+        << " data-style-top='" << binding << ".top' data-style-width='" << binding << ".width'>";
+    for (size_t i = 0; i < container.widgets.size(); ++i) {
+        const Id widget = container.widgets[i];
+        if (!enabled(widget)) continue;
+        const std::string widgetBinding = binding + ".widgets[" + std::to_string(i) + "]";
+        out << "<div class='card-text-" << m_config.CardTextPercent(widget) << "' data-if='" << widgetBinding << ".visible'>";
+        if (enabledCount > 1 &&
+            (editMode || (widget != Id::PreviousGames && widget != Id::RankProgress && widget != Id::Tournaments))) {
+            out << "<div class='" << (editMode ? "row overlay-widget-title overlay-widget-handle" : "overlay-widget-title") << "'";
+            if (editMode) {
+                out << " data-action='overlay-widget-drag' data-container='" << Escape(container.id)
+                    << "' data-widget='" << WidgetDomId(widget) << "'";
+            }
+            out << " data-if='" << binding << ".multiple' data-style-margin-top=\"" << widgetBinding
+                << ".first ? '2dp' : '8dp'\">";
+            if (editMode) out << "<span class='grow'>";
+            out << Escape(DashboardLayout::GetWidgetDisplayName(widget));
+            if (editMode) out << "</span><span class='undock-hint'>Drag to undock</span>";
+            out << "</div>";
         }
         out << "<div class='live-widget' data-live-widget='" << WidgetDomId(widget)
             << "' data-live-surface='overlay'>" << RenderWidget(widget, false) << "</div>";
-        // The roster's key hints close the roster block, below a progress bar docked under it.
-        // While positioning, each docked card has its own handle, so the hints stay with the roster.
-        const bool rosterThenProgress = !editMode && widget == DashboardLayout::WidgetId::LiveRoster && i + 1 < widgets.size() &&
-                                        widgets[i + 1] == DashboardLayout::WidgetId::RankProgress;
-        const bool progressAfterRoster = !editMode && widget == DashboardLayout::WidgetId::RankProgress && i > 0 &&
-                                         widgets[i - 1] == DashboardLayout::WidgetId::LiveRoster;
         out << "</div>";
-        if ((widget == DashboardLayout::WidgetId::LiveRoster && !rosterThenProgress) || progressAfterRoster)
-            out << "<div class='card-text-" << m_config.CardTextPercent(DashboardLayout::WidgetId::LiveRoster)
-                << "'>" << RenderRosterFooter() << "</div>";
+        if (widget == Id::LiveRoster || (!editMode && containsRoster && widget == Id::RankProgress))
+            out << "<div class='card-text-" << m_config.CardTextPercent(Id::LiveRoster)
+                << "' data-if='" << widgetBinding << ".roster_footer'>" << RenderRosterFooter() << "</div>";
     }
     if (editMode) out << "<div class='overlay-resize' data-action='overlay-resize' data-container='" << Escape(container.id) << "'></div>";
     out << "</div>";
@@ -317,7 +385,7 @@ std::string RmlUiController::RenderRosterFooter() const {
     const std::string expand = m_config.key_expand > 0 ? GetKeyDisplayName(m_config.key_expand) : "Unbound";
     const std::string session = m_config.key_session > 0 ? GetKeyDisplayName(m_config.key_session) : "Unbound";
     return "<div class='roster-footer'><span><b>" + Escape(cycle) + "</b> cycle MMR</span><span><b>" + Escape(expand) + "</b> " +
-           (m_state && m_state->ui.h2hExpanded ? "shrink" : "expand") + "</span><span><b>" + Escape(session) + "</b> session</span></div>";
+           "{{overlay_expanded ? 'shrink' : 'expand'}}</span><span><b>" + Escape(session) + "</b> session</span></div>";
 }
 
 std::string RmlUiController::RenderOverlayToolbox(bool editMode) {
@@ -377,8 +445,12 @@ void RmlUiController::RebuildOverlay() {
         out << "<div class='live-special' data-live-special='session-view'>" << RenderSessionView() << "</div>";
 
     const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
-    for (const auto& container : m_config.overlay_layout.containers)
-        out << RenderOverlayContainer(container, editMode);
+    const int64_t nowMs = SteadyNowMs();
+    RefreshOverlayCards(OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode), nowMs, true);
+    const auto& containers = m_config.overlay_layout.containers;
+    const auto& cards = m_liveModel.OverlayCards();
+    for (size_t i = 0; i < containers.size(); ++i)
+        out << RenderOverlayContainer(containers[i], editMode, i, cards[i]);
     out << RenderOverlayToolbox(editMode);
     if (editMode) {
         out << "<div id='overlay-snap-x' class='overlay-snap-guide vertical'></div>"

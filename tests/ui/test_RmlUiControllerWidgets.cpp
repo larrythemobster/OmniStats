@@ -729,6 +729,9 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
 }
 
 TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabAndHonorsReplayHide) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.inMatch = true;
@@ -746,22 +749,46 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
         DashboardLayout::WidgetId::StreaksStats,
         DashboardLayout::WidgetId::SessionStats};
     demoContainer.visibility.mode = OverlayLayout::Visibility::KeyHeld;
+    demoContainer.visibility.hideDuringReplay = true;
+    config.overlay_layout.containers = {demoContainer};
+    config.overlay_layout.disabledWidgets.clear();
+    config.overlay_layout.widgetVisibility.clear();
 
     RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(config, true);
 
     // Without Tab held in a match, only DemoTracker renders in the docked container.
-    std::string html = RenderOverlayContainer(controller, demoContainer, false);
-    EXPECT_NE(html.find("data-live-widget='demos'"), std::string::npos);
-    EXPECT_EQ(html.find("data-live-widget='streaks'"), std::string::npos);
-    EXPECT_EQ(html.find("data-live-widget='session'"), std::string::npos);
+    auto* context = RmlContext(controller);
+    context->Update();
+    auto* card = OverlayRoot(controller)->QuerySelector("[data-container='demo_tracker']");
+    ASSERT_NE(card, nullptr);
+    ASSERT_TRUE(card->IsVisible());
+    const float demoWidth = card->GetOffsetWidth();
+    for (const auto* id : {"demos", "streaks", "session"}) {
+        auto* widget = card->QuerySelector(std::string("[data-live-widget='") + id + "']");
+        ASSERT_NE(widget, nullptr);
+        EXPECT_EQ(widget->IsVisible(true), std::string_view(id) == "demos");
+    }
+
+    state->SetOverlayVisible(true);
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='demo_tracker']"), card);
+    EXPECT_GT(card->GetOffsetWidth(), demoWidth);
+
+    state->SetOverlayVisible(false);
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='demo_tracker']"), card);
+    EXPECT_FLOAT_EQ(card->GetOffsetWidth(), demoWidth);
 
     // With hideDuringReplay enabled and inGoalReplay active, DemoTracker also hides.
-    demoContainer.visibility.hideDuringReplay = true;
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.inGoalReplay = true; });
-    controller.Update(config);
-    html = RenderOverlayContainer(controller, demoContainer, false);
-    EXPECT_TRUE(html.empty());
+    controller.Update(config, false);
+    context->Update();
+    ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='demo_tracker']"), card);
+    EXPECT_FALSE(card->IsVisible());
 }
 
 TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurrentMatch) {

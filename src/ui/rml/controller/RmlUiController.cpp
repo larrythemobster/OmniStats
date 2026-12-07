@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "network/api/AccountClient.hpp"
 #include "network/api/RemoteConfig.hpp"
@@ -283,7 +284,7 @@ void RmlUiController::Render() {
         m_document->QuerySelectorAll(labels, ".graph-upgrade-label");
         bool repositioned = false;
         for (auto* label : labels) {
-            if (!label->IsVisible()) continue;
+            if (!label->IsVisible(true)) continue;
             auto* plot = label->GetParentNode();
             auto* divider = plot->QuerySelector(".graph-upgrade-divider");
             if (!divider) continue;
@@ -296,6 +297,13 @@ void RmlUiController::Render() {
             }
         }
         if (repositioned) m_context->Update();
+    }
+    if (std::exchange(m_overlayHoverDirty, false) && m_hasPointerPosition) {
+        m_rebuildingUi = true;
+        m_systemInterface.BeginCursorUpdate();
+        m_context->ProcessMouseMove(m_lastPointerX, m_lastPointerY, 0);
+        m_systemInterface.EndCursorUpdate();
+        m_rebuildingUi = false;
     }
     // GetNextUpdateDelay() is a delay value, not a continuously decreasing
     // timer. Convert it to an absolute deadline immediately after Update().
@@ -594,16 +602,12 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
 
     const int64_t nowMs = SteadyNowMs();
     const bool showMenu = m_state && m_state->ui.showMenu;
-    const bool showOverlay = m_state && m_state->ui.showOverlay;
     const bool showSession = m_state && m_state->ui.showSessionView;
     const int64_t summaryEndMs = MatchSummaryEndMs(nowMs);
     const bool showSummary = summaryEndMs != 0;
     const bool dashboardEdit = m_state && m_state->ui.dashboardLayoutEditMode;
     const bool editMode = dashboardEdit;
-    const bool showGraphView = m_state && m_state->ui.showGraphView;
-    const bool h2hExpanded = m_state && m_state->ui.h2hExpanded;
-    const OverlayLayout::VisibilityState visState =
-        OverlayLayout::SnapshotVisibilityState(*m_snap.live, showOverlay, editMode);
+    const auto visState = OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode);
 
     m_nextVisibilityWakeMs.reset();
     if (!m_config.second_monitor_mode && !showMenu && !editMode) {
@@ -620,28 +624,19 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     // here and must never invalidate a large root. Hash it directly so the 10 Hz
     // reconciliation path does not allocate/build fingerprint strings.
     uint64_t runtimeStructuralHash = kFnvOffset;
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showMenu));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showOverlay));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showSession));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showSummary));
-    if (showSummary && m_state) {
-        HashAppend(runtimeStructuralHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
-    }
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(dashboardEdit));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showGraphView));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(h2hExpanded));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_snap.live->inMatch));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_config.second_monitor_mode));
-    HashAppend(runtimeStructuralHash, static_cast<uint64_t>((m_config.show_tournaments || (editMode && !m_config.second_monitor_mode)) && m_snap.accountSignedIn));
     if (!m_config.second_monitor_mode) {
-        for (const auto& container : m_config.overlay_layout.containers) {
-            for (auto widget : container.widgets) {
-                const auto vis = OverlayLayout::GetWidgetVisibility(m_config.overlay_layout, widget);
-                const bool wVis = OverlayLayout::IsVisibilityActive(vis, visState, nowMs);
-                HashAppend(runtimeStructuralHash, static_cast<uint64_t>(wVis));
-            }
+        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showMenu));
+        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showSession));
+        if (showSession) HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->ui.showGraphView));
+        const bool summaryVisible = showSummary && m_config.show_match_summary;
+        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(summaryVisible));
+        if (summaryVisible && m_state) {
+            HashAppend(runtimeStructuralHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
         }
     }
+    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(dashboardEdit));
+    HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_config.second_monitor_mode));
+    HashAppend(runtimeStructuralHash, static_cast<uint64_t>((m_config.show_tournaments || (editMode && !m_config.second_monitor_mode)) && m_snap.accountSignedIn));
     if (m_state && m_config.second_monitor_mode) {
         HashAppend(runtimeStructuralHash, m_remoteConfig ? m_remoteConfig->Version() : 0);
         const bool updateAvailable = m_state->status->updateAvailable.load(std::memory_order_relaxed);
@@ -727,6 +722,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
 
         m_lastSecondMonitor = m_config.second_monitor_mode;
         m_lastRuntimeStructuralHash = runtimeStructuralHash;
+    } else if (!m_config.second_monitor_mode && !m_onboarding.IsVisible()) {
+        RefreshOverlayCards(visState, nowMs, false);
     }
 
     // Settings has its own narrow invalidation path. It is never tied to
@@ -925,7 +922,7 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
                 cacheIt->second = rml;
                 const bool replay = (id == DashboardLayout::WidgetId::MmrGraph);
                 for (Rml::Element* element : groupIt->second)
-                    SetElementRml(element, rml, replay);
+                    SetElementRml(element, rml, replay && element->IsVisible(true));
             }
         };
 
@@ -952,7 +949,8 @@ void RmlUiController::RefreshLiveUi(bool force, bool allowStructural) {
             m_lastLiveMatchHadOwnGoalsRow = hasOwnGoals;
         }
 
-        if (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged)
+        if (!m_liveDomNeedsPrime &&
+            (historyChanged || graphCategoryChanged || graphAccountsChanged || graphOffsetChanged || lifetimeGraphChanged || lifetimeMmrChanged))
             refreshWidget(DashboardLayout::WidgetId::MmrGraph);
 
         // A graph shown inside the floating session card is not one of the normal

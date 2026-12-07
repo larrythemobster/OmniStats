@@ -148,7 +148,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
             for (const auto& other : m_owner.m_config.overlay_layout.containers) {
                 if (other.id == id) continue;
                 auto [ow, oh] = OverlayContainerSize(other, m_owner.m_dpiScale, &m_owner.m_config);
-                if (auto* element = root->QuerySelector(("[data-container='" + other.id + "']").c_str())) {
+                if (auto* element = root->QuerySelector(("[data-container='" + other.id + "']").c_str()); element && element->IsVisible()) {
                     if (element->GetOffsetWidth() > 1.0f) ow = element->GetOffsetWidth();
                     if (element->GetOffsetHeight() > 1.0f) oh = element->GetOffsetHeight();
                 }
@@ -413,6 +413,7 @@ void RmlUiController::LayoutDrag::UpdateOverlayDockHover(float mouseX, float mou
     }
     auto* overlayRoot = m_owner.Root("overlay-root");
     auto* hoverElem = (!hoverTargetId.empty() && overlayRoot) ? overlayRoot->QuerySelector(("[data-container='" + hoverTargetId + "']").c_str()) : nullptr;
+    if (hoverElem && !hoverElem->IsVisible()) hoverElem = nullptr;
     if (m_drag.dockTarget && m_drag.dockTarget != hoverElem) {
         m_drag.dockTarget->SetClass("dock-hover-target", false);
     }

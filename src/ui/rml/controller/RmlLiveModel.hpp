@@ -67,6 +67,21 @@ struct LiveValues {
 
 LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config);
 
+struct OverlayCardView {
+    struct Widget {
+        bool visible = false;
+        bool first = false;
+        bool roster_footer = false;
+    };
+
+    std::vector<Widget> widgets;
+    bool visible = false;
+    bool multiple = false;
+    Rml::String left = "0dp";
+    Rml::String top = "0dp";
+    Rml::String width = "220dp";
+};
+
 class RmlLiveModel {
   public:
     // Must run before any document that references the model is loaded.
@@ -85,6 +100,11 @@ class RmlLiveModel {
                             MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired);
     bool RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int configuredLimit, uint64_t historyVersion);
     bool RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss);
+    std::vector<OverlayCardView>& OverlayCards() {
+        return m_overlayCards;
+    }
+    void DirtyOverlayCards();
+    bool SetOverlayExpanded(bool expanded);
 
   private:
     struct GamemodeBreakdownViewModel {
@@ -259,6 +279,7 @@ class RmlLiveModel {
         bool operator==(const StreaksStatsInput&) const = default;
     };
 
+    bool BindOverlayCards(Rml::DataModelConstructor& constructor);
     bool BindRankWidgets(Rml::DataModelConstructor& constructor);
     bool BindHistoryWidgets(Rml::DataModelConstructor& constructor);
     static RosterViewModel BuildRoster(const RmlRenderSnapshot& snapshot, const ConfigData& config,
@@ -272,6 +293,8 @@ class RmlLiveModel {
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
     LiveValues m_values;
+    std::vector<OverlayCardView> m_overlayCards;
+    bool m_overlayExpanded = false;
     GamemodeBreakdownViewModel m_gamemodes;
     RosterViewModel m_roster;
     RankSourceHint m_rankSourceHint;

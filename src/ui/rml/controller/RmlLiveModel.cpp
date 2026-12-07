@@ -157,7 +157,7 @@ bool RmlLiveModel::Create(Rml::Context* context) {
         !breakdown.RegisterMember("rows", &GamemodeBreakdownViewModel::rows) ||
         !breakdown.RegisterMember("scope", &GamemodeBreakdownViewModel::ScopeOption) ||
         !constructor.Bind("gamemodes", &m_gamemodes)) return false;
-    if (!BindRankWidgets(constructor) || !BindHistoryWidgets(constructor)) return false;
+    if (!BindOverlayCards(constructor) || !BindRankWidgets(constructor) || !BindHistoryWidgets(constructor)) return false;
 
     m_handle = constructor.GetModelHandle();
     m_bound = true;
@@ -168,6 +168,8 @@ void RmlLiveModel::Reset() {
     m_handle = {};
     m_bound = false;
     m_lastInput.reset();
+    m_overlayCards.clear();
+    m_overlayExpanded = false;
     m_lastRankWidgetsInput.reset();
     m_lastPreviousGamesInput.reset();
     m_lastStreaksStatsInput.reset();
@@ -175,6 +177,38 @@ void RmlLiveModel::Reset() {
 
 void RmlLiveModel::Dirty(const char* name) {
     if (m_bound) m_handle.DirtyVariable(name);
+}
+
+bool RmlLiveModel::BindOverlayCards(Rml::DataModelConstructor& constructor) {
+    auto widget = constructor.RegisterStruct<OverlayCardView::Widget>();
+    if (!widget ||
+        !widget.RegisterMember("visible", &OverlayCardView::Widget::visible) ||
+        !widget.RegisterMember("first", &OverlayCardView::Widget::first) ||
+        !widget.RegisterMember("roster_footer", &OverlayCardView::Widget::roster_footer) ||
+        !constructor.RegisterArray<decltype(OverlayCardView::widgets)>()) return false;
+
+    auto card = constructor.RegisterStruct<OverlayCardView>();
+    return card &&
+           card.RegisterMember("widgets", &OverlayCardView::widgets) &&
+           card.RegisterMember("visible", &OverlayCardView::visible) &&
+           card.RegisterMember("multiple", &OverlayCardView::multiple) &&
+           card.RegisterMember("left", &OverlayCardView::left) &&
+           card.RegisterMember("top", &OverlayCardView::top) &&
+           card.RegisterMember("width", &OverlayCardView::width) &&
+           constructor.RegisterArray<decltype(m_overlayCards)>() &&
+           constructor.Bind("overlay_cards", &m_overlayCards) &&
+           constructor.Bind("overlay_expanded", &m_overlayExpanded);
+}
+
+void RmlLiveModel::DirtyOverlayCards() {
+    Dirty("overlay_cards");
+}
+
+bool RmlLiveModel::SetOverlayExpanded(bool expanded) {
+    if (m_overlayExpanded == expanded) return false;
+    m_overlayExpanded = expanded;
+    Dirty("overlay_expanded");
+    return true;
 }
 
 bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config) {

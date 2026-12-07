@@ -182,7 +182,11 @@ class RmlUiControllerStateTest : public ::testing::Test {
         return controller.RenderDemoTracker();
     }
     std::string RenderOverlayContainer(RmlUiController& controller, const OverlayLayout::ContainerConfig& container, bool editMode = false) {
-        return controller.RenderOverlayContainer(container, editMode);
+        OverlayCardView card;
+        const auto visibility = OverlayLayout::SnapshotVisibilityState(
+            *controller.m_snap.live, controller.m_state && controller.m_state->ui.showOverlay, editMode);
+        controller.UpdateOverlayCard(card, container, visibility, RmlUiDetail::SteadyNowMs(), true);
+        return controller.RenderOverlayContainer(container, editMode, 0, card);
     }
     bool ValidateStatsPath(std::string input, std::string& normalized, std::string& error) {
         return RmlUiController::ValidateStatsApiPath(std::move(input), normalized, error);

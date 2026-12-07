@@ -444,6 +444,53 @@ TEST_F(RmlUiControllerStateTest, DockedOverlayWidgetCanBeDraggedOutInEditMode) {
     DestroyWindow(hwnd);
 }
 
+TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHiddenCardFromHitTesting) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
+    ConfigData config = Config::Read();
+    config.overlay_layout.containers = {{.id = "key-card", .x = 50.0f, .y = 50.0f, .widgets = {DashboardLayout::WidgetId::LiveRoster}}};
+    config.overlay_layout.disabledWidgets.clear();
+    config.overlay_layout.widgetVisibility.clear();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(config);
+
+    auto* root = OverlayRoot(controller);
+    ASSERT_NE(root, nullptr);
+    constexpr auto cardSelector = "[data-container='key-card']";
+    auto* card = root->QuerySelector(cardSelector);
+    ASSERT_NE(card, nullptr);
+    constexpr auto rosterSelector = "[data-live-widget='live-roster']";
+    auto* roster = card->QuerySelector(rosterSelector);
+    ASSERT_NE(roster, nullptr);
+    card->SetProperty("pointer-events", "auto");
+    auto* context = RmlContext(controller);
+    context->Update();
+    ASSERT_TRUE(card->IsVisible());
+    const Rml::Vector2f point = card->GetAbsoluteOffset() + Rml::Vector2f(5.0f, 5.0f);
+    const auto hitsCard = [&] {
+        auto* hit = context->GetElementAtPoint(point);
+        return hit && hit->Closest(cardSelector) == card;
+    };
+    ASSERT_TRUE(hitsCard());
+    EXPECT_FALSE(controller.WantsInteraction());
+
+    for (const bool visible : {false, true}) {
+        state->SetOverlayVisible(visible);
+        controller.Update(config, false);
+        context->Update();
+        ASSERT_EQ(OverlayRoot(controller), root);
+        ASSERT_EQ(root->QuerySelector(cardSelector), card);
+        EXPECT_EQ(card->QuerySelector(rosterSelector), roster);
+        EXPECT_EQ(card->IsVisible(), visible);
+        EXPECT_EQ(hitsCard(), visible);
+        EXPECT_FALSE(controller.WantsInteraction());
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesNotRenderExtraFrames) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
@@ -475,8 +522,10 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
 
     controller.Update(config, false);
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::optional<int64_t>(nowMs + 8000));
-    EXPECT_NE(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), nullptr);
+    auto* lobby = OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']");
+    ASSERT_NE(lobby, nullptr);
     controller.Render();
+    EXPECT_TRUE(lobby->IsVisible());
     EXPECT_FALSE(controller.ShouldRender());
 
     // Once the 8s window expires, the wake deadline clears and lobby_ranks hides.
@@ -486,8 +535,9 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     });
     controller.Update(config, false);
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
-    EXPECT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), nullptr);
+    ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), lobby);
     controller.Render();
+    EXPECT_FALSE(lobby->IsVisible());
     EXPECT_FALSE(controller.ShouldRender());
 }
 
@@ -551,6 +601,9 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     controller.Update(config, true);
     controller.Render();
     ASSERT_EQ(controller.NextVisibilityWakeMs(), std::optional<int64_t>(nowMs + 8000));
+    auto* lobby = OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']");
+    ASSERT_NE(lobby, nullptr);
+    ASSERT_TRUE(lobby->IsVisible());
     EXPECT_FALSE(controller.ShouldRender());
 
     // Start an active drag while the deadline expires in the past.
@@ -567,11 +620,14 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     controller.Render();
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
     EXPECT_FALSE(controller.ShouldRender());
+    EXPECT_TRUE(lobby->IsVisible());
 
     // Ending the drag reconciles the deferred visibility change on the next Update().
     ClearOverlayDrag(controller);
     controller.Update(config, false);
-    EXPECT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), nullptr);
+    RmlContext(controller)->Update();
+    ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), lobby);
+    EXPECT_FALSE(lobby->IsVisible());
 }
 
 TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKeepsPlacement) {
