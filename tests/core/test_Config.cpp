@@ -627,30 +627,27 @@ TEST_F(ConfigTest, LoadMigrationWakesRunningSaver) {
     EXPECT_TRUE(saved);
 }
 
-TEST_F(ConfigTest, NewInstallDefaultsLobbyRanksToFirstCountdown8sAndMatchSummaryTo20s) {
+TEST_F(ConfigTest, NewInstallUsesTheMaintainersOverlaySetup) {
     const std::string configPath = Storage::GetDataDirectory() + "config.json";
     std::error_code ec;
     std::filesystem::remove(configPath, ec);
 
     Config::Load();
     const ConfigData fresh = Config::Read();
-    EXPECT_EQ(fresh.match_summary_seconds, 20);
+    EXPECT_FALSE(fresh.show_match_summary);
+    EXPECT_EQ(fresh.match_summary_seconds, 30);
     EXPECT_EQ(fresh.overlay_layout.version, OverlayLayout::kCurrentLayoutVersion);
 
     bool foundLobby = false;
     for (const auto& c : fresh.overlay_layout.containers) {
-        if (c.id == "lobby_ranks") {
-            foundLobby = true;
-            EXPECT_EQ(c.visibility.mode, OverlayLayout::Visibility::AfterEvent);
-            EXPECT_EQ(c.visibility.event, OverlayLayout::Visibility::FirstCountdown);
-            EXPECT_EQ(c.visibility.seconds, 8);
-            EXPECT_TRUE(c.visibility.alsoWhileKeyHeld);
-            EXPECT_FALSE(c.visibility.hideDuringReplay);
-        } else {
-            EXPECT_EQ(c.visibility.mode, OverlayLayout::Visibility::KeyHeld) << c.id;
-        }
+        foundLobby = foundLobby || c.id == "lobby_ranks";
+        EXPECT_EQ(c.visibility.mode, OverlayLayout::Visibility::KeyHeld) << c.id;
     }
     EXPECT_TRUE(foundLobby);
+    EXPECT_TRUE(WidgetSettings::Enabled(fresh, DashboardLayout::WidgetId::LobbyRanks, false));
+    EXPECT_FALSE(WidgetSettings::Enabled(fresh, DashboardLayout::WidgetId::SessionStats, false));
+    EXPECT_EQ(OverlayLayout::GetWidgetVisibility(fresh.overlay_layout, DashboardLayout::WidgetId::DemoTracker).mode,
+              OverlayLayout::Visibility::Always);
 }
 
 TEST_F(ConfigTest, NewInstallShowsRankIconsAndLobbyRanksAndSavedChoicesAreKept) {

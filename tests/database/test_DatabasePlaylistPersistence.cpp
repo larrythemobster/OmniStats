@@ -78,6 +78,7 @@ TEST_F(DatabasePlaylistPersistenceTest, SavedPlaylistAndRatingIgnoreMidMatchDisp
         for (int playlistId : {10, 6}) {
             const auto guid = std::to_string(playlistId) + (overrideDisplay ? "-manual" : "-follow");
             ConfigData config;
+            config.show_extra_playlists = true;
             UiPresentation ui;
             TelemetryReducer reducer;
             reducer.State().myPrimaryId = primaryId;

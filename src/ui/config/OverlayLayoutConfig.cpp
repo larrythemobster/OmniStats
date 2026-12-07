@@ -122,70 +122,28 @@ namespace OverlayLayout {
     }
 
     LayoutConfig DefaultOverlayLayout() {
+        using Id = DashboardLayout::WidgetId;
         LayoutConfig config;
         config.version = kCurrentLayoutVersion;
         config.toolboxOpen = false;
-
-        // 1. Demo Tracker, Session Stats, Streaks Stats (docked)
-        {
+        const auto add = [&](const char* id, float x, float y, float w, float h, std::vector<Id> widgets, int seconds) {
             ContainerConfig c;
-            c.id = "demo_tracker";
-            c.x = 1270.0f;
-            c.y = 0.0f;
-            c.w = 220.0f;
-            c.h = 489.0f;
-            c.widgets = {
-                DashboardLayout::WidgetId::DemoTracker,
-                DashboardLayout::WidgetId::StreaksStats,
-                DashboardLayout::WidgetId::SessionStats};
-            config.containers.push_back(c);
-        }
-
-        // 2. Lobby Ranks (new-install default: 8 s after first countdown + while key held)
-        {
-            ContainerConfig c;
-            c.id = "lobby_ranks";
-            c.x = 743.5f;
-            c.y = 774.0f;
-            c.w = 0.0f;
-            c.h = 0.0f;
-            c.widgets = {DashboardLayout::WidgetId::LobbyRanks};
-            c.visibility.mode = Visibility::AfterEvent;
-            c.visibility.event = Visibility::FirstCountdown;
-            c.visibility.seconds = kDefaultVisibilitySeconds;
-            c.visibility.alsoWhileKeyHeld = true;
-            c.visibility.hideDuringReplay = false;
-            config.containers.push_back(c);
-        }
-
-        // 3. Previous Games
-        {
-            ContainerConfig c;
-            c.id = "previous_games";
-            c.x = 427.5f;
-            c.y = 0.0f;
-            c.w = 316.0f;
-            c.h = 415.0f;
-            c.widgets = {DashboardLayout::WidgetId::PreviousGames};
-            config.containers.push_back(c);
-        }
-
-        // 4. Main H2H Stack (Live Roster, Rank Progress, Live Match Stats, Gamemode Breakdown) (docked)
-        {
-            ContainerConfig c;
-            c.id = "main_stack";
-            c.x = 1490.0f;
-            c.y = 0.0f;
-            c.w = 430.0f;
-            c.h = 759.0f;
-            c.widgets = {
-                DashboardLayout::WidgetId::LiveRoster,
-                DashboardLayout::WidgetId::RankProgress,
-                DashboardLayout::WidgetId::LiveMatchStats,
-                DashboardLayout::WidgetId::GamemodeBreakdown};
-            config.containers.push_back(c);
-        }
-
+            c.id = id;
+            c.x = x;
+            c.y = y;
+            c.w = w;
+            c.h = h;
+            c.widgets = std::move(widgets);
+            c.visibility.seconds = seconds;
+            config.containers.push_back(std::move(c));
+        };
+        add("demo_tracker", 1260.0f, 0.0f, 220.0f, 324.0f, {Id::DemoTracker, Id::StreaksStats}, kDefaultVisibilitySeconds);
+        add("lobby_ranks", 703.25f, 773.7f, 0.0f, 0.0f, {Id::LobbyRanks}, 2);
+        add("main_stack", 1480.0f, 0.0f, 0.0f, 0.0f, {Id::LiveRoster, Id::RankProgress, Id::LiveMatchStats}, 3);
+        add("previous_games", 0.0f, 307.0f, 339.0f, 463.0f, {Id::Tournaments, Id::PreviousGames}, kDefaultVisibilitySeconds);
+        add("session_stats", 393.0f, 87.0f, 280.0f, 220.0f, {Id::SessionStats}, kDefaultVisibilitySeconds);
+        config.disabledWidgets = {Id::SessionStats};
+        config.widgetVisibility[Id::DemoTracker].mode = Visibility::Always;
         return config;
     }
 

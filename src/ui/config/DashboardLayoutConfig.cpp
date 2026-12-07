@@ -23,10 +23,10 @@ namespace DashboardLayout {
                 {WidgetId::SessionStats, Zone::Right, 0, 0.0f, false},
                 {WidgetId::StreaksStats, Zone::Right, 1, 0.0f, false},
                 {WidgetId::RankProgress, Zone::Right, 2, 0.0f, false},
-                {WidgetId::MmrGraph, Zone::Right, 3, 220.0f, false},
+                {WidgetId::MmrGraph, Zone::Right, 3, 203.0f, false},
                 {WidgetId::DemoTracker, Zone::Right, 4, 0.0f, false},
                 {WidgetId::LobbyRanks, Zone::Right, 5, 0.0f, false},
-                {WidgetId::GamemodeBreakdown, Zone::Hidden, 0, 0.0f, false},
+                {WidgetId::GamemodeBreakdown, Zone::Right, 6, 0.0f, false},
             }};
     }
 

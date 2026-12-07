@@ -619,6 +619,8 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
         c.second_monitor_mode = true;
         c.ui_scale = 1.0f;
         c.dashboard_layout = DashboardLayout::DefaultLayout();
+        for (auto& placement : c.dashboard_layout.widgets)
+            if (placement.id == DashboardLayout::WidgetId::MmrGraph) placement.height = 220.0f;
     },
                    false);
     auto state = std::make_shared<UiState>();

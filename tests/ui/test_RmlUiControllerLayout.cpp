@@ -220,6 +220,7 @@ TEST_F(RmlUiControllerStateTest, OverlayCardStaysOnScreenAfterScaleIncrease) {
 
     Config::Update([](ConfigData& c) {
         c.overlay_layout.containers.clear();
+        c.overlay_layout.disabledWidgets.clear();
         OverlayLayout::ContainerConfig container;
         container.id = "edge";
         container.x = 1300.0f;
@@ -453,6 +454,8 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     ConfigData config = Config::Read();
     config.second_monitor_mode = false;
     config.show_lobby_ranks_overlay = true;
+    for (auto& container : config.overlay_layout.containers)
+        if (container.id == "lobby_ranks") container.visibility = {.mode = OverlayLayout::Visibility::AfterEvent};
     controller.Update(config, true);
     controller.Render();
 
@@ -542,6 +545,8 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     ConfigData config = Config::Read();
     config.second_monitor_mode = false;
     config.show_lobby_ranks_overlay = true;
+    for (auto& container : config.overlay_layout.containers)
+        if (container.id == "lobby_ranks") container.visibility = {.mode = OverlayLayout::Visibility::AfterEvent};
     controller.Update(config, true);
     controller.Render();
     ASSERT_EQ(controller.NextVisibilityWakeMs(), std::optional<int64_t>(nowMs + 8000));
