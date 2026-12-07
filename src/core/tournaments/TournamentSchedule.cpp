@@ -112,7 +112,7 @@ namespace Tournaments {
         m_fired.push_back({start, event.secondChance != nullptr});
         return true;
     }
-    struct TournamentScheduleService::WorkerState {
+    struct TournamentScheduleService::WorkerState : std::enable_shared_from_this<WorkerState> {
         void Worker();
         bool Fetch(ScheduleSnapshot& snapshot);
 
@@ -122,6 +122,7 @@ namespace Tournaments {
         bool m_refresh = false;
         std::shared_ptr<const ScheduleSnapshot> m_snapshot = std::make_shared<ScheduleSnapshot>();
         std::shared_ptr<AccountClient> m_accountClient;
+        std::function<void()> m_workerTickForTests;
     };
 
     TournamentScheduleService::TournamentScheduleService(bool enableWorker)
@@ -167,6 +168,10 @@ namespace Tournaments {
         return m_state->m_snapshot;
     }
 
+    void TournamentScheduleService::SetWorkerTickForTests(std::function<void()> tick) {
+        m_state->m_workerTickForTests = std::move(tick);
+    }
+
     bool TournamentScheduleService::WorkerState::Fetch(ScheduleSnapshot& snapshot) {
         if (!OmniNet::Available()) return false;
         if (!m_accountClient) return false;
@@ -184,7 +189,15 @@ namespace Tournaments {
     }
 
     void TournamentScheduleService::WorkerState::Worker() {
-        int64_t nextFetch = 0;
+        using Clock = std::chrono::steady_clock;
+        using namespace std::chrono_literals;
+        const auto subscription = Config::SubscribeToRevision([weak = weak_from_this()] {
+            if (const auto state = weak.lock()) {
+                std::lock_guard lock(state->m_mutex);
+                state->m_cv.notify_all();
+            }
+        });
+        auto nextFetch = Clock::time_point::min();
         std::string lastRegion;
         bool lastSignedIn = false, lastEnabled = false;
         ConfigData config;
@@ -199,7 +212,7 @@ namespace Tournaments {
             const bool enabled = config.tournament_reminder_minutes > 0 ||
                                  WidgetSettings::Enabled(config, DashboardLayout::WidgetId::Tournaments, false) ||
                                  WidgetSettings::Enabled(config, DashboardLayout::WidgetId::Tournaments, true);
-            const int64_t now = static_cast<int64_t>(std::time(nullptr));
+            const auto now = Clock::now();
             bool requested = false;
             {
                 std::lock_guard lock(m_mutex);
@@ -241,12 +254,12 @@ namespace Tournaments {
                         const bool success = Fetch(value);
                         if (m_stop.load()) return;
                         value.status = success || value.fetchedAtUnix > 0 ? ScheduleStatus::Ready : ScheduleStatus::Unavailable;
-                        nextFetch = now + (success ? 1800 : 300);
+                        nextFetch = now + (success ? 30min : 5min);
                     } else
-                        nextFetch = now + 60;
+                        nextFetch = now + 1min;
                 } else {
                     value.slots.clear();
-                    nextFetch = now + 60;
+                    nextFetch = Clock::time_point::max();
                 }
                 if (!m_accountClient || !m_accountClient->IsSignedIn()) {
                     value = {};
@@ -261,8 +274,17 @@ namespace Tournaments {
             lastSignedIn = signedIn;
             lastEnabled = enabled;
             lastRegion = config.tournament_region;
+            if (m_workerTickForTests) m_workerTickForTests();
             std::unique_lock lock(m_mutex);
-            m_cv.wait_for(lock, std::chrono::seconds(1), [this] { return m_stop.load() || m_refresh; });
+            const auto wake = [&] { return m_stop.load() || m_refresh || Config::Revision() != revision; };
+            if (signedIn && enabled) {
+                m_cv.wait_until(lock, nextFetch, wake);
+            } else if (m_accountClient && !signedIn && !config.account_refresh_token.empty()) {
+                // Device approval can finish after its credentials are written.
+                m_cv.wait_for(lock, 30s, wake);
+            } else {
+                m_cv.wait(lock, wake);
+            }
         }
     }
 }

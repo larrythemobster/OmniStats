@@ -39,6 +39,7 @@ class MmrRequestQueue {
 
     void SetRateLimitedUntil(std::chrono::steady_clock::time_point until);
     bool IsRateLimited(std::chrono::steady_clock::time_point now) const;
+    std::optional<std::chrono::steady_clock::time_point> NextDispatchTime() const;
 
     size_t PendingCount() const;
     bool Empty() const;

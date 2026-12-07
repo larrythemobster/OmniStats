@@ -140,6 +140,7 @@ struct ConfigData {
 };
 
 #include <functional>
+#include <memory>
 class SecretStore;
 namespace Config {
     inline constexpr const char* CurrentPrivacyPolicyVersion = "2026-07-12";
@@ -161,6 +162,9 @@ namespace Config {
 
     inline constexpr UINT RevisionChangedMessage = WM_APP + 0x200;
     void SetRevisionNotificationWindow(HWND window);
+    // Keep the returned subscription alive; callbacks may only signal waiters.
+    using RevisionSubscription = std::shared_ptr<const std::function<void()>>;
+    RevisionSubscription SubscribeToRevision(std::function<void()> wake);
 
     // Safely updates the configuration under an exclusive lock and saves to disk
     void Update(std::function<void(ConfigData&)> fn, bool saveToDisk = true);

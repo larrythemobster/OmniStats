@@ -73,6 +73,8 @@ class MmrService {
     size_t PendingRequestCount() const;
 
   private:
+    friend class MmrServiceTestAccess;
+    void SetWorkerTickForTests(std::function<void()> tick);
     struct WorkerState;
     std::shared_ptr<WorkerState> m_state;
     std::jthread m_workerThread;

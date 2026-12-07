@@ -1,5 +1,6 @@
 #include "network/api/ReplayUploader.hpp"
 #include "core/config/Config.hpp"
+#include "core/config/StatsApiConfig.hpp"
 #include "platform/KeyPressSimulator.hpp"
 #include "utils/PrivacyLog.hpp"
 #include "utils/Storage.hpp"
@@ -122,7 +123,7 @@ ReplayFilterResult EvaluateReplayFilter(const ReplayFilterContext& ctx) {
     return ReplayFilterResult::Upload;
 }
 
-struct ReplayUploader::WorkerState {
+struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     void WorkerLoop();
     void UploadLoop(std::stop_token stopToken);
     void PublishUploadState();
@@ -130,6 +131,7 @@ struct ReplayUploader::WorkerState {
                                Missing,
                                Unavailable };
     static FileReadiness CheckFileReadiness(const std::string& path);
+    Config::RevisionSubscription WatchConfig();
     void CheckAndSaveReplay();
     void ScanReplayDirectories(const std::vector<std::string>& targetDirs, bool initialScan);
     void ProcessPendingUploads(Http::IHttpClient& client, std::stop_token stopToken);
@@ -139,8 +141,12 @@ struct ReplayUploader::WorkerState {
     std::atomic<ShutdownJoin::Clock::time_point> m_deadline{ShutdownJoin::Clock::time_point::max()};
     std::mutex m_mutex;
     std::condition_variable m_cv;
+    std::mutex m_publishMutex;
     std::function<void()> m_uploadTaskForTests;
     std::function<bool(int, int)> m_saveReplayKeyForTests;
+    std::function<bool()> m_gameRunning = StatsApiConfig::IsRocketLeagueRunning;
+    std::function<void(bool)> m_scanForTests;
+    std::chrono::milliseconds m_scanInterval{1000};
     std::shared_ptr<const LiveMatchStore> m_live;
     std::shared_ptr<UiStatus> m_status;
     std::shared_ptr<DatabaseManager> m_db;
@@ -175,6 +181,13 @@ void ReplayUploader::SetTasksForTests(std::function<void()> upload, std::functio
 
 void ReplayUploader::ProcessPendingUploadsForTests(Http::IHttpClient& client) {
     m_state->ProcessPendingUploads(client, {});
+}
+
+void ReplayUploader::SetScanForTests(std::function<bool()> gameRunning, std::function<void(bool)> scan,
+                                     std::chrono::milliseconds scanInterval) {
+    m_state->m_gameRunning = std::move(gameRunning);
+    m_state->m_scanForTests = std::move(scan);
+    m_state->m_scanInterval = scanInterval;
 }
 
 void ReplayUploader::Start() {
@@ -267,6 +280,12 @@ void ReplayUploader::WorkerState::CheckAndSaveReplay() {
 }
 
 void ReplayUploader::WorkerState::ScanReplayDirectories(const std::vector<std::string>& targetDirs, bool initialScan) {
+    if (m_scanForTests) {
+        m_scanForTests(initialScan);
+        return;
+    }
+    const bool uploadEnabled = Config::ReadFlag(&ConfigData::auto_upload_replays);
+    if (!uploadEnabled && !Config::ReadFlag(&ConfigData::auto_save_replays)) return;
     const auto now = std::chrono::steady_clock::now();
     for (const auto& dir : targetDirs) {
         if (!m_running.load()) break;
@@ -308,9 +327,8 @@ void ReplayUploader::WorkerState::ScanReplayDirectories(const std::vector<std::s
                               << PrivacyLog::Sensitive(attributedGuid, "match GUID") << "\n";
                 }
 
-                ConfigData conf = Config::Read();
-                std::string initialState = conf.auto_upload_replays ? "pending" : "skipped";
-                std::string initialError = conf.auto_upload_replays ? "" : "Auto-upload disabled";
+                const std::string initialState = uploadEnabled ? "pending" : "skipped";
+                const std::string initialError = uploadEnabled ? "" : "Auto-upload disabled";
 
                 if (m_db) {
                     m_db->RecordDiscoveredReplay(path, filename, attributedGuid, initialState, initialError);
@@ -377,6 +395,7 @@ void ReplayUploader::WorkerState::ProcessPendingUploads(Http::IHttpClient& clien
         m_db->SetReplayUploading(rec.id);
         UploadReplayRecord(rec, client, stopToken);
     }
+    if (!pending.empty() && m_running.load()) PublishUploadState();
 }
 
 void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& rec, Http::IHttpClient& client,
@@ -443,72 +462,98 @@ void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& r
 
 void ReplayUploader::WorkerState::PublishUploadState() {
     if (!m_db || !m_status) return;
+    std::lock_guard publishLock(m_publishMutex);
     const ReplayUploadStatus status = m_db->GetReplayUploadStatus();
-    std::lock_guard lock(m_status->replayUploadMutex);
+    std::lock_guard statusLock(m_status->replayUploadMutex);
     if (status == m_status->replayUploadStatus) return;
     m_status->replayUploadStatus = status;
     m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
+Config::RevisionSubscription ReplayUploader::WorkerState::WatchConfig() {
+    return Config::SubscribeToRevision([weak = weak_from_this()] {
+        if (const auto state = weak.lock()) {
+            std::lock_guard lock(state->m_mutex);
+            state->m_cv.notify_all();
+        }
+    });
+}
+
 void ReplayUploader::WorkerState::WorkerLoop() {
-    const std::string base_tagame = Storage::GetRocketLeagueTAGameDirectory();
-
-    std::vector<std::string> target_dirs;
-    if (!base_tagame.empty()) {
-        target_dirs.push_back(base_tagame + "Demos\\");
-        target_dirs.push_back(base_tagame + "DemosEpic\\");
-    }
-
-    bool active = false;
+    const auto subscription = WatchConfig();
+    std::vector<std::string> targetDirs;
+    bool initialized = false;
+    bool gameWasRunning = false;
     while (m_running.load()) {
-        const ConfigData conf = Config::Read();
-        if (!conf.auto_upload_replays && !conf.auto_save_replays) {
-            active = false;
+        const auto revision = Config::Revision();
+        if (!Config::ReadFlag(&ConfigData::auto_upload_replays) &&
+            !Config::ReadFlag(&ConfigData::auto_save_replays)) {
+            initialized = false;
+            gameWasRunning = false;
             m_pendingSaveGuid.clear();
             m_expectingReplayGuid.clear();
             m_expectingReplayUntil.reset();
-        } else {
-            if (!active) {
-                active = true;
-                try {
-                    ScanReplayDirectories(target_dirs, true);
-                } catch (const std::exception& e) {
-                    std::cout << "[ReplayUploader] Initial scan failed: " << e.what() << "\n";
-                }
-                if (!m_running.load()) return;
-            }
+            std::unique_lock lock(m_mutex);
+            m_cv.wait(lock, [&] { return !m_running.load() || Config::Revision() != revision; });
+            continue;
+        }
 
-            CheckAndSaveReplay();
-
-            const auto now = std::chrono::steady_clock::now();
-            if (!m_expectingReplayGuid.empty() && m_expectingReplayUntil && now > *m_expectingReplayUntil) {
-                m_expectingReplayGuid.clear();
-                m_expectingReplayUntil.reset();
-            }
-
+        const bool gameRunning = m_gameRunning();
+        if (gameRunning || gameWasRunning) {
             try {
-                ScanReplayDirectories(target_dirs, false);
+                if (!initialized) {
+                    initialized = true;
+                    if (!m_scanForTests && targetDirs.empty()) {
+                        const auto base = Storage::GetRocketLeagueTAGameDirectory();
+                        if (!base.empty()) targetDirs = {base + "Demos\\", base + "DemosEpic\\"};
+                    }
+                    ScanReplayDirectories(targetDirs, true);
+                    if (!m_running.load()) return;
+                }
+                if (gameRunning) CheckAndSaveReplay();
+                if (m_expectingReplayUntil && std::chrono::steady_clock::now() > *m_expectingReplayUntil) {
+                    m_expectingReplayGuid.clear();
+                    m_expectingReplayUntil.reset();
+                }
+                ScanReplayDirectories(targetDirs, false);
                 if (!m_running.load()) return;
                 PublishUploadState();
             } catch (const std::exception& e) {
                 std::cout << "[ReplayUploader] Worker loop error: " << e.what() << "\n";
             }
+            if (!gameRunning) {
+                m_pendingSaveGuid.clear();
+                m_expectingReplayGuid.clear();
+                m_expectingReplayUntil.reset();
+            }
         }
+        gameWasRunning = gameRunning;
 
-        {
-            std::unique_lock<std::mutex> lock(m_mutex);
-            m_cv.wait_for(lock, std::chrono::milliseconds(1000), [this]() { return !m_running.load(); });
-        }
+        std::unique_lock lock(m_mutex);
+        m_cv.wait_for(lock, m_scanInterval, [this] { return !m_running.load(); });
     }
 }
 
 void ReplayUploader::WorkerState::UploadLoop(std::stop_token stopToken) {
     Http::CurlHttpClient client;
+    const auto subscription = WatchConfig();
+    bool published = false;
     while (m_running.load()) {
+        const auto revision = Config::Revision();
+        if (!m_uploadTaskForTests && !Config::ReadFlag(&ConfigData::auto_upload_replays)) {
+            published = false;
+            std::unique_lock lock(m_mutex);
+            m_cv.wait(lock, [&] { return !m_running.load() || Config::Revision() != revision; });
+            continue;
+        }
         try {
             if (m_uploadTaskForTests) {
                 m_uploadTaskForTests();
             } else {
+                if (!published) {
+                    PublishUploadState();
+                    published = true;
+                }
                 ProcessPendingUploads(client, stopToken);
             }
         } catch (const std::exception& e) {

@@ -38,6 +38,8 @@ namespace Config {
     static std::atomic<bool> s_pendingSave{false};
     static std::atomic<uint64_t> s_revision{1};
     static std::atomic<HWND> s_revisionNotificationWindow{nullptr};
+    static std::mutex s_revisionMutex;
+    static std::vector<std::weak_ptr<const std::function<void()>>> s_revisionSubscribers;
     static std::atomic<bool> s_saverRunning{false};
     static std::jthread s_saveThread;
     // Set when config.json exists but cannot be read, so defaults never overwrite it.
@@ -66,11 +68,27 @@ namespace Config {
         s_revisionNotificationWindow.store(window);
     }
 
+    RevisionSubscription SubscribeToRevision(std::function<void()> wake) {
+        auto subscription = std::make_shared<const std::function<void()>>(std::move(wake));
+        std::lock_guard lock(s_revisionMutex);
+        std::erase_if(s_revisionSubscribers, [](const auto& subscriber) { return subscriber.expired(); });
+        s_revisionSubscribers.emplace_back(subscription);
+        return subscription;
+    }
+
     static void PublishRevision() {
         s_revision.fetch_add(1, std::memory_order_release);
         if (const auto window = s_revisionNotificationWindow.load()) {
             PostMessageW(window, RevisionChangedMessage, 0, 0);
         }
+        std::lock_guard lock(s_revisionMutex);
+        std::erase_if(s_revisionSubscribers, [](const auto& subscriber) {
+            if (const auto wake = subscriber.lock()) {
+                (*wake)();
+                return false;
+            }
+            return true;
+        });
     }
 
     struct SerializedConfig {

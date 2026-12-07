@@ -22,6 +22,14 @@ using namespace MmrServiceDetail;
 #include <atomic>
 #include <future>
 #include <latch>
+#include <condition_variable>
+
+class MmrServiceTestAccess {
+  public:
+    static void SetWorkerTick(MmrService& service, std::function<void()> tick) {
+        service.SetWorkerTickForTests(std::move(tick));
+    }
+};
 
 TEST(MmrTimingsTest, DefaultsUseProductionDurations) {
     const MmrTimings timings;
@@ -427,6 +435,38 @@ class MmrServiceTest : public ::testing::Test {
 
     ConfigData originalConfig;
 };
+
+TEST_F(MmrServiceTest, IdleWorkerWakesForQueuedWorkAtTheLockoutDeadline) {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    std::mutex mutex;
+    std::condition_variable cv;
+    int ticks = 0;
+    std::promise<Clock::time_point> dispatch;
+    auto dispatchedAt = dispatch.get_future();
+    MmrServiceTestAccess::SetWorkerTick(*fetcher, [&] {
+        std::lock_guard lock(mutex);
+        ++ticks;
+        cv.notify_all();
+    });
+    fetcher->SetTrackedAccountSink([&](const TrackedAccountFetchEvent& event) {
+        if (event.status == TrackedAccountFetchStatus::Fetching) dispatch.set_value(Clock::now());
+    });
+    g_mock_response_code = 404;
+    fetcher->Start();
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(cv.wait_for(lock, 1s, [&] { return ticks >= 1; }));
+        EXPECT_FALSE(cv.wait_for(lock, 150ms, [&] { return ticks > 1; }));
+    }
+
+    const auto deadline = Clock::now() + 150ms;
+    fetcher->Queue().SetRateLimitedUntil(deadline);
+    EXPECT_EQ(fetcher->EnqueueTrackedAccount("Steam|456", "Player"), TrackedEnqueueResult::Queued);
+    EXPECT_EQ(dispatchedAt.wait_until(deadline + 1s), std::future_status::ready);
+    fetcher->Stop();
+    if (dispatchedAt.wait_for(0ms) == std::future_status::ready) EXPECT_GE(dispatchedAt.get(), deadline);
+}
 
 TEST_F(MmrServiceTest, StopWaitsForInFlightRankResultAndLeavesQueuedFetchUnpublished) {
     using namespace std::chrono_literals;

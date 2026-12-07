@@ -11,6 +11,15 @@
 #include <fstream>
 #include <memory>
 
+namespace {
+    struct RestoreConfig {
+        ConfigData original = Config::Read();
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& conf) { conf = original; }, false);
+        }
+    };
+}
+
 class ReplayUploaderTestAccess {
   public:
     static void SetTasks(ReplayUploader& uploader, std::function<void()> upload,
@@ -21,11 +30,17 @@ class ReplayUploaderTestAccess {
     static void ProcessPendingUploads(ReplayUploader& uploader, Http::IHttpClient& client) {
         uploader.ProcessPendingUploadsForTests(client);
     }
+
+    static void SetScan(ReplayUploader& uploader, std::function<bool()> gameRunning,
+                        std::function<void(bool)> scan, std::chrono::milliseconds interval) {
+        uploader.SetScanForTests(std::move(gameRunning), std::move(scan), interval);
+    }
 };
 
 TEST(ReplayUploaderTest, Lifecycle) {
     auto state = std::make_shared<UiState>();
     ReplayUploader uploader(state->liveMatch, state->status);
+    ReplayUploaderTestAccess::SetScan(uploader, [] { return false; }, [](bool) {}, std::chrono::seconds(1));
 
     EXPECT_NO_THROW(uploader.Start());
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -64,6 +79,7 @@ TEST(ReplayUploaderTest, SaveRequestRunsWhileUploadIsBlocked) {
             cv.notify_all();
             return false;
         });
+    ReplayUploaderTestAccess::SetScan(uploader, [] { return true; }, [](bool) {}, std::chrono::seconds(1));
 
     uploader.Start();
     bool uploadStarted;
@@ -182,6 +198,87 @@ TEST_F(ReplayUploadQueueTest, LeavesLockedFilesPendingUntilTheyCanUpload) {
     const auto record = db->GetReplayUploadByPath(path);
     ASSERT_TRUE(record);
     EXPECT_EQ(record->state, "done");
+}
+
+TEST(ReplayUploaderTest, ScansWhileGameRunsAndOnceAfterExit) {
+    using namespace std::chrono_literals;
+    RestoreConfig restore;
+    Config::Update([](ConfigData& conf) {
+        conf.auto_save_replays = true;
+        conf.auto_upload_replays = false;
+    },
+                   false);
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool gameRunning = false, observedRunning = false;
+    int checks = 0, runningScans = 0, closedScans = 0;
+    ReplayUploader uploader;
+    ReplayUploaderTestAccess::SetScan(
+        uploader,
+        [&] {
+            std::lock_guard lock(mutex);
+            ++checks;
+            observedRunning = gameRunning;
+            cv.notify_all();
+            return observedRunning;
+        },
+        [&](bool) {
+            std::lock_guard lock(mutex);
+            ++(observedRunning ? runningScans : closedScans);
+            cv.notify_all();
+        },
+        10ms);
+    uploader.Start();
+
+    {
+        std::unique_lock lock(mutex);
+        ASSERT_TRUE(cv.wait_for(lock, 1s, [&] { return checks >= 3; }));
+        EXPECT_EQ(closedScans, 0);
+        gameRunning = true;
+        ASSERT_TRUE(cv.wait_for(lock, 1s, [&] { return runningScans >= 3; }));
+        gameRunning = false;
+        const int checksBeforeClose = checks;
+        ASSERT_TRUE(cv.wait_for(lock, 1s, [&] { return checks >= checksBeforeClose + 4; }));
+        EXPECT_EQ(closedScans, 1);
+    }
+}
+
+TEST(ReplayUploaderTest, DisabledReplayFeaturesWaitForConfigWithoutScanning) {
+    using namespace std::chrono_literals;
+    RestoreConfig restore;
+    Config::Update([](ConfigData& conf) {
+        conf.auto_save_replays = false;
+        conf.auto_upload_replays = false;
+    },
+                   false);
+    std::mutex mutex;
+    std::condition_variable cv;
+    int checks = 0, scans = 0;
+    ReplayUploader uploader;
+    ReplayUploaderTestAccess::SetScan(
+        uploader,
+        [&] {
+            std::lock_guard lock(mutex);
+            ++checks;
+            cv.notify_all();
+            return true;
+        },
+        [&](bool) {
+            std::lock_guard lock(mutex);
+            ++scans;
+            cv.notify_all();
+        },
+        10ms);
+    uploader.Start();
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_FALSE(cv.wait_for(lock, 100ms, [&] { return checks > 0 || scans > 0; }));
+    }
+    Config::Update([](ConfigData& conf) { conf.auto_save_replays = true; }, false);
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(cv.wait_for(lock, 1s, [&] { return scans > 0; }));
+    }
 }
 
 TEST(ReplayUploaderTest, EvaluateUploadResponse201Done) {

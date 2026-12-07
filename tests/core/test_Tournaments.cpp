@@ -5,9 +5,19 @@
 #include "network/omninet/OmniNet.hpp"
 #include "network/api/AccountClient.hpp"
 #include "core/config/Config.hpp"
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+
+namespace Tournaments {
+    class TournamentScheduleTestAccess {
+      public:
+        static void SetWorkerTick(TournamentScheduleService& service, std::function<void()> tick) {
+            service.SetWorkerTickForTests(std::move(tick));
+        }
+    };
+}
 
 TEST(TournamentRegion, ReadsRealCacheAndRejectsTruncation) {
     std::ifstream file(std::filesystem::path(OMNISTATS_SOURCE_DIR) / "tests/fixtures/RegionCache.cache", std::ios::binary);
@@ -174,4 +184,47 @@ TEST(TournamentSchedule, FetchUsesOmniNetAndParsesSchedule) {
         c.account_signed_in_name.clear();
         c.account_device_public_id.clear();
     });
+}
+
+TEST(TournamentSchedule, DisabledWorkerWaitsForSignOutAndRefresh) {
+    using namespace std::chrono_literals;
+    const auto original = Config::Read();
+    Config::Update([](ConfigData& config) {
+        config.account_refresh_token = "schedule-test-token";
+        config.tournament_reminder_minutes = 0;
+        config.show_tournaments = false;
+    },
+                   false);
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    int ticks = 0;
+    Tournaments::TournamentScheduleService service;
+    service.SetAccountClient(std::make_shared<AccountClient>());
+    Tournaments::TournamentScheduleTestAccess::SetWorkerTick(service, [&] {
+        std::lock_guard lock(mutex);
+        ++ticks;
+        cv.notify_all();
+    });
+    service.Start();
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(cv.wait_for(lock, 1s, [&] { return ticks >= 1; }));
+        EXPECT_EQ(service.Snapshot()->status, Tournaments::ScheduleStatus::Disabled);
+        EXPECT_FALSE(cv.wait_for(lock, 1100ms, [&] { return ticks > 1; }));
+    }
+
+    Config::Update([](ConfigData& config) { config.account_refresh_token.clear(); }, false);
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(cv.wait_for(lock, 1s, [&] { return ticks >= 2; }));
+        EXPECT_EQ(service.Snapshot()->status, Tournaments::ScheduleStatus::SignedOut);
+    }
+    service.RequestRefresh();
+    {
+        std::unique_lock lock(mutex);
+        EXPECT_TRUE(cv.wait_for(lock, 1s, [&] { return ticks >= 3; }));
+    }
+    service.Stop();
+    Config::Update([&](ConfigData& config) { config = original; }, false);
 }

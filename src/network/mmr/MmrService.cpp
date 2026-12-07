@@ -26,7 +26,7 @@ struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
                 MmrTimings timings,
                 std::shared_ptr<CurlImpersonate> curl);
     void InitializeProviders();
-    RankProvider CurrentRankProvider() const;
+    RankProvider CurrentRankProvider(bool* awaitingApproval = nullptr) const;
     void Enqueue(const std::string& primaryId, const std::string& name);
     void EnqueuePostMatch(MMRRequest req);
     void RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay);
@@ -44,8 +44,9 @@ struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
     std::optional<MMRRequest> TakeNextTrackerRequest();
     void FinishRequest(const MMRRequest& req);
     void WorkerLoop();
-    void DispatchBatch(RankProvider provider);
-    void DispatchSingle(RankProvider provider);
+    void WakeWorker();
+    void DispatchBatch();
+    void DispatchSingle();
     void PublishRosterFailure(const MMRRequest& request);
     void NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event);
     bool FetchProfileTracker(MMRRequest req);
@@ -64,8 +65,10 @@ struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
 
     std::mutex m_cvMutex;
     std::condition_variable m_cv;
+    uint64_t m_wakeGeneration = 0;
     std::atomic<bool> m_isRunning{false};
     std::atomic<ShutdownJoin::Clock::time_point> m_deadline{ShutdownJoin::Clock::time_point::max()};
+    std::function<void()> m_workerTickForTests;
 
     bool ShutdownDeadlineReached() const {
         return ShutdownJoin::Clock::now() >= m_deadline.load();
@@ -215,9 +218,10 @@ RankProvider MmrService::ActiveRankProvider() {
     return SelectActiveRankProvider(conf, !conf.account_refresh_token.empty());
 }
 
-RankProvider MmrService::WorkerState::CurrentRankProvider() const {
+RankProvider MmrService::WorkerState::CurrentRankProvider(bool* awaitingApproval) const {
     const ConfigData conf = Config::Read();
     const bool signedIn = m_accountClient ? m_accountClient->IsSignedIn(conf) : !conf.account_refresh_token.empty();
+    if (awaitingApproval) *awaitingApproval = !signedIn && !conf.account_refresh_token.empty();
     return SelectActiveRankProvider(conf, signedIn);
 }
 
@@ -231,6 +235,10 @@ std::shared_ptr<CurlImpersonate> MmrService::GetCurlImpersonate() const {
     return m_state->m_curlImpersonate;
 }
 
+void MmrService::SetWorkerTickForTests(std::function<void()> tick) {
+    m_state->m_workerTickForTests = std::move(tick);
+}
+
 void MmrService::Stop() {
     if (!m_workerThread.joinable()) return;
     const auto deadline = ShutdownJoin::Deadline();
@@ -242,6 +250,12 @@ void MmrService::Stop() {
     m_state->m_cv.notify_all();
     m_detached = !ShutdownJoin::JoinUntil(m_workerThread, deadline, "MmrService");
     if (!m_detached) m_state->m_deadline.store(ShutdownJoin::Clock::time_point::max());
+}
+
+void MmrService::WorkerState::WakeWorker() {
+    std::lock_guard lock(m_cvMutex);
+    ++m_wakeGeneration;
+    m_cv.notify_one();
 }
 
 void MmrService::WorkerState::PublishRosterFailure(const MMRRequest& req) {
@@ -259,31 +273,32 @@ void MmrService::WorkerState::Enqueue(const std::string& primaryId, const std::s
         PublishRosterFailure(req);
         return;
     }
-    if (m_queue.EnqueueRoster(primaryId, name, 0)) m_cv.notify_one();
+    if (m_queue.EnqueueRoster(primaryId, name, 0)) WakeWorker();
 }
 
 void MmrService::WorkerState::EnqueuePostMatch(MMRRequest req) {
     req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
-    if (m_queue.EnqueuePostMatch(std::move(req))) m_cv.notify_one();
+    if (m_queue.EnqueuePostMatch(std::move(req))) WakeWorker();
 }
 
 void MmrService::WorkerState::RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay) {
     --req.retriesRemaining;
     req.notBefore = std::chrono::steady_clock::now() + delay;
-    if (m_queue.EnqueuePostMatch(std::move(req))) m_cv.notify_one();
+    if (m_queue.EnqueuePostMatch(std::move(req))) WakeWorker();
 }
 
 TrackedEnqueueResult MmrService::WorkerState::EnqueueTrackedAccount(const std::string& primaryId, const std::string& name) {
     if (CurrentRankProvider() == RankProvider::Unavailable) return TrackedEnqueueResult::ProviderUnavailable;
     auto res = m_queue.EnqueueTrackedAccount(primaryId, name);
     if (res == TrackedEnqueueResult::Queued) {
-        m_cv.notify_one();
+        WakeWorker();
     }
     return res;
 }
 
 void MmrService::WorkerState::CancelTrackedAccount(const std::string& primaryId) {
     m_queue.CancelTrackedAccount(primaryId);
+    WakeWorker();
 }
 
 void MmrService::WorkerState::SetTrackedAccountSink(TrackedAccountSink sink) {
@@ -386,6 +401,7 @@ void MmrService::WorkerState::ProcessCustomApiBatch(MmrServiceDetail::AssembledB
         m_queue.SetRateLimitedUntil(now + (res.rateLimitLockout > std::chrono::steady_clock::duration::zero()
                                                ? res.rateLimitLockout
                                                : m_timings.rateLimitLockoutMinimum));
+        WakeWorker();
     }
     std::erase_if(batch.requests, [this](const MMRRequest& req) { return !m_queue.IsCurrent(req); });
     if (batch.requests.empty()) return;
@@ -601,7 +617,7 @@ bool MmrService::WorkerState::FetchProfileTracker(MMRRequest req) {
                       << breaker->first << "; pausing all Tracker requests for "
                       << std::chrono::duration_cast<std::chrono::seconds>(breaker->second).count()
                       << " seconds.\n";
-            m_cv.notify_one();
+            WakeWorker();
             return true;
         }
         if (result.statusCode == 429) {
@@ -609,6 +625,7 @@ bool MmrService::WorkerState::FetchProfileTracker(MMRRequest req) {
                 std::chrono::seconds(result.retryAfterSeconds));
             const auto lockout = (std::max)(retryDuration, m_timings.rateLimitLockoutMinimum);
             m_queue.SetRateLimitedUntil(std::chrono::steady_clock::now() + lockout);
+            WakeWorker();
             std::cout << "[MmrService] Rate limited by Tracker.gg (HTTP 429). Pausing requests for "
                       << std::chrono::duration_cast<std::chrono::seconds>(lockout).count() << " seconds.\n";
             if (m_queue.ScheduleRetry(req, lockout, "rate limited")) return true;
@@ -690,38 +707,48 @@ void MmrService::WorkerState::FinishRequest(const MMRRequest& req) {
 }
 
 void MmrService::WorkerState::WorkerLoop() {
+    using Clock = std::chrono::steady_clock;
+    const auto subscription = Config::SubscribeToRevision([weak = weak_from_this()] {
+        if (const auto state = weak.lock()) state->WakeWorker();
+    });
     while (m_isRunning) {
-        const RankProvider provider = CurrentRankProvider();
-        if (provider == RankProvider::Unavailable) {
-            std::unique_lock<std::mutex> lock(m_cvMutex);
-            if (m_isRunning) m_cv.wait_for(lock, std::chrono::milliseconds(500));
-            continue;
-        }
-
-        const auto now = std::chrono::steady_clock::now();
-        if (m_queue.IsRateLimited(now)) {
-            std::unique_lock<std::mutex> lock(m_cvMutex);
-            if (m_isRunning) m_cv.wait_until(lock, now + std::chrono::milliseconds(500));
-            continue;
+        if (m_workerTickForTests) m_workerTickForTests();
+        const auto revision = Config::Revision();
+        bool awaitingApproval = false;
+        const RankProvider provider = CurrentRankProvider(&awaitingApproval);
+        const auto now = Clock::now();
+        {
+            std::unique_lock lock(m_cvMutex);
+            if (!m_isRunning) return;
+            const auto next = provider == RankProvider::Unavailable ? std::nullopt : m_queue.NextDispatchTime();
+            if (!next || *next > now) {
+                auto deadline = next.value_or(Clock::time_point::max());
+                if (awaitingApproval) deadline = (std::min)(deadline, now + std::chrono::seconds(30));
+                const auto wake = [&, generation = m_wakeGeneration] {
+                    return !m_isRunning || m_wakeGeneration != generation || Config::Revision() != revision;
+                };
+                if (deadline == Clock::time_point::max())
+                    m_cv.wait(lock, wake);
+                else
+                    m_cv.wait_until(lock, deadline, wake);
+                continue;
+            }
         }
         if (m_queue.HasReady(MMRRequestReason::PostMatch, now)) {
-            DispatchSingle(provider);
-            continue;
-        }
-
-        if (provider == RankProvider::OmniStatsApi || provider == RankProvider::OmniStatsApiWithTrackerFallback) {
-            DispatchBatch(provider);
+            DispatchSingle();
+        } else if (provider == RankProvider::OmniStatsApi || provider == RankProvider::OmniStatsApiWithTrackerFallback) {
+            DispatchBatch();
         } else {
-            DispatchSingle(provider);
+            DispatchSingle();
         }
     }
 }
 
-void MmrService::WorkerState::DispatchBatch(RankProvider provider) {
+void MmrService::WorkerState::DispatchBatch() {
     const auto now = std::chrono::steady_clock::now();
     const auto reason = m_queue.NextBatchReason(now);
     if (!reason) {
-        DispatchSingle(provider);
+        DispatchSingle();
         return;
     }
     const auto playlist = m_queue.FirstReadyPlaylist(*reason, now);
@@ -753,17 +780,13 @@ void MmrService::WorkerState::DispatchBatch(RankProvider provider) {
     if (!batch.requests.empty()) ProcessCustomApiBatch(std::move(batch));
 }
 
-void MmrService::WorkerState::DispatchSingle(RankProvider /*provider*/) {
+void MmrService::WorkerState::DispatchSingle() {
     const auto now = std::chrono::steady_clock::now();
     auto nextReq = m_queue.PopNextPostMatch(now);
     if (!nextReq) {
         nextReq = m_queue.PopNext(now);
     }
-    if (!nextReq) {
-        std::unique_lock<std::mutex> lock(m_cvMutex);
-        m_cv.wait_for(lock, std::chrono::milliseconds(50));
-        return;
-    }
+    if (!nextReq) return;
 
     MMRRequest req = std::move(*nextReq);
     StampDispatch(req);

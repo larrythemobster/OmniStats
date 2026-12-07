@@ -2,6 +2,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -89,6 +90,8 @@ namespace Tournaments {
         bool FetchForTests(ScheduleSnapshot& snapshot);
 
       private:
+        friend class TournamentScheduleTestAccess;
+        void SetWorkerTickForTests(std::function<void()> tick);
         struct WorkerState;
         std::shared_ptr<WorkerState> m_state;
         const bool m_enableWorker;

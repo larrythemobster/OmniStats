@@ -91,6 +91,15 @@ bool MmrRequestQueue::IsRateLimited(std::chrono::steady_clock::time_point now) c
     return m_rateLimitedUntil > now;
 }
 
+std::optional<std::chrono::steady_clock::time_point> MmrRequestQueue::NextDispatchTime() const {
+    std::lock_guard lock(m_mutex);
+    const auto next = std::min_element(m_queue.begin(), m_queue.end(), [](const MMRRequest& a, const MMRRequest& b) {
+        return a.notBefore < b.notBefore;
+    });
+    if (next == m_queue.end()) return std::nullopt;
+    return (std::max)(m_rateLimitedUntil, next->notBefore);
+}
+
 size_t MmrRequestQueue::PendingCount() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_queue.size();
