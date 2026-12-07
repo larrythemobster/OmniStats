@@ -20,70 +20,11 @@ namespace MmrPublisher {
 
     } // namespace
 
-    bool PublishCachedLocalRoster(MatchState& match, const std::string& primaryId, uint64_t sessionGeneration,
-                                  const NormalizedProfileResult& profile) {
-        if (match.myPrimaryId != primaryId || match.sessionGeneration != sessionGeneration) return false;
-        const auto playerIt = match.roster.find(primaryId);
-        if (playerIt == match.roster.end()) return false;
-        auto& player = playerIt->second;
-        const auto& playlists = profile.playlistMMRs;
-        player.playlists = playlists;
-        player.playlistTiers = profile.playlistTiers;
-        player.playlistMatches = profile.playlistMatches;
-        player.rankCounterBuckets = profile.counterBuckets;
-        player.rankVerificationSource = profile.rankVerificationSource;
-        player.rankReceivedAtMs = profile.receivedAtMs;
-        player.mmr = profile.bestMmr;
-        player.rankTier = profile.bestTier;
-        if (profile.totalWins >= 0) player.totalWins = profile.totalWins;
-        player.fetched = true;
-        player.fetchFailed = false;
-        if (match.inMatch && !match.matchGuid.empty() && !match.preMatchMmrByGuid.count(match.matchGuid)) {
-            const bool hasPlaylistMmr = std::any_of(playlists.begin(), playlists.end(),
-                                                    [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
-            if (hasPlaylistMmr) {
-                match.preMatchMmrByGuid.emplace(match.matchGuid, LocalPreMatchMmrSnapshot{
-                                                                     .playlistMmrs = playlists, .playlistMatches = profile.playlistMatches, .counterBuckets = profile.counterBuckets, .source = profile.rankVerificationSource, .receivedAtMs = profile.receivedAtMs});
-            }
-        }
-        return true;
-    }
-
     void PublishProfileResult(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
-                              int64_t receivedAtMs, const std::unordered_set<std::string>& playlistsAwaitingPostMatch) {
+                              const std::unordered_set<std::string>& playlistsAwaitingPostMatch) {
         auto& data = match.mmrHistory;
         const bool fetchedThisSession = req.sessionGeneration == match.sessionGeneration;
         const bool isLocalPlayer = req.primaryId == match.myPrimaryId;
-        if (req.reason == MMRRequestReason::Roster && fetchedThisSession &&
-            req.primaryId == match.myPrimaryId && match.inMatch && !match.matchGuid.empty() &&
-            !match.preMatchMmrByGuid.count(match.matchGuid)) {
-            const bool hasPlaylistMmr = std::any_of(profile.playlistMMRs.begin(), profile.playlistMMRs.end(),
-                                                    [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
-            if (hasPlaylistMmr) {
-                match.preMatchMmrByGuid.emplace(match.matchGuid, LocalPreMatchMmrSnapshot{
-                                                                     .playlistMmrs = profile.playlistMMRs, .playlistMatches = profile.playlistMatches, .counterBuckets = profile.counterBuckets, .source = profile.rankVerificationSource, .receivedAtMs = receivedAtMs});
-            }
-        }
-        auto rosterIt = match.roster.find(req.primaryId);
-        if (rosterIt == match.roster.end() && isLocalPlayer) {
-            rosterIt = match.roster.try_emplace(req.primaryId).first;
-        }
-        if (rosterIt != match.roster.end() && (isLocalPlayer || fetchedThisSession)) {
-            auto& player = rosterIt->second;
-            player.primaryId = req.primaryId;
-            if (player.name.empty()) player.name = req.name;
-            player.mmr = profile.bestMmr;
-            player.rankTier = profile.bestTier;
-            player.playlists = profile.playlistMMRs;
-            player.playlistTiers = profile.playlistTiers;
-            player.playlistMatches = profile.playlistMatches;
-            player.rankCounterBuckets = profile.counterBuckets;
-            if (profile.totalWins >= 0) player.totalWins = profile.totalWins;
-            player.rankVerificationSource = profile.rankVerificationSource;
-            player.rankReceivedAtMs = receivedAtMs;
-            player.fetched = true;
-            player.fetchFailed = false;
-        }
         if (isLocalPlayer && fetchedThisSession) {
             const bool ownerChanged = data.mmrOwnerPrimaryId != req.primaryId;
             bool graphChanged = ownerChanged;

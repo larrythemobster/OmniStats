@@ -48,11 +48,8 @@ namespace MmrPublisher {
         bool outcomePending = false;
     };
 
-    bool PublishCachedLocalRoster(MatchState& match, const std::string& primaryId, uint64_t sessionGeneration,
-                                  const NormalizedProfileResult& profile);
-
     void PublishProfileResult(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
-                              int64_t receivedAtMs, const std::unordered_set<std::string>& playlistsAwaitingPostMatch = {});
+                              const std::unordered_set<std::string>& playlistsAwaitingPostMatch);
 
     void PublishReconciledPoints(MatchState& match, const ReconcilePublication& pub);
     void PublishProvisionalPoint(MatchState& match, const ProvisionalPublication& pub);
