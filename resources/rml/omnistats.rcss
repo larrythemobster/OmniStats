@@ -1281,6 +1281,15 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 }
 .tooltip-host:hover .tooltip-bubble { display: block; }
 .tooltip-bubble.align-right { left: auto; right: 0; margin-left: 0; }
+.match-mmr .tooltip-bubble {
+    width: 170dp;
+    right: 0;
+    left: auto;
+    margin-left: 0;
+    white-space: normal;
+    line-height: 1.35;
+    text-align: left;
+}
 
 .controller-debug { margin-top: 10dp; padding-top: 8dp; border-top: 1dp #303030; }
 .debug-grid { display: flex; flex-direction: column; margin-top: 5dp; font-size: 11dp; }
