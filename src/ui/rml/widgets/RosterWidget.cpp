@@ -237,17 +237,15 @@ std::string RmlUiController::RenderPlayerRoster(int team, const char* label) {
         }
         out << "</div><div class='player-chips'>";
 
-        // MMR chip. Without rank crests it also has to name the tier, and when
-        // the roster shows the player's best rank it names the playlist that
-        // produced it.
-        out << "<span class='chip chip-mmr' data-rank-color='" << CssColor(color) << "'>";
+        // The MMR chip shows only the rating; without rank crests the tier moves to its tooltip.
+        out << "<span class='chip chip-mmr" << (config.use_rank_icons ? "" : " tooltip-host") << "' data-rank-color='" << CssColor(color) << "'>"
+            << (mmr > 0 ? std::to_string(mmr) : (settled ? "-" : "..."));
         if (!config.use_rank_icons)
-            out << Escape(mmr > 0 ? Format::RankTier(tier, config.use_roman_numerals) : (p->fetched ? "Unranked" : ranksOn ? "Fetching"
-                                                                                                                           : "No rank"))
-                << ' ';
-        else if (category == "best" && rankSource != "best")
-            out << Escape(MmrLabel(StringToMmrCategory(rankSource))) << ' ';
-        out << (mmr > 0 ? std::to_string(mmr) : (settled ? "-" : "...")) << "</span>";
+            out << "<span class='tooltip-bubble'>"
+                << Escape(mmr > 0 ? Format::RankTier(tier, config.use_roman_numerals) : (p->fetched ? "Unranked" : ranksOn ? "Fetching rank..."
+                                                                                                                           : "Ranks are off"))
+                << "</span>";
+        out << "</span>";
         if (mmr > 0 && matchCount > 0) out << "<span class='chip'>" << matchCount << (matchCount == 1 ? " match" : " matches") << "</span>";
         if (config.show_account_wins_overlay && p->totalWins >= 0) out << "<span class='chip'>" << p->totalWins << " wins</span>";
         if (!self) {
