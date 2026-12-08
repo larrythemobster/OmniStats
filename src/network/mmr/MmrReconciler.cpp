@@ -14,6 +14,11 @@ namespace {
         return {.source = scope.source, .receivedAtMs = receivedAt, .count = count, .scope = std::to_string(scope.bucket), .effectiveFromMs = effectiveAt, .effectiveToMs = effectiveAt};
     }
 
+    int64_t PreReceipt(const PendingPostMatchRecord& record) {
+        const auto& pre = record.attribution.pre;
+        return pre.state == RatingSideState::Observed ? pre.evidence->receivedAtMs : record.preReceivedAtMs;
+    }
+
     RatingSide Observed(int mmr, RatingEvidence evidence) {
         return {.state = RatingSideState::Observed, .mmr = mmr, .evidence = std::move(evidence)};
     }
@@ -84,7 +89,7 @@ void MmrReconciler::EnqueuePostMatch(const std::string& primaryId,
                                      int64_t preReceivedAtMs,
                                      int64_t endedAtUnixMs) {
     if (m_postMatchRecordsByGuid.count(matchGuid) || m_completedPostMatchGuids.count(matchGuid)) return;
-    ResetPublicationBaselineForCounterRollback(primaryId, playlist, previousMatches);
+    ResetPublicationBaselineForCounterRollback(primaryId, playlist, previousMatches, scope, preReceivedAtMs, endedAtUnixMs);
     auto& pendingGuids = m_pendingPostMatchesByPlaylist[PendingPostMatchKey(primaryId, playlist)];
     const bool followsPreviousSessionMatch = std::any_of(
         pendingGuids.begin(), pendingGuids.end(), [&](const std::string& guid) {
@@ -117,7 +122,8 @@ void MmrReconciler::EnqueuePendingDestroyedMatch(const PendingDestroyedMatchMmrR
                                                  uint64_t sessionGeneration) {
     if (m_postMatchRecordsByGuid.count(pending.matchGuid) ||
         m_completedPostMatchGuids.count(pending.matchGuid)) return;
-    ResetPublicationBaselineForCounterRollback(pending.primaryId, pending.playlist, pending.previousMatches);
+    ResetPublicationBaselineForCounterRollback(pending.primaryId, pending.playlist, pending.previousMatches,
+                                               pending.counterScope, pending.previousRankAtMs, pending.destroyedAtUnixMs);
     auto& pendingGuids = m_pendingPostMatchesByPlaylist[PendingPostMatchKey(pending.primaryId, pending.playlist)];
     const bool followsPreviousSessionMatch = std::any_of(
         pendingGuids.begin(), pendingGuids.end(), [&](const std::string& guid) {
@@ -327,14 +333,24 @@ std::vector<std::string> MmrReconciler::PendingGuidsForPlayer(const std::string&
 
 void MmrReconciler::ResetPublicationBaselineForCounterRollback(const std::string& primaryId,
                                                                const std::string& playlist,
-                                                               int previousMatches) {
+                                                               int previousMatches,
+                                                               const RankCounterScope& scope,
+                                                               int64_t preReceivedAtMs,
+                                                               int64_t endedAtMs) {
     if (playlist.empty() || previousMatches < 0) return;
     const std::string key = PendingPostMatchKey(primaryId, playlist);
     const auto pendingIt = m_pendingPostMatchesByPlaylist.find(key);
     if (pendingIt != m_pendingPostMatchesByPlaylist.end() && !pendingIt->second.empty()) return;
-    const auto baselineIt = m_trackerPublicationBaselineByPlaylist.find(key);
-    if (baselineIt != m_trackerPublicationBaselineByPlaylist.end() && previousMatches < baselineIt->second.count) {
-        m_trackerPublicationBaselineByPlaylist.erase(baselineIt);
+    if (!scope || preReceivedAtMs <= 0 || preReceivedAtMs > endedAtMs) return;
+    const auto baseline = m_trackerPublicationBaselineByPlaylist.find(key);
+    if (baseline != m_trackerPublicationBaselineByPlaylist.end() && baseline->second.scope == scope &&
+        previousMatches < baseline->second.count && preReceivedAtMs > baseline->second.side.evidence->receivedAtMs) {
+        m_trackerPublicationBaselineByPlaylist.erase(baseline);
+    }
+    const auto found = m_publishedPostCounts.find(std::tie(key, scope.source, scope.bucket));
+    if (found != m_publishedPostCounts.end() && !found->second.empty()) {
+        const auto& [count, received] = *found->second.rbegin();
+        if (previousMatches < count && preReceivedAtMs > received) found->second.clear();
     }
 }
 
@@ -361,6 +377,9 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         return result;
     }
 
+    const auto stream = std::tie(pendingKey, replyScope.source, replyScope.bucket);
+    auto published = m_publishedPostCounts.find(stream);
+
     auto& pendingGuids = pendingIt->second;
     auto carried = m_trackerPublicationBaselineByPlaylist.find(pendingKey);
     const auto known = [&](const PendingPostMatchRecord& record) {
@@ -378,8 +397,8 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         }
         pendingGuids.erase(pendingGuids.begin(), pendingGuids.begin() + static_cast<std::ptrdiff_t>(size));
     };
+    size_t opening = 0;
     if (carried == m_trackerPublicationBaselineByPlaylist.end() || carried->second.scope != replyScope) {
-        size_t opening = 0;
         while (opening < pendingGuids.size()) {
             const auto& record = m_postMatchRecordsByGuid.at(pendingGuids[opening]);
             if (record.endedAtUnixMs > receivedAtMs) return result;
@@ -390,24 +409,36 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             ++opening;
         }
         if (opening == pendingGuids.size()) return result;
-        closePrefix(opening);
     }
-    const auto& openingRecord = m_postMatchRecordsByGuid.at(pendingGuids.front());
-    if (known(openingRecord) && openingRecord.counterScope == replyScope) {
-        for (size_t i = 1; i < pendingGuids.size(); ++i) {
+    const auto& openingRecord = m_postMatchRecordsByGuid.at(pendingGuids[opening]);
+    const bool hasPublishedCounts = published != m_publishedPostCounts.end() && !published->second.empty();
+    size_t rollback = 0;
+    if (known(openingRecord) && openingRecord.counterScope == replyScope &&
+        fetchedMatches <= openingRecord.preMatchMatchesPlayed) {
+        // A carried pre's effective time can precede the provider receipt that established its count.
+        const auto highReceipt = hasPublishedCounts ? (std::max)(PreReceipt(openingRecord), published->second.rbegin()->second)
+                                                    : PreReceipt(openingRecord);
+        for (size_t i = opening + 1; i < pendingGuids.size(); ++i) {
             const auto& prior = m_postMatchRecordsByGuid.at(pendingGuids[i - 1]);
             const auto& next = m_postMatchRecordsByGuid.at(pendingGuids[i]);
             if (next.endedAtUnixMs > receivedAtMs) break;
-            if (known(next) && next.counterScope == replyScope &&
-                next.preReceivedAtMs > prior.endedAtUnixMs &&
-                next.preMatchMatchesPlayed < openingRecord.preMatchMatchesPlayed &&
-                fetchedMatches > next.preMatchMatchesPlayed && fetchedMatches <= openingRecord.preMatchMatchesPlayed) {
-                closePrefix(i);
-                m_trackerPublicationBaselineByPlaylist.erase(pendingKey);
-                carried = m_trackerPublicationBaselineByPlaylist.end();
+            const auto preReceipt = PreReceipt(next);
+            if (known(next) && next.counterScope == replyScope && preReceipt <= next.endedAtUnixMs &&
+                preReceipt > (std::max)(prior.endedAtUnixMs, highReceipt) &&
+                next.preMatchMatchesPlayed < openingRecord.preMatchMatchesPlayed && fetchedMatches > next.preMatchMatchesPlayed) {
+                rollback = i;
                 break;
             }
         }
+    }
+    if (rollback) {
+        closePrefix(rollback);
+        m_trackerPublicationBaselineByPlaylist.erase(pendingKey);
+        carried = m_trackerPublicationBaselineByPlaylist.end();
+        if (hasPublishedCounts) published->second.clear();
+    } else {
+        if (hasPublishedCounts && published->second.contains(fetchedMatches)) return result;
+        closePrefix(opening);
     }
     auto& oldestRecord = m_postMatchRecordsByGuid.at(pendingGuids.front());
     if (oldestRecord.endedAtUnixMs > receivedAtMs ||
@@ -417,6 +448,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                               (oldestRecord.attribution.pre.state == RatingSideState::Observed &&
                                oldestRecord.attribution.pre.evidence->count == carried->second.count));
     const int publicationBaseline = usesCarried ? carried->second.count : oldestRecord.preMatchMatchesPlayed;
+    const auto baselineReceipt = usesCarried ? carried->second.side.evidence->receivedAtMs : PreReceipt(oldestRecord);
     const int ratingBaseline = usesCarried                                  ? carried->second.mmr
                                : oldestRecord.preMatchMmrIsPlaylistSpecific ? oldestRecord.preMatchMmr
                                                                             : 0;
@@ -427,7 +459,9 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         if (record.endedAtUnixMs > receivedAtMs) break;
         if (eligible > 0 && known(record) && record.preMatchMatchesPlayed < publicationBaseline) {
             const auto& prior = m_postMatchRecordsByGuid.at(pendingGuids[eligible - 1]);
-            if (record.preReceivedAtMs > prior.endedAtUnixMs) break;
+            const auto preReceipt = PreReceipt(record);
+            if (preReceipt <= record.endedAtUnixMs &&
+                preReceipt > (std::max)(prior.endedAtUnixMs, baselineReceipt)) break;
         }
         if (known(record) && (record.counterScope != replyScope ||
                               record.preMatchMatchesPlayed > publicationBaseline + static_cast<int64_t>(eligible))) break;
@@ -587,6 +621,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                 oldestRecord.preReceivedAtMs, oldestRecord.preReceivedAtMs));
     const auto segment = usesCarried ? carried->second.segment : *oldestRecord.attribution.segment;
     const auto firstOrdinal = usesCarried ? carried->second.ordinal + 1 : *oldestRecord.attribution.ordinal;
+    if (published == m_publishedPostCounts.end()) published = m_publishedPostCounts.try_emplace(stream).first;
 
     for (size_t index = 0; index < coveredCount; ++index) {
         const std::string guid = pendingGuids[index];
@@ -606,11 +641,13 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             if (!record.destroyedMatch && known(next) && next.counterScope == replyScope &&
                 next.preMatchMmrIsPlaylistSpecific && next.preMatchMmr > 0 &&
                 next.preMatchMmr != previousSide.mmr.value_or(ratingBaseline) &&
-                next.preMatchMatchesPlayed == boundaryCount && next.preReceivedAtMs >= record.endedAtUnixMs) {
+                next.preMatchMatchesPlayed == boundaryCount && next.preReceivedAtMs >= record.endedAtUnixMs &&
+                !published->second.contains(boundaryCount)) {
                 evidence = CounterEvidence(replyScope, boundaryCount, next.preReceivedAtMs, record.endedAtUnixMs);
                 resolvedMmr = next.preMatchMmr;
             }
         }
+        if (evidence) published->second.try_emplace(boundaryCount, evidence->receivedAtMs);
         const bool valueEstimated = !evidence;
         if (valueEstimated && reconciledPathAvailable) {
             resolvedMmr = reconciledPath[index];

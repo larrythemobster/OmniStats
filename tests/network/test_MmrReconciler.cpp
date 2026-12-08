@@ -372,3 +372,113 @@ TEST(MmrReconcilerTest, ObservedOpeningForPendingFollowerSurvivesRestart) {
         EXPECT_EQ(confirmed.span.front().attribution.post.mmr, 1220);
     }
 }
+
+TEST(MmrReconcilerTest, StaleServerATournamentPreDoesNotResetPublishedCount) {
+    MmrReconciler reconciler;
+    const std::string account = "Epic|fixture|0";
+    const RankCounterScope scope{"ServerA", 34};
+    const auto finish = [&](const char* guid, int order, int mmr, int count, int64_t preAt, int64_t endAt) {
+        reconciler.EnqueuePostMatch(account, guid, "t", mmr, count, true, true, 1, scope, preAt, endAt);
+        reconciler.SetCapture(guid, MatchRatingCapture{"session", order});
+        return MakeRequest(guid, "t", mmr, count, true, account);
+    };
+    const auto reply = [&](const MMRRequest& request, int mmr, int count, int64_t receivedAt) {
+        return reconciler.ReconcileTrackerResponse(request, mmr, count, {}, 1, account,
+                                                   false, true, {}, scope, receivedAt);
+    };
+    const auto first = finish("1915", 1, 1125, 5, 1796686400000, 1796686566581);
+    const auto opening = reply(first, 1147, 6, 1796687119084);
+    ASSERT_EQ(opening.updates.size(), 1u);
+    EXPECT_EQ(opening.updates.front().attribution.post.state, RatingSideState::Observed);
+    ASSERT_TRUE(opening.updates.front().attribution.post.evidence);
+    EXPECT_EQ(opening.updates.front().attribution.post.evidence->receivedAtMs, 1796687119084);
+
+    const auto delayed = finish("1916", 2, 1147, 6, 1796687119084, 1796687116254);
+    EXPECT_FALSE(reply(delayed, 1147, 6, 1796687122000).applied);
+    const auto middle = finish("1917", 3, 1147, 6, 1796687119084, 1796687831000);
+    auto estimate = reconciler.EnsureProvisionalPoint(middle, 1147, 1147, {}, 1147);
+    ASSERT_TRUE(estimate.applied);
+    EXPECT_FALSE(reply(middle, 1147, 6, 1796687841206).applied);
+    const auto latest = finish("1918", 4, 1147, 6, 1796687841206, 1796688310186);
+
+    const auto late = reply(delayed, 1169, 7, 1796688313162);
+    ASSERT_EQ(late.updates.size(), 1u);
+    EXPECT_EQ(late.updates.front().matchGuid, "1916");
+    const auto& facts = late.updates.front().attribution;
+    EXPECT_EQ(facts.post.state, RatingSideState::Observed);
+    EXPECT_EQ(facts.post.mmr, 1169);
+    ASSERT_TRUE(facts.pre.evidence);
+    ASSERT_TRUE(facts.post.evidence);
+    EXPECT_EQ(facts.pre.evidence->count, 6);
+    EXPECT_EQ(facts.post.evidence->effectiveToMs, 1796687116254);
+    EXPECT_EQ(facts.post.evidence->count, 7);
+
+    const auto repeated = reply(latest, 1169, 7, 1796688316652);
+    EXPECT_TRUE(repeated.span.empty());
+    const auto* pendingMiddle = reconciler.GetRecord("1917");
+    ASSERT_NE(pendingMiddle, nullptr);
+    EXPECT_EQ(pendingMiddle->attribution.coverage, RatingCoverage::Open);
+    EXPECT_EQ(pendingMiddle->attribution.pre, facts.post);
+    EXPECT_EQ(pendingMiddle->attribution.post.state, RatingSideState::Estimated);
+    ASSERT_NE(reconciler.GetRecord("1918"), nullptr);
+
+    const auto next = reply(latest, 1188, 8, 1796688320000);
+    ASSERT_EQ(next.updates.size(), 1u);
+    EXPECT_EQ(next.updates.front().matchGuid, "1917");
+    EXPECT_EQ(next.updates.front().attribution.pre, facts.post);
+    EXPECT_EQ(next.updates.front().attribution.post.mmr, 1188);
+    const auto* pendingLatest = reconciler.GetRecord("1918");
+    ASSERT_NE(pendingLatest, nullptr);
+    EXPECT_EQ(pendingLatest->attribution.pre, next.updates.front().attribution.post);
+
+    const auto last = reply(latest, 1210, 9, 1796688323000);
+    ASSERT_EQ(last.updates.size(), 1u);
+    EXPECT_EQ(last.updates.front().matchGuid, "1918");
+    EXPECT_EQ(last.updates.front().attribution.post.mmr, 1210);
+}
+
+TEST(MmrReconcilerTest, PublishedCountCannotCloseAnotherPostWithoutProvenRollback) {
+    MmrReconciler reconciler;
+    const RankCounterScope scope{"Tracker", 11};
+    reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1200, 50, true, true, 1, scope, 1, 2);
+    const auto first = reconciler.ReconcileTrackerResponse(MakeRequest("first"), 1211, 51, {}, 1,
+                                                           "Steam|123", false, true, {}, scope, 10);
+    ASSERT_EQ(first.updates.size(), 1u);
+
+    reconciler.EnqueuePostMatch("Steam|123", "later", "2v2", 1200, 50, true, true, 1, scope, 4, 8);
+    const auto duplicate = reconciler.ReconcileTrackerResponse(MakeRequest("later"), 1211, 51, {}, 1,
+                                                               "Steam|123", false, true, {}, scope, 10);
+    EXPECT_TRUE(duplicate.updates.empty());
+    const auto repeated = reconciler.ReconcileTrackerResponse(MakeRequest("later"), 1212, 51, {}, 1,
+                                                              "Steam|123", false, true, {}, scope, 11);
+    EXPECT_TRUE(repeated.updates.empty());
+    EXPECT_NE(reconciler.GetRecord("later"), nullptr);
+}
+
+TEST(MmrReconcilerTest, FreshLowerPrePermitsReusingCountInNewEpoch) {
+    for (const bool withOldPending : {false, true}) {
+        SCOPED_TRACE(withOldPending);
+        MmrReconciler reconciler;
+        const RankCounterScope scope{"Tracker", 11};
+        reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1200, 50, true, true, 1, scope, 1, 2);
+        const auto first = reconciler.ReconcileTrackerResponse(MakeRequest("first"), 1211, 51, {}, 1,
+                                                               "Steam|123", false, true, {}, scope, 10);
+        ASSERT_EQ(first.updates.size(), 1u);
+        if (withOldPending) {
+            reconciler.EnqueuePostMatch("Steam|123", "old", "2v2", 1211, 51, true, true, 1, scope, 11, 20);
+            reconciler.SetCapture("old", MatchRatingCapture{"session", 2});
+        }
+        reconciler.EnqueuePostMatch("Steam|123", "new", "2v2", 900, 50, true, true, 1, scope, 21, 22);
+        const auto reset = reconciler.ReconcileTrackerResponse(MakeRequest("new"), 912, 51, {}, 1,
+                                                               "Steam|123", false, true, {}, scope, 25);
+        ASSERT_EQ(reset.updates.size(), 1u);
+        EXPECT_EQ(reset.updates.front().matchGuid, "new");
+        EXPECT_EQ(reset.updates.front().attribution.post.state, RatingSideState::Observed);
+        EXPECT_EQ(reset.updates.front().attribution.post.mmr, 912);
+        if (withOldPending) {
+            ASSERT_EQ(reset.span.size(), 1u);
+            EXPECT_EQ(reset.span.front().matchGuid, "old");
+            EXPECT_EQ(reset.span.front().attribution.coverage, RatingCoverage::ClosedGap);
+        }
+    }
+}

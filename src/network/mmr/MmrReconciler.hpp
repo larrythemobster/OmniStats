@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -135,7 +136,8 @@ class MmrReconciler {
 
     void ResetPublicationBaselineForCounterRollback(const std::string& primaryId,
                                                     const std::string& playlist,
-                                                    int previousMatches);
+                                                    int previousMatches, const RankCounterScope& scope,
+                                                    int64_t preReceivedAtMs, int64_t endedAtMs);
     std::unordered_map<std::string, PendingPostMatchRecord> m_postMatchRecordsByGuid;
     std::unordered_map<std::string, std::deque<std::string>> m_pendingPostMatchesByPlaylist;
     std::unordered_set<std::string> m_completedPostMatchGuids;
@@ -149,4 +151,6 @@ class MmrReconciler {
     };
     static void SetOpening(PendingPostMatchRecord& record, const PublicationBoundary& boundary);
     std::unordered_map<std::string, PublicationBoundary> m_trackerPublicationBaselineByPlaylist;
+    using CounterStream = std::tuple<std::string, std::string, int>;
+    std::map<CounterStream, std::map<int, int64_t>, std::less<>> m_publishedPostCounts;
 };
