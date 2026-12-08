@@ -4,87 +4,77 @@ OmniStats is a Windows companion for Rocket League, built with C++20, Direct3D 1
 
 ```mermaid
 flowchart LR
-    RL[Rocket League] -->|TCP:49123| TP[TelemetryParser]
-    TP -->|typed events| TR[Pure reducer]
-    TR -->|publish snapshot| LS[(LiveMatchStore)]
-    TR -->|side effects| ER[EffectRouter]
-    ER --> DBQ[DB worker + repositories]
-    ER --> MMR[MmrService queue]
-    MMR -->|publish snapshot| HS[(HistoryStore)]
-    DBQ -->|publish snapshot| HS
-    LS --> RC[RmlUiController]
-    HS --> RC
-    RC --> D3D[DirectComposition + D3D11]
+    RL["Rocket League Stats API"] -->|TCP| SC["StatsClient"]
+    SC -->|typed events| MB["SessionMailbox"]
+    MB --> CORE["SessionCore"]
+    CORE -->|telemetry events| RED["TelemetryReducer"]
+    RED -->|state and effects| CORE
+    CORE -->|live snapshots| LIVE["LiveMatchStore"]
+    CORE --> FX["EffectRouter"]
+    FX -->|rank requests| MMR["MmrService"]
+    MMR -->|live and post-match replies| MB
+    FX -->|queued writes| DB["SQLite"]
+    FX -->|accepted history updates| HIST["History read models"]
+    DB -->|async queries| HIST
+    LIVE --> UI["RmlUiController"]
+    HIST --> UI
+    LIVE --> OBS["OBS streaming service"]
+    HIST --> OBS
 ```
 
 ## Subsystem overview
 
 | Subsystem | Location | Responsibility |
 |---|---|---|
-| Application | `src/app/` | Startup, dependency wiring, and shutdown ordering. |
-| Configuration | `src/core/config/` | Persisted settings and DPAPI-protected credentials. |
-| Telemetry | `src/network/telemetry/` | Receives Stats API packets and parses typed events. |
-| Match logic | `src/core/reducer/`, `src/core/game/` | Reduces events into match state, analytics, and side effects. |
-| Live state | `src/core/state/LiveMatchStore.*` | Publishes match and session snapshots for the UI. |
-| History state | `src/core/state/store/HistoryStore.*` | Publishes saved-match and rating projections. |
-| Database | `src/database/` | SQLite connections, migrations, repositories, and database workers. |
-| Rank lookups | `src/core/game/`, `src/network/mmr/` | Playlist metadata and rank tiers in core; request queues, providers, and reconciliation in networking. |
-| Tracked accounts | `src/core/accounts/` | Account discovery, refreshes, and persistence. |
-| UI | `src/ui/rml/`, `src/ui/window/` | Presenters, input, windows, and Direct3D rendering. |
-| Updater | `src/updater/` | Separate process that verifies and installs releases. |
+| Application | `src/main.cpp`, `src/app/` | Start the client, wire its services, and coordinate shutdown. |
+| Stats API | `src/network/api/`, `src/network/telemetry/` | Read the TCP stream and decode JSON messages into typed events. |
+| Session and match logic | `src/core/session/`, `src/core/reducer/`, `src/core/state/` | Process events, track the match and session, and publish live snapshots. |
+| Effects | `src/core/effects/` | Dispatch persistence, rank requests, account updates, and Discord presence. |
+| Ranks | `src/network/mmr/`, `src/core/game/` | Queue lookups, call rank providers, reconcile match ratings, and define playlist metadata and rank tiers. |
+| Storage | `src/database/`, `src/database/repository/` | Manage SQLite, database jobs, migrations, history read models, and data transfer. |
+| Settings and accounts | `src/core/config/`, `src/core/accounts/` | Persist settings, protect credentials, and manage tracked accounts. |
+| Desktop UI | `src/ui/rml/`, `src/ui/window/`, `src/platform/` | Render views, widgets, and settings; manage the window and input. |
+| Streaming | `src/ui/streaming/`, `src/network/streaming/` | Build widget snapshots and serve them to OBS browser sources. |
+| Updater | `src/updater/` | Verify and install releases in a separate process. |
 
-## Data pipeline and session lifecycle
+## Telemetry and session state
 
-`TelemetryParser` emits typed events. `TelemetryReducer::ReduceInPlace` updates match state and analytics with an injected event clock, then returns side effects for `EffectRouter` to dispatch to persistence, rank lookup, account tracking, and Discord.
+On the Stats API worker, `TelemetryParser` reads complete JSON messages from TCP. `StatsClient` posts the decoded events to `SessionMailbox`, which also receives rank replies and local identity changes.
 
-`LiveMatchStore` and `HistoryStore` publish immutable snapshots. UI readers consume those snapshots rather than accessing mutable worker state.
+`SessionCore` processes mailbox messages in order on the session thread. `TelemetryReducer` updates match state and analytics using the event timestamp and returns effects without doing network or database I/O. `SessionCore` publishes changes through `LiveMatchStore`, and `EffectRouter` hands off the work those changes trigger.
 
-Kickoff first-hit timing measures from `RoundStarted` at GO to the first `BallHit` by either team, excluding pauses. Live match stats retain the lowest recorded duration until a new match starts. Per-kickoff durations are saved with analytics and averaged by first-touch team in match history. Older matches and kickoffs without an observed start or hit show no timing.
+The session thread owns mutable match and session state. The render thread reads immutable live snapshots and revisioned database read models. Session resets clear live totals without deleting saved matches or notes.
 
-When OmniStats rejects a saved account session, the client opens a sign-in prompt. If the user dismisses it, the live roster keeps a sign-in action until a new sign-in starts.
+## Ratings and pending results
 
-A session ends on game close when configured, or after two hours of inactivity. Resetting clears session totals without deleting lifetime history or notes. Each playlist's MMR baseline comes from the first rating observed before a session match, never from a post-match rating.
+`MmrService` queues rank lookups and normalizes responses from its rank providers. It posts live and post-match replies back to the session thread. `SessionCore` uses `MmrReconciler` to compare playlist ratings and match counts and work out which matches a reply covers. Tracked account lookups return separately to `AccountManagerService` and do not change the live roster or session ratings.
 
-Unconfirmed match results stay out of win/loss records and outcome-based insights until confirmed.
+`MatchRatingAttributions` stores a player's rating before and after an individual match. Each side can be pending, estimated, or observed. An observed side carries evidence that ties a provider sample to that point in the match sequence. If a sample covers several matches but does not establish every intermediate rating, the reconciler can estimate those points without marking them as observed. A match's rating change comes from its own two sides.
+
+A match can be saved while its outcome or rating is still pending. Pending outcomes do not count as wins or losses. Later evidence can confirm an outcome or update a rating. At startup, `SessionCore` reloads open rating work from SQLite and requests fresh rank data so reconciliation can continue after a restart.
 
 ## Storage and worker ownership
 
-SQLite stores matches, sessions, analytics, notes, and tracked accounts in `%APPDATA%\omnistats\omnistats.db`. Configuration is stored separately in `config.json`; `SecretStore` protects credentials with user-scoped Windows DPAPI.
+SQLite stores matches, sessions, analytics, notes, and tracked accounts. Settings are stored separately, and `SecretStore` protects credentials with Windows DPAPI.
 
-Domain repositories operate on supplied SQLite connections and do not own threads. Workers handle database work off the render thread. File-backed databases use a read-only connection pool and a primary write connection protected by a mutex.
+`DatabaseManager` serializes writes through a mutex-protected connection and uses a read-only connection pool for file-backed databases. The `DatabaseJobQueue` worker runs queued writes and loads read models off the render thread. Repositories use supplied connections and do not own threads.
 
-The render thread never accesses SQLite synchronously. UI reads use read models or async jobs, and UI writes go through the database queue or a background task.
+Recent games and lifetime MMR combine saved read models with updates the session core has already accepted. Those changes can appear while the corresponding database write is still queued. The render thread does not query SQLite directly.
 
-Schema changes use versioned migrations with a backup and a transaction per step. A failed step rolls back, leaving the last committed schema intact. An unavailable database stops startup rather than allowing the app to run without persistence.
+The schema version is tracked in SQLite. Before upgrading an existing database, `Migrations` attempts to take a pre-migration snapshot. Each migration step is transactional, so a failed step leaves the previous step committed. If the database cannot be initialized, the app stops rather than running without persistence.
 
-### Tracked accounts
+`TransferService` exports local data as CSV and JSON. For a database merge, it upgrades a temporary copy of the source and merges it into the active database in a transaction.
 
-`AccountManagerService` loads and persists tracked accounts on its worker and reuses the rank-fetch queue. Account results never update the live roster or session MMR history. Removing an account invalidates in-flight requests, so an older response cannot overwrite a re-added account.
+## Desktop UI and OBS
 
-Refreshes run on explicit actions and once at startup for stale accounts, not on a timer or when the Accounts view opens. Failed refreshes preserve saved ranks. Removing a tracked account leaves match history intact.
+`RmlUiController` uses snapshot versions and data bindings to update persistent UI elements instead of rebuilding them for every telemetry event. Views, widgets, and settings pages share the Direct3D 11 backend. The same window can run as a transparent, click-through gameplay overlay or as a second-monitor dashboard. `InputManager` handles Windows shortcuts.
 
-## Background work and shutdown
+The optional streaming service builds snapshots from live state and a separate recent-games read model. Its HTTP server serves widget pages and token-protected JSON for OBS browser sources. Access is local by default, with optional LAN access. OBS requests read published snapshots without going through the render loop.
 
-Network requests, database operations, and Stats API configuration repairs run off the render thread. Services own their workers and stop and join them during shutdown.
+See the [build guide](BUILDING.md#editing-the-ui-without-rebuilding) for local UI iteration.
 
-Replay discovery and save-key timing are separate from the upload worker, so uploads cannot delay replay saving. Configuration writes use a background saver. `ConfigSchema.cpp` defines persisted scalar settings, the controls that can edit them, and which settings invalidate the overlay and dashboard.
+## Startup and shutdown
 
-## UI architecture and update model
+`App` initializes storage before starting the session and Stats API workers and entering the render loop. On exit it stops streaming and UI background work, then stops Stats API intake. It closes and drains the session mailbox before stopping the rank worker. Once the services that submit database work have stopped, it drains the database queue and shuts down the settings saver.
 
-Each modal owns its RmlUi document and view model. Documents remain loaded between frames. Presenters use version counters and data bindings to update changed content rather than rebuild the UI for each telemetry packet.
-
-The overlay is a transparent, click-through window for borderless gameplay. The dashboard is a separate second-monitor window. Both use the Direct3D 11 backend; foreground changes use a WinEvent hook rather than polling every frame.
-
-In **Settings → Appearance → Scale**, choose a **Card** and adjust **Card text size**. The percentage multiplies the app-wide text size and applies to that card in both display modes without changing the other cards.
-
-Release builds embed markup, styles, fonts, and images. See the [build guide](BUILDING.md#editing-the-ui-without-rebuilding) for local UI iteration.
-
-## Updates and external services
-
-The updater runs separately from the client. It verifies signed release manifests, checks for version downgrades, and validates installer signatures before installation.
-
-Official builds include a private service module for OmniStats sign-in, ranks, tournament schedules, and diagnostics. Source builds use the public stub and Tracker Network rank lookup.
-
-The tournament card counts down to the main bracket, then switches to Second Chance at the main start. Reminders use official tournament results in local match history between the two starts. A win suppresses the reminder. Without a recorded match, a reminder requires a Stats API connection observed since the main start and a five-minute join window.
-
-See the [privacy guide](PRIVACY.md) for network destinations and transmitted data, and the [security policy](../.github/SECURITY.md) for vulnerability reporting and release verification.
+The separate updater verifies signed release manifests, refuses downgrades, and checks installer signatures before installation. See the [privacy guide](PRIVACY.md) for network destinations and transmitted data, and the [security policy](../.github/SECURITY.md) for vulnerability reporting and release verification.
