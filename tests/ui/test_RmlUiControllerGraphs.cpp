@@ -152,8 +152,33 @@ TEST_F(RmlUiControllerStateTest, OnlyPlayableVisiblePlaylistsChangeFollowedCateg
         controller.Update(config);
         EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Best);
         EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
-        EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::OneVOne);
+        EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::Best);
     }
+}
+
+TEST_F(RmlUiControllerStateTest, RankProgressFollowsCycledRosterOutsideAMatch) {
+    Config::Update([](ConfigData& c) {
+        c.mmr_category = "2v2";
+        c.rank_progress_mmr_category = "2v2";
+        c.rank_progress_follow_current_playlist = true;
+        c.show_extra_playlists = false;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    controller.Update(Config::Read());
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
+
+    DispatchGraphHotKey(state, InputManager::HotKeyCycle);
+    controller.Update(Config::Read());
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::ThreeVThree);
+
+    Config::Update([](ConfigData& c) { c.rank_progress_follow_current_playlist = false; }, false);
+    DispatchGraphHotKey(state, InputManager::HotKeyCycle);
+    controller.Update(Config::Read());
+    EXPECT_NE(state->ui.rosterMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
 }
 
 TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
