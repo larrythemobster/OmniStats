@@ -2428,6 +2428,36 @@ TEST(MmrServiceBatchTest, ResponseParsingMapsEachPlayerIncludingMissingAndErrore
     EXPECT_EQ(results[2].errorCode, "not_found");
 }
 
+TEST(MmrServiceBatchTest, SplitscreenGuestSharesHostLookupInBatch) {
+    AssembledBatch batch;
+    for (const char* id : {"Epic|host_id|0", "Epic|other_id|0", "Epic|HOST_ID|1"}) {
+        MMRRequest req;
+        req.primaryId = id;
+        req.reason = MMRRequestReason::Roster;
+        batch.requests.push_back(std::move(req));
+    }
+
+    const nlohmann::json body = BuildCustomApiBatchJson(batch);
+    ASSERT_EQ(body["players"].size(), 2u);
+    EXPECT_EQ(body["players"][0]["account_id"], "host_id");
+    EXPECT_EQ(body["players"][1]["account_id"], "other_id");
+
+    const nlohmann::json jsonResp = {
+        {"players", nlohmann::json::array({{{"platform", "Epic"},
+                                            {"account_id", "host_id"},
+                                            {"skills", nlohmann::json::array({{{"playlist", 11}, {"mmr", 1250.4}, {"tier", 14}, {"division", 2}, {"matches_played", 80}}})}},
+                                           {{"platform", "Epic"},
+                                            {"account_id", "other_id"},
+                                            {"skills", nlohmann::json::array({{{"playlist", 11}, {"mmr", 900.0}, {"tier", 10}, {"division", 1}, {"matches_played", 40}}})}}})}};
+    const auto results = ParseCustomApiBatchResponse(batch.requests, jsonResp);
+    ASSERT_EQ(results.size(), 3u);
+    EXPECT_EQ(results[0].status, BatchPlayerStatus::Success);
+    EXPECT_EQ(results[0].profile.bestMmr, 1250);
+    EXPECT_EQ(results[1].profile.bestMmr, 900);
+    EXPECT_EQ(results[2].status, BatchPlayerStatus::Success);
+    EXPECT_EQ(results[2].profile.bestMmr, 1250);
+}
+
 TEST(MmrServiceBatchTest, TrackedAccountBatchSetsIncludeRewardsWhileRosterAndPostMatchOmit) {
     AssembledBatch trackedBatch;
     MMRRequest t1;

@@ -241,10 +241,15 @@ namespace MmrServiceDetail {
         nlohmann::json playersArray = nlohmann::json::array();
         for (const auto& req : batch.requests) {
             CustomApiPlayerTarget target;
-            if (TryParseCustomApiTarget(req.primaryId, target)) {
-                playersArray.push_back({{"platform", std::move(target.platform)},
-                                        {"account_id", std::move(target.accountId)}});
-            }
+            if (!TryParseCustomApiTarget(req.primaryId, target)) continue;
+            // Splitscreen guests share the host's account ID, and the rank API rejects repeated players.
+            const bool repeated = std::any_of(playersArray.begin(), playersArray.end(), [&](const nlohmann::json& sent) {
+                return sent["platform"].get_ref<const std::string&>() == target.platform &&
+                       CaseInsensitiveEquals(sent["account_id"].get_ref<const std::string&>(), target.accountId);
+            });
+            if (repeated) continue;
+            playersArray.push_back({{"platform", std::move(target.platform)},
+                                    {"account_id", std::move(target.accountId)}});
         }
         nlohmann::json reqBody = {{"players", std::move(playersArray)}};
         if (!batch.requests.empty() &&
