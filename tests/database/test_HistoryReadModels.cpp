@@ -605,7 +605,7 @@ TEST(HistoryReadModelsLifetime, AcceptedTailWinsUntilSavedPublicationCatchesUp) 
     EXPECT_TRUE(db.LifetimeHistory(key).value->ratings.empty());
 }
 
-TEST(HistoryReadModelsLifetime, PendingAndUnknownRowsBreakNativeContinuityAndBestDoesNotStitchBuckets) {
+TEST(HistoryReadModelsLifetime, LinesJoinPointsOfOnePlaylistAndBestDoesNotStitchBuckets) {
     using namespace database::repository;
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
@@ -638,12 +638,12 @@ TEST(HistoryReadModelsLifetime, PendingAndUnknownRowsBreakNativeContinuityAndBes
     EXPECT_TRUE(best->records[1].guid.empty());
     EXPECT_NE(best->records[0].matchId, best->records[1].matchId);
     EXPECT_EQ(best->ratings, (std::vector<float>{1200, 1200, 1200, 1200}));
-    EXPECT_EQ(best->breakBefore, (std::vector<bool>{true, true, true, true}));
+    EXPECT_EQ(best->breakBefore, (std::vector<bool>{true, true, true, false}));
     db.LifetimeHistory({"Steam|A", "2v2"});
     ASSERT_TRUE(WaitForTestCondition([&] { return db.LifetimeMmrModel().Read().state == ReadState::Ready; }));
     const auto doubles = db.LifetimeHistory({"Steam|A", "2v2"}).value;
     EXPECT_EQ(doubles->ratings, (std::vector<float>{1200, 1200, 1200}));
-    EXPECT_EQ(doubles->breakBefore, (std::vector<bool>{true, true, true}));
+    EXPECT_EQ(doubles->breakBefore, (std::vector<bool>{true, false, false}));
 }
 
 TEST_F(HistoryReadModels, DeltaSortingWorksWithAnActiveStatement) {

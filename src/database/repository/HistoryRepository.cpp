@@ -370,6 +370,7 @@ namespace database::repository {
         const auto* mode = PlaylistMetadata::FindRatingMode(playlist);
         const bool filtered = mode && mode->category != MmrCategory::Best;
         const LifetimeMmrRecord* previous = nullptr;
+        const LifetimeMmrRecord* lastPlotted = nullptr;
         bool previousStuck = false;
         const auto isLegacy = [](const LifetimeMmrRecord& record) {
             return record.status == HistoryRatingStatus::Legacy || record.legacyPending;
@@ -406,9 +407,9 @@ namespace database::repository {
                 result.deltas.push_back(record.delta);
                 result.statuses.push_back(record.status);
                 result.legacy.push_back(legacy);
-                result.breakBefore.push_back(!continuous);
+                result.breakBefore.push_back(!lastPlotted || lastPlotted->key != record.key);
             }
-            previous = &record;
+            previous = lastPlotted = &record;
             previousStuck = record.legacyPending;
         }
         return result;
