@@ -812,10 +812,17 @@ namespace database::repository {
                 "SELECT id FROM Matches WHERE timestamp = ? AND arena = ? AND our_score = ? AND their_score = ? AND win IS ? LIMIT 1;";
             sqlite::Statement checkFallbackStmt(db, checkFallbackSql);
 
-            // Merge only legacy rating fields; archived matches must not inherit native attribution or resume authority.
+            const bool hasNativeRatings = version >= 14;
+            std::string ratingNamespace;
+            if (hasNativeRatings) {
+                // Keep imported generations and segments together without sharing destination identities.
+                sqlite::Statement nonce(db, "SELECT lower(hex(randomblob(16))) || ':';");
+                nonce.Step();
+                ratingNamespace = nonce.Get<std::string>(0);
+            }
             const char* insertMatchSql =
-                "INSERT INTO Matches (timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, result_pending) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+                "INSERT INTO Matches (timestamp, arena, our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, result_pending, "
+                "rating_generation, rating_owner, rating_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
             sqlite::Statement insertMatchStmt(db, insertMatchSql);
 
             const char* insertPlayerSql =
@@ -825,13 +832,24 @@ namespace database::repository {
 
             sqlite::Statement selectMatchesStmt(
                 srcDb, "SELECT id, timestamp, arena, our_score, their_score, win, match_guid, playlist_id, "
-                       "gamemode, player_count, COALESCE(result_pending, 0) FROM Matches ORDER BY id ASC;");
-            const char* selectPlayersSql = srcDb.TableHasColumn("MatchPlayers", "is_opponent")
-                                               ? "SELECT primary_id, name, team, mmr, mmr_estimated, is_opponent "
-                                                 "FROM MatchPlayers WHERE match_id = ? ORDER BY id ASC;"
-                                               : "SELECT primary_id, name, team, mmr, mmr_estimated, 0 "
-                                                 "FROM MatchPlayers WHERE match_id = ? ORDER BY id ASC;";
+                       "gamemode, player_count, COALESCE(result_pending, 0), ?1 || rating_generation, rating_owner, rating_order "
+                       "FROM Matches ORDER BY id ASC;");
+            selectMatchesStmt.Bind(1, ratingNamespace);
+            const auto selectPlayersSql = std::string("SELECT p.primary_id, p.name, p.team, p.mmr, p.mmr_estimated, ") +
+                                          (srcDb.TableHasColumn("MatchPlayers", "is_opponent") ? "p.is_opponent, " : "0, ") +
+                                          kJoinedRatingColumns +
+                                          " FROM MatchPlayers p LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id AND ?2 "
+                                          "WHERE p.match_id = ?1 ORDER BY p.id ASC;";
             sqlite::Statement selectPlayersStmt(srcDb, selectPlayersSql);
+
+            // Imported captures keep their facts but cannot resume against the destination's live counter.
+            sqlite::Statement insertRatingStmt(db, R"(
+                INSERT INTO MatchRatingAttributions (player_row_id, rating_key, segment, ordinal, coverage,
+                    counter_origin_json, pending_outcome_json, pre_state, pre_mmr, pre_evidence_json,
+                    post_state, post_mmr, post_evidence_json)
+                VALUES (?1, ?2, ?14 || ?3, ?4, CASE ?5 WHEN ?15 THEN ?16 ELSE ?5 END,
+                    ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13);
+            )");
 
             sqlite::Statement selectPlayerStatsStmt(
                 srcDb, "SELECT primary_id, score, goals, assists, saves, shots, demos, touches, car_touches, "
@@ -920,6 +938,9 @@ namespace database::repository {
                 insertMatchStmt.Bind(8, gamemode);
                 insertMatchStmt.Bind(9, playerCount);
                 insertMatchStmt.Bind(10, resultPending);
+                insertMatchStmt.Bind(11, selectMatchesStmt.Get<std::optional<std::string>>(11));
+                insertMatchStmt.Bind(12, selectMatchesStmt.Get<std::optional<std::string>>(12));
+                insertMatchStmt.Bind(13, selectMatchesStmt.Get<std::optional<int64_t>>(13));
                 insertMatchStmt.Execute();
 
                 int64_t newMatchId = db.LastInsertRowId();
@@ -927,6 +948,7 @@ namespace database::repository {
 
                 selectPlayersStmt.Reset();
                 selectPlayersStmt.Bind(1, oldMatchId);
+                selectPlayersStmt.Bind(2, hasNativeRatings);
                 while (selectPlayersStmt.Step()) {
                     std::string primaryId = selectPlayersStmt.Get<std::string>(0);
                     std::string name = selectPlayersStmt.Get<std::string>(1);
@@ -944,6 +966,18 @@ namespace database::repository {
                     insertPlayerStmt.Bind(6, mmrEstimated);
                     insertPlayerStmt.Bind(7, isOpponent);
                     insertPlayerStmt.Execute();
+                    if (!selectPlayersStmt.IsNull(6)) {
+                        insertRatingStmt.Bind(1, db.LastInsertRowId());
+                        insertRatingStmt.Bind(14, ratingNamespace);
+                        insertRatingStmt.Bind(15, static_cast<int>(RatingCoverage::Open));
+                        insertRatingStmt.Bind(16, static_cast<int>(RatingCoverage::ClosedGap));
+                        for (int col = 6, parameter = 2; col < selectPlayersStmt.ColumnCount(); ++col, ++parameter) {
+                            const int rc = sqlite3_bind_value(insertRatingStmt.Handle(), parameter,
+                                                              sqlite3_column_value(selectPlayersStmt.Handle(), col));
+                            if (rc != SQLITE_OK) throw sqlite::SqliteError::FromDb(db.Handle(), rc);
+                        }
+                        insertRatingStmt.Execute();
+                    }
                     result.playersImported++;
                 }
 
