@@ -293,6 +293,7 @@ class RmlUiController final : public Rml::EventListener {
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);
+    void ShareSeasonWrapped();
     bool RefreshHistorySeasonOptions(bool force);
 
     static bool ValidateStatsApiPath(std::string input, std::string& normalized, std::string& error);

@@ -901,6 +901,11 @@ std::vector<SeasonRecord> DatabaseManager::GetSeasons() {
     return repository::SeasonRepository::GetSeasons(read.Get());
 }
 
+std::string DatabaseManager::GetSeasonWrappedUrl(const std::string& primaryId, const SeasonSummary& summary) {
+    auto read = ReadConnection();
+    return repository::SeasonRepository::GetWrappedUrl(read.Get(), primaryId, summary);
+}
+
 bool DatabaseManager::ObserveRankedSeason(const std::string& primaryId, const std::string& playlistKey,
                                           int matchesPlayed, int64_t observedAt) {
     auto lock = LockWriter();

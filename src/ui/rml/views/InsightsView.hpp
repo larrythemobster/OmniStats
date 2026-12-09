@@ -168,6 +168,9 @@ class InsightsView {
                     const std::vector<SessionRecap>& sessions = {},
                     const std::vector<AnalyticsMatchRow>& analyticsMatches = {});
     void SetSeason(const std::vector<SeasonSummary>& summaries, const std::optional<TrackedAccounts::SeasonReward>& reward, int64_t now, int selectedSeason = 0);
+    int WrappedSeason() const {
+        return m_wrappedSeason;
+    }
     void SetSessions(const std::vector<SessionRecap>& sessions);
     bool OpenSession(size_t index);
     bool OpenSessionById(int64_t id);
@@ -295,6 +298,7 @@ class InsightsView {
     Rml::String m_playstyleSplitsEmpty;
     bool m_seasonAvailable = false;
     bool m_seasonHasGames = false;
+    int m_wrappedSeason = 0;
     bool m_seasonRewardAvailable = false;
     bool m_seasonRewardEarnedAvailable = false;
     Rml::String m_seasonTitle, m_seasonDates, m_seasonCountdown, m_seasonSource, m_seasonProgress;

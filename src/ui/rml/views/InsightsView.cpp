@@ -237,6 +237,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("season_reward_available", &m_seasonRewardAvailable);
     constructor.Bind("season_reward_earned_available", &m_seasonRewardEarnedAvailable);
     constructor.Bind("season_has_games", &m_seasonHasGames);
+    constructor.Bind("wrapped_season", &m_wrappedSeason);
     constructor.Bind("season_title", &m_seasonTitle);
     constructor.Bind("season_dates", &m_seasonDates);
     constructor.Bind("season_countdown", &m_seasonCountdown);
@@ -317,6 +318,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
                              const std::optional<TrackedAccounts::SeasonReward>& reward, int64_t now, int selectedSeason) {
     m_seasonAvailable = false;
     m_seasonHasGames = false;
+    m_wrappedSeason = 0;
     m_seasonRewardAvailable = false;
     m_seasonRewardEarnedAvailable = false;
     m_seasonPlaylists.clear();
@@ -328,6 +330,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
     if (selected != summaries.end()) {
         const auto& season = *selected;
         m_seasonHasGames = season.wins + season.losses > 0;
+        if (season.hasMatches) m_wrappedSeason = season.season.season;
         m_seasonAvailable = true;
         m_seasonTitle = "SEASON " + std::to_string(season.season.season);
         m_seasonStart = ShortDate(season.season.startsAt);
@@ -382,6 +385,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
                                         it->peakMmr > 0 ? (it->peakRank.empty() ? "" : " · ") + std::to_string(it->peakMmr) : "-"});
         }
     }
+    Dirty("wrapped_season");
     for (const char* name : {"season_available", "season_has_games", "season_reward_available", "season_reward_earned_available", "season_title", "season_dates", "season_start", "season_end",
                              "season_countdown", "season_source", "season_progress", "season_wins", "season_losses",
                              "season_games", "season_rate", "season_mmr", "season_mmr_tooltip", "season_peak", "season_peak_rank", "season_peak_color", "season_reward_next",

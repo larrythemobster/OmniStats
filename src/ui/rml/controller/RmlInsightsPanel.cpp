@@ -2,6 +2,7 @@
 #include "core/state/LiveMatchStore.hpp"
 
 #include <RmlUi/Core.h>
+#include <algorithm>
 #include <cmath>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -13,7 +14,6 @@
 #include "database/DatabaseManager.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
-#include "core/state/MatchCardUrl.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
 using namespace RmlUiDetail;
@@ -136,6 +136,35 @@ void RmlUiController::ExportRecapPng() {
     ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+void RmlUiController::ShareSeasonWrapped() {
+    const int id = m_insights.model.WrappedSeason();
+    const std::string account = EffectivePrimaryId();
+    if (id <= 0 || account.empty() || !m_dbManager) return;
+    auto snapshot = RefreshSeasonSummaries().value;
+    if (!snapshot) {
+        ShowToast("Season data is still loading.", true);
+        return;
+    }
+    const auto selected = std::find_if(snapshot->begin(), snapshot->end(), [id](const auto& row) { return row.season.season == id; });
+    if (selected == snapshot->end() || !selected->hasMatches) return;
+    auto season = std::shared_ptr<const SeasonSummary>(std::move(snapshot), &*selected);
+    StartBackgroundTask("Preparing Season Wrapped...", [this, db = m_dbManager, account, season = std::move(season)](std::stop_token) -> std::function<void()> {
+        auto url = db->GetSeasonWrappedUrl(account, *season);
+        return [this, url = std::move(url)] {
+            if (url.empty()) {
+                ShowToast("Couldn't create a Season Wrapped link.", true);
+                return;
+            }
+            m_systemInterface.SetClipboardText(url);
+            const auto result = ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (reinterpret_cast<INT_PTR>(result) > 32)
+                ShowToast("Opened Season Wrapped. Link copied.");
+            else
+                ShowToast("Couldn't open the browser. Check your clipboard for the link.", true);
+        };
+    });
+}
+
 bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Element* target) {
     if (action == "insights-open") {
         const std::string tab = Attribute(target, "data-tab");
@@ -162,6 +191,8 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
     } else if (action == "season-export") {
         m_recapCapturePending = true;
         m_renderDirty = true;
+    } else if (action == "season-share-wrapped") {
+        ShareSeasonWrapped();
     } else if (action == "season-history") {
         const bool previousSeason = m_seasonRecapSelection > 0;
         HideInsights();

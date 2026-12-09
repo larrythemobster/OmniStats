@@ -40,6 +40,8 @@ struct SeasonPlaylistSummary {
     int losses = 0;
     std::optional<int> mmrChange;
     bool ratingIncludesLegacy = false;
+    int peakMmr = 0;
+    std::string peakRank;
 };
 
 struct SeasonSummary {
@@ -53,6 +55,8 @@ struct SeasonSummary {
     std::string peakRank;
     std::string peakPlaylist;
     bool ratingIncludesLegacy = false;
+    int64_t endExclusive = 0;
+    bool hasMatches = false;
 };
 
 struct SeasonSummariesKey {

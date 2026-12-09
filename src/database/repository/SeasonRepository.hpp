@@ -21,6 +21,7 @@ namespace database::repository {
         static bool SaveTrackedAccountRewards(sqlite::Connection& db, const std::string& primaryId, int season, int level, int wins, int64_t observedAt);
         static std::optional<TrackedAccountReward> GetTrackedAccountRewards(sqlite::Connection& db, const std::string& primaryId, int season);
         static std::vector<SeasonSummary> GetSeasonSummaries(sqlite::Connection& db, const std::string& primaryId);
+        static std::string GetWrappedUrl(sqlite::Connection& db, const std::string& primaryId, const SeasonSummary& summary);
     };
 
 } // namespace database::repository

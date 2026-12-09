@@ -3,8 +3,11 @@
 #include "core/game/RankTiers.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include "core/game/MatchAnalytics.hpp"
+#include "core/game/SeasonWrapped.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
+#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -223,8 +226,14 @@ namespace database::repository {
                                           : (summary.season.endsAt > summary.season.startsAt
                                                  ? summary.season.endsAt + 1
                                                  : std::numeric_limits<int64_t>::max());
+                summary.endExclusive = end;
                 std::map<std::string, SeasonTrack> ratings;
                 auto updatePeak = [&](const std::string& key, int mmr, std::string_view rank = {}) {
+                    if (auto row = summary.playlists.find(key); row != summary.playlists.end() && mmr > 0 &&
+                                                                (mmr > row->second.peakMmr || (mmr == row->second.peakMmr && row->second.peakRank.empty()))) {
+                        row->second.peakMmr = mmr;
+                        row->second.peakRank = rank;
+                    }
                     if (mmr <= 0 || mmr < summary.peakMmr ||
                         (mmr == summary.peakMmr && (!summary.peakRank.empty() || rank.empty()))) return;
                     summary.peakMmr = mmr;
@@ -249,6 +258,7 @@ namespace database::repository {
                 matches.Bind(2, summary.season.startsAt);
                 matches.Bind(3, end);
                 while (matches.Step()) {
+                    summary.hasMatches = true;
                     std::string key;
                     if (!matches.IsNull(0)) {
                         const auto* info = PlaylistMetadata::Find(matches.Get<int>(0));
@@ -345,6 +355,113 @@ namespace database::repository {
         }
         if (tx) tx->Commit();
         return result;
+    }
+
+    std::string SeasonRepository::GetWrappedUrl(sqlite::Connection& db, const std::string& primaryId, const SeasonSummary& summary) {
+        if (!db.IsOpen() || primaryId.empty() || !summary.hasMatches) return {};
+        namespace Wrapped = OmniStats::SeasonWrapped;
+        std::optional<sqlite::Transaction> tx;
+        if (sqlite3_get_autocommit(db.Handle())) tx.emplace(db);
+
+        const std::string matchRows = R"(
+            WITH season_matches AS (
+                SELECT m.id, m.timestamp, me.team, COALESCE(me.is_opponent, 0) AS opposite, me.name,
+                       (m.win != 0) != (COALESCE(me.is_opponent, 0) != 0) AS won
+                FROM Matches m JOIN MatchPlayers me ON me.id = (
+                    SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1
+                )
+                WHERE COALESCE(m.result_pending, 0)=0 AND m.win IS NOT NULL
+                  AND CAST(strftime('%s', m.timestamp) AS INTEGER)>=?2
+                  AND CAST(strftime('%s', m.timestamp) AS INTEGER)<?3
+            )
+        )";
+        const auto bindSeason = [&](sqlite::Statement& stmt) {
+            stmt.Bind(1, primaryId);
+            stmt.Bind(2, summary.season.startsAt);
+            stmt.Bind(3, summary.endExclusive);
+        };
+
+        Wrapped::Totals totals;
+        std::string name;
+        {
+            sqlite::Statement matches(db, matchRows + R"(
+                SELECT m.won, m.name, ls.duration_seconds, s.goals, s.saves,
+                       CASE WHEN json_valid(a.data) THEN json_object(
+                           'v', json_extract(a.data, '$.v'), 'playSeconds', json_extract(a.data, '$.playSeconds'),
+                           'players', json_extract(a.data, '$.players'), 'goals', json_extract(a.data, '$.goals')
+                       ) END
+                FROM season_matches m
+                LEFT JOIN MatchLocalStats ls ON ls.match_id=m.id
+                LEFT JOIN MatchPlayerStats s ON s.match_id=m.id AND s.primary_id=?1
+                LEFT JOIN MatchAnalytics a ON a.match_id=m.id
+                ORDER BY m.timestamp, m.id;
+            )");
+            bindSeason(matches);
+            while (matches.Step()) {
+                if (!matches.IsNull(1)) {
+                    auto latestName = matches.Get<std::string>(1);
+                    if (latestName.find_first_not_of(' ') != std::string::npos) name = std::move(latestName);
+                }
+                std::optional<MatchAnalytics> analytics;
+                if (!matches.IsNull(5)) {
+                    const auto json = nlohmann::json::parse(matches.Get<std::string>(5), nullptr, false);
+                    if (!json.is_discarded()) analytics = MatchAnalyticsFromJson(json);
+                }
+                totals.AddMatch(matches.Get<bool>(0), matches.Get<double>(2), matches.Get<std::optional<int>>(3),
+                                matches.Get<std::optional<int>>(4), analytics ? &*analytics : nullptr, primaryId);
+            }
+        }
+        auto payload = std::move(totals).Finish();
+        if (payload.matches == 0) return {};
+        payload.season = summary.season.season;
+        payload.name = std::move(name);
+
+        std::vector<std::pair<std::string_view, const SeasonPlaylistSummary*>> playlists;
+        for (const auto& [key, stats] : summary.playlists)
+            if (stats.wins + stats.losses > 0) playlists.emplace_back(key, &stats);
+        const auto ordered = [](const auto& a, const auto& b) {
+            const int aGames = a.second->wins + a.second->losses;
+            const int bGames = b.second->wins + b.second->losses;
+            return aGames != bGames ? aGames > bGames : a.first < b.first;
+        };
+        const auto count = std::min<size_t>(4, playlists.size());
+        std::partial_sort(playlists.begin(), playlists.begin() + count, playlists.end(), ordered);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& [key, stats] = playlists[i];
+            const int mmr = stats->peakMmr;
+            auto label = stats->peakRank;
+            if (mmr > 0 && label.empty()) label = RankTiers::GetRankTierForPlaylistMmr(key, mmr);
+            payload.playlists.push_back({std::string(key), mmr, std::move(label)});
+        }
+
+        if (payload.matches >= 10) {
+            sqlite::Statement teammates(db, matchRows + R"(
+                , teammates AS (
+                    SELECT p.primary_id, p.name, m.won, m.timestamp, m.id
+                    FROM season_matches m JOIN MatchPlayers p ON p.match_id=m.id
+                    WHERE p.primary_id<>?1 AND p.primary_id<>'' AND p.primary_id NOT LIKE 'Unknown|%'
+                      AND CASE WHEN p.team IN (0,1) AND m.team IN (0,1) THEN p.team=m.team
+                               ELSE COALESCE(p.is_opponent, 0)=m.opposite END
+                      AND p.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=p.primary_id)
+                ), named AS (
+                    SELECT primary_id, won, FIRST_VALUE(name) OVER (
+                        PARTITION BY primary_id
+                        ORDER BY (COALESCE(TRIM(name),'')=''), timestamp DESC, id DESC
+                    ) AS latest_name
+                    FROM teammates
+                )
+                SELECT latest_name, SUM(won), COUNT(*)
+                FROM named GROUP BY primary_id
+                HAVING COUNT(*)>=10
+                ORDER BY SUM(won) DESC, COUNT(*) DESC, primary_id
+                LIMIT 1;
+            )");
+            bindSeason(teammates);
+            if (teammates.Step())
+                payload.teammate = Wrapped::Teammate{teammates.Get<std::string>(0), teammates.Get<int>(1), teammates.Get<int>(2)};
+        }
+        if (tx) tx->Commit();
+        return Wrapped::BuildUrl(payload);
     }
 
 } // namespace database::repository

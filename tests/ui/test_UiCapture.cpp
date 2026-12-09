@@ -649,6 +649,7 @@ TEST(UiCapture, EmitInsightsSeasonScreenshot) {
     ASSERT_NE(tab, nullptr);
     tab->DispatchEvent("click", {});
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".season-playlist-mmr") != nullptr; }));
+    ASSERT_NE(find("[data-action='season-share-wrapped']"), nullptr);
     auto* headline = find(".season-mmr-value");
     ASSERT_NE(headline, nullptr);
     EXPECT_TRUE(headline->GetInnerRML().starts_with("+34<"));
