@@ -397,7 +397,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
         !player.RegisterMember("tracker_action", &RosterPlayer::tracker_action) ||
         !player.RegisterMember("platform", &RosterPlayer::platform) ||
         !player.RegisterMember("platform_class", &RosterPlayer::platform_class) ||
-        !player.RegisterMember("mmr", &RosterPlayer::mmr) ||
+        !player.RegisterMember("rank_label", &RosterPlayer::rank_label) ||
         !player.RegisterMember("rank_color", &RosterPlayer::rank_color) ||
         !player.RegisterMember("rank_tip", &RosterPlayer::rank_tip) ||
         !player.RegisterMember("rank_icon", &RosterPlayer::rank_icon) ||

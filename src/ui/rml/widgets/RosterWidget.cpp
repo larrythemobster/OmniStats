@@ -93,13 +93,21 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             if (category != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0)
                 tier = RankTiers::GetRankTierForPlaylistMmr(rankSource, mmr);
 
-            row.mmr = mmr > 0 ? std::to_string(mmr) : settled ? "-"
-                                                              : "...";
+            const bool showRankName = !config.use_rank_icons && mmr > 0 && rankSource != "casual" &&
+                                      !tier.empty() && tier != "Unranked";
+            if (showRankName) {
+                row.rank_label = SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals)) + " (" + std::to_string(mmr) + ")";
+            } else {
+                row.rank_label = mmr > 0 ? std::to_string(mmr) : settled ? "-"
+                                                                         : "...";
+                row.rank_tip = mmr > 0 || (config.use_rank_icons && p->fetched)
+                                   ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
+                               : p->fetched ? "Unranked"
+                               : ranksOn    ? "Fetching rank..."
+                                            : "Ranks are off";
+            }
             row.rank_color = CssColor(Format::RankColor(tier));
             if (config.use_rank_icons) {
-                row.rank_tip = mmr > 0 || p->fetched ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
-                               : ranksOn             ? "Fetching rank..."
-                                                     : "Ranks are off";
                 const int tierIndex = (settled || mmr > 0) ? TierResourceIndex(tier) : 23;
                 row.rank_icon = "res://images/Tiers/" + std::to_string(tierIndex) + ".png";
                 const int division = (settled || mmr > 0) ? DivisionLevel(tier) : 0;
@@ -108,11 +116,6 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
                     for (int d = 4; d >= 1; --d)
                         row.divisions[4 - d] = "res://images/Divisions/" + std::to_string(d <= division ? filled : 0) + ".png";
                 }
-            } else {
-                row.rank_tip = mmr > 0      ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
-                               : p->fetched ? "Unranked"
-                               : ranksOn    ? "Fetching rank..."
-                                            : "Ranks are off";
             }
             if (mmr > 0) {
                 auto matchesIt = p->playlistMatches.find(rankSource);

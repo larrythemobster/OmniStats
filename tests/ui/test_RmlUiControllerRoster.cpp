@@ -462,7 +462,7 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksContainerWidthGrowsWithEnabledColumns
     EXPECT_GE(mergedWidth, fiveColumns) << "merged container clipped the lobby rank columns";
 }
 
-TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) {
+TEST_F(RmlUiControllerStateTest, RosterSwitchesBetweenNumericAndNamedRanks) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
@@ -474,13 +474,15 @@ TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) 
         player.team = 0;
         player.mmr = 1114;
         player.playlists["2v2"] = 1114;
-        player.playlistTiers["2v2"] = "Champion I Division II";
+        player.playlistTiers["2v2"] = "Champion I Div II";
+        player.playlists["casual"] = 1410;
         player.fetched = true;
         ms.roster[player.primaryId] = player;
     });
 
     auto config = RankWidgetsConfig();
     config.use_rank_icons = true;
+    config.use_roman_numerals = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
@@ -493,7 +495,7 @@ TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) 
     EXPECT_FALSE(chip->IsClassSet("tooltip-host"));
     auto* icon = row->QuerySelector(".rank-icon");
     ASSERT_NE(icon, nullptr);
-    EXPECT_EQ(icon->GetAttribute<Rml::String>("src", ""), "res://images/Tiers/" + std::to_string(RmlUiDetail::TierResourceIndex("Champion I Division II")) + ".png");
+    EXPECT_EQ(icon->GetAttribute<Rml::String>("src", ""), "res://images/Tiers/" + std::to_string(RmlUiDetail::TierResourceIndex("Champion I Div II")) + ".png");
 
     config.use_rank_icons = false;
     controller.Update(config);
@@ -502,9 +504,25 @@ TEST_F(RmlUiControllerStateTest, RosterMmrChipShowsOnlyMmrWhenRankIconsEnabled) 
     ASSERT_NE(row, nullptr);
     chip = row->QuerySelector(".chip-mmr");
     ASSERT_NE(chip, nullptr);
-    EXPECT_EQ(DirectText(chip), "1114");
-    EXPECT_TRUE(chip->IsClassSet("tooltip-host"));
-    EXPECT_EQ(DirectText(chip->QuerySelector(".tooltip-bubble")), Format::RankTier("Champion I Division II", config.use_roman_numerals));
+    EXPECT_EQ(DirectText(chip), "Champion I Div II (1114)");
+    EXPECT_FALSE(chip->IsClassSet("tooltip-host"));
+    auto* crest = row->QuerySelector(".player-crest");
+    ASSERT_NE(crest, nullptr);
+    EXPECT_FALSE(crest->IsVisible());
+
+    config.use_roman_numerals = false;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    row = RosterRow(DashboardRoot(controller), "TestPlayer");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), "Champion 1 Div 2 (1114)");
+
+    state->ui.SelectRosterCategory(MmrCategory::Casual, 0);
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    row = RosterRow(DashboardRoot(controller), "TestPlayer");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), "1410");
 }
 
 TEST_F(RmlUiControllerStateTest, RosterShowsEscapedNoteBadgeOnlyForStableIdentities) {

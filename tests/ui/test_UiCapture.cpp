@@ -185,6 +185,9 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         ConfigData config = Config::Read();
         config.second_monitor_mode = true;
         config.show_running_indicator = false;
+        config.second_monitor_show_roster = true;
+        config.use_rank_icons = true;
+        config.use_roman_numerals = true;
         state->SetOverlayVisible(false);
 
         RmlUiController controller(state, nullptr);
@@ -193,13 +196,18 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         controller.Render();
 
         const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-        warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
-        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
-        controller.Render();
+        const auto capture = [&](const char* filename) {
+            warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+            warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+            controller.Render();
+            std::string err;
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f, (outDir / filename).wstring(), err)) << err;
+        };
+        capture("dashboard.png");
 
-        std::string err;
-        const auto dashboardPath = outDir / "dashboard.png";
-        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f, dashboardPath.wstring(), err)) << err;
+        config.use_rank_icons = false;
+        controller.Update(config, true);
+        capture("dashboard-named-ranks.png");
     }
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }

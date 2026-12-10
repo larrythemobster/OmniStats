@@ -224,7 +224,7 @@ class RmlLiveModel {
     struct RosterPlayer {
         std::string name, primary_id, tracker_url, tracker_action;
         std::string platform, platform_class;
-        std::string mmr, rank_color, rank_tip, rank_icon;
+        std::string rank_label, rank_color, rank_tip, rank_icon;
         std::array<std::string, 4> divisions;
         std::string match_count, wins;
         ScoutAction scout;
