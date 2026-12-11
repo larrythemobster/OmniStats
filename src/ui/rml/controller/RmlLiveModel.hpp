@@ -25,20 +25,21 @@ namespace Rml {
     class Context;
 }
 
+struct LiveMatchStat {
+    Rml::String you, lobby;
+    bool operator==(const LiveMatchStat&) const = default;
+};
+
+struct LiveMatchStats {
+    LiveMatchStat goals, shots, saves, assists, demos, demoed;
+    LiveMatchStat max_goal_speed, last_goal_speed, max_ball_speed;
+    LiveMatchStat crossbars, hardest_crossbar, fastest_goal, kickoff_touch, own_goals;
+    bool show_own_goals = false;
+    bool operator==(const LiveMatchStats&) const = default;
+};
+
 struct LiveValues {
-    Rml::String match_saves;
-    Rml::String match_shots;
-    Rml::String match_assists;
-    Rml::String match_demos;
-    Rml::String match_demoed;
-    Rml::String match_crossbars;
-    Rml::String match_max_goal_speed;
-    Rml::String last_goal_speed;
-    Rml::String match_max_ball_speed;
-    Rml::String match_hardest_crossbar;
-    Rml::String match_fastest_goal;
-    Rml::String match_own_goals;
-    Rml::String match_kickoff_first_hit;
+    LiveMatchStats match_stats;
 
     Rml::String session_record;
     Rml::String session_wins;

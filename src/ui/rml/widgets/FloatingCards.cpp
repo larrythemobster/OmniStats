@@ -117,11 +117,11 @@ std::string RmlUiController::RenderMatchSummary() {
         << "><div class='row'><div class='grow value " << resultClass << "' style='font-size:20dp'>" << result << otTag << "</div>"
         << "<div class='value mono' style='font-size:20dp'>" << myScore << '-' << theirScore << "</div></div>";
     out << StatGrid("PLAY", play) << StatGrid("FUN", fun);
-    if (!snap.live->lastMatchWasVoid) {
+    if (state && (state->ui.showMenu || state->ui.dashboardLayoutEditMode) && !snap.live->lastMatchWasVoid) {
         out << "<div class='row match-summary-actions'><button class='ghost compact' data-action='history-open' data-source='match-summary'";
         if (!snap.live->matchGuid.empty()) out << " data-match-guid='" << Escape(snap.live->matchGuid) << "'";
         out << ">Details</button>";
-        if (state && !snap.live->matchGuid.empty()) {
+        if (!snap.live->matchGuid.empty()) {
             std::string bcUrl;
             {
                 std::lock_guard lock(state->status->replayUploadMutex);

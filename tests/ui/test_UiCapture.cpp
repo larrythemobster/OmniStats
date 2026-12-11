@@ -157,12 +157,35 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
 
     auto state = std::make_shared<UiState>();
     SeedCaptureFixtureState(*state);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.currentMatch.goals = 3;
+        match.currentMatch.goalsSelf = 1;
+        match.currentMatch.saves = 6;
+        match.currentMatch.savesSelf = 2;
+        match.currentMatch.shots = 10;
+        match.currentMatch.shotsSelf = 4;
+        match.currentMatch.assists = 3;
+        match.currentMatch.demos = 5;
+        match.currentMatch.demosSelf = 1;
+        match.currentMatch.demoedSelf = 2;
+        match.currentMatch.crossbars = 2;
+        match.currentMatch.crossbarsSelf = 2;
+        match.currentMatch.maxGoalSpeed = 132.0f;
+        match.currentMatch.maxGoalSpeedSelf = 95.0f;
+        match.lastGoalSpeed = 111.0f;
+        match.lastGoalSpeedSelf = 95.0f;
+        match.currentMatch.maxBallSpeed = 145.0f;
+        match.currentMatch.maxBallSpeedSelf = 128.0f;
+        match.currentMatch.fastestGoalTime = 7.2f;
+        match.currentMatch.fastestGoalTimeSelf = 11.4f;
+    });
 
     // 1. Capture Overlay view
     {
         ConfigData config = Config::Read();
         config.second_monitor_mode = false;
         config.show_running_indicator = false;
+        config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
         state->SetOverlayVisible(true);
 
         RmlUiController controller(state, nullptr);
@@ -171,13 +194,18 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         controller.Render();
 
         const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
-        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
-        controller.Render();
+        const auto capture = [&](const char* filename) {
+            warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+            warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+            controller.Render();
+            std::string err;
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f, (outDir / filename).wstring(), err)) << err;
+        };
+        capture("overlay.png");
 
-        std::string err;
-        const auto overlayPath = outDir / "overlay.png";
-        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f, overlayPath.wstring(), err)) << err;
+        state->ui.h2hExpanded = true;
+        controller.Update(config, true);
+        capture("overlay-live-stats.png");
     }
 
     // 2. Capture Dashboard view

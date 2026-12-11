@@ -116,6 +116,12 @@ div.value { display: block; }
 }
 .metric-label { flex-grow: 1; min-width: 0; color: #9aa4b2; font-size: 11dp; font-weight: 400; line-height: 1.2; }
 .metric-value { flex-shrink: 0; min-width: 80dp; text-align: right; color: #eef1f5; font-size: 11dp; font-weight: 700; line-height: 1.15; }
+.match-stats .metric-row { min-height: 22dp; padding: 1dp 2dp; gap: 4dp; }
+.match-stats .metric-label { overflow-wrap: break-word; }
+.match-stat-value { flex: 0 0 28%; min-width: 4.75em; max-width: 7.5em; color: #eef1f5; font-size: 11dp; font-weight: 700; text-align: right; white-space: nowrap; }
+.match-stat-lobby { color: #9da6b3; font-weight: 400; }
+.match-stat-header .metric-label, .match-stat-header .match-stat-value { color: #9da6b3; font-weight: 700; }
+.match-stat-section { margin: 8dp 2dp 2dp; }
 .metric-pair { display: flex; flex-direction: row; gap: 5dp; }
 .mini-metric {
     display: flex;

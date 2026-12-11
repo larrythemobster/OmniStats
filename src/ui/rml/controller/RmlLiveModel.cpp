@@ -21,20 +21,29 @@ namespace {
         int LiveValues::* member;
     };
 
+    struct MatchStatField {
+        const char* name;
+        LiveMatchStat LiveMatchStats::* member;
+    };
+
+    constexpr MatchStatField kMatchStatFields[] = {
+        {"goals", &LiveMatchStats::goals},
+        {"shots", &LiveMatchStats::shots},
+        {"saves", &LiveMatchStats::saves},
+        {"assists", &LiveMatchStats::assists},
+        {"demos", &LiveMatchStats::demos},
+        {"demoed", &LiveMatchStats::demoed},
+        {"max_goal_speed", &LiveMatchStats::max_goal_speed},
+        {"last_goal_speed", &LiveMatchStats::last_goal_speed},
+        {"max_ball_speed", &LiveMatchStats::max_ball_speed},
+        {"crossbars", &LiveMatchStats::crossbars},
+        {"hardest_crossbar", &LiveMatchStats::hardest_crossbar},
+        {"fastest_goal", &LiveMatchStats::fastest_goal},
+        {"kickoff_touch", &LiveMatchStats::kickoff_touch},
+        {"own_goals", &LiveMatchStats::own_goals},
+    };
+
     constexpr StringField kStringFields[] = {
-        {"match_saves", &LiveValues::match_saves},
-        {"match_shots", &LiveValues::match_shots},
-        {"match_assists", &LiveValues::match_assists},
-        {"match_demos", &LiveValues::match_demos},
-        {"match_demoed", &LiveValues::match_demoed},
-        {"match_crossbars", &LiveValues::match_crossbars},
-        {"match_max_goal_speed", &LiveValues::match_max_goal_speed},
-        {"last_goal_speed", &LiveValues::last_goal_speed},
-        {"match_max_ball_speed", &LiveValues::match_max_ball_speed},
-        {"match_hardest_crossbar", &LiveValues::match_hardest_crossbar},
-        {"match_fastest_goal", &LiveValues::match_fastest_goal},
-        {"match_own_goals", &LiveValues::match_own_goals},
-        {"match_kickoff_first_hit", &LiveValues::match_kickoff_first_hit},
         {"session_record", &LiveValues::session_record},
         {"session_goals", &LiveValues::session_goals},
         {"session_saves", &LiveValues::session_saves},
@@ -67,8 +76,53 @@ namespace {
         return 0;
     }
 
-    std::string Speed(float all, float self, bool imperial) {
-        return Format::PairSpeed(all, self, true, " kph", imperial);
+    constexpr const char* kNotMeasured = "–";
+
+    std::string Speed(float kph, bool imperial) {
+        if (kph <= 0.0f) return kNotMeasured;
+        return std::to_string(std::lround(imperial ? kph * 0.621371f : kph)) + (imperial ? " mph" : " kph");
+    }
+
+    std::string Time(float seconds, int precision) {
+        return seconds > 0.0f ? RmlUiDetail::FormatNumber(seconds, precision) + " s" : kNotMeasured;
+    }
+
+    LiveMatchStats ComputeMatchStats(const LiveMatchSnapshot& snapshot, const ConfigData& config) {
+        const auto& match = snapshot.currentMatch;
+        const bool hasMatch = snapshot.inMatch || snapshot.matchFinalized;
+        const bool hasPlayer = hasMatch && !snapshot.spectating && (snapshot.myTeam == 0 || snapshot.myTeam == 1);
+        const auto count = [&](int you, int lobby) -> LiveMatchStat {
+            return {hasPlayer ? std::to_string(you) : kNotMeasured,
+                    hasMatch && lobby >= you ? std::to_string(lobby) : kNotMeasured};
+        };
+        const auto speed = [&](float you, float lobby) -> LiveMatchStat {
+            return {Speed(you, config.imperial_units), Speed(lobby, config.imperial_units)};
+        };
+        const auto crossbar = [&](float you, float lobby) -> LiveMatchStat {
+            if (config.crossbar_display_mode == "speed") return speed(you * 0.036f, lobby * 0.036f);
+            const auto force = [](float value) -> std::string {
+                return value > 0.0f ? std::to_string(std::lround(value)) : kNotMeasured;
+            };
+            return {force(you), force(lobby)};
+        };
+
+        LiveMatchStats stats;
+        stats.goals = count(match.goalsSelf, match.goals);
+        stats.shots = count(match.shotsSelf, match.shots);
+        stats.saves = count(match.savesSelf, match.saves);
+        stats.assists = count(match.assistsSelf, match.assists);
+        stats.demos = count(match.demosSelf, match.demos);
+        stats.demoed = {hasPlayer ? std::to_string(match.demoedSelf) : kNotMeasured, kNotMeasured};
+        stats.max_goal_speed = speed(match.maxGoalSpeedSelf, match.maxGoalSpeed);
+        stats.last_goal_speed = speed(snapshot.lastGoalSpeedSelf, snapshot.lastGoalSpeed);
+        stats.max_ball_speed = speed(match.maxBallSpeedSelf, match.maxBallSpeed);
+        stats.crossbars = count(match.crossbarsSelf, match.crossbars);
+        stats.hardest_crossbar = crossbar(match.maxImpactForceSelf, match.maxImpactForce);
+        stats.fastest_goal = {Time(match.fastestGoalTimeSelf, 1), Time(match.fastestGoalTime, 1)};
+        stats.kickoff_touch = {kNotMeasured, Time(match.kickoffFirstTouchSeconds.value_or(0.0f), 2)};
+        stats.show_own_goals = hasMatch && match.ownGoals > 0;
+        if (stats.show_own_goals) stats.own_goals = count(match.ownGoalsSelf, match.ownGoals);
+        return stats;
     }
 }
 
@@ -82,23 +136,7 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
     const auto demos = CalculateSessionDemolitionCounts(session, match, snapshot.matchFinalized);
 
     LiveValues v;
-    v.match_saves = Format::PairCount(match.saves, match.savesSelf);
-    v.match_shots = Format::PairCount(match.shots, match.shotsSelf);
-    v.match_assists = Format::PairCount(match.assists, match.assistsSelf);
-    v.match_demos = Format::PairCount(match.demos, match.demosSelf);
-    v.match_demoed = std::to_string(match.demoedSelf);
-    v.match_crossbars = Format::PairCount(match.crossbars, match.crossbarsSelf);
-    v.match_max_goal_speed = Speed(match.maxGoalSpeed, match.maxGoalSpeedSelf, config.imperial_units);
-    v.last_goal_speed = Speed(snapshot.lastGoalSpeed, snapshot.lastGoalSpeedSelf, config.imperial_units);
-    v.match_max_ball_speed = Speed(match.maxBallSpeed, match.maxBallSpeedSelf, config.imperial_units);
-    v.match_hardest_crossbar = config.crossbar_display_mode == "speed"
-                                   ? Speed(match.maxImpactForce * 0.036f, match.maxImpactForceSelf * 0.036f, config.imperial_units)
-                                   : Format::PairSpeed(match.maxImpactForce, match.maxImpactForceSelf, true, "", false);
-    v.match_fastest_goal = Format::PairFastest(match.fastestGoalTime, match.fastestGoalTimeSelf);
-    v.match_own_goals = Format::PairCount(match.ownGoals, match.ownGoalsSelf);
-    v.match_kickoff_first_hit = match.kickoffFirstTouchSeconds
-                                    ? RmlUiDetail::FormatNumber(*match.kickoffFirstTouchSeconds, 2) + " s"
-                                    : "--";
+    v.match_stats = ComputeMatchStats(snapshot, config);
 
     v.session_record = RmlUiDetail::FormatRecord(session.wins, session.losses);
     v.session_wins = std::to_string(session.wins);
@@ -144,6 +182,15 @@ bool RmlLiveModel::Create(Rml::Context* context) {
         constructor.Bind(field.name, &(m_values.*field.member));
     for (const auto& field : kToneFields)
         constructor.Bind(field.name, &(m_values.*field.member));
+
+    auto stat = constructor.RegisterStruct<LiveMatchStat>();
+    auto stats = constructor.RegisterStruct<LiveMatchStats>();
+    if (!stat || !stats || !stat.RegisterMember("you", &LiveMatchStat::you) ||
+        !stat.RegisterMember("lobby", &LiveMatchStat::lobby)) return false;
+    for (const auto& field : kMatchStatFields)
+        if (!stats.RegisterMember(field.name, field.member)) return false;
+    if (!stats.RegisterMember("show_own_goals", &LiveMatchStats::show_own_goals) ||
+        !constructor.Bind("match_stats", &m_values.match_stats)) return false;
 
     auto row = constructor.RegisterStruct<GamemodeBreakdownViewModel::Row>();
     auto breakdown = constructor.RegisterStruct<GamemodeBreakdownViewModel>();
@@ -286,6 +333,8 @@ bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, co
                            m_lastInput->currentMatch == next.currentMatch &&
                            m_lastInput->sessionTotals == next.sessionTotals &&
                            m_lastInput->matchFinalized == next.matchFinalized &&
+                           m_lastInput->myTeam == next.myTeam &&
+                           m_lastInput->spectating == next.spectating &&
                            m_lastInput->lastGoalSpeed == next.lastGoalSpeed &&
                            m_lastInput->lastGoalSpeedSelf == next.lastGoalSpeedSelf &&
                            m_lastInput->arenaName == next.arenaName &&
@@ -532,6 +581,11 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
 
 bool RmlLiveModel::SetValues(LiveValues values) {
     bool changed = false;
+    if (m_values.match_stats != values.match_stats) {
+        m_values.match_stats = std::move(values.match_stats);
+        Dirty("match_stats");
+        changed = true;
+    }
     for (const auto& field : kStringFields) {
         Rml::String& current = m_values.*field.member;
         Rml::String& next = values.*field.member;

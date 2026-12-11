@@ -842,8 +842,7 @@ void RmlUiController::RefreshMmrGraph() {
 void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStructure) {
     if (!m_state) return;
     if (allowStructural) RefreshMmrGraph();
-    auto* app = Root("app");
-    if (!app) return;
+    if (!Root("app")) return;
 
     if (allowStructural) {
         const bool rankChanged = m_liveModel.RefreshRankWidgets(m_snap, m_config, m_state->ui.rosterMmrCategory,
@@ -851,20 +850,6 @@ void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStruct
         const bool previousGamesChanged = m_liveModel.RefreshPreviousGames(m_snap, m_config.previous_games_limit, m_lastHistoryVersion);
         const bool streaksChanged = m_liveModel.RefreshStreaksStats(m_snap, m_config.show_longest_loss_streak);
         if (rankChanged || previousGamesChanged || streaksChanged) m_renderDirty = true;
-
-        const bool hasDemoed = m_snap.live->currentMatch.demoedSelf > 0;
-        const bool hasOwnGoals = m_snap.live->currentMatch.ownGoals > 0;
-        if (!rebuiltMainStructure && (hasDemoed != m_lastLiveMatchHadDemoedRow || hasOwnGoals != m_lastLiveMatchHadOwnGoalsRow)) {
-            Rml::ElementList widgets;
-            app->QuerySelectorAll(widgets, "[data-live-widget='" + WidgetDomId(DashboardLayout::WidgetId::LiveMatchStats) + "']");
-            if (!widgets.empty()) {
-                const auto rml = RenderLiveMatchStats();
-                for (auto* widget : widgets)
-                    SetElementRml(widget, rml, false);
-            }
-        }
-        m_lastLiveMatchHadDemoedRow = hasDemoed;
-        m_lastLiveMatchHadOwnGoalsRow = hasOwnGoals;
     }
 
     if (rebuiltMainStructure || m_lastLeafGameVersion != m_lastGameVersion) {

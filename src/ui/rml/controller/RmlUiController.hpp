@@ -418,8 +418,6 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastSettingsRosterMetadataVersion = std::numeric_limits<uint64_t>::max();
     SettingsPage m_lastSettingsRosterPage = SettingsPage::Display;
     RmlLiveModel m_liveModel;
-    bool m_lastLiveMatchHadDemoedRow = false;
-    bool m_lastLiveMatchHadOwnGoalsRow = false;
 
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_showBallchasingToken = false;

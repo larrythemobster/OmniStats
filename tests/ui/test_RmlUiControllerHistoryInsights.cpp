@@ -735,7 +735,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     EXPECT_FALSE(IsHistoryVisible(controller));
     EXPECT_FALSE(controller.WantsAttention());
 
-    // 5. Previous Games widget has "View all" and row click action, and Match Summary has "Details"
+    // Previous Games links remain available. The in-game summary only offers actions while the overlay is interactive.
     controller.Update(config, false);
     RmlContext(controller)->Update();
     auto* previousGames = OverlayRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
@@ -753,7 +753,15 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
         ms.summaryMatchGeneration = ms.activeMatchGeneration;
         ms.matchSummaryStartMs = RmlUiDetail::SteadyNowMs();
     });
-    controller.Update(Config::Read(), true);
+    config.show_match_summary = true;
+    controller.Update(config);
+    controller.Render();
+    auto* summary = OverlayRoot(controller)->QuerySelector("[data-card='match-summary']");
+    ASSERT_NE(summary, nullptr);
+    EXPECT_EQ(summary->QuerySelector(".match-summary-actions"), nullptr);
+
+    state->ui.showMenu = true;
+    controller.Update(config, false);
     controller.Render();
     ASSERT_NE(OverlayRoot(controller), nullptr);
     auto* detailsBtn = OverlayRoot(controller)->QuerySelector("[data-action='history-open'][data-source='match-summary']");

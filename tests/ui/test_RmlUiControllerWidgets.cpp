@@ -33,6 +33,14 @@ namespace {
         return {};
     }
 
+    Rml::Element* FindLabeledRow(Rml::Element* root, const char* rowSelector, const char* labelSelector, std::string_view label) {
+        Rml::ElementList rows;
+        root->QuerySelectorAll(rows, rowSelector);
+        for (auto* row : rows)
+            if (DirectText(row->QuerySelector(labelSelector)) == label) return row;
+        return nullptr;
+    }
+
     MatchSaveSnapshot SavedWidgetMatch(bool win) {
         MatchSaveSnapshot match;
         match.arenaName = "DFH Stadium";
@@ -636,17 +644,12 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
     controller.Render();
 
     const auto valueElement = [&]() -> Rml::Element* {
-        Rml::ElementList rows;
-        Document(controller)->QuerySelectorAll(rows, "[data-widget='live-match'] .metric-row");
-        for (auto* row : rows) {
-            auto* label = row->QuerySelector(".metric-label");
-            if (label && label->GetInnerRML() == "Fastest kickoff hit") return row->QuerySelector(".metric-value");
-        }
-        return nullptr;
+        auto* row = FindLabeledRow(Document(controller), "[data-widget='live-match'] .metric-row", ".metric-label", "Quickest kickoff touch");
+        return row ? row->QuerySelector(".match-stat-lobby") : nullptr;
     };
     auto* value = valueElement();
     ASSERT_NE(value, nullptr);
-    EXPECT_EQ(value->GetInnerRML(), "--");
+    EXPECT_EQ(value->GetInnerRML(), "–");
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.95f; });
     controller.Update(Config::Read(), false);
     controller.Render();
@@ -662,7 +665,68 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
     controller.Render();
     value = valueElement();
     ASSERT_NE(value, nullptr);
-    EXPECT_EQ(value->GetInnerRML(), "--");
+    EXPECT_EQ(value->GetInnerRML(), "–");
+}
+
+TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMissingData) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.dashboard_layout = DashboardLayout::DefaultLayout();
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    controller.Render();
+
+    const auto row = [&](std::string_view label) {
+        return FindLabeledRow(Document(controller), "[data-widget='live-match'] .metric-row", ".metric-label", label);
+    };
+    const auto values = [](Rml::Element* metric) {
+        Rml::ElementList cells;
+        metric->QuerySelectorAll(cells, ".match-stat-value");
+        std::vector<std::string> text;
+        for (auto* cell : cells)
+            text.push_back(DirectText(cell));
+        return text;
+    };
+    auto* header = row("Performance");
+    ASSERT_NE(header, nullptr);
+    EXPECT_EQ(values(header), (std::vector<std::string>{"You", "Lobby"}));
+    auto* goals = row("Goals");
+    ASSERT_NE(goals, nullptr);
+    EXPECT_EQ(values(goals), (std::vector<std::string>{"–", "–"}));
+    auto* ownGoals = row("Own goals");
+    ASSERT_NE(ownGoals, nullptr);
+    EXPECT_FALSE(ownGoals->IsVisible());
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
+        ms.inMatch = true;
+        ms.myTeam = 0;
+        ms.currentMatch.goals = 3;
+        ms.currentMatch.saves = 6;
+        ms.currentMatch.savesSelf = 2;
+        ms.currentMatch.ownGoals = 1;
+    });
+    controller.Update(config, false);
+    controller.Render();
+    goals = row("Goals");
+    ASSERT_NE(goals, nullptr);
+    EXPECT_EQ(values(goals), (std::vector<std::string>{"0", "3"}));
+    auto* saves = row("Saves");
+    ASSERT_NE(saves, nullptr);
+    EXPECT_EQ(values(saves), (std::vector<std::string>{"2", "6"}));
+    ownGoals = row("Own goals");
+    ASSERT_NE(ownGoals, nullptr);
+    EXPECT_TRUE(ownGoals->IsVisible());
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.spectating = true; });
+    controller.Update(config, false);
+    controller.Render();
+    goals = row("Goals");
+    ASSERT_NE(goals, nullptr);
+    EXPECT_EQ(values(goals), (std::vector<std::string>{"–", "3"}));
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
@@ -693,14 +757,8 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     view.OpenDetail();
     view.SetDetail(std::make_shared<MatchDetail>(detail));
     controller.Render();
-    const auto compareRow = [&]() -> Rml::Element* {
-        Rml::ElementList rows;
-        HistoryDocument(controller)->QuerySelectorAll(rows, ".history-compare-row");
-        for (auto* row : rows) {
-            auto* label = row->QuerySelector(".history-cmp-label");
-            if (label && label->GetInnerRML() == "Avg kickoff first hit") return row;
-        }
-        return nullptr;
+    const auto compareRow = [&]() {
+        return FindLabeledRow(HistoryDocument(controller), ".history-compare-row", ".history-cmp-label", "Avg kickoff first hit");
     };
     auto* row = compareRow();
     ASSERT_NE(row, nullptr);
@@ -726,6 +784,47 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     EXPECT_EQ(theirValue->GetInnerRML(), "2.50 s");
     EXPECT_FALSE(ourValue->IsClassSet("loss"));
     EXPECT_FALSE(theirValue->IsClassSet("win"));
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryTeamStatsDoNotTreatMissingShotsAsZero) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+
+    MatchDetail detail;
+    detail.found = detail.hasPlayerStats = true;
+    detail.ourScore = 3;
+    detail.ourTeam = {
+        MatchDetailPlayer{.hasStats = true, .goals = 2, .assists = 0, .saves = 1, .shots = 4},
+        MatchDetailPlayer{.hasStats = true, .goals = 0, .assists = 0, .saves = 0}};
+    detail.theirTeam = {
+        MatchDetailPlayer{.team = 1, .isOpponent = true, .hasStats = true, .goals = 0, .assists = 0, .saves = 2, .shots = 3}};
+    auto& view = HistoryModel(controller);
+    view.OpenDetail();
+    const auto render = [&] {
+        view.SetDetail(std::make_shared<MatchDetail>(detail));
+        controller.Render();
+    };
+    const auto expectRow = [&](const char* label, const char* ours, const char* theirs) {
+        auto* row = FindLabeledRow(HistoryDocument(controller), ".history-compare-row", ".history-cmp-label", label);
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(DirectText(row->QuerySelector(".history-cmp-our")), ours);
+        EXPECT_EQ(DirectText(row->QuerySelector(".history-cmp-their")), theirs);
+    };
+    render();
+    expectRow("Shots", "--", "3");
+    expectRow("Shooting %", "--", "0%");
+    expectRow("Assists", "0", "0");
+
+    detail.ourTeam[1].shots = 0;
+    detail.theirTeam[0].shots = 0;
+    render();
+    expectRow("Shots", "4", "0");
+    expectRow("Shooting %", "50%", "--");
 }
 
 TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabAndHonorsReplayHide) {
@@ -852,15 +951,18 @@ TEST_F(RmlUiControllerStateTest, LastGoalSpeedSitsBelowMaxAndFollowsUnitSetting)
     ASSERT_NE(maxRow, std::string::npos);
     ASSERT_NE(lastRow, std::string::npos);
     EXPECT_LT(maxRow, lastRow);
-    EXPECT_NE(card.find("{{last_goal_speed}}"), std::string::npos);
 
     LiveMatchSnapshot snap;
-    EXPECT_EQ(ComputeLiveValues(snap, config).last_goal_speed, "-");
+    EXPECT_EQ(ComputeLiveValues(snap, config).match_stats.last_goal_speed.you, "–");
     snap.lastGoalSpeed = 160.0f;
     snap.lastGoalSpeedSelf = 143.0f;
-    EXPECT_EQ(ComputeLiveValues(snap, config).last_goal_speed, "160 kph | 143 kph");
+    auto speed = ComputeLiveValues(snap, config).match_stats.last_goal_speed;
+    EXPECT_EQ(speed.you, "143 kph");
+    EXPECT_EQ(speed.lobby, "160 kph");
     config.imperial_units = true;
-    EXPECT_EQ(ComputeLiveValues(snap, config).last_goal_speed, "99 mph | 89 mph");
+    speed = ComputeLiveValues(snap, config).match_stats.last_goal_speed;
+    EXPECT_EQ(speed.you, "89 mph");
+    EXPECT_EQ(speed.lobby, "99 mph");
 }
 
 TEST_F(RmlUiControllerStateTest, CompactTournamentCountdownFitsBothSurfaces) {
@@ -951,7 +1053,7 @@ TEST(RmlLiveModelTest, RefreshTracksStatisticsAndFormattingOptions) {
         return model.Refresh(std::make_shared<const LiveMatchSnapshot>(snapshot), config);
     };
     EXPECT_TRUE(publish(initial));
-    EXPECT_EQ(model.Values().last_goal_speed, "160 kph | 143 kph");
+    EXPECT_EQ(model.Values().match_stats.last_goal_speed.you, "143 kph");
     EXPECT_EQ(model.Values().session_boost, "25");
 
     initial.timeSeconds = 299.0f;
@@ -959,11 +1061,11 @@ TEST(RmlLiveModelTest, RefreshTracksStatisticsAndFormattingOptions) {
     EXPECT_FALSE(publish(initial));
     config.imperial_units = true;
     EXPECT_TRUE(publish(initial));
-    EXPECT_EQ(model.Values().last_goal_speed, "99 mph | 89 mph");
-    const auto raw = model.Values().match_hardest_crossbar;
+    EXPECT_EQ(model.Values().match_stats.last_goal_speed.you, "89 mph");
+    const auto raw = model.Values().match_stats.hardest_crossbar.lobby;
     config.crossbar_display_mode = "speed";
     EXPECT_TRUE(publish(initial));
-    EXPECT_NE(model.Values().match_hardest_crossbar, raw);
+    EXPECT_NE(model.Values().match_stats.hardest_crossbar.lobby, raw);
     initial.currentMatch.demosSelf = 3;
     EXPECT_TRUE(publish(initial));
     EXPECT_EQ(model.Values().demo_game_count, "3-0");

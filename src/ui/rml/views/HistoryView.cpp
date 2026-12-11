@@ -67,6 +67,24 @@ namespace {
         return val.has_value() ? std::to_string(*val) : "--";
     }
 
+    std::optional<int> TeamCount(const std::vector<MatchDetailPlayer>& players, std::optional<int> MatchDetailPlayer::* field) {
+        if (players.empty()) return std::nullopt;
+        int total = 0;
+        for (const auto& player : players) {
+            const auto& value = player.*field;
+            if (!player.hasStats || !value) return std::nullopt;
+            total += *value;
+        }
+        return total;
+    }
+
+    std::optional<int> ShootingPercent(const std::vector<MatchDetailPlayer>& players, std::optional<int> shots) {
+        if (!shots || *shots <= 0) return std::nullopt;
+        const auto goals = TeamCount(players, &MatchDetailPlayer::goals);
+        if (!goals || *goals > *shots) return std::nullopt;
+        return static_cast<int>(100LL * *goals / *shots);
+    }
+
     std::string ShortPlaylistBadge(const MatchRow& row) {
         if (!row.ranked) return "Casual";
         if (row.gamemode == "1v1") return "1v1";
@@ -930,42 +948,24 @@ void HistoryView::RebuildDetail() {
         addTeam(d.theirTeam, m_detailTheirTeam);
 
         // 3. Team comparison table
-        int ourShots = 0, theirShots = 0;
-        int ourAssists = 0, theirAssists = 0;
-        int ourSaves = 0, theirSaves = 0;
-        for (const auto& p : d.ourTeam) {
-            ourShots += p.shots.value_or(0);
-            ourAssists += p.assists.value_or(0);
-            ourSaves += p.saves.value_or(0);
-        }
-        for (const auto& p : d.theirTeam) {
-            theirShots += p.shots.value_or(0);
-            theirAssists += p.assists.value_or(0);
-            theirSaves += p.saves.value_or(0);
-        }
 
         auto addCompare = [&](std::string label, std::string ourVal, std::string theirVal, int tone) {
             m_teamCompareRows.push_back({std::move(label), std::move(ourVal), std::move(theirVal), tone});
         };
 
-        addCompare("Goals", std::to_string(d.ourScore), std::to_string(d.theirScore),
-                   d.ourScore > d.theirScore ? 1 : d.ourScore < d.theirScore ? -1
-                                                                             : 0);
-        addCompare("Shots", std::to_string(ourShots), std::to_string(theirShots),
-                   ourShots > theirShots ? 1 : ourShots < theirShots ? -1
-                                                                     : 0);
+        const auto addCount = [&](const char* label, std::optional<int> ours, std::optional<int> theirs, const char* suffix = "") {
+            const auto text = [&](std::optional<int> value) { return value ? std::to_string(*value) + suffix : "--"; };
+            const int tone = ours && theirs ? (*ours > *theirs) - (*ours < *theirs) : 0;
+            addCompare(label, text(ours), text(theirs), tone);
+        };
 
-        const int ourShotPct = ourShots > 0 ? std::clamp(d.ourScore * 100 / ourShots, 0, 100) : 0;
-        const int theirShotPct = theirShots > 0 ? std::clamp(d.theirScore * 100 / theirShots, 0, 100) : 0;
-        addCompare("Shooting %", std::to_string(ourShotPct) + "%", std::to_string(theirShotPct) + "%",
-                   ourShotPct > theirShotPct ? 1 : ourShotPct < theirShotPct ? -1
-                                                                             : 0);
-        addCompare("Assists", std::to_string(ourAssists), std::to_string(theirAssists),
-                   ourAssists > theirAssists ? 1 : ourAssists < theirAssists ? -1
-                                                                             : 0);
-        addCompare("Saves", std::to_string(ourSaves), std::to_string(theirSaves),
-                   ourSaves > theirSaves ? 1 : ourSaves < theirSaves ? -1
-                                                                     : 0);
+        const auto ourShots = TeamCount(d.ourTeam, &MatchDetailPlayer::shots);
+        const auto theirShots = TeamCount(d.theirTeam, &MatchDetailPlayer::shots);
+        addCount("Goals", d.ourScore, d.theirScore);
+        addCount("Shots", ourShots, theirShots);
+        addCount("Shooting %", ShootingPercent(d.ourTeam, ourShots), ShootingPercent(d.theirTeam, theirShots), "%");
+        addCount("Assists", TeamCount(d.ourTeam, &MatchDetailPlayer::assists), TeamCount(d.theirTeam, &MatchDetailPlayer::assists));
+        addCount("Saves", TeamCount(d.ourTeam, &MatchDetailPlayer::saves), TeamCount(d.theirTeam, &MatchDetailPlayer::saves));
 
         if (d.analytics.has_value() && !d.analytics->Empty()) {
             const auto& a = *d.analytics;

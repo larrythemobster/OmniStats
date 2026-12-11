@@ -36,6 +36,14 @@ namespace {
         return out;
     }
 
+    std::string MatchStatRow(std::string_view label, std::string_view field, std::string_view condition = {}) {
+        std::string row = "<div class='metric-row'";
+        if (!condition.empty()) row.append(" data-if='").append(condition).append("'");
+        row += "><div class='metric-label'>";
+        row.append(label).append("</div><div class='match-stat-value mono'>{{match_stats.").append(field).append(".you}}</div><div class='match-stat-value match-stat-lobby mono'>{{match_stats.").append(field).append(".lobby}}</div></div>");
+        return row;
+    }
+
     std::string BoundKdMetric(const char* label, const char* countVariable, const char* kdVariable, const char* toneVariable) {
         return std::string("<div class='mini-metric'><div class='label'>") + label + "</div><div class='value mono'><span>{{" + countVariable +
                "}}</span> <span class='demo-kd' style='margin-left:6dp'" + ToneClasses(toneVariable, true) + ">{{" + kdVariable + "}}</span></div></div>";
@@ -43,21 +51,25 @@ namespace {
 }
 
 std::string RmlUiController::RenderLiveMatchStats() {
-    const auto& s = m_snap.live->currentMatch;
-    std::string play = "<div class='metric-list'>" + BoundMetricRow("Saves", "match_saves") + BoundMetricRow("Shots", "match_shots") +
-                       BoundMetricRow("Assists", "match_assists") + BoundMetricRow("Demos", "match_demos");
-    if (s.demoedSelf > 0) play += BoundMetricRow("Demoed", "match_demoed");
-    play += BoundMetricRow("Crossbars", "match_crossbars") + "</div>";
-
-    std::string fun = "<div class='metric-list'>" + BoundMetricRow("Max goal speed", "match_max_goal_speed") +
-                      BoundMetricRow("Last goal speed", "last_goal_speed") +
-                      BoundMetricRow("Max ball speed", "match_max_ball_speed") + BoundMetricRow("Hardest crossbar", "match_hardest_crossbar") +
-                      BoundMetricRow("Fastest goal", "match_fastest_goal") + BoundMetricRow("Fastest kickoff hit", "match_kickoff_first_hit");
-    if (s.ownGoals > 0) fun += BoundMetricRow("Own goals", "match_own_goals");
-    fun += "</div>";
-
-    return "<div class='stat-section-title'>PLAY</div>" + play +
-           "<div class='stat-section-title' style='margin-top:7dp'>FUN</div>" + fun;
+    std::string out = "<div class='metric-list match-stats'><div class='metric-row match-stat-header'>"
+                      "<div class='metric-label'>Performance</div><div class='match-stat-value'>You</div>"
+                      "<div class='match-stat-value'>Lobby</div></div>";
+    out += MatchStatRow("Goals", "goals");
+    out += MatchStatRow("Shots", "shots");
+    out += MatchStatRow("Saves", "saves");
+    out += MatchStatRow("Assists", "assists");
+    out += MatchStatRow("Demos", "demos");
+    out += MatchStatRow("Times demoed", "demoed");
+    out += MatchStatRow("Own goals", "own_goals", "match_stats.show_own_goals");
+    out += "<div class='stat-section-title match-stat-section'>Match highlights</div>";
+    out += MatchStatRow("Max goal speed", "max_goal_speed");
+    out += MatchStatRow("Last goal speed (session)", "last_goal_speed");
+    out += MatchStatRow("Max ball speed", "max_ball_speed");
+    out += MatchStatRow("Crossbars", "crossbars");
+    out += MatchStatRow("Hardest crossbar", "hardest_crossbar");
+    out += MatchStatRow("Quickest goal", "fastest_goal");
+    out += MatchStatRow("Quickest kickoff touch", "kickoff_touch");
+    return out + "</div>";
 }
 
 bool RmlLiveModel::RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss) {
