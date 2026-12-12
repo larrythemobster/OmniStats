@@ -75,6 +75,25 @@ TEST_F(RemoteConfigTestFixture, ParseValidConfigAndIgnoreUnknownKeys) {
     EXPECT_EQ(parsed.min_version_message, "Please update to continue.");
 }
 
+TEST_F(RemoteConfigTestFixture, ProOfferRequiresTrustedPricingUrlAndSurvivesCache) {
+    RemoteConfigData data;
+    ASSERT_TRUE(RemoteConfig::ParseConfigJson(
+        R"({"schema":1,"pro":{"offer_enabled":true,"pricing_url":"https://omnistats.org/pro"}})", data));
+    EXPECT_TRUE(data.pro.offer_enabled);
+    EXPECT_EQ(data.pro.pricing_url, "https://omnistats.org/pro");
+    RemoteConfigData restored;
+    ASSERT_TRUE(RemoteConfig::ParseConfigJson(RemoteConfig::SerializeConfigJson(data).dump(), restored));
+    EXPECT_EQ(restored.pro, data.pro);
+    for (const auto* body : {
+             R"({"schema":1})",
+             R"({"schema":1,"pro":{"offer_enabled":false,"pricing_url":"https://omnistats.org/pro"}})",
+             R"({"schema":1,"pro":{"offer_enabled":1,"pricing_url":"https://omnistats.org/pro"}})",
+             R"({"schema":1,"pro":{"offer_enabled":true,"pricing_url":"https://omnistats.org.bad/pro"}})"}) {
+        ASSERT_TRUE(RemoteConfig::ParseConfigJson(body, restored));
+        EXPECT_FALSE(restored.pro.offer_enabled);
+    }
+}
+
 TEST_F(RemoteConfigTestFixture, ClampsTtlBounds) {
     RemoteConfigData parsed;
     ASSERT_TRUE(RemoteConfig::ParseConfigJson(R"({"schema":1,"ttl_seconds":10})", parsed));

@@ -3,6 +3,7 @@
 #include "../database/TempDirectory.hpp"
 #include "core/accounts/AccountManager.hpp"
 #include "core/config/Config.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include "ui/UiState.hpp"
 #include "core/session/SessionCore.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
@@ -268,6 +269,30 @@ TEST_F(ServiceShutdownTest, AccountClientCanBeDestroyedBeforeBlockedAuthorizatio
     account->BeginSignInAsync(false);
     StopBeforeUnblocking(account, &AccountClient::Shutdown, *blocked, std::move(cancelled),
                          std::move(workerStateDestroyed));
+}
+
+TEST_F(ServiceShutdownTest, EntitlementsCanStopDuringDeviceRequest) {
+    Config::Update([](ConfigData& config) {
+        config.account_refresh_token = "refresh";
+        config.account_device_public_id = "device";
+        config.custom_api_key.clear();
+    },
+                   false);
+    auto blocked = std::make_shared<BlockedRequest>();
+    auto cancelled = blocked->cancelled.get_future();
+    OmniNet::SetTransportForTesting([blocked](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op == OmniNet::Op::Entitlements) return blocked->Run(request);
+        return {};
+    });
+    auto account = std::make_shared<AccountClient>();
+    account->SetCachedAccessTokenForTests("access", INT64_MAX);
+    std::future<void> destroyed;
+    account->SetOpenUrlForTests([lifetime = ObserveWorkerLifetime(destroyed)](const std::string&) {
+        (void)lifetime;
+    });
+    auto service = std::make_unique<EntitlementService>(std::move(account), std::make_shared<RemoteConfig>(false));
+    service->Start();
+    StopBeforeUnblocking(service, &EntitlementService::Stop, *blocked, std::move(cancelled), std::move(destroyed));
 }
 
 TEST_F(ServiceShutdownTest, RemoteConfigCanBeDestroyedBeforeBlockedFetchReturns) {

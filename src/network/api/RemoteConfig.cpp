@@ -398,6 +398,15 @@ bool RemoteConfig::ParseConfigJson(std::string_view jsonText, RemoteConfigData& 
     }
 
     if (j.contains("season")) parsed.season = ParseSeasonConfig(j["season"]);
+    if (const auto it = j.find("pro"); it != j.end() && it->is_object()) {
+        const auto enabled = it->find("offer_enabled");
+        const auto url = it->find("pricing_url");
+        if (enabled != it->end() && enabled->is_boolean() && url != it->end() && url->is_string()) {
+            const auto& link = url->get_ref<const std::string&>();
+            if (link.starts_with("https://omnistats.org/") && IsAllowedAnnouncementLinkUrl(link))
+                parsed.pro = {enabled->get<bool>(), link};
+        }
+    }
 
     outConfig = std::move(parsed);
     return true;
@@ -420,6 +429,8 @@ nlohmann::json RemoteConfig::SerializeConfigJson(const RemoteConfigData& config)
         {"announcements", std::move(annArr)},
         {"min_supported_version", config.min_supported_version},
         {"min_version_message", config.min_version_message}};
+    if (!config.pro.pricing_url.empty())
+        result["pro"] = {{"offer_enabled", config.pro.offer_enabled}, {"pricing_url", config.pro.pricing_url}};
     if (config.season) {
         nlohmann::json seasons = nlohmann::json::array();
         for (const auto& entry : config.season->seasons)
@@ -492,6 +503,11 @@ void RemoteConfig::SetSnapshotCallback(std::function<void(const RemoteConfigData
 
 RemoteConfigData RemoteConfig::GetSnapshot() const {
     return m_state->GetSnapshot();
+}
+
+bool RemoteConfig::ProOfferEnabled() const {
+    std::lock_guard lock(m_state->m_mutex);
+    return m_state->m_snapshot.pro.offer_enabled;
 }
 
 bool RemoteConfig::IsBelowMinSupportedVersion(std::string_view currentVersion) const {

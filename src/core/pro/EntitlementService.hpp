@@ -1,0 +1,30 @@
+#pragma once
+
+#include "core/pro/Entitlement.hpp"
+
+#include <memory>
+#include <thread>
+
+class AccountClient;
+class RemoteConfig;
+namespace OmniNet {
+    struct Response;
+}
+
+EntitlementSnapshot ParseEntitlementResponse(const OmniNet::Response& response);
+
+class EntitlementService {
+  public:
+    EntitlementService(std::shared_ptr<AccountClient> account, std::shared_ptr<RemoteConfig> config);
+    ~EntitlementService();
+    void Start();
+    void Stop();
+    void RequestRefresh();
+    EntitlementSnapshot Snapshot() const;
+
+  private:
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
+    std::jthread m_thread;
+    bool m_detached = false;
+};

@@ -42,6 +42,13 @@ struct RemoteSeasonConfig {
     bool operator==(const RemoteSeasonConfig& other) const noexcept = default;
 };
 
+struct RemoteProConfig {
+    bool offer_enabled = false;
+    std::string pricing_url;
+
+    bool operator==(const RemoteProConfig&) const noexcept = default;
+};
+
 struct RemoteConfigData {
     int schema = 1;
     int ttl_seconds = 900;
@@ -49,6 +56,7 @@ struct RemoteConfigData {
     std::string min_supported_version;
     std::string min_version_message;
     std::optional<RemoteSeasonConfig> season;
+    RemoteProConfig pro;
 
     bool operator==(const RemoteConfigData& other) const noexcept = default;
 };
@@ -89,6 +97,7 @@ class RemoteConfig {
     bool FetchOnce();
 
     RemoteConfigData GetSnapshot() const;
+    bool ProOfferEnabled() const;
     uint64_t Version() const noexcept;
 
     bool IsBelowMinSupportedVersion(std::string_view currentVersion = {}) const;

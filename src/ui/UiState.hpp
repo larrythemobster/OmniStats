@@ -7,6 +7,7 @@
 #include "ui/UiStatus.hpp"
 
 struct ConfigData;
+class EntitlementService;
 struct LiveMatchSnapshot;
 
 struct UiPresentation {
@@ -47,6 +48,7 @@ class UiState : public SessionState {
     using SessionState::SessionState;
 
     UiPresentation ui;
+    std::shared_ptr<EntitlementService> entitlements;
     const std::shared_ptr<UiStatus> status = std::make_shared<UiStatus>();
 
     void SetOverlayVisible(bool visible) {

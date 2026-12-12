@@ -6,6 +6,7 @@
 #include "core/session/SessionCore.hpp"
 #include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/DejaVuImporter.hpp"
@@ -109,6 +110,7 @@ int App::Run() {
     }
 
     m_remoteConfig = std::make_shared<RemoteConfig>();
+    m_state->entitlements = std::make_shared<EntitlementService>(m_accountClient, m_remoteConfig);
     m_remoteConfig->SetSnapshotCallback([db = std::weak_ptr<DatabaseManager>(m_dbManager)](const RemoteConfigData& config) {
         if (!config.season) return;
         if (const auto manager = db.lock()) {
@@ -176,6 +178,7 @@ void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
         m_telemetryManager->RecordStatsApiCheck(status->statsApiResult.status);
     }
     m_remoteConfig->Start();
+    m_state->entitlements->Start();
     m_tournamentService->Start();
 }
 
@@ -231,6 +234,7 @@ void App::Stop() {
     if (m_tournamentService) {
         m_tournamentService->Stop();
     }
+    if (m_state && m_state->entitlements) m_state->entitlements->Stop();
     if (m_accountClient) m_accountClient->Shutdown();
     if (m_remoteConfig) {
         m_remoteConfig->Shutdown();

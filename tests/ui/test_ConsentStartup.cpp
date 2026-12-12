@@ -5,6 +5,7 @@
 
 #include "app/App.hpp"
 #include "core/config/AppVersion.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include "core/session/SessionCore.hpp"
 #include "database/RenderThreadGuard.hpp"
 #include "network/DiscordManager.hpp"
@@ -35,6 +36,7 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         app.m_accountClient = std::make_shared<AccountClient>();
         app.m_telemetryManager = std::make_shared<TelemetryManager>();
         app.m_remoteConfig = std::make_shared<RemoteConfig>(false);
+        state->entitlements = std::make_shared<EntitlementService>(app.m_accountClient, app.m_remoteConfig);
         app.m_tournamentService = std::make_shared<Tournaments::TournamentScheduleService>(false);
     }
 
