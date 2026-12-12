@@ -104,7 +104,10 @@ class AccountClient {
     std::string AccessToken();
     std::string DevicePublicId();
     enum class AuthenticatedRequestPolicy { Ranks,
-                                            Schedule };
+                                            Schedule,
+                                            Entitlements,
+                                            Benchmarks,
+                                            Heartbeat };
     struct AuthenticatedResponse {
         OmniNet::Response response;
         bool missingCredentials = false;

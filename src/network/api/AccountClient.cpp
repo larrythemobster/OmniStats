@@ -143,10 +143,13 @@ std::string AccountClient::DevicePublicId() {
 AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
     OmniNet::Request request, AuthenticatedRequestPolicy policy) {
     AuthenticatedResponse result;
+    const auto cancelled = [&] {
+        return policy != AuthenticatedRequestPolicy::Ranks && request.shouldAbort && request.shouldAbort();
+    };
     for (int attempt = 0; attempt < 2; ++attempt) {
-        if (policy == AuthenticatedRequestPolicy::Schedule && request.shouldAbort && request.shouldAbort()) return result;
+        if (cancelled()) return result;
         request.accessToken = AccessToken();
-        if (policy == AuthenticatedRequestPolicy::Schedule && request.shouldAbort && request.shouldAbort()) return result;
+        if (cancelled()) return result;
         request.devicePublicId = DevicePublicId();
         if (request.accessToken.empty() || request.devicePublicId.empty()) {
             result.missingCredentials = true;
@@ -158,7 +161,7 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
         }
         result.response = OmniNet::Send(request);
         if (result.response.updateRequired || result.response.transportError != 0 || result.response.status != 401) return result;
-        if (policy == AuthenticatedRequestPolicy::Schedule && request.shouldAbort && request.shouldAbort()) return result;
+        if (cancelled()) return result;
         if (attempt == 0) {
             if (!Refresh()) {
                 result.refreshFailed = true;

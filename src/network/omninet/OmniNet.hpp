@@ -22,6 +22,9 @@ namespace OmniNet {
         Heartbeat,
         Milestones,
         UpdaterEvent,
+        Entitlements,
+        Summaries,
+        Benchmarks,
     };
 
     struct Request {
@@ -30,7 +33,7 @@ namespace OmniNet {
         std::string payload;
         std::string accessToken;
         std::string devicePublicId;
-        // TournamentSchedule: "region".
+        // TournamentSchedule: "region". Benchmarks: "playlist", "rank_group", optional "install".
         std::map<std::string, std::string> query;
         // Crash: "client_uuid", "version".
         std::map<std::string, std::string> fields;
