@@ -2,6 +2,7 @@
 #include "../SessionTestState.hpp"
 #include "core/config/Config.hpp"
 #include "ui/streaming/StreamingSnapshot.hpp"
+#include "ui/rml/settings/SettingsPages.hpp"
 
 TEST(StreamingSnapshotTest, RetainsLastMatchAndFiltersPrivateData) {
     ConfigData config;
@@ -192,4 +193,30 @@ TEST(StreamingSnapshotTest, UnidentifiedOutcomesDoNotLeakAcrossAccounts) {
     builder.Observe(switched, config);
     EXPECT_TRUE(builder.Build(config, {}, "history", "", false)["history"].empty());
     EXPECT_EQ(builder.Build(config, {}, "streak", "", false)["session"]["streak"], 0);
+}
+
+TEST(StreamingSnapshotTest, ProRemovesTheMarkAndUnlocksTheChosenStyle) {
+    ConfigData config;
+    config.streaming_style = "broadcast";
+    nlohmann::json free;
+    Streaming::ApplyProPerks(free, config, false);
+    EXPECT_EQ(free["brand"], true);
+    EXPECT_EQ(free["style"], "default");
+    nlohmann::json pro;
+    Streaming::ApplyProPerks(pro, config, true);
+    EXPECT_EQ(pro["brand"], false);
+    EXPECT_EQ(pro["style"], "broadcast");
+}
+
+TEST(StreamingSnapshotTest, StylePickerFollowsPlanAndOffer) {
+    ConfigData config;
+    using State = EntitlementSnapshot::State;
+    const auto proPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Active});
+    EXPECT_NE(proPage.find("streaming_style"), std::string::npos);
+    const auto offerPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Inactive, .offerEnabled = true});
+    EXPECT_EQ(offerPage.find("streaming_style"), std::string::npos);
+    EXPECT_NE(offerPage.find("pro-open-pricing"), std::string::npos);
+    const auto plainPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Inactive});
+    EXPECT_EQ(plainPage.find("streaming_style"), std::string::npos);
+    EXPECT_EQ(plainPage.find("pro-open-pricing"), std::string::npos);
 }

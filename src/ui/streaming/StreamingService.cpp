@@ -5,6 +5,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -92,12 +93,13 @@ namespace Streaming {
                     desired.preview = std::make_shared<PreviewAccess>();
                     running = desired;
                     attempted = true;
-                    const bool ok = server.Start(desired, [&published](auto widget, auto playlist, bool hide) {
+                    const bool ok = server.Start(desired, [&published, entitlements = m_state->entitlements](auto widget, auto playlist, bool hide) {
                         const auto data = published.load();
                         if (!data) return std::string("{}");
                         const auto recent = data->recent ? std::span<const SessionMatchSummary>(*data->recent) : std::span<const SessionMatchSummary>{};
-                        return data->builder.Build(*data->config, recent, widget, playlist, hide || data->config->streaming_hide_names)
-                            .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+                        auto payload = data->builder.Build(*data->config, recent, widget, playlist, hide || data->config->streaming_hide_names);
+                        ApplyProPerks(payload, *data->config, entitlements && entitlements->Snapshot().IsPro());
+                        return payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
                     });
                     {
                         std::lock_guard lock(m_state->status->streamingMutex);

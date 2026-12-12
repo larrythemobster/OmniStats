@@ -3,6 +3,7 @@
 #include "../SessionTestState.hpp"
 #include <gtest/gtest.h>
 #include "network/streaming/StreamingServer.hpp"
+#include "core/pro/EntitlementService.hpp"
 
 namespace {
     std::string Request(uint16_t port, const std::string& path, std::string host = {}) {
@@ -75,9 +76,12 @@ TEST(StreamingServerTest, RuntimeServiceUsesLiveSnapshotsAndStops) {
         c.streaming_playlist = "2v2";
         c.streaming_vertical = true;
         c.streaming_anonymous_source = true;
+        c.streaming_style = "neon";
     },
                    false);
     auto state = std::make_shared<UiState>();
+    state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
+    state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::Inactive});
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](auto& live) {
         live.myPrimaryId = "fixture|private";
         live.inMatch = true;
@@ -103,6 +107,18 @@ TEST(StreamingServerTest, RuntimeServiceUsesLiveSnapshotsAndStops) {
     ASSERT_TRUE(WaitForTestCondition([&] { return state->status->streamingServerState.load() == 1; }));
     const auto historyPath = "/api/streaming?token=" + token + "&widget=history";
     ASSERT_TRUE(WaitForTestCondition([&] { return Request(port, historyPath).find("4-2") != std::string::npos; }));
+    {
+        const auto free = Request(port, historyPath);
+        EXPECT_NE(free.find("\"brand\":true"), std::string::npos);
+        EXPECT_NE(free.find("\"style\":\"default\""), std::string::npos);
+    }
+    state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::Active});
+    {
+        const auto pro = Request(port, historyPath);
+        EXPECT_NE(pro.find("\"brand\":false"), std::string::npos);
+        EXPECT_NE(pro.find("\"style\":\"neon\""), std::string::npos);
+    }
+    state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::Inactive});
     match.matchGuid = "streaming-service-next";
     match.score[0] = 5;
     database->SaveMatch(match);

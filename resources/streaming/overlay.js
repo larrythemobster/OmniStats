@@ -73,6 +73,7 @@ function render(kind,d,options={}){
  case "streak":w.append(metrics(metric("Current streak",s.streak==null?"—":s.streak===0?"0":Math.abs(s.streak)+(s.streak>0?" W":" L"),resultClass(s.streak))));break;
  default:w.append(empty("Unknown widget"));
  }
+ if(d.brand)w.append(node("span","brand","omnistats.org"));
  return w;
 }
 const colorKeys=["bg","card","text","muted","accent","win","loss","border","graph","baseline","grid","roster","roster-self","badge"];
@@ -103,7 +104,7 @@ if(document.body.dataset.live==="1"){
  const update=async()=>{if(busy)return;busy=true;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),2500);try{
  const url=new URL("../api/streaming",location.href);url.search=new URLSearchParams({widget:kind,token:q.get("token")||"",playlist:q.get("playlist")||"follow",hideNames:q.get("hideNames")||"0"}).toString();
  const response=await fetch(url,{cache:"no-store",credentials:"omit",signal:controller.signal});if(!response.ok)throw Error("unavailable");
- const raw=await response.text();if(raw!==last){const data=JSON.parse(raw);theme(document.documentElement,data.theme,opts);document.body.replaceChildren(render(kind,data,opts));last=raw;}
+ const raw=await response.text();if(raw!==last){const data=JSON.parse(raw);theme(document.documentElement,data.theme,opts);document.documentElement.dataset.style=/^(minimal|neon|broadcast)$/.test(data.style)?data.style:"default";document.body.replaceChildren(render(kind,data,opts));last=raw;}
  }catch{last="";document.body.replaceChildren();}finally{clearTimeout(timeout);busy=false;}};
  update();setInterval(update,750);
 }

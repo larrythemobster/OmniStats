@@ -179,7 +179,8 @@ void RmlUiController::RebuildSettings() {
         content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError);
         break;
     case SettingsPage::Streaming:
-        content << SettingsPages::RenderStreaming(m_config, m_state ? Streaming::ServerState(*m_state->status, m_config) : 0);
+        content << SettingsPages::RenderStreaming(m_config, m_state ? Streaming::ServerState(*m_state->status, m_config) : 0,
+                                                  m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{});
         break;
     case SettingsPage::Count:
         break;

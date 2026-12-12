@@ -110,6 +110,11 @@ namespace Streaming {
         }
     }
 
+    void ApplyProPerks(nlohmann::json& payload, const ConfigData& config, bool pro) {
+        payload["brand"] = !pro;
+        payload["style"] = pro ? config.streaming_style : "default";
+    }
+
     nlohmann::json SnapshotBuilder::Build(const ConfigData& c, std::span<const SessionMatchSummary> saved,
                                           std::string_view widget, std::string_view playlist, bool hideNames) const {
         Json result{{"theme", Theme(c)}};

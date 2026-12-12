@@ -7,7 +7,7 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState) {
+std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState, const EntitlementSnapshot& pro) {
     std::ostringstream out;
     out << SectionStart("OBS browser sources")
         << ToggleControl("streaming_enabled", "Enable streaming integration", "Adds independent browser sources to OBS. OmniStats must be running.", c.streaming_enabled)
@@ -28,7 +28,15 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState)
         << ToggleControl("streaming_vertical", "Vertical layout", "Stack statistics or lobby teams vertically.", c.streaming_vertical)
         << ToggleControl("streaming_title", "Show widget title", "", c.streaming_title)
         << SelectRow("streaming_font", "Font", "Use the OmniStats theme or a bundled font role.", {{"theme", "Follow theme"}, {"ui", "Inter"}, {"mono", "JetBrains Mono"}, {"display", "Russo One"}}, c.streaming_font)
-        << SelectRow("streaming_text_size", "Text size", "", {{"12", "12 px"}, {"16", "16 px"}, {"20", "20 px"}, {"24", "24 px"}, {"32", "32 px"}, {"48", "48 px"}}, std::to_string(c.streaming_text_size))
+        << SelectRow("streaming_text_size", "Text size", "", {{"12", "12 px"}, {"16", "16 px"}, {"20", "20 px"}, {"24", "24 px"}, {"32", "32 px"}, {"48", "48 px"}}, std::to_string(c.streaming_text_size));
+    if (pro.IsPro()) {
+        out << SelectRow("streaming_style", "Widget style", "Pro: no omnistats.org mark on your widgets.",
+                         {{"default", "Default"}, {"minimal", "Minimal"}, {"neon", "Neon"}, {"broadcast", "Broadcast"}}, c.streaming_style);
+    } else if (pro.offerEnabled) {
+        out << ActionRow("Widget style", "Minimal, Neon and Broadcast styles, without the omnistats.org mark, come with OmniStats Pro.",
+                         Button("pro-open-pricing", "Start 7-day trial", "ghost"));
+    }
+    out
         << SelectRow("streaming_opacity", "Background opacity", "Text stays visible at every opacity.", {{"0", "Transparent"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}}, std::to_string(c.streaming_opacity));
     if (c.streaming_widget == "lobby")
         out << ToggleControl("streaming_anonymous_source", "Anonymous names in this source", "Does not affect other sources unless global privacy is enabled.", c.streaming_anonymous_source);

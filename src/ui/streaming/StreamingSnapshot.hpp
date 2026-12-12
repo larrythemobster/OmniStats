@@ -21,4 +21,7 @@ namespace Streaming {
         std::string m_account;
         std::optional<PlayerData> m_self;
     };
+
+    // Free widgets carry the omnistats.org mark and the default style; Pro removes the mark and unlocks styles.
+    void ApplyProPerks(nlohmann::json& payload, const ConfigData& config, bool pro);
 }

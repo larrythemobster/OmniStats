@@ -52,6 +52,10 @@ namespace {
         return value == "theme" || value == "ui" || value == "mono" || value == "display";
     }
 
+    static bool IsValidStreamingStyle(const std::string& value) {
+        return value == "default" || value == "minimal" || value == "neon" || value == "broadcast";
+    }
+
     static bool IsValidStreamingColor(const std::string& value) {
         if (value.empty()) return true;
         if (value.size() != 7 || value.front() != '#') return false;
