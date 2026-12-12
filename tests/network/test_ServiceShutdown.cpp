@@ -271,6 +271,53 @@ TEST_F(ServiceShutdownTest, AccountClientCanBeDestroyedBeforeBlockedAuthorizatio
                          std::move(workerStateDestroyed));
 }
 
+TEST_F(ServiceShutdownTest, EntitlementsFollowSignInRefreshAndSignOut) {
+    Config::Update([](ConfigData& config) {
+        config.account_refresh_token.clear();
+        config.account_device_public_id = "device";
+        config.custom_api_key.clear();
+    },
+                   false);
+    auto config = std::make_shared<RemoteConfig>(false);
+    RemoteConfigData offer;
+    offer.pro = {true, "https://omnistats.org/pro"};
+    config->SetSnapshotForTests(offer);
+    auto account = std::make_shared<AccountClient>();
+    account->SetCachedAccessTokenForTests("access", INT64_MAX);
+    std::promise<void> first, refresh, release;
+    auto released = release.get_future().share();
+    int requests = 0;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        EXPECT_EQ(request.op, OmniNet::Op::Entitlements);
+        EXPECT_EQ(request.devicePublicId, "device");
+        EXPECT_EQ(request.accessToken, "access");
+        if (++requests == 1) {
+            first.set_value();
+        } else {
+            refresh.set_value();
+            released.wait_for(2s);
+        }
+        return {.status = 200, .body = R"({"pro":{"active":true,"status":"active","source":"beta","plan":"beta",
+            "expires_at":null,"cancel_at_period_end":false},"offer_enabled":true,"checked_at":"2026-12-09T18:00:00Z"})"};
+    });
+    EntitlementService service(account, config);
+    service.Start();
+    EXPECT_EQ(service.Snapshot().state, EntitlementSnapshot::State::SignedOut);
+    EXPECT_TRUE(service.Snapshot().offerEnabled);
+    Config::Update([](ConfigData& c) { c.account_refresh_token = "refresh"; }, false);
+    ASSERT_EQ(first.get_future().wait_for(2s), std::future_status::ready);
+    service.RequestRefresh();
+    EXPECT_EQ(refresh.get_future().wait_for(2s), std::future_status::ready);
+    EXPECT_TRUE(service.Snapshot().IsPro());
+    config->SetSnapshotForTests({});
+    EXPECT_FALSE(service.Snapshot().offerEnabled);
+    Config::Update([](ConfigData& c) { c.account_refresh_token.clear(); }, false);
+    EXPECT_EQ(service.Snapshot().state, EntitlementSnapshot::State::SignedOut);
+    release.set_value();
+    service.Stop();
+    EXPECT_FALSE(service.Snapshot().IsPro());
+}
+
 TEST_F(ServiceShutdownTest, EntitlementsCanStopDuringDeviceRequest) {
     Config::Update([](ConfigData& config) {
         config.account_refresh_token = "refresh";
