@@ -235,6 +235,7 @@ class DatabaseManager {
     }
 
   private:
+    friend class ProInputs;
     class ReadLease {
       public:
         ReadLease(database::ReaderPool::Lease lease, std::unique_lock<std::mutex> lock,

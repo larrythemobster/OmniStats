@@ -52,6 +52,7 @@ struct MatchMmrContext {
     double oppAvg = 0.0;
     int teamCount = 0;
     int oppCount = 0;
+    int64_t matchId = 0;
 };
 
 struct ConfidenceInterval {

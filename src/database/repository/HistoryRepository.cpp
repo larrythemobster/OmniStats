@@ -700,25 +700,60 @@ namespace database::repository {
         }
     }
 
-    void HistoryRepository::GetMatchMmrContext(sqlite::Connection& db, const std::string& primaryId, std::vector<MatchMmrContext>& out) {
+    namespace {
+        constexpr const char* kAnalysisFilter = R"(
+            AND m.win IS NOT NULL
+            AND CAST(strftime('%s', m.timestamp) AS INTEGER) >= ?2
+            AND CAST(strftime('%s', m.timestamp) AS INTEGER) < ?3
+            AND (?4 < 0 OR m.playlist_id = ?4)
+        )";
+
+        void BindWindow(sqlite::Statement& stmt, const AnalyticsWindow& window) {
+            stmt.Bind(2, window.startUnix);
+            stmt.Bind(3, window.endExclusive);
+            stmt.Bind(4, window.playlistId);
+        }
+    }
+
+    void HistoryRepository::GetMatchMmrContext(sqlite::Connection& db, const std::string& primaryId,
+                                               std::vector<MatchMmrContext>& out, const AnalyticsWindow* window) {
         out.clear();
         if (!db.IsOpen() || primaryId.empty()) return;
 
-        const char* sql = R"(
-        SELECT m.id, m.playlist_id, m.gamemode, m.player_count, m.win,
-               CAST(round(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER), m.rating_generation,
-               p.primary_id = ?1, p.mmr, p.mmr_estimated, p.is_opponent,
-               r.rating_key, r.pre_state, r.pre_mmr, r.pre_evidence_json
-        FROM Matches m
-        JOIN MatchPlayers p ON p.match_id = m.id
-        LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id AND m.rating_generation IS NOT NULL
-        WHERE COALESCE(m.result_pending, 0) = 0
-          AND EXISTS (SELECT 1 FROM MatchPlayers me WHERE me.match_id = m.id AND me.primary_id = ?1)
-        ORDER BY m.timestamp, m.id, p.id;
-    )";
-
-        sqlite::Statement stmt(db, sql);
+        static const auto makeQuery = [](bool analysis) {
+            std::string sql = R"(
+                SELECT m.id, m.playlist_id, m.gamemode, m.player_count, m.win,
+                       CAST(round(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER), m.rating_generation,
+                       p.primary_id = ?1, p.mmr, p.mmr_estimated, )";
+            sql += analysis ? R"(CASE WHEN me.team IN (0,1) AND p.team IN (0,1) THEN p.team<>me.team
+                                      ELSE COALESCE(p.is_opponent,0)<>COALESCE(me.is_opponent,0) END)"
+                            : "p.is_opponent";
+            sql += R"(, r.rating_key, r.pre_state, r.pre_mmr, r.pre_evidence_json
+                FROM Matches m
+                JOIN MatchPlayers p ON p.match_id = m.id
+                LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id AND m.rating_generation IS NOT NULL
+            )";
+            if (analysis) {
+                sql += R"(
+                    JOIN MatchPlayers me ON me.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1)
+                    WHERE COALESCE(m.result_pending,0)=0
+                      AND p.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=p.primary_id)
+                )";
+                sql += kAnalysisFilter;
+            } else {
+                sql += R"(
+                    WHERE COALESCE(m.result_pending,0)=0
+                      AND EXISTS (SELECT 1 FROM MatchPlayers me WHERE me.match_id=m.id AND me.primary_id=?1)
+                )";
+            }
+            sql += " ORDER BY m.timestamp, m.id, p.id;";
+            return sql;
+        };
+        static const auto historySql = makeQuery(false);
+        static const auto analysisSql = makeQuery(true);
+        sqlite::Statement stmt(db, window ? analysisSql : historySql);
         stmt.Bind(1, primaryId);
+        if (window) BindWindow(stmt, *window);
         std::optional<int64_t> matchId;
         std::string_view key;
         bool native = false;
@@ -736,6 +771,7 @@ namespace database::repository {
                 finish();
                 matchId = id;
                 ctx = {};
+                ctx.matchId = id;
                 bool ranked = false;
                 std::string playlist = DescribeMatchPlaylist(stmt, 2, 3, 1, ranked);
                 ctx.playlist = ranked ? std::move(playlist) : "Casual";
@@ -1233,34 +1269,8 @@ namespace database::repository {
         }
     }
 
-    std::vector<AnalyticsMatchRow> HistoryRepository::GetAnalyticsMatches(sqlite::Connection& db, const std::string& primaryId, int limit) {
-        std::vector<AnalyticsMatchRow> rows;
-        if (primaryId.empty() || !db.IsOpen()) return rows;
-        if (limit <= 0) limit = 100;
-
-        const char* sql = R"(
-            SELECT m.id, CAST(strftime('%s', m.timestamp) AS INTEGER),
-                   m.arena, m.our_score, m.their_score, m.win,
-                   m.playlist_id, m.gamemode, m.player_count,
-                   COALESCE(me.team, -1),
-                   mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos, mps.touches,
-                   mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars, mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals,
-                   mls.duration_seconds, mls.overtime_seconds, ma.data
-            FROM Matches m
-            JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
-            LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?1
-            LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id
-            LEFT JOIN MatchAnalytics ma ON ma.match_id = m.id
-            WHERE COALESCE(m.result_pending, 0) = 0
-            ORDER BY m.timestamp DESC, m.id DESC
-            LIMIT ?2;
-        )";
-
-        sqlite::Statement stmt(db, sql);
-        stmt.Bind(1, primaryId);
-        stmt.Bind(2, limit);
-
-        while (stmt.Step()) {
+    namespace {
+        AnalyticsMatchRow ReadAnalyticsRow(const sqlite::Statement& stmt) {
             AnalyticsMatchRow row;
             row.matchId = stmt.Get<int64_t>(0);
             row.timestampUnix = stmt.Get<int64_t>(1);
@@ -1310,7 +1320,61 @@ namespace database::repository {
                     row.analytics = MatchAnalyticsFromJson(parsed);
                 }
             }
+            return row;
+        }
 
+        constexpr const char* kAnalyticsColumns = R"(
+            SELECT m.id, CAST(strftime('%s', m.timestamp) AS INTEGER),
+                   m.arena, m.our_score, m.their_score, m.win,
+                   m.playlist_id, m.gamemode, m.player_count,
+                   COALESCE(me.team, -1),
+                   mps.match_id, mps.score, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos, mps.touches,
+                   mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars, mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals,
+                   mls.duration_seconds, mls.overtime_seconds, )";
+        constexpr const char* kAnalyticsTables = R"(
+            FROM Matches m
+            JOIN MatchPlayers me ON me.match_id = m.id AND me.primary_id = ?1
+            LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?1
+            LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id
+            LEFT JOIN MatchAnalytics ma ON ma.match_id = m.id
+            WHERE COALESCE(m.result_pending, 0) = 0
+        )";
+    }
+
+    std::vector<AnalyticsMatchRow> HistoryRepository::GetAnalyticsMatches(sqlite::Connection& db, const std::string& primaryId, int limit) {
+        std::vector<AnalyticsMatchRow> rows;
+        if (primaryId.empty() || !db.IsOpen()) return rows;
+        static const std::string sql = std::string(kAnalyticsColumns) + "ma.data" + kAnalyticsTables +
+                                       " ORDER BY m.timestamp DESC, m.id DESC LIMIT ?2;";
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        stmt.Bind(2, limit > 0 ? limit : 100);
+        while (stmt.Step())
+            rows.push_back(ReadAnalyticsRow(stmt));
+        return rows;
+    }
+
+    std::vector<AnalyticsMatchRow> HistoryRepository::GetAnalysisHistory(sqlite::Connection& db, const std::string& primaryId,
+                                                                         const AnalyticsWindow& window) {
+        std::vector<AnalyticsMatchRow> rows;
+        if (primaryId.empty() || !db.IsOpen()) return rows;
+        // Player totals retain hit counts. The per-hit coordinates dominate long histories.
+        static const std::string sql = std::string(kAnalyticsColumns) +
+                                       "CASE WHEN json_valid(ma.data) THEN json_remove(ma.data, '$.hits') END, me.is_opponent" +
+                                       kAnalyticsTables + kAnalysisFilter + R"(
+            AND me.id = (SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1)
+            ORDER BY m.timestamp, m.id;
+        )";
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, primaryId);
+        BindWindow(stmt, window);
+        while (stmt.Step()) {
+            auto row = ReadAnalyticsRow(stmt);
+            if (stmt.Get<bool>(28)) {
+                row.win = !row.win;
+                std::swap(row.ourScore, row.theirScore);
+                row.localStats.reset();
+            }
             rows.push_back(std::move(row));
         }
         return rows;
