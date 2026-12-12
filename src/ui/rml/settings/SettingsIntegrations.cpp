@@ -8,6 +8,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include <memory>
 #include <mutex>
@@ -24,15 +25,49 @@
 
 using namespace RmlUiDetail;
 
+std::string SettingsPages::RenderPro(const EntitlementSnapshot& pro, bool signedIn) {
+    if (!pro.IsPro() && !pro.offerEnabled) return {};
+    std::ostringstream out;
+    out << SectionStart("OmniStats Pro");
+    if (pro.IsPro()) {
+        std::string plan = pro.source == "beta" ? "Open beta" : pro.status == "trialing" ? "Free trial"
+                                                                                         : "Active";
+        std::string help;
+        if (pro.expiresAtUnix) {
+            const std::time_t t = static_cast<std::time_t>(*pro.expiresAtUnix);
+            std::tm local{};
+            char date[32]{};
+            if (localtime_s(&local, &t) == 0) std::strftime(date, sizeof date, "%b %d, %Y", &local);
+            help = std::string(pro.cancelAtPeriodEnd || pro.plan == "gift" || pro.plan == "referral" ? "Ends " : "Renews ") + date + ".";
+        } else if (pro.plan == "lifetime") {
+            help = "Lifetime access.";
+        }
+        out << "<div class='setting-row'><div class='setting-info'><div class='setting-name win'>" << Escape(plan)
+            << " <span class='pro-badge'>PRO</span></div><div class='setting-help'>"
+            << Escape(help + (help.empty() ? "" : " ") + "Coach reports, long-range trends and duo reports are in Insights.")
+            << "</div></div><div class='row gap-sm setting-actions'>" << Button("pro-refresh", "Refresh Pro status", "ghost")
+            << Button("pro-open-pricing", "Manage", "ghost") << "</div></div>";
+    } else if (!signedIn) {
+        out << ActionRow("Not active", "Sign in above to start a free trial or use a Pro plan you bought.",
+                         Button("pro-open-pricing", "See plans", "ghost"));
+    } else {
+        out << ActionRow("Not active", "Coach reports after every session, long-range trends, and duo and trio reports. 7-day free trial.",
+                         Button("pro-refresh", "Refresh Pro status", "ghost") + Button("pro-open-pricing", "Start 7-day trial", "primary"));
+    }
+    out << SectionEnd();
+    return out.str();
+}
+
 std::string SettingsPages::RenderAccounts(
-    const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback) {
+    const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback, bool pro) {
     std::ostringstream out;
     const bool signedIn = accountStatus.state == AccountAuthState::SignedIn;
     out << SectionStart("Live ranks");
     if (OmniNet::Available()) {
         if (signedIn) {
             out << "<div class='setting-row'><div class='setting-info'>"
-                << "<div class='setting-name win'>Connected as " << Escape(accountStatus.displayName) << "</div>"
+                << "<div class='setting-name win'>Connected as " << Escape(accountStatus.displayName)
+                << (pro ? " <span class='pro-badge'>PRO</span>" : "") << "</div>"
                 << "<div class='setting-help'>"
                 << (config.custom_api_enabled ? "Lobby ranks come from your OmniStats account."
                                               : "OmniStats ranks are turned off for this PC.")

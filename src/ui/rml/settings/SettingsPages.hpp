@@ -5,6 +5,7 @@
 #include <string>
 
 #include "core/config/Config.hpp"
+#include "core/pro/Entitlement.hpp"
 #include "network/api/DeviceAuthFlow.hpp"
 #include "ui/rml/services/InputCaptureService.hpp"
 
@@ -27,7 +28,8 @@ namespace SettingsPages {
                                  const std::set<std::string>& openGroups, DashboardLayout::WidgetId cardTextWidget);
     std::string RenderCards(const ConfigData& config, bool showDetails, bool signedIn);
     std::string RenderReminders(const ConfigData& config, bool signedIn, const Tournaments::ScheduleSnapshot& tournaments);
-    std::string RenderAccounts(const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback);
+    std::string RenderAccounts(const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback, bool pro);
+    std::string RenderPro(const EntitlementSnapshot& pro, bool signedIn);
     std::string RenderReplays(const ConfigData& config, const std::string& pendingToken, bool showToken,
                               const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget);
     std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError);

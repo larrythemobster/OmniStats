@@ -8,6 +8,7 @@
 #include "core/config/AppVersion.hpp"
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include <memory>
@@ -160,10 +161,12 @@ void RmlUiController::RebuildSettings() {
         for (const auto& option : IdentityOptions())
             if (option.value == activeId) activeName = option.label;
         const AccountStatusSnapshot accountStatus = m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{};
+        const EntitlementSnapshot pro = m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{};
         content << SectionStart("Rocket League account")
                 << ActionRow("Active account", activeName, Button("accounts-open", "Choose account", "ghost"))
                 << SectionEnd()
-                << SettingsPages::RenderAccounts(m_config, accountStatus, m_onboarding.model.ShowFallback());
+                << SettingsPages::RenderAccounts(m_config, accountStatus, m_onboarding.model.ShowFallback(), pro.IsPro())
+                << SettingsPages::RenderPro(pro, accountStatus.state == AccountAuthState::SignedIn);
         break;
     }
     case SettingsPage::Replays:

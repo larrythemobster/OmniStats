@@ -66,6 +66,7 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
     std::atomic<bool> stop{false};
     bool refresh = false;
     EntitlementSnapshot snapshot;
+    std::optional<EntitlementSnapshot> pinned;
     uint64_t generation = 0;
 
     EntitlementSnapshot Fetch(uint64_t expected) {
@@ -150,7 +151,16 @@ void EntitlementService::RequestRefresh() {
     m_state->cv.notify_one();
 }
 
+void EntitlementService::SetSnapshotForTesting(std::optional<EntitlementSnapshot> snapshot) {
+    std::lock_guard lock(m_state->mutex);
+    m_state->pinned = std::move(snapshot);
+}
+
 EntitlementSnapshot EntitlementService::Snapshot() const {
+    {
+        std::lock_guard lock(m_state->mutex);
+        if (m_state->pinned) return *m_state->pinned;
+    }
     const auto current = m_state->account->Tokens().AuthGeneration();
     const bool signedIn = m_state->account->IsSignedIn();
     const bool enabled = m_state->config->ProOfferEnabled();

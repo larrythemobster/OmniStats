@@ -3,6 +3,7 @@
 #include "core/pro/Entitlement.hpp"
 
 #include <memory>
+#include <optional>
 #include <thread>
 
 class AccountClient;
@@ -21,6 +22,7 @@ class EntitlementService {
     void Stop();
     void RequestRefresh();
     EntitlementSnapshot Snapshot() const;
+    void SetSnapshotForTesting(std::optional<EntitlementSnapshot> snapshot);
 
   private:
     struct WorkerState;
