@@ -395,6 +395,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         ShowInsights(InsightsView::Tab::Recap, true);
     }
     if (m_sessionRecapDismissAtMs && nowMs >= *m_sessionRecapDismissAtMs) HideInsights();
+    RefreshProStatus();
     if (m_insights.IsVisible()) RefreshInsights(false);
     if (m_history.IsVisible()) RefreshHistory(false);
     if (m_accounts.IsVisible()) RefreshAccounts(false);

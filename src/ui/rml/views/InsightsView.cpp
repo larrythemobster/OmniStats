@@ -309,8 +309,10 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("playstyle_metrics", &m_playstyleMetrics);
     constructor.Bind("playstyle_splits_empty", &m_playstyleSplitsEmpty);
     constructor.Bind("playstyle_splits", &m_playstyleSplits);
+    m_pro.Bind(constructor);
     m_handle = constructor.GetModelHandle();
     m_bound = true;
+    m_pro.Attach(m_handle);
     return true;
 }
 
@@ -397,6 +399,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
 void InsightsView::Reset() {
     m_handle = {};
     m_bound = false;
+    m_pro.Detach();
     m_viewingArchivedSession = false;
     m_selectedSessionIndex = 0;
     m_sessionsVisibleLimit = kSessionsPageSize;
@@ -421,6 +424,7 @@ void InsightsView::SetTab(Tab tab) {
                 : tab == Tab::People    ? "people"
                 : tab == Tab::Trends    ? "trends"
                 : tab == Tab::Playstyle ? "playstyle"
+                : tab == Tab::Coach     ? "coach"
                                         : "season";
     Dirty("tab");
 }

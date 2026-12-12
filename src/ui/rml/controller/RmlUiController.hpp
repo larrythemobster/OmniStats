@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <chrono>
 #include <functional>
+#include <future>
 #include <map>
 #include <limits>
 #include <memory>
@@ -22,6 +23,8 @@
 #include <vector>
 
 class AccountClient;
+
+struct InsightsHistory;
 
 #include "core/config/Config.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
@@ -316,6 +319,8 @@ class RmlUiController final : public Rml::EventListener {
     void ShowInsights(InsightsView::Tab tab, bool endedSession);
     void HideInsights();
     void RefreshInsights(bool force);
+    void RefreshPro(bool force);
+    void RefreshProStatus();
     void ShowHistory(int64_t detailMatchId = 0, const std::string& detailMatchGuid = "");
     void HideHistory();
     void RefreshHistory(bool force);
@@ -390,6 +395,15 @@ class RmlUiController final : public Rml::EventListener {
     bool m_insightsShowsEndedSession = false;
     std::string m_insightsAccount;
     uint64_t m_lastInsightsRevision = std::numeric_limits<uint64_t>::max();
+    struct ProJobResult;
+    void ApplyProHistory();
+    void ApplyProResult(const ProJobResult& result);
+    void OpenProPricing();
+    std::shared_ptr<const InsightsHistory> m_proHistory;
+    std::future<std::shared_ptr<ProJobResult>> m_proJob;
+    std::string m_proKey;
+    int64_t m_proStatusChecked = -1;
+    int m_proStatusState = -1;
     uint64_t m_lastRecapGameVersion = std::numeric_limits<uint64_t>::max();
     MatchPageKey m_historyPageKey;
     MatchDetailKey m_historyDetailKey;

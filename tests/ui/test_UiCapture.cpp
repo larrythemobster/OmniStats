@@ -4,6 +4,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -14,6 +15,8 @@
 
 #include "../TestWait.hpp"
 #include "core/config/Config.hpp"
+#include "core/pro/EntitlementService.hpp"
+#include "pro/ProEngine.hpp"
 #include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
@@ -679,4 +682,126 @@ TEST(UiCapture, EmitInsightsSeasonScreenshot) {
     EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
                                                         (outDir / "insights-season.png").wstring(), error))
         << error;
+}
+
+static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std::string& prefix, bool expectVisible) {
+    WarpCaptureDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    const char* envDir = std::getenv("OMNISTATS_CAPTURE_DIR");
+    const auto outDir = envDir && *envDir ? std::filesystem::path(envDir)
+                                          : std::filesystem::temp_directory_path() / "OmniStatsUiCaptures";
+    std::filesystem::create_directories(outDir);
+    Storage::InitializeEnvironment();
+    const ConfigData original = Config::Read();
+    struct RestoreConfig {
+        const ConfigData& original;
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& c) { c = original; }, true);
+        }
+    } restore{original};
+    Config::Update([](ConfigData& c) {
+        c = ConfigData{};
+        c.second_monitor_mode = true;
+        c.onboarding_completed = true;
+        c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+        c.terms_accepted_version = Config::CurrentTermsVersion;
+        c.account_link_prompt_shown = true;
+    },
+                   true);
+    const auto config = Config::Read();
+    const std::string account = "Steam|capture_self";
+    auto state = std::make_shared<UiState>();
+    state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
+    state->entitlements->SetSnapshotForTesting(entitlement);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { match.myPrimaryId = account; });
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    database::sqlite::Connection conn(db->GetRawDb(), false);
+    conn.Execute(R"(
+        INSERT INTO Seasons(season,starts_at,ends_at,source) VALUES(20,1700000000,1700400000,'official');
+        INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode)
+        VALUES (101,datetime(1700200000,'unixepoch'),'DFH Stadium',1,'pro-a',11,'2v2'),
+               (102,datetime(1700200300,'unixepoch'),'DFH Stadium',0,'pro-b',11,'2v2');
+        INSERT INTO MatchPlayers(id,match_id,primary_id,name,team,mmr)
+        VALUES (101,101,'Steam|capture_self','Local',0,1200),
+               (102,102,'Steam|capture_self','Local',0,1190);
+    )");
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
+    controller.Update(config, false);
+    controller.OpenInsights();
+    auto* context = Rml::GetContext("omnistats");
+    ASSERT_NE(context, nullptr);
+    const auto find = [&](const char* selector) -> Rml::Element* {
+        controller.Update(config, false);
+        controller.Render();
+        for (int i = 0; i < context->GetNumDocuments(); ++i) {
+            if (auto* element = context->GetDocument(i)->QuerySelector(selector); element && element->IsVisible())
+                return element;
+        }
+        return nullptr;
+    };
+    const auto capture = [&](const std::string& name) {
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
+                                                            (outDir / (prefix + name + ".png")).wstring(), error))
+            << error;
+    };
+    const auto openTab = [&](const char* tab) {
+        const std::string selector = std::string("[data-tab='") + tab + "'][data-action='insights-tab']";
+        auto* button = find(selector.c_str());
+        ASSERT_NE(button, nullptr) << tab;
+        button->DispatchEvent("click", {});
+    };
+    const auto showSection = [&](const char* selector) {
+        auto* section = find(selector);
+        ASSERT_NE(section, nullptr) << selector;
+        auto* body = section->GetParentNode();
+        while (body && !body->IsClassSet("view-body"))
+            body = body->GetParentNode();
+        ASSERT_NE(body, nullptr);
+        body->SetScrollTop(body->GetScrollTop() + section->GetAbsoluteTop() - body->GetAbsoluteTop() - 8.0f);
+        find(selector);
+    };
+
+    if (!expectVisible) {
+        EXPECT_EQ(find("[data-tab='coach'][data-action='insights-tab']"), nullptr);
+        openTab("people");
+        EXPECT_EQ(find(".pro-section"), nullptr);
+        capture("people");
+        return;
+    }
+    openTab("coach");
+    ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr || find(".view-empty") != nullptr; }));
+    capture("coach");
+    openTab("trends");
+    showSection(".pro-section");
+    capture("trends");
+    openTab("people");
+    showSection(".pro-section");
+    capture("people");
+    openTab("season");
+    ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-section") != nullptr; }));
+    showSection(".pro-section");
+    capture("season-full-wrapped");
+}
+
+TEST(UiCapture, EmitInsightsProPreviewScreenshots) {
+    CaptureProInsights({.state = EntitlementSnapshot::State::Inactive, .offerEnabled = true, .checkedAtUnix = static_cast<int64_t>(std::time(nullptr))},
+                       "insights-pro-preview-", true);
+}
+
+TEST(UiCapture, EmitInsightsProActiveScreenshots) {
+    if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+    CaptureProInsights({.state = EntitlementSnapshot::State::Active, .status = "active", .source = "beta", .plan = "beta", .offerEnabled = true, .checkedAtUnix = static_cast<int64_t>(std::time(nullptr))},
+                       "insights-pro-active-", true);
+}
+
+TEST(UiCapture, ProSectionsStayHiddenWithoutOfferOrPlan) {
+    CaptureProInsights({.state = EntitlementSnapshot::State::Inactive, .checkedAtUnix = static_cast<int64_t>(std::time(nullptr))},
+                       "insights-pro-hidden-", false);
 }

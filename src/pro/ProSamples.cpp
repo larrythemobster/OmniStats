@@ -36,8 +36,8 @@ namespace ProEngine::Samples {
     DuoReport Duo() {
         const Teammate sam{"sample-sam", "Sam"}, pine{"sample-pine", "Pinecone"};
         return {.locked = false,
-                .duos = {{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffWinRate = 0.54f, .possessionShare = 0.56f}, {.winRate = 0.093f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffWinRate = 0.05f, .possessionShare = 0.04f}}},
-                .trios = {{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffWinRate = 0.52f, .possessionShare = 0.53f}, {.winRate = 0.07f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffWinRate = 0.03f, .possessionShare = 0.02f}}}};
+                .duos = {{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffWinRate = 0.54f, .possessionShare = 0.56f}, {.winRate = 0.093f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffWinRate = 0.05f, .possessionShare = 0.04f}, "You win 9 points more often with Sam. Keep queueing together."}},
+                .trios = {{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffWinRate = 0.52f, .possessionShare = 0.53f}, {.winRate = 0.07f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffWinRate = 0.03f, .possessionShare = 0.02f}, "You win 7 points more often with Sam and Pinecone. Keep queueing together."}}};
     }
 
     WrappedFull Wrapped() {
@@ -61,6 +61,11 @@ namespace ProEngine::Samples {
         report.hours = 27.8f;
         report.fastestGoalKph = 128.4f;
         report.playstyle = "pad_thief";
+        report.playstyleEarly = "ball_chaser";
+        report.playstyleLate = "pad_thief";
+        report.bestArena = "Mannfield";
+        report.worstArena = "Neo Tokyo";
+        report.months = {{1790812800, 24, 96, {.winRate = 0.51f}}, {1793491200, 24, 118, {.winRate = 0.55f}}, {1796083200, 24, 83, {.winRate = 0.58f}}};
         report.metrics = {.winRate = 0.545f, .possessionShare = 0.52f, .zeroBoostShare = 0.13f, .stolenBigPads = 2.4f, .stolenSmallPads = 6.7f, .aerialShare = 0.16f};
         report.trends = Trends();
         report.parties = Duo();

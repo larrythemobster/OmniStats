@@ -20,6 +20,7 @@
                 <button class="tab-button" data-action="insights-tab" data-tab="trends" data-class-active="tab == 'trends'">Trends</button>
                 <button class="tab-button" data-action="insights-tab" data-tab="playstyle" data-class-active="tab == 'playstyle'">Playstyle</button>
                 <button class="tab-button" data-action="insights-tab" data-tab="season" data-class-active="tab == 'season'">Season</button>
+                <button class="tab-button" data-if="pro_mode != 'hidden'" data-action="insights-tab" data-tab="coach" data-class-active="tab == 'coach'">Coach <span class="pro-badge">PRO</span></button>
             </div>
 
             <div class="view-body" data-if="tab == 'recap'">
@@ -89,6 +90,13 @@
                         <div class="recap-empty" data-if="!recap_has_games">No games this session yet. Play a match and the recap fills in here.</div>
                         <div class="recap-foot">omnistats.org</div>
                     </div>
+                </div>
+                <div class="coach-top row" data-if="pro_mode == 'pro' && coach_top != ''">
+                    <div class="grow">
+                        <span class="pro-badge">COACH</span>
+                        <div class="coach-headline">{{coach_top}}</div>
+                    </div>
+                    <button class="ghost compact" data-action="insights-tab" data-tab="coach">Open coach</button>
                 </div>
                 <div class="row gap-sm view-actions" data-if="recap_has_games">
                     <button class="primary" data-action="recap-export">Save as PNG</button>
@@ -169,6 +177,37 @@
                     </div>
                 </div>
                 <div class="muted view-empty" data-if="people.size == 0">{{people_empty}}</div>
+
+                <div class="pro-section" data-if="pro_mode != 'hidden'">
+                    <div class="row pro-section-head">
+                        <div class="stat-section-title grow">DUO AND TRIO <span class="pro-badge">PRO</span></div>
+                        <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
+                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
+                    </div>
+                    <div class="party-row header" data-if="pro_duos.size > 0">
+                        <div class="party-name">Teammate</div><div class="party-cell">Record</div><div class="party-cell">Vs your avg</div><div class="party-cell">Goals for / against</div>
+                    </div>
+                    <div class="party-item" data-for="p : pro_duos">
+                        <div class="party-row">
+                            <div class="party-name"><span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span></div>
+                            <div class="party-cell mono">{{p.record}}</div>
+                            <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+                            <div class="party-cell mono label">{{p.goals}}</div>
+                        </div>
+                        <div class="party-summary label">{{p.summary}}</div>
+                    </div>
+                    <div class="stat-section-title pro-subtitle" data-if="pro_trios.size > 0">TRIOS</div>
+                    <div class="party-item" data-for="p : pro_trios">
+                        <div class="party-row">
+                            <div class="party-name"><span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span></div>
+                            <div class="party-cell mono">{{p.record}}</div>
+                            <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+                            <div class="party-cell mono label">{{p.goals}}</div>
+                        </div>
+                        <div class="party-summary label">{{p.summary}}</div>
+                    </div>
+                    <div class="muted pro-empty" data-if="pro_duos.size == 0 && pro_trios.size == 0">{{pro_duo_empty}}</div>
+                </div>
             </div>
 
             <div class="view-body" data-if="tab == 'trends'">
@@ -194,6 +233,39 @@
                     </div>
                 </div>
                 <div class="muted view-empty" data-if="trend_sections.size == 0">{{trends_empty}}</div>
+
+                <div class="pro-section" data-if="pro_mode != 'hidden'">
+                    <div class="row pro-section-head">
+                        <div class="stat-section-title grow">LONG-RANGE TRENDS <span class="pro-badge">PRO</span></div>
+                        <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
+                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
+                    </div>
+                    <div class="row gap-sm view-filters wrap">
+                        <button class="tab-button pill" data-for="m : pro_trend_metrics" data-action="pro-trend-metric" data-attr-data-metric="m.id" data-class-active="pro_trend_metric == m.id">{{m.label}}</button>
+                    </div>
+                    <div class="row gap-sm view-filters" data-if="pro_trend_playlists.size > 1">
+                        <button class="tab-button pill" data-for="pl : pro_trend_playlists" data-action="pro-trend-playlist" data-attr-data-playlist="pl.id" data-class-active="pro_trend_playlist == pl.id">{{pl.label}}</button>
+                    </div>
+                    <div class="trend-section" data-if="pro_trend_weeks.size > 0">
+                        <div class="card-subtitle trend-section-subtitle">By week, newest first</div>
+                        <div class="trend-row" data-for="row : pro_trend_weeks">
+                            <div class="trend-label">{{row.label}}</div>
+                            <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
+                            <div class="trend-rate mono">{{row.value}}</div>
+                            <div class="trend-games label">{{row.games}}</div>
+                        </div>
+                    </div>
+                    <div class="trend-section" data-if="pro_trend_seasons.size > 0">
+                        <div class="card-subtitle trend-section-subtitle">By season</div>
+                        <div class="trend-row" data-for="row : pro_trend_seasons">
+                            <div class="trend-label">{{row.label}}</div>
+                            <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
+                            <div class="trend-rate mono">{{row.value}}</div>
+                            <div class="trend-games label">{{row.games}}</div>
+                        </div>
+                    </div>
+                    <div class="muted pro-empty" data-if="pro_trend_weeks.size == 0 && pro_trend_seasons.size == 0">{{pro_trends_empty}}</div>
+                </div>
             </div>
 
             <div class="view-body" data-if="tab == 'season'">
@@ -268,12 +340,78 @@
                         </div>
                     </div>
 
+                    <div class="pro-section" data-if="pro_mode != 'hidden' && season_has_games">
+                        <div class="row pro-section-head">
+                            <div class="stat-section-title grow">FULL WRAPPED <span class="pro-badge">PRO</span></div>
+                            <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
+                            <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
+                        </div>
+                        <div class="pro-stat-grid" data-if="pro_wrapped_stats.size > 0">
+                            <div class="pro-stat" data-for="s : pro_wrapped_stats">
+                                <div class="label">{{s.label}}</div>
+                                <div class="pro-stat-value mono">{{s.value}}</div>
+                            </div>
+                        </div>
+                        <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_findings.size > 0">SECOND HALF VS FIRST HALF</div>
+                        <div class="coach-finding" data-for="f : pro_wrapped_findings">
+                            <div class="coach-headline">{{f.headline}}</div>
+                            <div class="label">{{f.detail}}</div>
+                        </div>
+                        <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_months.size > 0">WIN RATE BY MONTH</div>
+                        <div class="trend-row" data-for="row : pro_wrapped_months">
+                            <div class="trend-label">{{row.label}}</div>
+                            <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
+                            <div class="trend-rate mono">{{row.value}}</div>
+                            <div class="trend-games label">{{row.games}}</div>
+                        </div>
+                        <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_parties.size > 0">TOP TEAMMATES</div>
+                        <div class="party-item" data-for="p : pro_wrapped_parties">
+                            <div class="party-row">
+                                <div class="party-name"><span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span></div>
+                                <div class="party-cell mono">{{p.record}}</div>
+                                <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+                            </div>
+                        </div>
+                        <div class="muted pro-empty" data-if="pro_wrapped_stats.size == 0 && pro_wrapped_empty != ''">{{pro_wrapped_empty}}</div>
+                    </div>
+
                     <div class="row gap-sm view-actions">
                         <button class="ghost" data-if="wrapped_season > 0" data-action="season-share-wrapped">Share Season Wrapped</button>
                         <button class="primary" data-action="season-export">Save season card</button>
                         <button class="ghost" data-action="season-history">Open in match history</button>
                     </div>
                 </div>
+            </div>
+
+            <div class="view-body" data-if="tab == 'coach'">
+                <div class="pro-banner row" data-if="pro_mode == 'preview'">
+                    <div class="grow">
+                        <div class="coach-headline">This is a sample coach report.</div>
+                        <div class="label">OmniStats Pro reviews every session against your last 30 days and tells you what cost you games.</div>
+                    </div>
+                    <button class="primary" data-action="pro-open-pricing">Start 7-day trial</button>
+                </div>
+                <div class="callout" data-if="pro_locked_message != ''">{{pro_locked_message}}</div>
+                <div class="row gap-sm recap-stepper" data-if="pro_mode == 'pro' && coach_sessions.size > 0">
+                    <button class="ghost compact" data-action="coach-prev-session" data-attrif-disabled="!coach_can_prev">&#x2039;</button>
+                    <div class="grow coach-session-label">{{coach_session_label}}</div>
+                    <button class="ghost compact" data-action="coach-next-session" data-attrif-disabled="!coach_can_next">&#x203A;</button>
+                </div>
+                <div class="row gap-sm view-filters" data-if="coach_playlists.size > 1">
+                    <button class="tab-button pill" data-for="pl : coach_playlists" data-action="coach-playlist" data-attr-data-playlist="pl.id" data-class-active="coach_playlist == pl.id">{{pl.label}}</button>
+                </div>
+                <div class="label trends-summary" data-if="coach_meta != ''">{{coach_meta}}</div>
+                <div class="muted pro-empty" data-if="pro_loading">Analyzing your games...</div>
+                <div class="coach-finding" data-for="f : coach_findings" data-class-severe="f.severity == 3">
+                    <div class="row">
+                        <div class="coach-headline grow">{{f.headline}}</div>
+                        <span class="label mono">{{f.numbers}}</span>
+                    </div>
+                    <div class="label">{{f.detail}}</div>
+                    <div class="coach-practice"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
+                </div>
+                <div class="muted view-empty" data-if="coach_findings.size == 0 && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
+                <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_sessions.size == 0 && !pro_loading">Play a session and your first coach report shows up here.</div>
             </div>
 
             <div class="view-body" data-if="tab == 'playstyle'">

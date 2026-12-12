@@ -15,6 +15,7 @@
 #include "core/game/PlaystyleInsights.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "database/DatabaseTypes.hpp"
+#include "ui/rml/views/ProInsightsView.hpp"
 
 namespace Rml {
     class Context;
@@ -140,7 +141,8 @@ class InsightsView {
                      People,
                      Trends,
                      Playstyle,
-                     Season };
+                     Season,
+                     Coach };
 
     // Must run before insights.rml is loaded.
     bool Create(Rml::Context* context);
@@ -149,6 +151,12 @@ class InsightsView {
     void SetTab(Tab tab);
     Tab CurrentTab() const {
         return m_tab;
+    }
+    ProInsightsView& Pro() {
+        return m_pro;
+    }
+    const ProInsightsView& Pro() const {
+        return m_pro;
     }
     void SetPeopleFilter(Insights::PeopleFilter filter);
     // Identity keys (PlayerNotes::Identity::Key) that have a stored note.
@@ -308,4 +316,5 @@ class InsightsView {
     std::vector<SeasonPlaylistRow> m_seasonPlaylists;
     std::vector<SeasonPreviousRow> m_seasonPrevious;
     std::vector<PlaystyleSplitRow> m_playstyleSplits;
+    ProInsightsView m_pro;
 };
