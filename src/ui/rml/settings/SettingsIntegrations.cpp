@@ -40,6 +40,9 @@ std::string SettingsPages::RenderAccounts(
                 << "<button class='ghost' data-action='account-manage-devices'>Manage devices</button>"
                 << "<button class='ghost' data-action='account-sign-out'>Sign out</button>"
                 << "</div></div>";
+            if (accountStatus.clockSkew) {
+                out << "<div class='setting-help loss'>" << Escape(kAccountClockSkewMessage) << "</div>";
+            }
             out << ToggleControl("custom_api_enabled", "Use OmniStats ranks", "Look up lobby ranks with your OmniStats account.",
                                  config.custom_api_enabled);
         } else if (accountStatus.state == AccountAuthState::Migrating) {
@@ -73,7 +76,9 @@ std::string SettingsPages::RenderAccounts(
                 << "<div class='setting-name'>Connect live ranks</div>"
                 << "<div class='setting-help'>Sign in to OmniStats to see player ranks and MMR. Your match history stays on this PC.</div>"
                 << "<div class='setting-help'>Use an OmniStats account, not your Epic Games or Rocket League login.</div>";
-            if (accountStatus.state == AccountAuthState::Error && !accountStatus.errorMessage.empty()) {
+            if (accountStatus.clockSkew) {
+                out << "<div class='setting-help loss'>" << Escape(kAccountClockSkewMessage) << "</div>";
+            } else if (accountStatus.state == AccountAuthState::Error && !accountStatus.errorMessage.empty()) {
                 out << "<div class='setting-help loss'>" << Escape(accountStatus.errorMessage) << "</div>";
             }
             out << "</div><div class='row gap-xs'>"

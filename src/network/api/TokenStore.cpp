@@ -120,7 +120,8 @@ bool TokenStore::Refresh(DeviceIdentity& identity,
                          std::function<bool()> shouldAbort,
                          std::function<void(const std::string&, std::string)> revokeRotatedToken,
                          std::function<void()> onRejected,
-                         std::function<void()> onSuccess) {
+                         std::function<void()> onSuccess,
+                         std::function<void(bool)> onClockSkew) {
     uint64_t generation = 0;
     {
         std::unique_lock<std::mutex> lock(m_mutex);
@@ -193,6 +194,7 @@ bool TokenStore::Refresh(DeviceIdentity& identity,
     if (resp.status != 200) {
         std::cout << "[TokenStore] Refresh failed with HTTP " << resp.status << ServerErrorCode(resp.body)
                   << "; the saved credentials are kept.\n";
+        if (onClockSkew && AuthJson::ErrorCode(resp.body) == "clock_skew") onClockSkew(true);
         return finish(false);
     }
 
@@ -231,6 +233,7 @@ bool TokenStore::Refresh(DeviceIdentity& identity,
             return finish(false);
         }
         Config::Save();
+        if (onClockSkew) onClockSkew(false);
         if (onSuccess) onSuccess();
         return finish(true);
     } catch (...) {

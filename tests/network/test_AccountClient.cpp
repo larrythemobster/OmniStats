@@ -301,6 +301,51 @@ TEST_F(AccountClientTest, PollStateMachineHandlesDeniedAndExpired) {
     EXPECT_EQ(client.GetStatus().state, AccountAuthState::Error);
 }
 
+TEST_F(AccountClientTest, ClockSkewIsReportedFromSignInAndRefresh) {
+    AccountClient client;
+    AccountClient::DeviceKeyPair keyPair;
+    ASSERT_TRUE(client.EnsureDeviceKey(&keyPair));
+    int64_t nowUnix = 1700000000;
+    client.SetClockForTests([&]() { return nowUnix; });
+    client.SetSleepForTests([&](int seconds) {
+        nowUnix += seconds;
+        return true;
+    });
+    OmniNet::SetTransportForTesting([](const OmniNet::Request& omniReq) {
+        OmniNet::Response resp;
+        if (omniReq.op == OmniNet::Op::AuthStart) {
+            resp.status = 200;
+            resp.body = R"({
+                "device_code": "dev-code-skew",
+                "user_code": "SKEW1234",
+                "verification_uri": "https://omnistats.org/device?user_code=SKEW1234",
+                "expires_in": 60,
+                "poll_interval": 5
+            })";
+            return resp;
+        }
+        resp.status = 400;
+        resp.body = R"({"error":{"code":"clock_skew","message":"This device's clock is too far from the server's."}})";
+        return resp;
+    });
+
+    ASSERT_TRUE(client.StartAuthorization().ok);
+    const auto polled = client.PollToken();
+    EXPECT_EQ(polled.outcome, AccountClient::PollOutcome::Error);
+    auto status = client.GetStatus();
+    EXPECT_TRUE(status.clockSkew);
+    EXPECT_EQ(status.errorMessage, std::string(kAccountClockSkewMessage));
+
+    Config::Update([&](ConfigData& c) {
+        c.account_refresh_token = "refresh-skew";
+        c.account_device_public_id = keyPair.publicId;
+    });
+    client.SyncFromConfig();
+    EXPECT_FALSE(client.Refresh());
+    EXPECT_TRUE(client.GetStatus().clockSkew);
+    EXPECT_EQ(Config::Read().account_refresh_token, "refresh-skew");
+}
+
 TEST_F(AccountClientTest, AuthenticatedRequestRefreshesOnceAndRetriesWithRotatedToken) {
     AccountClient client;
     AccountClient::DeviceKeyPair keyPair;

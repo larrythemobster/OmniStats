@@ -109,6 +109,9 @@ bool AccountClient::Refresh() {
         },
         [this]() {
             m_state->m_authFlow.SetState(AccountAuthState::SignedIn);
+        },
+        [this](bool skewed) {
+            m_state->m_authFlow.SetClockSkew(skewed);
         });
 }
 
@@ -405,6 +408,10 @@ bool AccountClient::WorkerState::ExchangeAPIKey(uint64_t generation) {
         if (code == "device_revoked") {
             return fail("This device was revoked. Sign in again and approve it in your browser to reconnect.");
         }
+        if (code == "clock_skew") {
+            m_authFlow.SetClockSkew(true);
+            return fail(std::string(kAccountClockSkewMessage));
+        }
         return fail("Your saved API key could not link this device. Sign in in Settings > Accounts.");
     }
 
@@ -423,6 +430,7 @@ bool AccountClient::WorkerState::ExchangeAPIKey(uint64_t generation) {
             return false;
         }
         m_tokenStore.SetTokens(accessToken, now + expiresIn, refreshToken, displayName, keyPair.publicId);
+        m_authFlow.SetClockSkew(false);
         m_authFlow.SetState(AccountAuthState::SignedIn);
         if (const auto telemetry = m_telemetry.load()) {
             telemetry->RecordMilestone(TelemetryManager::Milestone::AccountLinked);

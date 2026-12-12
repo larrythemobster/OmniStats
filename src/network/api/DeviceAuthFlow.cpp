@@ -330,6 +330,7 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
                 m_userCode.clear();
                 m_verificationUri.clear();
                 m_errorMessage.clear();
+                m_clockSkew = false;
                 m_state = AccountAuthState::SignedIn;
                 ++m_statusVersion;
             }
@@ -369,6 +370,14 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
         }
         result.outcome = PollOutcome::SlowDown;
         result.pollIntervalSeconds = newInterval;
+        return result;
+    }
+
+    if (apiErr.code == "clock_skew") {
+        SetClockSkew(true);
+        result.outcome = PollOutcome::Error;
+        result.errorMessage = std::string(kAccountClockSkewMessage);
+        SetPollError(result.errorMessage, true);
         return result;
     }
 
@@ -448,6 +457,13 @@ void DeviceAuthFlow::CancelAuthorization() {
     ++m_statusVersion;
 }
 
+void DeviceAuthFlow::SetClockSkew(bool skewed) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_clockSkew == skewed) return;
+    m_clockSkew = skewed;
+    ++m_statusVersion;
+}
+
 void DeviceAuthFlow::SetState(AccountAuthState state, std::string errorMessage) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_state = state;
@@ -512,6 +528,7 @@ AccountStatusSnapshot DeviceAuthFlow::GetStatus(const TokenStore& tokenStore) co
     snap.expiresAtUnix = m_expiresAtUnix;
     snap.pollIntervalSeconds = m_pollIntervalSeconds;
     snap.errorMessage = m_errorMessage;
+    snap.clockSkew = m_clockSkew;
     snap.version = m_statusVersion;
     return snap;
 }
@@ -540,6 +557,7 @@ void DeviceAuthFlow::ResetForTests() {
     m_expiresAtUnix = 0;
     m_pollIntervalSeconds = 5;
     m_errorMessage.clear();
+    m_clockSkew = false;
     m_pendingSignedOutToast.clear();
     m_cancelRequested = false;
     m_clock = nullptr;

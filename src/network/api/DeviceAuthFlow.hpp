@@ -6,6 +6,12 @@
 #include <string>
 #include <string_view>
 
+// The server rejects device proofs more than 60s from its own clock, so a wrong system
+// clock blocks sign-in, key exchange and refresh alike.
+inline constexpr std::string_view kAccountClockSkewMessage =
+    "This PC's clock is more than a minute off, so OmniStats can't sign in. Turn on \"Set time automatically\" in "
+    "Windows Settings > Time & language > Date & time, click Sync now, then try again.";
+
 enum class AccountAuthState {
     SignedOut,
     Migrating,
@@ -23,6 +29,7 @@ struct AccountStatusSnapshot {
     int64_t expiresAtUnix = 0;
     int pollIntervalSeconds = 5;
     std::string errorMessage;
+    bool clockSkew = false;
     uint64_t version = 1;
 };
 
@@ -86,6 +93,7 @@ class DeviceAuthFlow {
                          std::function<bool()> shouldAbort = nullptr);
 
     void CancelAuthorization();
+    void SetClockSkew(bool skewed);
     void SetState(AccountAuthState state, std::string errorMessage = {});
     void MarkSignedOut(std::string reason);
     bool ConsumeSignedOutNotification(std::string& outReason);
@@ -115,6 +123,7 @@ class DeviceAuthFlow {
     int64_t m_expiresAtUnix = 0;
     int m_pollIntervalSeconds = 5;
     std::string m_errorMessage;
+    bool m_clockSkew = false;
     std::string m_pendingSignedOutToast;
     uint64_t m_statusVersion = 1;
     bool m_cancelRequested = false;

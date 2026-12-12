@@ -38,7 +38,8 @@ class TokenStore {
                  std::function<bool()> shouldAbort = nullptr,
                  std::function<void(const std::string&, std::string)> revokeRotatedToken = nullptr,
                  std::function<void()> onRejected = nullptr,
-                 std::function<void()> onSuccess = nullptr);
+                 std::function<void()> onSuccess = nullptr,
+                 std::function<void(bool)> onClockSkew = nullptr);
 
     void SetCachedAccessTokenForTests(std::string token, int64_t expiresAtUnix);
     void ResetForTests();
