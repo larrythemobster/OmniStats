@@ -1,3 +1,6 @@
 [submodule "private"]
 	path = private
 	url = https://github.com/larrythemobster/omnistats-client-net.git
+[submodule "pro"]
+	path = pro
+	url = https://github.com/larrythemobster/omnistats-client-pro.git

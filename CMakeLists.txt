@@ -123,6 +123,7 @@ file(GLOB_RECURSE NETWORK_SOURCES CONFIGURE_DEPENDS
 )
 file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
     "src/core/*.cpp" "src/core/*.h" "src/core/*.hpp"
+    "src/pro/*.cpp" "src/pro/*.hpp"
 )
 file(GLOB_RECURSE APP_SOURCES CONFIGURE_DEPENDS
     "src/app/*.cpp" "src/app/*.h" "src/app/*.hpp"
@@ -212,6 +213,19 @@ else()
     message(STATUS "OmniNet backend: stub (tracker.gg only, no sign-in/telemetry)")
 endif()
 
+option(OMNISTATS_USE_PRO_MODULE "Use private OmniStats Pro engine if present" ON)
+if(OMNISTATS_USE_PRO_MODULE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pro/CMakeLists.txt")
+    set(OMNISTATS_PUBLIC_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    add_subdirectory(pro)
+    message(STATUS "Pro engine: private module")
+else()
+    add_library(omnistats_pro STATIC src/stubs/pro/ProStub.cpp)
+    target_include_directories(omnistats_pro PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(omnistats_pro PUBLIC nlohmann_json::nlohmann_json)
+    target_compile_definitions(omnistats_pro PUBLIC OMNISTATS_PRO_STUB)
+    message(STATUS "Pro engine: stub")
+endif()
+
 # -----------------------------------------------------------------------------
 # Static Layer Libraries
 # -----------------------------------------------------------------------------
@@ -276,6 +290,7 @@ omnistats_add_layer_library(omnistats_core
 omnistats_add_layer_library(omnistats_ui
     SOURCES ${UI_SOURCES}
     LIBRARIES
+        omnistats_pro
         RmlUi::RmlUi
         SDL2::SDL2-static
         d3d11.lib
@@ -445,6 +460,7 @@ if(BUILD_TESTING)
         GTest::gtest_main
         GTest::gmock
         omnistats_ui
+        omnistats_pro
         omnistats_platform
         omnistats_network
         omnistats_database
