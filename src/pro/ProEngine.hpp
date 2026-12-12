@@ -93,6 +93,7 @@ namespace ProEngine {
         std::vector<Teammate> teammates;
         int playlistId = -1, wins = 0, losses = 0;
         Metrics together, delta;
+        std::string summary;
     };
 
     struct DuoReport {
@@ -113,6 +114,8 @@ namespace ProEngine {
         ProTrendsReport trends;
         DuoReport parties;
         std::string emptyReason;
+        std::string playstyleEarly, playstyleLate, bestArena, worstArena;
+        std::vector<TrendPoint> months;
     };
 
     bool Available();
