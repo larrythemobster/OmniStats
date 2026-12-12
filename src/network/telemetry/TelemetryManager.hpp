@@ -10,6 +10,7 @@
 #include <string_view>
 #include <thread>
 
+class AccountClient;
 class DatabaseManager;
 namespace StatsApiConfig {
     enum class Status;
@@ -121,7 +122,7 @@ class TelemetryManager {
     TelemetryManager(const TelemetryManager&) = delete;
     TelemetryManager& operator=(const TelemetryManager&) = delete;
 
-    void Initialize(std::shared_ptr<DatabaseManager> db);
+    void Initialize(std::shared_ptr<DatabaseManager> db, std::weak_ptr<AccountClient> account = {});
     void Shutdown();
 
     void RecordMilestone(Milestone m);
@@ -142,6 +143,7 @@ class TelemetryManager {
     void SendCrashAsync(const std::string& filePath);
 
   private:
+    bool PersistMatchesLocked();
     bool SendHeartbeatInternal(bool isShutdown);
     // True when the heartbeat request reached the server, whatever its status.
     bool SendShutdownHeartbeat();
@@ -159,8 +161,11 @@ class TelemetryManager {
     std::atomic<uint32_t> m_knownMask{0};
     uint32_t m_reportedMask = 0;
     uint32_t m_pendingMask = 0;
-    // Saved matches not yet acknowledged by a heartbeat. Persisted under the mutex so queued writes land in order.
+    // The in-flight batch is a prefix of the unacknowledged matches.
     std::mutex m_matchesMutex;
     uint32_t m_unreportedMatches = 0;
+    uint32_t m_reportMatches = 0;
+    std::string m_reportId;
+    std::weak_ptr<AccountClient> m_account;
     std::atomic<std::shared_ptr<DatabaseManager>> m_db;
 };

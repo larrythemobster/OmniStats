@@ -3,6 +3,7 @@
 #include "core/config/AppVersion.hpp"
 #include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
+#include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "updater/UpdaterEventLog.hpp"
 #include "utils/PrivacyLog.hpp"
@@ -172,8 +173,16 @@ void TelemetryManager::RecordMatchTracked() {
     RecordMilestone(Milestone::FirstMatchTracked);
     std::lock_guard<std::mutex> lock(m_matchesMutex);
     ++m_unreportedMatches;
-    if (const auto db = m_db.load(std::memory_order_acquire))
-        db->AsyncSetSetting(kUnreportedMatchesKey, std::to_string(m_unreportedMatches));
+    PersistMatchesLocked();
+}
+
+bool TelemetryManager::PersistMatchesLocked() {
+    const auto db = m_db.load(std::memory_order_acquire);
+    if (!db) return false;
+    // One setting keeps the prefix and UUID atomic. Older clients read the leading total.
+    auto value = std::to_string(m_unreportedMatches);
+    if (m_reportMatches) value += ":" + std::to_string(m_reportMatches) + ":" + m_reportId;
+    return db->SetSetting(kUnreportedMatchesKey, value);
 }
 
 void TelemetryManager::FlushPendingMilestones(bool isShutdown) {
@@ -324,10 +333,20 @@ bool TelemetryManager::SendHeartbeatInternal(bool isShutdown) {
     const uint64_t now = GetCurrentUnbiasedTime();
     const uint64_t elapsed = (now >= m_lastAccountingUnbiasedTime) ? (now - m_lastAccountingUnbiasedTime) : 0;
     const auto accounting = TelemetryDetail::CalculateHeartbeatMinutes(elapsed);
+    auto account = m_account.lock();
+    if (account && !account->IsSignedIn(conf)) account.reset();
     uint32_t matches = 0;
     {
         std::lock_guard<std::mutex> matchesLock(m_matchesMutex);
         matches = std::min(m_unreportedMatches, kMaxHeartbeatMatches);
+        if (account && matches) {
+            if (!m_reportMatches) {
+                m_reportId = GenerateUUIDv4();
+                m_reportMatches = matches;
+            }
+            if (!PersistMatchesLocked()) return false;
+            matches = m_reportMatches;
+        }
     }
 
     nlohmann::json j;
@@ -335,6 +354,7 @@ bool TelemetryManager::SendHeartbeatInternal(bool isShutdown) {
     j["version"] = AppVersion::Current;
     j["open_minutes"] = accounting.open_minutes;
     j["matches"] = matches;
+    if (account && matches) j["referral_report_id"] = m_reportId;
 
     OmniNet::Request req;
     req.op = OmniNet::Op::Heartbeat;
@@ -345,21 +365,24 @@ bool TelemetryManager::SendHeartbeatInternal(bool isShutdown) {
         req.shouldAbort = [this]() { return !m_isRunning.load(); };
     }
 
-    const auto resp = OmniNet::Send(req);
+    const auto resp = account && matches
+                          ? account->SendAuthenticated(std::move(req), AccountClient::AuthenticatedRequestPolicy::Heartbeat).response
+                          : OmniNet::Send(req);
     if (resp.transportError == 0 && resp.status == 200) {
         m_lastAccountingUnbiasedTime = now - accounting.remainder_100ns;
         if (matches > 0) {
             std::lock_guard<std::mutex> matchesLock(m_matchesMutex);
-            m_unreportedMatches -= std::min(matches, m_unreportedMatches);
-            if (const auto db = m_db.load(std::memory_order_acquire))
-                db->AsyncSetSetting(kUnreportedMatchesKey, std::to_string(m_unreportedMatches));
+            m_unreportedMatches -= matches;
+            m_reportMatches = 0;
+            m_reportId.clear();
+            PersistMatchesLocked();
         }
         std::cout << "[Telemetry] Heartbeat sent (HTTP 200, open_minutes " << accounting.open_minutes << ", matches " << matches << ")\n";
     } else {
         std::cerr << "[Telemetry] Heartbeat failed (HTTP " << resp.status
                   << ", transportError " << resp.transportError << ")\n";
     }
-    return resp.transportError == 0;
+    return resp.transportError == 0 && resp.status != 0;
 }
 
 bool TelemetryManager::SendShutdownHeartbeat() {
@@ -373,10 +396,11 @@ void TelemetryManager::SendHeartbeat() {
     SendHeartbeatInternal(false);
 }
 
-void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db) {
+void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db, std::weak_ptr<AccountClient> account) {
     if (!db)
         return;
 
+    m_account = std::move(account);
     m_db.store(db, std::memory_order_release);
     m_isTestMode = db->GetDatabasePath() == ":memory:";
     if (m_isTestMode) {
@@ -390,14 +414,19 @@ void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db) {
         m_knownMask.store(m_reportedMask | m_pendingMask, std::memory_order_release);
     }
     {
-        uint32_t stored = 0;
-        try {
-            const std::string raw = db->GetSetting(kUnreportedMatchesKey);
-            if (!raw.empty()) stored = static_cast<uint32_t>(std::min<unsigned long>(std::stoul(raw), 10'000));
-        } catch (...) {
-        }
+        std::istringstream stored(db->GetSetting(kUnreportedMatchesKey));
+        uint32_t total = 0, batch = 0;
+        char first, second;
+        std::string id;
         std::lock_guard<std::mutex> lock(m_matchesMutex);
-        m_unreportedMatches = stored;
+        m_unreportedMatches = stored >> total ? std::min(total, 10'000u) : 0;
+        m_reportMatches = 0;
+        m_reportId.clear();
+        if (stored >> first >> batch >> second >> id && first == ':' && second == ':' &&
+            batch > 0 && batch <= std::min(m_unreportedMatches, kMaxHeartbeatMatches) && IsValidUuid(id)) {
+            m_reportMatches = batch;
+            m_reportId = std::move(id);
+        }
     }
 
     m_shutdownHeartbeatSent.store(false);

@@ -172,7 +172,7 @@ void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
         ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
             status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
     }
-    m_telemetryManager->Initialize(m_dbManager);
+    m_telemetryManager->Initialize(m_dbManager, m_accountClient);
     if (status->statsApiChecked.load()) {
         std::lock_guard<std::mutex> lock(status->statsApiMutex);
         m_telemetryManager->RecordStatsApiCheck(status->statsApiResult.status);
@@ -235,7 +235,6 @@ void App::Stop() {
         m_tournamentService->Stop();
     }
     if (m_state && m_state->entitlements) m_state->entitlements->Stop();
-    if (m_accountClient) m_accountClient->Shutdown();
     if (m_remoteConfig) {
         m_remoteConfig->Shutdown();
     }
@@ -244,6 +243,7 @@ void App::Stop() {
         m_telemetryManager->Shutdown();
         std::cout << "[Main] TelemetryManager stopped.\n";
     }
+    if (m_accountClient) m_accountClient->Shutdown();
     if (m_dbManager) m_dbManager->StopAndDrain();
     if (m_saverStarted) {
         Config::ShutdownSaver();

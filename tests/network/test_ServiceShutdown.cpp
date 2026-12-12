@@ -341,6 +341,62 @@ TEST_F(ServiceShutdownTest, TelemetrySendsOnlyOneShutdownHeartbeat) {
     EXPECT_EQ(heartbeats, 1);
 }
 
+TEST_F(ServiceShutdownTest, ReferralBatchSurvivesLostRepliesNewMatchesAndRestart) {
+    Config::Update([](ConfigData& config) {
+        config.client_uuid = "32d07e96-57b8-4e35-9c3e-babf20462155";
+        config.account_refresh_token = "refresh";
+        config.account_device_public_id = "device";
+        config.custom_api_key.clear();
+        config.crash_reports_enabled = false;
+    },
+                   false);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((directory.path / "referrals.db").string()));
+    auto account = std::make_shared<AccountClient>();
+    account->SetCachedAccessTokenForTests("access", INT64_MAX);
+    std::vector<nlohmann::json> sent;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op != OmniNet::Op::Heartbeat) return {.status = 200};
+        sent.push_back(nlohmann::json::parse(request.payload));
+        if (sent.back()["matches"] != 0) {
+            EXPECT_EQ(request.accessToken, "access");
+            EXPECT_EQ(request.devicePublicId, "device");
+        } else {
+            EXPECT_TRUE(request.accessToken.empty());
+            EXPECT_FALSE(sent.back().contains("referral_report_id"));
+        }
+        if (sent.size() <= 2) return {.transportError = 28};
+        return {.status = 200};
+    });
+    {
+        TelemetryManager telemetry;
+        telemetry.Initialize(db, account);
+        telemetry.RecordMatchTracked();
+        telemetry.SendHeartbeat();
+        telemetry.RecordMatchTracked();
+        telemetry.Shutdown();
+    }
+    {
+        TelemetryManager telemetry;
+        telemetry.Initialize(db, account);
+        telemetry.SendHeartbeat();
+        telemetry.SendHeartbeat();
+        telemetry.Shutdown();
+    }
+    ASSERT_EQ(sent.size(), 5u);
+    const auto id = sent[0].at("referral_report_id").get<std::string>();
+    ASSERT_EQ(id.size(), 36u);
+    EXPECT_EQ(id[14], '4');
+    for (size_t i = 0; i < 3; ++i) {
+        EXPECT_EQ(sent[i]["matches"], 1);
+        EXPECT_EQ(sent[i]["referral_report_id"], id);
+    }
+    EXPECT_EQ(sent[3]["matches"], 1);
+    EXPECT_NE(sent[3].at("referral_report_id"), id);
+    EXPECT_EQ(sent[4]["matches"], 0);
+    EXPECT_EQ(db->GetSetting("heartbeat_unreported_matches"), "0");
+}
+
 TEST_F(ServiceShutdownTest, ConfigSaverFlushesPendingUpdateOnShutdown) {
     Config::ShutdownSaver();
     Config::ShutdownSaver();
