@@ -16,6 +16,8 @@
 #include "../TestWait.hpp"
 #include "core/config/Config.hpp"
 #include "core/pro/EntitlementService.hpp"
+#include "network/omninet/OmniNet.hpp"
+#include "network/telemetry/SummaryService.hpp"
 #include "pro/ProEngine.hpp"
 #include "ui/UiState.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -714,6 +716,59 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
     state->entitlements->SetSnapshotForTesting(entitlement);
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { match.myPrimaryId = account; });
+    struct ClearTransport {
+        ~ClearTransport() {
+            OmniNet::SetTransportForTesting({});
+        }
+    } clearTransport;
+    OmniNet::SetTransportForTesting([](const OmniNet::Request&) {
+        OmniNet::Response res;
+        res.status = 200;
+        res.body = R"({"playlist":11,"rank_group":"champion","matches":4200,"installs":310,"published":true,"metrics":{
+            "zero_boost_share":{"p5":0.04,"p10":0.05,"p25":0.07,"p50":0.1,"p75":0.13,"p90":0.17,"p95":0.2},
+            "supersonic_share":{"p5":0.06,"p10":0.08,"p25":0.11,"p50":0.14,"p75":0.18,"p90":0.22,"p95":0.25},
+            "kickoff_possession_won_rate":{"p5":0.1,"p10":0.2,"p25":0.33,"p50":0.5,"p75":0.67,"p90":0.8,"p95":0.9},
+            "kickoff_first_touch_won_rate":{"p5":0.2,"p10":0.25,"p25":0.38,"p50":0.5,"p75":0.62,"p90":0.75,"p95":0.8},
+            "possession_share":{"p5":0.3,"p10":0.35,"p25":0.42,"p50":0.5,"p75":0.58,"p90":0.65,"p95":0.7},
+            "slow_share":{"p5":0.2,"p10":0.23,"p25":0.27,"p50":0.32,"p75":0.37,"p90":0.42,"p95":0.46},
+            "demos_in":{"p5":0,"p10":0,"p25":0,"p50":1,"p75":2,"p90":3,"p95":4},
+            "stolen_big":{"p5":0,"p10":0,"p25":1,"p50":2,"p75":3,"p90":4,"p95":5}}})";
+        return res;
+    });
+    const auto summaryStore = std::filesystem::temp_directory_path() / "omnistats-capture-summaries.json";
+    std::filesystem::remove(summaryStore);
+    state->summaries = std::make_shared<SummaryService>(summaryStore, nullptr, state->entitlements);
+    {
+        MatchSaveSnapshot m;
+        m.matchGuid = "capture-summary";
+        m.playlistId = 11;
+        m.myPrimaryId = account;
+        m.myTeam = 0;
+        m.winnerTeam = 0;
+        m.validResult = true;
+        m.durationSeconds = 300.0f;
+        PlayerData me{.primaryId = account, .name = "Local", .team = 0};
+        me.playlistTiers["2v2"] = "Champion II Div III";
+        m.roster[account] = me;
+        MatchAnalytics a;
+        a.possessionSeconds = {170, 130};
+        a.kickoffs = {{.firstTouchTeam = 0, .possessionTeam = 0}, {.firstTouchTeam = 0, .possessionTeam = 0}, {.firstTouchTeam = 1, .possessionTeam = 1}};
+        PlayerAnalytics p{.primaryId = account, .name = "Local", .team = 0, .demosTaken = 3};
+        CarTelemetry car;
+        car.sampledSeconds = 300;
+        car.zeroBoostSeconds = 45;
+        car.supersonicSeconds = 54;
+        car.slowSeconds = 75;
+        car.padsFromPickupEvents = true;
+        car.bigPads = 6;
+        car.smallPads = 20;
+        car.stolenBigPads = 3;
+        p.car = car;
+        a.players.push_back(p);
+        m.analytics = a;
+        state->summaries->OnMatchSaved(m);
+        state->summaries->TickForTesting(static_cast<int64_t>(std::time(nullptr)));
+    }
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
     database::sqlite::Connection conn(db->GetRawDb(), false);
@@ -788,6 +843,9 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-section") != nullptr; }));
     showSection(".pro-section");
     capture("season-full-wrapped");
+    openTab("playstyle");
+    ASSERT_TRUE(WaitForTestCondition([&] { return find(".compare-block") != nullptr; }));
+    capture("playstyle-compare");
 }
 
 TEST(UiCapture, EmitInsightsProPreviewScreenshots) {

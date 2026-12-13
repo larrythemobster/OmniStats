@@ -2162,4 +2162,4 @@ body.view-document { pointer-events: none; }
 .compare-block { display: block; margin-bottom: 18dp; padding: 12dp 14dp; border: 1dp #eef1f512; border-radius: 6dp; background-color: #0e0e0ebf; }
 .compare-block .label { display: block; margin-bottom: 6dp; }
 .compare-share { margin-bottom: 4dp; }
-.compare-standing { width: 110dp; flex-shrink: 0; text-align: right; }
+.compare-standing { width: 170dp; flex-shrink: 0; text-align: right; }

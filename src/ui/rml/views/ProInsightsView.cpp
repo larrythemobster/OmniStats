@@ -150,7 +150,7 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
             if (p == in.percentiles.end() || y == in.yours.end()) continue;
             const double better = BetterThan(y->second, p->second, def.higherIsBetter);
             rows.push_back({def.label, def.share ? std::format("{:.0f}%", y->second * 100.0) : std::format("{:.1f}", y->second),
-                            std::format("Better than {:.0f}%", better), std::format("{:.0f}%", better),
+                            std::format("Better than {:.0f}% of games", better), std::format("{:.0f}%", better),
                             better >= 60.0 ? 1 : better <= 40.0 ? -1
                                                                 : 0});
         }

@@ -116,7 +116,7 @@ namespace {
         view.SetComparison(in);
         ASSERT_EQ(view.CompareRows().size(), 1u);
         EXPECT_EQ(view.CompareRows()[0].yours, "7%");
-        EXPECT_EQ(view.CompareRows()[0].standing, "Better than 82%");
+        EXPECT_EQ(view.CompareRows()[0].standing, "Better than 82% of games");
         EXPECT_EQ(view.CompareRows()[0].tone, 1);
         in.pro = true;
         view.SetComparison(in);
