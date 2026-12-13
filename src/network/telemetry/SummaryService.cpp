@@ -4,6 +4,7 @@
 #include "core/pro/EntitlementService.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "network/api/AccountClient.hpp"
+#include "network/api/RemoteConfig.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/streaming/StreamingServer.hpp"
 #include "network/telemetry/MatchSummary.hpp"
@@ -227,8 +228,9 @@ struct SummaryService::State {
     }
 };
 
-SummaryService::SummaryService(std::filesystem::path storeFile, std::shared_ptr<AccountClient> account, std::shared_ptr<EntitlementService> entitlements)
-    : m_state(std::make_shared<State>()) {
+SummaryService::SummaryService(std::filesystem::path storeFile, std::shared_ptr<AccountClient> account, std::shared_ptr<EntitlementService> entitlements,
+                               std::shared_ptr<RemoteConfig> remoteConfig)
+    : m_state(std::make_shared<State>()), m_remoteConfig(std::move(remoteConfig)) {
     m_state->file = std::move(storeFile);
     m_state->account = std::move(account);
     m_state->entitlements = std::move(entitlements);
@@ -280,6 +282,10 @@ void SummaryService::OnMatchSaved(const MatchSaveSnapshot& match) {
         m_state->wake = true;
     }
     m_state->cv.notify_all();
+}
+
+bool SummaryService::AcceptingShares() const {
+    return m_remoteConfig && m_remoteConfig->SummariesEnabled();
 }
 
 SummaryService::Benchmarks SummaryService::Snapshot() const {

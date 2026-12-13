@@ -17,6 +17,7 @@
 #include "network/api/AccountClient.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "network/telemetry/SummaryService.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
 using namespace RmlUiDetail;
@@ -50,8 +51,20 @@ void RmlUiController::RebuildPromptRoot() {
                        "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
                            Button("session-prompt-close", "Not now", "ghost") + Button("session-sign-in", "Sign in", "primary") +
                            "</div></div></div>");
+        } else if (m_dejaVuPrompt) {
+            SetRootRml("prompt-root", RenderDejaVuPrompt());
+        } else if (m_sharePrompt) {
+            SetRootRml("prompt-root",
+                       "<div class='prompt-backdrop'><div class='card prompt-card'>"
+                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>See how you compare with your rank?</div></div>"
+                       "<div class='prompt-body'>Share match summaries and Insights shows how your boost, speed and kickoffs stack up against players in the same playlist and rank.</div>"
+                       "<div class='prompt-detail'>Each ranked 1v1, 2v2 and 3v3 match sends numbers only: result, playlist, rank group, boost, speed, touches and kickoffs. "
+                       "No names or other players' IDs. Summaries are deleted after 180 days. You can turn this off any time in Settings &gt; Data.</div>"
+                       "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
+                           Button("share-prompt-decline", "Not now", "ghost") + Button("share-prompt-accept", "Share summaries", "primary") +
+                           "</div></div></div>");
         } else {
-            SetRootRml("prompt-root", m_dejaVuPrompt ? RenderDejaVuPrompt() : std::string{});
+            SetRootRml("prompt-root", std::string{});
         }
         return;
     }
@@ -173,6 +186,29 @@ std::string RmlUiController::RenderDejaVuPrompt() const {
     return html;
 }
 
+void RmlUiController::CheckSharePrompt() {
+    if (m_onboarding.IsVisible()) m_onboardedThisRun = true;
+    if (m_sharePrompt || m_onboardedThisRun || m_config.optin_prompt_shown || m_config.optin_summaries || !m_config.onboarding_completed ||
+        !Config::HasCurrentConsent(m_config) || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt ||
+        !m_state || !m_state->summaries || !m_state->summaries->AcceptingShares())
+        return;
+    m_sharePrompt = true;
+    RebuildPromptRoot();
+    m_renderDirty = true;
+}
+
+void RmlUiController::AnswerSharePrompt(bool share) {
+    Config::Update([share](ConfigData& c) {
+        c.optin_prompt_shown = true;
+        if (share) c.optin_summaries = true;
+    });
+    m_config = Config::Read();
+    m_sharePrompt = false;
+    RebuildPromptRoot();
+    m_renderDirty = true;
+    if (share) ShowToast("Match summary sharing is on. Comparisons appear in Insights > Playstyle.");
+}
+
 void RmlUiController::CheckAccountLinkPrompt() {
     if (!m_config.onboarding_completed || m_config.account_link_prompt_shown) {
         m_accountPromptPending = false;
@@ -263,6 +299,9 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         m_dejaVuPrompt = false;
         RebuildPromptRoot();
         m_renderDirty = true;
+        return true;
+    } else if (action == "share-prompt-accept" || action == "share-prompt-decline") {
+        AnswerSharePrompt(action == "share-prompt-accept");
         return true;
     } else if (action == "dejavu-prompt-decline") {
         if (m_dbManager) m_dbManager->AsyncDeclineDejaVuImport();

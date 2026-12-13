@@ -94,6 +94,17 @@ TEST_F(RemoteConfigTestFixture, ProOfferRequiresTrustedPricingUrlAndSurvivesCach
     }
 }
 
+TEST_F(RemoteConfigTestFixture, SummariesFlagParsesAndSurvivesCache) {
+    RemoteConfigData data;
+    ASSERT_TRUE(RemoteConfig::ParseConfigJson(R"({"schema":1,"pro":{"offer_enabled":false,"pricing_url":"https://omnistats.org/pro","summaries_enabled":true}})", data));
+    EXPECT_TRUE(data.pro.summaries_enabled);
+    RemoteConfigData restored;
+    ASSERT_TRUE(RemoteConfig::ParseConfigJson(RemoteConfig::SerializeConfigJson(data).dump(), restored));
+    EXPECT_EQ(restored.pro, data.pro);
+    ASSERT_TRUE(RemoteConfig::ParseConfigJson(R"({"schema":1,"pro":{"summaries_enabled":"yes"}})", restored));
+    EXPECT_FALSE(restored.pro.summaries_enabled);
+}
+
 TEST_F(RemoteConfigTestFixture, ClampsTtlBounds) {
     RemoteConfigData parsed;
     ASSERT_TRUE(RemoteConfig::ParseConfigJson(R"({"schema":1,"ttl_seconds":10})", parsed));

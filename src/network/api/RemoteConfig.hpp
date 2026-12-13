@@ -45,6 +45,8 @@ struct RemoteSeasonConfig {
 struct RemoteProConfig {
     bool offer_enabled = false;
     std::string pricing_url;
+    // The server accepts opt-in match summaries.
+    bool summaries_enabled = false;
 
     bool operator==(const RemoteProConfig&) const noexcept = default;
 };
@@ -98,6 +100,7 @@ class RemoteConfig {
 
     RemoteConfigData GetSnapshot() const;
     bool ProOfferEnabled() const;
+    bool SummariesEnabled() const;
     uint64_t Version() const noexcept;
 
     bool IsBelowMinSupportedVersion(std::string_view currentVersion = {}) const;

@@ -39,7 +39,7 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         app.m_remoteConfig = std::make_shared<RemoteConfig>(false);
         state->entitlements = std::make_shared<EntitlementService>(app.m_accountClient, app.m_remoteConfig);
         state->summaries = std::make_shared<SummaryService>(std::filesystem::temp_directory_path() / "omnistats-consent-summaries.json",
-                                                            app.m_accountClient, state->entitlements);
+                                                            app.m_accountClient, state->entitlements, app.m_remoteConfig);
         db->SetSummaryService(state->summaries);
         app.m_tournamentService = std::make_shared<Tournaments::TournamentScheduleService>(false);
     }

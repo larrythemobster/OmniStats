@@ -6,7 +6,7 @@
 #include "database/DatabaseManager.hpp"
 bool RmlUiController::WantsAttention() const {
     if (m_insights.IsVisible() || m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
-        m_accountPromptPending || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt ||
+        m_accountPromptPending || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt ||
         DejaVuPromptReady() || (m_state && m_state->ui.showMenu)) return true;
     return m_state && m_state->liveMatch && m_state->liveMatch->GetSnapshot()->recapSequence > m_lastRecapSequence;
 }
@@ -54,6 +54,7 @@ bool RmlUiController::HandleViewAction(const std::string& action, Rml::Element* 
     if (action.starts_with("onboarding-") || action.starts_with("account-") || action == "open-legal-link")
         return HandleOnboardingAction(action, target);
     if (action.starts_with("statsapi-prompt-") || action.starts_with("session-prompt-") || action.starts_with("dejavu-prompt-") ||
+        action.starts_with("share-prompt-") ||
         action == "session-sign-in" || action == "open-rank-settings") return HandlePromptsAction(action, target);
     return HandleInsightsAction(action, target);
 }

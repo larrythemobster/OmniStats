@@ -259,6 +259,8 @@ class RmlUiController final : public Rml::EventListener {
     bool DejaVuPromptReady() const;
     void CheckDejaVuPrompt();
     std::string RenderDejaVuPrompt() const;
+    void CheckSharePrompt();
+    void AnswerSharePrompt(bool share);
     std::string RenderMatchSummary();
     int64_t MatchSummaryEndMs(int64_t nowMs);
     std::string RenderSessionView();
@@ -451,6 +453,9 @@ class RmlUiController final : public Rml::EventListener {
     bool m_sessionExpired = false;
     bool m_sessionExpiredPrompt = false;
     bool m_dejaVuPrompt = false;
+    bool m_sharePrompt = false;
+    // Players who just went through onboarding are asked on a later launch.
+    bool m_onboardedThisRun = false;
     int m_dejaVuPlayers = 0;
     std::string m_dejaVuPath;
     std::string m_dejaVuAccount;

@@ -167,7 +167,7 @@ namespace {
         RestoreConfig restore;
         FakeServer server;
         OptIn(false);
-        SummaryService service(TempStore("batches.json"), nullptr, nullptr);
+        SummaryService service(TempStore("batches.json"), nullptr, nullptr, nullptr);
         service.SetClockForTesting([] { return kNow; });
         service.OnMatchSaved(Match("not-shared"));
         EXPECT_EQ(service.PendingForTesting(), 0u);
@@ -190,7 +190,7 @@ namespace {
         RestoreConfig restore;
         FakeServer server;
         OptIn(true);
-        SummaryService service(TempStore("backoff.json"), nullptr, nullptr);
+        SummaryService service(TempStore("backoff.json"), nullptr, nullptr, nullptr);
         service.SetClockForTesting([] { return kNow; });
         service.OnMatchSaved(Match("a"));
         server.summaryStatus = 503;
@@ -210,14 +210,14 @@ namespace {
         OptIn(true);
         const auto store = TempStore("optout.json");
         {
-            SummaryService service(store, nullptr, nullptr);
+            SummaryService service(store, nullptr, nullptr, nullptr);
             int64_t clock = kNow - SummaryService::kMaxAgeSeconds - 10;
             service.SetClockForTesting([&] { return clock; });
             service.OnMatchSaved(Match("old"));
             clock = kNow;
             service.OnMatchSaved(Match("new"));
         }
-        SummaryService reloaded(store, nullptr, nullptr);
+        SummaryService reloaded(store, nullptr, nullptr, nullptr);
         EXPECT_EQ(reloaded.PendingForTesting(), 2u);
         server.summaryStatus = 503;
         reloaded.TickForTesting(kNow);
@@ -231,7 +231,7 @@ namespace {
         RestoreConfig restore;
         FakeServer server;
         OptIn(false);
-        SummaryService service(TempStore("bench.json"), nullptr, nullptr);
+        SummaryService service(TempStore("bench.json"), nullptr, nullptr, nullptr);
         service.SetClockForTesting([] { return kNow; });
         service.OnMatchSaved(Match("b1"));
         service.TickForTesting(kNow);
@@ -259,7 +259,7 @@ namespace {
         FakeServer server;
         OptIn(true);
         server.benchmarkBody = R"({"playlist":11,"rank_group":"champion","matches":10,"installs":3,"published":false,"metrics":{}})";
-        SummaryService service(TempStore("collecting.json"), nullptr, nullptr);
+        SummaryService service(TempStore("collecting.json"), nullptr, nullptr, nullptr);
         service.SetClockForTesting([] { return kNow; });
         service.OnMatchSaved(Match("c1"));
         service.TickForTesting(kNow);

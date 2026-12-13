@@ -13,6 +13,7 @@
 
 class AccountClient;
 class EntitlementService;
+class RemoteConfig;
 struct MatchSaveSnapshot;
 
 // Keeps recent opt-in match summaries, uploads them when the player opted in, and fetches rank benchmarks.
@@ -42,12 +43,15 @@ class SummaryService {
     static constexpr int64_t kMaxAgeSeconds = 7 * 86400;
     static constexpr int64_t kBenchmarkTtlSeconds = 12 * 3600;
 
-    SummaryService(std::filesystem::path storeFile, std::shared_ptr<AccountClient> account, std::shared_ptr<EntitlementService> entitlements);
+    SummaryService(std::filesystem::path storeFile, std::shared_ptr<AccountClient> account, std::shared_ptr<EntitlementService> entitlements,
+                   std::shared_ptr<RemoteConfig> remoteConfig);
     ~SummaryService();
     void Start();
     void Stop();
 
     void OnMatchSaved(const MatchSaveSnapshot& match);
+    // The server currently accepts shared summaries, so asking players to share makes sense.
+    bool AcceptingShares() const;
     Benchmarks Snapshot() const;
     size_t PendingForTesting() const;
     // Runs one worker pass synchronously.
@@ -59,6 +63,7 @@ class SummaryService {
   private:
     struct State;
     std::shared_ptr<State> m_state;
+    std::shared_ptr<RemoteConfig> m_remoteConfig;
     std::jthread m_thread;
     bool m_detached = false;
 };

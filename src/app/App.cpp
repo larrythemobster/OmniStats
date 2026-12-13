@@ -113,7 +113,7 @@ int App::Run() {
     m_remoteConfig = std::make_shared<RemoteConfig>();
     m_state->entitlements = std::make_shared<EntitlementService>(m_accountClient, m_remoteConfig);
     m_state->summaries = std::make_shared<SummaryService>(std::filesystem::path(Storage::GetDataDirectory()) / "match-summaries.json",
-                                                          m_accountClient, m_state->entitlements);
+                                                          m_accountClient, m_state->entitlements, m_remoteConfig);
     m_dbManager->SetSummaryService(m_state->summaries);
     m_remoteConfig->SetSnapshotCallback([db = std::weak_ptr<DatabaseManager>(m_dbManager)](const RemoteConfigData& config) {
         if (!config.season) return;

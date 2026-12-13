@@ -1,0 +1,95 @@
+#include "RmlUiControllerStateFixture.hpp"
+
+#include "network/api/RemoteConfig.hpp"
+#include "network/telemetry/SummaryService.hpp"
+
+#include <chrono>
+#include <thread>
+
+namespace {
+    std::shared_ptr<SummaryService> Summaries(bool serverAccepts) {
+        auto remote = std::make_shared<RemoteConfig>(false);
+        RemoteConfigData data;
+        data.pro.summaries_enabled = serverAccepts;
+        remote->SetSnapshotForTests(data);
+        const auto store = std::filesystem::temp_directory_path() / "omnistats-share-prompt-summaries.json";
+        std::filesystem::remove(store);
+        return std::make_shared<SummaryService>(store, nullptr, nullptr, remote);
+    }
+
+    void ResetPrompt() {
+        Config::Update([](ConfigData& c) {
+            c.optin_prompt_shown = false;
+            c.optin_summaries = false;
+        },
+                       true);
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, SharePromptAsksOnceAndRecordsTheAnswer) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    for (const bool share : {true, false}) {
+        ResetPrompt();
+        auto state = std::make_shared<UiState>();
+        state->summaries = Summaries(true);
+        auto db = std::make_shared<DatabaseManager>();
+        ASSERT_TRUE(db->Initialize(":memory:"));
+        {
+            RmlUiController controller(state, db);
+            ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+            controller.Update(Config::Read(), false);
+            controller.Render();
+            auto* answer = PromptRoot(controller)->QuerySelector(share ? "[data-action='share-prompt-accept']" : "[data-action='share-prompt-decline']");
+            ASSERT_NE(answer, nullptr);
+            EXPECT_TRUE(controller.WantsAttention());
+            if (share) {
+                // Let the card's 0.3 s entrance animation finish.
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                controller.Update(Config::Read(), false);
+                CaptureKickoffView(warp, controller, "share-summaries-prompt.png");
+            }
+
+            Click(controller, answer);
+            EXPECT_EQ(PromptRoot(controller)->QuerySelector(".prompt-card"), nullptr);
+            const auto config = Config::Read();
+            EXPECT_TRUE(config.optin_prompt_shown);
+            EXPECT_EQ(config.optin_summaries, share);
+        }
+
+        RmlUiController again(state, db);
+        ASSERT_TRUE(again.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+        again.Update(Config::Read(), false);
+        again.Render();
+        EXPECT_EQ(PromptRoot(again)->QuerySelector(".prompt-card"), nullptr);
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, SharePromptWaitsForTheServerAndForOnboarding) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    ResetPrompt();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    {
+        auto state = std::make_shared<UiState>();
+        state->summaries = Summaries(false);
+        RmlUiController controller(state, db);
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-action='share-prompt-accept']"), nullptr);
+    }
+    Config::Update([](ConfigData& c) { c.onboarding_completed = false; }, true);
+    auto state = std::make_shared<UiState>();
+    state->summaries = Summaries(true);
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), false);
+    ASSERT_TRUE(controller.IsOnboardingVisible());
+    Config::Update([](ConfigData& c) { c.onboarding_completed = true; }, true);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-action='share-prompt-accept']"), nullptr);
+    EXPECT_FALSE(Config::Read().optin_prompt_shown);
+}

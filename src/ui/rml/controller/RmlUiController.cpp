@@ -383,6 +383,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     if (scaleChanged) SetDpiScale(m_dpiScale);
     PublishBackgroundTaskCompletion();
     CheckDejaVuPrompt();
+    CheckSharePrompt();
     if (themeChanged) {
         UpdateThemeProperties();
         m_themeEditor.RefreshThemeEditorControls();

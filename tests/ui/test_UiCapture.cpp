@@ -737,7 +737,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     });
     const auto summaryStore = std::filesystem::temp_directory_path() / "omnistats-capture-summaries.json";
     std::filesystem::remove(summaryStore);
-    state->summaries = std::make_shared<SummaryService>(summaryStore, nullptr, state->entitlements);
+    state->summaries = std::make_shared<SummaryService>(summaryStore, nullptr, state->entitlements, nullptr);
     {
         MatchSaveSnapshot m;
         m.matchGuid = "capture-summary";
