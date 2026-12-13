@@ -1,5 +1,6 @@
 #pragma once
 class TelemetryManager;
+class SummaryService;
 
 #include "AcceptedHistoryOverlay.hpp"
 #include "DatabaseTypes.hpp"
@@ -81,6 +82,10 @@ class DatabaseManager {
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
         auto lock = LockWriter();
         m_telemetry = std::move(tm);
+    }
+    void SetSummaryService(std::shared_ptr<SummaryService> summaries) {
+        auto lock = LockWriter();
+        m_summaries = std::move(summaries);
     }
     DatabaseManager(const DatabaseManager&) = delete;
     DatabaseManager& operator=(const DatabaseManager&) = delete;
@@ -283,6 +288,7 @@ class DatabaseManager {
     stores::PlayerNotesStore m_playerNotes;
 
     std::shared_ptr<TelemetryManager> m_telemetry;
+    std::shared_ptr<SummaryService> m_summaries;
     database::DatabaseJobQueue m_jobQueue;
     database::ReadModel<AccountStatsKey, AccountStats> m_accountStats;
     database::ReadModel<DetailedStatsSummaryKey, DetailedStatsSummary> m_detailedStatsSummary;

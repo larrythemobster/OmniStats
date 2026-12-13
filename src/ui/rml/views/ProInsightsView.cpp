@@ -88,6 +88,100 @@ namespace {
     std::string PctOrDash(const std::optional<float>& v) {
         return v ? std::format("{:.0f}%", *v * 100.0f) : "-";
     }
+
+    struct CompareDef {
+        const char* key;
+        const char* label;
+        bool higherIsBetter;
+        bool share;
+        bool headline;
+    };
+
+    // Headline metrics are the ones the server shows free users who share summaries.
+    const std::vector<CompareDef>& CompareDefs() {
+        static const std::vector<CompareDef> defs = {
+            {"zero_boost_share", "Time on zero boost", false, true, true},
+            {"supersonic_share", "Supersonic time", true, true, true},
+            {"kickoff_possession_won_rate", "Kickoffs won", true, true, true},
+            {"kickoff_first_touch_won_rate", "Kickoff first touches", true, true, false},
+            {"possession_share", "Team possession", true, true, false},
+            {"slow_share", "Slow driving", false, true, false},
+            {"demos_in", "Demos taken per game", false, false, false},
+            {"stolen_big", "Big pads stolen per game", true, false, false},
+        };
+        return defs;
+    }
+
+    std::string RankLabel(const std::string& group) {
+        static const std::map<std::string, std::string> labels = {
+            {"bronze", "Bronze"}, {"silver", "Silver"}, {"gold", "Gold"}, {"platinum", "Platinum"}, {"diamond", "Diamond"}, {"champion", "Champion"}, {"grand_champion", "Grand Champion"}, {"ssl", "Supersonic Legend"}, {"unranked", "Unranked"}};
+        const auto it = labels.find(group);
+        return it == labels.end() ? group : it->second;
+    }
+}
+
+double ProInsightsView::BetterThan(double value, const std::array<double, 7>& p, bool higherIsBetter) {
+    static constexpr std::array<double, 7> ranks = {5, 10, 25, 50, 75, 90, 95};
+    double below;
+    if (value <= p.front()) {
+        below = value < p.front() ? 2.5 : 5.0;
+    } else if (value >= p.back()) {
+        below = value > p.back() ? 97.5 : 95.0;
+    } else {
+        below = 50.0;
+        for (size_t i = 1; i < p.size(); ++i) {
+            if (value > p[i]) continue;
+            const double span = p[i] - p[i - 1];
+            below = span > 0 ? ranks[i - 1] + (value - p[i - 1]) / span * (ranks[i] - ranks[i - 1]) : ranks[i];
+            break;
+        }
+    }
+    return higherIsBetter ? below : 100.0 - below;
+}
+
+void ProInsightsView::SetComparison(const ProComparisonInput& in) {
+    using State = ProComparisonInput::State;
+    std::vector<ProCompareRow> rows;
+    if (in.state == State::Ready) {
+        for (const auto& def : CompareDefs()) {
+            if (!in.pro && !def.headline) continue;
+            const auto p = in.percentiles.find(def.key);
+            const auto y = in.yours.find(def.key);
+            if (p == in.percentiles.end() || y == in.yours.end()) continue;
+            const double better = BetterThan(y->second, p->second, def.higherIsBetter);
+            rows.push_back({def.label, def.share ? std::format("{:.0f}%", y->second * 100.0) : std::format("{:.1f}", y->second),
+                            std::format("Better than {:.0f}%", better), std::format("{:.0f}%", better),
+                            better >= 60.0 ? 1 : better <= 40.0 ? -1
+                                                                : 0});
+        }
+    }
+    std::string mode = "hidden", message;
+    const std::string bucket = in.playlist + " at " + RankLabel(in.rankGroup);
+    if (!rows.empty()) {
+        mode = "ready";
+    } else if (in.state == State::Collecting) {
+        mode = "message";
+        message = "Still collecting data for " + bucket + ". Comparisons appear once enough players share summaries.";
+    } else if (in.state == State::NeedsSharing && in.optedIn) {
+        mode = "message";
+        message = "Your first match summaries upload shortly. Comparisons appear after that.";
+    } else if (in.state == State::NeedsSharing && (in.pro || in.offerEnabled)) {
+        mode = "share";
+        message = "Share anonymous match summaries to see how your boost, speed and kickoffs compare with " + bucket + ".";
+    }
+    const std::string title = "How you compare: " + bucket;
+    if (rows != m_compareRows) {
+        m_compareRows = std::move(rows);
+        Dirty("compare_rows");
+    }
+    if (mode != m_compareMode || message != m_compareMessage || title != m_compareTitle) {
+        m_compareMode = mode;
+        m_compareMessage = message;
+        m_compareTitle = title;
+        Dirty("compare_mode");
+        Dirty("compare_message");
+        Dirty("compare_title");
+    }
 }
 
 ProInsightsView::Mode ProInsightsView::ModeFor(const EntitlementSnapshot& entitlement, bool engineAvailable) {
@@ -132,6 +226,18 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("value", &ProStatRow::value);
     }
     c.RegisterArray<std::vector<ProStatRow>>();
+    if (auto s = c.RegisterStruct<ProCompareRow>()) {
+        s.RegisterMember("label", &ProCompareRow::label);
+        s.RegisterMember("yours", &ProCompareRow::yours);
+        s.RegisterMember("standing", &ProCompareRow::standing);
+        s.RegisterMember("width", &ProCompareRow::width);
+        s.RegisterMember("tone", &ProCompareRow::tone);
+    }
+    c.RegisterArray<std::vector<ProCompareRow>>();
+    c.Bind("compare_mode", &m_compareMode);
+    c.Bind("compare_title", &m_compareTitle);
+    c.Bind("compare_message", &m_compareMessage);
+    c.Bind("compare_rows", &m_compareRows);
 
     c.Bind("pro_mode", &m_modeName);
     c.Bind("pro_loading", &m_loading);

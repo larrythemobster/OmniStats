@@ -418,6 +418,17 @@
                 <div class="row gap-sm view-filters">
                     <button class="tab-button pill" data-for="playlist : trend_playlists" data-action="trend-playlist-filter" data-attr-data-playlist="playlist.id" data-class-active="trend_playlist_filter == playlist.id">{{playlist.label}}</button>
                 </div>
+                <div class="compare-block" data-if="compare_mode != 'hidden'">
+                    <div class="stat-section-title">{{compare_title}}</div>
+                    <div class="label" data-if="compare_mode != 'ready'">{{compare_message}}</div>
+                    <button class="primary compact compare-share" data-if="compare_mode == 'share'" data-action="optin-enable">Share match summaries</button>
+                    <div class="trend-row" data-for="row : compare_rows">
+                        <div class="trend-label">{{row.label}}</div>
+                        <div class="trend-track"><div class="trend-bar" data-style-width="row.width" data-class-win="row.tone == 1" data-class-loss="row.tone == -1"></div></div>
+                        <div class="trend-rate mono">{{row.yours}}</div>
+                        <div class="compare-standing label">{{row.standing}}</div>
+                    </div>
+                </div>
                 <div class="label trends-summary" data-if="playstyle_has_data">{{playstyle_sample_summary}}</div>
                 <div class="muted view-empty" data-if="!playstyle_has_data">{{playstyle_empty}}</div>
 

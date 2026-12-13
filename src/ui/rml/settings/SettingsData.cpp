@@ -30,6 +30,10 @@ std::string SettingsPages::RenderData(const ConfigData& config, const DetailedSt
     out << SectionStart("Privacy and diagnostics")
         << "<div class='setting-help section-help'>Startup diagnostics are required after accepting the privacy notice. Match data and player names are not included.</div>"
         << ToggleControl("crash_reports_enabled", "Upload crash reports", "Pending minidumps are sent on the next startup.", config.crash_reports_enabled)
+        << ToggleControl("optin_summaries", "Share match summaries for rank comparisons",
+                         "Sends per-match numbers (boost, speed, touches, kickoffs, result, playlist and rank group) for ranked 1v1, 2v2 and 3v3 under a "
+                         "random ID. No names or other players' IDs. Kept for 180 days. In return you see how you compare with players at your rank.",
+                         config.optin_summaries)
         << SectionEnd();
     out << SectionStart("Local data")
         << ActionRow("Match history", detailedSummary, Button("open-data-folder", "Open folder", "ghost") + Button("export-data", "Export", "ghost", busy))

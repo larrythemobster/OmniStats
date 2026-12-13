@@ -96,6 +96,49 @@ namespace {
         EXPECT_EQ(view.SelectedCoachSession(), 0);
     }
 
+    TEST(ProInsightsView, BetterThanInterpolatesAndRespectsDirection) {
+        const std::array<double, 7> p = {0.05, 0.06, 0.08, 0.10, 0.13, 0.16, 0.20};
+        EXPECT_DOUBLE_EQ(ProInsightsView::BetterThan(0.10, p, true), 50.0);
+        EXPECT_DOUBLE_EQ(ProInsightsView::BetterThan(0.10, p, false), 50.0);
+        EXPECT_NEAR(ProInsightsView::BetterThan(0.115, p, true), 62.5, 1e-9);
+        EXPECT_NEAR(ProInsightsView::BetterThan(0.07, p, false), 82.5, 1e-9);
+        EXPECT_DOUBLE_EQ(ProInsightsView::BetterThan(0.30, p, true), 97.5);
+        EXPECT_DOUBLE_EQ(ProInsightsView::BetterThan(0.01, p, false), 97.5);
+    }
+
+    TEST(ProInsightsView, ComparisonShowsHeadlineMetricsUnlessPro) {
+        using CompareState = ProComparisonInput::State;
+        ProInsightsView view;
+        ProComparisonInput in{.state = CompareState::Ready, .playlist = "2v2", .rankGroup = "champion", .optedIn = true};
+        in.percentiles["zero_boost_share"] = {0.05, 0.06, 0.08, 0.10, 0.13, 0.16, 0.20};
+        in.percentiles["slow_share"] = {0.2, 0.22, 0.25, 0.3, 0.35, 0.4, 0.45};
+        in.yours = {{"zero_boost_share", 0.07}, {"slow_share", 0.25}};
+        view.SetComparison(in);
+        ASSERT_EQ(view.CompareRows().size(), 1u);
+        EXPECT_EQ(view.CompareRows()[0].yours, "7%");
+        EXPECT_EQ(view.CompareRows()[0].standing, "Better than 82%");
+        EXPECT_EQ(view.CompareRows()[0].tone, 1);
+        in.pro = true;
+        view.SetComparison(in);
+        EXPECT_EQ(view.CompareRows().size(), 2u);
+        EXPECT_EQ(view.CompareMode(), "ready");
+    }
+
+    TEST(ProInsightsView, ComparisonPromptsOnlyWhenItCanHelp) {
+        using CompareState = ProComparisonInput::State;
+        ProInsightsView view;
+        view.SetComparison({.state = CompareState::NeedsSharing, .playlist = "2v2", .rankGroup = "gold"});
+        EXPECT_EQ(view.CompareMode(), "hidden");
+        view.SetComparison({.state = CompareState::NeedsSharing, .playlist = "2v2", .rankGroup = "gold", .offerEnabled = true});
+        EXPECT_EQ(view.CompareMode(), "share");
+        view.SetComparison({.state = CompareState::NeedsSharing, .playlist = "2v2", .rankGroup = "gold", .optedIn = true});
+        EXPECT_EQ(view.CompareMode(), "message");
+        view.SetComparison({.state = CompareState::Collecting, .playlist = "2v2", .rankGroup = "gold"});
+        EXPECT_EQ(view.CompareMode(), "message");
+        view.SetComparison({.state = CompareState::Error});
+        EXPECT_EQ(view.CompareMode(), "hidden");
+    }
+
     TEST(ProInsightsView, CoachPlaylistMustBeOffered) {
         ProInsightsView view;
         view.SetCoachPlaylists({{"11", "Doubles"}, {"13", "Standard"}}, "13");

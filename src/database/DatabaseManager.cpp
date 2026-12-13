@@ -15,6 +15,7 @@
 #include "database/sqlite/Transaction.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include "network/telemetry/SummaryService.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -198,6 +199,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
 
 void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill) {
     std::shared_ptr<TelemetryManager> telemetry;
+    std::shared_ptr<SummaryService> summaries;
     bool needsBackfill = false;
     {
         auto lock = LockWriter();
@@ -205,6 +207,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
         const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot);
         if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
+            if (!snapshot.resultPending) summaries = m_summaries;
             const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
             const bool affectsSeason = !PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId) ||
                                        (playlist && playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked);
@@ -249,6 +252,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             std::cerr << "[Database] Failed to record tracked match telemetry: " << e.what() << "\n";
         }
     }
+    if (summaries) summaries->OnMatchSaved(snapshot);
 }
 
 void DatabaseManager::AcceptHistoryEffects(const database::HistoryOverlayInput& input) {

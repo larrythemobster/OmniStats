@@ -6,6 +6,7 @@
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Types.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -35,6 +36,27 @@ struct ProPartyRow {
 
 struct ProStatRow {
     Rml::String label, value;
+};
+
+struct ProCompareRow {
+    Rml::String label, yours, standing, width;
+    int tone = 0;
+    bool operator==(const ProCompareRow&) const = default;
+};
+
+struct ProComparisonInput {
+    enum class State { None,
+                       Loading,
+                       Ready,
+                       Collecting,
+                       NeedsSharing,
+                       Error };
+    State state = State::None;
+    std::string playlist, rankGroup;
+    // p5, p10, p25, p50, p75, p90, p95
+    std::map<std::string, std::array<double, 7>> percentiles;
+    std::map<std::string, double> yours;
+    bool pro = false, offerEnabled = false, optedIn = false;
 };
 
 // Pro sections of the Insights window. Bound into the "insights" data model.
@@ -83,6 +105,15 @@ class ProInsightsView {
         return m_duos;
     }
     void SetWrapped(const ProEngine::WrappedFull& wrapped, const std::map<int, std::string>& playlistNames);
+    void SetComparison(const ProComparisonInput& input);
+    const std::vector<ProCompareRow>& CompareRows() const {
+        return m_compareRows;
+    }
+    const Rml::String& CompareMode() const {
+        return m_compareMode;
+    }
+    // Share of players at the same rank this value beats, 0-100.
+    static double BetterThan(double value, const std::array<double, 7>& percentiles, bool higherIsBetter);
     const std::vector<ProStatRow>& WrappedStats() const {
         return m_wrappedStats;
     }
@@ -124,4 +155,8 @@ class ProInsightsView {
     std::vector<ProTrendRow> m_wrappedMonths;
     std::vector<ProPartyRow> m_wrappedParties;
     Rml::String m_wrappedEmpty;
+
+    Rml::String m_compareMode = "hidden";
+    Rml::String m_compareTitle, m_compareMessage;
+    std::vector<ProCompareRow> m_compareRows;
 };

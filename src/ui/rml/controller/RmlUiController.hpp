@@ -403,6 +403,8 @@ class RmlUiController final : public Rml::EventListener {
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
     std::string m_proKey;
     int64_t m_proStatusChecked = -1;
+    int64_t m_proCompareAtMs = 0;
+    void RefreshComparison(const EntitlementSnapshot& entitlement);
     int m_proStatusState = -1;
     uint64_t m_lastRecapGameVersion = std::numeric_limits<uint64_t>::max();
     MatchPageKey m_historyPageKey;

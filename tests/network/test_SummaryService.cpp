@@ -1,0 +1,268 @@
+#include <gtest/gtest.h>
+
+#include "core/config/Config.hpp"
+#include "core/state/MatchSaveSnapshot.hpp"
+#include "network/omninet/OmniNet.hpp"
+#include "network/telemetry/MatchSummary.hpp"
+#include "network/telemetry/SummaryService.hpp"
+
+#include <filesystem>
+#include <vector>
+
+namespace {
+    constexpr int64_t kNow = 1765500000;
+
+    struct RestoreConfig {
+        ConfigData original = Config::Read();
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& c) { c = original; }, false);
+        }
+    };
+
+    void OptIn(bool on) {
+        Config::Update([&](ConfigData& c) {
+            c.optin_summaries = on;
+            c.optin_install_id = on ? std::string(32, 'a') : "";
+        },
+                       false);
+    }
+
+    MatchSaveSnapshot Match(const std::string& guid, int playlist = 11, bool analytics = true) {
+        MatchSaveSnapshot m;
+        m.matchGuid = guid;
+        m.playlistId = playlist;
+        m.myPrimaryId = "Epic|me|0";
+        m.myTeam = 0;
+        m.winnerTeam = 0;
+        m.validResult = true;
+        m.durationSeconds = 300.4f;
+        m.overtimeSeconds = 20.0f;
+        PlayerData me{.primaryId = m.myPrimaryId, .name = "Me", .team = 0};
+        me.playlistTiers["2v2"] = "Champion II Div III";
+        me.goals = 2;
+        me.saves = 1;
+        me.shots = 4;
+        me.assists = 1;
+        m.roster[m.myPrimaryId] = me;
+        m.roster["Epic|mate|0"] = PlayerData{.primaryId = "Epic|mate|0", .name = "Mate", .team = 0};
+        if (!analytics) return m;
+        MatchAnalytics a;
+        a.possessionSeconds = {180, 120};
+        a.kickoffs = {{.firstTouchTeam = 0, .possessionTeam = 0, .goalTeam = 0}, {.firstTouchTeam = 1, .possessionTeam = 1, .goalTeam = 1}, {.firstTouchTeam = 0, .possessionTeam = 1}, {.firstTouchTeam = -1}};
+        PlayerAnalytics p;
+        p.primaryId = m.myPrimaryId;
+        p.name = "Me";
+        p.team = 0;
+        p.hits = 30;
+        p.aerialHits = 5;
+        p.hardHits = 7;
+        p.firstTouches = 2;
+        p.hitsByThird = {10, 12, 8};
+        p.demosInflicted = 1;
+        p.demosTaken = 2;
+        CarTelemetry car;
+        car.sampledSeconds = 300;
+        car.zeroBoostSeconds = 30;
+        car.supersonicSeconds = 45;
+        car.slowSeconds = 90;
+        car.boostBandSeconds = {90, 90, 60, 60};
+        car.padsFromPickupEvents = true;
+        car.bigPads = 8;
+        car.smallPads = 25;
+        car.stolenBigPads = 3;
+        car.powerslideCount = 14;
+        p.car = car;
+        a.players.push_back(p);
+        m.analytics = a;
+        return m;
+    }
+
+    struct FakeServer {
+        std::vector<OmniNet::Request> requests;
+        long summaryStatus = 200;
+        long benchmarkStatus = 200;
+        std::string benchmarkBody = R"({"playlist":11,"rank_group":"champion","matches":900,"installs":80,"published":true,
+            "metrics":{"zero_boost_share":{"p5":0.05,"p10":0.06,"p25":0.08,"p50":0.1,"p75":0.13,"p90":0.16,"p95":0.2}}})";
+        FakeServer() {
+            OmniNet::SetTransportForTesting([this](const OmniNet::Request& r) {
+                requests.push_back(r);
+                OmniNet::Response res;
+                if (r.op == OmniNet::Op::Benchmarks) {
+                    res.status = benchmarkStatus;
+                    res.body = benchmarkBody;
+                } else {
+                    res.status = summaryStatus;
+                    res.body = R"({"accepted":1,"duplicates":0})";
+                }
+                return res;
+            });
+        }
+        ~FakeServer() {
+            OmniNet::SetTransportForTesting({});
+        }
+        size_t Count(OmniNet::Op op) const {
+            return std::count_if(requests.begin(), requests.end(), [op](const auto& r) { return r.op == op; });
+        }
+    };
+
+    std::filesystem::path TempStore(const char* name) {
+        const auto dir = std::filesystem::temp_directory_path() / "omnistats-summary-tests";
+        std::filesystem::create_directories(dir);
+        const auto path = dir / name;
+        std::filesystem::remove(path);
+        return path;
+    }
+
+    TEST(MatchSummaryTest, MapsTheContractFieldsWithoutIdentities) {
+        const auto s = MatchSummary::Build(Match("guid-1"));
+        ASSERT_TRUE(s);
+        EXPECT_EQ((*s)["mid"], MatchSummary::MatchId("guid-1"));
+        EXPECT_EQ((*s)["mid"].get<std::string>().size(), 32u);
+        EXPECT_EQ((*s)["playlist"], 11);
+        EXPECT_EQ((*s)["rank_group"], "champion");
+        EXPECT_EQ((*s)["result"], "W");
+        EXPECT_EQ((*s)["duration_s"], 320);
+        EXPECT_EQ((*s)["goals"], 2);
+        EXPECT_EQ((*s)["kickoffs"], 3);
+        EXPECT_EQ((*s)["kickoff_first_touch_won"], 2);
+        EXPECT_EQ((*s)["kickoff_possession_won"], 1);
+        EXPECT_EQ((*s)["kickoff_goals_for"], 1);
+        EXPECT_EQ((*s)["kickoff_goals_against"], 1);
+        EXPECT_DOUBLE_EQ((*s)["possession_share"].get<double>(), 0.6);
+        EXPECT_EQ((*s)["hits_by_third"], nlohmann::json::array({10, 12, 8}));
+        EXPECT_DOUBLE_EQ((*s)["zero_boost_share"].get<double>(), 0.1);
+        EXPECT_EQ((*s)["boost_bands"].size(), 4u);
+        EXPECT_EQ((*s)["stolen_big"], 3);
+        const auto text = s->dump();
+        EXPECT_EQ(text.find("Epic|"), std::string::npos);
+        EXPECT_EQ(text.find("Mate"), std::string::npos);
+        EXPECT_EQ(text.find("guid-1"), std::string::npos);
+    }
+
+    TEST(MatchSummaryTest, SkipsUnsupportedOrUnfinishedMatches) {
+        EXPECT_FALSE(MatchSummary::Build(Match("casual", 2)));
+        auto pending = Match("pending");
+        pending.resultPending = true;
+        EXPECT_FALSE(MatchSummary::Build(pending));
+        auto invalid = Match("invalid");
+        invalid.validResult = false;
+        EXPECT_FALSE(MatchSummary::Build(invalid));
+        const auto bare = MatchSummary::Build(Match("bare", 13, false));
+        ASSERT_TRUE(bare);
+        EXPECT_FALSE(bare->contains("hits"));
+        EXPECT_FALSE(bare->contains("kickoffs"));
+        EXPECT_EQ((*bare)["rank_group"], "unranked");
+    }
+
+    TEST(MatchSummaryTest, RankGroupsFollowTierNames) {
+        EXPECT_EQ(MatchSummary::RankGroup("Supersonic Legend"), "ssl");
+        EXPECT_EQ(MatchSummary::RankGroup("Grand Champion I Div IV"), "grand_champion");
+        EXPECT_EQ(MatchSummary::RankGroup("Champion III Div I"), "champion");
+        EXPECT_EQ(MatchSummary::RankGroup("Bronze I Div I"), "bronze");
+        EXPECT_EQ(MatchSummary::RankGroup("Unranked"), "unranked");
+        EXPECT_EQ(MatchSummary::RankGroup(""), "unranked");
+    }
+
+    TEST(SummaryServiceTest, QueuesOnlyWhenOptedInAndUploadsInBatches) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(false);
+        SummaryService service(TempStore("batches.json"), nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(Match("not-shared"));
+        EXPECT_EQ(service.PendingForTesting(), 0u);
+        OptIn(true);
+        for (int i = 0; i < 60; ++i)
+            service.OnMatchSaved(Match("m" + std::to_string(i)));
+        EXPECT_EQ(service.PendingForTesting(), 60u);
+        service.TickForTesting(kNow);
+        ASSERT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        const auto body = nlohmann::json::parse(server.requests.front().payload);
+        EXPECT_EQ(body["v"], 1);
+        EXPECT_EQ(body["install"], std::string(32, 'a'));
+        EXPECT_EQ(body["matches"].size(), 50u);
+        EXPECT_EQ(service.PendingForTesting(), 10u);
+        service.TickForTesting(kNow);
+        EXPECT_EQ(service.PendingForTesting(), 0u);
+    }
+
+    TEST(SummaryServiceTest, BacksOffOnServerErrorsAndDropsRejectedBatches) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        SummaryService service(TempStore("backoff.json"), nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(Match("a"));
+        server.summaryStatus = 503;
+        service.TickForTesting(kNow);
+        service.TickForTesting(kNow + 10);
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        EXPECT_EQ(service.PendingForTesting(), 1u);
+        server.summaryStatus = 400;
+        service.TickForTesting(kNow + 61);
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 2u);
+        EXPECT_EQ(service.PendingForTesting(), 0u);
+    }
+
+    TEST(SummaryServiceTest, OptingOutClearsTheQueueAndOldItemsExpire) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        const auto store = TempStore("optout.json");
+        {
+            SummaryService service(store, nullptr, nullptr);
+            int64_t clock = kNow - SummaryService::kMaxAgeSeconds - 10;
+            service.SetClockForTesting([&] { return clock; });
+            service.OnMatchSaved(Match("old"));
+            clock = kNow;
+            service.OnMatchSaved(Match("new"));
+        }
+        SummaryService reloaded(store, nullptr, nullptr);
+        EXPECT_EQ(reloaded.PendingForTesting(), 2u);
+        server.summaryStatus = 503;
+        reloaded.TickForTesting(kNow);
+        EXPECT_EQ(reloaded.PendingForTesting(), 1u);
+        OptIn(false);
+        reloaded.TickForTesting(kNow + 5000);
+        EXPECT_EQ(reloaded.PendingForTesting(), 0u);
+    }
+
+    TEST(SummaryServiceTest, BenchmarksNeedSharingOrProAndReportYourAverages) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(false);
+        SummaryService service(TempStore("bench.json"), nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(Match("b1"));
+        service.TickForTesting(kNow);
+        EXPECT_EQ(service.Snapshot().state, SummaryService::Benchmarks::State::NeedsSharing);
+        EXPECT_EQ(server.Count(OmniNet::Op::Benchmarks), 0u);
+        OptIn(true);
+        service.TickForTesting(kNow + 1);
+        ASSERT_EQ(server.Count(OmniNet::Op::Benchmarks), 1u);
+        const auto& request = server.requests.back();
+        EXPECT_EQ(request.query.at("playlist"), "11");
+        EXPECT_EQ(request.query.at("rank_group"), "champion");
+        EXPECT_EQ(request.query.at("install"), std::string(32, 'a'));
+        const auto snap = service.Snapshot();
+        EXPECT_EQ(snap.state, SummaryService::Benchmarks::State::Ready);
+        ASSERT_TRUE(snap.metrics.contains("zero_boost_share"));
+        EXPECT_DOUBLE_EQ(snap.metrics.at("zero_boost_share").p50, 0.1);
+        EXPECT_DOUBLE_EQ(snap.yours.at("zero_boost_share"), 0.1);
+        EXPECT_DOUBLE_EQ(snap.yours.at("kickoff_possession_won_rate"), 1.0 / 3.0);
+        service.TickForTesting(kNow + 60);
+        EXPECT_EQ(server.Count(OmniNet::Op::Benchmarks), 1u);
+    }
+
+    TEST(SummaryServiceTest, SmallBucketsReportCollecting) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        server.benchmarkBody = R"({"playlist":11,"rank_group":"champion","matches":10,"installs":3,"published":false,"metrics":{}})";
+        SummaryService service(TempStore("collecting.json"), nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(Match("c1"));
+        service.TickForTesting(kNow);
+        EXPECT_EQ(service.Snapshot().state, SummaryService::Benchmarks::State::Collecting);
+    }
+}

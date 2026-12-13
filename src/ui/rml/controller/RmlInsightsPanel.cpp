@@ -14,6 +14,7 @@
 #include "core/pro/EntitlementService.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/api/RemoteConfig.hpp"
+#include "network/telemetry/SummaryService.hpp"
 #include "pro/ProInputs.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
@@ -103,9 +104,32 @@ void RmlUiController::ApplyProResult(const ProJobResult& result) {
     pro.SetWrapped(result.wrapped, result.playlistNames);
 }
 
+void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) {
+    if (!m_state || !m_state->summaries || m_insights.model.CurrentTab() != InsightsView::Tab::Playstyle) return;
+    const int64_t now = SteadyNowMs();
+    if (now - m_proCompareAtMs < 1000) return;
+    m_proCompareAtMs = now;
+    const auto bench = m_state->summaries->Snapshot();
+    ProComparisonInput in;
+    in.state = static_cast<ProComparisonInput::State>(bench.state);
+    in.playlist = bench.playlist == 10 ? "1v1" : bench.playlist == 11 ? "2v2"
+                                             : bench.playlist == 13   ? "3v3"
+                                                                      : "";
+    in.rankGroup = bench.rankGroup;
+    for (const auto& [key, p] : bench.metrics)
+        in.percentiles[key] = {p.p5, p.p10, p.p25, p.p50, p.p75, p.p90, p.p95};
+    in.yours = bench.yours;
+    in.pro = entitlement.IsPro();
+    in.offerEnabled = entitlement.offerEnabled;
+    in.optedIn = m_config.optin_summaries;
+    m_insights.model.Pro().SetComparison(in);
+    m_renderDirty = true;
+}
+
 void RmlUiController::RefreshPro(bool force) {
     auto& pro = m_insights.model.Pro();
     const auto entitlement = m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{};
+    RefreshComparison(entitlement);
     const auto mode = ProInsightsView::ModeFor(entitlement, ProEngine::Available());
     if (pro.SetMode(mode)) {
         force = true;
@@ -382,6 +406,11 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         m_renderDirty = true;
     } else if (action == "pro-open-pricing") {
         OpenProPricing();
+    } else if (action == "optin-enable") {
+        Config::Update([](ConfigData& c) { c.optin_summaries = true; });
+        m_config = Config::Read();
+        m_proCompareAtMs = 0;
+        ShowToast("Match summary sharing is on. Turn it off any time in Settings > Data.");
     } else if (action == "pro-refresh") {
         if (m_state && m_state->entitlements) m_state->entitlements->RequestRefresh();
         ShowToast("Checking your Pro status...");
