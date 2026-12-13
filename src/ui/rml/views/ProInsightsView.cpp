@@ -167,7 +167,7 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
         message = "Your first match summaries upload shortly. Comparisons appear after that.";
     } else if (in.state == State::NeedsSharing && (in.pro || in.offerEnabled)) {
         mode = "share";
-        message = "Share anonymous match summaries to see how your boost, speed and kickoffs compare with " + bucket + ".";
+        message = "Share match summaries (no names or player IDs) to see how your boost, speed and kickoffs compare with " + bucket + ".";
     }
     const std::string title = "How you compare: " + bucket;
     if (rows != m_compareRows) {
