@@ -11,6 +11,7 @@
 #include "utils/ShutdownJoin.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <ctime>
 #include <deque>
@@ -49,7 +50,7 @@ struct SummaryService::State {
     std::function<int64_t()> clock = [] { return static_cast<int64_t>(std::time(nullptr)); };
     mutable std::mutex mutex;
     std::condition_variable cv;
-    bool stop = false;
+    std::atomic<bool> stop{false};
     bool wake = false;
 
     std::deque<Queued> queue;
@@ -68,10 +69,12 @@ struct SummaryService::State {
         if (!j.is_object()) return;
         for (const auto& q : j.value("queue", nlohmann::json::array()))
             if (q.is_object() && q.contains("m") && q["m"].is_object()) queue.push_back({q.value("at", int64_t{0}), q["m"]});
-        for (const auto& [key, list] : j.value("recent", nlohmann::json::object()).items())
-            if (list.is_array())
-                for (const auto& s : list)
-                    recent[std::atoi(key.c_str())].push_back(s);
+        if (const auto it = j.find("recent"); it != j.end() && it->is_object()) {
+            for (const auto& [key, list] : it->items())
+                if (list.is_array())
+                    for (const auto& s : list)
+                        recent[std::atoi(key.c_str())].push_back(s);
+        }
         bucketPlaylist = j.value("bucket_playlist", -1);
         bucketRank = j.value("bucket_rank", std::string{});
     }
@@ -109,7 +112,7 @@ struct SummaryService::State {
         OmniNet::Request request;
         request.op = OmniNet::Op::Summaries;
         request.payload = nlohmann::json{{"v", 1}, {"install", config.optin_install_id}, {"matches", batch}}.dump();
-        request.shouldAbort = [this] { return stop; };
+        request.shouldAbort = [this] { return stop.load(); };
         const auto response = OmniNet::Send(request);
         std::lock_guard lock(mutex);
         if (response.transportError != 0 || response.status == 429 || response.status >= 500) {
@@ -157,7 +160,7 @@ struct SummaryService::State {
         request.query["playlist"] = std::to_string(playlist);
         request.query["rank_group"] = rank;
         if (config.optin_summaries && config.optin_install_id.size() == 32) request.query["install"] = config.optin_install_id;
-        request.shouldAbort = [this] { return stop; };
+        request.shouldAbort = [this] { return stop.load(); };
         OmniNet::Response response;
         if (account && account->IsSignedIn(config)) {
             const auto auth = account->SendAuthenticated(request, AccountClient::AuthenticatedRequestPolicy::Benchmarks);

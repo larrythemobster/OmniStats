@@ -219,6 +219,9 @@ namespace {
         }
         SummaryService reloaded(store, nullptr, nullptr, nullptr);
         EXPECT_EQ(reloaded.PendingForTesting(), 2u);
+        const auto averages = reloaded.Snapshot().yours;
+        EXPECT_DOUBLE_EQ(averages.at("zero_boost_share"), 0.1);
+        EXPECT_DOUBLE_EQ(averages.at("kickoff_possession_won_rate"), 1.0 / 3.0);
         server.summaryStatus = 503;
         reloaded.TickForTesting(kNow);
         EXPECT_EQ(reloaded.PendingForTesting(), 1u);
