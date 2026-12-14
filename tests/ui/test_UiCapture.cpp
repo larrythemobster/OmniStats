@@ -245,6 +245,85 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }
 
+TEST(UiCapture, EmitGuideScreenshots) {
+    const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR");
+    if (!dir || !*dir) GTEST_SKIP() << "Set OMNISTATS_CAPTURE_DIR to export guide images.";
+    std::filesystem::create_directories(dir);
+    WarpCaptureDevice warp;
+    if (!warp.Create(1440, 900)) GTEST_SKIP() << "WARP not available.";
+
+    Storage::InitializeEnvironment();
+    const ConfigData original = Config::Read();
+    const auto capturePanel = [&](bool wizard) {
+        Config::Update([&](ConfigData& c) {
+            c = ConfigData{};
+            c.onboarding_completed = !wizard;
+            c.account_link_prompt_shown = true;
+            c.optin_prompt_shown = true;
+            c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+            c.terms_accepted_version = Config::CurrentTermsVersion;
+            c.show_running_indicator = false;
+        },
+                       true);
+        auto state = std::make_shared<UiState>();
+        state->ui.showMenu = !wizard;
+        state->status->statsApiChecked = wizard;
+        RmlUiController controller(state, nullptr);
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1440, 900, 1.0f));
+        auto* context = Rml::GetContext("omnistats");
+        ASSERT_NE(context, nullptr);
+        const auto find = [&](const char* selector) -> Rml::Element* {
+            controller.Update(Config::Read(), false);
+            controller.Render();
+            for (int i = 0; i < context->GetNumDocuments(); ++i) {
+                auto* element = context->GetDocument(i)->QuerySelector(selector);
+                if (element && element->IsVisible()) return element;
+            }
+            return nullptr;
+        };
+        const auto capture = [&](const char* file) {
+            const float clear[4] = {};
+            warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+            warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+            controller.Render();
+            std::string error;
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1440, 900, 0.0f,
+                                                                (std::filesystem::path(dir) / file).wstring(), error))
+                << error;
+        };
+        if (wizard) {
+            auto* next = find("[data-action='onboarding-next']");
+            ASSERT_NE(next, nullptr);
+            next->DispatchEvent("click", {});
+            ASSERT_NE(find("[data-action='onboarding-layout']"), nullptr);
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* window = find(".wizard-window");
+                return window && window->GetProperty<float>("opacity") == 1.0f;
+            }));
+            capture("setup-wizard.png");
+        } else {
+            const auto settings = [&](int page, const char* control, const char* file) {
+                const auto selector = "[data-action='settings-page'][data-page='" + std::to_string(page) + "']";
+                auto* button = find(selector.c_str());
+                ASSERT_NE(button, nullptr);
+                button->DispatchEvent("click", {});
+                ASSERT_NE(find(control), nullptr);
+                capture(file);
+            };
+            settings(5, "[data-setting='optin_summaries']", "privacy-settings.png");
+            settings(8, "[data-setting='graph_default_lifetime']", "rank-settings.png");
+            settings(9, "[data-setting='auto_save_replays']", "replay-settings.png");
+            settings(6, "[data-action='toggle-card-details']", "card-settings.png");
+            settings(3, "[data-action='capture-bind']", "controls.png");
+            settings(7, "[data-setting='reset_session_on_close']", "sessions.png");
+            settings(0, "[data-setting='display_mode']", "display-mode.png");
+        }
+    };
+    capturePanel(true);
+    capturePanel(false);
+    Config::Update([&](ConfigData& c) { c = original; }, true);
+}
+
 static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
