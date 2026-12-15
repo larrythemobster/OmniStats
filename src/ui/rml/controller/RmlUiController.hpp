@@ -340,7 +340,10 @@ class RmlUiController final : public Rml::EventListener {
     void ObserveHistoryPage(bool refreshView = false);
     void ObserveHistoryDetail(bool refreshView = false);
     void OpenHistoryDetail(int64_t matchId, const std::string& matchGuid = "");
-    void ExportRecapPng();
+    Rml::Element* CaptureCard();
+    void BeginCardCapture();
+    void EndCardCapture();
+    void ExportCard();
     void ShowOnboarding();
     void FinishOnboarding();
     void RefreshOnboarding();
@@ -416,6 +419,7 @@ class RmlUiController final : public Rml::EventListener {
     bool m_historyDeleteInProgress = false;
     std::string m_lastOnboardingIdentityRml;
     bool m_recapCapturePending = false;
+    float m_cardCaptureScrollTop = 0.0f;
 
     ConfigData m_config;
     RmlRenderSnapshot m_snap;

@@ -10,6 +10,9 @@ class RmlSystemInterfaceWin32 final : public Rml::SystemInterface {
     void SetWindow(HWND window) {
         m_window = window;
     }
+    HWND Window() const {
+        return m_window;
+    }
     double GetElapsedTime() override;
     void JoinPath(Rml::String& translatedPath, const Rml::String& documentPath, const Rml::String& path) override;
     void SetMouseCursor(const Rml::String& cursorName) override;

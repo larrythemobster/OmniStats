@@ -382,6 +382,58 @@ TEST_F(RmlUiControllerStateTest, SeasonTabRendersSummaryRewardAndPreviousSeason)
     EXPECT_TRUE(!previousReward || !previousReward->IsVisible());
 }
 
+TEST_F(RmlUiControllerStateTest, SeasonCardCaptureShowsTheWholeCardWhenScrolledAway) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    std::vector<SeasonSummary> summaries;
+    for (int season = 20; season > 8; --season) {
+        SeasonSummary summary;
+        const int64_t start = 1'700'000'000 - static_cast<int64_t>(20 - season) * 7'000'000;
+        summary.season = {season, start, start + 6'900'000, "rocket_league"};
+        summary.wins = 6;
+        summary.losses = 4;
+        summary.winRate = 0.6;
+        summary.playlists["2v2"] = {6, 4, 20};
+        summaries.push_back(summary);
+    }
+    ShowSeason(controller, summaries, {}, 1'705'000'000);
+    controller.Render();
+    auto* doc = InsightsDocument(controller);
+    ASSERT_NE(doc, nullptr);
+    auto* body = doc->GetElementById("season-body");
+    auto* card = doc->GetElementById("season-card");
+    ASSERT_NE(body, nullptr);
+    ASSERT_NE(card, nullptr);
+    ASSERT_GT(body->GetScrollHeight(), body->GetClientHeight());
+    body->SetScrollTop(body->GetScrollHeight());
+    RmlContext(controller)->Update();
+    const float scrolled = body->GetScrollTop();
+    ASSERT_GT(scrolled, 0.0f);
+
+    ASSERT_TRUE(ViewAction(controller, "season-export"));
+    ASSERT_TRUE(CardCapturePending(controller));
+    RmlContext(controller)->Update();
+    const auto offset = card->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = card->GetBox().GetSize(Rml::BoxArea::Border);
+    EXPECT_GE(offset.y, 0.0f);
+    EXPECT_LE(offset.y + size.y, 800.0f);
+    auto* header = doc->QuerySelector(".view-header");
+    auto* actions = doc->QuerySelector("#season-body .view-actions");
+    ASSERT_NE(header, nullptr);
+    ASSERT_NE(actions, nullptr);
+    EXPECT_FALSE(header->IsVisible());
+    EXPECT_FALSE(actions->IsVisible());
+
+    FinishCardCapture(controller);
+    RmlContext(controller)->Update();
+    EXPECT_TRUE(header->IsVisible());
+    EXPECT_TRUE(actions->IsVisible());
+    EXPECT_FLOAT_EQ(body->GetScrollTop(), scrolled);
+}
+
 TEST_F(RmlUiControllerStateTest, SeasonTabRefreshesRewardsWithoutReloadingSummaries) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

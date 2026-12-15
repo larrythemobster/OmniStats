@@ -351,6 +351,14 @@ class RmlUiControllerStateTest : public ::testing::Test {
     const InsightsView& InsightsModel(const RmlUiController& controller) const {
         return controller.m_insights.model;
     }
+    bool CardCapturePending(const RmlUiController& controller) const {
+        return controller.m_recapCapturePending;
+    }
+    // Ends the capture layout without touching the system clipboard.
+    void FinishCardCapture(RmlUiController& controller) {
+        controller.m_recapCapturePending = false;
+        controller.EndCardCapture();
+    }
     void RefreshSeasonAt(RmlUiController& controller, int64_t now, bool force = false) {
         controller.RefreshInsightsSeason(force, now);
     }

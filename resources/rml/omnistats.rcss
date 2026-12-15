@@ -1328,6 +1328,9 @@ body.view-document { pointer-events: none; }
     border-radius: 12dp;
     overflow: hidden;
 }
+.view-window.card-capture { height: auto; max-height: none; }
+.view-window.card-capture .view-body { overflow: visible; }
+.view-window.card-capture .capture-hidden { display: none; }
 .view-header {
     flex-shrink: 0;
     min-height: 58dp;
