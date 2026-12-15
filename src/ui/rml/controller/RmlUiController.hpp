@@ -298,6 +298,8 @@ class RmlUiController final : public Rml::EventListener {
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);
+    std::shared_ptr<const SeasonSummary> SelectedWrappedSeason();
+    void CopySeasonCard();
     void ShareSeasonWrapped();
     bool RefreshHistorySeasonOptions(bool force);
 
@@ -340,10 +342,7 @@ class RmlUiController final : public Rml::EventListener {
     void ObserveHistoryPage(bool refreshView = false);
     void ObserveHistoryDetail(bool refreshView = false);
     void OpenHistoryDetail(int64_t matchId, const std::string& matchGuid = "");
-    Rml::Element* CaptureCard();
-    void BeginCardCapture();
-    void EndCardCapture();
-    void ExportCard();
+    void ExportRecapPng();
     void ShowOnboarding();
     void FinishOnboarding();
     void RefreshOnboarding();
@@ -419,7 +418,6 @@ class RmlUiController final : public Rml::EventListener {
     bool m_historyDeleteInProgress = false;
     std::string m_lastOnboardingIdentityRml;
     bool m_recapCapturePending = false;
-    float m_cardCaptureScrollTop = 0.0f;
 
     ConfigData m_config;
     RmlRenderSnapshot m_snap;

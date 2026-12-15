@@ -357,7 +357,7 @@ namespace database::repository {
         return result;
     }
 
-    std::string SeasonRepository::GetWrappedUrl(sqlite::Connection& db, const std::string& primaryId, const SeasonSummary& summary) {
+    std::optional<OmniStats::SeasonWrapped::Payload> SeasonRepository::GetWrappedPayload(sqlite::Connection& db, const std::string& primaryId, const SeasonSummary& summary) {
         if (!db.IsOpen() || primaryId.empty() || !summary.hasMatches) return {};
         namespace Wrapped = OmniStats::SeasonWrapped;
         std::optional<sqlite::Transaction> tx;
@@ -412,7 +412,7 @@ namespace database::repository {
             }
         }
         auto payload = std::move(totals).Finish();
-        if (payload.matches == 0) return {};
+        if (payload.matches == 0) return std::nullopt;
         payload.season = summary.season.season;
         payload.name = std::move(name);
 
@@ -461,7 +461,7 @@ namespace database::repository {
                 payload.teammate = Wrapped::Teammate{teammates.Get<std::string>(0), teammates.Get<int>(1), teammates.Get<int>(2)};
         }
         if (tx) tx->Commit();
-        return Wrapped::BuildUrl(payload);
+        return payload;
     }
 
 } // namespace database::repository

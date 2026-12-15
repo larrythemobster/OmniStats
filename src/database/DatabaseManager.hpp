@@ -12,6 +12,7 @@ class SummaryService;
 #include "StatsReadTypes.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/SeasonCalendar.hpp"
+#include "core/game/SeasonWrapped.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "core/state/SessionTypes.hpp"
@@ -198,7 +199,7 @@ class DatabaseManager {
 
     bool UpsertSeasons(const std::vector<SeasonRecord>& seasons);
     std::vector<SeasonRecord> GetSeasons();
-    std::string GetSeasonWrappedUrl(const std::string& primaryId, const SeasonSummary& summary);
+    std::optional<OmniStats::SeasonWrapped::Payload> GetSeasonWrappedPayload(const std::string& primaryId, const SeasonSummary& summary);
     bool ObserveRankedSeason(const std::string& primaryId, const std::string& playlistKey, int matchesPlayed, int64_t observedAt);
     bool SaveTrackedAccountRewards(const std::string& primaryId, int season, int level, int wins, int64_t observedAt);
     std::optional<TrackedAccountReward> GetTrackedAccountRewards(const std::string& primaryId, int season);

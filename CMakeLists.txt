@@ -297,6 +297,8 @@ omnistats_add_layer_library(omnistats_ui
         d3dcompiler.lib
         dxgi.lib
         dcomp.lib
+        d2d1.lib
+        dwrite.lib
         gdiplus.lib
         windowscodecs.lib
         comdlg32.lib

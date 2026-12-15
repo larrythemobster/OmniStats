@@ -57,7 +57,9 @@ namespace {
         const auto seasons = SeasonRepository::GetSeasonSummaries(conn, kAccount);
         ASSERT_EQ(seasons.size(), 2u);
         const auto& prior = seasons.back();
-        const auto url = SeasonRepository::GetWrappedUrl(conn, kAccount, prior);
+        const auto payload = SeasonRepository::GetWrappedPayload(conn, kAccount, prior);
+        ASSERT_TRUE(payload);
+        const auto url = OmniStats::SeasonWrapped::BuildUrl(*payload);
         ASSERT_TRUE(url.starts_with(OmniStats::SeasonWrapped::kWrappedUrl));
         const auto json = nlohmann::json::parse(OmniStats::MatchCard::Base64UrlDecode(
             std::string_view(url).substr(OmniStats::SeasonWrapped::kWrappedUrl.size())));
@@ -78,7 +80,7 @@ namespace {
         EXPECT_EQ(json["p"][1]["pl"], "1v1");
         EXPECT_EQ(json["p"][1]["pk"], 1104);
         EXPECT_EQ(json["bt"], nlohmann::json({{"n", "Winner"}, {"w", 7}, {"g", 11}}));
-        EXPECT_TRUE(SeasonRepository::GetWrappedUrl(conn, "Steam|absent", prior).empty());
+        EXPECT_FALSE(SeasonRepository::GetWrappedPayload(conn, "Steam|absent", prior));
     }
 
     TEST(SeasonWrappedRepositoryTest, LeavesUnplayedSeasonsUnshareable) {
@@ -88,6 +90,6 @@ namespace {
         ASSERT_TRUE(SeasonRepository::UpsertSeasons(conn, {{24, 1700000000, 1700399999, "official"}}));
         const auto seasons = SeasonRepository::GetSeasonSummaries(conn, kAccount);
         ASSERT_EQ(seasons.size(), 1u);
-        EXPECT_TRUE(SeasonRepository::GetWrappedUrl(conn, kAccount, seasons.front()).empty());
+        EXPECT_FALSE(SeasonRepository::GetWrappedPayload(conn, kAccount, seasons.front()));
     }
 }

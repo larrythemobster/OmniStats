@@ -311,11 +311,8 @@ void RmlUiController::Render() {
     m_renderInterface.BeginFrame();
     m_context->Render();
     m_renderInterface.EndFrame();
+    if (m_recapCapturePending) ExportRecapPng();
     m_renderDirty = false;
-    if (m_recapCapturePending) {
-        ExportCard();
-        m_renderDirty = true;
-    }
 }
 
 bool RmlUiController::ShouldRender() const {

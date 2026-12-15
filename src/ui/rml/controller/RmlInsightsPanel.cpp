@@ -10,6 +10,7 @@
 #include <shellapi.h>
 
 #include <ctime>
+#include <span>
 
 #include "core/pro/EntitlementService.hpp"
 #include "database/DatabaseManager.hpp"
@@ -17,6 +18,7 @@
 #include "network/telemetry/SummaryService.hpp"
 #include "pro/ProInputs.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
+#include "ui/WrappedCardImage.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
@@ -231,7 +233,7 @@ void RmlUiController::HideInsights() {
     m_seasonRecapSelection = 0;
     m_sessionRecapDismissAtMs.reset();
     m_insightsShowsEndedSession = false;
-    if (std::exchange(m_recapCapturePending, false)) EndCardCapture();
+    m_recapCapturePending = false;
     m_renderDirty = true;
 }
 
@@ -298,75 +300,17 @@ void RmlUiController::RefreshInsights(bool force) {
     m_renderDirty = true;
 }
 
-Rml::Element* RmlUiController::CaptureCard() {
-    const bool season = m_insights.model.CurrentTab() == InsightsView::Tab::Season;
-    return m_insights.Document() && m_insights.IsVisible() ? m_insights.Document()->GetElementById(season ? "season-card" : "recap-card") : nullptr;
-}
-
-// The card can be scrolled out of view or taller than the window, so the
-// capture frame lays out the card alone in an unclipped window.
-void RmlUiController::BeginCardCapture() {
-    Rml::Element* node = CaptureCard();
-    if (!node) return;
-    while (Rml::Element* parent = node->GetParentNode()) {
-        if (node->IsClassSet("view-body")) m_cardCaptureScrollTop = node->GetScrollTop();
-        if (node->IsClassSet("view-window")) {
-            node->SetClass("card-capture", true);
-            m_recapCapturePending = true;
-            m_renderDirty = true;
-            return;
-        }
-        for (int i = 0; i < parent->GetNumChildren(); ++i) {
-            if (Rml::Element* sibling = parent->GetChild(i); sibling != node) sibling->SetClass("capture-hidden", true);
-        }
-        node = parent;
-    }
-    EndCardCapture();
-}
-
-void RmlUiController::EndCardCapture() {
-    auto* document = m_insights.Document();
-    if (!document) return;
-    Rml::ElementList hidden;
-    document->GetElementsByClassName(hidden, "capture-hidden");
-    for (auto* element : hidden)
-        element->SetClass("capture-hidden", false);
-    if (auto* window = document->QuerySelector(".view-window.card-capture")) window->SetClass("card-capture", false);
-    if (Rml::Element* card = CaptureCard()) {
-        m_context->Update();
-        for (Rml::Element* node = card; node; node = node->GetParentNode()) {
-            if (!node->IsClassSet("view-body")) continue;
-            node->SetScrollTop(m_cardCaptureScrollTop);
-            break;
-        }
-    }
-}
-
-void RmlUiController::ExportCard() {
+void RmlUiController::ExportRecapPng() {
     m_recapCapturePending = false;
-    const bool season = m_insights.model.CurrentTab() == InsightsView::Tab::Season;
-    Rml::Element* card = CaptureCard();
-    RmlCapture::Image image;
-    std::string error = "The card isn't open.";
-    bool captured = false;
-    if (card && m_d3dContext) {
-        const Rml::Vector2f offset = card->GetAbsoluteOffset(Rml::BoxArea::Border);
-        const Rml::Vector2f size = card->GetBox().GetSize(Rml::BoxArea::Border);
-        captured = RmlCapture::ReadBoundRenderTargetRegion(m_d3dContext, static_cast<int>(std::floor(offset.x)), static_cast<int>(std::floor(offset.y)),
-                                                           static_cast<int>(std::ceil(size.x)), static_cast<int>(std::ceil(size.y)),
-                                                           card->GetComputedValues().border_top_left_radius(), image, error);
-    }
-    EndCardCapture();
+    Rml::Element* card = m_insights.Document() && m_insights.IsVisible() ? m_insights.Document()->GetElementById("recap-card") : nullptr;
     if (!card || !m_d3dContext) return;
-    if (season) {
-        if (captured && RmlCapture::CopyToClipboard(m_systemInterface.Window(), image, error))
-            ShowToast("Copied the season card to the clipboard.");
-        else
-            ShowToast("Couldn't copy the season card: " + error, true);
-        return;
-    }
+    const Rml::Vector2f offset = card->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const Rml::Vector2f size = card->GetBox().GetSize(Rml::BoxArea::Border);
     const std::wstring path = RmlCapture::NewPicturePath(L"OmniStats-recap");
-    if (!captured || !RmlCapture::SavePng(image, path, error)) {
+    std::string error;
+    if (!RmlCapture::SaveBoundRenderTargetRegion(m_d3dContext, static_cast<int>(std::floor(offset.x)), static_cast<int>(std::floor(offset.y)),
+                                                 static_cast<int>(std::ceil(size.x)), static_cast<int>(std::ceil(size.y)),
+                                                 card->GetComputedValues().border_top_left_radius(), path, error)) {
         ShowToast("Could not save the recap: " + error, true);
         return;
     }
@@ -375,20 +319,47 @@ void RmlUiController::ExportCard() {
     ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
-void RmlUiController::ShareSeasonWrapped() {
+std::shared_ptr<const SeasonSummary> RmlUiController::SelectedWrappedSeason() {
     const int id = m_insights.model.WrappedSeason();
-    const std::string account = EffectivePrimaryId();
-    if (id <= 0 || account.empty() || !m_dbManager) return;
+    if (id <= 0 || !m_dbManager) return nullptr;
     auto snapshot = RefreshSeasonSummaries().value;
     if (!snapshot) {
         ShowToast("Season data is still loading.", true);
-        return;
+        return nullptr;
     }
     const auto selected = std::find_if(snapshot->begin(), snapshot->end(), [id](const auto& row) { return row.season.season == id; });
-    if (selected == snapshot->end() || !selected->hasMatches) return;
-    auto season = std::shared_ptr<const SeasonSummary>(std::move(snapshot), &*selected);
+    if (selected == snapshot->end() || !selected->hasMatches) return nullptr;
+    return std::shared_ptr<const SeasonSummary>(std::move(snapshot), &*selected);
+}
+
+void RmlUiController::CopySeasonCard() {
+    const std::string account = EffectivePrimaryId();
+    auto season = account.empty() ? nullptr : SelectedWrappedSeason();
+    if (!season) return;
+    const auto embedded = RmlUiDetail::EmbeddedResource("FONT_DISPLAY_REGULAR");
+    auto fontFile = embedded.empty() ? RmlUiDetail::ReadFontFile("RussoOne-Regular.ttf") : std::vector<Rml::byte>{};
+    StartBackgroundTask("Preparing season card...", [this, db = m_dbManager, account, season = std::move(season), embedded, fontFile = std::move(fontFile)](std::stop_token) -> std::function<void()> {
+        const auto font = embedded.empty() ? std::span<const unsigned char>(fontFile) : std::span<const unsigned char>(embedded.data(), embedded.size());
+        auto image = std::make_shared<RmlCapture::Image>();
+        std::string error = "This season has no games.";
+        const auto payload = db->GetSeasonWrappedPayload(account, *season);
+        const bool rendered = payload && WrappedCardImage::Render(*payload, font, *image, error);
+        return [this, rendered, image, error = std::move(error)]() mutable {
+            if (rendered && RmlCapture::CopyToClipboard(m_systemInterface.Window(), *image, error))
+                ShowToast("Copied the season card to the clipboard.");
+            else
+                ShowToast("Couldn't copy the season card: " + error, true);
+        };
+    });
+}
+
+void RmlUiController::ShareSeasonWrapped() {
+    const std::string account = EffectivePrimaryId();
+    auto season = account.empty() ? nullptr : SelectedWrappedSeason();
+    if (!season) return;
     StartBackgroundTask("Preparing Season Wrapped...", [this, db = m_dbManager, account, season = std::move(season)](std::stop_token) -> std::function<void()> {
-        auto url = db->GetSeasonWrappedUrl(account, *season);
+        const auto payload = db->GetSeasonWrappedPayload(account, *season);
+        auto url = payload ? OmniStats::SeasonWrapped::BuildUrl(*payload) : std::string{};
         return [this, url = std::move(url)] {
             if (url.empty()) {
                 ShowToast("Couldn't create a Season Wrapped link.", true);
@@ -424,8 +395,11 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         if (playlist.empty() && target) playlist = target->GetInnerRML().c_str();
         m_insights.model.SetTrendPlaylistFilter(playlist);
         m_renderDirty = true;
-    } else if (action == "recap-export" || action == "season-export") {
-        BeginCardCapture();
+    } else if (action == "recap-export") {
+        m_recapCapturePending = true;
+        m_renderDirty = true;
+    } else if (action == "season-export") {
+        CopySeasonCard();
     } else if (action == "season-share-wrapped") {
         ShareSeasonWrapped();
     } else if (action == "season-select") {
