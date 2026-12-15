@@ -224,6 +224,7 @@ bool InsightsView::Create(Rml::Context* context) {
     }
     constructor.RegisterArray<std::vector<SeasonPlaylistRow>>();
     if (auto row = constructor.RegisterStruct<SeasonPreviousRow>()) {
+        row.RegisterMember("season", &SeasonPreviousRow::season);
         row.RegisterMember("name", &SeasonPreviousRow::name);
         row.RegisterMember("dates", &SeasonPreviousRow::dates);
         row.RegisterMember("games", &SeasonPreviousRow::games);
@@ -238,6 +239,10 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("season_reward_earned_available", &m_seasonRewardEarnedAvailable);
     constructor.Bind("season_has_games", &m_seasonHasGames);
     constructor.Bind("wrapped_season", &m_wrappedSeason);
+    constructor.Bind("season_viewing_past", &m_seasonViewingPast);
+    constructor.Bind("season_older", &m_seasonOlder);
+    constructor.Bind("season_newer", &m_seasonNewer);
+    constructor.Bind("season_history_filter", &m_seasonHistoryFilter);
     constructor.Bind("season_title", &m_seasonTitle);
     constructor.Bind("season_dates", &m_seasonDates);
     constructor.Bind("season_countdown", &m_seasonCountdown);
@@ -321,26 +326,42 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
     m_seasonAvailable = false;
     m_seasonHasGames = false;
     m_wrappedSeason = 0;
+    m_seasonViewingPast = false;
+    m_seasonOlder = 0;
+    m_seasonNewer = 0;
+    m_seasonHistoryFilter.clear();
     m_seasonRewardAvailable = false;
     m_seasonRewardEarnedAvailable = false;
     m_seasonPlaylists.clear();
     m_seasonMmrTooltip.clear();
     m_seasonPrevious.clear();
-    auto selected = std::find_if(summaries.begin(), summaries.end(), [now, selectedSeason](const auto& summary) {
-        return selectedSeason > 0 ? summary.season.season == selectedSeason : summary.season.startsAt <= now;
-    });
+    // Summaries are sorted newest first, so the first started season is the current one.
+    const auto current = std::find_if(summaries.begin(), summaries.end(), [now](const auto& summary) { return summary.season.startsAt <= now; });
+    const auto selected = selectedSeason > 0 ? std::find_if(summaries.begin(), summaries.end(), [selectedSeason](const auto& summary) {
+        return summary.season.season == selectedSeason;
+    })
+                                             : current;
     if (selected != summaries.end()) {
         const auto& season = *selected;
         m_seasonHasGames = season.wins + season.losses > 0;
         if (season.hasMatches) m_wrappedSeason = season.season.season;
+        m_seasonViewingPast = current != summaries.end() && selected > current;
+        if (std::next(selected) != summaries.end()) m_seasonOlder = std::next(selected)->season.season;
+        if (m_seasonViewingPast) m_seasonNewer = std::prev(selected)->season.season;
+        if (selected == current)
+            m_seasonHistoryFilter = "this_season";
+        else if (m_seasonViewingPast && season.season.season == current->season.season - 1)
+            m_seasonHistoryFilter = "last_season";
         m_seasonAvailable = true;
         m_seasonTitle = "SEASON " + std::to_string(season.season.season);
         m_seasonStart = ShortDate(season.season.startsAt);
         m_seasonEnd = LocalDate(season.season.endsAt);
         const int64_t duration = std::max<int64_t>(1, season.season.endsAt - season.season.startsAt);
         const int64_t elapsed = std::clamp<int64_t>(now - season.season.startsAt, 0, duration);
-        m_seasonDates = "Started " + ShortDate(season.season.startsAt) + " · day " +
-                        std::to_string(elapsed / 86400 + 1) + " of " + std::to_string((duration + 86399) / 86400);
+        const bool ended = season.season.endsAt > season.season.startsAt && now >= season.season.endsAt;
+        const std::string days = std::to_string((duration + 86399) / 86400);
+        m_seasonDates = "Started " + ShortDate(season.season.startsAt) +
+                        (ended ? " · ran " + days + " days" : " · day " + std::to_string(elapsed / 86400 + 1) + " of " + days);
         const int64_t left = std::max<int64_t>(0, season.season.endsAt - now);
         m_seasonCountdown = left ? std::to_string(left / 86400) + "d " + std::to_string((left % 86400) / 3600) + "h" : "Season ended";
         m_seasonSource = season.season.source == "rocket_league" ? "Rocket League" : season.season.source == "observed" ? "Observed"
@@ -379,7 +400,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         }
         for (auto it = std::next(selected); it != summaries.end(); ++it) {
             const int games = it->wins + it->losses;
-            m_seasonPrevious.push_back({"Season " + std::to_string(it->season.season),
+            m_seasonPrevious.push_back({it->season.season, "Season " + std::to_string(it->season.season),
                                         ShortDate(it->season.startsAt) + " - " + ShortDate(it->season.endsAt),
                                         std::to_string(games), Percent(static_cast<float>(it->winRate)),
                                         it->peakMmr > 0 ? it->peakRank : "",
@@ -387,8 +408,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
                                         it->peakMmr > 0 ? (it->peakRank.empty() ? "" : " · ") + std::to_string(it->peakMmr) : "-"});
         }
     }
-    Dirty("wrapped_season");
-    for (const char* name : {"season_available", "season_has_games", "season_reward_available", "season_reward_earned_available", "season_title", "season_dates", "season_start", "season_end",
+    for (const char* name : {"wrapped_season", "season_viewing_past", "season_older", "season_newer", "season_history_filter", "season_available", "season_has_games", "season_reward_available", "season_reward_earned_available", "season_title", "season_dates", "season_start", "season_end",
                              "season_countdown", "season_source", "season_progress", "season_wins", "season_losses",
                              "season_games", "season_rate", "season_mmr", "season_mmr_tooltip", "season_peak", "season_peak_rank", "season_peak_color", "season_reward_next",
                              "season_reward_wins", "season_reward_earned", "season_reward_width", "season_playlists",

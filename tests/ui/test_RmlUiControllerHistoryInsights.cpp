@@ -473,6 +473,89 @@ TEST_F(RmlUiControllerStateTest, SeasonCalendarChangesUpdateTheChipAndOpenHistor
     EXPECT_EQ(HistoryModel(controller).BuildQuery(0, 1, now).fromUnix, now - 1800);
 }
 
+TEST_F(RmlUiControllerStateTest, SeasonTabOpensEndedSeasonsAndTheirWrapped) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    constexpr int64_t kDay = 86400;
+    const auto now = static_cast<int64_t>(std::time(nullptr));
+    const std::string account = "Steam|season-wrapped-history";
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& game) { game.myPrimaryId = account; });
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(db->UpsertSeasons({{20, now - 3600, now + kDay * 30, "rocket_league"},
+                                   {19, now - kDay * 100, now - kDay * 10, "rocket_league"},
+                                   {18, now - kDay * 200, now - kDay * 110, "rocket_league"}}));
+    MatchSaveSnapshot match;
+    match.matchGuid = "season-18-match";
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 11;
+    match.myTeam = match.winnerTeam = 0;
+    match.validResult = true;
+    match.myPrimaryId = account;
+    match.endedAtUnixMs = (now - kDay * 150) * 1000;
+    match.roster[account] = PlayerData{.primaryId = account, .team = 0, .mmr = 1200};
+    db->SaveMatch(match);
+
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    OpenSeason(controller);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db->SeasonSummariesModel().Read().state == database::ReadState::Ready; }));
+    RefreshSeasonAt(controller, now, true);
+    auto* doc = InsightsDocument(controller);
+    ASSERT_NE(doc, nullptr);
+    const auto render = [&] {
+        controller.Render();
+        RmlContext(controller)->Update();
+    };
+    const auto visible = [&](const char* selector) {
+        auto* element = doc->QuerySelector(selector);
+        return element && element->IsVisible();
+    };
+    const auto cardHas = [&](const char* text) {
+        auto* card = doc->GetElementById("season-card");
+        return card && card->GetInnerRML().find(text) != std::string::npos;
+    };
+    render();
+    Rml::ElementList steps;
+    doc->QuerySelectorAll(steps, "#season-body .recap-stepper button");
+    ASSERT_EQ(steps.size(), 3u);
+    Rml::Element* back = steps[2];
+    const auto& model = InsightsModel(controller);
+    EXPECT_TRUE(cardHas("SEASON 20"));
+    EXPECT_EQ(model.WrappedSeason(), 0);
+    EXPECT_EQ(model.SeasonHistoryFilter(), "this_season");
+    EXPECT_FALSE(back->IsVisible());
+
+    Rml::ElementList rows;
+    doc->QuerySelectorAll(rows, ".past-row.item");
+    const auto row = std::find_if(rows.begin(), rows.end(), [](Rml::Element* e) { return e->GetAttribute<Rml::String>("data-season", "") == "18"; });
+    ASSERT_NE(row, rows.end());
+    Click(controller, *row);
+    render();
+    EXPECT_TRUE(cardHas("SEASON 18"));
+    EXPECT_TRUE(cardHas("ran 90 days"));
+    EXPECT_EQ(model.WrappedSeason(), 18);
+    EXPECT_EQ(model.SeasonHistoryFilter(), "");
+    EXPECT_TRUE(visible("[data-action='season-share-wrapped']"));
+    EXPECT_FALSE(visible("[data-action='season-history']"));
+    ViewAction(controller, "season-history");
+    EXPECT_FALSE(IsHistoryVisible(controller));
+
+    EXPECT_TRUE(back->IsVisible());
+    EXPECT_TRUE(steps[0]->HasAttribute("disabled"));
+    Click(controller, steps[1]);
+    render();
+    EXPECT_TRUE(cardHas("SEASON 19"));
+    EXPECT_EQ(model.WrappedSeason(), 0);
+    EXPECT_EQ(model.SeasonHistoryFilter(), "last_season");
+
+    Click(controller, back);
+    render();
+    EXPECT_TRUE(cardHas("SEASON 20"));
+    EXPECT_FALSE(back->IsVisible());
+}
+
 TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComparesWithPrevious) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

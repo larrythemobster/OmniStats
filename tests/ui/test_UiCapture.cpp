@@ -696,14 +696,16 @@ TEST(UiCapture, EmitInsightsSeasonScreenshot) {
     using namespace database::repository;
     database::sqlite::Connection conn(db->GetRawDb(), false);
     conn.Execute(R"(
-        INSERT INTO Seasons(season,starts_at,ends_at,source) VALUES(20,1700000000,1700400000,'official');
+        INSERT INTO Seasons(season,starts_at,ends_at,source) VALUES(20,1700000000,1700400000,'official'),(19,1692000000,1699990000,'official');
         INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,rating_generation,rating_owner,rating_order)
-        VALUES (101,datetime(1700200000,'unixepoch'),'DFH Stadium',1,'legacy-a',11,'2v2',NULL,NULL,NULL),
+        VALUES (100,datetime(1695000000,'unixepoch'),'Mannfield',0,'past-season',11,'2v2',NULL,NULL,NULL),
+               (101,datetime(1700200000,'unixepoch'),'DFH Stadium',1,'legacy-a',11,'2v2',NULL,NULL,NULL),
                (102,datetime(1700200300,'unixepoch'),'DFH Stadium',1,'legacy-b',11,'2v2',NULL,NULL,NULL),
                (103,datetime(1700200600,'unixepoch'),'DFH Stadium',1,'mixed-native',11,'2v2','mixed','Steam|capture_self',1),
                (104,datetime(1700300600,'unixepoch'),'DFH Stadium',1,'native-a',10,'1v1','native','Steam|capture_self',1);
         INSERT INTO MatchPlayers(id,match_id,primary_id,name,team,mmr)
-        VALUES (101,101,'Steam|capture_self','Local',0,1200),
+        VALUES (100,100,'Steam|capture_self','Local',0,1150),
+               (101,101,'Steam|capture_self','Local',0,1200),
                (102,102,'Steam|capture_self','Local',0,1225),
                (103,103,'Steam|capture_self','Local',0,0),
                (104,104,'Steam|capture_self','Local',0,0);
@@ -762,6 +764,21 @@ TEST(UiCapture, EmitInsightsSeasonScreenshot) {
     std::string error;
     EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
                                                         (outDir / "insights-season.png").wstring(), error))
+        << error;
+
+    auto* pastRow = find(".past-row.item[data-season='19']");
+    ASSERT_NE(pastRow, nullptr);
+    pastRow->DispatchEvent("click", {});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        auto* title = find(".season-number");
+        return title && title->GetInnerRML() == "SEASON 19";
+    }));
+    ASSERT_NE(find("[data-action='season-share-wrapped']"), nullptr);
+    warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+    warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+    controller.Render();
+    EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
+                                                        (outDir / "insights-season-past.png").wstring(), error))
         << error;
 }
 

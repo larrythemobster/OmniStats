@@ -131,6 +131,7 @@ struct SeasonPlaylistRow {
 };
 
 struct SeasonPreviousRow {
+    int season = 0;
     Rml::String name, dates, games, rate, peak_rank, peak_color, peak_mmr;
 };
 
@@ -175,9 +176,14 @@ class InsightsView {
                     const std::vector<MatchOutcome>& outcomes, const std::vector<MatchMmrContext>& mmrContext = {},
                     const std::vector<SessionRecap>& sessions = {},
                     const std::vector<AnalyticsMatchRow>& analyticsMatches = {});
+    // selectedSeason 0 shows the season in progress.
     void SetSeason(const std::vector<SeasonSummary>& summaries, const std::optional<TrackedAccounts::SeasonReward>& reward, int64_t now, int selectedSeason = 0);
     int WrappedSeason() const {
         return m_wrappedSeason;
+    }
+    // Match history date filter covering the shown season; empty when none does.
+    const Rml::String& SeasonHistoryFilter() const {
+        return m_seasonHistoryFilter;
     }
     void SetSessions(const std::vector<SessionRecap>& sessions);
     bool OpenSession(size_t index);
@@ -307,6 +313,10 @@ class InsightsView {
     bool m_seasonAvailable = false;
     bool m_seasonHasGames = false;
     int m_wrappedSeason = 0;
+    bool m_seasonViewingPast = false;
+    int m_seasonOlder = 0;
+    int m_seasonNewer = 0;
+    Rml::String m_seasonHistoryFilter;
     bool m_seasonRewardAvailable = false;
     bool m_seasonRewardEarnedAvailable = false;
     Rml::String m_seasonTitle, m_seasonDates, m_seasonCountdown, m_seasonSource, m_seasonProgress;

@@ -268,9 +268,15 @@
                 </div>
             </div>
 
-            <div class="view-body" data-if="tab == 'season'">
+            <div id="season-body" class="view-body" data-if="tab == 'season'">
                 <div class="muted view-empty" data-if="!season_available">Season dates unavailable</div>
                 <div data-if="season_available">
+                    <div class="row gap-sm recap-stepper" data-if="season_older > 0 || season_newer > 0">
+                        <button class="ghost compact" data-action="season-select" data-attr-data-season="season_older" data-attrif-disabled="season_older == 0">&#x2039;</button>
+                        <button class="ghost compact" data-action="season-select" data-attr-data-season="season_newer" data-attrif-disabled="season_newer == 0">&#x203A;</button>
+                        <div class="label grow">Season history</div>
+                        <button class="ghost compact" data-if="season_viewing_past" data-action="season-select" data-season="0">Back to current season</button>
+                    </div>
                     <div id="season-card">
                         <div class="season-banner">
                             <div class="grow">
@@ -330,7 +336,7 @@
                         <div class="recap-modes" data-if="season_previous.size > 0">
                             <div class="recap-section-title">Previous seasons</div>
                             <div class="past-row header"><div class="past-name">Season</div><div class="past-dates">Dates</div><div class="past-cell">Games</div><div class="past-cell">Win %</div><div class="past-peak">Peak</div></div>
-                            <div class="past-row" data-for="prev : season_previous">
+                            <div class="past-row item" data-for="prev : season_previous" data-action="season-select" data-attr-data-season="prev.season">
                                 <div class="past-name">{{prev.name}}</div>
                                 <div class="past-dates">{{prev.dates}}</div>
                                 <div class="past-cell">{{prev.games}}</div>
@@ -378,7 +384,7 @@
                     <div class="row gap-sm view-actions">
                         <button class="ghost" data-if="wrapped_season > 0" data-action="season-share-wrapped">Share Season Wrapped</button>
                         <button class="primary" data-action="season-export">Save season card</button>
-                        <button class="ghost" data-action="season-history">Open in match history</button>
+                        <button class="ghost" data-if="season_history_filter != ''" data-action="season-history">Open in match history</button>
                     </div>
                 </div>
             </div>

@@ -2106,6 +2106,8 @@ body.view-document { pointer-events: none; }
 .reward-count { display: block; width: 70dp; text-align: right; font-family: "JetBrains Mono"; color: #eef1f5; font-size: 13dp; }
 .past-row { display: flex; flex-direction: row; align-items: center; min-height: 28dp; border-top: 1dp #eef1f50f; font-size: 12dp; color: #eef1f5; }
 .past-row.header { color: #a6b3bf; font-size: 11dp; font-weight: 700; border-top: 0; }
+.past-row.item { cursor: pointer; }
+.past-row.item:hover { background-color: #eef1f50a; }
 .past-name { width: 92dp; font-weight: 700; }
 .past-dates { flex-grow: 1; color: #a6b3bf; }
 .past-cell { width: 70dp; text-align: right; font-family: "JetBrains Mono"; }

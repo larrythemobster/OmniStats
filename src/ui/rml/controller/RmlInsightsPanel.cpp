@@ -375,11 +375,17 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         m_renderDirty = true;
     } else if (action == "season-share-wrapped") {
         ShareSeasonWrapped();
+    } else if (action == "season-select") {
+        m_seasonRecapSelection = std::max(0, std::atoi(Attribute(target, "data-season").c_str()));
+        RefreshInsights(true);
+        if (auto* body = m_insights.Document() ? m_insights.Document()->GetElementById("season-body") : nullptr) body->SetScrollTop(0.0f);
+        m_renderDirty = true;
     } else if (action == "season-history") {
-        const bool previousSeason = m_seasonRecapSelection > 0;
+        const std::string filter = m_insights.model.SeasonHistoryFilter();
+        if (filter.empty()) return true;
         HideInsights();
         ShowHistory();
-        m_history.model.SetDateFilter(previousSeason ? "last_season" : "this_season");
+        m_history.model.SetDateFilter(filter);
         RefreshHistorySeasonOptions(true);
         TriggerHistoryQuery(false);
     } else if (action == "session-open") {
