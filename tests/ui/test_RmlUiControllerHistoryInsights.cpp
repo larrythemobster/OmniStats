@@ -408,6 +408,9 @@ TEST_F(RmlUiControllerStateTest, SeasonCardCaptureShowsTheWholeCardWhenScrolledA
     ASSERT_NE(body, nullptr);
     ASSERT_NE(card, nullptr);
     ASSERT_GT(body->GetScrollHeight(), body->GetClientHeight());
+    const auto fullSize = card->GetBox().GetSize(Rml::BoxArea::Border);
+    ASSERT_GT(fullSize.x, 600.0f);
+    ASSERT_GT(fullSize.y, 600.0f);
     body->SetScrollTop(body->GetScrollHeight());
     RmlContext(controller)->Update();
     const float scrolled = body->GetScrollTop();
@@ -420,6 +423,8 @@ TEST_F(RmlUiControllerStateTest, SeasonCardCaptureShowsTheWholeCardWhenScrolledA
     const auto size = card->GetBox().GetSize(Rml::BoxArea::Border);
     EXPECT_GE(offset.y, 0.0f);
     EXPECT_LE(offset.y + size.y, 800.0f);
+    EXPECT_GE(size.x, fullSize.x);
+    EXPECT_FLOAT_EQ(size.y, fullSize.y);
     auto* header = doc->QuerySelector(".view-header");
     auto* actions = doc->QuerySelector("#season-body .view-actions");
     ASSERT_NE(header, nullptr);
