@@ -9,6 +9,8 @@ OmniStats is a local-first Windows companion application for Rocket League. Tele
 | **Startup diagnostics** | OmniStats service | App version, pseudonymous installation ID, and integration toggle states. Official builds only. No match data or player names. | Required in official builds (startup); absent in source builds |
 | **Heartbeat** | OmniStats service | Installation ID, app version, minutes the app was open, and the number of matches saved since the previous heartbeat (count only, no match details). Sent hourly and at shutdown. Official builds only. | Required in official builds; absent in source builds |
 | **Milestones** | OmniStats service | Installation ID, app version, and a predetermined name the first time a feature is used, an onboarding step is reached, or a Stats API setup problem occurs before the first connection. Official builds only. | Required in official builds; absent in source builds |
+| **Match sharing prompt** | OmniStats service | First display and answer (accepted or declined), each with a separate random retry code. No account, device, installation or diagnostic ID, and no match data. | Automatic after privacy consent in official builds, even if you decline sharing |
+| **Match summaries** | OmniStats service | Ranked match statistics, result, playlist, rank group, a shortened match ID hash and a separate random installation ID. No player names or other players’ IDs. Summaries expire after 180 days. | Opt-in |
 | **Update checks** | `omnistats.org` | App version. Receives version metadata and announcements. The MSI is checked against its SHA-256 checksum and pinned Authenticode signature before installation. | Always on |
 | **OmniStats rank lookup** | OmniStats service | Up to 8 player platform and account IDs per batch, sent with the signed-in access token. Tracked-account batches also request season reward progress. Official builds only. | Opt-in |
 | **Tournament schedules** | OmniStats service | Region code, device ID, and signed-in access token. Local ping-cache and match-log contents are not uploaded. Official builds only. | Enabled while signed in; can be disabled |
@@ -20,6 +22,8 @@ OmniStats is a local-first Windows companion application for Rocket League. Tele
 Discord Rich Presence uses the Social SDK's local desktop IPC mode. OmniStats does not request Discord OAuth authorization or store Discord access tokens for this integration. The setting remains optional; disabling it clears the application's presence.
 
 The installation ID is a persistent pseudonymous identifier used to correlate diagnostic pings. It is not linked to personal accounts. The server keeps each ID and its first recorded startup date for long-term installation counts, even after individual startup records expire. This counts installations, not people; clearing local identity data can generate a new ID.
+
+The app retries unsent prompt reports for up to 7 days. The server stores a hash of each retry code separately from the three anonymous totals. Daily cleanup removes hashes older than 8 days. The totals do not expire. Choosing **Not now** leaves match sharing off.
 
 ## Local data storage
 

@@ -25,6 +25,7 @@ namespace OmniNet {
         Entitlements,
         Summaries,
         Benchmarks,
+        SummaryPrompt,
     };
 
     struct Request {

@@ -139,6 +139,24 @@ namespace {
         EXPECT_EQ(text.find("guid-1"), std::string::npos);
     }
 
+    TEST(MatchSummaryTest, BoostGainsDoNotCountAsConfirmedPickupsOrSteals) {
+        auto m = Match("estimates");
+        auto& car = *m.analytics->players.front().car;
+        car.padsFromPickupEvents = false;
+        const auto estimated = MatchSummary::Build(m);
+        ASSERT_TRUE(estimated);
+        EXPECT_TRUE(estimated->contains("avg_boost"));
+        for (const char* key : {"big_pads", "small_pads", "stolen_big", "stolen_small"})
+            EXPECT_FALSE(estimated->contains(key));
+        car.padsFromPickupEvents = true;
+        const auto confirmed = MatchSummary::Build(m);
+        ASSERT_TRUE(confirmed);
+        EXPECT_EQ(confirmed->at("big_pads"), 8);
+        EXPECT_EQ(confirmed->at("small_pads"), 25);
+        EXPECT_EQ(confirmed->at("stolen_big"), 3);
+        EXPECT_EQ(confirmed->at("stolen_small"), 0);
+    }
+
     TEST(MatchSummaryTest, SkipsUnsupportedOrUnfinishedMatches) {
         EXPECT_FALSE(MatchSummary::Build(Match("casual", 2)));
         auto pending = Match("pending");
@@ -161,6 +179,74 @@ namespace {
         EXPECT_EQ(MatchSummary::RankGroup("Bronze I Div I"), "bronze");
         EXPECT_EQ(MatchSummary::RankGroup("Unranked"), "unranked");
         EXPECT_EQ(MatchSummary::RankGroup(""), "unranked");
+    }
+
+    TEST(SummaryServiceTest, DeclineRetriesAnonymouslyAcrossRestartWithoutSharingMatches) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(false);
+        Config::Update([](ConfigData& c) {
+            c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+            c.terms_accepted_version = Config::CurrentTermsVersion;
+        },
+                       false);
+        const auto path = TempStore("decline.json");
+        using Event = SummaryService::PromptEvent;
+        {
+            SummaryService service(path, nullptr, nullptr, nullptr);
+            service.SetClockForTesting([] { return kNow; });
+            service.OnMatchSaved(Match("private"));
+            service.RecordPrompt(Event::Displayed);
+            server.summaryStatus = 503;
+            service.TickForTesting(kNow);
+            service.RecordPrompt(Event::Declined);
+            service.TickForTesting(kNow + 5);
+            ASSERT_EQ(server.requests.size(), 1u);
+        }
+        server.summaryStatus = 200;
+        SummaryService resumed(path, nullptr, nullptr, nullptr);
+        resumed.RecordPrompt(Event::Displayed);
+        resumed.TickForTesting(kNow + 61);
+        resumed.TickForTesting(kNow + 121);
+        ASSERT_EQ(server.requests.size(), 3u);
+        EXPECT_EQ(server.requests[0].payload, server.requests[1].payload);
+        for (const auto& request : server.requests) {
+            EXPECT_EQ(request.op, OmniNet::Op::SummaryPrompt);
+            EXPECT_TRUE(request.accessToken.empty() && request.devicePublicId.empty());
+            EXPECT_TRUE(request.fields.empty() && request.query.empty());
+            const auto body = nlohmann::json::parse(request.payload);
+            EXPECT_EQ(body.size(), 2u);
+            EXPECT_EQ(body.at("nonce").get<std::string>().size(), 32u);
+        }
+        const auto view = nlohmann::json::parse(server.requests[1].payload);
+        const auto decline = nlohmann::json::parse(server.requests[2].payload);
+        EXPECT_EQ(view.at("event"), "displayed");
+        EXPECT_EQ(decline.at("event"), "declined");
+        EXPECT_NE(view.at("nonce"), decline.at("nonce"));
+        EXPECT_TRUE(Config::Read().optin_install_id.empty());
+    }
+
+    TEST(SummaryServiceTest, PromptReportsRequireCurrentConsentAndExpireAfterSevenDays) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(false);
+        Config::Update([](ConfigData& c) {
+            c.privacy_policy_accepted_version = "2026-07-12";
+            c.terms_accepted_version = Config::CurrentTermsVersion;
+        },
+                       false);
+        SummaryService service(TempStore("prompt-expiry.json"), nullptr, nullptr, nullptr);
+        int64_t now = kNow;
+        service.SetClockForTesting([&] { return now; });
+        service.RecordPrompt(SummaryService::PromptEvent::Displayed);
+        service.TickForTesting(now);
+        EXPECT_TRUE(server.requests.empty());
+        now += SummaryService::kMaxAgeSeconds;
+        Config::Update([](ConfigData& c) { c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion; }, false);
+        service.RecordPrompt(SummaryService::PromptEvent::Accepted);
+        service.TickForTesting(now);
+        ASSERT_EQ(server.requests.size(), 1u);
+        EXPECT_EQ(nlohmann::json::parse(server.requests.front().payload).value("event", ""), "accepted");
     }
 
     TEST(SummaryServiceTest, QueuesOnlyWhenOptedInAndUploadsInBatches) {

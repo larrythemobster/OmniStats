@@ -21,12 +21,12 @@
                     <div class="wizard-title">Welcome to OmniStats</div>
                     <div class="wizard-lead">Before you start, here is what OmniStats sends and what stays on this PC.</div>
                     <div class="status-card consent-card">
-                        <div class="setting-name">Sent each time OmniStats starts</div>
-                        <div class="setting-help">App version, a random install ID, and which features are turned on. Match data and player names are not included.</div>
+                        <div class="setting-name">App diagnostics</div>
+                        <div class="setting-help">At startup we send the app version, a random install ID and feature settings, not names or match data. We count views and answers to the match sharing prompt separately, without IDs.</div>
                     </div>
                     <div class="status-card consent-card">
                         <div class="setting-name">Off until you turn it on</div>
-                        <div class="setting-help">Tracker Network ranks, Discord, Ballchasing, crash reports, and automatic updates. Update checks always run.</div>
+                        <div class="setting-help">Match sharing, Tracker Network ranks, Discord, Ballchasing, crash reports and automatic updates. Update checks always run.</div>
                     </div>
                     <div class="row gap-sm view-actions">
                         <button class="ghost compact" data-action="open-legal-link" data-url="https://omnistats.org/privacy">Privacy Policy</button>

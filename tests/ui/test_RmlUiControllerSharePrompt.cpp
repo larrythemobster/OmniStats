@@ -31,15 +31,27 @@ TEST_F(RmlUiControllerStateTest, SharePromptAsksOnceAndRecordsTheAnswer) {
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
     for (const bool share : {true, false}) {
         ResetPrompt();
+        std::vector<std::string> events;
+        OmniNet::SetTransportForTesting([&events](const OmniNet::Request& request) {
+            EXPECT_EQ(request.op, OmniNet::Op::SummaryPrompt);
+            events.push_back(nlohmann::json::parse(request.payload).at("event").get<std::string>());
+            return OmniNet::Response{.status = 200};
+        });
         auto state = std::make_shared<UiState>();
         state->summaries = Summaries(true);
+        state->summaries->SetClockForTesting([] { return 1000; });
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(":memory:"));
         {
             RmlUiController controller(state, db);
             ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
             controller.Update(Config::Read(), false);
+            state->summaries->TickForTesting(1000);
+            EXPECT_TRUE(events.empty());
             controller.Render();
+            controller.Render();
+            state->summaries->TickForTesting(1001);
+            EXPECT_EQ(events, std::vector<std::string>{"displayed"});
             auto* answer = PromptRoot(controller)->QuerySelector(share ? "[data-action='share-prompt-accept']" : "[data-action='share-prompt-decline']");
             ASSERT_NE(answer, nullptr);
             EXPECT_TRUE(controller.WantsAttention());
@@ -62,6 +74,9 @@ TEST_F(RmlUiControllerStateTest, SharePromptAsksOnceAndRecordsTheAnswer) {
         again.Update(Config::Read(), false);
         again.Render();
         EXPECT_EQ(PromptRoot(again)->QuerySelector(".prompt-card"), nullptr);
+        state->summaries->TickForTesting(1002);
+        EXPECT_EQ(events, (std::vector<std::string>{"displayed", share ? "accepted" : "declined"}));
+        OmniNet::SetTransportForTesting({});
     }
 }
 

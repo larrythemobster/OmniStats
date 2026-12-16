@@ -26,7 +26,7 @@ TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
 
 TEST_F(RmlUiControllerStateTest, FirstRunRequiresConsentBeforeSetupCanFinish) {
     WarpDevice warp;
-    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) {
         c.onboarding_completed = false;
         c.privacy_policy_accepted_version.clear();
@@ -36,10 +36,11 @@ TEST_F(RmlUiControllerStateTest, FirstRunRequiresConsentBeforeSetupCanFinish) {
 
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
-    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
     controller.Update(Config::Read(), false);
     controller.Render();
     ASSERT_TRUE(controller.IsOnboardingVisible());
+    CaptureKickoffView(warp, controller, "privacy-consent.png");
 
     Rml::ElementList finishButtons;
     OnboardingDocument(controller)->QuerySelectorAll(finishButtons, "[data-action='onboarding-finish']");

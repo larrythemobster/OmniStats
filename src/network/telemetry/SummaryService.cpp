@@ -30,6 +30,12 @@ namespace {
         nlohmann::json summary;
     };
 
+    struct PromptReport {
+        int64_t at;
+        std::string event;
+        std::string nonce;
+    };
+
     SummaryService::Percentiles ParsePercentiles(const nlohmann::json& j) {
         SummaryService::Percentiles p;
         p.p5 = j.value("p5", 0.0);
@@ -54,6 +60,10 @@ struct SummaryService::State {
     bool wake = false;
 
     std::deque<Queued> queue;
+    std::vector<PromptReport> prompts;
+    bool promptDisplayed = false;
+    bool promptsDirty = false;
+    int64_t nextPrompt = 0;
     std::map<int, std::deque<nlohmann::json>> recent;
     int bucketPlaylist = -1;
     std::string bucketRank;
@@ -67,6 +77,15 @@ struct SummaryService::State {
         if (!in) return;
         const auto j = nlohmann::json::parse(in, nullptr, false);
         if (!j.is_object()) return;
+        promptDisplayed = j.value("prompt_displayed", false);
+        for (const auto& item : j.value("prompt_events", nlohmann::json::array())) {
+            if (!item.is_object()) continue;
+            const auto event = item.value("event", "");
+            const auto nonce = item.value("nonce", "");
+            if ((event == "displayed" || event == "accepted" || event == "declined") &&
+                nonce.size() == 32 && nonce.find_first_not_of("0123456789abcdef") == std::string::npos)
+                prompts.push_back({item.value("at", int64_t{0}), event, nonce});
+        }
         for (const auto& q : j.value("queue", nlohmann::json::array()))
             if (q.is_object() && q.contains("m") && q["m"].is_object()) queue.push_back({q.value("at", int64_t{0}), q["m"]});
         if (const auto it = j.find("recent"); it != j.end() && it->is_object()) {
@@ -79,8 +98,11 @@ struct SummaryService::State {
         bucketRank = j.value("bucket_rank", std::string{});
     }
 
-    void SaveLocked() const {
+    void SaveLocked() {
         nlohmann::json j;
+        j["prompt_displayed"] = promptDisplayed;
+        for (const auto& report : prompts)
+            j["prompt_events"].push_back({{"at", report.at}, {"event", report.event}, {"nonce", report.nonce}});
         j["queue"] = nlohmann::json::array();
         for (const auto& q : queue)
             j["queue"].push_back({{"at", q.at}, {"m", q.summary}});
@@ -98,7 +120,30 @@ struct SummaryService::State {
             out << j.dump();
         }
         std::filesystem::rename(tmp, file, ec);
-        if (ec) std::cerr << "[Summaries] Could not save the summary queue: " << ec.message() << "\n";
+        if (ec)
+            std::cerr << "[Summaries] Could not save the summary queue: " << ec.message() << "\n";
+        else
+            promptsDirty = false;
+    }
+
+    void UploadPrompts(int64_t now) {
+        std::unique_lock lock(mutex);
+        while (!prompts.empty() && !stop && now >= nextPrompt) {
+            if (promptsDirty) SaveLocked();
+            OmniNet::Request request;
+            request.op = OmniNet::Op::SummaryPrompt;
+            request.payload = nlohmann::json{{"event", prompts.front().event}, {"nonce", prompts.front().nonce}}.dump();
+            request.shouldAbort = [this] { return stop.load(); };
+            lock.unlock();
+            const auto response = OmniNet::Send(request);
+            lock.lock();
+            if (response.transportError != 0 || response.status == 429 || response.status >= 500 || response.status == 404) {
+                nextPrompt = now + std::max<int64_t>(response.status == 404 ? kDisabledRetry : kMinBackoff, response.retryAfterSeconds);
+                return;
+            }
+            prompts.erase(prompts.begin());
+            SaveLocked();
+        }
     }
 
     void Upload(const ConfigData& config, int64_t now) {
@@ -194,7 +239,9 @@ struct SummaryService::State {
         auto config = Config::Read();
         {
             std::lock_guard lock(mutex);
-            bool dirty = false;
+            bool dirty = std::erase_if(prompts, [now](const PromptReport& report) {
+                             return report.at <= now - kMaxAgeSeconds;
+                         }) != 0;
             if (!config.optin_summaries && !queue.empty()) {
                 queue.clear();
                 dirty = true;
@@ -203,7 +250,7 @@ struct SummaryService::State {
                 queue.pop_front();
                 dirty = true;
             }
-            if (dirty) SaveLocked();
+            if (dirty || promptsDirty) SaveLocked();
         }
         if (config.optin_summaries && config.optin_install_id.size() != 32) {
             const auto id = Streaming::GenerateToken().substr(0, 32);
@@ -214,6 +261,7 @@ struct SummaryService::State {
             config = Config::Read();
         }
         if (!OmniNet::Available()) return;
+        if (Config::HasCurrentConsent(config)) UploadPrompts(now);
         if (config.optin_summaries) Upload(config, now);
         FetchBenchmarks(config, now);
     }
@@ -258,6 +306,7 @@ void SummaryService::Stop() {
     {
         std::lock_guard lock(m_state->mutex);
         m_state->stop = true;
+        if (m_state->promptsDirty) m_state->SaveLocked();
     }
     m_state->cv.notify_all();
     if (!ShutdownJoin::JoinUntil(m_thread, ShutdownJoin::Deadline(), "Summaries")) m_detached = true;
@@ -285,6 +334,22 @@ void SummaryService::OnMatchSaved(const MatchSaveSnapshot& match) {
         m_state->wake = true;
     }
     m_state->cv.notify_all();
+}
+
+void SummaryService::RecordPrompt(PromptEvent event) {
+    {
+        std::lock_guard lock(m_state->mutex);
+        if (event == PromptEvent::Displayed && m_state->promptDisplayed) return;
+        auto nonce = Streaming::GenerateToken().substr(0, 32);
+        if (nonce.empty()) return;
+        const char* name = event == PromptEvent::Displayed ? "displayed" : event == PromptEvent::Accepted ? "accepted"
+                                                                                                          : "declined";
+        m_state->prompts.push_back({m_state->clock(), name, std::move(nonce)});
+        m_state->promptDisplayed = true;
+        m_state->promptsDirty = true;
+        m_state->wake = true;
+    }
+    m_state->cv.notify_one();
 }
 
 bool SummaryService::AcceptingShares() const {

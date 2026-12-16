@@ -456,6 +456,7 @@ class RmlUiController final : public Rml::EventListener {
     bool m_sessionExpiredPrompt = false;
     bool m_dejaVuPrompt = false;
     bool m_sharePrompt = false;
+    bool m_sharePromptRendered = false;
     // Players who just went through onboarding are asked on a later launch.
     bool m_onboardedThisRun = false;
     int m_dejaVuPlayers = 0;

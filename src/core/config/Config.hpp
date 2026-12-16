@@ -143,7 +143,7 @@ struct ConfigData {
 #include <memory>
 class SecretStore;
 namespace Config {
-    inline constexpr const char* CurrentPrivacyPolicyVersion = "2026-07-12";
+    inline constexpr const char* CurrentPrivacyPolicyVersion = "2026-12-16";
     inline constexpr const char* CurrentTermsVersion = "2026-07-12";
 
     inline bool HasCurrentConsent(const ConfigData& config) {

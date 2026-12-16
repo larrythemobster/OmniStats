@@ -60,6 +60,7 @@ void RmlUiController::RebuildPromptRoot() {
                        "<div class='prompt-body'>Share match summaries and Insights shows how your boost, speed and kickoffs stack up against players in the same playlist and rank.</div>"
                        "<div class='prompt-detail'>Each ranked 1v1, 2v2 and 3v3 match sends numbers only: result, playlist, rank group, boost, speed, touches and kickoffs. "
                        "No names or other players' IDs. Summaries are deleted after 180 days. You can turn this off any time in Settings &gt; Data.</div>"
+                       "<div class='prompt-detail'>We count views and both answers anonymously. Choosing Not now keeps match sharing off.</div>"
                        "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
                            Button("share-prompt-decline", "Not now", "ghost") + Button("share-prompt-accept", "Share summaries", "primary") +
                            "</div></div></div>");
@@ -198,6 +199,8 @@ void RmlUiController::CheckSharePrompt() {
 }
 
 void RmlUiController::AnswerSharePrompt(bool share) {
+    if (!m_sharePrompt) return;
+    m_state->summaries->RecordPrompt(share ? SummaryService::PromptEvent::Accepted : SummaryService::PromptEvent::Declined);
     Config::Update([share](ConfigData& c) {
         c.optin_prompt_shown = true;
         if (share) c.optin_summaries = true;

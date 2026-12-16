@@ -15,6 +15,7 @@
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
+#include "network/telemetry/SummaryService.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include <atomic>
 #include <functional>
@@ -311,6 +312,13 @@ void RmlUiController::Render() {
     m_renderInterface.BeginFrame();
     m_context->Render();
     m_renderInterface.EndFrame();
+    if (m_sharePrompt && !m_sharePromptRendered) {
+        auto* root = Root("prompt-root");
+        if (root && root->IsVisible(true) && root->QuerySelector("[data-action='share-prompt-accept']")) {
+            m_sharePromptRendered = true;
+            m_state->summaries->RecordPrompt(SummaryService::PromptEvent::Displayed);
+        }
+    }
     if (m_recapCapturePending) ExportRecapPng();
     m_renderDirty = false;
 }

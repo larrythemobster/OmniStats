@@ -50,6 +50,10 @@ class SummaryService {
     void Stop();
 
     void OnMatchSaved(const MatchSaveSnapshot& match);
+    enum class PromptEvent { Displayed,
+                             Accepted,
+                             Declined };
+    void RecordPrompt(PromptEvent event);
     // The server currently accepts shared summaries, so asking players to share makes sense.
     bool AcceptingShares() const;
     Benchmarks Snapshot() const;
