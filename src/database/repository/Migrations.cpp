@@ -434,6 +434,17 @@ namespace database::repository {
         ON MatchRatingAttributions(segment, ordinal) WHERE coverage = 0;
 )";
 
+        bool ApplyMigrationV15(sqlite::Connection& db, std::string& error) {
+            try {
+                if (!db.TableHasColumn("ReplayUploads", "analysis_version"))
+                    db.Execute("ALTER TABLE ReplayUploads ADD COLUMN analysis_version INTEGER NOT NULL DEFAULT 0;");
+                return true;
+            } catch (const std::exception& e) {
+                error = e.what();
+                return false;
+            }
+        }
+
         const std::vector<MigrationStep> kMigrations = {
             {1, kMigrationV1Sql, ApplyMigrationV1},
             {2, kMigrationV2Sql},
@@ -449,6 +460,7 @@ namespace database::repository {
             {12, kMigrationV12Sql},
             {13, kMigrationV13Sql},
             {14, kMigrationV14Sql},
+            {15, nullptr, ApplyMigrationV15},
         };
 
         bool ValidateLatestSchema(sqlite::Connection& db, std::string& error) {
@@ -465,7 +477,7 @@ namespace database::repository {
                                     "overtime_seconds stats_version"},
                 {"Sessions", "id account started_at ended_at wins losses mmr_change_json totals_json source rating_generation"},
                 {"ReplayUploads", "id file_path file_name match_guid state attempts next_attempt_at last_http_status last_error "
-                                  "ballchasing_id ballchasing_url created_at updated_at"},
+                                  "ballchasing_id ballchasing_url created_at updated_at analysis_version"},
                 {"TrackedAccounts", "primary_id platform platform_account_id nickname last_known_name created_at last_seen_at "
                                     "last_refresh_attempt_at last_successful_refresh_at sort_order discovery_source"},
                 {"TrackedAccountRanks", "primary_id playlist_key mmr rank_tier matches_played source fetched_at"},

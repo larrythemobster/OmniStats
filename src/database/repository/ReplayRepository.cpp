@@ -244,4 +244,34 @@ namespace database::repository {
         return outFound;
     }
 
+    std::vector<ReplayAnalysisTarget> ReplayRepository::ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit) {
+        std::vector<ReplayAnalysisTarget> out;
+        if (!db.IsOpen()) return out;
+        sqlite::Statement stmt(db, "SELECT id, file_path FROM ReplayUploads WHERE analysis_version < ?1 ORDER BY id DESC LIMIT ?2;");
+        stmt.Bind(1, version);
+        stmt.Bind(2, limit);
+        while (stmt.Step())
+            out.push_back({stmt.Get<int64_t>(0), stmt.Get<std::string>(1)});
+        return out;
+    }
+
+    bool ReplayRepository::MarkReplayAnalyzed(sqlite::Connection& db, int64_t id, int version) {
+        if (!db.IsOpen()) return false;
+        sqlite::Statement stmt(db, "UPDATE ReplayUploads SET analysis_version = ?2 WHERE id = ?1;");
+        stmt.Bind(1, id);
+        stmt.Bind(2, version);
+        stmt.Execute();
+        return db.Changes() > 0;
+    }
+
+    bool ReplayRepository::HasMatchAnalytics(sqlite::Connection& db, const std::string& matchGuid) {
+        if (!db.IsOpen() || matchGuid.empty()) return false;
+        sqlite::Statement stmt(db, R"(
+            SELECT 1 FROM MatchAnalytics a JOIN Matches m ON m.id = a.match_id
+            WHERE m.match_guid = ?1 COLLATE NOCASE LIMIT 1;
+        )");
+        stmt.Bind(1, matchGuid);
+        return stmt.Step();
+    }
+
 } // namespace database::repository

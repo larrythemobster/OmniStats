@@ -632,9 +632,34 @@ int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
     }
 }
 
-void DatabaseManager::AsyncApplyReplayBoost(ReplayBoostReport report) {
-    if (!m_jobQueue.Enqueue([this, report = std::move(report)] { ApplyReplayBoost(report); }, DbJobPriority::Critical))
-        std::cerr << "[Database] Failed to enqueue replay boost update during shutdown.\n";
+std::vector<ReplayAnalysisTarget> DatabaseManager::ListReplaysNeedingAnalysis(int version, int limit) {
+    auto read = ReadConnection();
+    try {
+        return repository::ReplayRepository::ListReplaysNeedingAnalysis(read.Get(), version, limit);
+    } catch (const std::exception& e) {
+        std::cerr << "[Database] Failed to list replays for analysis: " << e.what() << "\n";
+        return {};
+    }
+}
+
+bool DatabaseManager::MarkReplayAnalyzed(int64_t id, int version) {
+    auto lock = LockWriter();
+    try {
+        return repository::ReplayRepository::MarkReplayAnalyzed(m_db, id, version);
+    } catch (const std::exception& e) {
+        std::cerr << "[Database] Failed to mark replay analyzed: " << e.what() << "\n";
+        return false;
+    }
+}
+
+bool DatabaseManager::HasMatchAnalytics(const std::string& matchGuid) {
+    auto read = ReadConnection();
+    try {
+        return repository::ReplayRepository::HasMatchAnalytics(read.Get(), matchGuid);
+    } catch (const std::exception& e) {
+        std::cerr << "[Database] Failed to look up match analytics: " << e.what() << "\n";
+        return false;
+    }
 }
 
 bool DatabaseManager::RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid,

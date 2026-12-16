@@ -7,6 +7,9 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/http/IHttpClient.hpp"
+#include "core/game/ReplayBoost.hpp"
+#include "core/state/MatchSaveSnapshot.hpp"
+#include "utils/Env.hpp"
 #include <condition_variable>
 #include <fstream>
 #include <memory>
@@ -29,6 +32,10 @@ class ReplayUploaderTestAccess {
 
     static void ProcessPendingUploads(ReplayUploader& uploader, Http::IHttpClient& client) {
         uploader.ProcessPendingUploadsForTests(client);
+    }
+
+    static void AnalyzeSavedReplays(ReplayUploader& uploader) {
+        uploader.AnalyzeSavedReplaysForTests();
     }
 
     static void SetScan(ReplayUploader& uploader, std::function<bool()> gameRunning,
@@ -151,6 +158,75 @@ namespace {
         std::shared_ptr<DatabaseManager> db = std::make_shared<DatabaseManager>();
         TestClient client;
     };
+}
+
+TEST_F(ReplayUploadQueueTest, ReplayAnalysisRetiresMissingAndUnreadableReplays) {
+    QueueReplay("gone.replay");
+    const auto junk = QueueReplay("junk.replay");
+    ASSERT_TRUE(std::ofstream(junk) << "not a replay");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
+    EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
+}
+
+TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
+    const auto source = Env::Get("OMNISTATS_TEST_REPLAY");
+    if (!source || source->empty()) GTEST_SKIP() << "Set OMNISTATS_TEST_REPLAY to a .replay file.";
+    const auto path = (dir.path / "real.replay").string();
+    std::filesystem::copy_file(*source, path);
+    std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now());
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string error;
+    const auto report = AnalyzeReplayBoost(bytes, error);
+    ASSERT_TRUE(report) << error;
+    const auto& replayPlayer = report->players.front();
+    ASSERT_FALSE(replayPlayer.platform.empty());
+    const std::string pid = replayPlayer.platform + "|" + replayPlayer.accountId + "|0";
+    ASSERT_TRUE(db->RecordDiscoveredReplay(path, "real.replay", "", "skipped", ""));
+
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = true; });
+    ReplayUploader uploader(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
+    EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u) << "never parses during a match";
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = false; });
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
+    EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u) << "a fresh replay waits for its match";
+
+    MatchSaveSnapshot snap;
+    snap.arenaName = "Mannfield";
+    snap.matchGuid = report->matchGuid;
+    snap.playlistId = 11;
+    snap.myTeam = replayPlayer.team;
+    snap.winnerTeam = 0;
+    snap.validResult = true;
+    snap.myPrimaryId = pid;
+    snap.roster[pid] = PlayerData{.primaryId = pid, .name = replayPlayer.name, .team = replayPlayer.team, .mmr = 1000};
+    MatchAnalytics analytics;
+    analytics.playSeconds = 300.0f;
+    PlayerAnalytics me;
+    me.primaryId = pid;
+    me.name = replayPlayer.name;
+    me.team = replayPlayer.team;
+    me.car.emplace();
+    analytics.players.push_back(me);
+    snap.analytics = analytics;
+    db->SaveMatch(snap);
+
+    ReplayUploader retry(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(retry);
+    EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
+    MatchDetail detail;
+    ASSERT_TRUE(db->GetMatchDetailByGuid(report->matchGuid, detail, pid));
+    ASSERT_TRUE(detail.analytics && detail.analytics->players.size() == 1u);
+    const auto& stored = detail.analytics->players.front();
+    EXPECT_EQ(detail.analytics->boostPads.size(), 34u);
+    EXPECT_EQ(stored.padsTaken, replayPlayer.padsTaken);
+    ASSERT_TRUE(stored.car);
+    EXPECT_TRUE(stored.car->padsFromPickupEvents);
+    EXPECT_EQ(stored.car->bigPads, replayPlayer.bigPads);
 }
 
 TEST_F(ReplayUploadQueueTest, RetiresMissingFilesSoNextBatchCanUpload) {

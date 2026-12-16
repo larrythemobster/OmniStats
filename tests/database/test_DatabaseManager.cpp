@@ -1874,7 +1874,7 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
         {
             auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
-            EXPECT_EQ(db->GetSchemaVersion(), 14) << tc.label;
+            EXPECT_EQ(db->GetSchemaVersion(), 15) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_matches_match_guid';"), 1)
                 << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2) << tc.label;
@@ -1894,7 +1894,7 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
         {
             auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
-            EXPECT_EQ(db->GetSchemaVersion(), 14) << tc.label;
+            EXPECT_EQ(db->GetSchemaVersion(), 15) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM MatchPlayers;"), 3) << tc.label;
         }
@@ -1942,7 +1942,7 @@ TEST_F(DatabaseManagerTest, MigrationContinuesWhenBackupCannotBePublished) {
     const bool opened = upgraded.Initialize(path);
     const std::string warnings = testing::internal::GetCapturedStderr();
     ASSERT_TRUE(opened) << upgraded.InitializationError();
-    EXPECT_EQ(upgraded.GetSchemaVersion(), 14);
+    EXPECT_EQ(upgraded.GetSchemaVersion(), 15);
     EXPECT_NE(warnings.find("Warning: Failed to create pre-migration backup"), std::string::npos);
     auto earlier = Connection::OpenReadOnly(path + ".bak-v1");
     EXPECT_TRUE(earlier.TableExists("EarlierBackup"));
@@ -2633,7 +2633,7 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
     {
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path, "Steam|v2user"));
-        EXPECT_EQ(db->GetSchemaVersion(), 14);
+        EXPECT_EQ(db->GetSchemaVersion(), 15);
         EXPECT_TRUE(std::filesystem::exists(backupPath));
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Sessions';"), 1);
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_matches_session';"), 1);
@@ -3614,7 +3614,7 @@ TEST_F(DatabaseManagerTest, MigrationV3ToV4CreatesReplayUploadsTable) {
     {
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
-        EXPECT_EQ(db->GetSchemaVersion(), 14);
+        EXPECT_EQ(db->GetSchemaVersion(), 15);
         EXPECT_TRUE(std::filesystem::exists(backupPath));
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ReplayUploads';"), 1);
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_replay_uploads_match_guid';"), 1);
@@ -3790,7 +3790,10 @@ TEST_F(DatabaseManagerTest, ReplayBoostReplacesEstimatedPadsInSavedMatch) {
     dbManager->SaveMatch(snap);
 
     ReplayBoostReport report{.matchGuid = "abcdef0123456789abcdef0123456789",
-                             .players = {{.name = "Hero", .team = 0, .platform = "Epic", .accountId = "replay_user", .bigPads = 7, .smallPads = 25, .stolenBigPads = 2, .stolenSmallPads = 9}}};
+                             .pads = {{-3072.0f, -4096.0f, true}, {0.0f, 1024.0f, false}},
+                             .players = {{.name = "Hero", .team = 0, .platform = "Epic", .accountId = "replay_user", .bigPads = 7, .smallPads = 25, .stolenBigPads = 2, .stolenSmallPads = 9, .padsTaken = {7, 25}}}};
+    EXPECT_TRUE(dbManager->HasMatchAnalytics(report.matchGuid));
+    EXPECT_FALSE(dbManager->HasMatchAnalytics("unknown"));
     EXPECT_EQ(dbManager->ApplyReplayBoost(report), 1);
     EXPECT_EQ(dbManager->ApplyReplayBoost({.matchGuid = "unknown", .players = report.players}), 0);
 
@@ -3805,6 +3808,21 @@ TEST_F(DatabaseManagerTest, ReplayBoostReplacesEstimatedPadsInSavedMatch) {
     EXPECT_EQ(car.stolenBigPads, 2);
     EXPECT_EQ(car.stolenSmallPads, 9);
     EXPECT_FLOAT_EQ(car.sampledSeconds, 290.0f);
+    ASSERT_EQ(detail.analytics->boostPads.size(), 2u);
+    EXPECT_EQ(detail.analytics->players[0].padsTaken, (std::vector<int>{7, 25}));
+}
+
+TEST_F(DatabaseManagerTest, ReplayAnalysisQueueListsNewestFirstUntilMarked) {
+    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("C:/r/old.replay", "old.replay", "", "skipped", "Existing file at startup"));
+    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("C:/r/new.replay", "new.replay"));
+    auto queue = dbManager->ListReplaysNeedingAnalysis(1, 10);
+    ASSERT_EQ(queue.size(), 2u);
+    EXPECT_EQ(queue[0].filePath, "C:/r/new.replay");
+    EXPECT_TRUE(dbManager->MarkReplayAnalyzed(queue[0].id, 1));
+    queue = dbManager->ListReplaysNeedingAnalysis(1, 10);
+    ASSERT_EQ(queue.size(), 1u);
+    EXPECT_EQ(queue[0].filePath, "C:/r/old.replay");
+    EXPECT_EQ(dbManager->ListReplaysNeedingAnalysis(2, 10).size(), 2u) << "a newer analysis version revisits analyzed replays";
 }
 
 TEST_F(DatabaseManagerTest, VoidedPendingMatchRemovesAnalytics) {

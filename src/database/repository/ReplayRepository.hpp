@@ -26,6 +26,10 @@ namespace database::repository {
         static bool RetryFailedReplayUploads(sqlite::Connection& db);
         static bool QueryMatchReplayInfo(sqlite::Connection& db, const std::string& matchGuid, bool& outFound,
                                          bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId);
+        // Newest first.
+        static std::vector<ReplayAnalysisTarget> ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit);
+        static bool MarkReplayAnalyzed(sqlite::Connection& db, int64_t id, int version);
+        static bool HasMatchAnalytics(sqlite::Connection& db, const std::string& matchGuid);
     };
 
 } // namespace database::repository
