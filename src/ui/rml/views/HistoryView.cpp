@@ -383,6 +383,16 @@ bool HistoryView::Create(Rml::Context* context) {
     }
     constructor.RegisterArray<std::vector<HistoryFieldDot>>();
 
+    if (auto pad = constructor.RegisterStruct<HistoryBoostPad>()) {
+        pad.RegisterMember("x_pct", &HistoryBoostPad::x_pct);
+        pad.RegisterMember("y_pct", &HistoryBoostPad::y_pct);
+        pad.RegisterMember("pad_class", &HistoryBoostPad::pad_class);
+        pad.RegisterMember("tooltip_class", &HistoryBoostPad::tooltip_class);
+        pad.RegisterMember("title", &HistoryBoostPad::title);
+        pad.RegisterMember("taken", &HistoryBoostPad::taken);
+    }
+    constructor.RegisterArray<std::vector<HistoryBoostPad>>();
+
     if (auto fgoal = constructor.RegisterStruct<HistoryFieldGoal>()) {
         fgoal.RegisterMember("x_pct", &HistoryFieldGoal::x_pct);
         fgoal.RegisterMember("y_pct", &HistoryFieldGoal::y_pct);
@@ -480,6 +490,10 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("legacy_hardest_crossbar", &m_legacyHardestCrossbar);
     constructor.Bind("legacy_max_ball_speed", &m_legacyMaxBallSpeed);
     constructor.Bind("legacy_ownGoals", &m_legacyOwnGoals);
+    constructor.Bind("boost_map_has_data", &m_boostMapHasData);
+    constructor.Bind("boost_map_pads", &m_boostMapPads);
+    constructor.Bind("boost_map_taken", &m_boostMapTaken);
+    constructor.Bind("boost_map_top_pad", &m_boostMapTopPad);
 
     // Mechanics
     constructor.Bind("has_mechanics", &m_hasMechanics);
@@ -555,6 +569,8 @@ void HistoryView::Reset() {
     m_teamCompareRows.clear();
     m_hasCarTelemetry = false;
     m_hasLegacyStats = false;
+    m_boostMapHasData = false;
+    m_boostMapPads.clear();
     m_hasMechanics = false;
     m_mechanicsColumns.clear();
     m_mechanicsRows.clear();
@@ -875,6 +891,10 @@ void HistoryView::RebuildDetail() {
     m_telemetryNote.clear();
     m_carHasSteals = false;
     m_carRows.clear();
+    m_boostMapHasData = false;
+    m_boostMapPads.clear();
+    m_boostMapTaken.clear();
+    m_boostMapTopPad.clear();
     m_hasMechanics = false;
     m_mechanicsColumns.clear();
     m_mechanicsRows.clear();
@@ -1103,6 +1123,60 @@ void HistoryView::RebuildDetail() {
             }
         }
 
+        const auto project = [ourTeam](float px, float py) {
+            const float direction = ourTeam == 1 ? -1.0f : 1.0f;
+            return std::pair{std::clamp((px * direction + 4096.0f) / 8192.0f, 0.02f, 0.98f),
+                             std::clamp((5120.0f - py * direction) / 10240.0f, 0.02f, 0.98f)};
+        };
+        const auto percent = [](float value) {
+            char buf[24]{};
+            std::snprintf(buf, sizeof(buf), "%.2f%%", value * 100.0f);
+            return std::string(buf);
+        };
+        const auto tooltipClass = [](float x, float y) {
+            std::string cls = "tooltip-bubble pitch-tooltip";
+            if (x > 0.5f) cls += " align-right";
+            if (y < 0.45f) cls += " below";
+            return cls;
+        };
+
+        if (me && !d.analytics->boostPads.empty() && me->padsTaken.size() == d.analytics->boostPads.size()) {
+            const auto& pads = d.analytics->boostPads;
+            const auto top = std::max_element(me->padsTaken.begin(), me->padsTaken.end());
+            const int mostTaken = std::max(1, *top);
+            int taken = 0, stolen = 0;
+            const auto describe = [&](size_t i) {
+                const auto [x, y] = project(pads[i].x, pads[i].y);
+                return std::string(pads[i].big ? "Big pad, " : "Small pad, ") + (y < 0.5f ? "their half, " : "your half, ") +
+                       (x < 0.42f ? "left" : x > 0.58f ? "right"
+                                                       : "center");
+            };
+            for (size_t i = 0; i < pads.size(); ++i) {
+                const int t = me->padsTaken[i];
+                const auto [x, y] = project(pads[i].x, pads[i].y);
+                taken += t;
+                if (y < 0.5f) stolen += t;
+
+                HistoryBoostPad pad;
+                pad.x_pct = percent(x);
+                pad.y_pct = percent(y);
+                const int level = t == 0 ? 0 : t * 3 <= mostTaken   ? 1
+                                           : t * 3 <= mostTaken * 2 ? 2
+                                                                    : 3;
+                pad.pad_class = std::string("boost-pad ") + (pads[i].big ? "big" : "small") + " use-" + std::to_string(level);
+                pad.tooltip_class = tooltipClass(x, y);
+                pad.title = describe(i);
+                pad.taken = t == 0 ? "Not taken" : t == 1 ? "Taken once"
+                                                          : "Taken " + std::to_string(t) + " times";
+                m_boostMapPads.push_back(std::move(pad));
+            }
+            m_boostMapHasData = true;
+            m_boostMapTaken = std::to_string(taken) + " pickups, " + std::to_string(stolen) + " on their half";
+            if (*top > 0)
+                m_boostMapTopPad = "Most used: " + describe(static_cast<size_t>(top - me->padsTaken.begin())) + " (" +
+                                   std::to_string(*top) + ")";
+        }
+
         if (me && me->car.has_value()) {
             m_hasCarTelemetry = true;
             m_telemetryNote = "Rocket League sends boost and movement data for you and your teammates, not for opponents.";
@@ -1248,31 +1322,13 @@ void HistoryView::RebuildDetail() {
         if (d.analytics.has_value() && !d.analytics->Empty()) {
             const auto& a = *d.analytics;
             const std::string myPid = me ? me->primaryId : d.accountPrimaryId;
-
-            const auto project = [ourTeam](const FieldPoint& p) {
-                const float direction = ourTeam == 1 ? -1.0f : 1.0f;
-                return std::pair{
-                    std::clamp((p.x * direction + 4096.0f) / 8192.0f, 0.02f, 0.98f),
-                    std::clamp((5120.0f - p.y * direction) / 10240.0f, 0.02f, 0.98f)};
-            };
-            const auto percent = [](float value) {
-                char buf[24]{};
-                std::snprintf(buf, sizeof(buf), "%.2f%%", value * 100.0f);
-                return std::string(buf);
-            };
-            const auto tooltipClass = [](float x, float y) {
-                std::string cls = "tooltip-bubble pitch-tooltip";
-                if (x > 0.5f) cls += " align-right";
-                if (y < 0.45f) cls += " below";
-                return cls;
-            };
             constexpr size_t touchLimit = 150;
             size_t touchCount = 0;
             for (const auto& h : a.hits) {
                 if (myPid.empty() || h.playerId != myPid) continue;
                 ++touchCount;
                 if (m_fieldDots.size() >= touchLimit) continue;
-                const auto [x, y] = project(h.location);
+                const auto [x, y] = project(h.location.x, h.location.y);
                 HistoryFieldDot dot;
                 dot.x_pct = percent(x);
                 dot.y_pct = percent(y);
@@ -1297,7 +1353,7 @@ void HistoryView::RebuildDetail() {
                 const float roundStart = previousGoalTime;
                 previousGoalTime = g.playSeconds;
                 if (!g.location) continue;
-                const auto [x, y] = project(*g.location);
+                const auto [x, y] = project(g.location->x, g.location->y);
                 HistoryFieldGoal goal;
                 goal.x_pct = percent(x);
                 goal.y_pct = percent(y);
@@ -1324,7 +1380,7 @@ void HistoryView::RebuildDetail() {
                     if (!scoringTouch || h.playSeconds >= scoringTouch->playSeconds) scoringTouch = &h;
                 }
                 if (scoringTouch) {
-                    const auto [tx, ty] = project(scoringTouch->location);
+                    const auto [tx, ty] = project(scoringTouch->location.x, scoringTouch->location.y);
                     goal.touch_x_pct = percent(tx);
                     goal.touch_y_pct = percent(ty);
                     char points[96]{};
@@ -1420,6 +1476,7 @@ void HistoryView::RebuildDetail() {
     }
 
     for (const char* name : {
+             "boost_map_has_data", "boost_map_pads", "boost_map_taken", "boost_map_top_pad",
              "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_score",
              "detail_playlist", "detail_arena", "detail_time", "detail_mmr_change", "detail_mmr_tone", "detail_legacy_mmr",
              "detail_duration", "detail_v1_note", "detail_our_team", "detail_their_team",

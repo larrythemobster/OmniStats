@@ -324,6 +324,43 @@ TEST(UiCapture, EmitGuideScreenshots) {
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }
 
+// Standard soccar pad layout; blue defends negative Y.
+static MatchAnalytics CaptureBoostMapAnalytics(const std::string& primaryId) {
+    static constexpr std::array<std::array<int, 3>, 34> kPads{{{0, -4240, 0}, {-1792, -4184, 0}, {1792, -4184, 0}, {-3072, -4096, 1}, {3072, -4096, 1}, {-940, -3308, 0}, {940, -3308, 0}, {0, -2816, 0}, {-3584, -2484, 0}, {3584, -2484, 0}, {-1788, -2300, 0}, {1788, -2300, 0}, {-2048, -1036, 0}, {0, -1024, 0}, {2048, -1036, 0}, {-3584, 0, 1}, {-1024, 0, 0}, {1024, 0, 0}, {3584, 0, 1}, {-2048, 1036, 0}, {0, 1024, 0}, {2048, 1036, 0}, {-1788, 2300, 0}, {1788, 2300, 0}, {-3584, 2484, 0}, {3584, 2484, 0}, {0, 2816, 0}, {-940, 3310, 0}, {940, 3308, 0}, {-3072, 4096, 1}, {3072, 4096, 1}, {-1792, 4184, 0}, {1792, 4184, 0}, {0, 4240, 0}}};
+    MatchAnalytics a;
+    a.playSeconds = 300.0f;
+    PlayerAnalytics me;
+    me.primaryId = primaryId;
+    me.team = 0;
+    auto& car = me.car.emplace();
+    car.sampledSeconds = 290.0f;
+    car.distance = 290.0f * 1450.0f;
+    car.boostIntegral = 290.0f * 41.0f;
+    car.boostUsed = 1720;
+    car.boostCollected = 1690;
+    car.zeroBoostSeconds = 31.0f;
+    car.fullBoostSeconds = 18.0f;
+    car.boostBandSeconds = {96.0f, 78.0f, 61.0f, 55.0f};
+    car.slowSeconds = 88.0f;
+    car.boostSpeedSeconds = 150.0f;
+    car.supersonicSeconds = 52.0f;
+    car.groundSeconds = 210.0f;
+    car.airSeconds = 58.0f;
+    car.wallSeconds = 22.0f;
+    car.padsFromPickupEvents = true;
+    for (size_t i = 0; i < kPads.size(); ++i) {
+        const auto& [x, y, big] = kPads[i];
+        a.boostPads.push_back({static_cast<float>(x), static_cast<float>(y), big != 0});
+        const bool ownHalf = y < 0;
+        const int taken = big ? (ownHalf ? 6 : 2) : static_cast<int>((i * 7) % 5) + (ownHalf ? 1 : 0);
+        me.padsTaken.push_back(taken);
+        (big ? car.bigPads : car.smallPads) += taken;
+        if (!ownHalf) (big ? car.stolenBigPads : car.stolenSmallPads) += taken;
+    }
+    a.players.push_back(std::move(me));
+    return a;
+}
+
 static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
@@ -378,6 +415,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         snap.roster = live->roster;
         snap.roster.at(snap.myPrimaryId).mmr = 1220 + i * 10;
         if (captureCards) snap.roster.at(snap.myPrimaryId).playlists["2v2"] = 1220 + i * 10;
+        if (!native && !captureCards) snap.analytics = CaptureBoostMapAnalytics(snap.myPrimaryId);
         db->SaveMatch(snap);
     }
     if (native) {
@@ -536,6 +574,15 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         return result && (result->GetInnerRML() == "WIN" || result->GetInnerRML() == "LOSS");
     }));
     capture("history-detail.png");
+    auto* boostTab = find("button[data-tab='boost']");
+    ASSERT_NE(boostTab, nullptr);
+    boostTab->DispatchEvent("click", {});
+    ASSERT_TRUE(WaitForTestCondition([&] { return find(".boost-pad.big.use-3") != nullptr; }));
+    const auto* unused = find(".boost-pad.use-0");
+    ASSERT_NE(unused, nullptr);
+    EXPECT_NE(unused->GetInnerRML().find("Not taken"), std::string::npos);
+    find(".boost-pad")->GetParentNode()->ScrollIntoView();
+    capture("history-boost-map.png");
 }
 
 TEST(UiCapture, EmitHistoryAndDetailScreenshots) {

@@ -136,6 +136,15 @@ struct HistoryFieldDot {
     Rml::String position;
 };
 
+struct HistoryBoostPad {
+    Rml::String x_pct;
+    Rml::String y_pct;
+    Rml::String pad_class;
+    Rml::String tooltip_class;
+    Rml::String title;
+    Rml::String taken;
+};
+
 struct HistoryFieldGoal {
     Rml::String x_pct;
     Rml::String y_pct;
@@ -340,6 +349,10 @@ class HistoryView {
     Rml::String m_legacyHardestCrossbar;
     Rml::String m_legacyMaxBallSpeed;
     Rml::String m_legacyOwnGoals;
+    bool m_boostMapHasData = false;
+    std::vector<HistoryBoostPad> m_boostMapPads;
+    Rml::String m_boostMapTaken;
+    Rml::String m_boostMapTopPad;
 
     // Mechanics tab
     bool m_hasMechanics = false;

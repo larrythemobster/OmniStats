@@ -415,6 +415,43 @@
                                 </div>
                             </div>
 
+                            <div data-if="boost_map_has_data">
+                                <div class="stat-section-title" style="margin-top:16dp;">YOUR BOOST MAP</div>
+                                <div class="pitch-outer">
+                                    <div class="pitch-container">
+                                        <div class="pitch-halfway-line"></div>
+                                        <div class="pitch-center-circle"></div>
+                                        <div class="pitch-goal-box top"></div>
+                                        <div class="pitch-goal-box bottom"></div>
+                                        <div class="pitch-label top">Attacking</div>
+                                        <div class="pitch-label bottom">Defending</div>
+                                        <div data-for="p : boost_map_pads" data-style-left="p.x_pct" data-style-top="p.y_pct" data-attr-class="p.pad_class">
+                                            <div class="boost-pad-core"></div>
+                                            <div data-attr-class="p.tooltip_class">
+                                                <div class="pitch-tooltip-title">{{p.title}}</div>
+                                                <div class="label">{{p.taken}}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="pitch-side-panel">
+                                        <div class="pitch-summary">
+                                            <div class="value">From the saved replay</div>
+                                            <div class="label">{{boost_map_taken}}</div>
+                                            <div class="label" data-if="boost_map_top_pad != ''">{{boost_map_top_pad}}</div>
+                                        </div>
+                                        <div class="pitch-legend-group" style="margin-top:16dp;">
+                                            <div class="pitch-legend-section">
+                                                <div class="pitch-legend-title">Pads</div>
+                                                <div class="pitch-legend-row"><span class="pitch-legend-pad use-3"></span><span class="label">Taken most</span></div>
+                                                <div class="pitch-legend-row"><span class="pitch-legend-pad use-1"></span><span class="label">Taken less</span></div>
+                                                <div class="pitch-legend-row"><span class="pitch-legend-pad use-0"></span><span class="label">Not taken</span></div>
+                                            </div>
+                                        </div>
+                                        <div class="pitch-map-help label">You attack upward. Big pads are the larger circles. Hover a pad for counts.</div>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div data-if="has_legacy_stats && !has_car_telemetry">
                                 <div class="stat-section-title">STORED MATCH STATS</div>
                                 <div class="row gap-md telemetry-grid">
@@ -444,7 +481,7 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="muted view-empty" data-if="!has_car_telemetry && !has_legacy_stats">No boost or movement telemetry was recorded for this match.</div>
+                            <div class="muted view-empty" data-if="!has_car_telemetry && !has_legacy_stats && !boost_map_has_data">No boost or movement telemetry was recorded for this match.</div>
                         </div>
 
                         <!-- 4. MECHANICS TAB -->
