@@ -8,6 +8,7 @@
 #include "ui/UiStatus.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
+#include "core/game/ReplayBoost.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -20,11 +21,24 @@
 #include <windows.h>
 #include <filesystem>
 #include <vector>
+#include <fstream>
 #include <shared_mutex>
 
 namespace fs = std::filesystem;
 
 static constexpr int64_t kMatchResultWaitLimitSeconds = 30 * 60;
+
+static void AnalyzeReplayBoostPickups(const std::string& path, DatabaseManager& db) {
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string error;
+    auto report = AnalyzeReplayBoost(bytes, error);
+    if (!report) {
+        std::cout << "[ReplayUploader] Could not read boost pickups from replay: " << error << "\n";
+        return;
+    }
+    db.AsyncApplyReplayBoost(std::move(*report));
+}
 
 static std::string NormalizeVisibility(const std::string& visibility) {
     if (visibility == "private" || visibility == "unlisted" || visibility == "public") {
@@ -332,6 +346,7 @@ void ReplayUploader::WorkerState::ScanReplayDirectories(const std::vector<std::s
 
                 if (m_db) {
                     m_db->RecordDiscoveredReplay(path, filename, attributedGuid, initialState, initialError);
+                    AnalyzeReplayBoostPickups(path, *m_db);
                 }
                 std::cout << "[ReplayUploader] Discovered replay: " << PrivacyLog::Sensitive(path, "replay path")
                           << " (state: " << initialState << ")\n";

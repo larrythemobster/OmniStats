@@ -14,6 +14,7 @@
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include <nlohmann/json.hpp>
 #include "network/telemetry/TelemetryManager.hpp"
 #include "network/telemetry/SummaryService.hpp"
 
@@ -591,6 +592,49 @@ bool DatabaseManager::GetMatchDetail(int64_t matchId, MatchDetail& outDetail, co
 bool DatabaseManager::GetMatchDetailByGuid(const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId) {
     auto read = ReadConnection();
     return repository::HistoryRepository::GetMatchDetailByGuid(read.Get(), matchGuid, outDetail, accountPrimaryId);
+}
+
+int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
+    if (report.matchGuid.empty()) return 0;
+    auto lock = LockWriter();
+    if (!m_db.IsOpen()) return 0;
+    try {
+        sqlite::Statement select(m_db, R"(
+            SELECT a.match_id, a.data FROM MatchAnalytics a JOIN Matches m ON m.id = a.match_id
+            WHERE m.match_guid = ?1 COLLATE NOCASE;
+        )");
+        select.Bind(1, report.matchGuid);
+        int applied = 0;
+        std::vector<std::pair<int64_t, std::string>> updates;
+        while (select.Step()) {
+            auto analytics = MatchAnalyticsFromJson(nlohmann::json::parse(select.Get<std::string>(1), nullptr, false));
+            if (!analytics) continue;
+            const int changed = ::ApplyReplayBoost(*analytics, report);
+            if (changed == 0) continue;
+            applied += changed;
+            updates.emplace_back(select.Get<int64_t>(0), MatchAnalyticsToJson(*analytics).dump());
+        }
+        for (const auto& [matchId, data] : updates) {
+            sqlite::Statement update(m_db, "UPDATE MatchAnalytics SET data = ?2 WHERE match_id = ?1;");
+            update.Bind(1, matchId);
+            update.Bind(2, data);
+            update.Execute();
+        }
+        if (applied > 0) {
+            m_insights.InvalidateAll();
+            m_matchDetail.InvalidateAll();
+            m_seasonSummaries.InvalidateAll();
+        }
+        return applied;
+    } catch (const std::exception& e) {
+        std::cerr << "[Database] Failed to apply replay boost pickups: " << e.what() << "\n";
+        return 0;
+    }
+}
+
+void DatabaseManager::AsyncApplyReplayBoost(ReplayBoostReport report) {
+    if (!m_jobQueue.Enqueue([this, report = std::move(report)] { ApplyReplayBoost(report); }, DbJobPriority::Critical))
+        std::cerr << "[Database] Failed to enqueue replay boost update during shutdown.\n";
 }
 
 bool DatabaseManager::RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid,

@@ -1,5 +1,6 @@
 # Build outputs
 out/
+replay-analysis/target/
 dist/
 build/
 build_*/

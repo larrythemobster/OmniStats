@@ -3764,6 +3764,49 @@ TEST_F(DatabaseManagerTest, MatchAnalyticsRoundTripSaveAndDetail) {
     EXPECT_EQ(detail.analytics->goals[0].scorerId, pid);
 }
 
+TEST_F(DatabaseManagerTest, ReplayBoostReplacesEstimatedPadsInSavedMatch) {
+    const std::string pid = "Epic|replay_user|0";
+    MatchSaveSnapshot snap;
+    snap.arenaName = "Mannfield";
+    snap.matchGuid = "ABCDEF0123456789ABCDEF0123456789";
+    snap.playlistId = 11;
+    snap.myTeam = 0;
+    snap.winnerTeam = 0;
+    snap.validResult = true;
+    snap.myPrimaryId = pid;
+    snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0, .mmr = 1000};
+    MatchAnalytics ma;
+    ma.playSeconds = 300.0f;
+    PlayerAnalytics pa;
+    pa.primaryId = pid;
+    pa.name = "Hero";
+    pa.team = 0;
+    pa.car.emplace();
+    pa.car->sampledSeconds = 290.0f;
+    pa.car->bigPads = 12;
+    pa.car->smallPads = 30;
+    ma.players.push_back(pa);
+    snap.analytics = ma;
+    dbManager->SaveMatch(snap);
+
+    ReplayBoostReport report{.matchGuid = "abcdef0123456789abcdef0123456789",
+                             .players = {{.name = "Hero", .team = 0, .platform = "Epic", .accountId = "replay_user", .bigPads = 7, .smallPads = 25, .stolenBigPads = 2, .stolenSmallPads = 9}}};
+    EXPECT_EQ(dbManager->ApplyReplayBoost(report), 1);
+    EXPECT_EQ(dbManager->ApplyReplayBoost({.matchGuid = "unknown", .players = report.players}), 0);
+
+    const int matchId = QueryIntScalar(dbManager->GetRawDb(), "SELECT id FROM Matches WHERE match_guid = 'ABCDEF0123456789ABCDEF0123456789';");
+    MatchDetail detail;
+    ASSERT_TRUE(dbManager->GetMatchDetail(matchId, detail, pid));
+    ASSERT_TRUE(detail.analytics && detail.analytics->players.size() == 1u && detail.analytics->players[0].car);
+    const auto& car = *detail.analytics->players[0].car;
+    EXPECT_TRUE(car.padsFromPickupEvents);
+    EXPECT_EQ(car.bigPads, 7);
+    EXPECT_EQ(car.smallPads, 25);
+    EXPECT_EQ(car.stolenBigPads, 2);
+    EXPECT_EQ(car.stolenSmallPads, 9);
+    EXPECT_FLOAT_EQ(car.sampledSeconds, 290.0f);
+}
+
 TEST_F(DatabaseManagerTest, VoidedPendingMatchRemovesAnalytics) {
     const std::string pid = "Steam|void_user";
     const std::string guid = "pending-guid-void-analytics";

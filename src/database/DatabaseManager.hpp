@@ -13,6 +13,7 @@ class SummaryService;
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/SeasonCalendar.hpp"
 #include "core/game/SeasonWrapped.hpp"
+#include "core/game/ReplayBoost.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "core/state/SessionTypes.hpp"
@@ -168,6 +169,9 @@ class DatabaseManager {
         return m_matchDetail;
     }
 
+    // Replaces estimated pad counts in the saved match. Queued behind pending match saves.
+    void AsyncApplyReplayBoost(ReplayBoostReport report);
+    int ApplyReplayBoost(const ReplayBoostReport& report);
     bool RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid = "",
                                 const std::string& initialState = "pending", const std::string& error = "");
     bool UpdateReplayUploadState(int64_t id, const std::string& state, int attempts, int64_t nextAttemptAt, int lastHttpStatus,

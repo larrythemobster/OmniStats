@@ -38,5 +38,36 @@ function(omnistats_generate_third_party_notices output)
         string(APPEND text "\n--- ${component} ---\n\n${license}\n")
     endforeach()
 
+    execute_process(
+        COMMAND "${CARGO_EXECUTABLE}" metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc
+        WORKING_DIRECTORY "${OMNISTATS_REPLAY_DIR}"
+        OUTPUT_VARIABLE metadata
+        RESULT_VARIABLE metadata_result
+        ERROR_VARIABLE metadata_error
+    )
+    if(NOT metadata_result EQUAL 0)
+        message(FATAL_ERROR "cargo metadata failed for replay-analysis: ${metadata_error}")
+    endif()
+    string(JSON package_count LENGTH "${metadata}" packages)
+    math(EXPR last_package "${package_count} - 1")
+    string(APPEND text "\n================================================================================\nReplay analysis Rust crates (statically linked)\n================================================================================\n")
+    foreach(i RANGE ${last_package})
+        string(JSON name GET "${metadata}" packages ${i} name)
+        if(name STREQUAL "omnistats-replay-analysis")
+            continue()
+        endif()
+        string(JSON version GET "${metadata}" packages ${i} version)
+        string(JSON license ERROR_VARIABLE no_license GET "${metadata}" packages ${i} license)
+        string(JSON manifest GET "${metadata}" packages ${i} manifest_path)
+        get_filename_component(crate_dir "${manifest}" DIRECTORY)
+        file(GLOB crate_licenses "${crate_dir}/LICENSE*" "${crate_dir}/LICENCE*" "${crate_dir}/COPYING*" "${crate_dir}/UNLICENSE")
+        list(SORT crate_licenses)
+        string(APPEND text "\n--- ${name} ${version} (${license}) ---\n")
+        foreach(license_file IN LISTS crate_licenses)
+            file(READ "${license_file}" license_text)
+            string(APPEND text "\n${license_text}\n")
+        endforeach()
+    endforeach()
+
     file(WRITE "${output}" "${text}")
 endfunction()

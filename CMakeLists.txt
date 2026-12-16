@@ -107,6 +107,30 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DiscordSocialSdk.cmake")
 
 # -----------------------------------------------------------------------------
+# Replay analysis (Rust static library, see replay-analysis/)
+# -----------------------------------------------------------------------------
+find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
+set(OMNISTATS_REPLAY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/replay-analysis")
+set(OMNISTATS_REPLAY_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/replay-analysis")
+set(OMNISTATS_REPLAY_LIB "${OMNISTATS_REPLAY_TARGET_DIR}/release/omnistats_replay_analysis.lib")
+file(GLOB_RECURSE OMNISTATS_REPLAY_SOURCES CONFIGURE_DEPENDS "${OMNISTATS_REPLAY_DIR}/src/*.rs")
+# Runs from the crate directory so .cargo/config.toml applies the static CRT.
+add_custom_command(
+    OUTPUT "${OMNISTATS_REPLAY_LIB}"
+    COMMAND "${CARGO_EXECUTABLE}" build --release --locked --lib --target-dir "${OMNISTATS_REPLAY_TARGET_DIR}"
+    WORKING_DIRECTORY "${OMNISTATS_REPLAY_DIR}"
+    DEPENDS ${OMNISTATS_REPLAY_SOURCES} "${OMNISTATS_REPLAY_DIR}/Cargo.toml" "${OMNISTATS_REPLAY_DIR}/Cargo.lock"
+            "${OMNISTATS_REPLAY_DIR}/.cargo/config.toml"
+    USES_TERMINAL
+    VERBATIM
+)
+add_custom_target(omnistats_replay_analysis_build DEPENDS "${OMNISTATS_REPLAY_LIB}")
+add_library(omnistats_replay_analysis INTERFACE)
+target_link_libraries(omnistats_replay_analysis INTERFACE
+    "${OMNISTATS_REPLAY_LIB}" ws2_32.lib userenv.lib ntdll.lib bcrypt.lib advapi32.lib kernel32.lib)
+add_dependencies(omnistats_replay_analysis omnistats_replay_analysis_build)
+
+# -----------------------------------------------------------------------------
 # Source Discovery (per-directory GLOB_RECURSE with CONFIGURE_DEPENDS)
 # -----------------------------------------------------------------------------
 file(GLOB_RECURSE UTILS_SOURCES CONFIGURE_DEPENDS
@@ -278,6 +302,7 @@ omnistats_add_layer_library(omnistats_network
 omnistats_add_layer_library(omnistats_core
     SOURCES ${CORE_SOURCES}
     LIBRARIES
+        omnistats_replay_analysis
         nlohmann_json::nlohmann_json
         DiscordSocialSdk
         bcrypt.lib
