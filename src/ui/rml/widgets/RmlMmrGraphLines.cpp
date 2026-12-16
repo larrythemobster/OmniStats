@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <span>
 #include <string>
 
 namespace {
@@ -35,24 +36,67 @@ namespace {
         mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     }
 
-    // Area under one segment down to `bottom`, fading from `top` colour at the line
-    // to transparent at the bottom.
-    void AddFillQuad(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float bottom, Rml::ColourbPremultiplied top) {
-        if (!(b.x > a.x)) return;
-        const int first = static_cast<int>(mesh.vertices.size());
-        auto vertex = [&](Rml::Vector2f position, Rml::ColourbPremultiplied colour) {
-            Rml::Vertex v;
-            v.position = position;
-            v.colour = colour;
-            v.tex_coord = {};
-            mesh.vertices.push_back(v);
+    void AddRatingCurve(Rml::Mesh& mesh, std::span<const Rml::Vector2f> points, Rml::Vector2f size, float bottom,
+                        float thickness, Rml::ColourbPremultiplied colour, Rml::ColourbPremultiplied fill) {
+        const auto at = [&](size_t i) { return points[i] * size; };
+        // Games are equally spaced. Limit the tangent so the curve cannot invent a rating extremum.
+        const auto tangent = [&](size_t i) {
+            if (i == 0) return at(1).y - at(0).y;
+            if (i + 1 == points.size()) return at(i).y - at(i - 1).y;
+            const float left = at(i).y - at(i - 1).y;
+            const float right = at(i + 1).y - at(i).y;
+            return left * right > 0.0f ? 2.0f * left * right / (left + right) : 0.0f;
         };
+
+        constexpr int stride = 6;
+        const int subdivisions = points.size() == 2 ? 1 : std::clamp(static_cast<int>(std::ceil(std::sqrt(2.0f * size.y))), 8, 48);
+        mesh.vertices.reserve(((points.size() - 1) * subdivisions + 1) * stride);
         const Rml::ColourbPremultiplied clear(0, 0, 0, 0);
-        vertex(a, top);
-        vertex(b, top);
-        vertex({b.x, bottom}, clear);
-        vertex({a.x, bottom}, clear);
-        mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+        const float inner = thickness * 0.5f - 0.5f;
+        const float outer = thickness * 0.5f + 0.5f;
+        const auto sample = [&](Rml::Vector2f p, float dx, float dy) {
+            const auto normal = Rml::Vector2f{-dy, dx}.Normalise();
+            mesh.vertices.push_back({p, fill, {}});
+            mesh.vertices.push_back({{p.x, bottom}, clear, {}});
+            mesh.vertices.push_back({p - normal * outer, clear, {}});
+            mesh.vertices.push_back({p - normal * inner, colour, {}});
+            mesh.vertices.push_back({p + normal * inner, colour, {}});
+            mesh.vertices.push_back({p + normal * outer, clear, {}});
+        };
+
+        float startSlope = tangent(0);
+        sample(at(0), at(1).x - at(0).x, startSlope);
+        for (size_t i = 1; i < points.size(); ++i) {
+            const auto a = at(i - 1);
+            const auto b = at(i);
+            const auto delta = b - a;
+            const float endSlope = tangent(i);
+            const float quadratic = 3.0f * delta.y - 2.0f * startSlope - endSlope;
+            const float cubic = startSlope + endSlope - 2.0f * delta.y;
+            const int steps = startSlope == delta.y && endSlope == delta.y ? 1 : subdivisions;
+            for (int j = 1; j < steps; ++j) {
+                const float t = static_cast<float>(j) / steps;
+                const float y = a.y + t * (startSlope + t * (quadratic + t * cubic));
+                const float slope = startSlope + t * (2.0f * quadratic + t * 3.0f * cubic);
+                sample({a.x + t * delta.x, y}, delta.x, slope);
+            }
+            sample(b, delta.x, endSlope);
+            startSlope = endSlope;
+        }
+
+        // Draw the entire fill before the stroke and its one-pixel antialiasing fringes.
+        const int end = static_cast<int>(mesh.vertices.size());
+        mesh.indices.reserve((end / stride - 1) * 24);
+        const auto strip = [&](int offset) {
+            for (int i = offset; i < end - stride; i += stride) {
+                const int next = i + stride;
+                mesh.indices.insert(mesh.indices.end(), {i, next, next + 1, i, next + 1, i + 1});
+            }
+        };
+        strip(0);
+        strip(2);
+        strip(3);
+        strip(4);
     }
 
     class UpgradeLabel final : public Rml::Element {
@@ -163,14 +207,13 @@ void RmlMmrGraphLines::RebuildGeometry() {
     const float fillTo = GetAttribute<float>("fill-to", -1.0f);
 
     Rml::Mesh mesh;
-    mesh.vertices.reserve((m_points.size() - 1) * 8);
-    mesh.indices.reserve((m_points.size() - 1) * 12);
-    const auto at = [&](size_t i) { return Rml::Vector2f{m_points[i].x * size.x, m_points[i].y * size.y}; };
     if (fillTo > 0.0f && std::isfinite(fillTo)) {
+        AddRatingCurve(mesh, m_points, size, fillTo * size.y, thickness, colour, fillColour);
+    } else {
+        mesh.vertices.reserve((m_points.size() - 1) * 4);
+        mesh.indices.reserve((m_points.size() - 1) * 6);
         for (size_t i = 1; i < m_points.size(); ++i)
-            AddFillQuad(mesh, at(i - 1), at(i), fillTo * size.y, fillColour);
+            AddLineQuad(mesh, m_points[i - 1] * size, m_points[i] * size, thickness, colour);
     }
-    for (size_t i = 1; i < m_points.size(); ++i)
-        AddLineQuad(mesh, at(i - 1), at(i), thickness, colour);
     if (mesh) m_geometry = GetRenderManager()->MakeGeometry(std::move(mesh));
 }

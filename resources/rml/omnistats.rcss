@@ -1133,12 +1133,12 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-upgrade-label.before-divider { margin-left: -4dp; transform: translateX(-100%); text-align: right; }
 .graph-point {
     position: absolute;
-    width: 6dp;
-    height: 6dp;
-    margin-left: -3dp;
-    margin-top: -3dp;
+    width: 8dp;
+    height: 8dp;
+    margin-left: -4dp;
+    margin-top: -4dp;
     border: 1dp #0a0a0a;
-    border-radius: 3dp;
+    border-radius: 4dp;
     z-index: 3;
     background-color: #5480d8;
     pointer-events: none;
@@ -1146,12 +1146,12 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-point.win { background-color: #43d926; }
 .graph-point.loss { background-color: #ff3030; }
 .graph-point.neutral { background-color: #9da6b3; }
-.graph-point.start { width: 6dp; height: 6dp; margin-left: -3dp; margin-top: -3dp; border-radius: 3dp; border-color: #9da6b3; background-color: transparent; }
-.graph-point.current { width: 8dp; height: 8dp; margin-left: -4dp; margin-top: -4dp; border-radius: 4dp; border-width: 1dp; }
+.graph-point.start { border-color: #9da6b3; background-color: transparent; }
+.graph-plot .graph-point.current { width: 10dp; height: 10dp; margin-left: -5dp; margin-top: -5dp; border-radius: 5dp; }
 .graph-point.estimated { background-color: transparent; border: 1dp #eef1f5; }
 .graph-point.estimated.win { border-color: #43d926; }
 .graph-point.estimated.loss { border-color: #ff3030; }
-.graph-point-halo { position: absolute; width: 14dp; height: 14dp; margin-left: -7dp; margin-top: -7dp; border-radius: 7dp; z-index: 2; background-color: #5480d8; opacity: 0.22; pointer-events: none; }
+.graph-point-halo { position: absolute; width: 16dp; height: 16dp; margin-left: -8dp; margin-top: -8dp; border-radius: 8dp; z-index: 2; background-color: #5480d8; opacity: 0.22; pointer-events: none; }
 .graph-point-halo.win { background-color: #43d926; }
 .graph-point-halo.loss { background-color: #ff3030; }
 .graph-point-halo.neutral { background-color: #9da6b3; }
