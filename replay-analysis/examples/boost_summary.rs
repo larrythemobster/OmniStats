@@ -9,9 +9,16 @@ fn main() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|p| format!("t{} {}/{} steals {}/{}", p["team"], p["big"], p["small"], p["stolen_big"], p["stolen_small"]))
+                    .map(|p| {
+                        let sum = |key: &str| p[key].as_array().map_or(0, |a| a.iter().filter_map(|n| n.as_u64()).sum::<u64>());
+                        format!(
+                            "t{} {}/{} steals {}/{} mapped {}",
+                            p["team"], p["big"], p["small"], p["stolen_big"], p["stolen_small"], sum("pad_taken")
+                        )
+                    })
                     .collect();
-                println!("{} ms guid:{} {:?}", started.elapsed().as_millis(), !v["match_guid"].as_str().unwrap_or("").is_empty(), players);
+                let pads = v["pads"].as_array().map_or(0, Vec::len);
+                println!("{} ms guid:{} pads:{pads} {:?}", started.elapsed().as_millis(), !v["match_guid"].as_str().unwrap_or("").is_empty(), players);
             }
             Err(e) => println!("error {e}"),
         }

@@ -67,6 +67,18 @@ namespace {
         return out;
     }
 
+    std::vector<int> ReadCounts(const nlohmann::json& j, const char* key, size_t size) {
+        const auto* v = Child(j, key);
+        if (!v || !v->is_array() || v->size() != size) return {};
+        std::vector<int> out;
+        out.reserve(size);
+        for (const auto& n : *v) {
+            if (!n.is_number_integer()) return {};
+            out.push_back(n.get<int>());
+        }
+        return out;
+    }
+
     template <size_t N, typename T>
     void ReadArray(const nlohmann::json& j, const char* key, std::array<T, N>& out) {
         const auto* v = Child(j, key);
@@ -180,7 +192,13 @@ nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
                          {"padsFromPickupEvents", c.padsFromPickupEvents},
                          {"demolishedSeconds", Round1(c.demolishedSeconds)}};
         }
+        if (!p.padsTaken.empty()) pj["padsTaken"] = p.padsTaken;
         players.push_back(std::move(pj));
+    }
+    if (!a.boostPads.empty()) {
+        auto& pads = j["boostPads"] = nlohmann::json::array();
+        for (const auto& pad : a.boostPads)
+            pads.push_back({std::round(pad.x), std::round(pad.y), pad.big ? 1 : 0});
     }
 
     auto& goals = j["goals"] = nlohmann::json::array();
@@ -258,6 +276,16 @@ std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& j) {
     ReadOpt(j, "endClock", a.endClockSeconds);
     Read(j, "endedInOvertime", a.endedInOvertime);
 
+    if (const auto* pads = Child(j, "boostPads"); pads && pads->is_array()) {
+        for (const auto& row : *pads) {
+            if (!row.is_array() || row.size() != 3 || !row[0].is_number() || !row[1].is_number() || !row[2].is_number()) {
+                a.boostPads.clear();
+                break;
+            }
+            a.boostPads.push_back({row[0].get<float>(), row[1].get<float>(), row[2].get<int>() != 0});
+        }
+    }
+
     if (const auto* players = Child(j, "players"); players && players->is_array()) {
         for (const auto& pj : *players) {
             if (!pj.is_object()) continue;
@@ -307,6 +335,7 @@ std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& j) {
                 Read(*cj, "demolishedSeconds", c.demolishedSeconds);
                 p.car = c;
             }
+            if (!a.boostPads.empty()) p.padsTaken = ReadCounts(pj, "padsTaken", a.boostPads.size());
             a.players.push_back(std::move(p));
         }
     }

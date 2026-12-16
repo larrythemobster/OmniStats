@@ -18,15 +18,24 @@ struct ReplayBoostPlayer {
     int smallPads = 0;
     int stolenBigPads = 0;
     int stolenSmallPads = 0;
+    // Per entry of ReplayBoostReport::pads.
+    std::vector<int> padsTaken;
 };
 
 struct ReplayBoostReport {
     std::string matchGuid;
+    std::vector<BoostPad> pads;
     std::vector<ReplayBoostPlayer> players;
 };
 
+// Bumped when replay analysis gains new outputs, so saved replays are analyzed again.
+inline constexpr int kReplayAnalysisVersion = 1;
+
 std::optional<ReplayBoostReport> AnalyzeReplayBoost(std::span<const unsigned char> replay, std::string& error);
 std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& json, std::string& error);
+// Reads only the replay header.
+std::optional<std::string> ReadReplayMatchGuid(std::span<const unsigned char> replay, std::string& error);
 
-// Replaces estimated pad counts for players who have car telemetry. Returns how many players changed.
+// Replaces estimated pad counts for players with car telemetry and stores the pad map for every
+// matched player. Returns how many players changed.
 int ApplyReplayBoost(MatchAnalytics& analytics, const ReplayBoostReport& report);

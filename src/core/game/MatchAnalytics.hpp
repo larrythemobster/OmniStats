@@ -71,6 +71,8 @@ struct PlayerAnalytics {
     // Every StatfeedEvent EventName the game emitted for this player.
     std::unordered_map<std::string, int> statEvents;
     std::optional<CarTelemetry> car;
+    // Per entry of MatchAnalytics::boostPads; empty unless a saved replay was analyzed.
+    std::vector<int> padsTaken;
 
     float AverageHitSpeed() const;
     int StatEvent(const std::string& eventName) const;
@@ -118,6 +120,12 @@ struct PossessionWindow {
     std::array<float, 2> seconds{};
 };
 
+struct BoostPad {
+    float x = 0.0f;
+    float y = 0.0f;
+    bool big = false;
+};
+
 struct PlayerDeparture {
     std::string primaryId;
     std::string name;
@@ -147,6 +155,8 @@ struct MatchAnalytics {
     std::vector<KickoffRecord> kickoffs;
     std::vector<PossessionWindow> possessionTimeline;
     std::vector<PlayerDeparture> departures;
+    // Arena pad layout read from the saved replay.
+    std::vector<BoostPad> boostPads;
 
     bool Empty() const;
     bool EndedEarly() const;
