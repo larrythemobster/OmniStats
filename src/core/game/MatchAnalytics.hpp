@@ -114,6 +114,12 @@ struct KickoffRecord {
     int goalTeam = -1;
 };
 
+struct KickoffStats {
+    int firstTouches = 0, firstTouchesWon = 0;
+    int possessions = 0, possessionsWon = 0;
+    int goalsFor = 0, goalsAgainst = 0, goalsAfterLostPossession = 0;
+};
+
 // Possession accumulated over consecutive windows of active play.
 struct PossessionWindow {
     float endPlaySeconds = 0.0f;
@@ -162,6 +168,7 @@ struct MatchAnalytics {
     bool EndedEarly() const;
     float AverageBallSpeed() const;
     float PossessionShare(int team) const;
+    KickoffStats KickoffsFor(int team) const;
     const PlayerAnalytics* FindPlayer(const std::string& primaryId) const;
 };
 

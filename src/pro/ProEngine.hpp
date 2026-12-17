@@ -21,6 +21,7 @@ namespace ProEngine {
         int season = 0;
         MatchMmrContext mmr;
         std::vector<Teammate> teammates;
+        std::string matchGuid;
     };
 
     struct CoachInput {
@@ -28,6 +29,7 @@ namespace ProEngine {
         int64_t sessionId = 0;
         int playlistId = -1;
         std::vector<Match> session, baseline;
+        std::vector<int> playlists;
     };
 
     struct TrendsInput {
@@ -35,10 +37,19 @@ namespace ProEngine {
         std::vector<Match> matches;
     };
 
+    struct DuoOptions {
+        enum class Sort { Games,
+                          WinRate,
+                          Recent };
+        Sort sort = Sort::Games;
+        int64_t sinceUnix = 0;
+    };
+
     struct DuoInput {
         std::string primaryId;
         std::vector<Match> matches;
         std::vector<PersonRecord> people;
+        DuoOptions options;
     };
 
     struct WrappedInput {
@@ -47,12 +58,18 @@ namespace ProEngine {
         std::vector<Match> matches;
     };
 
+    enum class FindingKind { Strength,
+                             Weakness,
+                             Improvement };
+
     struct CoachFinding {
         std::string id;
         int severity = 0;
         std::string headline, detail, practice;
         float value = 0, baseline = 0;
         int sampleMatches = 0;
+        FindingKind kind = FindingKind::Weakness;
+        int baselineMatches = 0;
     };
 
     struct CoachReport {
@@ -61,14 +78,17 @@ namespace ProEngine {
         std::string playlist;
         std::vector<CoachFinding> findings;
         std::string emptyReason;
+        std::string observation, progress;
     };
 
     struct Metrics {
         std::optional<float> winRate, goalsFor, goalsAgainst, mmrChange;
-        std::optional<float> kickoffWinRate, kickoffGoalsAgainst, possessionShare;
+        std::optional<float> kickoffFirstTouchRate, kickoffPossessionRate, kickoffGoalsAgainst, possessionShare;
         std::optional<float> zeroBoostShare, stolenBigPads, stolenSmallPads, ownThirdShare;
         std::optional<float> aerialShare, hardHitShare, supersonicShare, slowShare, demosTaken;
         std::optional<float> lateWinRate, overtimeWinRate, afterLossStreakWinRate, lateSessionWinRate;
+        int firstTouches = 0, kickoffPossessions = 0;
+        int possessionGames = 0, zeroBoostGames = 0, supersonicGames = 0, aerialGames = 0, demoGames = 0;
     };
 
     struct TrendPoint {
@@ -89,11 +109,20 @@ namespace ProEngine {
         std::string emptyReason;
     };
 
+    struct PartySamples {
+        int possession = 0, zeroBoost = 0, demos = 0, kickoffPossessions = 0, firstTouches = 0;
+    };
+
     struct PartyResult {
         std::vector<Teammate> teammates;
         int playlistId = -1, wins = 0, losses = 0;
         Metrics together, delta;
         std::string summary;
+        Metrics without;
+        int withoutGames = 0;
+        int64_t lastPlayedUnix = 0;
+        int overtimeWins = 0, overtimeLosses = 0, withoutOvertimeWins = 0, withoutOvertimeLosses = 0;
+        PartySamples togetherSamples, withoutSamples;
     };
 
     struct DuoReport {
@@ -105,8 +134,9 @@ namespace ProEngine {
     struct WrappedFull {
         bool locked = true;
         SeasonSummary summary;
-        int bestWinStreak = 0, goals = 0, saves = 0, assists = 0;
-        float hours = 0;
+        int bestWinStreak = 0;
+        std::optional<int> goals, saves, assists;
+        std::optional<float> hours;
         std::optional<float> fastestGoalKph;
         std::string playstyle;
         Metrics metrics;

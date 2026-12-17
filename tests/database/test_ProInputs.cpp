@@ -44,7 +44,8 @@ namespace {
     };
 
     TEST_F(ProInputsTest, SessionAndBaselineUseConfirmedSamePlaylistMatchesInOrder) {
-        const auto coach = ProInputs::Coach(db, account, 7, 11);
+        const SessionRecap recap{.id = 7, .account = account, .startedAtUnix = 1700000000};
+        const auto coach = ProInputs::Coach(ProInputs::Trends(db, account), recap, 11);
         ASSERT_EQ(coach.baseline.size(), 1u);
         EXPECT_EQ(coach.baseline[0].row.matchId, 2);
         ASSERT_EQ(coach.session.size(), 2u);
@@ -64,7 +65,20 @@ namespace {
         const auto* player = second.row.analytics->FindPlayer(account);
         ASSERT_NE(player, nullptr);
         EXPECT_EQ(player->aerialHits, 6);
-        EXPECT_TRUE(ProInputs::Coach(db, "Steam|mate", 7, 11).session.empty());
+        EXPECT_TRUE(ProInputs::Coach(ProInputs::Trends(db, "Steam|mate"), recap, 11).session.empty());
+    }
+
+    TEST_F(ProInputsTest, LiveCoachUsesRecapMembershipBeforeItHasASessionId) {
+        const SessionRecap live{.account = account, .startedAtUnix = 1700000000, .matchGuids = {"second", "trio", "pending"}};
+        const auto coach = ProInputs::Coach(ProInputs::Trends(db, account), live, 11);
+        ASSERT_EQ(coach.session.size(), 1u);
+        EXPECT_EQ(coach.session.front().row.matchId, 5);
+        ASSERT_EQ(coach.baseline.size(), 1u);
+        EXPECT_EQ(coach.baseline.front().row.matchId, 2);
+        EXPECT_EQ(coach.playlists, (std::vector<int>{11, 13}));
+        const auto other = ProInputs::Coach(ProInputs::Trends(db, account), live, 13);
+        ASSERT_EQ(other.session.size(), 1u);
+        EXPECT_EQ(other.session.front().row.matchId, 6);
     }
 
     TEST_F(ProInputsTest, TeammatesExcludeOpponentsAndDuplicateRosterEntries) {

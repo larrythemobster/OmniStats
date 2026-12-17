@@ -70,7 +70,8 @@ namespace Playstyle {
 
         // Kickoffs
         int totalKickoffs = 0;
-        int kickoffPossessionWon = 0;
+        int kickoffFirstTouches = 0, kickoffFirstTouchesWon = 0;
+        int kickoffPossessions = 0, kickoffPossessionWon = 0;
         int totalKickoffGoalsFor = 0;
         int totalKickoffGoalsAgainst = 0;
         float goalsAfterKickoffForPerGame = 0.0f;

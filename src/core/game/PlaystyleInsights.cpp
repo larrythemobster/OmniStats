@@ -609,13 +609,12 @@ namespace Playstyle {
                 report.totalKickoffGoalsFor += s.goalsAfterKickoffFor;
                 report.totalKickoffGoalsAgainst += s.goalsAfterKickoffAgainst;
 
-                // Kickoffs
-                for (const auto& ko : a.kickoffs) {
-                    ++report.totalKickoffs;
-                    if (ko.possessionTeam == match.myTeam && match.myTeam >= 0) {
-                        ++report.kickoffPossessionWon;
-                    }
-                }
+                const auto ko = a.KickoffsFor(match.myTeam);
+                report.totalKickoffs += static_cast<int>(a.kickoffs.size());
+                report.kickoffFirstTouches += ko.firstTouches;
+                report.kickoffFirstTouchesWon += ko.firstTouchesWon;
+                report.kickoffPossessions += ko.possessions;
+                report.kickoffPossessionWon += ko.possessionsWon;
 
                 // Match length
                 if (a.endedInOvertime) {

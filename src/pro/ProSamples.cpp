@@ -7,27 +7,29 @@ namespace ProEngine::Samples {
                 .baselineMatches = 64,
                 .playlist = "Doubles",
                 .findings = {
-                    {"kickoff_goals_against", 3, "You gave up four goals right off kickoff.",
-                     "Four of 21 lost first touches led to a goal within 10 seconds. Last month it was one in 15.",
-                     "Run ten diagonal kickoffs in free play. Land facing the ball after the flip.", 0.190f, 0.067f, 9},
-                    {"zero_boost", 2, "You spent twice as long on empty in losses.",
-                     "You had zero boost for 18% of play in five losses and 9% in four wins.",
-                     "Play one casual game using only small pads on the way back to net.", 0.18f, 0.09f, 9},
-                    {"own_third", 1, "Nearly half your touches came in your own third.",
-                     "You made 149 of 321 touches there, up from 34% last month.",
-                     "Practice ten backboard clears to the side wall instead of the middle.", 0.464f, 0.34f, 9}}};
+                    {"possession", 3, "Team possession: 57% (+9.0 pp)",
+                     "9 games vs 48% over your last 30 days (64 games).", "", 57, 48, 9, FindingKind::Strength, 64},
+                    {"own_third", 3, "Touches in your own third: 46% (+12.0 pp)",
+                     "9 games vs 34% over your last 30 days (64 games).",
+                     "Practice ten defensive clears to the side wall instead of the middle.", 46, 34, 9, FindingKind::Weakness, 64},
+                    {"zero_boost", 2, "Time on zero boost: 9% (-5.0 pp)",
+                     "9 games vs 14% over your last 30 days (64 games).", "", 9, 14, 9, FindingKind::Improvement, 64}}};
     }
 
     ProTrendsReport Trends() {
         PlaylistSeries doubles{.playlistId = 11, .playlist = "Doubles"};
+        const auto point = [](int64_t start, int season, int games, float win, float goals, float first, float control,
+                              float possession, float zero, float aerial, float sonic, float demos) {
+            return TrendPoint{start, season, games, {.winRate = win, .goalsFor = goals, .kickoffFirstTouchRate = first, .kickoffPossessionRate = control, .possessionShare = possession, .zeroBoostShare = zero, .aerialShare = aerial, .supersonicShare = sonic, .demosTaken = demos, .firstTouches = games * 6, .kickoffPossessions = games * 6, .possessionGames = games, .zeroBoostGames = games, .supersonicGames = games, .aerialGames = games, .demoGames = games}};
+        };
         doubles.weekly = {
-            {1794182400, 24, 17, {.winRate = 0.471f, .possessionShare = 0.47f, .zeroBoostShare = 0.16f}},
-            {1794787200, 24, 22, {.winRate = 0.545f, .possessionShare = 0.51f, .zeroBoostShare = 0.14f}},
-            {1795392000, 24, 15, {.winRate = 0.600f, .possessionShare = 0.54f, .zeroBoostShare = 0.11f}},
-            {1795996800, 24, 19, {.winRate = 0.579f, .possessionShare = 0.52f, .zeroBoostShare = 0.12f}}};
+            point(1794182400, 24, 17, 0.471f, 2.3f, 0.55f, 0.43f, 0.47f, 0.16f, 0.13f, 0.11f, 2.1f),
+            point(1794787200, 24, 22, 0.545f, 2.8f, 0.51f, 0.48f, 0.51f, 0.14f, 0.14f, 0.13f, 1.8f),
+            point(1795392000, 24, 15, 0.600f, 3.1f, 0.57f, 0.53f, 0.54f, 0.11f, 0.17f, 0.16f, 1.3f),
+            point(1795996800, 24, 19, 0.579f, 2.9f, 0.56f, 0.51f, 0.52f, 0.12f, 0.16f, 0.15f, 1.5f)};
         doubles.seasons = {
-            {1781654400, 23, 148, {.winRate = 0.493f, .possessionShare = 0.48f, .zeroBoostShare = 0.17f}},
-            {1789516800, 24, 201, {.winRate = 0.557f, .possessionShare = 0.52f, .zeroBoostShare = 0.13f}}};
+            point(1781654400, 23, 148, 0.493f, 2.5f, 0.51f, 0.46f, 0.48f, 0.17f, 0.12f, 0.12f, 1.9f),
+            point(1789516800, 24, 201, 0.557f, 2.9f, 0.54f, 0.50f, 0.52f, 0.13f, 0.16f, 0.15f, 1.6f)};
         ProTrendsReport report{.locked = false};
         report.playlists.push_back(std::move(doubles));
         return report;
@@ -35,9 +37,9 @@ namespace ProEngine::Samples {
 
     DuoReport Duo() {
         const Teammate sam{"sample-sam", "Sam"}, pine{"sample-pine", "Pinecone"};
-        return {.locked = false,
-                .duos = {{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffWinRate = 0.54f, .possessionShare = 0.56f}, {.winRate = 0.093f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffWinRate = 0.05f, .possessionShare = 0.04f}, "You win 9 points more often with Sam. Keep queueing together."}},
-                .trios = {{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffWinRate = 0.52f, .possessionShare = 0.53f}, {.winRate = 0.07f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffWinRate = 0.03f, .possessionShare = 0.02f}, "You win 7 points more often with Sam and Pinecone. Keep queueing together."}}};
+        PartyResult duo{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.59f, .kickoffPossessionRate = 0.54f, .possessionShare = 0.56f, .zeroBoostShare = 0.11f, .demosTaken = 1.2f}, {.winRate = 0.12f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffFirstTouchRate = 0.08f, .kickoffPossessionRate = 0.05f, .possessionShare = 0.04f, .zeroBoostShare = -0.03f, .demosTaken = -0.4f}, "Win rate 65% together vs 53% without.", {.winRate = 0.53f, .goalsFor = 2.8f, .goalsAgainst = 2.7f, .kickoffFirstTouchRate = 0.51f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.52f, .zeroBoostShare = 0.14f, .demosTaken = 1.6f}, 100, 1796083200, 5, 2, 9, 8, {40, 40, 40, 240, 240}, {100, 100, 100, 600, 600}};
+        PartyResult trio{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffFirstTouchRate = 0.54f, .kickoffPossessionRate = 0.52f, .possessionShare = 0.53f, .zeroBoostShare = 0.12f, .demosTaken = 1.4f}, {.winRate = 0.071f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffFirstTouchRate = 0.04f, .kickoffPossessionRate = 0.03f, .possessionShare = 0.02f, .zeroBoostShare = -0.01f, .demosTaken = -0.2f}, "Win rate 59% together vs 52% without.", {.winRate = 0.52f, .goalsFor = 2.5f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.50f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.51f, .zeroBoostShare = 0.13f, .demosTaken = 1.6f}, 50, 1795996800, 3, 2, 5, 5, {22, 22, 22, 132, 132}, {50, 50, 50, 300, 300}};
+        return {.locked = false, .duos = {std::move(duo)}, .trios = {std::move(trio)}};
     }
 
     WrappedFull Wrapped() {
@@ -66,12 +68,12 @@ namespace ProEngine::Samples {
         report.bestArena = "Mannfield";
         report.worstArena = "Neo Tokyo";
         report.months = {{1790812800, 24, 96, {.winRate = 0.51f}}, {1793491200, 24, 118, {.winRate = 0.55f}}, {1796083200, 24, 83, {.winRate = 0.58f}}};
-        report.metrics = {.winRate = 0.545f, .possessionShare = 0.52f, .zeroBoostShare = 0.13f, .stolenBigPads = 2.4f, .stolenSmallPads = 6.7f, .aerialShare = 0.16f};
+        report.metrics = {.winRate = 0.545f, .kickoffFirstTouchRate = 0.54f, .kickoffPossessionRate = 0.51f, .possessionShare = 0.52f, .zeroBoostShare = 0.13f, .stolenBigPads = 2.4f, .stolenSmallPads = 6.7f, .aerialShare = 0.16f, .firstTouches = 1798, .kickoffPossessions = 1762};
         report.trends = Trends();
         report.parties = Duo();
-        report.findings = {{"stolen_big_pads", 2, "You stole 713 big pads this season.",
-                            "You took 2.4 per match, up from 1.7 last season.",
-                            "In free play, follow one corner steal with a shot before rotating back.", 2.4f, 1.7f, 297}};
+        report.findings = {{"stolen_pads", 2, "Opponent big pads taken: 2.8 per game",
+                            "149 games vs 2.0 per game in the first half of the season (148 games).",
+                            "", 2.8f, 2.0f, 149, FindingKind::Strength, 148}};
         return report;
     }
 }

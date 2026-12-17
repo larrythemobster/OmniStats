@@ -125,6 +125,25 @@ float MatchAnalytics::AverageBallSpeed() const {
     return playSeconds > 0.0f ? ballSpeedIntegral / playSeconds : 0.0f;
 }
 
+KickoffStats MatchAnalytics::KickoffsFor(int team) const {
+    KickoffStats stats;
+    if (team != 0 && team != 1) return stats;
+    for (const auto& k : kickoffs) {
+        if (k.firstTouchTeam == 0 || k.firstTouchTeam == 1) {
+            ++stats.firstTouches;
+            stats.firstTouchesWon += k.firstTouchTeam == team;
+        }
+        if (k.possessionTeam == 0 || k.possessionTeam == 1) {
+            ++stats.possessions;
+            stats.possessionsWon += k.possessionTeam == team;
+            stats.goalsAfterLostPossession += k.possessionTeam != team && k.goalTeam == 1 - team;
+        }
+        stats.goalsFor += k.goalTeam == team;
+        stats.goalsAgainst += k.goalTeam == 1 - team;
+    }
+    return stats;
+}
+
 float MatchAnalytics::PossessionShare(int team) const {
     if (team != 0 && team != 1) return 0.0f;
     const float total = possessionSeconds[0] + possessionSeconds[1];

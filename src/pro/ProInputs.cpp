@@ -1,11 +1,15 @@
 #include "pro/ProInputs.hpp"
 
+#include "core/state/SessionTypes.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/SeasonRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 
 #include <algorithm>
+#include <map>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -22,7 +26,7 @@ namespace {
         HistoryRepository::GetMatchMmrContext(db, account, ratings, &window);
         const SeasonCalendar calendar(SeasonRepository::GetSeasons(db));
         Statement roster(db, R"(
-            SELECT m.id, m.session_id, p.primary_id, p.name
+            SELECT m.id, m.session_id, p.primary_id, p.name, m.match_guid
             FROM Matches m
             JOIN MatchPlayers me ON me.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1)
             LEFT JOIN MatchPlayers p ON p.match_id=m.id AND p.primary_id<>?1
@@ -53,6 +57,7 @@ namespace {
             }
             if (hasRoster && roster.Get<int64_t>(0) == row.matchId) {
                 match.sessionId = roster.Get<int64_t>(1);
+                if (!roster.IsNull(4)) match.matchGuid = roster.Get<std::string>(4);
                 do {
                     if (!roster.IsNull(2)) match.teammates.push_back({roster.Get<std::string>(2), roster.Get<std::string>(3)});
                     hasRoster = roster.Step();
@@ -64,27 +69,35 @@ namespace {
     }
 }
 
-ProEngine::CoachInput ProInputs::Coach(DatabaseManager& db, const std::string& primaryId, int64_t sessionId, int playlistId) {
-    ProEngine::CoachInput input{primaryId, sessionId, playlistId};
-    if (playlistId < 0) return input;
-    auto read = db.ReadConnection();
-    auto& conn = read.Get();
-    Statement bounds(conn, R"(
-        SELECT COALESCE(NULLIF(s.started_at,0), MIN(unixepoch(m.timestamp))), MAX(unixepoch(m.timestamp))
-        FROM Sessions s JOIN Matches m ON m.session_id=s.id
-        WHERE s.id=?1 AND s.account=?2 AND COALESCE(m.result_pending,0)=0 AND m.win IS NOT NULL;
-    )");
-    bounds.Bind(1, sessionId);
-    bounds.Bind(2, primaryId);
-    if (!bounds.Step() || bounds.IsNull(1)) return input;
-    const auto start = bounds.Get<int64_t>(0);
-    const AnalyticsWindow window{start - 30 * 86400, bounds.Get<int64_t>(1) + 1, playlistId};
-    auto matches = History(conn, primaryId, window);
-    for (auto& match : matches) {
-        if (match.sessionId == sessionId)
-            input.session.push_back(std::move(match));
-        else if (match.row.timestampUnix < start)
-            input.baseline.push_back(std::move(match));
+ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId) {
+    ProEngine::CoachInput input{std::move(history.primaryId), recap.id, playlistId};
+    if (!recap.account.empty() && recap.account != input.primaryId) return input;
+    // Live and freshly ended recaps may not have a Sessions row yet.
+    const std::unordered_set<std::string_view> guids(recap.matchGuids.begin(), recap.matchGuids.end());
+    const auto selected = [&](const ProEngine::Match& match) {
+        if (recap.id > 0) return match.sessionId == recap.id;
+        if (!guids.empty()) return guids.contains(match.matchGuid);
+        return recap.startedAtUnix > 0 && match.row.timestampUnix >= recap.startedAtUnix &&
+               match.row.timestampUnix <= recap.endedAtUnix;
+    };
+    std::map<int, int> counts;
+    int64_t start = recap.startedAtUnix;
+    for (const auto& m : history.matches) {
+        if (m.row.playlistId < 0 || !selected(m)) continue;
+        if (start == 0 || m.row.timestampUnix < start) start = m.row.timestampUnix;
+        ++counts[m.row.playlistId];
+    }
+    if (counts.empty()) return input;
+    for (const auto& [id, count] : counts)
+        input.playlists.push_back(id);
+    std::stable_sort(input.playlists.begin(), input.playlists.end(), [&](int a, int b) { return counts.at(a) > counts.at(b); });
+    if (!counts.contains(playlistId)) input.playlistId = input.playlists.front();
+    for (auto& m : history.matches) {
+        if (m.row.playlistId != input.playlistId) continue;
+        if (selected(m))
+            input.session.push_back(std::move(m));
+        else if (m.row.timestampUnix >= start - 30 * 86400 && m.row.timestampUnix < start)
+            input.baseline.push_back(std::move(m));
     }
     return input;
 }
