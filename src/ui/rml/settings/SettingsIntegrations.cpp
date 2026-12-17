@@ -54,6 +54,8 @@ std::string SettingsPages::RenderPro(const EntitlementSnapshot& pro, bool signed
         out << ActionRow("Not active", "Coach reports after every session, long-range trends, and duo and trio reports. 7-day free trial.",
                          Button("pro-refresh", "Refresh Pro status", "ghost") + Button("pro-open-pricing", "Start 7-day trial", "primary"));
     }
+    out << ActionRow("Long-range trends", "Compare weeks and seasons by playlist.",
+                     Button("pro-open-trends", pro.IsPro() ? "Open trends" : "Preview trends", "ghost"));
     out << SectionEnd();
     return out.str();
 }

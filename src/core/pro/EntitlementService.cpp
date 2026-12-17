@@ -65,6 +65,7 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
     std::condition_variable cv;
     std::atomic<bool> stop{false};
     bool refresh = false;
+    int checkoutRetries = 0;
     EntitlementSnapshot snapshot;
     std::optional<EntitlementSnapshot> pinned;
     uint64_t generation = 0;
@@ -96,6 +97,7 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
             const bool approving = !signedIn && Config::HasAccountRefreshToken();
             std::unique_lock lock(mutex);
             if (signedIn != wasSignedIn || current != generation || refresh || Clock::now() >= next) {
+                if (!signedIn || current != generation) checkoutRetries = 0;
                 refresh = false;
                 lock.unlock();
                 auto value = signedIn ? Fetch(current) : EntitlementSnapshot{.state = State::SignedOut};
@@ -105,6 +107,12 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
                 generation = current;
                 wasSignedIn = signedIn;
                 next = signedIn ? Clock::now() + 6h : Clock::time_point::max();
+                // Stripe can redirect before the activation webhook reaches the server.
+                if (snapshot.IsPro() || snapshot.state == State::SignedOut) checkoutRetries = 0;
+                if (checkoutRetries > 0 && !refresh) {
+                    next = Clock::now() + std::chrono::seconds(2 << (4 - checkoutRetries));
+                    --checkoutRetries;
+                }
             }
             // Device approval can complete just after the credential revision.
             const auto wake = [&] { return stop || refresh || Config::Revision() != revision; };
@@ -147,6 +155,15 @@ void EntitlementService::RequestRefresh() {
     {
         std::lock_guard lock(m_state->mutex);
         m_state->refresh = true;
+    }
+    m_state->cv.notify_one();
+}
+
+void EntitlementService::RefreshAfterCheckout() {
+    {
+        std::lock_guard lock(m_state->mutex);
+        m_state->refresh = true;
+        m_state->checkoutRetries = 4;
     }
     m_state->cv.notify_one();
 }

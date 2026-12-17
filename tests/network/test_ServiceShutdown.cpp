@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "../database/TempDirectory.hpp"
+#include "../TestWait.hpp"
 #include "core/accounts/AccountManager.hpp"
 #include "core/config/Config.hpp"
 #include "core/pro/EntitlementService.hpp"
@@ -316,6 +317,37 @@ TEST_F(ServiceShutdownTest, EntitlementsFollowSignInRefreshAndSignOut) {
     release.set_value();
     service.Stop();
     EXPECT_FALSE(service.Snapshot().IsPro());
+}
+
+TEST_F(ServiceShutdownTest, CheckoutRefreshHandlesDelayedActivation) {
+    Config::Update([](ConfigData& config) {
+        config.account_refresh_token = "refresh";
+        config.account_device_public_id = "device";
+        config.custom_api_key.clear();
+    },
+                   false);
+    auto account = std::make_shared<AccountClient>();
+    account->SetCachedAccessTokenForTests("access", INT64_MAX);
+    std::promise<void> returned;
+    int requests = 0;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        EXPECT_EQ(request.op, OmniNet::Op::Entitlements);
+        if (++requests == 2) returned.set_value();
+        if (requests <= 2)
+            return {.status = 200, .body = R"({"pro":{"active":false,"status":"none","source":null,"plan":null,
+                "expires_at":null,"cancel_at_period_end":false},"offer_enabled":true,"checked_at":"2026-12-09T18:00:00Z"})"};
+        return {.status = 200, .body = R"({"pro":{"active":true,"status":"trialing","source":"stripe","plan":"monthly",
+            "expires_at":null,"cancel_at_period_end":false},"offer_enabled":true,"checked_at":"2026-12-09T18:00:03Z"})"};
+    });
+    EntitlementService service(account, std::make_shared<RemoteConfig>(false));
+    service.Start();
+    ASSERT_TRUE(WaitForTestCondition([&] { return service.Snapshot().state == EntitlementSnapshot::State::Inactive; }));
+    service.RefreshAfterCheckout();
+    ASSERT_EQ(returned.get_future().wait_for(1s), std::future_status::ready);
+    ASSERT_TRUE(WaitForTestCondition([&] { return service.Snapshot().IsPro(); }));
+    EXPECT_EQ(service.Snapshot().status, "trialing");
+    service.Stop();
+    EXPECT_EQ(requests, 3);
 }
 
 TEST_F(ServiceShutdownTest, EntitlementsCanStopDuringDeviceRequest) {

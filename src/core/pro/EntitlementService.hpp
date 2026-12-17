@@ -21,6 +21,7 @@ class EntitlementService {
     void Start();
     void Stop();
     void RequestRefresh();
+    void RefreshAfterCheckout();
     EntitlementSnapshot Snapshot() const;
     void SetSnapshotForTesting(std::optional<EntitlementSnapshot> snapshot);
 
