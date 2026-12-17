@@ -202,6 +202,9 @@ class InsightsView {
         return m_viewingArchivedSession;
     }
 
+    const SessionRecap& DisplayedRecap() const {
+        return m_displayedRecap;
+    }
     bool RecapHasGames() const {
         return m_recapHasGames;
     }

@@ -61,39 +61,84 @@ namespace {
         EXPECT_EQ(view.TrendWeeks()[0].value, "25%");
     }
 
-    TEST(ProInsightsView, PartyRowsShowRecordAndTone) {
+    TEST(ProInsightsView, PartyRowsShowBothSamplesAndExpandOnlyTheSelectedReport) {
         ProInsightsView view;
         view.SetMode(Mode::Pro);
         ProEngine::DuoReport report{.locked = false};
-        ProEngine::PartyResult good{.teammates = {{"Epic|a|0", "Ace"}}, .playlistId = 11, .wins = 8, .losses = 2};
-        good.together.goalsFor = 3.1f;
-        good.together.goalsAgainst = 1.9f;
-        good.delta.winRate = 0.15f;
-        good.summary = "You win 15 points more often with Ace. Keep queueing together.";
-        ProEngine::PartyResult bad{.teammates = {{"Epic|b|0", "Bolt"}, {"Epic|c|0", "Cog"}}, .playlistId = 13, .wins = 3, .losses = 9};
-        bad.delta.winRate = -0.3f;
-        report.duos.push_back(good);
-        report.trios.push_back(bad);
-        view.SetDuo(report, {{11, "Doubles"}, {13, "Standard"}});
-        ASSERT_EQ(view.Duos().size(), 1u);
-        EXPECT_EQ(view.Duos()[0].record, "8-2");
-        EXPECT_EQ(view.Duos()[0].delta, "+15 pts");
-        EXPECT_EQ(view.Duos()[0].tone, 1);
-        EXPECT_EQ(view.Duos()[0].goals, "3.1 / 1.9");
-        EXPECT_EQ(view.Duos()[0].playlist, "Doubles");
+        auto& p = report.duos.emplace_back();
+        p.teammates = {{"Epic|a|0", "Ace"}};
+        p.playlistId = 11;
+        p.wins = 8;
+        p.losses = 2;
+        p.withoutGames = 20;
+        p.together.winRate = 0.8f;
+        p.without.winRate = 0.65f;
+        p.delta.winRate = 0.15f;
+        p.together.kickoffPossessionRate = 0.75f;
+        p.together.kickoffFirstTouchRate = 0.25f;
+        p.togetherSamples.kickoffPossessions = 32;
+        p.togetherSamples.firstTouches = 40;
+        p.overtimeWins = 2;
+        p.overtimeLosses = 1;
+        report.duos.push_back({.teammates = {{"Epic|b|0", "Bolt"}}, .playlistId = 11, .wins = 3, .losses = 2});
+        view.SetDuo(report, {{11, "Doubles"}});
+        ASSERT_EQ(view.Duos().size(), 2u);
+        const auto& row = view.Duos().front();
+        EXPECT_EQ(row.record, "8W 2L");
+        EXPECT_EQ(row.delta, "+15.0 pp");
+        EXPECT_EQ(row.tone, 1);
+        EXPECT_EQ(row.samples, "10 together, 20 without");
+        EXPECT_EQ(row.playlist, "Doubles");
+        view.ToggleParty(row.index);
+        EXPECT_TRUE(row.expanded);
+        EXPECT_FALSE(view.Duos()[1].expanded);
+        EXPECT_TRUE(view.Duos()[1].delta.empty());
+        for (const auto& metric : view.Duos()[1].metrics) {
+            EXPECT_TRUE(metric.without.empty());
+            EXPECT_TRUE(metric.difference.empty());
+        }
+        std::map<std::string, std::string> values;
+        for (const auto& metric : row.metrics)
+            values[metric.label] = metric.together;
+        EXPECT_EQ(values["Kickoff possession"], "75.0% (32 KO)");
+        EXPECT_EQ(values["Kickoff first touches"], "25.0% (40 KO)");
+        EXPECT_EQ(values["Overtime record"], "2W 1L");
+        EXPECT_EQ(values["Time on zero boost"], "-");
+        view.ToggleParty(row.index);
+        EXPECT_FALSE(row.expanded);
     }
 
-    TEST(ProInsightsView, CoachSessionsStepWithinBounds) {
+    TEST(ProInsightsView, PreviewHasEveryTrendAndSeparatesKickoffOutcomes) {
         ProInsightsView view;
+        view.SetMode(Mode::Preview);
+        for (const auto* metric : {"win_rate", "zero_boost", "possession", "kickoff_first_touch", "kickoff_possession",
+                                   "supersonic", "aerials", "demos_taken", "goals_for"}) {
+            view.SetTrendMetric(metric);
+            EXPECT_EQ(view.TrendWeeks().size(), 4u) << metric;
+        }
+        view.SetTrendMetric("kickoff_first_touch");
+        ASSERT_FALSE(view.TrendWeeks().empty());
+        EXPECT_EQ(view.TrendWeeks().front().value, "56%");
+        EXPECT_EQ(view.TrendWeeks().front().games, "114 kickoffs");
+        view.SetTrendMetric("kickoff_possession");
+        ASSERT_FALSE(view.TrendWeeks().empty());
+        EXPECT_EQ(view.TrendWeeks().front().value, "51%");
+        std::map<std::string, std::string> stats;
+        for (const auto& row : view.WrappedStats())
+            stats[row.label] = row.value;
+        EXPECT_TRUE(stats.at("Kickoff first touch").starts_with("54%"));
+        EXPECT_TRUE(stats.at("Kickoff possession").starts_with("51%"));
+    }
+
+    TEST(ProInsightsView, EarlyObservationReplacesThePreviousRecapFinding) {
+        ProInsightsView view;
+        view.SetMode(Mode::Preview);
         view.SetMode(Mode::Pro);
-        view.SetCoachSessions({{"30", "Latest"}, {"20", "Older"}, {"10", "Oldest"}}, 0);
-        EXPECT_EQ(view.SelectedCoachSession(), 30);
-        EXPECT_FALSE(view.StepCoachSession(-1));
-        EXPECT_TRUE(view.StepCoachSession(2));
-        EXPECT_EQ(view.SelectedCoachSession(), 10);
-        EXPECT_FALSE(view.StepCoachSession(1));
-        view.SetCoachSessions({}, 5);
-        EXPECT_EQ(view.SelectedCoachSession(), 0);
+        view.SetCoach({.locked = false, .sessionMatches = 1, .observation = "1W 0L.", .progress = "1/5 games"});
+        EXPECT_TRUE(view.CoachFindings().empty());
+        EXPECT_EQ(view.TopFinding(), "1W 0L.");
+        view.SetCoach({.locked = false});
+        EXPECT_TRUE(view.TopFinding().empty());
     }
 
     TEST(ProInsightsView, BetterThanInterpolatesAndRespectsDirection) {

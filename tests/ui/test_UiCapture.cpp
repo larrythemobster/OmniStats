@@ -578,6 +578,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     ASSERT_NE(boostTab, nullptr);
     boostTab->DispatchEvent("click", {});
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".boost-pad.big.use-3") != nullptr; }));
+    capture("history-boost.png");
     const auto* unused = find(".boost-pad.use-0");
     ASSERT_NE(unused, nullptr);
     EXPECT_NE(unused->GetInnerRML().find("Not taken"), std::string::npos);
@@ -917,13 +918,34 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     database::sqlite::Connection conn(db->GetRawDb(), false);
     conn.Execute(R"(
         INSERT INTO Seasons(season,starts_at,ends_at,source) VALUES(20,1700000000,1700400000,'official');
-        INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode)
-        VALUES (101,datetime(1700200000,'unixepoch'),'DFH Stadium',1,'pro-a',11,'2v2'),
-               (102,datetime(1700200300,'unixepoch'),'DFH Stadium',0,'pro-b',11,'2v2');
+        INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+        VALUES (101,datetime(1700200000,'unixepoch'),'DFH Stadium',1,'pro-a',11,'2v2',3,1),
+               (102,datetime(1700200300,'unixepoch'),'DFH Stadium',0,'pro-b',11,'2v2',1,3);
         INSERT INTO MatchPlayers(id,match_id,primary_id,name,team,mmr)
         VALUES (101,101,'Steam|capture_self','Local',0,1200),
                (102,102,'Steam|capture_self','Local',0,1190);
     )");
+    if (entitlement.IsPro()) {
+        conn.Execute(R"(
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20)
+            INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+                SELECT 200+i,datetime(1700200300+i*300,'unixepoch'),'DFH Stadium',i%3<>0,'party-'||i,11,'2v2',
+                       CASE WHEN i%3<>0 THEN 3 ELSE 1 END,2 FROM n;
+            INSERT INTO MatchPlayers(match_id,primary_id,name,team)
+                SELECT id,'Steam|capture_self','Local',0 FROM Matches WHERE id>200;
+            INSERT INTO MatchPlayers(match_id,primary_id,name,team)
+                SELECT id,CASE WHEN id<212 THEN 'Steam|sam' ELSE 'Steam|pine' END,
+                       CASE WHEN id<212 THEN 'Sam' ELSE 'Pine' END,0 FROM Matches WHERE id>200;
+            INSERT INTO MatchAnalytics(match_id,format_version,data)
+                SELECT id,1,CASE WHEN id<212 THEN
+                    '{"v":1,"playSeconds":300,"possession":[160,140],"kickoffs":[{"firstTouchTeam":1,"possessionTeam":0},{"firstTouchTeam":0,"possessionTeam":0}],
+                      "players":[{"id":"Steam|capture_self","team":0,"demosTaken":1,"car":{"sampledSeconds":300,"zeroBoostSeconds":36}}]}'
+                ELSE
+                    '{"v":1,"playSeconds":300,"possession":[135,165],"kickoffs":[{"firstTouchTeam":0,"possessionTeam":1},{"firstTouchTeam":0,"possessionTeam":0}],
+                      "players":[{"id":"Steam|capture_self","team":0,"demosTaken":2,"car":{"sampledSeconds":300,"zeroBoostSeconds":42}}]}'
+                END FROM Matches WHERE id>200;
+        )");
+    }
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
     controller.Update(config, false);
@@ -974,17 +996,68 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         return;
     }
     openTab("coach");
-    ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr || find(".view-empty") != nullptr; }));
+    if (entitlement.IsPro()) {
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-empty") != nullptr; }));
+        capture("coach-empty");
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+            match.sessionTotals.wins = 1;
+            match.sessionMatchGuids = {"party-20"};
+            match.sessionStartedAtUnix = 1700206200;
+            match.lastMatchEndedAtUnix = 1700206300;
+            match.lastSessionRecap = {.valid = true, .endedAtUnix = 1700200300, .account = account, .startedAtUnix = 1700199900, .matchGuids = {"pro-a", "pro-b"}};
+            match.lastSessionRecap.totals.wins = match.lastSessionRecap.totals.losses = 1;
+        });
+        const auto shows = [&](const char* record) {
+            auto* observation = find(".coach-observation");
+            return observation && observation->GetInnerRML().find(record) != std::string::npos;
+        };
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1W 0L"); }));
+        openTab("recap");
+        auto* older = find("[data-action='recap-next-session']");
+        ASSERT_NE(older, nullptr);
+        older->DispatchEvent("click", {});
+        openTab("coach");
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1W 1L"); }));
+        auto* newer = find("[data-action='coach-prev-session']");
+        ASSERT_NE(newer, nullptr);
+        newer->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1W 0L"); }));
+    } else {
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr; }));
+    }
     capture("coach");
-    openTab("trends");
-    showSection(".pro-section");
+    auto* trends = find("[data-action='pro-open-trends']");
+    ASSERT_NE(trends, nullptr);
+    trends->DispatchEvent("click", {});
+    auto* longRange = find("#pro-trends");
+    ASSERT_NE(longRange, nullptr);
+    EXPECT_LT(longRange->GetAbsoluteTop(), longRange->GetParentNode()->GetAbsoluteTop() + longRange->GetParentNode()->GetClientHeight());
     capture("trends");
     openTab("people");
     showSection(".pro-section");
     capture("people");
+    ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
+    find("[data-action='pro-party-toggle']")->DispatchEvent("click", {});
+    showSection(".party-details");
+    capture("party-expanded");
+    if (entitlement.IsPro()) {
+        auto* recent = find("[data-action='pro-party-sort'][data-sort='recent']");
+        ASSERT_NE(recent, nullptr);
+        recent->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
+        find("[data-action='pro-party-toggle']")->DispatchEvent("click", {});
+        showSection(".party-details");
+        capture("party-small-sample");
+        auto* month = find("[data-action='pro-party-days'][data-days='30']");
+        ASSERT_NE(month, nullptr);
+        month->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".party-empty") != nullptr; }));
+        capture("party-empty");
+    }
     openTab("season");
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-section") != nullptr; }));
-    showSection(".pro-section");
+    ASSERT_TRUE(WaitForTestCondition([&] { return find("#season-body .pro-stat") != nullptr; }));
+    showSection("#season-body .pro-section");
     capture("season-full-wrapped");
     openTab("playstyle");
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".compare-block") != nullptr; }));

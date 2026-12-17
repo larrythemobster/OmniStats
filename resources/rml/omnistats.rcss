@@ -2158,16 +2158,22 @@ body.view-document { pointer-events: none; }
 .pro-banner { gap: 12dp; margin-bottom: 14dp; padding: 12dp 14dp; border: 1dp #ff002155; border-radius: 6dp; background-color: #ff002110; }
 .coach-top { gap: 12dp; margin-top: 12dp; padding: 10dp 12dp; border: 1dp #eef1f51a; border-radius: 6dp; background-color: #0e0e0ebf; }
 .coach-headline { display: block; color: #eef1f5; font-size: 13dp; font-weight: 700; line-height: 1.35; }
-.coach-session-label { text-align: center; color: #c3cad6; font-size: 12dp; }
-.coach-finding { display: block; margin-bottom: 10dp; padding: 12dp 14dp; border: 1dp #eef1f512; border-left-width: 3dp; border-left-color: #ffb454; border-radius: 6dp; background-color: #0e0e0ebf; }
-.coach-finding.severe { border-left-color: #ff3030; }
+.coach-finding { display: block; margin-bottom: 10dp; padding: 12dp 14dp; border: 1dp #eef1f512; border-radius: 6dp; background-color: #0e0e0ebf; }
+.coach-kind { color: #ffb454; margin-right: 8dp; }
+.coach-kind.win { color: #43d926; }
 .coach-finding .label { display: block; margin-top: 4dp; line-height: 1.4; }
 .coach-practice { display: block; margin-top: 8dp; color: #c3cad6; font-size: 12dp; line-height: 1.4; }
 .coach-practice-label { color: #43d926; font-size: 10dp; font-weight: 700; letter-spacing: 0.3dp; margin-right: 6dp; }
 .party-item { display: block; border-top: 1dp #eef1f50f; padding: 6dp 0; }
 .party-row { display: flex; flex-direction: row; align-items: center; gap: 10dp; min-height: 22dp; font-size: 12dp; }
-.party-row.header { color: #778190; font-size: 10dp; font-weight: 700; }
-.party-name { flex-grow: 1; min-width: 0; }
+.party-row.header { color: #a6b3bf; font-weight: 700; }
+.party-name { flex-grow: 1; min-width: 0; overflow-wrap: break-word; }
+.party-filters { flex-wrap: wrap; }
+.party-rate { display: flex; flex-direction: column; align-items: flex-end; }
+.party-row button.compact { width: 86dp; }
+.party-details { display: block; padding: 6dp 0; }
+.party-details .party-cell { width: 140dp; }
+.party-note { display: block; margin: 4dp 0 8dp; font-size: 13dp; font-weight: 600; }
 .party-cell { width: 96dp; flex-shrink: 0; text-align: right; }
 .party-summary { display: block; margin-top: 2dp; font-size: 11dp; }
 .pro-stat-grid { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8dp; }

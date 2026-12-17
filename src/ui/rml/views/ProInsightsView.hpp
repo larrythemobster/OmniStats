@@ -17,8 +17,7 @@ namespace Rml {
 }
 
 struct ProFindingRow {
-    Rml::String headline, detail, practice, numbers;
-    int severity = 0;
+    Rml::String headline, detail, practice, kind;
 };
 
 struct ProOption {
@@ -29,9 +28,20 @@ struct ProTrendRow {
     Rml::String label, value, width, games;
 };
 
+struct ProPartyMetric {
+    Rml::String label, together, without, difference;
+};
+
 struct ProPartyRow {
-    Rml::String names, playlist, record, delta, goals, summary;
-    int tone = 0;
+    Rml::String names, playlist, record, rate, delta, summary, samples, lastPlayed;
+    int tone = 0, index = 0;
+    bool expanded = false;
+    std::vector<ProPartyMetric> metrics;
+};
+
+struct ProPartyGroup {
+    Rml::String label;
+    std::vector<ProPartyRow> rows;
 };
 
 struct ProStatRow {
@@ -57,6 +67,8 @@ struct ProComparisonInput {
     std::map<std::string, std::array<double, 7>> percentiles;
     std::map<std::string, double> yours;
     bool pro = false, offerEnabled = false, optedIn = false;
+    std::map<std::string, int> samples;
+    int matches = 0;
 };
 
 // Pro sections of the Insights window. Bound into the "insights" data model.
@@ -79,9 +91,6 @@ class ProInsightsView {
     void SetLoading(bool loading);
     void SetLockedMessage(const std::string& message);
 
-    void SetCoachSessions(std::vector<ProOption> sessions, size_t selected);
-    bool StepCoachSession(int delta);
-    int64_t SelectedCoachSession() const;
     void SetCoachPlaylists(std::vector<ProOption> playlists, const std::string& selected);
     bool SelectCoachPlaylist(const std::string& id);
     int SelectedCoachPlaylist() const;
@@ -102,7 +111,16 @@ class ProInsightsView {
 
     void SetDuo(const ProEngine::DuoReport& report, const std::map<int, std::string>& playlistNames);
     const std::vector<ProPartyRow>& Duos() const {
-        return m_duos;
+        return m_partyGroups[0].rows;
+    }
+    void ToggleParty(int index);
+    bool SelectPartySort(const std::string& sort);
+    bool SelectPartyDays(int days);
+    const std::string& PartySort() const {
+        return m_partySort;
+    }
+    int PartyDays() const {
+        return m_partyDays;
     }
     void SetWrapped(const ProEngine::WrappedFull& wrapped, const std::map<int, std::string>& playlistNames);
     void SetComparison(const ProComparisonInput& input);
@@ -130,12 +148,9 @@ class ProInsightsView {
     bool m_loading = false;
     Rml::String m_lockedMessage;
 
-    std::vector<ProOption> m_coachSessions;
-    size_t m_coachSessionIndex = 0;
-    Rml::String m_coachSessionLabel;
     std::vector<ProOption> m_coachPlaylists;
     Rml::String m_coachPlaylist;
-    Rml::String m_coachMeta, m_coachEmpty;
+    Rml::String m_coachMeta, m_coachEmpty, m_observation;
     std::vector<ProFindingRow> m_findings;
     Rml::String m_topFinding;
 
@@ -147,8 +162,9 @@ class ProInsightsView {
     std::vector<ProTrendRow> m_trendWeeks, m_trendSeasons;
     Rml::String m_trendsEmpty;
 
-    std::vector<ProPartyRow> m_duos, m_trios;
-    Rml::String m_duoEmpty;
+    std::vector<ProPartyGroup> m_partyGroups{{"Teammates"}, {"Exact trios"}};
+    Rml::String m_duoEmpty, m_partySort = "games";
+    int m_partyDays = 0;
 
     std::vector<ProStatRow> m_wrappedStats;
     std::vector<ProFindingRow> m_wrappedFindings;

@@ -184,29 +184,50 @@
                         <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
                         <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
                     </div>
-                    <div class="party-row header" data-if="pro_duos.size > 0">
-                        <div class="party-name">Teammate</div><div class="party-cell">Record</div><div class="party-cell">Vs your avg</div><div class="party-cell">Goals for / against</div>
+                    <div class="row gap-sm party-filters" data-if="pro_mode == 'pro'">
+                        <span class="label">Sort by</span>
+                        <button class="tab-button pill" data-action="pro-party-sort" data-sort="games" data-class-active="pro_party_sort == 'games'">Games</button>
+                        <button class="tab-button pill" data-action="pro-party-sort" data-sort="rate" data-class-active="pro_party_sort == 'rate'">Win rate</button>
+                        <button class="tab-button pill" data-action="pro-party-sort" data-sort="recent" data-class-active="pro_party_sort == 'recent'">Last played</button>
+                        <div class="grow"></div>
+                        <button class="tab-button pill" data-action="pro-party-days" data-days="30" data-class-active="pro_party_days == 30">30 days</button>
+                        <button class="tab-button pill" data-action="pro-party-days" data-days="90" data-class-active="pro_party_days == 90">90 days</button>
+                        <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0">All time</button>
                     </div>
-                    <div class="party-item" data-for="p : pro_duos">
-                        <div class="party-row">
-                            <div class="party-name"><span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span></div>
-                            <div class="party-cell mono">{{p.record}}</div>
-                            <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
-                            <div class="party-cell mono label">{{p.goals}}</div>
+                    <div class="muted pro-empty" data-if="pro_loading && pro_mode == 'pro'">Analyzing your games...</div>
+                    <div data-for="group : pro_party_groups">
+                        <div class="stat-section-title pro-subtitle" data-if="group.rows.size > 0">{{group.label}}</div>
+                        <div class="party-item" data-for="p : group.rows">
+                            <div class="party-row">
+                                <div class="party-name">
+                                    <span class="value">You + {{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span>
+                                    <div class="label party-summary">{{p.samples}}<span class="party-playlist">{{p.last_played}}</span></div>
+                                </div>
+                                <div class="party-cell mono">{{p.record}}</div>
+                                <div class="party-cell party-rate mono">
+                                    <div>{{p.rate}}</div>
+                                    <div data-if="p.delta != ''" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+                                </div>
+                                <button class="ghost compact" data-action="pro-party-toggle" data-attr-data-index="p.index">{{p.expanded ? 'Hide stats' : 'Show stats'}}</button>
+                            </div>
+                            <div class="party-details" data-if="p.expanded">
+                                <div class="party-note">{{p.summary}}</div>
+                                <div class="party-row header">
+                                    <div class="party-name">Metric</div>
+                                    <div class="party-cell">Together</div>
+                                    <div class="party-cell" data-if="p.delta != ''">Without</div>
+                                    <div class="party-cell" data-if="p.delta != ''">Difference</div>
+                                </div>
+                                <div class="party-row" data-for="metric : p.metrics">
+                                    <div class="party-name">{{metric.label}}</div>
+                                    <div class="party-cell mono">{{metric.together}}</div>
+                                    <div class="party-cell mono" data-if="p.delta != ''">{{metric.without}}</div>
+                                    <div class="party-cell mono" data-if="p.delta != ''">{{metric.difference}}</div>
+                                </div>
+                            </div>
                         </div>
-                        <div class="party-summary label">{{p.summary}}</div>
                     </div>
-                    <div class="stat-section-title pro-subtitle" data-if="pro_trios.size > 0">TRIOS</div>
-                    <div class="party-item" data-for="p : pro_trios">
-                        <div class="party-row">
-                            <div class="party-name"><span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span></div>
-                            <div class="party-cell mono">{{p.record}}</div>
-                            <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
-                            <div class="party-cell mono label">{{p.goals}}</div>
-                        </div>
-                        <div class="party-summary label">{{p.summary}}</div>
-                    </div>
-                    <div class="muted pro-empty" data-if="pro_duos.size == 0 && pro_trios.size == 0">{{pro_duo_empty}}</div>
+                    <div class="muted pro-empty party-empty" data-if="pro_duo_empty != '' && !pro_loading">{{pro_duo_empty}}</div>
                 </div>
             </div>
 
@@ -234,7 +255,7 @@
                 </div>
                 <div class="muted view-empty" data-if="trend_sections.size == 0">{{trends_empty}}</div>
 
-                <div class="pro-section" data-if="pro_mode != 'hidden'">
+                <div id="pro-trends" class="pro-section" data-if="pro_mode != 'hidden'">
                     <div class="row pro-section-head">
                         <div class="stat-section-title grow">LONG-RANGE TRENDS <span class="pro-badge">PRO</span></div>
                         <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
@@ -264,7 +285,7 @@
                             <div class="trend-games label">{{row.games}}</div>
                         </div>
                     </div>
-                    <div class="muted pro-empty" data-if="pro_trend_weeks.size == 0 && pro_trend_seasons.size == 0">{{pro_trends_empty}}</div>
+                    <div class="muted pro-empty" data-if="pro_trend_weeks.size == 0 && pro_trend_seasons.size == 0 && !pro_loading">{{pro_trends_empty != '' ? pro_trends_empty : 'No measurements for this stat yet.'}}</div>
                 </div>
             </div>
 
@@ -360,7 +381,7 @@
                         </div>
                         <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_findings.size > 0">SECOND HALF VS FIRST HALF</div>
                         <div class="coach-finding" data-for="f : pro_wrapped_findings">
-                            <div class="coach-headline">{{f.headline}}</div>
+                            <div class="coach-headline"><span class="coach-kind" data-class-win="f.kind != 'Weakness'">{{f.kind}}</span> {{f.headline}}</div>
                             <div class="label">{{f.detail}}</div>
                         </div>
                         <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_months.size > 0">WIN RATE BY MONTH</div>
@@ -373,8 +394,12 @@
                         <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_parties.size > 0">TOP TEAMMATES</div>
                         <div class="party-item" data-for="p : pro_wrapped_parties">
                             <div class="party-row">
-                                <div class="party-name"><span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span></div>
+                                <div class="party-name">
+                                    <span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span>
+                                    <div class="label party-summary">{{p.samples}}</div>
+                                </div>
                                 <div class="party-cell mono">{{p.record}}</div>
+                                <div class="party-cell mono">{{p.rate}}</div>
                                 <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
                             </div>
                         </div>
@@ -393,31 +418,32 @@
                 <div class="pro-banner row" data-if="pro_mode == 'preview'">
                     <div class="grow">
                         <div class="coach-headline">This is a sample coach report.</div>
-                        <div class="label">OmniStats Pro reviews every session against your last 30 days and tells you what cost you games.</div>
+                        <div class="label">See what improved, what slipped and what to practice next.</div>
                     </div>
                     <button class="primary" data-action="pro-open-pricing">Start 7-day trial</button>
                 </div>
                 <div class="callout" data-if="pro_locked_message != ''">{{pro_locked_message}}</div>
-                <div class="row gap-sm recap-stepper" data-if="pro_mode == 'pro' && coach_sessions.size > 0">
-                    <button class="ghost compact" data-action="coach-prev-session" data-attrif-disabled="!coach_can_prev">&#x2039;</button>
-                    <div class="grow coach-session-label">{{coach_session_label}}</div>
-                    <button class="ghost compact" data-action="coach-next-session" data-attrif-disabled="!coach_can_next">&#x203A;</button>
+                <div class="row gap-sm recap-stepper">
+                    <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-prev-session" data-attrif-disabled="!recap_can_prev">&#x2039;</button>
+                    <div class="label mono" data-if="pro_mode == 'pro' && recap_can_step">{{recap_step_label}}</div>
+                    <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-next-session" data-attrif-disabled="!recap_can_next">&#x203A;</button>
+                    <div class="label grow" data-if="pro_mode == 'pro'">{{recap_title}}</div>
+                    <div class="label grow" data-if="pro_mode == 'preview'">Sample session</div>
+                    <button class="ghost compact" data-action="pro-open-trends">Long-range trends</button>
                 </div>
                 <div class="row gap-sm view-filters" data-if="coach_playlists.size > 1">
                     <button class="tab-button pill" data-for="pl : coach_playlists" data-action="coach-playlist" data-attr-data-playlist="pl.id" data-class-active="coach_playlist == pl.id">{{pl.label}}</button>
                 </div>
                 <div class="label trends-summary" data-if="coach_meta != ''">{{coach_meta}}</div>
                 <div class="muted pro-empty" data-if="pro_loading">Analyzing your games...</div>
-                <div class="coach-finding" data-for="f : coach_findings" data-class-severe="f.severity == 3">
-                    <div class="row">
-                        <div class="coach-headline grow">{{f.headline}}</div>
-                        <span class="label mono">{{f.numbers}}</span>
-                    </div>
+                <div class="coach-headline coach-observation" data-if="coach_observation != ''">{{coach_observation}}</div>
+                <div class="coach-finding" data-for="f : coach_findings">
+                    <div class="coach-headline"><span class="coach-kind" data-class-win="f.kind != 'Weakness'">{{f.kind}}</span> {{f.headline}}</div>
                     <div class="label">{{f.detail}}</div>
-                    <div class="coach-practice"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
+                    <div class="coach-practice" data-if="f.practice != ''"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
                 </div>
-                <div class="muted view-empty" data-if="coach_findings.size == 0 && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
-                <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_sessions.size == 0 && !pro_loading">Play a session and your first coach report shows up here.</div>
+                <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
+                <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
             </div>
 
             <div class="view-body" data-if="tab == 'playstyle'">

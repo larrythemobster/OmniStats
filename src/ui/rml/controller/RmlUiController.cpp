@@ -263,6 +263,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         IsWindowEnabled(hwnd) && GetFocus() != hwnd) {
         SetFocus(hwnd);
     }
+    if (message == WM_KILLFOCUS && m_proPricingUntil) m_proPricingAway = true;
     const bool handled = RmlInputWin32::ProcessWindowMessage(m_context, hwnd, message, wParam, lParam);
     // Hover/focus/scroll state can change RmlUi pseudo-classes without touching
     // application data, so any input consumed by RmlUi requests a new frame.
@@ -282,6 +283,9 @@ void RmlUiController::Render() {
     }
     m_context->Update();
     if (std::exchange(m_graphUpgradeLayoutDirty, false)) m_context->Update();
+    if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
+        if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);
+    }
     if (std::exchange(m_pointerReplayPending, false) && m_hasPointerPosition) {
         m_rebuildingUi = true;
         m_systemInterface.BeginCursorUpdate();

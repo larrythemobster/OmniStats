@@ -724,20 +724,21 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
     if (analyticsTrends.totalKickoffs > 0) {
         TrendSection kickoffSection;
         kickoffSection.title = "KICKOFFS";
-        kickoffSection.subtitle = "Possession won and immediate goals after kickoffs";
-        kickoffSection.tooltip = "First touches and possession control 3 seconds after kickoff, plus goals within 10 seconds.";
-        {
+        kickoffSection.subtitle = "First touches, possession and goals after kickoffs";
+        kickoffSection.tooltip = "Which team touched the ball first, who had possession after 3 seconds and goals within 10 seconds.";
+        const auto addRate = [&](const char* label, int won, int total) {
+            if (total == 0) return;
             TrendRow r;
-            r.label = "Kickoff possession won";
-            const float rate = static_cast<float>(analyticsTrends.kickoffPossessionWon) /
-                               static_cast<float>(analyticsTrends.totalKickoffs);
+            r.label = label;
+            const float rate = static_cast<float>(won) / total;
             r.rate = Percent(rate);
-            r.games = std::to_string(analyticsTrends.kickoffPossessionWon) + " of " +
-                      std::to_string(analyticsTrends.totalKickoffs);
+            r.games = std::to_string(won) + " of " + std::to_string(total);
             r.width = r.rate;
             r.tone = rate >= 0.50f ? 1 : -1;
             kickoffSection.rows.push_back(std::move(r));
-        }
+        };
+        addRate("Kickoff first touch", analyticsTrends.kickoffFirstTouchesWon, analyticsTrends.kickoffFirstTouches);
+        addRate("Kickoff possession", analyticsTrends.kickoffPossessionWon, analyticsTrends.kickoffPossessions);
         {
             TrendRow r;
             r.label = "Kickoff goals (for)";
@@ -871,7 +872,13 @@ void InsightsView::RebuildSessions() {
         m_allSessions.push_back(s);
     }
 
-    if (m_selectedSessionIndex >= m_allSessions.size()) {
+    if (m_viewingArchivedSession || !m_displayedIsLive) {
+        const auto selected = std::find_if(m_allSessions.begin(), m_allSessions.end(), [&](const SessionRecap& s) {
+            if (m_displayedRecap.id > 0) return m_displayedRecap.id == s.id;
+            return s.source != "live_active" && s.endedAtUnix == m_displayedRecap.endedAtUnix && s.Games() == m_displayedRecap.Games();
+        });
+        m_selectedSessionIndex = selected == m_allSessions.end() ? 0 : static_cast<size_t>(selected - m_allSessions.begin());
+    } else {
         m_selectedSessionIndex = 0;
     }
 

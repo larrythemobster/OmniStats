@@ -13,18 +13,21 @@ namespace {
         const char* label;
         bool share;
         std::optional<float> ProEngine::Metrics::* field;
+        int ProEngine::Metrics::* count = nullptr;
+        bool kickoff = false;
     };
 
     const std::vector<MetricDef>& MetricDefs() {
         using M = ProEngine::Metrics;
         static const std::vector<MetricDef> defs = {
             {"win_rate", "Win rate", true, &M::winRate},
-            {"zero_boost", "Zero boost", true, &M::zeroBoostShare},
-            {"possession", "Possession", true, &M::possessionShare},
-            {"kickoffs", "Kickoffs won", true, &M::kickoffWinRate},
-            {"supersonic", "Supersonic", true, &M::supersonicShare},
-            {"aerials", "Aerial touches", true, &M::aerialShare},
-            {"demos_taken", "Demos taken", false, &M::demosTaken},
+            {"zero_boost", "Zero boost", true, &M::zeroBoostShare, &M::zeroBoostGames},
+            {"possession", "Team possession", true, &M::possessionShare, &M::possessionGames},
+            {"kickoff_first_touch", "Kickoff first touch", true, &M::kickoffFirstTouchRate, &M::firstTouches, true},
+            {"kickoff_possession", "Kickoff possession", true, &M::kickoffPossessionRate, &M::kickoffPossessions, true},
+            {"supersonic", "Supersonic", true, &M::supersonicShare, &M::supersonicGames},
+            {"aerials", "Aerial touches", true, &M::aerialShare, &M::aerialGames},
+            {"demos_taken", "Demos taken", false, &M::demosTaken, &M::demoGames},
             {"goals_for", "Goals scored", false, &M::goalsFor},
         };
         return defs;
@@ -36,14 +39,18 @@ namespace {
         return MetricDefs().front();
     }
 
+    std::string Percent(float rate) {
+        return std::to_string(std::lround(rate * 100.0f)) + "%";
+    }
+
     std::string Format(const MetricDef& def, float v) {
-        return def.share ? std::format("{:.0f}%", v * 100.0f) : std::format("{:.1f}", v);
+        return def.share ? Percent(v) : std::format("{:.1f}", v);
     }
 
     std::string Date(int64_t unix, const char* pattern) {
         const std::time_t t = static_cast<std::time_t>(unix);
         std::tm local{};
-        if (localtime_s(&local, &t) != 0) return {};
+        if (gmtime_s(&local, &t) != 0) return {};
         char buf[32]{};
         std::strftime(buf, sizeof buf, pattern, &local);
         std::string out = buf;
@@ -63,8 +70,8 @@ namespace {
         r.headline = f.headline;
         r.detail = f.detail;
         r.practice = f.practice;
-        r.severity = f.severity;
-        r.numbers = std::format("{} game{}", f.sampleMatches, f.sampleMatches == 1 ? "" : "s");
+        r.kind = f.kind == ProEngine::FindingKind::Strength ? "Strength" : f.kind == ProEngine::FindingKind::Improvement ? "Improvement"
+                                                                                                                         : "Weakness";
         return r;
     }
 
@@ -74,19 +81,60 @@ namespace {
             r.names += (i ? " + " : "") + p.teammates[i].name;
         const auto it = playlists.find(p.playlistId);
         r.playlist = it == playlists.end() ? "" : it->second;
-        r.record = std::format("{}-{}", p.wins, p.losses);
-        const float delta = p.delta.winRate.value_or(0.0f) * 100.0f;
-        r.delta = std::format("{:+.0f} pts", delta);
-        r.tone = delta >= 5.0f ? 1 : delta <= -5.0f ? -1
-                                                    : 0;
-        if (p.together.goalsFor && p.together.goalsAgainst)
-            r.goals = std::format("{:.1f} / {:.1f}", *p.together.goalsFor, *p.together.goalsAgainst);
+        r.record = std::format("{}W {}L", p.wins, p.losses);
+        if (p.together.winRate) r.rate = std::format("{:.0f}%", *p.together.winRate * 100);
+        if (p.delta.winRate) {
+            const float delta = *p.delta.winRate * 100;
+            r.delta = std::format("{:+.1f} pp", delta);
+            r.tone = delta >= 5 ? 1 : delta <= -5 ? -1
+                                                  : 0;
+        }
+        r.samples = std::format("{} together, {} without", p.wins + p.losses, p.withoutGames);
+        if (p.lastPlayedUnix > 0) r.lastPlayed = "Last played " + Date(p.lastPlayedUnix, "%b %d, %Y");
         r.summary = p.summary;
         return r;
     }
 
+    std::vector<ProPartyMetric> PartyMetrics(const ProEngine::PartyResult& p) {
+        using M = ProEngine::Metrics;
+        using S = ProEngine::PartySamples;
+        std::vector<ProPartyMetric> rows;
+        rows.reserve(8);
+        auto add = [&](const char* label, std::optional<float> M::* field, bool share, int S::* count = nullptr, bool kickoffs = false) {
+            const auto value = [&](const M& metrics, const S& samples, int games) {
+                const auto v = metrics.*field;
+                if (!v) return std::string("-");
+                auto text = share ? std::format("{:.1f}%", *v * 100) : std::format("{:.2f}", *v);
+                if (count && samples.*count > 0 && (kickoffs || samples.*count < games))
+                    text += std::format(" ({} {})", samples.*count, kickoffs ? "KO" : samples.*count == 1 ? "game"
+                                                                                                          : "games");
+                return text;
+            };
+            auto& row = rows.emplace_back();
+            row.label = label;
+            row.together = value(p.together, p.togetherSamples, p.wins + p.losses);
+            if (!p.delta.winRate) return;
+            row.without = value(p.without, p.withoutSamples, p.withoutGames);
+            if (const auto delta = p.delta.*field)
+                row.difference = share ? std::format("{:+.1f} pp", *delta * 100) : std::format("{:+.2f}", *delta);
+        };
+        add("Goals scored per game", &M::goalsFor, false);
+        add("Goals conceded per game", &M::goalsAgainst, false);
+        add("Team possession", &M::possessionShare, true, &S::possession);
+        add("Kickoff possession", &M::kickoffPossessionRate, true, &S::kickoffPossessions, true);
+        add("Kickoff first touches", &M::kickoffFirstTouchRate, true, &S::firstTouches, true);
+        add("Time on zero boost", &M::zeroBoostShare, true, &S::zeroBoost);
+        add("Demos taken per game", &M::demosTaken, false, &S::demos);
+        const auto record = [](int wins, int losses) {
+            return wins + losses ? std::format("{}W {}L", wins, losses) : std::string("-");
+        };
+        rows.push_back({"Overtime record", record(p.overtimeWins, p.overtimeLosses),
+                        p.delta.winRate ? record(p.withoutOvertimeWins, p.withoutOvertimeLosses) : ""});
+        return rows;
+    }
+
     std::string PctOrDash(const std::optional<float>& v) {
-        return v ? std::format("{:.0f}%", *v * 100.0f) : "-";
+        return v ? Percent(*v) : "-";
     }
 
     struct CompareDef {
@@ -102,8 +150,8 @@ namespace {
         static const std::vector<CompareDef> defs = {
             {"zero_boost_share", "Time on zero boost", false, true, true},
             {"supersonic_share", "Supersonic time", true, true, true},
-            {"kickoff_possession_won_rate", "Kickoffs won", true, true, true},
-            {"kickoff_first_touch_won_rate", "Kickoff first touches", true, true, false},
+            {"kickoff_possession_won_rate", "Kickoff possession", true, true, true},
+            {"kickoff_first_touch_won_rate", "Kickoff first touch", true, true, false},
             {"possession_share", "Team possession", true, true, false},
             {"slow_share", "Slow driving", false, true, false},
             {"demos_in", "Demos taken per game", false, false, false},
@@ -149,7 +197,10 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
             const auto y = in.yours.find(def.key);
             if (p == in.percentiles.end() || y == in.yours.end()) continue;
             const double better = BetterThan(y->second, p->second, def.higherIsBetter);
-            rows.push_back({def.label, def.share ? std::format("{:.0f}%", y->second * 100.0) : std::format("{:.1f}", y->second),
+            std::string label = def.label;
+            if (const auto it = in.samples.find(def.key); it != in.samples.end())
+                label += std::format(" ({}{})", it->second, std::string_view(def.key).starts_with("kickoff_") ? " KO" : " g");
+            rows.push_back({label, def.share ? Percent(static_cast<float>(y->second)) : std::format("{:.1f}", y->second),
                             std::format("Better than {:.0f}% of games", better), std::format("{:.0f}%", better),
                             better >= 60.0 ? 1 : better <= 40.0 ? -1
                                                                 : 0});
@@ -169,7 +220,8 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
         mode = "share";
         message = "Share match summaries (no names or player IDs) to see how your boost, speed and kickoffs compare with " + bucket + ".";
     }
-    const std::string title = "How you compare: " + bucket;
+    std::string title = "How you compare: " + bucket;
+    if (mode == "ready" && in.matches > 0) title += std::format(" ({} games in rank group)", in.matches);
     if (rows != m_compareRows) {
         m_compareRows = std::move(rows);
         Dirty("compare_rows");
@@ -195,8 +247,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("headline", &ProFindingRow::headline);
         s.RegisterMember("detail", &ProFindingRow::detail);
         s.RegisterMember("practice", &ProFindingRow::practice);
-        s.RegisterMember("numbers", &ProFindingRow::numbers);
-        s.RegisterMember("severity", &ProFindingRow::severity);
+        s.RegisterMember("kind", &ProFindingRow::kind);
     }
     c.RegisterArray<std::vector<ProFindingRow>>();
     if (auto s = c.RegisterStruct<ProOption>()) {
@@ -211,16 +262,33 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("games", &ProTrendRow::games);
     }
     c.RegisterArray<std::vector<ProTrendRow>>();
+    if (auto s = c.RegisterStruct<ProPartyMetric>()) {
+        s.RegisterMember("label", &ProPartyMetric::label);
+        s.RegisterMember("together", &ProPartyMetric::together);
+        s.RegisterMember("without", &ProPartyMetric::without);
+        s.RegisterMember("difference", &ProPartyMetric::difference);
+    }
+    c.RegisterArray<std::vector<ProPartyMetric>>();
     if (auto s = c.RegisterStruct<ProPartyRow>()) {
         s.RegisterMember("names", &ProPartyRow::names);
         s.RegisterMember("playlist", &ProPartyRow::playlist);
         s.RegisterMember("record", &ProPartyRow::record);
         s.RegisterMember("delta", &ProPartyRow::delta);
-        s.RegisterMember("goals", &ProPartyRow::goals);
+        s.RegisterMember("rate", &ProPartyRow::rate);
+        s.RegisterMember("samples", &ProPartyRow::samples);
+        s.RegisterMember("last_played", &ProPartyRow::lastPlayed);
+        s.RegisterMember("index", &ProPartyRow::index);
+        s.RegisterMember("expanded", &ProPartyRow::expanded);
+        s.RegisterMember("metrics", &ProPartyRow::metrics);
         s.RegisterMember("summary", &ProPartyRow::summary);
         s.RegisterMember("tone", &ProPartyRow::tone);
     }
     c.RegisterArray<std::vector<ProPartyRow>>();
+    if (auto s = c.RegisterStruct<ProPartyGroup>()) {
+        s.RegisterMember("label", &ProPartyGroup::label);
+        s.RegisterMember("rows", &ProPartyGroup::rows);
+    }
+    c.RegisterArray<std::vector<ProPartyGroup>>();
     if (auto s = c.RegisterStruct<ProStatRow>()) {
         s.RegisterMember("label", &ProStatRow::label);
         s.RegisterMember("value", &ProStatRow::value);
@@ -242,16 +310,13 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("pro_mode", &m_modeName);
     c.Bind("pro_loading", &m_loading);
     c.Bind("pro_locked_message", &m_lockedMessage);
-    c.Bind("coach_sessions", &m_coachSessions);
-    c.Bind("coach_session_label", &m_coachSessionLabel);
+    c.Bind("coach_observation", &m_observation);
     c.Bind("coach_playlists", &m_coachPlaylists);
     c.Bind("coach_playlist", &m_coachPlaylist);
     c.Bind("coach_meta", &m_coachMeta);
     c.Bind("coach_empty", &m_coachEmpty);
     c.Bind("coach_findings", &m_findings);
     c.Bind("coach_top", &m_topFinding);
-    c.BindFunc("coach_can_prev", [this](Rml::Variant& v) { v = m_coachSessionIndex + 1 < m_coachSessions.size(); });
-    c.BindFunc("coach_can_next", [this](Rml::Variant& v) { v = m_coachSessionIndex > 0; });
     c.Bind("pro_trend_metrics", &m_trendMetrics);
     c.Bind("pro_trend_metric", &m_trendMetric);
     c.Bind("pro_trend_playlists", &m_trendPlaylists);
@@ -259,8 +324,9 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("pro_trend_weeks", &m_trendWeeks);
     c.Bind("pro_trend_seasons", &m_trendSeasons);
     c.Bind("pro_trends_empty", &m_trendsEmpty);
-    c.Bind("pro_duos", &m_duos);
-    c.Bind("pro_trios", &m_trios);
+    c.Bind("pro_party_groups", &m_partyGroups);
+    c.Bind("pro_party_sort", &m_partySort);
+    c.Bind("pro_party_days", &m_partyDays);
     c.Bind("pro_duo_empty", &m_duoEmpty);
     c.Bind("pro_wrapped_stats", &m_wrappedStats);
     c.Bind("pro_wrapped_findings", &m_wrappedFindings);
@@ -298,9 +364,6 @@ bool ProInsightsView::SetMode(Mode mode) {
     m_lockedMessage.clear();
     if (mode == Mode::Preview) {
         const std::map<int, std::string> names = {{11, "Doubles"}, {13, "Standard"}};
-        m_coachSessions = {{"0", "Sample session"}};
-        m_coachSessionIndex = 0;
-        m_coachSessionLabel = "Sample session";
         m_coachPlaylists = {{"11", "Doubles"}};
         m_coachPlaylist = "11";
         SetCoach(ProEngine::Samples::Coach());
@@ -308,12 +371,13 @@ bool ProInsightsView::SetMode(Mode mode) {
         SetDuo(ProEngine::Samples::Duo(), names);
         SetWrapped(ProEngine::Samples::Wrapped(), names);
     } else {
-        m_findings.clear();
-        m_topFinding.clear();
+        SetCoach({.locked = false});
+        SetCoachPlaylists({}, "");
         m_trendsSource = {};
         RebuildTrendRows();
-        m_duos.clear();
-        m_trios.clear();
+        for (auto& group : m_partyGroups)
+            group.rows.clear();
+        m_duoEmpty.clear();
         m_wrappedStats.clear();
         m_wrappedFindings.clear();
         m_wrappedMonths.clear();
@@ -332,31 +396,6 @@ void ProInsightsView::SetLoading(bool loading) {
 void ProInsightsView::SetLockedMessage(const std::string& message) {
     m_lockedMessage = message;
     Dirty("pro_locked_message");
-}
-
-void ProInsightsView::SetCoachSessions(std::vector<ProOption> sessions, size_t selected) {
-    m_coachSessions = std::move(sessions);
-    m_coachSessionIndex = m_coachSessions.empty() ? 0 : std::min(selected, m_coachSessions.size() - 1);
-    m_coachSessionLabel = m_coachSessions.empty() ? "" : m_coachSessions[m_coachSessionIndex].label;
-    Dirty("coach_sessions");
-    Dirty("coach_session_label");
-    Dirty("coach_can_prev");
-    Dirty("coach_can_next");
-}
-
-bool ProInsightsView::StepCoachSession(int delta) {
-    const auto next = static_cast<int64_t>(m_coachSessionIndex) + delta;
-    if (next < 0 || next >= static_cast<int64_t>(m_coachSessions.size())) return false;
-    m_coachSessionIndex = static_cast<size_t>(next);
-    m_coachSessionLabel = m_coachSessions[m_coachSessionIndex].label;
-    Dirty("coach_session_label");
-    Dirty("coach_can_prev");
-    Dirty("coach_can_next");
-    return true;
-}
-
-int64_t ProInsightsView::SelectedCoachSession() const {
-    return m_coachSessions.empty() ? 0 : std::stoll(m_coachSessions[m_coachSessionIndex].id);
 }
 
 void ProInsightsView::SetCoachPlaylists(std::vector<ProOption> playlists, const std::string& selected) {
@@ -384,13 +423,17 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
     m_findings.clear();
     for (const auto& f : report.findings)
         m_findings.push_back(Row(f));
-    m_topFinding = m_findings.empty() ? "" : m_findings.front().headline;
-    m_coachMeta = report.sessionMatches > 0
-                      ? std::format("{} game{} in {} compared with {} from your last 30 days", report.sessionMatches,
-                                    report.sessionMatches == 1 ? "" : "s", report.playlist.empty() ? "this playlist" : report.playlist,
-                                    report.baselineMatches)
-                      : "";
+    m_observation = report.observation;
+    m_topFinding = m_findings.empty() ? m_observation : m_findings.front().headline;
+    m_coachMeta.clear();
+    if (report.sessionMatches > 0) {
+        m_coachMeta = (report.playlist.empty() ? "This playlist" : report.playlist) + ": ";
+        m_coachMeta += report.progress.empty()
+                           ? std::format("{} games this session vs {} in the previous 30 days.", report.sessionMatches, report.baselineMatches)
+                           : report.progress;
+    }
     m_coachEmpty = report.locked ? "Refresh your Pro status in Settings > Accounts to see this report." : report.emptyReason;
+    Dirty("coach_observation");
     Dirty("coach_findings");
     Dirty("coach_top");
     Dirty("coach_meta");
@@ -440,9 +483,10 @@ void ProInsightsView::RebuildTrendRows() {
             if (!v) continue;
             const float width = def.share ? *v : max > 0 ? *v / max
                                                          : 0.0f;
+            const int n = def.count ? it->metrics.*def.count : it->matches;
+            const auto sample = n > 0 ? std::format("{} {}{}", n, def.kickoff ? "kickoff" : "game", n == 1 ? "" : "s") : "";
             out.push_back({weekly ? "Week of " + Date(it->startsAtUnix, "%b %d") : std::format("Season {}", it->season),
-                           Format(def, *v), std::format("{:.0f}%", std::clamp(width, 0.0f, 1.0f) * 100.0f),
-                           std::format("{} games", it->matches)});
+                           Format(def, *v), std::format("{:.0f}%", std::clamp(width, 0.0f, 1.0f) * 100.0f), sample});
         }
     };
     if (series) {
@@ -454,16 +498,46 @@ void ProInsightsView::RebuildTrendRows() {
 }
 
 void ProInsightsView::SetDuo(const ProEngine::DuoReport& report, const std::map<int, std::string>& playlistNames) {
-    m_duos.clear();
-    m_trios.clear();
-    for (const auto& p : report.duos)
-        m_duos.push_back(Party(p, playlistNames));
-    for (const auto& p : report.trios)
-        m_trios.push_back(Party(p, playlistNames));
+    int index = 0;
+    auto fill = [&](ProPartyGroup& group, const std::vector<ProEngine::PartyResult>& parties) {
+        group.rows.clear();
+        group.rows.reserve(parties.size());
+        for (const auto& party : parties) {
+            auto& row = group.rows.emplace_back(Party(party, playlistNames));
+            row.index = index++;
+            row.metrics = PartyMetrics(party);
+        }
+    };
+    fill(m_partyGroups[0], report.duos);
+    fill(m_partyGroups[1], report.trios);
     m_duoEmpty = report.locked ? "Refresh your Pro status in Settings > Accounts to see duo and trio reports." : report.emptyReason;
-    Dirty("pro_duos");
-    Dirty("pro_trios");
+    Dirty("pro_party_groups");
     Dirty("pro_duo_empty");
+}
+
+void ProInsightsView::ToggleParty(int index) {
+    for (auto& group : m_partyGroups) {
+        for (auto& row : group.rows) {
+            if (row.index != index) continue;
+            row.expanded = !row.expanded;
+            Dirty("pro_party_groups");
+            return;
+        }
+    }
+}
+
+bool ProInsightsView::SelectPartySort(const std::string& sort) {
+    if (sort == m_partySort || (sort != "games" && sort != "rate" && sort != "recent")) return false;
+    m_partySort = sort;
+    Dirty("pro_party_sort");
+    return true;
+}
+
+bool ProInsightsView::SelectPartyDays(int days) {
+    if (days == m_partyDays || (days != 0 && days != 30 && days != 90)) return false;
+    m_partyDays = days;
+    Dirty("pro_party_days");
+    return true;
 }
 
 void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map<int, std::string>& playlistNames) {
@@ -476,14 +550,19 @@ void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map
         auto add = [&](const char* label, std::string value) {
             if (!value.empty() && value != "-") m_wrappedStats.push_back({label, std::move(value)});
         };
-        add("Hours played", std::format("{:.1f}", w.hours));
+        if (w.hours) add("Hours played", std::format("{:.1f}", *w.hours));
         add("Best win streak", std::to_string(w.bestWinStreak));
-        add("Goals / assists / saves", std::format("{} / {} / {}", w.goals, w.assists, w.saves));
+        const auto total = [](std::optional<int> n) { return n ? std::to_string(*n) : "-"; };
+        if (w.goals || w.assists || w.saves)
+            add("Goals / assists / saves", std::format("{} / {} / {}", total(w.goals), total(w.assists), total(w.saves)));
         if (w.fastestGoalKph) add("Fastest goal", std::format("{:.0f} km/h", *w.fastestGoalKph));
         add("Playstyle", StyleLabel(w.playstyle));
-        if (!w.playstyleEarly.empty() && w.playstyleEarly != w.playstyleLate)
+        if (!w.playstyleEarly.empty() && !w.playstyleLate.empty() && w.playstyleEarly != w.playstyleLate)
             add("Style shift", StyleLabel(w.playstyleEarly) + " to " + StyleLabel(w.playstyleLate));
-        add("Kickoffs won", PctOrDash(w.metrics.kickoffWinRate));
+        if (w.metrics.kickoffFirstTouchRate)
+            add("Kickoff first touch", std::format("{} / {} KO", PctOrDash(w.metrics.kickoffFirstTouchRate), w.metrics.firstTouches));
+        if (w.metrics.kickoffPossessionRate)
+            add("Kickoff possession", std::format("{} / {} KO", PctOrDash(w.metrics.kickoffPossessionRate), w.metrics.kickoffPossessions));
         add("One-goal games won", PctOrDash(w.metrics.lateWinRate));
         add("Overtimes won", PctOrDash(w.metrics.overtimeWinRate));
         add("Best arena", w.bestArena);
@@ -492,7 +571,7 @@ void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map
             m_wrappedFindings.push_back(Row(f));
         for (const auto& m : w.months)
             if (m.metrics.winRate)
-                m_wrappedMonths.push_back({Date(m.startsAtUnix, "%b %Y"), std::format("{:.0f}%", *m.metrics.winRate * 100.0f),
+                m_wrappedMonths.push_back({Date(m.startsAtUnix, "%b %Y"), Percent(*m.metrics.winRate),
                                            std::format("{:.0f}%", *m.metrics.winRate * 100.0f), std::format("{} games", m.matches)});
         for (size_t i = 0; i < w.parties.duos.size() && i < 3; ++i)
             m_wrappedParties.push_back(Party(w.parties.duos[i], playlistNames));

@@ -24,8 +24,6 @@
 
 class AccountClient;
 
-struct InsightsHistory;
-
 #include "core/config/Config.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "ui/UiState.hpp"
@@ -400,10 +398,11 @@ class RmlUiController final : public Rml::EventListener {
     std::string m_insightsAccount;
     uint64_t m_lastInsightsRevision = std::numeric_limits<uint64_t>::max();
     struct ProJobResult;
-    void ApplyProHistory();
-    void ApplyProResult(const ProJobResult& result);
+    void ApplyProResult(ProJobResult& result);
     void OpenProPricing();
-    std::shared_ptr<const InsightsHistory> m_proHistory;
+    bool m_scrollToProTrends = false;
+    bool m_proPricingAway = false;
+    int64_t m_proPricingUntil = 0;
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
     std::string m_proKey;
     int64_t m_proStatusChecked = -1;
