@@ -2,6 +2,7 @@
 
 #include "core/config/Config.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
+#include "database/DatabaseManager.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/SummaryService.hpp"
@@ -77,6 +78,13 @@ namespace {
         return m;
     }
 
+    MatchSaveSnapshot EstimatedMatch(const std::string& guid) {
+        auto match = Match(guid);
+        match.arenaName = "DFH Stadium";
+        match.analytics->players.front().car->padsFromPickupEvents = false;
+        return match;
+    }
+
     struct FakeServer {
         std::vector<OmniNet::Request> requests;
         long summaryStatus = 200;
@@ -137,6 +145,23 @@ namespace {
         EXPECT_EQ(text.find("Epic|"), std::string::npos);
         EXPECT_EQ(text.find("Mate"), std::string::npos);
         EXPECT_EQ(text.find("guid-1"), std::string::npos);
+    }
+
+    TEST(MatchSummaryTest, UnknownKickoffOutcomesAreNotLosses) {
+        auto m = Match("incomplete");
+        m.analytics->kickoffs = {{.firstTouchTeam = 0}, {.firstTouchTeam = 0, .possessionTeam = 1}};
+        const auto s = MatchSummary::Build(m);
+        ASSERT_TRUE(s);
+        EXPECT_EQ((*s)["kickoff_first_touch_won"], 2);
+        EXPECT_FALSE(s->contains("kickoff_possession_won"));
+        const auto measured = MatchSummary::Build(Match("complete"));
+        ASSERT_TRUE(measured);
+        std::map<std::string, int> samples;
+        const auto rates = SummaryService::Averages({*s, *measured}, &samples);
+        EXPECT_DOUBLE_EQ(rates.at("kickoff_first_touch_won_rate"), 4.0 / 5);
+        EXPECT_DOUBLE_EQ(rates.at("kickoff_possession_won_rate"), 1.0 / 3);
+        EXPECT_EQ(samples.at("kickoff_possession_won_rate"), 3);
+        EXPECT_FALSE(SummaryService::Averages({*s}).contains("kickoff_possession_won_rate"));
     }
 
     TEST(MatchSummaryTest, BoostGainsDoNotCountAsConfirmedPickupsOrSteals) {
@@ -270,6 +295,107 @@ namespace {
         EXPECT_EQ(service.PendingForTesting(), 10u);
         service.TickForTesting(kNow);
         EXPECT_EQ(service.PendingForTesting(), 0u);
+    }
+
+    TEST(SummaryServiceTest, ReplayReleasesOnlyItsMatchWithExactLocalPickupsAfterRestart) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        Config::Update([](ConfigData& c) { c.auto_save_replays = true; }, false);
+        const auto store = TempStore("replay-ready.json");
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(":memory:"));
+        {
+            auto service = std::make_shared<SummaryService>(store, nullptr, nullptr, nullptr);
+            db.SetSummaryService(service);
+            service->SetClockForTesting([] { return kNow; });
+            auto match = EstimatedMatch("AbC123");
+            auto mate = match.analytics->players.front();
+            mate.primaryId = "Epic|mate|0";
+            mate.name = "Mate";
+            match.analytics->players.insert(match.analytics->players.begin(), mate);
+            db.SaveMatch(match);
+            db.SaveMatch(EstimatedMatch("other"));
+            service->TickForTesting(kNow);
+            ASSERT_EQ(service->PendingForTesting(), 2u);
+            EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 0u);
+            db.SetSummaryService(nullptr);
+        }
+        auto resumed = std::make_shared<SummaryService>(store, nullptr, nullptr, nullptr);
+        db.SetSummaryService(resumed);
+        resumed->TickForTesting(kNow + 10);
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 0u);
+        ReplayBoostReport report;
+        report.matchGuid = "ABC123";
+        report.players = {{"Mate", 0, "Epic", "mate", 15, 12, 6, 4}, {"Me", 0, "Epic", "me", 4, 18, 1, 0}};
+        ASSERT_EQ(db.ApplyReplayBoost(report), 2);
+        resumed->TickForTesting(kNow + 12);
+        ASSERT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        ASSERT_EQ(resumed->PendingForTesting(), 1u);
+        const auto& request = server.requests.back();
+        ASSERT_EQ(request.op, OmniNet::Op::Summaries);
+        const auto batch = nlohmann::json::parse(request.payload).at("matches");
+        ASSERT_EQ(batch.size(), 1u);
+        EXPECT_EQ(batch[0].at("mid"), MatchSummary::MatchId("AbC123"));
+        EXPECT_EQ(batch[0].at("big_pads"), 4);
+        EXPECT_EQ(batch[0].at("small_pads"), 18);
+        EXPECT_EQ(batch[0].at("stolen_big"), 1);
+        EXPECT_EQ(batch[0].at("stolen_small"), 0);
+        EXPECT_EQ(request.payload.find("Epic|"), std::string::npos);
+        EXPECT_EQ(request.payload.find("wait_for_replay"), std::string::npos);
+        EXPECT_DOUBLE_EQ(resumed->Snapshot().yours.at("big_pads"), 4.0);
+    }
+
+    TEST(SummaryServiceTest, ReplayTimeoutOmitsEstimatesWithoutHoldingReadyMatchesOrResending) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        Config::Update([](ConfigData& c) { c.auto_upload_replays = true; }, false);
+        SummaryService service(TempStore("replay-timeout.json"), nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(EstimatedMatch("waiting"));
+        service.OnMatchSaved(Match("ready"));
+        service.TickForTesting(kNow);
+        ASSERT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        const auto ready = nlohmann::json::parse(server.requests.front().payload).at("matches");
+        ASSERT_EQ(ready.size(), 1u);
+        EXPECT_EQ(ready[0].at("mid"), MatchSummary::MatchId("ready"));
+        const auto deadline = kNow + SummaryService::kReplayWaitSeconds;
+        service.TickForTesting(deadline - 1);
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        service.TickForTesting(deadline);
+        ASSERT_EQ(server.Count(OmniNet::Op::Summaries), 2u);
+        const auto expired = nlohmann::json::parse(server.requests.back().payload).at("matches");
+        ASSERT_EQ(expired.size(), 1u);
+        EXPECT_EQ(expired[0].at("mid"), MatchSummary::MatchId("waiting"));
+        EXPECT_TRUE(expired[0].contains("avg_boost"));
+        for (const char* key : {"big_pads", "small_pads", "stolen_big", "stolen_small"})
+            EXPECT_FALSE(expired[0].contains(key));
+        const auto measured = Match("waiting");
+        service.OnReplayAnalyzed("waiting", &*measured.analytics->players.front().car);
+        service.TickForTesting(deadline + 1);
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 2u);
+    }
+
+    TEST(SummaryServiceTest, NoReplayOrNoTelemetryUploadsImmediatelyWithoutPads) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        Config::Update([](ConfigData& c) { c.auto_save_replays = c.auto_upload_replays = false; }, false);
+        SummaryService service(TempStore("no-replay.json"), nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(EstimatedMatch("live-only"));
+        Config::Update([](ConfigData& c) { c.auto_save_replays = true; }, false);
+        service.OnMatchSaved(Match("no-car", 11, false));
+        service.OnMatchSaved(EstimatedMatch("unmatched"));
+        service.OnReplayAnalyzed("unmatched", nullptr);
+        service.TickForTesting(kNow);
+        ASSERT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        const auto batch = nlohmann::json::parse(server.requests.front().payload).at("matches");
+        ASSERT_EQ(batch.size(), 3u);
+        for (const auto& match : batch)
+            for (const char* key : {"big_pads", "small_pads", "stolen_big", "stolen_small"})
+                EXPECT_FALSE(match.contains(key));
     }
 
     TEST(SummaryServiceTest, BacksOffOnServerErrorsAndDropsRejectedBatches) {

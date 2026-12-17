@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+struct CarTelemetry;
 struct MatchSaveSnapshot;
 
 // Opt-in match summary (contract v1): aggregate numbers only, no names or other players' IDs.
@@ -14,5 +15,6 @@ namespace MatchSummary {
     bool SupportedPlaylist(int playlistId);
     std::string RankGroup(std::string_view tier);
     std::string MatchId(std::string_view matchGuid);
+    void AddPads(nlohmann::json& summary, const CarTelemetry& car);
     std::optional<nlohmann::json> Build(const MatchSaveSnapshot& match);
 }

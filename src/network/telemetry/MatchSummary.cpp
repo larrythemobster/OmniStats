@@ -56,6 +56,14 @@ namespace MatchSummary {
         return DeviceIdentity::Sha256Hex(matchGuid).substr(0, 32);
     }
 
+    void AddPads(nlohmann::json& summary, const CarTelemetry& car) {
+        if (!car.padsFromPickupEvents || (car.bigPads == 0 && car.smallPads == 0)) return;
+        summary["big_pads"] = Count(car.bigPads, 10000);
+        summary["small_pads"] = Count(car.smallPads, 10000);
+        summary["stolen_big"] = Count(car.stolenBigPads, 10000);
+        summary["stolen_small"] = Count(car.stolenSmallPads, 10000);
+    }
+
     std::optional<nlohmann::json> Build(const MatchSaveSnapshot& m) {
         const char* key = PlaylistKey(m.playlistId);
         if (!key || !m.validResult || m.resultPending || m.matchGuid.empty() || (m.myTeam != 0 && m.myTeam != 1) ||
@@ -80,21 +88,15 @@ namespace MatchSummary {
 
         const auto& a = *m.analytics;
         if (a.possessionSeconds[0] + a.possessionSeconds[1] > 0.0f) out["possession_share"] = Rounded(a.PossessionShare(m.myTeam), 1);
-        int kickoffs = 0, firstTouch = 0, possession = 0, goalsFor = 0, goalsAgainst = 0;
-        for (const auto& k : a.kickoffs) {
-            if (k.firstTouchTeam != 0 && k.firstTouchTeam != 1) continue;
-            ++kickoffs;
-            firstTouch += k.firstTouchTeam == m.myTeam;
-            possession += k.possessionTeam == m.myTeam;
-            goalsFor += k.goalTeam == m.myTeam;
-            goalsAgainst += k.goalTeam == 1 - m.myTeam;
-        }
+        const auto ko = a.KickoffsFor(m.myTeam);
+        // The wire format has one denominator. Omit a partial measurement rather than count unknowns as losses.
+        const int kickoffs = std::max(ko.firstTouches, ko.possessions);
         if (kickoffs > 0) {
             out["kickoffs"] = Count(kickoffs, 1000);
-            out["kickoff_first_touch_won"] = Count(firstTouch, kickoffs);
-            out["kickoff_possession_won"] = Count(possession, kickoffs);
-            out["kickoff_goals_for"] = Count(goalsFor, kickoffs);
-            out["kickoff_goals_against"] = Count(goalsAgainst, kickoffs);
+            if (ko.firstTouches == kickoffs) out["kickoff_first_touch_won"] = Count(ko.firstTouchesWon, kickoffs);
+            if (ko.possessions == kickoffs) out["kickoff_possession_won"] = Count(ko.possessionsWon, kickoffs);
+            out["kickoff_goals_for"] = Count(ko.goalsFor, kickoffs);
+            out["kickoff_goals_against"] = Count(ko.goalsAgainst, kickoffs);
         }
 
         const auto* p = a.FindPlayer(m.myPrimaryId);
@@ -122,12 +124,7 @@ namespace MatchSummary {
         out["boost_bands"] = {Share(c.Share(c.boostBandSeconds[0])), Share(c.Share(c.boostBandSeconds[1])),
                               Share(c.Share(c.boostBandSeconds[2])), Share(c.Share(c.boostBandSeconds[3]))};
         out["powerslides"] = Count(c.powerslideCount, 10000);
-        if (c.padsFromPickupEvents && c.bigPads + c.smallPads > 0) {
-            out["big_pads"] = Count(c.bigPads, 10000);
-            out["small_pads"] = Count(c.smallPads, 10000);
-            out["stolen_big"] = Count(c.stolenBigPads, 10000);
-            out["stolen_small"] = Count(c.stolenSmallPads, 10000);
-        }
+        AddPads(out, c);
         return out;
     }
 }

@@ -463,6 +463,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("car_boost_used", &m_carBoostUsed);
     constructor.Bind("car_big_pads", &m_carBigPads);
     constructor.Bind("car_small_pads", &m_carSmallPads);
+    constructor.Bind("car_pad_source", &m_carPadSource);
     constructor.Bind("car_stolen_pads", &m_carStolenPads);
     constructor.Bind("car_avg_speed", &m_carAvgSpeed);
     constructor.Bind("car_max_speed", &m_carMaxSpeed);
@@ -1187,8 +1188,13 @@ void HistoryView::RebuildDetail() {
             m_carFullBoost = FormatSecAndPct(c.fullBoostSeconds, c.sampledSeconds);
             m_carBoostCollected = std::to_string(c.boostCollected);
             m_carBoostUsed = std::to_string(c.boostUsed);
-            m_carBigPads = std::to_string(c.bigPads);
-            m_carSmallPads = std::to_string(c.smallPads);
+            const bool hasPads = c.padsFromPickupEvents || c.sampledSeconds > 0.0f;
+            m_carBigPads = hasPads ? std::to_string(c.bigPads) : "--";
+            m_carSmallPads = hasPads ? std::to_string(c.smallPads) : "--";
+            m_carPadSource = !hasPads                  ? "Not measured"
+                             : !c.padsFromPickupEvents ? "Estimated from live data"
+                             : m_boostMapHasData       ? "Exact from replay"
+                                                       : "Exact from pickups";
             m_carHasSteals = c.padsFromPickupEvents;
             m_carStolenPads = std::to_string(c.stolenBigPads) + " big / " + std::to_string(c.stolenSmallPads) + " small";
             m_carAvgSpeed = FormatSpeed(c.AverageSpeed(), imperial);
@@ -1232,7 +1238,7 @@ void HistoryView::RebuildDetail() {
                 row.avg_boost = std::to_string(static_cast<int>(std::lround(t.AverageBoost())));
                 row.zero_boost = pct(t.zeroBoostSeconds);
                 row.full_boost = pct(t.fullBoostSeconds);
-                row.pads = std::to_string(t.bigPads) + " / " + std::to_string(t.smallPads);
+                row.pads = (t.padsFromPickupEvents ? "" : "~") + std::to_string(t.bigPads) + " / " + std::to_string(t.smallPads);
                 row.avg_speed = FormatSpeed(t.AverageSpeed(), imperial);
                 row.supersonic = pct(t.supersonicSeconds);
                 row.air = pct(t.airSeconds);
@@ -1484,7 +1490,7 @@ void HistoryView::RebuildDetail() {
              "detail_ballchasing_url", "detail_story_lines", "timeline_has_data", "timeline_windows",
              "timeline_goals", "team_compare_rows", "has_car_telemetry", "has_legacy_stats",
              "telemetry_note", "car_has_steals", "car_rows", "car_bpm", "car_avg_boost", "car_zero_boost", "car_full_boost",
-             "car_boost_collected", "car_boost_used", "car_big_pads", "car_small_pads",
+             "car_boost_collected", "car_boost_used", "car_big_pads", "car_small_pads", "car_pad_source",
              "car_stolen_pads", "car_avg_speed", "car_max_speed", "car_powerslides", "car_demo_time",
              "boost_band_0", "boost_band_1", "boost_band_2", "boost_band_3", "speed_slow_pct",
              "speed_boost_pct", "speed_supersonic_pct", "speed_slow_label", "speed_boost_label",

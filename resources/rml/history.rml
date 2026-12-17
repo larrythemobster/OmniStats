@@ -314,6 +314,7 @@
                                     <div class="telemetry-card card">
                                         <div class="label">Pads (Big / Small)</div>
                                         <div class="value mono">{{car_big_pads}} / {{car_small_pads}}</div>
+                                        <div class="label pad-source">{{car_pad_source}}</div>
                                     </div>
                                     <div class="telemetry-card card" data-if="car_has_steals">
                                         <div class="label">Stolen Pads</div>
@@ -393,7 +394,7 @@
                                             <div class="history-car-cell tooltip-host">Avg<div class="tooltip-bubble">Average boost held</div></div>
                                             <div class="history-car-cell tooltip-host">0%<div class="tooltip-bubble">Time at zero boost</div></div>
                                             <div class="history-car-cell tooltip-host">100%<div class="tooltip-bubble">Time at full boost</div></div>
-                                            <div class="history-car-cell wide tooltip-host">Pads<div class="tooltip-bubble">Big / small boost pads collected. Exact when a replay was saved, otherwise estimated from boost gains.</div></div>
+                                            <div class="history-car-cell wide tooltip-host">Pads<div class="tooltip-bubble">Big / small pads. A ~ marks live estimates for both counts. Other counts are exact.</div></div>
                                             <div class="history-car-cell wide tooltip-host">Speed<div class="tooltip-bubble">Average speed</div></div>
                                             <div class="history-car-cell tooltip-host">SS<div class="tooltip-bubble">Time supersonic</div></div>
                                             <div class="history-car-cell tooltip-host">Air<div class="tooltip-bubble">Time in the air</div></div>

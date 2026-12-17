@@ -322,6 +322,7 @@ class HistoryView {
     Rml::String m_carBoostUsed;
     Rml::String m_carBigPads;
     Rml::String m_carSmallPads;
+    Rml::String m_carPadSource;
     Rml::String m_carStolenPads;
     Rml::String m_carAvgSpeed;
     Rml::String m_carMaxSpeed;

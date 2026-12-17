@@ -1033,6 +1033,57 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
     }
 }
 
+TEST_F(RmlUiControllerStateTest, HistoryBoostDistinguishesLiveEstimatesFromReplayPickupsPerPlayer) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto& view = HistoryModel(controller);
+    view.OpenDetail();
+    view.SetDetailTab("boost");
+
+    MatchDetail detail;
+    detail.found = true;
+    detail.accountPrimaryId = "Epic|me|0";
+    auto& analytics = detail.analytics.emplace();
+    analytics.playSeconds = 300;
+    auto& me = analytics.players.emplace_back();
+    me.primaryId = detail.accountPrimaryId;
+    me.team = 0;
+    me.name = "Me";
+    auto& car = me.car.emplace();
+    car.sampledSeconds = 300;
+    car.bigPads = 8;
+    car.smallPads = 15;
+    auto mate = me;
+    mate.primaryId = "Epic|mate|0";
+    mate.name = "Mate";
+    analytics.players.push_back(mate);
+    const auto show = [&](const char* source) {
+        view.SetDetail(std::make_shared<MatchDetail>(detail));
+        controller.Render();
+        const auto* label = HistoryDocument(controller)->QuerySelector(".pad-source");
+        ASSERT_NE(label, nullptr);
+        EXPECT_EQ(label->GetInnerRML(), source);
+    };
+    show("Estimated from live data");
+    ReplayBoostReport replay;
+    replay.pads = {{0, 1024, false}};
+    replay.players = {{"Me", 0, "Epic", "me", 0, 6, 0, 6, {6}}};
+    ASSERT_EQ(ApplyReplayBoost(analytics, replay), 1);
+    show("Exact from replay");
+    auto* doc = HistoryDocument(controller);
+    const auto* local = doc->QuerySelector(".history-scoreboard-row.self .history-car-cell.wide");
+    ASSERT_NE(local, nullptr);
+    EXPECT_EQ(local->GetInnerRML(), "0 / 6");
+    EXPECT_NE(doc->GetInnerRML().find("~8 / 15"), std::string::npos);
+    analytics.players.front().car = CarTelemetry{};
+    show("Not measured");
+}
+
 TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRotatesForOrange) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";

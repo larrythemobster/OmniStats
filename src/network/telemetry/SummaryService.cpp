@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <unordered_set>
 
 namespace {
     constexpr int64_t kMinBackoff = 60;
@@ -28,6 +29,7 @@ namespace {
     struct Queued {
         int64_t at = 0;
         nlohmann::json summary;
+        bool waitForReplay = false;
     };
 
     struct PromptReport {
@@ -62,7 +64,7 @@ struct SummaryService::State {
     std::deque<Queued> queue;
     std::vector<PromptReport> prompts;
     bool promptDisplayed = false;
-    bool promptsDirty = false;
+    bool storeDirty = false;
     int64_t nextPrompt = 0;
     std::map<int, std::deque<nlohmann::json>> recent;
     int bucketPlaylist = -1;
@@ -87,7 +89,8 @@ struct SummaryService::State {
                 prompts.push_back({item.value("at", int64_t{0}), event, nonce});
         }
         for (const auto& q : j.value("queue", nlohmann::json::array()))
-            if (q.is_object() && q.contains("m") && q["m"].is_object()) queue.push_back({q.value("at", int64_t{0}), q["m"]});
+            if (q.is_object() && q.contains("m") && q["m"].is_object() && q["m"].contains("mid") && q["m"]["mid"].is_string())
+                queue.push_back({q.value("at", int64_t{0}), q["m"], q.value("wait_for_replay", false)});
         if (const auto it = j.find("recent"); it != j.end() && it->is_object()) {
             for (const auto& [key, list] : it->items())
                 if (list.is_array())
@@ -105,7 +108,7 @@ struct SummaryService::State {
             j["prompt_events"].push_back({{"at", report.at}, {"event", report.event}, {"nonce", report.nonce}});
         j["queue"] = nlohmann::json::array();
         for (const auto& q : queue)
-            j["queue"].push_back({{"at", q.at}, {"m", q.summary}});
+            j["queue"].push_back({{"at", q.at}, {"m", q.summary}, {"wait_for_replay", q.waitForReplay}});
         j["recent"] = nlohmann::json::object();
         for (const auto& [playlist, list] : recent)
             j["recent"][std::to_string(playlist)] = nlohmann::json(std::vector<nlohmann::json>(list.begin(), list.end()));
@@ -123,13 +126,13 @@ struct SummaryService::State {
         if (ec)
             std::cerr << "[Summaries] Could not save the summary queue: " << ec.message() << "\n";
         else
-            promptsDirty = false;
+            storeDirty = false;
     }
 
     void UploadPrompts(int64_t now) {
         std::unique_lock lock(mutex);
         while (!prompts.empty() && !stop && now >= nextPrompt) {
-            if (promptsDirty) SaveLocked();
+            if (storeDirty) SaveLocked();
             OmniNet::Request request;
             request.op = OmniNet::Op::SummaryPrompt;
             request.payload = nlohmann::json{{"event", prompts.front().event}, {"nonce", prompts.front().nonce}}.dump();
@@ -151,8 +154,14 @@ struct SummaryService::State {
         {
             std::lock_guard lock(mutex);
             if (queue.empty() || now < nextUpload) return;
-            for (size_t i = 0; i < queue.size() && batch.size() < kBatch; ++i)
-                batch.push_back(queue[i].summary);
+            for (const auto& q : queue) {
+                if (q.waitForReplay && (config.auto_save_replays || config.auto_upload_replays) &&
+                    q.at > now - kReplayWaitSeconds)
+                    continue;
+                batch.push_back(q.summary);
+                if (batch.size() == kBatch) break;
+            }
+            if (batch.empty()) return;
         }
         OmniNet::Request request;
         request.op = OmniNet::Op::Summaries;
@@ -170,7 +179,10 @@ struct SummaryService::State {
             return;
         }
         // 200 stores the batch; 400 and 413 mean the batch itself is unusable, so retrying can't help.
-        queue.erase(queue.begin(), queue.begin() + static_cast<std::ptrdiff_t>(std::min(batch.size(), queue.size())));
+        std::unordered_set<std::string_view> sent;
+        for (const auto& match : batch)
+            sent.insert(match.at("mid").get_ref<const std::string&>());
+        std::erase_if(queue, [&](const Queued& q) { return sent.contains(q.summary.at("mid").get_ref<const std::string&>()); });
         backoff = 0;
         if (response.status == 200 && benchmarks.state == Benchmarks::State::NeedsSharing) nextBenchmark = 0;
         SaveLocked();
@@ -219,6 +231,7 @@ struct SummaryService::State {
             const auto j = nlohmann::json::parse(response.body, nullptr, false);
             benchmarks.metrics.clear();
             if (j.is_object() && j.value("published", false) && j.contains("metrics") && j["metrics"].is_object()) {
+                benchmarks.matches = j.value("matches", 0);
                 for (const auto& [key, value] : j["metrics"].items())
                     if (value.is_object()) benchmarks.metrics[key] = ParsePercentiles(value);
             }
@@ -250,7 +263,7 @@ struct SummaryService::State {
                 queue.pop_front();
                 dirty = true;
             }
-            if (dirty || promptsDirty) SaveLocked();
+            if (dirty || storeDirty) SaveLocked();
         }
         if (config.optin_summaries && config.optin_install_id.size() != 32) {
             const auto id = Streaming::GenerateToken().substr(0, 32);
@@ -306,7 +319,7 @@ void SummaryService::Stop() {
     {
         std::lock_guard lock(m_state->mutex);
         m_state->stop = true;
-        if (m_state->promptsDirty) m_state->SaveLocked();
+        if (m_state->storeDirty) m_state->SaveLocked();
     }
     m_state->cv.notify_all();
     if (!ShutdownJoin::JoinUntil(m_thread, ShutdownJoin::Deadline(), "Summaries")) m_detached = true;
@@ -326,14 +339,41 @@ void SummaryService::OnMatchSaved(const MatchSaveSnapshot& match) {
         m_state->bucketPlaylist = playlist;
         m_state->bucketRank = (*summary)["rank_group"].get<std::string>();
         if (optedIn) {
-            m_state->queue.push_back({m_state->clock(), std::move(*summary)});
+            const bool waitForReplay = summary->contains("avg_boost") && !summary->contains("big_pads") &&
+                                       (Config::ReadFlag(&ConfigData::auto_save_replays) || Config::ReadFlag(&ConfigData::auto_upload_replays));
+            m_state->queue.push_back({m_state->clock(), std::move(*summary), waitForReplay});
             while (m_state->queue.size() > kMaxQueue)
                 m_state->queue.pop_front();
         }
-        m_state->SaveLocked();
+        m_state->storeDirty = true;
         m_state->wake = true;
     }
     m_state->cv.notify_all();
+}
+
+void SummaryService::OnReplayAnalyzed(std::string_view matchGuid, const CarTelemetry* localCar) {
+    const auto mid = MatchSummary::MatchId(matchGuid);
+    {
+        std::lock_guard lock(m_state->mutex);
+        const auto update = [&](nlohmann::json& summary) {
+            if (!summary.contains("mid") || summary["mid"] != mid || !summary.contains("avg_boost")) return false;
+            if (localCar) MatchSummary::AddPads(summary, *localCar);
+            return true;
+        };
+        bool changed = false;
+        for (auto& q : m_state->queue) {
+            if (!update(q.summary)) continue;
+            q.waitForReplay = false;
+            changed = true;
+        }
+        for (auto& [playlist, list] : m_state->recent)
+            for (auto& summary : list)
+                if (update(summary)) changed = true;
+        if (!changed) return;
+        m_state->storeDirty = true;
+        m_state->wake = true;
+    }
+    m_state->cv.notify_one();
 }
 
 void SummaryService::RecordPrompt(PromptEvent event) {
@@ -346,7 +386,7 @@ void SummaryService::RecordPrompt(PromptEvent event) {
                                                                                                           : "declined";
         m_state->prompts.push_back({m_state->clock(), name, std::move(nonce)});
         m_state->promptDisplayed = true;
-        m_state->promptsDirty = true;
+        m_state->storeDirty = true;
         m_state->wake = true;
     }
     m_state->cv.notify_one();
@@ -360,7 +400,7 @@ SummaryService::Benchmarks SummaryService::Snapshot() const {
     std::lock_guard lock(m_state->mutex);
     auto out = m_state->benchmarks;
     if (const auto it = m_state->recent.find(m_state->bucketPlaylist); it != m_state->recent.end())
-        out.yours = Averages(std::vector<nlohmann::json>(it->second.begin(), it->second.end()));
+        out.yours = Averages(std::vector<nlohmann::json>(it->second.begin(), it->second.end()), &out.samples);
     return out;
 }
 
@@ -378,9 +418,9 @@ void SummaryService::SetClockForTesting(std::function<int64_t()> clock) {
     m_state->clock = std::move(clock);
 }
 
-std::map<std::string, double> SummaryService::Averages(const std::vector<nlohmann::json>& summaries) {
+std::map<std::string, double> SummaryService::Averages(const std::vector<nlohmann::json>& summaries, std::map<std::string, int>* samples) {
     std::map<std::string, std::pair<double, int>> sums;
-    double kickoffs = 0, possessionWon = 0, firstTouchWon = 0;
+    if (samples) samples->clear();
     for (const auto& s : summaries) {
         for (const auto& [key, value] : s.items()) {
             if (key == "mid" || key == "playlist" || key == "rank_group" || key == "result") continue;
@@ -397,18 +437,20 @@ std::map<std::string, double> SummaryService::Averages(const std::vector<nlohman
                     }
             }
         }
-        if (s.contains("kickoffs")) {
-            kickoffs += s.value("kickoffs", 0.0);
-            possessionWon += s.value("kickoff_possession_won", 0.0);
-            firstTouchWon += s.value("kickoff_first_touch_won", 0.0);
+        const int kickoffs = s.value("kickoffs", 0);
+        if (kickoffs <= 0) continue;
+        for (const char* key : {"kickoff_first_touch_won", "kickoff_possession_won"}) {
+            const auto won = s.find(key);
+            if (won == s.end() || !won->is_number()) continue;
+            auto& [sum, n] = sums[std::string(key) + "_rate"];
+            sum += won->get<double>();
+            n += kickoffs;
         }
     }
     std::map<std::string, double> out;
-    for (const auto& [key, sn] : sums)
+    for (const auto& [key, sn] : sums) {
         out[key] = sn.first / sn.second;
-    if (kickoffs > 0) {
-        out["kickoff_possession_won_rate"] = possessionWon / kickoffs;
-        out["kickoff_first_touch_won_rate"] = firstTouchWon / kickoffs;
+        if (samples) (*samples)[key] = sn.second;
     }
     return out;
 }

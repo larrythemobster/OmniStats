@@ -200,7 +200,6 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
 
 void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill) {
     std::shared_ptr<TelemetryManager> telemetry;
-    std::shared_ptr<SummaryService> summaries;
     bool needsBackfill = false;
     {
         auto lock = LockWriter();
@@ -208,7 +207,8 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
         const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot);
         if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
-            if (!snapshot.resultPending) summaries = m_summaries;
+            // Queue before releasing the writer so a fast replay cannot arrive first.
+            if (!snapshot.resultPending && m_summaries) m_summaries->OnMatchSaved(snapshot);
             const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
             const bool affectsSeason = !PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId) ||
                                        (playlist && playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked);
@@ -253,7 +253,6 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             std::cerr << "[Database] Failed to record tracked match telemetry: " << e.what() << "\n";
         }
     }
-    if (summaries) summaries->OnMatchSaved(snapshot);
 }
 
 void DatabaseManager::AcceptHistoryEffects(const database::HistoryOverlayInput& input) {
@@ -600,7 +599,9 @@ int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
     if (!m_db.IsOpen()) return 0;
     try {
         sqlite::Statement select(m_db, R"(
-            SELECT a.match_id, a.data FROM MatchAnalytics a JOIN Matches m ON m.id = a.match_id
+            SELECT a.match_id, a.data, m.match_guid, COALESCE(m.rating_owner,
+                (SELECT primary_id FROM MatchPlayers WHERE match_id = m.id ORDER BY id LIMIT 1))
+            FROM MatchAnalytics a JOIN Matches m ON m.id = a.match_id
             WHERE m.match_guid = ?1 COLLATE NOCASE;
         )");
         select.Bind(1, report.matchGuid);
@@ -610,6 +611,11 @@ int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
             auto analytics = MatchAnalyticsFromJson(nlohmann::json::parse(select.Get<std::string>(1), nullptr, false));
             if (!analytics) continue;
             const int changed = ::ApplyReplayBoost(*analytics, report);
+            if (m_summaries) {
+                // MatchRepository inserts the local player first even without a rating capture.
+                const auto* me = analytics->FindPlayer(select.Get<std::string>(3));
+                m_summaries->OnReplayAnalyzed(select.Get<std::string>(2), me && me->car ? &*me->car : nullptr);
+            }
             if (changed == 0) continue;
             applied += changed;
             updates.emplace_back(select.Get<int64_t>(0), MatchAnalyticsToJson(*analytics).dump());
