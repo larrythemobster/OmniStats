@@ -380,7 +380,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     if (!m_lastShowMenu && settingsOpen) {
         ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
             m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::SettingsOpened);
-        CheckStatsApi(false, false);
+        CheckStatsApi(StatsApiAction::Check, false);
         UpdateInputCapture();
     } else if (m_lastShowMenu && !settingsOpen) {
         m_themeEditor.Revert();
@@ -1178,27 +1178,38 @@ void RmlUiController::DeleteLocalHistory() {
     RebuildSettings();
 }
 
-bool RmlUiController::CheckStatsApi(bool repair, bool showToast) {
+bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
     if (!m_state) return false;
-    StatsApiConfig::CheckResult oldResult;
-    {
-        std::lock_guard lock(m_state->status->statsApiMutex);
-        oldResult = m_state->status->statsApiResult;
+    std::string path;
+    if (action != StatsApiAction::Automatic) {
+        path = m_config.rocket_league_stats_api_config_path;
+        if (path.empty()) path = StatsApiConfig::DetectConfigPath();
     }
-    std::string path = m_config.rocket_league_stats_api_config_path;
     if (path.empty()) {
-        path = StatsApiConfig::DetectConfigPath();
-        if (path.empty()) path = oldResult.path;
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        path = m_state->status->statsApiResult.path;
     }
-    if (repair && !path.empty()) {
+    if (action != StatsApiAction::Check && !path.empty()) {
+        const bool remember = action == StatsApiAction::Setup && m_rememberStatsApiRepair;
         // The elevated updater can wait on a UAC prompt indefinitely, so it never runs on the render thread.
-        const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast](std::stop_token stop) -> std::function<void()> {
-            const bool repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(path, port, stop);
+        const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
+            using Status = StatsApiConfig::Status;
             auto result = StatsApiConfig::VerifyConfig(path, port);
-            if (!repaired || result.status != StatsApiConfig::Status::Valid) {
-                result.message = "Automatic repair did not complete. If an elevation prompt appeared, approve it, or manually set PacketSendRate=30 and Port=" + std::to_string(port) + ".";
+            const bool repairable = result.status == Status::DisabledPacketSendRate || result.status == Status::WrongPacketSendRate ||
+                                    result.status == Status::MissingPacketSendRate || result.status == Status::MissingPort || result.status == Status::WrongPort;
+            bool repaired = false;
+            if (repairable && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
+                repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(result.path, port, stop);
+                result = StatsApiConfig::VerifyConfig(path, port);
+                if (result.status != Status::Valid)
+                    result.message = "Repair did not complete. Approve the Windows prompt or set PacketSendRate=30 and Port=" + std::to_string(port) + ".";
             }
-            return [this, result = std::move(result), showToast] {
+            return [this, result = std::move(result), showToast, action, remember, repaired] {
+                const bool valid = result.status == StatsApiConfig::Status::Valid;
+                if (valid && repaired && remember) {
+                    Config::Update([](ConfigData& c) { c.stats_api_startup_behavior = "auto_fix"; });
+                    m_config = Config::Read();
+                }
                 {
                     std::lock_guard lock(m_state->status->statsApiMutex);
                     m_state->status->statsApiResult = result;
@@ -1212,7 +1223,14 @@ bool RmlUiController::CheckStatsApi(bool repair, bool showToast) {
                         m_telemetry->RecordSetupFriction(TelemetryManager::Milestone::SetupStatsApiRestartNeeded);
                     }
                 }
-                if (showToast) ShowToast(StatsApiConfig::GetStatusMessage(result.status), result.status != StatsApiConfig::Status::Valid);
+                if (action == StatsApiAction::Automatic) {
+                    if (!valid)
+                        ShowToast("Couldn't fix the Stats API. Check Settings > Troubleshooting.", true);
+                    else if (repaired)
+                        ShowToast(result.rlRunning ? "Stats API fixed. Restart Rocket League to apply it." : "Stats API fixed.");
+                } else if (showToast) {
+                    ShowToast(StatsApiConfig::GetStatusMessage(result.status), !valid);
+                }
                 if (m_state->ui.showMenu) RebuildSettings();
                 if (m_onboarding.IsVisible()) RefreshOnboarding();
                 if (m_statsApiPrompt == StatsApiPrompt::Repairing) {
@@ -1252,7 +1270,7 @@ void RmlUiController::BrowseStatsApiPath() {
     m_statsApiPathError.clear();
     Config::Update([&](ConfigData& c) { c.rocket_league_stats_api_config_path = normalized; });
     m_config = Config::Read();
-    CheckStatsApi(false);
+    CheckStatsApi(StatsApiAction::Check);
 }
 
 bool RmlUiController::StartBackgroundTask(std::string startedToast, std::function<std::function<void()>(std::stop_token)> work) {

@@ -102,12 +102,25 @@ TEST_F(ConfigTest, PersistsSettingsPanelThemeColor) {
     EXPECT_FLOAT_EQ(actual.a, expected.a);
 }
 
-TEST_F(ConfigTest, PersistsDisabledStatsApiStartupCheck) {
-    Config::Update([](ConfigData& c) { c.check_stats_api_config_on_startup = false; });
-    Config::Save();
-    Config::Update([](ConfigData& c) { c.check_stats_api_config_on_startup = true; }, false);
-    Config::Load();
-    EXPECT_FALSE(Config::Read().check_stats_api_config_on_startup);
+TEST_F(ConfigTest, MigratesStatsApiStartupBehaviorWithoutGrantingRepairPermission) {
+    const auto path = Storage::GetDataDirectory() + "config.json";
+    const auto load = [&](nlohmann::json settings, const char* expected) {
+        settings["port"] = 49123;
+        std::ofstream(path) << settings.dump();
+        Config::Load();
+        EXPECT_EQ(Config::Read().stats_api_startup_behavior, expected);
+        EXPECT_EQ(Config::Read().port, 49123);
+        Config::Save();
+        const auto saved = nlohmann::json::parse(std::ifstream(path));
+        EXPECT_FALSE(saved.contains("check_stats_api_config_on_startup"));
+        EXPECT_EQ(saved.at("stats_api_startup_behavior"), expected);
+    };
+    load({{"check_stats_api_config_on_startup", false}}, "never");
+    load({{"check_stats_api_config_on_startup", true}}, "ask");
+    load({{"check_stats_api_config_on_startup", false}, {"stats_api_startup_behavior", "auto_fix"}}, "auto_fix");
+    load({{"stats_api_startup_behavior", "invalid"}}, "ask");
+    load({{"stats_api_startup_behavior", "never"}}, "never");
+    load(nlohmann::json::object(), "ask");
 }
 
 TEST_F(ConfigTest, RemovesObsoleteUpdateSetting) {
@@ -758,7 +771,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
         {"account_signed_in_name", "TestPilot"},
         {"account_device_public_id", "dev_pub_98765"},
         {"rocket_league_stats_api_config_path", "C:/RL/statsapi.json"},
-        {"check_stats_api_config_on_startup", true},
+        {"stats_api_startup_behavior", "auto_fix"},
         {"auto_upload_replays", true},
         {"ballchasing_upload_notice_accepted", true},
         {"ballchasing_visibility", "public"},
@@ -896,7 +909,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
     EXPECT_EQ(loaded.account_signed_in_name, "TestPilot");
     EXPECT_EQ(loaded.account_device_public_id, "dev_pub_98765");
     EXPECT_EQ(loaded.rocket_league_stats_api_config_path, "C:/RL/statsapi.json");
-    EXPECT_TRUE(loaded.check_stats_api_config_on_startup);
+    EXPECT_EQ(loaded.stats_api_startup_behavior, "auto_fix");
     EXPECT_TRUE(loaded.auto_upload_replays);
     EXPECT_TRUE(loaded.ballchasing_upload_notice_accepted);
     EXPECT_EQ(loaded.ballchasing_visibility, "public");

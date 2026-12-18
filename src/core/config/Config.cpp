@@ -243,6 +243,11 @@ namespace Config {
             bool needsLegacyMigration = false;
 
             ConfigSchema::Decode(j, Current, secrets, needsSave, needsLegacyMigration);
+            if (const auto legacy = j.find("check_stats_api_config_on_startup"); legacy != j.end()) {
+                if (!j.contains("stats_api_startup_behavior") && legacy->is_boolean() && !legacy->get<bool>())
+                    Current.stats_api_startup_behavior = "never";
+                needsSave = true;
+            }
 
             if (j.contains("gamepad_overlay")) {
                 bool migrated = false;

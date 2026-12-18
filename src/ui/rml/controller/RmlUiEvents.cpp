@@ -535,10 +535,10 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_systemInterface.SetClipboardText(summary);
         ShowToast("Copied diagnostics summary to clipboard.");
     } else if (action == "statsapi-check") {
-        CheckStatsApi(false);
+        CheckStatsApi(StatsApiAction::Check);
         RebuildSettings();
     } else if (action == "statsapi-fix") {
-        CheckStatsApi(true);
+        CheckStatsApi(StatsApiAction::ManualRepair);
         RebuildSettings();
     } else if (action == "statsapi-browse") {
         BrowseStatsApiPath();
@@ -646,6 +646,10 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         return;
     }
     const bool checked = EventChecked(event, target);
+    if (key == "remember_stats_api_repair") {
+        m_rememberStatsApiRepair = checked;
+        return;
+    }
     if (key == "identity") {
         SelectIdentity(value);
         return;
@@ -764,7 +768,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
     m_config = Config::Read();
     if (m_state) m_state->ui.UpdateRankCategories(m_config, *m_state->liveMatch->GetSnapshot());
-    if (key == "statsapi_path") CheckStatsApi(false);
+    if (key == "statsapi_path") CheckStatsApi(StatsApiAction::Check);
     if (target && target->GetTagName() == "select") {
         // Changing a <select> in settings dispatches a synchronous `change`
         // event from inside WidgetDropDown::ProcessEvent. Rebuilding the DOM

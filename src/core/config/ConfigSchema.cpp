@@ -64,6 +64,10 @@ namespace {
         });
     }
 
+    static bool IsValidStatsApiStartupBehavior(const std::string& value) {
+        return value == "ask" || value == "auto_fix" || value == "never";
+    }
+
     static bool IsValidBallchasingVisibility(const std::string& visibility) {
         return visibility == "private" || visibility == "unlisted" || visibility == "public";
     }

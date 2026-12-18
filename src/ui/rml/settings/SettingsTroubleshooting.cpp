@@ -30,7 +30,8 @@ std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const
     std::ostringstream out;
     out << SectionStart("Rocket League connection")
         << "<div class='setting-help section-help'>OmniStats reads live stats through Rocket League's local Stats API.</div>"
-        << ToggleControl("check_stats_api_config_on_startup", "Check Stats API config on startup", "Offers to turn the Stats API on at launch when it's off.", config.check_stats_api_config_on_startup)
+        << SelectRow("stats_api_startup_behavior", "Stats API startup behavior", "Windows may ask for permission to fix the config.",
+                     {{"ask", "Ask before fixing"}, {"auto_fix", "Automatically fix"}, {"never", "Never ask or fix"}}, config.stats_api_startup_behavior)
         << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>Detected path</div><div class='setting-help mono'>" << Escape(result.path.empty() ? "(none)" : result.path) << "</div></div></div>"
         << ActionRow("Status", StatsApiConfig::GetStatusMessage(result.status),
                      Button("statsapi-check", "Check again", "ghost") +

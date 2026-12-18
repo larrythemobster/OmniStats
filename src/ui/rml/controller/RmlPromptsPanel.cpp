@@ -23,15 +23,24 @@
 using namespace RmlUiDetail;
 
 void RmlUiController::OpenStatsApiFixIfNeeded() {
-    if (!m_state || !m_config.check_stats_api_config_on_startup) return;
-    bool needsFix = false;
-    bool hasPath = false;
+    if (!m_state || m_config.stats_api_startup_behavior == "never") return;
+    auto& status = *m_state->status;
+    bool hasPath;
     {
-        std::lock_guard lock(m_state->status->statsApiMutex);
-        needsFix = m_state->status->statsApiChecked.load() && m_state->status->statsApiResult.status != StatsApiConfig::Status::Valid;
-        hasPath = !m_state->status->statsApiResult.path.empty();
+        std::lock_guard lock(status.statsApiMutex);
+        if (!status.statsApiChecked.load() || status.statsApiResult.status == StatsApiConfig::Status::Valid) return;
+        hasPath = !status.statsApiResult.path.empty();
+        if (m_config.stats_api_startup_behavior == "auto_fix") {
+            if (status.statsApiAutoRepairAttempted) return;
+            status.statsApiAutoRepairAttempted = true;
+        }
     }
-    if (needsFix) SetStatsApiPrompt(hasPath ? StatsApiPrompt::Asking : StatsApiPrompt::NotFound);
+    if (m_config.stats_api_startup_behavior == "auto_fix") {
+        if (!hasPath || !CheckStatsApi(StatsApiAction::Automatic))
+            ShowToast("Can't fix the Stats API. Check Settings > Troubleshooting.", true);
+        return;
+    }
+    SetStatsApiPrompt(hasPath ? StatsApiPrompt::Asking : StatsApiPrompt::NotFound);
 }
 
 void RmlUiController::SetStatsApiPrompt(StatsApiPrompt state) {
@@ -81,10 +90,10 @@ void RmlUiController::RebuildPromptRoot() {
     switch (m_statsApiPrompt) {
     case StatsApiPrompt::Asking:
         title = "Turn on live match data?";
-        body = "Rocket League's Stats API is switched off, so OmniStats can't see your matches. OmniStats can turn it on by editing one Rocket League config file.";
-        detail = "Windows will ask for permission because the file is in Rocket League's install folder.";
+        body = "OmniStats can't read live match data. It can fix Rocket League's Stats API settings by editing one config file.";
+        detail = "Windows may ask for permission.";
         if (result.rlRunning) detail += " Restart Rocket League afterwards.";
-        actions = Button("statsapi-prompt-never", "Don't ask again", "ghost") + "<div class='grow'></div>" +
+        actions = "<div class='grow'></div>" +
                   Button("statsapi-prompt-close", "Not now", "ghost") + Button("statsapi-prompt-fix", "Turn it on", "primary");
         break;
     case StatsApiPrompt::Repairing:
@@ -118,6 +127,8 @@ void RmlUiController::RebuildPromptRoot() {
     if (m_statsApiPrompt == StatsApiPrompt::Asking && !result.path.empty()) {
         html += "<div class='prompt-path mono'>" + Escape(result.path) + "</div>";
     }
+    if (m_statsApiPrompt == StatsApiPrompt::Asking || m_statsApiPrompt == StatsApiPrompt::Failed)
+        html += ToggleControl("remember_stats_api_repair", "Automatically fix this in the future", "", m_rememberStatsApiRepair);
     if (!actions.empty()) html += "<div class='row gap-sm prompt-actions'>" + actions + "</div>";
     SetRootRml("prompt-root", html + "</div></div>");
 }
@@ -241,16 +252,10 @@ void RmlUiController::CheckAccountLinkPrompt() {
 
 bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Element*) {
     if (action == "statsapi-prompt-fix") {
-        if (CheckStatsApi(true, false)) SetStatsApiPrompt(StatsApiPrompt::Repairing);
+        if (CheckStatsApi(StatsApiAction::Setup, false)) SetStatsApiPrompt(StatsApiPrompt::Repairing);
         return true;
     } else if (action == "statsapi-prompt-close") {
         SetStatsApiPrompt(StatsApiPrompt::Hidden);
-        return true;
-    } else if (action == "statsapi-prompt-never") {
-        Config::Update([](ConfigData& c) { c.check_stats_api_config_on_startup = false; });
-        m_config = Config::Read();
-        SetStatsApiPrompt(StatsApiPrompt::Hidden);
-        ShowToast("You can fix the Stats API later in Settings > Troubleshooting.");
         return true;
     } else if (action == "statsapi-prompt-troubleshoot") {
         SetStatsApiPrompt(StatsApiPrompt::Hidden);

@@ -364,7 +364,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
         controller.m_sessionRecapDismissAtMs = deadline;
     }
     void RunStatsApiCheck(RmlUiController& controller, bool repair) {
-        controller.CheckStatsApi(repair, false);
+        controller.CheckStatsApi(repair ? RmlUiController::StatsApiAction::ManualRepair : RmlUiController::StatsApiAction::Check, false);
     }
     bool StatsApiRepairRunning(const RmlUiController& controller) const {
         return controller.m_backgroundTaskService.IsRunning();

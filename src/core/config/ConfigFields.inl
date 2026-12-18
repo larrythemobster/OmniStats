@@ -112,7 +112,7 @@ CONFIG_FIELD(std::string, account_device_public_id, "", Stored)
 CONFIG_SECRET(account_refresh_token)
 CONFIG_SECRET(account_device_key)
 CONFIG_FIELD(std::string, rocket_league_stats_api_config_path, "", Stored)
-CONFIG_FIELD(bool, check_stats_api_config_on_startup, true, Control)
+CONFIG_FIELD(std::string, stats_api_startup_behavior, "ask", Control, {}, IsValidStatsApiStartupBehavior)
 
 CONFIG_SECRET(ballchasing_token)
 CONFIG_FIELD(bool, auto_upload_replays, false, Control)

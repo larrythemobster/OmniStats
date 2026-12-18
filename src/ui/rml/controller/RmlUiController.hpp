@@ -287,7 +287,11 @@ class RmlUiController final : public Rml::EventListener {
     void MoveDashboardWidget(DashboardLayout::WidgetId widget, DashboardLayout::Zone zone, int order = -1);
     void DeleteLocalHistory();
     void FinishDatabaseMerge(const DbMergeResult& result);
-    bool CheckStatsApi(bool repair, bool showToast = true);
+    enum class StatsApiAction { Check,
+                                ManualRepair,
+                                Setup,
+                                Automatic };
+    bool CheckStatsApi(StatsApiAction action, bool showToast = true);
     void BrowseStatsApiPath();
     // Runs `work` off the render thread; the returned callback runs on the render thread during Update().
     bool StartBackgroundTask(std::string startedToast, std::function<std::function<void()>(std::stop_token)> work);
@@ -451,6 +455,7 @@ class RmlUiController final : public Rml::EventListener {
     std::optional<std::string> m_promptedUpdateVersion;
     bool m_accountPromptPending = false;
     StatsApiPrompt m_statsApiPrompt = StatsApiPrompt::Hidden;
+    bool m_rememberStatsApiRepair = true;
     bool m_sessionExpired = false;
     bool m_sessionExpiredPrompt = false;
     bool m_dejaVuPrompt = false;

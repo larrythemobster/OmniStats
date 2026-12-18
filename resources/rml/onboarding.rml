@@ -66,6 +66,10 @@
                     <div class="setting-help loss" data-if="stats_message != ''">{{stats_message}}</div>
                     <div class="setting-help" data-if="show_restart_hint">Rocket League reads this config only when it starts. If it was open when the config changed, restart it.</div>
                 </div>
+                <div class="setting-row" data-if="stats_can_fix">
+                    <div class="setting-info"><div class="setting-name">Automatically fix this in the future</div></div>
+                    <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="remember_stats_api_repair" checked="checked" /><span class="toggle-thumb"></span></div>
+                </div>
                 <div class="row gap-sm view-actions">
                     <button class="primary" data-if="stats_can_fix" data-action="onboarding-statsapi-fix">Fix it for me</button>
                     <button data-action="onboarding-statsapi-check">Check again</button>

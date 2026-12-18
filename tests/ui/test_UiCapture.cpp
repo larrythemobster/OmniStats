@@ -254,7 +254,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
 
     Storage::InitializeEnvironment();
     const ConfigData original = Config::Read();
-    const auto capturePanel = [&](bool wizard) {
+    const auto capturePanel = [&](bool wizard, bool prompt) {
         Config::Update([&](ConfigData& c) {
             c = ConfigData{};
             c.onboarding_completed = !wizard;
@@ -266,8 +266,12 @@ TEST(UiCapture, EmitGuideScreenshots) {
         },
                        true);
         auto state = std::make_shared<UiState>();
-        state->ui.showMenu = !wizard;
-        state->status->statsApiChecked = wizard;
+        state->ui.showMenu = !wizard && !prompt;
+        state->status->statsApiChecked = wizard || prompt;
+        if (wizard || prompt) {
+            state->status->statsApiResult.path = "C:\\Games\\Rocket League\\TAGame\\Config\\DefaultStatsAPI.ini";
+            state->status->statsApiResult.status = StatsApiConfig::Status::DisabledPacketSendRate;
+        }
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1440, 900, 1.0f));
         auto* context = Rml::GetContext("omnistats");
@@ -291,7 +295,18 @@ TEST(UiCapture, EmitGuideScreenshots) {
                                                                 (std::filesystem::path(dir) / file).wstring(), error))
                 << error;
         };
-        if (wizard) {
+        if (prompt) {
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* card = find(".prompt-card");
+                return card && card->GetProperty<float>("opacity") == 1.0f;
+            }));
+            capture("stats-api-prompt.png");
+        } else if (wizard) {
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* window = find(".wizard-window");
+                return window && window->GetProperty<float>("opacity") == 1.0f;
+            }));
+            capture("stats-api-wizard.png");
             auto* next = find("[data-action='onboarding-next']");
             ASSERT_NE(next, nullptr);
             next->DispatchEvent("click", {});
@@ -310,6 +325,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
                 ASSERT_NE(find(control), nullptr);
                 capture(file);
             };
+            settings(10, "[data-setting='stats_api_startup_behavior']", "stats-api-settings.png");
             settings(5, "[data-setting='optin_summaries']", "privacy-settings.png");
             settings(8, "[data-setting='graph_default_lifetime']", "rank-settings.png");
             settings(9, "[data-setting='auto_save_replays']", "replay-settings.png");
@@ -319,8 +335,9 @@ TEST(UiCapture, EmitGuideScreenshots) {
             settings(0, "[data-setting='display_mode']", "display-mode.png");
         }
     };
-    capturePanel(true);
-    capturePanel(false);
+    capturePanel(false, true);
+    capturePanel(true, false);
+    capturePanel(false, false);
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }
 

@@ -20,7 +20,7 @@ using namespace RmlUiDetail;
 void RmlUiController::ShowOnboarding() {
     if (!m_onboarding.Document()) return;
     m_onboarding.model.SetStep(0);
-    if (m_state && !m_state->status->statsApiChecked.load()) CheckStatsApi(false, false);
+    if (m_state && !m_state->status->statsApiChecked.load()) CheckStatsApi(StatsApiAction::Check, false);
     RefreshOnboarding();
     m_onboarding.Show();
     m_onboarding.Raise();
@@ -87,6 +87,7 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
             m_onboarding.Hide();
             RebuildVisibleUi(true);
             CheckAccountLinkPrompt();
+            OpenStatsApiFixIfNeeded();
         } else {
             m_onboarding.model.SetStep(0);
             RefreshOnboarding();
@@ -104,7 +105,7 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
         m_config = Config::Read();
         RefreshOnboarding();
     } else if (action == "onboarding-statsapi-check" || action == "onboarding-statsapi-fix") {
-        CheckStatsApi(action == "onboarding-statsapi-fix", false);
+        CheckStatsApi(action == "onboarding-statsapi-fix" ? StatsApiAction::Setup : StatsApiAction::Check, false);
         RefreshOnboarding();
     } else if (action == "onboarding-statsapi-browse") {
         BrowseStatsApiPath();
