@@ -11,9 +11,16 @@ namespace ProEngine::Samples {
                      "9 games vs 48% over your last 30 days (64 games).", "", 57, 48, 9, FindingKind::Strength, 64},
                     {"own_third", 3, "Touches in your own third: 46% (+12.0 pp)",
                      "9 games vs 34% over your last 30 days (64 games).",
-                     "Practice ten defensive clears to the side wall instead of the middle.", 46, 34, 9, FindingKind::Weakness, 64},
+                     "Practice ten defensive clears to the side wall instead of the middle.", 46, 34, 9, FindingKind::Weakness, 64, 4, 8},
                     {"zero_boost", 2, "Time on zero boost: 9% (-5.0 pp)",
-                     "9 games vs 14% over your last 30 days (64 games).", "", 9, 14, 9, FindingKind::Improvement, 64}}};
+                     "9 games vs 14% over your last 30 days (64 games).", "", 9, 14, 9, FindingKind::Improvement, 64}},
+                .recurring = {{"own_third", "Touches in your own third", "Flagged in 4 of your last 8 sessions, including this one. You won 41% of 29 games with touches in your "
+                                                                         "own third above your 36% average and 58% of 33 games at or below it.",
+                               4, 8, true, 29, 33, 0.41f, 0.58f},
+                              {"tilt", "Win rate after two straight losses", "Flagged in 3 of your last 8 sessions. You won 36% of 14 games after two straight losses and 55% of "
+                                                                             "48 other games.",
+                               3, 8, false, 14, 48, 0.36f, 0.55f}},
+                .practice = {{"zero_boost", "Time on zero boost", "9% in 21 games since this goal vs 14% in the 30 days before it (-5.0 pp).", "Play one casual game using only small pads on the way back to net.", 1795737600, 21, 14.0f, 9.0f, PracticeTrend::Improved}}};
     }
 
     ProTrendsReport Trends() {

@@ -21,11 +21,17 @@ namespace {
         EXPECT_FALSE(view.SetMode(Mode::Preview));
         EXPECT_FALSE(view.CoachFindings().empty());
         EXPECT_FALSE(view.TopFinding().empty());
+        EXPECT_FALSE(view.CoachRecurring().empty());
+        ASSERT_FALSE(view.CoachPractice().empty());
+        EXPECT_EQ(view.CoachPractice().front().status, "Improving");
+        EXPECT_TRUE(view.CoachPractice().front().detail.starts_with("Goal from "));
         EXPECT_FALSE(view.TrendWeeks().empty());
         EXPECT_FALSE(view.Duos().empty());
         EXPECT_FALSE(view.WrappedStats().empty());
         EXPECT_TRUE(view.SetMode(Mode::Hidden));
         EXPECT_TRUE(view.CoachFindings().empty());
+        EXPECT_TRUE(view.CoachRecurring().empty());
+        EXPECT_TRUE(view.CoachPractice().empty());
         EXPECT_TRUE(view.TrendWeeks().empty());
         EXPECT_TRUE(view.Duos().empty());
         EXPECT_TRUE(view.WrappedStats().empty());

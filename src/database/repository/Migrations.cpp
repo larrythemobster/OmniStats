@@ -434,6 +434,72 @@ namespace database::repository {
         ON MatchRatingAttributions(segment, ordinal) WHERE coverage = 0;
 )";
 
+        constexpr const char* kMigrationV16Sql = R"(
+    CREATE TABLE IF NOT EXISTS ProCoachingReports (
+        account TEXT NOT NULL CHECK (account <> ''),
+        playlist_id INTEGER NOT NULL,
+        first_match_id INTEGER NOT NULL REFERENCES Matches(id) ON DELETE CASCADE,
+        last_match_at INTEGER NOT NULL,
+        session_matches INTEGER NOT NULL CHECK (session_matches > 0),
+        baseline_matches INTEGER NOT NULL CHECK (baseline_matches >= 0),
+        saved_at INTEGER NOT NULL,
+        PRIMARY KEY(account, playlist_id, first_match_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pro_coaching_recent ON ProCoachingReports(account, playlist_id, last_match_at);
+    CREATE INDEX IF NOT EXISTS idx_pro_coaching_match ON ProCoachingReports(first_match_id);
+    CREATE TABLE IF NOT EXISTS ProCoachingFindings (
+        account TEXT NOT NULL,
+        playlist_id INTEGER NOT NULL,
+        first_match_id INTEGER NOT NULL,
+        finding_id TEXT NOT NULL CHECK (finding_id <> ''),
+        kind INTEGER NOT NULL CHECK (kind IN (0,1,2)),
+        severity INTEGER NOT NULL,
+        value REAL NOT NULL,
+        baseline REAL NOT NULL,
+        sample_matches INTEGER NOT NULL,
+        baseline_matches INTEGER NOT NULL,
+        practice TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(account, playlist_id, first_match_id, finding_id),
+        FOREIGN KEY(account, playlist_id, first_match_id)
+            REFERENCES ProCoachingReports(account, playlist_id, first_match_id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS ProChallenges (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account TEXT NOT NULL CHECK (account <> ''),
+        playlist_id INTEGER NOT NULL,
+        metric TEXT NOT NULL CHECK (metric <> ''),
+        target REAL NOT NULL,
+        baseline REAL NOT NULL,
+        baseline_matches INTEGER NOT NULL CHECK (baseline_matches >= 0),
+        higher_is_better INTEGER NOT NULL CHECK (higher_is_better IN (0,1)),
+        game_count INTEGER NOT NULL CHECK (game_count IN (5,10)),
+        status INTEGER NOT NULL DEFAULT 0 CHECK (status IN (0,1,2,3)),
+        source_finding TEXT NOT NULL DEFAULT '',
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        CHECK ((status = 0) = (ended_at IS NULL))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_pro_challenges_one_active ON ProChallenges(account) WHERE status = 0;
+    CREATE INDEX IF NOT EXISTS idx_pro_challenges_account ON ProChallenges(account, started_at);
+    CREATE TABLE IF NOT EXISTS ProChallengeMatches (
+        challenge_id INTEGER NOT NULL REFERENCES ProChallenges(id) ON DELETE CASCADE,
+        match_id INTEGER NOT NULL REFERENCES Matches(id) ON DELETE CASCADE,
+        value REAL NOT NULL,
+        met INTEGER NOT NULL CHECK (met IN (0,1)),
+        recorded_at INTEGER NOT NULL,
+        PRIMARY KEY(challenge_id, match_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pro_challenge_matches_match ON ProChallengeMatches(match_id);
+    CREATE TABLE IF NOT EXISTS ProRankGoals (
+        account TEXT NOT NULL CHECK (account <> ''),
+        playlist_id INTEGER NOT NULL,
+        target_tier INTEGER NOT NULL CHECK (target_tier > 0),
+        target_mmr INTEGER CHECK (target_mmr IS NULL OR target_mmr > 0),
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(account, playlist_id)
+    );
+)";
+
         bool ApplyMigrationV15(sqlite::Connection& db, std::string& error) {
             try {
                 if (!db.TableHasColumn("ReplayUploads", "analysis_version"))
@@ -461,6 +527,7 @@ namespace database::repository {
             {13, kMigrationV13Sql},
             {14, kMigrationV14Sql},
             {15, nullptr, ApplyMigrationV15},
+            {16, kMigrationV16Sql},
         };
 
         bool ValidateLatestSchema(sqlite::Connection& db, std::string& error) {
@@ -493,6 +560,13 @@ namespace database::repository {
                 {"ImportedEncounters", "account primary_id playlist_id name wins_with losses_with wins_against losses_against last_seen"},
                 {"MatchRatingAttributions", "player_row_id rating_key segment ordinal coverage counter_origin_json pending_outcome_json "
                                             "pre_state pre_mmr pre_evidence_json post_state post_mmr post_evidence_json"},
+                {"ProCoachingReports", "account playlist_id first_match_id last_match_at session_matches baseline_matches saved_at"},
+                {"ProCoachingFindings", "account playlist_id first_match_id finding_id kind severity value baseline sample_matches "
+                                        "baseline_matches practice"},
+                {"ProChallenges", "id account playlist_id metric target baseline baseline_matches higher_is_better game_count status "
+                                  "source_finding started_at ended_at"},
+                {"ProChallengeMatches", "challenge_id match_id value met recorded_at"},
+                {"ProRankGoals", "account playlist_id target_tier target_mmr updated_at"},
             };
 
             constexpr const char* prefix = "The OmniStats database schema is incomplete: ";

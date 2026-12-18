@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "database/DatabaseManager.hpp"
+#include "database/repository/Migrations.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "RatingSchemaFixture.hpp"
 #include "TempDirectory.hpp"
@@ -17,7 +18,7 @@ TEST(RatingMigration, FreshAndV13ReopenWithoutChangingLegacyFacts) {
     {
         DatabaseManager fresh;
         ASSERT_TRUE(fresh.Initialize(path)) << fresh.InitializationError();
-        EXPECT_EQ(fresh.GetSchemaVersion(), 15);
+        EXPECT_EQ(fresh.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         Connection db(fresh.GetRawDb(), false);
         EXPECT_TRUE(db.TableExists("MatchRatingAttributions"));
         EXPECT_FALSE(std::filesystem::exists(path + ".bak-v0"));
@@ -33,7 +34,7 @@ TEST(RatingMigration, FreshAndV13ReopenWithoutChangingLegacyFacts) {
     for (int reopen = 0; reopen < 2; ++reopen) {
         DatabaseManager upgraded;
         ASSERT_TRUE(upgraded.Initialize(path)) << upgraded.InitializationError();
-        EXPECT_EQ(upgraded.GetSchemaVersion(), 15);
+        EXPECT_EQ(upgraded.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         EXPECT_FALSE(std::filesystem::exists(path + ".bak-v14"));
         Connection db(upgraded.GetRawDb(), false);
         Statement facts(db, R"(
@@ -94,7 +95,7 @@ TEST(RatingMigration, V14DdlFailureRollsBackAndStartupCanRetry) {
     }
     DatabaseManager retried;
     ASSERT_TRUE(retried.Initialize(path)) << retried.InitializationError();
-    EXPECT_EQ(retried.GetSchemaVersion(), 15);
+    EXPECT_EQ(retried.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
 }
 
 TEST(MatchRatingRepositoryTest, RejectsInconsistentAndUnsupportedStoredSides) {

@@ -451,10 +451,22 @@
                 </div>
                 <div class="coach-finding" data-for="f : coach_findings">
                     <div class="coach-headline"><span class="coach-kind" data-class-win="f.kind != 'Weakness'">{{f.kind}}</span> {{f.headline}}</div>
+                    <div class="coach-recurring" data-if="f.recurring != ''">{{f.recurring}}</div>
                     <div class="label">{{f.detail}}</div>
                     <div class="coach-practice" data-if="f.practice != ''"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
                 </div>
                 <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_observation == '' && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
+                <div class="coach-section-title" data-if="coach_practice.size > 0">Earlier practice goals</div>
+                <div class="coach-finding" data-for="g : coach_practice">
+                    <div class="coach-headline"><span class="coach-status" data-class-win="g.tone > 0" data-class-loss="g.tone < 0">{{g.status}}</span> {{g.headline}}</div>
+                    <div class="label">{{g.detail}}</div>
+                    <div class="coach-practice" data-if="g.practice != ''"><span class="coach-practice-label">GOAL</span> {{g.practice}}</div>
+                </div>
+                <div class="coach-section-title" data-if="coach_recurring.size > 0">Recurring problems</div>
+                <div class="coach-finding" data-for="p : coach_recurring">
+                    <div class="coach-headline"><span class="coach-status loss">{{p.status}}</span> {{p.headline}}</div>
+                    <div class="label">{{p.detail}}</div>
+                </div>
                 <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
             </div>
 

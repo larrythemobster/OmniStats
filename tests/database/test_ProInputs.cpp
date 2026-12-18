@@ -68,6 +68,37 @@ namespace {
         EXPECT_TRUE(ProInputs::Coach(ProInputs::Trends(db, "Steam|mate"), recap, 11).session.empty());
     }
 
+    TEST_F(ProInputsTest, SavesOnlyTheLatestComparedSessionAndLoadsItBack) {
+        const SessionRecap recap{.id = 7, .account = account, .startedAtUnix = 1700000000};
+        auto input = ProInputs::Coach(ProInputs::Trends(db, account), recap, 11);
+        ProEngine::CoachReport report{.locked = false, .sessionMatches = 2, .baselineMatches = 1};
+        report.findings.push_back({.id = "zero_boost", .severity = 3, .practice = "Drill", .value = 30, .baseline = 14});
+
+        ProInputs::SaveCoaching(db, input, {.locked = true, .sessionMatches = 2});
+        ProInputs::SaveCoaching(db, input, {.locked = false, .sessionMatches = 2, .progress = "Needs more games"});
+        ProInputs::LoadCoachingHistory(db, input);
+        EXPECT_TRUE(input.saved.empty());
+
+        ProInputs::SaveCoaching(db, input, report);
+        ProInputs::LoadCoachingHistory(db, input);
+        ASSERT_EQ(input.saved.size(), 1u);
+        EXPECT_EQ(input.saved[0].firstMatchId, 4);
+        EXPECT_EQ(input.saved[0].lastMatchAtUnix, 1700000600);
+        ASSERT_EQ(input.saved[0].findings.size(), 1u);
+        EXPECT_EQ(input.saved[0].findings[0].practice, "Drill");
+
+        database::sqlite::Connection(db.GetRawDb(), false).Execute(R"(
+            INSERT INTO Matches(id,timestamp,match_guid,win,playlist_id,our_score,their_score,result_pending) VALUES
+                (10,datetime(1700090000,'unixepoch'),'next-session',1,11,2,1,0);
+            INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES (10,'Steam|hero','Hero',0);
+        )");
+        report.findings.front().practice = "Changed";
+        ProInputs::SaveCoaching(db, input, report);
+        ProInputs::LoadCoachingHistory(db, input);
+        ASSERT_EQ(input.saved.size(), 1u);
+        EXPECT_EQ(input.saved[0].findings[0].practice, "Drill");
+    }
+
     TEST_F(ProInputsTest, LiveCoachUsesRecapMembershipBeforeItHasASessionId) {
         const SessionRecap live{.account = account, .startedAtUnix = 1700000000, .matchGuids = {"second", "trio", "pending"}};
         const auto coach = ProInputs::Coach(ProInputs::Trends(db, account), live, 11);

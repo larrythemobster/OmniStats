@@ -731,6 +731,8 @@ namespace database::repository {
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            db.Execute("DELETE FROM ProChallenges;");
+            db.Execute("DELETE FROM ProCoachingReports;");
             db.Execute("DELETE FROM MatchEvents;");
             db.Execute("DELETE FROM MatchPlayerStats;");
             db.Execute("DELETE FROM MatchLocalStats;");

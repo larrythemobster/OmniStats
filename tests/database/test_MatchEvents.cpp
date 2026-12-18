@@ -6,6 +6,7 @@
 #include <string>
 #include <sqlite3.h>
 #include "database/DatabaseManager.hpp"
+#include "database/repository/Migrations.hpp"
 
 namespace {
     int Count(sqlite3* db, const char* sql) {
@@ -48,7 +49,7 @@ namespace {
 TEST(MatchEvents, RoundTripChronologyNullsAndDuplicateMatch) {
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
-    EXPECT_EQ(db.GetSchemaVersion(), 15);
+    EXPECT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
     auto snap = MakeMatch();
     auto later = MakeEvent("goal", 2000);
     later.ballSpeed = 112.2;
@@ -108,7 +109,7 @@ TEST(MatchEvents, MigrationFromSevenPreservesMatchHistoryAndNewEventsAcrossResta
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
-        EXPECT_EQ(db.GetSchemaVersion(), 15);
+        EXPECT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         EXPECT_EQ(Count(db.GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 1);
         MatchDetail legacy;
         ASSERT_TRUE(db.GetMatchDetail(1, legacy, "Steam|1"));

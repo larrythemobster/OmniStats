@@ -12,6 +12,7 @@
 #include "core/accounts/TrackedAccounts.hpp"
 #include "core/accounts/AccountManager.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/repository/Migrations.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "database/sqlite/Connection.hpp"
 
@@ -56,7 +57,7 @@ namespace {
 TEST(TrackedAccountRankHistory, RecordsOnlyValidSuccessfulSnapshotsWithoutPollingDuplicates) {
     auto db = DatabaseManager();
     ASSERT_TRUE(db.Initialize(":memory:"));
-    EXPECT_EQ(db.GetSchemaVersion(), 15);
+    EXPECT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
     ASSERT_TRUE(Add(db, kIdA));
 
     const auto base = Rank("2v2", 1210, 1710000000);
@@ -155,7 +156,7 @@ TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapsho
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
-        EXPECT_EQ(db.GetSchemaVersion(), 15);
+        EXPECT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         auto history = db.GetTrackedAccountRankHistory({kIdA}, "2v2");
         ASSERT_EQ(history.size(), 1u);
         ASSERT_EQ(history[0].observations.size(), 1u);
@@ -224,7 +225,7 @@ TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path));
-        EXPECT_EQ(db.GetSchemaVersion(), 15);
+        EXPECT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         EXPECT_TRUE(db.GetTrackedAccount(kIdA));
         EXPECT_TRUE(db.UpsertSeasons({{19, 100, 200, "official"}}));
         EXPECT_TRUE(db.SaveTrackedAccountRewards(kIdA, 19, 1, 2, 150));

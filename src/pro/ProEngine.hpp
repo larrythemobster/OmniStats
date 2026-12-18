@@ -2,6 +2,7 @@
 
 #include "core/game/Insights.hpp"
 #include "core/pro/Entitlement.hpp"
+#include "core/pro/ProProgress.hpp"
 #include "core/state/AnalyticsMatchRow.hpp"
 #include "database/DatabaseTypes.hpp"
 
@@ -30,6 +31,10 @@ namespace ProEngine {
         int playlistId = -1;
         std::vector<Match> session, baseline;
         std::vector<int> playlists;
+        // Same-playlist matches older than the baseline window, for recurring findings.
+        std::vector<Match> earlier;
+        // Saved reports from earlier sessions in this playlist, newest first.
+        std::vector<ProProgress::CoachingReport> saved;
     };
 
     struct TrendsInput {
@@ -70,6 +75,32 @@ namespace ProEngine {
         int sampleMatches = 0;
         FindingKind kind = FindingKind::Weakness;
         int baselineMatches = 0;
+        // Weaknesses: sessions that flagged this, including this one, out of the sessions checked.
+        int recurringSessions = 0, checkedSessions = 0;
+    };
+
+    struct RecurringProblem {
+        std::string id, headline, detail;
+        int sessions = 0, checkedSessions = 0;
+        bool thisSession = false;
+        // Games where the problem showed up vs games where it didn't.
+        int hitGames = 0, avoidedGames = 0;
+        std::optional<float> hitWinRate, avoidedWinRate;
+    };
+
+    enum class PracticeTrend { Pending,
+                               Improved,
+                               Unchanged,
+                               Worse };
+
+    struct PracticeCheck {
+        std::string id, headline, detail, practice;
+        int64_t givenAtUnix = 0;
+        int games = 0;
+        // Display units of the finding: percent for shares, per game otherwise.
+        float before = 0;
+        std::optional<float> since;
+        PracticeTrend trend = PracticeTrend::Pending;
     };
 
     struct CoachReport {
@@ -81,6 +112,8 @@ namespace ProEngine {
         std::vector<CoachFinding> findings;
         std::string emptyReason;
         std::string observation, progress;
+        std::vector<RecurringProblem> recurring;
+        std::vector<PracticeCheck> practice;
     };
 
     struct Metrics {

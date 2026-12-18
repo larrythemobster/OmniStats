@@ -72,7 +72,36 @@ namespace {
         r.practice = f.practice;
         r.kind = f.kind == ProEngine::FindingKind::Strength ? "Strength" : f.kind == ProEngine::FindingKind::Improvement ? "Improvement"
                                                                                                                          : "Weakness";
+        if (f.recurringSessions >= 2)
+            r.recurring = std::format("Recurring · {} of your last {} sessions", f.recurringSessions, f.checkedSessions);
         return r;
+    }
+
+    ProCoachNote Recurring(const ProEngine::RecurringProblem& p) {
+        return {p.headline, p.detail, std::format("{} of {} sessions", p.sessions, p.checkedSessions), {}, -1};
+    }
+
+    ProCoachNote Practice(const ProEngine::PracticeCheck& c) {
+        using T = ProEngine::PracticeTrend;
+        ProCoachNote n{c.headline, c.detail, {}, c.practice};
+        if (c.givenAtUnix > 0) n.detail = std::format("Goal from {}. {}", Date(c.givenAtUnix, "%b %d"), c.detail);
+        switch (c.trend) {
+        case T::Pending:
+            n.status = "In progress";
+            break;
+        case T::Improved:
+            n.status = "Improving";
+            n.tone = 1;
+            break;
+        case T::Unchanged:
+            n.status = "No clear change";
+            break;
+        case T::Worse:
+            n.status = "Slipping";
+            n.tone = -1;
+            break;
+        }
+        return n;
     }
 
     ProPartyRow Party(const ProEngine::PartyResult& p, const std::map<int, std::string>& playlists) {
@@ -248,8 +277,17 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("detail", &ProFindingRow::detail);
         s.RegisterMember("practice", &ProFindingRow::practice);
         s.RegisterMember("kind", &ProFindingRow::kind);
+        s.RegisterMember("recurring", &ProFindingRow::recurring);
     }
     c.RegisterArray<std::vector<ProFindingRow>>();
+    if (auto s = c.RegisterStruct<ProCoachNote>()) {
+        s.RegisterMember("headline", &ProCoachNote::headline);
+        s.RegisterMember("detail", &ProCoachNote::detail);
+        s.RegisterMember("status", &ProCoachNote::status);
+        s.RegisterMember("practice", &ProCoachNote::practice);
+        s.RegisterMember("tone", &ProCoachNote::tone);
+    }
+    c.RegisterArray<std::vector<ProCoachNote>>();
     if (auto s = c.RegisterStruct<ProOption>()) {
         s.RegisterMember("id", &ProOption::id);
         s.RegisterMember("label", &ProOption::label);
@@ -317,6 +355,8 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("coach_progress", &m_coachProgress);
     c.Bind("coach_empty", &m_coachEmpty);
     c.Bind("coach_findings", &m_findings);
+    c.Bind("coach_recurring", &m_recurring);
+    c.Bind("coach_practice", &m_practice);
     c.Bind("coach_top", &m_topFinding);
     c.Bind("pro_trend_metrics", &m_trendMetrics);
     c.Bind("pro_trend_metric", &m_trendMetric);
@@ -424,6 +464,12 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
     m_findings.clear();
     for (const auto& f : report.findings)
         m_findings.push_back(Row(f));
+    m_recurring.clear();
+    for (const auto& p : report.recurring)
+        m_recurring.push_back(Recurring(p));
+    m_practice.clear();
+    for (const auto& c : report.practice)
+        m_practice.push_back(Practice(c));
     m_observation = report.observation;
     m_topFinding = m_findings.empty() ? m_observation : m_findings.front().headline;
     m_coachMeta.clear();
@@ -448,6 +494,8 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
     Dirty("coach_progress");
     Dirty("coach_observation");
     Dirty("coach_findings");
+    Dirty("coach_recurring");
+    Dirty("coach_practice");
     Dirty("coach_top");
     Dirty("coach_meta");
     Dirty("coach_empty");

@@ -3,10 +3,12 @@
 #include "core/state/SessionTypes.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/HistoryRepository.hpp"
+#include "database/repository/ProProgressRepository.hpp"
 #include "database/repository/SeasonRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <map>
 #include <string_view>
 #include <unordered_set>
@@ -15,9 +17,15 @@
 namespace {
     using database::repository::AnalyticsWindow;
     using database::repository::HistoryRepository;
+    using database::repository::ProProgressRepository;
     using database::repository::SeasonRepository;
     using database::sqlite::Connection;
     using database::sqlite::Statement;
+
+    constexpr int64_t kBaselineSeconds = 30 * 86400;
+    // Recurring findings score up to 10 earlier sessions, each against its own previous 30 days.
+    constexpr int64_t kEarlierSeconds = 150 * 86400;
+    constexpr int kSavedReports = 30;
 
     std::vector<ProEngine::Match> History(Connection& db, const std::string& account, const AnalyticsWindow& window) {
         auto rows = HistoryRepository::GetAnalysisHistory(db, account, window);
@@ -96,10 +104,53 @@ ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const S
         if (m.row.playlistId != input.playlistId) continue;
         if (selected(m))
             input.session.push_back(std::move(m));
-        else if (m.row.timestampUnix >= start - 30 * 86400 && m.row.timestampUnix < start)
+        else if (m.row.timestampUnix >= start - kBaselineSeconds && m.row.timestampUnix < start)
             input.baseline.push_back(std::move(m));
+        else if (m.row.timestampUnix >= start - kEarlierSeconds && m.row.timestampUnix < start)
+            input.earlier.push_back(std::move(m));
     }
     return input;
+}
+
+void ProInputs::LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& input) {
+    if (input.session.empty()) return;
+    auto read = db.ReadConnection();
+    input.saved = ProProgressRepository::ListCoachingReports(read.Get(), input.primaryId, input.playlistId, kSavedReports);
+}
+
+void ProInputs::SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& input, const ProEngine::CoachReport& report) {
+    // Only reports that compared the session with its baseline are coaching history.
+    if (report.locked || input.session.empty() || !report.progress.empty() || report.sessionMatches == 0) return;
+    const auto [first, last] = std::minmax_element(input.session.begin(), input.session.end(), [](const auto& a, const auto& b) {
+        return a.row.timestampUnix != b.row.timestampUnix ? a.row.timestampUnix < b.row.timestampUnix : a.row.matchId < b.row.matchId;
+    });
+    ProProgress::CoachingReport saved{.account = input.primaryId,
+                                      .playlistId = input.playlistId,
+                                      .firstMatchId = first->row.matchId,
+                                      .lastMatchAtUnix = last->row.timestampUnix,
+                                      .sessionMatches = report.sessionMatches,
+                                      .baselineMatches = report.baselineMatches,
+                                      .savedAtUnix = static_cast<int64_t>(std::time(nullptr))};
+    for (const auto& f : report.findings)
+        saved.findings.push_back({f.id, static_cast<int>(f.kind), f.severity, f.value, f.baseline, f.sampleMatches, f.baselineMatches,
+                                  f.practice});
+    auto lock = db.LockWriter();
+    if (!db.m_db.IsOpen()) return;
+    try {
+        // A report opened for an older session was never shown when it mattered, so it is not history.
+        Statement newer(db.m_db, R"(
+            SELECT EXISTS(SELECT 1 FROM Matches m JOIN MatchPlayers p ON p.match_id=m.id AND p.primary_id=?1
+                          WHERE m.playlist_id=?2 AND COALESCE(m.result_pending,0)=0 AND m.win IS NOT NULL
+                            AND CAST(strftime('%s',m.timestamp) AS INTEGER)>?3);
+        )");
+        newer.Bind(1, input.primaryId);
+        newer.Bind(2, input.playlistId);
+        newer.Bind(3, saved.lastMatchAtUnix);
+        if (newer.Step() && newer.Get<bool>(0)) return;
+    } catch (const std::exception&) {
+        return;
+    }
+    ProProgressRepository::SaveCoachingReport(db.m_db, saved);
 }
 
 ProEngine::TrendsInput ProInputs::Trends(DatabaseManager& db, const std::string& primaryId) {

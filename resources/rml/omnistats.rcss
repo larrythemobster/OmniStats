@@ -2171,6 +2171,11 @@ body.view-document { pointer-events: none; }
 .coach-finding .label { display: block; margin-top: 4dp; line-height: 1.4; }
 .coach-practice { display: block; margin-top: 8dp; color: #c3cad6; font-size: 12dp; line-height: 1.4; }
 .coach-practice-label { color: #43d926; font-size: 10dp; font-weight: 700; letter-spacing: 0.3dp; margin-right: 6dp; }
+.coach-section-title { display: block; margin: 16dp 0 8dp; color: #a6b3bf; font-size: 11dp; font-weight: 700; letter-spacing: 0.3dp; }
+.coach-recurring { display: block; margin-top: 4dp; color: #ffb454; font-size: 11dp; font-weight: 700; }
+.coach-status { color: #c3cad6; margin-right: 8dp; }
+.coach-status.win { color: #43d926; }
+.coach-status.loss { color: #ffb454; }
 .party-item { display: block; border-top: 1dp #eef1f50f; padding: 6dp 0; }
 .party-row { display: flex; flex-direction: row; align-items: center; gap: 10dp; min-height: 22dp; font-size: 12dp; }
 .party-row.header { color: #a6b3bf; font-weight: 700; }

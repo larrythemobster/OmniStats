@@ -1874,7 +1874,7 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
         {
             auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
-            EXPECT_EQ(db->GetSchemaVersion(), 15) << tc.label;
+            EXPECT_EQ(db->GetSchemaVersion(), database::repository::Migrations::LatestVersion()) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_matches_match_guid';"), 1)
                 << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2) << tc.label;
@@ -1894,7 +1894,7 @@ TEST_F(DatabaseManagerTest, MigratesAllHistoricalSchemasToV2WithBackupsAndIdempo
         {
             auto db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize(path)) << tc.label;
-            EXPECT_EQ(db->GetSchemaVersion(), 15) << tc.label;
+            EXPECT_EQ(db->GetSchemaVersion(), database::repository::Migrations::LatestVersion()) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM Matches;"), 2) << tc.label;
             EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM MatchPlayers;"), 3) << tc.label;
         }
@@ -1942,7 +1942,7 @@ TEST_F(DatabaseManagerTest, MigrationContinuesWhenBackupCannotBePublished) {
     const bool opened = upgraded.Initialize(path);
     const std::string warnings = testing::internal::GetCapturedStderr();
     ASSERT_TRUE(opened) << upgraded.InitializationError();
-    EXPECT_EQ(upgraded.GetSchemaVersion(), 15);
+    EXPECT_EQ(upgraded.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
     EXPECT_NE(warnings.find("Warning: Failed to create pre-migration backup"), std::string::npos);
     auto earlier = Connection::OpenReadOnly(path + ".bak-v1");
     EXPECT_TRUE(earlier.TableExists("EarlierBackup"));
@@ -2633,7 +2633,7 @@ TEST_F(DatabaseManagerTest, MigrationV2ToV3CreatesSessionsTableAndMatchSessionIn
     {
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path, "Steam|v2user"));
-        EXPECT_EQ(db->GetSchemaVersion(), 15);
+        EXPECT_EQ(db->GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         EXPECT_TRUE(std::filesystem::exists(backupPath));
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='Sessions';"), 1);
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_matches_session';"), 1);
@@ -3614,7 +3614,7 @@ TEST_F(DatabaseManagerTest, MigrationV3ToV4CreatesReplayUploadsTable) {
     {
         auto db = std::make_shared<DatabaseManager>();
         ASSERT_TRUE(db->Initialize(path));
-        EXPECT_EQ(db->GetSchemaVersion(), 15);
+        EXPECT_EQ(db->GetSchemaVersion(), database::repository::Migrations::LatestVersion());
         EXPECT_TRUE(std::filesystem::exists(backupPath));
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ReplayUploads';"), 1);
         EXPECT_EQ(QueryIntScalar(db->GetRawDb(), "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_replay_uploads_match_guid';"), 1);
@@ -4121,12 +4121,12 @@ TEST_F(DatabaseManagerTest, CompleteLatestSchemaReopens) {
     {
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(path)) << db.InitializationError();
-        ASSERT_EQ(db.GetSchemaVersion(), Migrations::LatestVersion());
+        ASSERT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
     }
 
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(path)) << db.InitializationError();
-    EXPECT_EQ(db.GetSchemaVersion(), Migrations::LatestVersion());
+    EXPECT_EQ(db.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
 }
 
 TEST_F(DatabaseManagerTest, StreamingHistoryHasIndependentConfirmedMatchCache) {

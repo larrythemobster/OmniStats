@@ -17,7 +17,13 @@ namespace Rml {
 }
 
 struct ProFindingRow {
-    Rml::String headline, detail, practice, kind;
+    Rml::String headline, detail, practice, kind, recurring;
+};
+
+// A recurring problem or the progress on an earlier practice goal.
+struct ProCoachNote {
+    Rml::String headline, detail, status, practice;
+    int tone = 0;
 };
 
 struct ProOption {
@@ -101,6 +107,12 @@ class ProInsightsView {
     const Rml::String& TopFinding() const {
         return m_topFinding;
     }
+    const std::vector<ProCoachNote>& CoachRecurring() const {
+        return m_recurring;
+    }
+    const std::vector<ProCoachNote>& CoachPractice() const {
+        return m_practice;
+    }
 
     void SetTrends(const ProEngine::ProTrendsReport& report);
     void SetTrendMetric(const std::string& id);
@@ -153,6 +165,7 @@ class ProInsightsView {
     Rml::String m_coachMeta, m_coachEmpty, m_observation;
     std::vector<ProTrendRow> m_coachProgress;
     std::vector<ProFindingRow> m_findings;
+    std::vector<ProCoachNote> m_recurring, m_practice;
     Rml::String m_topFinding;
 
     ProEngine::ProTrendsReport m_trendsSource;

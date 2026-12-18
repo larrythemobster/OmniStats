@@ -150,11 +150,13 @@ void RmlUiController::RefreshPro(bool force) {
         out->duo = ProEngine::BuildDuo(entitlement, history);
         ProEngine::TrendsInput trends{account, std::move(history.matches)};
         out->trends = ProEngine::BuildTrends(entitlement, trends);
-        const auto coach = ProInputs::Coach(std::move(trends), session, playlist);
+        auto coach = ProInputs::Coach(std::move(trends), session, playlist);
         for (const int id : coach.playlists)
             out->coachPlaylists.push_back({std::to_string(id), out->playlistNames.at(id)});
         out->coachPlaylist = coach.playlists.empty() ? -1 : coach.playlistId;
+        ProInputs::LoadCoachingHistory(*db, coach);
         out->coach = ProEngine::BuildCoachReport(entitlement, coach);
+        ProInputs::SaveCoaching(*db, coach, out->coach);
         if (season > 0)
             out->wrapped = ProEngine::BuildWrappedFull(entitlement, ProInputs::Wrapped(*db, account, season));
         else
