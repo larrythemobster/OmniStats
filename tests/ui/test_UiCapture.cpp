@@ -1028,17 +1028,20 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             auto* observation = find(".coach-observation");
             return observation && observation->GetInnerRML().find(record) != std::string::npos;
         };
-        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1W 0L"); }));
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time without boost: 14%"); }));
         openTab("recap");
+        showSection(".coach-top");
+        capture("recap-coach");
         auto* older = find("[data-action='recap-next-session']");
         ASSERT_NE(older, nullptr);
         older->DispatchEvent("click", {});
         openTab("coach");
         ASSERT_TRUE(WaitForTestCondition([&] { return shows("1W 1L"); }));
+        capture("coach-previous");
         auto* newer = find("[data-action='coach-prev-session']");
         ASSERT_NE(newer, nullptr);
         newer->DispatchEvent("click", {});
-        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1W 0L"); }));
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time without boost: 14%"); }));
     } else {
         ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr; }));
     }
@@ -1051,9 +1054,9 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     EXPECT_LT(longRange->GetAbsoluteTop(), longRange->GetParentNode()->GetAbsoluteTop() + longRange->GetParentNode()->GetClientHeight());
     capture("trends");
     openTab("people");
+    ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
     showSection(".pro-section");
     capture("people");
-    ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
     find("[data-action='pro-party-toggle']")->DispatchEvent("click", {});
     showSection(".party-details");
     capture("party-expanded");

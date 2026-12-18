@@ -73,6 +73,8 @@ namespace ProEngine {
     };
 
     struct CoachReport {
+        static constexpr int MinSessionGames = 5;
+        static constexpr int MinBaselineGames = 20;
         bool locked = true;
         int sessionMatches = 0, baselineMatches = 0;
         std::string playlist;

@@ -314,6 +314,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("coach_playlists", &m_coachPlaylists);
     c.Bind("coach_playlist", &m_coachPlaylist);
     c.Bind("coach_meta", &m_coachMeta);
+    c.Bind("coach_progress", &m_coachProgress);
     c.Bind("coach_empty", &m_coachEmpty);
     c.Bind("coach_findings", &m_findings);
     c.Bind("coach_top", &m_topFinding);
@@ -426,13 +427,25 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
     m_observation = report.observation;
     m_topFinding = m_findings.empty() ? m_observation : m_findings.front().headline;
     m_coachMeta.clear();
+    m_coachProgress.clear();
     if (report.sessionMatches > 0) {
-        m_coachMeta = (report.playlist.empty() ? "This playlist" : report.playlist) + ": ";
-        m_coachMeta += report.progress.empty()
-                           ? std::format("{} games this session vs {} in the previous 30 days.", report.sessionMatches, report.baselineMatches)
-                           : report.progress;
+        m_coachMeta = report.playlist.empty() ? "This playlist" : report.playlist;
+        if (report.progress.empty()) {
+            m_coachMeta += std::format(" · {} games this session vs {} in the previous 30 days", report.sessionMatches, report.baselineMatches);
+        } else {
+            const auto addProgress = [&](const char* label, int count, int target) {
+                const auto width = std::format("{}%", 100 * std::min(count, target) / target);
+                const auto value = count >= target ? std::format("{} games · Ready", count) : std::format("{} of {} games", count, target);
+                m_coachProgress.push_back({label, value, width, {}});
+            };
+            addProgress("This session", report.sessionMatches, ProEngine::CoachReport::MinSessionGames);
+            addProgress("Previous 30 days", report.baselineMatches, ProEngine::CoachReport::MinBaselineGames);
+        }
     }
-    m_coachEmpty = report.locked ? "Refresh your Pro status in Settings > Accounts to see this report." : report.emptyReason;
+    m_coachEmpty = report.locked             ? "Refresh your Pro status in Settings > Accounts to see this report."
+                   : report.progress.empty() ? report.emptyReason
+                                             : report.progress;
+    Dirty("coach_progress");
     Dirty("coach_observation");
     Dirty("coach_findings");
     Dirty("coach_top");

@@ -151,6 +151,7 @@ class ProInsightsView {
     std::vector<ProOption> m_coachPlaylists;
     Rml::String m_coachPlaylist;
     Rml::String m_coachMeta, m_coachEmpty, m_observation;
+    std::vector<ProTrendRow> m_coachProgress;
     std::vector<ProFindingRow> m_findings;
     Rml::String m_topFinding;
 
