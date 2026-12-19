@@ -25,4 +25,7 @@ namespace ProEngine {
     ChallengeProgress EvaluateChallenge(const ProProgress::Challenge&, const std::vector<ProProgress::ChallengeMatch>&) {
         return {};
     }
+    std::optional<ChallengeMetric> FindChallengeMetric(std::string_view) {
+        return std::nullopt;
+    }
 }

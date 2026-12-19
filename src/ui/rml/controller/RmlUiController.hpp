@@ -409,6 +409,14 @@ class RmlUiController final : public Rml::EventListener {
     int64_t m_proPricingUntil = 0;
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
     std::string m_proKey;
+    // Runs on the next Pro job, off the UI thread.
+    struct ProChallengeCommand {
+        std::string finding;
+        int playlistId = -1, games = 0;
+        bool cancel = false;
+    };
+    std::optional<ProChallengeCommand> m_proChallengeCommand;
+    int m_proChallengeRevision = 0;
     int64_t m_proStatusChecked = -1;
     int64_t m_proCompareAtMs = 0;
     void RefreshComparison(const EntitlementSnapshot& entitlement);

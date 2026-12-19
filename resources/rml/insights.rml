@@ -439,6 +439,19 @@
                 </div>
                 <div class="label trends-summary" data-if="coach_meta != '' && coach_observation == ''">{{coach_meta}}</div>
                 <div class="muted pro-empty" data-if="pro_loading">Analyzing your games...</div>
+                <div class="callout challenge-message" data-if="challenge_message != ''">{{challenge_message}}</div>
+                <div class="coach-finding coach-challenge" data-if="challenge_active">
+                    <div class="coach-headline"><span class="coach-practice-label">CHALLENGE</span> {{challenge.headline}}</div>
+                    <div class="label">{{challenge.detail}}</div>
+                    <div class="coach-progress row">
+                        <div class="trend-track"><div class="trend-bar" data-style-width="challenge.width"></div></div>
+                        <div class="coach-count mono">{{challenge.count}}</div>
+                    </div>
+                    <div class="label" data-if="challenge.progress != ''">{{challenge.progress}}</div>
+                    <div class="row gap-sm coach-actions">
+                        <button class="ghost compact" data-action="challenge-cancel">Cancel challenge</button>
+                    </div>
+                </div>
                 <div class="coach-finding coach-observation" data-if="coach_observation != ''">
                     <div class="coach-context">{{coach_meta}}</div>
                     <div class="coach-result">{{coach_observation}}</div>
@@ -454,6 +467,10 @@
                     <div class="coach-recurring" data-if="f.recurring != ''">{{f.recurring}}</div>
                     <div class="label">{{f.detail}}</div>
                     <div class="coach-practice" data-if="f.practice != ''"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
+                    <div class="row gap-sm coach-actions" data-if="pro_mode == 'pro' && f.challenge && !challenge_active">
+                        <button class="ghost compact" data-action="challenge-start" data-attr-data-finding="f.id" data-games="5">5-game challenge</button>
+                        <button class="ghost compact" data-action="challenge-start" data-attr-data-finding="f.id" data-games="10">10-game challenge</button>
+                    </div>
                 </div>
                 <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_observation == '' && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
                 <div class="coach-section-title" data-if="coach_practice.size > 0">Earlier practice goals</div>
@@ -468,6 +485,14 @@
                     <div class="label">{{p.detail}}</div>
                 </div>
                 <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
+                <div class="coach-section-title challenge-past" data-if="challenge_past.size > 0">Past challenges</div>
+                <div class="coach-finding" data-for="c : challenge_past">
+                    <div class="coach-headline"><span class="coach-status" data-class-win="c.tone > 0" data-class-loss="c.tone < 0">{{c.status}}</span> {{c.headline}}</div>
+                    <div class="label">{{c.detail}}</div>
+                    <div class="row gap-sm coach-actions" data-if="!challenge_active">
+                        <button class="ghost compact" data-action="challenge-retry" data-attr-data-index="c.index">Try again</button>
+                    </div>
+                </div>
             </div>
 
             <div class="view-body" data-if="tab == 'playstyle'">

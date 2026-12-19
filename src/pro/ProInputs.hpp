@@ -26,4 +26,6 @@ class ProInputs {
     static ProEngine::ChallengePlan StartChallenge(DatabaseManager& db, const EntitlementSnapshot& entitlement, const std::string& primaryId,
                                                    const std::string& findingId, int playlistId, int games);
     static bool CancelChallenge(DatabaseManager& db, const std::string& primaryId);
+    // Finished and cancelled challenges, newest first.
+    static std::vector<ProChallengeState> PastChallenges(DatabaseManager& db, const std::string& primaryId, int limit);
 };

@@ -206,6 +206,19 @@ bool ProInputs::CancelChallenge(DatabaseManager& db, const std::string& primaryI
     return active && ProProgressRepository::FinishChallenge(db.m_db, active->id, ProProgress::ChallengeStatus::Cancelled, std::time(nullptr));
 }
 
+std::vector<ProChallengeState> ProInputs::PastChallenges(DatabaseManager& db, const std::string& primaryId, int limit) {
+    auto read = db.ReadConnection();
+    std::vector<ProChallengeState> out;
+    for (auto& challenge : ProProgressRepository::ListChallenges(read.Get(), primaryId, limit + 1)) {
+        if (challenge.status == ProProgress::ChallengeStatus::Active) continue;
+        if (static_cast<int>(out.size()) == limit) break;
+        auto& state = out.emplace_back(ProChallengeState{.challenge = std::move(challenge)});
+        state.matches = ProProgressRepository::ListChallengeMatches(read.Get(), state.challenge.id);
+        state.progress = ProEngine::EvaluateChallenge(state.challenge, state.matches);
+    }
+    return out;
+}
+
 ProEngine::TrendsInput ProInputs::Trends(DatabaseManager& db, const std::string& primaryId) {
     auto read = db.ReadConnection();
     return {primaryId, History(read.Get(), primaryId, {})};

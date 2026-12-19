@@ -2,6 +2,7 @@
 
 #include "core/pro/Entitlement.hpp"
 #include "pro/ProEngine.hpp"
+#include "pro/ProInputs.hpp"
 
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Types.h>
@@ -17,7 +18,13 @@ namespace Rml {
 }
 
 struct ProFindingRow {
-    Rml::String headline, detail, practice, kind, recurring;
+    Rml::String headline, detail, practice, kind, recurring, id;
+    bool challenge = false;
+};
+
+struct ProChallengeRow {
+    Rml::String headline, detail, count, progress, status, width;
+    int tone = 0, index = 0;
 };
 
 // A recurring problem or the progress on an earlier practice goal.
@@ -135,6 +142,9 @@ class ProInsightsView {
         return m_partyDays;
     }
     void SetWrapped(const ProEngine::WrappedFull& wrapped, const std::map<int, std::string>& playlistNames);
+    void SetChallenges(const std::optional<ProChallengeState>& current, const std::vector<ProChallengeState>& past,
+                       const std::map<int, std::string>& playlistNames, const std::string& message);
+    const ProProgress::Challenge* PastChallenge(int index) const;
     void SetComparison(const ProComparisonInput& input);
     const std::vector<ProCompareRow>& CompareRows() const {
         return m_compareRows;
@@ -167,6 +177,12 @@ class ProInsightsView {
     std::vector<ProFindingRow> m_findings;
     std::vector<ProCoachNote> m_recurring, m_practice;
     Rml::String m_topFinding;
+
+    bool m_challengeActive = false;
+    ProChallengeRow m_challenge;
+    std::vector<ProChallengeRow> m_challengeRows;
+    std::vector<ProProgress::Challenge> m_pastChallenges;
+    Rml::String m_challengeMessage;
 
     ProEngine::ProTrendsReport m_trendsSource;
     std::vector<ProOption> m_trendMetrics;

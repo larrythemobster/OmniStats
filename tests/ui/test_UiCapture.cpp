@@ -961,6 +961,11 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                     '{"v":1,"playSeconds":300,"possession":[135,165],"kickoffs":[{"firstTouchTeam":0,"possessionTeam":1},{"firstTouchTeam":0,"possessionTeam":0}],
                       "players":[{"id":"Steam|capture_self","team":0,"demosTaken":2,"car":{"sampledSeconds":300,"zeroBoostSeconds":42}}]}'
                 END FROM Matches WHERE id>200;
+            INSERT INTO ProChallenges(id,account,playlist_id,metric,target,baseline,baseline_matches,higher_is_better,game_count,status,source_finding,started_at,ended_at)
+            VALUES (1,'Steam|capture_self',11,'possession',55,50,30,1,5,1,'possession',1700200000,1700202000),
+                   (2,'Steam|capture_self',11,'zero_boost',12,13,32,0,10,0,'zero_boost',1700205000,NULL);
+            INSERT INTO ProChallengeMatches(challenge_id,match_id,value,met,recorded_at)
+                SELECT 1,id,CASE WHEN id<204 THEN 53 ELSE 60 END,id>=204,1700202000 FROM Matches WHERE id BETWEEN 201 AND 205;
         )");
     }
     RmlUiController controller(state, db);
@@ -1046,6 +1051,23 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr; }));
     }
     capture("coach");
+    if (entitlement.IsPro()) {
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* active = find(".coach-challenge");
+            return active && active->GetInnerRML().find("Average so far 14% · 0 of 5 games on target") != std::string::npos;
+        }));
+        showSection(".challenge-past");
+        capture("coach-challenges");
+        find("[data-action='challenge-cancel']")->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-challenge") == nullptr && find("[data-action='challenge-retry']") != nullptr; }));
+        find("[data-action='challenge-retry']")->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* message = find(".challenge-message");
+            return message && message->GetInnerRML().find("You have") != std::string::npos;
+        }));
+        showSection(".challenge-message");
+        capture("coach-challenge-unavailable");
+    }
     auto* trends = find("[data-action='pro-open-trends']");
     ASSERT_NE(trends, nullptr);
     trends->DispatchEvent("click", {});

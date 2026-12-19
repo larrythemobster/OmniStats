@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace ProEngine {
@@ -204,6 +205,11 @@ namespace ProEngine {
         ProProgress::ChallengeStatus status = ProProgress::ChallengeStatus::Active;
     };
 
+    struct ChallengeMetric {
+        std::string id, label;
+        bool share = false;
+    };
+
     bool Available();
     CoachReport BuildCoachReport(const EntitlementSnapshot&, const CoachInput&);
     ProTrendsReport BuildTrends(const EntitlementSnapshot&, const TrendsInput&);
@@ -214,6 +220,8 @@ namespace ProEngine {
     std::optional<ProProgress::ChallengeMatch> ScoreChallengeMatch(const ProProgress::Challenge&, const Match&,
                                                                    const std::string& primaryId, int64_t nowUnix);
     ChallengeProgress EvaluateChallenge(const ProProgress::Challenge&, const std::vector<ProProgress::ChallengeMatch>&);
+    // Accepts a challenge metric id or a Coach finding id that can start a challenge.
+    std::optional<ChallengeMetric> FindChallengeMetric(std::string_view id);
 
     namespace Samples {
         CoachReport Coach();

@@ -72,9 +72,48 @@ namespace {
         r.practice = f.practice;
         r.kind = f.kind == ProEngine::FindingKind::Strength ? "Strength" : f.kind == ProEngine::FindingKind::Improvement ? "Improvement"
                                                                                                                          : "Weakness";
+        r.id = f.id;
+        r.challenge = ProEngine::FindChallengeMetric(f.id).has_value();
         if (f.recurringSessions >= 2)
             r.recurring = std::format("Recurring · {} of your last {} sessions", f.recurringSessions, f.checkedSessions);
         return r;
+    }
+
+    // Challenge values are in display units: percent for shares, per game otherwise.
+    std::string ChallengeValue(bool share, float v) {
+        return share ? std::format("{:.0f}%", v) : std::format("{:.1f} per game", v);
+    }
+
+    ProChallengeRow ChallengeRow(const ProChallengeState& state, const std::map<int, std::string>& playlistNames) {
+        const auto& c = state.challenge;
+        const auto& p = state.progress;
+        const auto metric = ProEngine::FindChallengeMetric(c.metric);
+        const bool share = metric && metric->share;
+        ProChallengeRow row;
+        row.headline = std::format("{}: average {} or {} over {} games", metric ? metric->label : c.metric, ChallengeValue(share, c.target),
+                                   c.higherIsBetter ? "more" : "less", c.games);
+        const auto name = playlistNames.find(c.playlistId);
+        const std::string playlist = name == playlistNames.end() ? "Same playlist" : name->second;
+        const std::string average = p.average ? ChallengeValue(share, *p.average) : "";
+        switch (p.status) {
+        case ProProgress::ChallengeStatus::Active:
+            row.detail = std::format("{} · Your 30-day average was {} over {} games.", playlist, ChallengeValue(share, c.baseline), c.baselineMatches);
+            row.count = std::format("{} of {} games", p.played, c.games);
+            if (p.played > 0) row.progress = std::format("Average so far {} · {} of {} games on target", average, p.met, p.played);
+            row.width = std::format("{}%", 100 * p.played / std::max(1, c.games));
+            break;
+        case ProProgress::ChallengeStatus::Completed:
+        case ProProgress::ChallengeStatus::Failed:
+            row.status = p.status == ProProgress::ChallengeStatus::Completed ? "Completed" : "Missed";
+            row.tone = p.status == ProProgress::ChallengeStatus::Completed ? 1 : -1;
+            row.detail = std::format("Averaged {} over {} games. Your 30-day average was {}.", average, p.played, ChallengeValue(share, c.baseline));
+            break;
+        case ProProgress::ChallengeStatus::Cancelled:
+            row.status = "Cancelled";
+            row.detail = std::format("Stopped after {} of {} games.", p.played, c.games);
+            break;
+        }
+        return row;
     }
 
     ProCoachNote Recurring(const ProEngine::RecurringProblem& p) {
@@ -216,6 +255,28 @@ double ProInsightsView::BetterThan(double value, const std::array<double, 7>& p,
     return higherIsBetter ? below : 100.0 - below;
 }
 
+void ProInsightsView::SetChallenges(const std::optional<ProChallengeState>& current, const std::vector<ProChallengeState>& past,
+                                    const std::map<int, std::string>& playlistNames, const std::string& message) {
+    m_challengeActive = current && current->progress.status == ProProgress::ChallengeStatus::Active;
+    m_challenge = m_challengeActive ? ChallengeRow(*current, playlistNames) : ProChallengeRow{};
+    m_challengeRows.clear();
+    m_pastChallenges.clear();
+    for (const auto& state : past) {
+        auto& row = m_challengeRows.emplace_back(ChallengeRow(state, playlistNames));
+        row.index = static_cast<int>(m_pastChallenges.size());
+        m_pastChallenges.push_back(state.challenge);
+    }
+    m_challengeMessage = message;
+    Dirty("challenge_active");
+    Dirty("challenge");
+    Dirty("challenge_past");
+    Dirty("challenge_message");
+}
+
+const ProProgress::Challenge* ProInsightsView::PastChallenge(int index) const {
+    return index >= 0 && index < static_cast<int>(m_pastChallenges.size()) ? &m_pastChallenges[index] : nullptr;
+}
+
 void ProInsightsView::SetComparison(const ProComparisonInput& in) {
     using State = ProComparisonInput::State;
     std::vector<ProCompareRow> rows;
@@ -278,8 +339,21 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("practice", &ProFindingRow::practice);
         s.RegisterMember("kind", &ProFindingRow::kind);
         s.RegisterMember("recurring", &ProFindingRow::recurring);
+        s.RegisterMember("id", &ProFindingRow::id);
+        s.RegisterMember("challenge", &ProFindingRow::challenge);
     }
     c.RegisterArray<std::vector<ProFindingRow>>();
+    if (auto s = c.RegisterStruct<ProChallengeRow>()) {
+        s.RegisterMember("headline", &ProChallengeRow::headline);
+        s.RegisterMember("detail", &ProChallengeRow::detail);
+        s.RegisterMember("progress", &ProChallengeRow::progress);
+        s.RegisterMember("count", &ProChallengeRow::count);
+        s.RegisterMember("status", &ProChallengeRow::status);
+        s.RegisterMember("width", &ProChallengeRow::width);
+        s.RegisterMember("tone", &ProChallengeRow::tone);
+        s.RegisterMember("index", &ProChallengeRow::index);
+    }
+    c.RegisterArray<std::vector<ProChallengeRow>>();
     if (auto s = c.RegisterStruct<ProCoachNote>()) {
         s.RegisterMember("headline", &ProCoachNote::headline);
         s.RegisterMember("detail", &ProCoachNote::detail);
@@ -358,6 +432,10 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("coach_recurring", &m_recurring);
     c.Bind("coach_practice", &m_practice);
     c.Bind("coach_top", &m_topFinding);
+    c.Bind("challenge_active", &m_challengeActive);
+    c.Bind("challenge", &m_challenge);
+    c.Bind("challenge_past", &m_challengeRows);
+    c.Bind("challenge_message", &m_challengeMessage);
     c.Bind("pro_trend_metrics", &m_trendMetrics);
     c.Bind("pro_trend_metric", &m_trendMetric);
     c.Bind("pro_trend_playlists", &m_trendPlaylists);
@@ -403,6 +481,7 @@ bool ProInsightsView::SetMode(Mode mode) {
     m_modeName = mode == Mode::Pro ? "pro" : mode == Mode::Preview ? "preview"
                                                                    : "hidden";
     m_lockedMessage.clear();
+    SetChallenges(std::nullopt, {}, {}, "");
     if (mode == Mode::Preview) {
         const std::map<int, std::string> names = {{11, "Doubles"}, {13, "Standard"}};
         m_coachPlaylists = {{"11", "Doubles"}};

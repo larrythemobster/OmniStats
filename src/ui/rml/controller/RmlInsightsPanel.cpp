@@ -49,6 +49,9 @@ struct RmlUiController::ProJobResult {
     ProEngine::DuoReport duo;
     ProEngine::WrappedFull wrapped;
     std::map<int, std::string> playlistNames;
+    std::optional<ProChallengeState> challenge;
+    std::vector<ProChallengeState> pastChallenges;
+    std::string challengeMessage;
 };
 
 void RmlUiController::ApplyProResult(ProJobResult& result) {
@@ -58,6 +61,7 @@ void RmlUiController::ApplyProResult(ProJobResult& result) {
     pro.SetTrends(result.trends);
     pro.SetDuo(result.duo, result.playlistNames);
     pro.SetWrapped(result.wrapped, result.playlistNames);
+    pro.SetChallenges(result.challenge, result.pastChallenges, result.playlistNames, result.challengeMessage);
 }
 
 void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) {
@@ -113,7 +117,7 @@ void RmlUiController::RefreshPro(bool force) {
         return account + "|" + std::to_string(m_lastInsightsRevision) + "|" + std::to_string(entitlement.checkedAtUnix) + "|" +
                std::to_string(session.id) + "|" + std::to_string(session.startedAtUnix) + "|" + std::to_string(session.endedAtUnix) +
                "|" + std::to_string(session.Games()) + "|" + std::to_string(selected) + "|" + std::to_string(season) + "|" +
-               pro.PartySort() + "|" + std::to_string(partyDays);
+               pro.PartySort() + "|" + std::to_string(partyDays) + "|" + std::to_string(m_proChallengeRevision);
     };
     const bool active = mode == ProInsightsView::Mode::Pro && m_dbManager && !account.empty();
     if (!active && !m_proJob.valid()) return;
@@ -140,9 +144,20 @@ void RmlUiController::RefreshPro(bool force) {
     if (pro.PartySort() == "recent") partyOptions.sort = ProEngine::DuoOptions::Sort::Recent;
     if (partyDays) partyOptions.sinceUnix = std::time(nullptr) - partyDays * 86400;
     SessionRecap selection{.endedAtUnix = session.endedAtUnix, .id = session.id, .account = session.account, .startedAtUnix = session.startedAtUnix, .matchGuids = session.matchGuids};
-    m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), playlist, season, partyOptions, key] {
+    m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), playlist, season, partyOptions, key,
+                                               command = std::exchange(m_proChallengeCommand, std::nullopt)] {
         auto out = std::make_shared<ProJobResult>();
         out->key = key;
+        if (command && command->cancel) {
+            ProInputs::CancelChallenge(*db, account);
+        } else if (command) {
+            const auto plan = ProInputs::StartChallenge(*db, entitlement, account, command->finding, command->playlistId, command->games);
+            if (!plan.challenge)
+                out->challengeMessage = plan.unavailableReason.empty() ? "Refresh your Pro status in Settings > Accounts to start a challenge."
+                                                                       : plan.unavailableReason;
+        }
+        out->challenge = ProInputs::SyncChallenge(*db, account);
+        out->pastChallenges = ProInputs::PastChallenges(*db, account, 5);
         auto history = ProInputs::Duo(*db, account);
         for (const auto& m : history.matches)
             out->playlistNames[m.row.playlistId] = m.row.playlist;
@@ -485,6 +500,21 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
             RefreshPro(true);
             m_renderDirty = true;
         }
+    } else if (action == "challenge-start" || action == "challenge-retry" || action == "challenge-cancel") {
+        auto& pro = m_insights.model.Pro();
+        if (action == "challenge-cancel") {
+            m_proChallengeCommand = ProChallengeCommand{.cancel = true};
+        } else if (action == "challenge-start") {
+            m_proChallengeCommand = ProChallengeCommand{Attribute(target, "data-finding"), pro.SelectedCoachPlaylist(),
+                                                        std::atoi(Attribute(target, "data-games").c_str())};
+        } else if (const auto* past = pro.PastChallenge(std::atoi(Attribute(target, "data-index").c_str()))) {
+            m_proChallengeCommand = ProChallengeCommand{past->sourceFinding, past->playlistId, past->games};
+        } else {
+            return true;
+        }
+        ++m_proChallengeRevision;
+        RefreshPro(true);
+        m_renderDirty = true;
     } else if (action == "pro-trend-metric") {
         m_insights.model.Pro().SetTrendMetric(Attribute(target, "data-metric"));
         m_renderDirty = true;
