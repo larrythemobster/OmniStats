@@ -1090,6 +1090,41 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         }));
         showSection(".challenge-message");
         capture("coach-challenge-unavailable");
+
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* roadmap = find(".roadmap");
+            return roadmap && roadmap->GetInnerRML().find("Road to Grand Champion I") != std::string::npos &&
+                   roadmap->GetInnerRML().find("Champion I Div IV · 1190 MMR") != std::string::npos;
+        }));
+        showSection(".roadmap");
+        capture("roadmap-collecting");
+        conn.Execute(R"(
+            WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<39)
+            INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+                SELECT 400+i,datetime('now','-'||(i+1)||' hours'),'DFH Stadium',i%2,'roadmap-'||i,11,'2v2',
+                       CASE WHEN i%2 THEN 3 ELSE 1 END,2 FROM n;
+            INSERT INTO MatchPlayers(match_id,primary_id,name,team) SELECT id,'Steam|capture_self','Local',0 FROM Matches WHERE id>=400;
+            INSERT INTO MatchAnalytics(match_id,format_version,data)
+                SELECT id,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|capture_self","team":0,"car":{"sampledSeconds":300,"zeroBoostSeconds":'||
+                       CASE WHEN win THEN 24 + id%3 ELSE 54 + id%3 END||'}}]}' FROM Matches WHERE id>=400;
+        )");
+        auto* legend = find("[data-action='roadmap-target'][data-tier='22']");
+        ASSERT_NE(legend, nullptr);
+        legend->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* roadmap = find(".roadmap");
+            return roadmap && roadmap->GetInnerRML().find("Road to Supersonic Legend") != std::string::npos &&
+                   roadmap->GetInnerRML().find("Time on zero boost") != std::string::npos &&
+                   find("[data-action='roadmap-target'][data-tier='0']") != nullptr;
+        }));
+        showSection(".roadmap");
+        capture("roadmap-focus");
+        find("[data-action='roadmap-target'][data-tier='0']")->DispatchEvent("click", {});
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* roadmap = find(".roadmap");
+            return roadmap && roadmap->GetInnerRML().find("Road to Grand Champion I") != std::string::npos &&
+                   find("[data-action='roadmap-target'][data-tier='0']") == nullptr;
+        }));
     }
     auto* trends = find("[data-action='pro-open-trends']");
     ASSERT_NE(trends, nullptr);

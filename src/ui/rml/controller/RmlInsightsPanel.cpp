@@ -52,6 +52,8 @@ struct RmlUiController::ProJobResult {
     std::optional<ProChallengeState> challenge;
     std::vector<ProChallengeState> pastChallenges;
     std::string challengeMessage;
+    ProEngine::RoadmapReport roadmap;
+    int roadmapPlaylist = -1;
 };
 
 void RmlUiController::ApplyProResult(ProJobResult& result) {
@@ -62,6 +64,7 @@ void RmlUiController::ApplyProResult(ProJobResult& result) {
     pro.SetDuo(result.duo, result.playlistNames);
     pro.SetWrapped(result.wrapped, result.playlistNames);
     pro.SetChallenges(result.challenge, result.pastChallenges, result.playlistNames, result.challengeMessage);
+    pro.SetRoadmap(result.roadmap, result.roadmapPlaylist);
 }
 
 void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) {
@@ -111,17 +114,19 @@ void RmlUiController::RefreshPro(bool force) {
     const auto& session = m_insights.model.DisplayedRecap();
     const std::string account = EffectivePrimaryId();
     const int playlist = pro.SelectedCoachPlaylist();
+    const int roadmapPlaylist = pro.SelectedRoadmapPlaylist();
     const int season = m_insights.model.WrappedSeason();
     const int partyDays = pro.PartyDays();
-    const auto reportKey = [&](int selected) {
+    const auto reportKey = [&](int selected, int roadmapSelected) {
         return account + "|" + std::to_string(m_lastInsightsRevision) + "|" + std::to_string(entitlement.checkedAtUnix) + "|" +
                std::to_string(session.id) + "|" + std::to_string(session.startedAtUnix) + "|" + std::to_string(session.endedAtUnix) +
                "|" + std::to_string(session.Games()) + "|" + std::to_string(selected) + "|" + std::to_string(season) + "|" +
-               pro.PartySort() + "|" + std::to_string(partyDays) + "|" + std::to_string(m_proChallengeRevision);
+               pro.PartySort() + "|" + std::to_string(partyDays) + "|" + std::to_string(m_proChallengeRevision) + "|" +
+               std::to_string(roadmapSelected);
     };
     const bool active = mode == ProInsightsView::Mode::Pro && m_dbManager && !account.empty();
     if (!active && !m_proJob.valid()) return;
-    const std::string key = active ? reportKey(playlist) : "";
+    const std::string key = active ? reportKey(playlist, roadmapPlaylist) : "";
     if (m_proJob.valid()) {
         if (m_proJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         const auto result = m_proJob.get();
@@ -129,7 +134,7 @@ void RmlUiController::RefreshPro(bool force) {
         m_renderDirty = true;
         if (active && result && result->key == key && m_proKey == key) {
             ApplyProResult(*result);
-            m_proKey = reportKey(result->coachPlaylist);
+            m_proKey = reportKey(result->coachPlaylist, result->roadmapPlaylist);
             return;
         }
         force = true;
@@ -145,9 +150,11 @@ void RmlUiController::RefreshPro(bool force) {
     if (partyDays) partyOptions.sinceUnix = std::time(nullptr) - partyDays * 86400;
     SessionRecap selection{.endedAtUnix = session.endedAtUnix, .id = session.id, .account = session.account, .startedAtUnix = session.startedAtUnix, .matchGuids = session.matchGuids};
     m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), playlist, season, partyOptions, key,
-                                               command = std::exchange(m_proChallengeCommand, std::nullopt)] {
+                                               command = std::exchange(m_proChallengeCommand, std::nullopt), roadmapPlaylist,
+                                               rankGoal = std::exchange(m_proRankGoalTier, std::nullopt)] {
         auto out = std::make_shared<ProJobResult>();
         out->key = key;
+        if (rankGoal) ProInputs::SetRankGoal(*db, account, roadmapPlaylist, *rankGoal);
         if (command && command->cancel) {
             ProInputs::CancelChallenge(*db, account);
         } else if (command) {
@@ -163,6 +170,8 @@ void RmlUiController::RefreshPro(bool force) {
             out->playlistNames[m.row.playlistId] = m.row.playlist;
         history.options = partyOptions;
         out->duo = ProEngine::BuildDuo(entitlement, history);
+        out->roadmapPlaylist = roadmapPlaylist >= 0 ? roadmapPlaylist : ProInputs::DefaultRoadmapPlaylist(history.matches);
+        out->roadmap = ProEngine::BuildRoadmap(entitlement, ProInputs::Roadmap(*db, account, out->roadmapPlaylist, history.matches));
         ProEngine::TrendsInput trends{account, std::move(history.matches)};
         out->trends = ProEngine::BuildTrends(entitlement, trends);
         auto coach = ProInputs::Coach(std::move(trends), session, playlist);
@@ -530,13 +539,25 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         if (action == "challenge-cancel") {
             m_proChallengeCommand = ProChallengeCommand{.cancel = true};
         } else if (action == "challenge-start") {
-            m_proChallengeCommand = ProChallengeCommand{Attribute(target, "data-finding"), pro.SelectedCoachPlaylist(),
+            const std::string playlist = Attribute(target, "data-playlist");
+            m_proChallengeCommand = ProChallengeCommand{Attribute(target, "data-finding"),
+                                                        playlist.empty() ? pro.SelectedCoachPlaylist() : std::atoi(playlist.c_str()),
                                                         std::atoi(Attribute(target, "data-games").c_str())};
         } else if (const auto* past = pro.PastChallenge(std::atoi(Attribute(target, "data-index").c_str()))) {
             m_proChallengeCommand = ProChallengeCommand{past->sourceFinding, past->playlistId, past->games};
         } else {
             return true;
         }
+        ++m_proChallengeRevision;
+        RefreshPro(true);
+        m_renderDirty = true;
+    } else if (action == "roadmap-playlist") {
+        if (m_insights.model.Pro().SelectRoadmapPlaylist(Attribute(target, "data-playlist"))) {
+            RefreshPro(true);
+            m_renderDirty = true;
+        }
+    } else if (action == "roadmap-target") {
+        m_proRankGoalTier = std::atoi(Attribute(target, "data-tier").c_str());
         ++m_proChallengeRevision;
         RefreshPro(true);
         m_renderDirty = true;

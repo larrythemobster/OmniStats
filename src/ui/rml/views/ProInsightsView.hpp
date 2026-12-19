@@ -22,6 +22,10 @@ struct ProFindingRow {
     bool challenge = false;
 };
 
+struct ProRoadmapRow {
+    Rml::String metric, label, where, split, trend, recurring, practice;
+};
+
 struct ProChallengeRow {
     Rml::String headline, detail, count, progress, status, width;
     int tone = 0, index = 0;
@@ -145,6 +149,10 @@ class ProInsightsView {
     void SetChallenges(const std::optional<ProChallengeState>& current, const std::vector<ProChallengeState>& past,
                        const std::map<int, std::string>& playlistNames, const std::string& message);
     const ProProgress::Challenge* PastChallenge(int index) const;
+    void SetRoadmap(const ProEngine::RoadmapReport& report, int playlistId);
+    bool SelectRoadmapPlaylist(const std::string& id);
+    // -1 until a roadmap has loaded; the Pro job then picks the most played ranked playlist.
+    int SelectedRoadmapPlaylist() const;
     // Post-match toast text; empty when the sync added no games.
     static std::string ChallengeNote(const ProChallengeState& state);
     void SetComparison(const ProComparisonInput& input);
@@ -185,6 +193,13 @@ class ProInsightsView {
     std::vector<ProChallengeRow> m_challengeRows;
     std::vector<ProProgress::Challenge> m_pastChallenges;
     Rml::String m_challengeMessage;
+
+    std::vector<ProOption> m_roadmapPlaylists{{"10", "1v1"}, {"11", "2v2"}, {"13", "3v3"}};
+    Rml::String m_roadmapPlaylist;
+    Rml::String m_roadmapTitle, m_roadmapStatus, m_roadmapEmpty, m_roadmapCommunity;
+    std::vector<ProOption> m_roadmapTargets;
+    Rml::String m_roadmapTarget;
+    std::vector<ProRoadmapRow> m_roadmapFocus;
 
     ProEngine::ProTrendsReport m_trendsSource;
     std::vector<ProOption> m_trendMetrics;

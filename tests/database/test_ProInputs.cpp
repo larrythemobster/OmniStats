@@ -212,6 +212,34 @@ namespace {
         EXPECT_FALSE(database::repository::ProProgressRepository::GetActiveChallenge(connection, account));
     }
 
+    TEST_F(ProInputsTest, RankGoalIsSavedPerPlaylistAndClears) {
+        EXPECT_FALSE(ProInputs::Roadmap(db, account, 11, {}).targetTier);
+        ASSERT_TRUE(ProInputs::SetRankGoal(db, account, 11, 19));
+        const auto matches = ProInputs::Trends(db, account).matches;
+        const auto input = ProInputs::Roadmap(db, account, 11, matches);
+        EXPECT_EQ(input.targetTier, 19);
+        EXPECT_FALSE(ProInputs::Roadmap(db, account, 13, matches).targetTier);
+        EXPECT_FALSE(ProInputs::Roadmap(db, "Steam|mate", 11, matches).targetTier);
+        ASSERT_FALSE(input.matches.empty());
+        EXPECT_TRUE(std::all_of(input.matches.begin(), input.matches.end(), [](const auto& m) { return m.row.playlistId == 11; }));
+        ASSERT_TRUE(ProInputs::SetRankGoal(db, account, 11, 0));
+        EXPECT_FALSE(ProInputs::Roadmap(db, account, 11, matches).targetTier);
+    }
+
+    TEST(ProInputsRoadmap, DefaultsToTheMostPlayedRecentRankedPlaylist) {
+        const int64_t now = std::time(nullptr);
+        std::vector<ProEngine::Match> matches(6);
+        for (size_t i = 0; i < matches.size(); ++i) {
+            matches[i].row.timestampUnix = now - 3600;
+            matches[i].row.playlistId = i < 2 ? 11 : i < 5 ? 13
+                                                           : 6;
+        }
+        EXPECT_EQ(ProInputs::DefaultRoadmapPlaylist(matches), 13);
+        for (auto& m : matches)
+            m.row.timestampUnix = now - 100 * 86400;
+        EXPECT_EQ(ProInputs::DefaultRoadmapPlaylist(matches), 11);
+    }
+
     TEST_F(ProChallengeInputsTest, StartNeedsNoActiveChallengeAndEnoughHistory) {
         const EntitlementSnapshot pro{.state = EntitlementSnapshot::State::Active, .checkedAtUnix = static_cast<int64_t>(std::time(nullptr))};
         database::sqlite::Connection connection(db.GetRawDb(), false);

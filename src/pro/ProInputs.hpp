@@ -28,6 +28,13 @@ class ProInputs {
     static ProEngine::ChallengePlan StartChallenge(DatabaseManager& db, const EntitlementSnapshot& entitlement, const std::string& primaryId,
                                                    const std::string& findingId, int playlistId, int games);
     static bool CancelChallenge(DatabaseManager& db, const std::string& primaryId);
+    // Adds the saved rank goal and Coach reports for the playlist; `matches` may span every playlist.
+    static ProEngine::RoadmapInput Roadmap(DatabaseManager& db, const std::string& primaryId, int playlistId,
+                                           const std::vector<ProEngine::Match>& matches);
+    // The ranked 1v1, 2v2 or 3v3 playlist played most in the last 90 days; Doubles when none.
+    static int DefaultRoadmapPlaylist(const std::vector<ProEngine::Match>& matches);
+    // Tier 0 clears the goal so the roadmap suggests one.
+    static bool SetRankGoal(DatabaseManager& db, const std::string& primaryId, int playlistId, int targetTier);
     // Finished and cancelled challenges, newest first.
     static std::vector<ProChallengeState> PastChallenges(DatabaseManager& db, const std::string& primaryId, int limit);
 };

@@ -2,6 +2,8 @@
 
 #include <RmlUi/Core/DataModelHandle.h>
 
+#include "core/game/RankTiers.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -291,6 +293,59 @@ std::string ProInsightsView::ChallengeNote(const ProChallengeState& state) {
     }
 }
 
+void ProInsightsView::SetRoadmap(const ProEngine::RoadmapReport& report, int playlistId) {
+    m_roadmapPlaylist = playlistId >= 0 ? std::to_string(playlistId) : "";
+    m_roadmapTitle.clear();
+    m_roadmapStatus.clear();
+    m_roadmapCommunity.clear();
+    m_roadmapTargets.clear();
+    m_roadmapTarget.clear();
+    m_roadmapFocus.clear();
+    m_roadmapEmpty = report.locked ? "" : report.emptyReason;
+    if (!report.locked) {
+        m_roadmapTitle = report.targetTier > 0 ? "Road to " + report.targetRank : "Road to your next rank";
+        if (!report.mmr) {
+            m_roadmapStatus = "No rating saved for this playlist yet.";
+        } else {
+            m_roadmapStatus = std::format("{} · {} MMR", report.currentRank, *report.mmr);
+            if (report.toTarget && *report.toTarget > 0)
+                m_roadmapStatus += std::format(" · {} MMR to {} ({})", *report.toTarget, report.targetRank, *report.targetMmr);
+            else if (report.toTarget)
+                m_roadmapStatus += std::format(" · At or above where {} starts ({})", report.targetRank, *report.targetMmr);
+        }
+        if (report.targetTier > 0)
+            m_roadmapCommunity = std::format("Comparison with {} players: collecting data. It appears once enough players at that rank share match summaries.",
+                                             report.targetRank);
+        // Group starts from Silver I up to Supersonic Legend.
+        for (int tier = 4; tier <= 22; tier += 3)
+            if (tier > report.currentTier) m_roadmapTargets.push_back({std::to_string(tier), RankTiers::RankTierName(tier, -1)});
+        if (report.savedTarget) m_roadmapTargets.push_back({"0", "Suggested"});
+        m_roadmapTarget = std::to_string(report.targetTier);
+        for (const auto& f : report.focus)
+            m_roadmapFocus.push_back({f.metric, f.label, f.where, f.split, f.trend, f.recurring, f.practice});
+    }
+    Dirty("roadmap_playlist");
+    Dirty("roadmap_title");
+    Dirty("roadmap_status");
+    Dirty("roadmap_empty");
+    Dirty("roadmap_community");
+    Dirty("roadmap_targets");
+    Dirty("roadmap_target");
+    Dirty("roadmap_focus");
+}
+
+bool ProInsightsView::SelectRoadmapPlaylist(const std::string& id) {
+    if (id == m_roadmapPlaylist) return false;
+    if (std::none_of(m_roadmapPlaylists.begin(), m_roadmapPlaylists.end(), [&](const auto& o) { return o.id == id; })) return false;
+    m_roadmapPlaylist = id;
+    Dirty("roadmap_playlist");
+    return true;
+}
+
+int ProInsightsView::SelectedRoadmapPlaylist() const {
+    return m_roadmapPlaylist.empty() ? -1 : std::stoi(m_roadmapPlaylist);
+}
+
 const ProProgress::Challenge* ProInsightsView::PastChallenge(int index) const {
     return index >= 0 && index < static_cast<int>(m_pastChallenges.size()) ? &m_pastChallenges[index] : nullptr;
 }
@@ -372,6 +427,16 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("index", &ProChallengeRow::index);
     }
     c.RegisterArray<std::vector<ProChallengeRow>>();
+    if (auto s = c.RegisterStruct<ProRoadmapRow>()) {
+        s.RegisterMember("metric", &ProRoadmapRow::metric);
+        s.RegisterMember("label", &ProRoadmapRow::label);
+        s.RegisterMember("where", &ProRoadmapRow::where);
+        s.RegisterMember("split", &ProRoadmapRow::split);
+        s.RegisterMember("trend", &ProRoadmapRow::trend);
+        s.RegisterMember("recurring", &ProRoadmapRow::recurring);
+        s.RegisterMember("practice", &ProRoadmapRow::practice);
+    }
+    c.RegisterArray<std::vector<ProRoadmapRow>>();
     if (auto s = c.RegisterStruct<ProCoachNote>()) {
         s.RegisterMember("headline", &ProCoachNote::headline);
         s.RegisterMember("detail", &ProCoachNote::detail);
@@ -454,6 +519,15 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("challenge", &m_challenge);
     c.Bind("challenge_past", &m_challengeRows);
     c.Bind("challenge_message", &m_challengeMessage);
+    c.Bind("roadmap_playlists", &m_roadmapPlaylists);
+    c.Bind("roadmap_playlist", &m_roadmapPlaylist);
+    c.Bind("roadmap_title", &m_roadmapTitle);
+    c.Bind("roadmap_status", &m_roadmapStatus);
+    c.Bind("roadmap_empty", &m_roadmapEmpty);
+    c.Bind("roadmap_community", &m_roadmapCommunity);
+    c.Bind("roadmap_targets", &m_roadmapTargets);
+    c.Bind("roadmap_target", &m_roadmapTarget);
+    c.Bind("roadmap_focus", &m_roadmapFocus);
     c.Bind("pro_trend_metrics", &m_trendMetrics);
     c.Bind("pro_trend_metric", &m_trendMetric);
     c.Bind("pro_trend_playlists", &m_trendPlaylists);
@@ -500,6 +574,7 @@ bool ProInsightsView::SetMode(Mode mode) {
                                                                    : "hidden";
     m_lockedMessage.clear();
     SetChallenges(std::nullopt, {}, {}, "");
+    SetRoadmap({}, -1);
     if (mode == Mode::Preview) {
         const std::map<int, std::string> names = {{11, "Doubles"}, {13, "Standard"}};
         m_coachPlaylists = {{"11", "Doubles"}};

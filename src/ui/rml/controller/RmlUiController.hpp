@@ -416,6 +416,8 @@ class RmlUiController final : public Rml::EventListener {
         bool cancel = false;
     };
     std::optional<ProChallengeCommand> m_proChallengeCommand;
+    // Saved for the selected roadmap playlist on the next Pro job; 0 clears the goal.
+    std::optional<int> m_proRankGoalTier;
     int m_proChallengeRevision = 0;
     void RefreshChallengeNote();
     std::optional<uint64_t> m_challengeNoteSequence;

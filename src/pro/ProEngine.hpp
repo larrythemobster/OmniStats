@@ -231,6 +231,7 @@ namespace ProEngine {
         std::optional<int> mmr;
         std::string currentRank, targetRank;
         int currentTier = 0, targetTier = 0, suggestedTier = 0;
+        bool savedTarget = false;
         std::optional<int> targetMmr, toTarget;
         int matches = 0;
         std::vector<RoadmapFocus> focus;

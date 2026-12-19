@@ -26,6 +26,7 @@ namespace {
     // Recurring findings score up to 10 earlier sessions, each against its own previous 30 days.
     constexpr int64_t kEarlierSeconds = 150 * 86400;
     constexpr int kSavedReports = 30;
+    constexpr int64_t kRoadmapSeconds = 90 * 86400;
 
     std::vector<ProEngine::Match> History(Connection& db, const std::string& account, const AnalyticsWindow& window) {
         auto rows = HistoryRepository::GetAnalysisHistory(db, account, window);
@@ -204,6 +205,37 @@ bool ProInputs::CancelChallenge(DatabaseManager& db, const std::string& primaryI
     if (!db.m_db.IsOpen()) return false;
     const auto active = ProProgressRepository::GetActiveChallenge(db.m_db, primaryId);
     return active && ProProgressRepository::FinishChallenge(db.m_db, active->id, ProProgress::ChallengeStatus::Cancelled, std::time(nullptr));
+}
+
+ProEngine::RoadmapInput ProInputs::Roadmap(DatabaseManager& db, const std::string& primaryId, int playlistId,
+                                           const std::vector<ProEngine::Match>& matches) {
+    ProEngine::RoadmapInput input{.primaryId = primaryId, .playlistId = playlistId, .nowUnix = std::time(nullptr)};
+    for (const auto& m : matches)
+        if (m.row.playlistId == playlistId) input.matches.push_back(m);
+    auto read = db.ReadConnection();
+    if (const auto goal = ProProgressRepository::GetRankGoal(read.Get(), primaryId, playlistId)) input.targetTier = goal->targetTier;
+    input.saved = ProProgressRepository::ListCoachingReports(read.Get(), primaryId, playlistId, kSavedReports);
+    return input;
+}
+
+int ProInputs::DefaultRoadmapPlaylist(const std::vector<ProEngine::Match>& matches) {
+    constexpr int kRoadmapPlaylists[] = {10, 11, 13};
+    const int64_t since = std::time(nullptr) - kRoadmapSeconds;
+    std::map<int, int> counts;
+    for (const auto& m : matches)
+        if (m.row.timestampUnix >= since && std::ranges::find(kRoadmapPlaylists, m.row.playlistId) != std::end(kRoadmapPlaylists))
+            ++counts[m.row.playlistId];
+    int best = 11, most = 0;
+    for (const auto& [id, count] : counts)
+        if (count > most) best = id, most = count;
+    return best;
+}
+
+bool ProInputs::SetRankGoal(DatabaseManager& db, const std::string& primaryId, int playlistId, int targetTier) {
+    auto lock = db.LockWriter();
+    if (!db.m_db.IsOpen()) return false;
+    if (targetTier <= 0) return ProProgressRepository::ClearRankGoal(db.m_db, primaryId, playlistId);
+    return ProProgressRepository::SetRankGoal(db.m_db, {.account = primaryId, .playlistId = playlistId, .targetTier = targetTier, .updatedAtUnix = static_cast<int64_t>(std::time(nullptr))});
 }
 
 std::vector<ProChallengeState> ProInputs::PastChallenges(DatabaseManager& db, const std::string& primaryId, int limit) {
