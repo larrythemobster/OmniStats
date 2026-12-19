@@ -583,6 +583,7 @@ bool ProInsightsView::SetMode(Mode mode) {
         SetTrends(ProEngine::Samples::Trends());
         SetDuo(ProEngine::Samples::Duo(), names);
         SetWrapped(ProEngine::Samples::Wrapped(), names);
+        SetRoadmap(ProEngine::Samples::Roadmap(), 11);
     } else {
         SetCoach({.locked = false});
         SetCoachPlaylists({}, "");

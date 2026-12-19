@@ -1051,6 +1051,18 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr; }));
     }
     capture("coach");
+    if (!entitlement.IsPro()) {
+        auto* roadmap = find(".roadmap");
+        ASSERT_NE(roadmap, nullptr);
+        EXPECT_NE(roadmap->GetInnerRML().find("Road to Grand Champion I"), std::string::npos);
+        EXPECT_NE(roadmap->GetInnerRML().find("Preview with sample data"), std::string::npos);
+        for (const char* action : {"[data-action='roadmap-target']", "[data-action='roadmap-playlist']", "[data-action='challenge-start']"}) {
+            auto* button = roadmap->QuerySelector(action);
+            EXPECT_TRUE(!button || !button->IsVisible(true)) << action;
+        }
+        showSection(".roadmap");
+        capture("roadmap");
+    }
     if (entitlement.IsPro()) {
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* active = find(".coach-challenge");

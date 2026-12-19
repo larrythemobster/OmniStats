@@ -262,5 +262,6 @@ namespace ProEngine {
         ProTrendsReport Trends();
         DuoReport Duo();
         WrappedFull Wrapped();
+        RoadmapReport Roadmap();
     }
 }

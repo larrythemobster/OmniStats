@@ -485,12 +485,12 @@
                     <div class="label">{{p.detail}}</div>
                 </div>
                 <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
-                <div class="roadmap" data-if="pro_mode == 'pro' && roadmap_title != ''">
-                    <div class="coach-section-title">{{roadmap_title}}</div>
-                    <div class="row gap-sm view-filters">
+                <div class="roadmap" data-if="pro_mode != 'hidden' && roadmap_title != ''">
+                    <div class="coach-section-title">{{roadmap_title}} <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span></div>
+                    <div class="row gap-sm view-filters" data-if="pro_mode == 'pro'">
                         <button class="tab-button pill" data-for="pl : roadmap_playlists" data-action="roadmap-playlist" data-attr-data-playlist="pl.id" data-class-active="roadmap_playlist == pl.id">{{pl.label}}</button>
                     </div>
-                    <div class="row gap-sm view-filters" data-if="roadmap_targets.size > 0">
+                    <div class="row gap-sm view-filters" data-if="pro_mode == 'pro' && roadmap_targets.size > 0">
                         <button class="tab-button pill" data-for="t : roadmap_targets" data-action="roadmap-target" data-attr-data-tier="t.id" data-class-active="roadmap_target == t.id">{{t.label}}</button>
                     </div>
                     <div class="label roadmap-status">{{roadmap_status}}</div>
@@ -501,7 +501,7 @@
                         <div class="label" data-if="f.trend != ''">{{f.trend}}</div>
                         <div class="coach-recurring" data-if="f.recurring != ''">{{f.recurring}}</div>
                         <div class="coach-practice" data-if="f.practice != ''"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
-                        <div class="row gap-sm coach-actions" data-if="!challenge_active">
+                        <div class="row gap-sm coach-actions" data-if="pro_mode == 'pro' && !challenge_active">
                             <button class="ghost compact" data-action="challenge-start" data-attr-data-finding="f.metric" data-attr-data-playlist="roadmap_playlist" data-games="5">5-game challenge</button>
                             <button class="ghost compact" data-action="challenge-start" data-attr-data-finding="f.metric" data-attr-data-playlist="roadmap_playlist" data-games="10">10-game challenge</button>
                         </div>

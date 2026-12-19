@@ -2175,6 +2175,7 @@ body.view-document { pointer-events: none; }
 .coach-actions { margin-top: 8dp; }
 .roadmap-status { margin: 4dp 0; }
 .roadmap-community { margin-top: 8dp; }
+.roadmap .pro-preview-label { margin-left: 8dp; }
 .coach-section-title { display: block; margin: 16dp 0 8dp; color: #a6b3bf; font-size: 11dp; font-weight: 700; letter-spacing: 0.3dp; }
 .coach-recurring { display: block; margin-top: 4dp; color: #ffb454; font-size: 11dp; font-weight: 700; }
 .coach-status { color: #c3cad6; margin-right: 8dp; }

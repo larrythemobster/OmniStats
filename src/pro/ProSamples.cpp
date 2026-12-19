@@ -83,4 +83,26 @@ namespace ProEngine::Samples {
                             "", 2.8f, 2.0f, 149, FindingKind::Strength, 148}};
         return report;
     }
+
+    RoadmapReport Roadmap() {
+        RoadmapReport report{.locked = false,
+                             .mmr = 1262,
+                             .currentRank = "Champion II Div III",
+                             .targetRank = "Grand Champion I",
+                             .currentTier = 17,
+                             .targetTier = 19,
+                             .suggestedTier = 19,
+                             .targetMmr = 1435,
+                             .toTarget = 173,
+                             .matches = 72};
+        report.focus = {
+            {"own_third", "Touches in your own third", "Your average: 38% over 72 games.", "Losses: 43% (31 games). Wins: 34% (41 games).",
+             "Last 10 games: 36% (before: 39%).", "Coach flagged this in 4 of your last 8 saved sessions.",
+             "Practice ten defensive clears to the side wall instead of the middle.", 38, 34, 43, 72, 41, 31, 4},
+            {"zero_boost", "Time on zero boost", "Your average: 14% over 72 games.", "Losses: 17% (31 games). Wins: 12% (41 games).",
+             "Last 10 games: 12% (before: 15%).", "", "Play one casual game using only small pads on the way back to net.", 14, 12, 17, 72, 41, 31, 0},
+            {"kickoff_possession", "Kickoff possession", "Your average: 48% over 70 games.", "Losses: 42% (30 games). Wins: 52% (40 games).",
+             "Last 10 games: 50% (before: 48%).", "", "Drill one kickoff per spawn in free play. Land facing the ball after the flip.", 48, 52, 42, 70, 40, 30, 0}};
+        return report;
+    }
 }
