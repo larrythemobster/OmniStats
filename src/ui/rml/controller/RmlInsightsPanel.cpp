@@ -212,6 +212,31 @@ void RmlUiController::RefreshProStatus() {
     if (m_insights.IsVisible()) RefreshPro(true);
 }
 
+void RmlUiController::RefreshChallengeNote() {
+    const auto& live = *m_snap.live;
+    if (!m_challengeNoteSequence) m_challengeNoteSequence = live.summarySequence;
+    if (live.summarySequence != *m_challengeNoteSequence && !m_challengeNote.valid()) {
+        m_challengeNoteSequence = live.summarySequence;
+        const auto entitlement = m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{};
+        const std::string account = EffectivePrimaryId();
+        if (m_dbManager && !account.empty() && ProInsightsView::ModeFor(entitlement, ProEngine::Available()) == ProInsightsView::Mode::Pro) {
+            auto promise = std::make_shared<std::promise<std::string>>();
+            m_challengeNote = promise->get_future();
+            m_dbManager->AsyncAfterQueuedSaves([db = m_dbManager.get(), account, promise] {
+                const auto state = ProInputs::SyncChallenge(*db, account);
+                promise->set_value(state ? ProInsightsView::ChallengeNote(*state) : std::string{});
+            });
+        }
+    }
+    // Held until the player is out of the match.
+    if (!m_challengeNote.valid() || live.inMatch || m_challengeNote.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    try {
+        if (auto note = m_challengeNote.get(); !note.empty()) ShowToast(std::move(note));
+    } catch (const std::future_error&) {
+        // The queue dropped the job during shutdown.
+    }
+}
+
 void RmlUiController::OpenProPricing() {
     std::string url = m_remoteConfig ? m_remoteConfig->GetSnapshot().pro.pricing_url : std::string{};
     if (url.empty()) url = kDefaultPricingUrl;

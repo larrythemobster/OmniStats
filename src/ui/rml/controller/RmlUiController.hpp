@@ -417,6 +417,9 @@ class RmlUiController final : public Rml::EventListener {
     };
     std::optional<ProChallengeCommand> m_proChallengeCommand;
     int m_proChallengeRevision = 0;
+    void RefreshChallengeNote();
+    std::optional<uint64_t> m_challengeNoteSequence;
+    std::future<std::string> m_challengeNote;
     int64_t m_proStatusChecked = -1;
     int64_t m_proCompareAtMs = 0;
     void RefreshComparison(const EntitlementSnapshot& entitlement);

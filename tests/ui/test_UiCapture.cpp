@@ -1058,6 +1058,29 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         }));
         showSection(".challenge-past");
         capture("coach-challenges");
+        conn.Execute(R"(
+            INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+            VALUES (300,datetime(1700206400,'unixepoch'),'DFH Stadium',1,'challenge-next',11,'2v2',2,1);
+            INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES (300,'Steam|capture_self','Local',0);
+            INSERT INTO MatchAnalytics(match_id,format_version,data) VALUES (300,1,
+                '{"v":1,"playSeconds":300,"players":[{"id":"Steam|capture_self","team":0,"car":{"sampledSeconds":300,"zeroBoostSeconds":30}}]}');
+        )");
+        const auto toast = [&] {
+            auto* element = find(".toast");
+            return element ? std::string(element->GetInnerRML().c_str()) : std::string{};
+        };
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+            match.inMatch = true;
+            ++match.summarySequence;
+        });
+        for (int i = 0; i < 10; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            EXPECT_EQ(toast().find("Challenge"), std::string::npos);
+        }
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = false; });
+        ASSERT_TRUE(WaitForTestCondition([&] { return toast().find("Challenge: 6 of 10 games, averaging 13% (target 12% or less).") != std::string::npos; }))
+            << toast();
+        capture("challenge-note");
         find("[data-action='challenge-cancel']")->DispatchEvent("click", {});
         ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-challenge") == nullptr && find("[data-action='challenge-retry']") != nullptr; }));
         find("[data-action='challenge-retry']")->DispatchEvent("click", {});

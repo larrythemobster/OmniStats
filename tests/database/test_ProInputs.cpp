@@ -187,6 +187,7 @@ namespace {
         EXPECT_EQ(state->progress.status, ProProgress::ChallengeStatus::Active);
         EXPECT_EQ(state->progress.played, 1);
         EXPECT_EQ(state->progress.remaining, 4);
+        EXPECT_EQ(state->recorded, 1);
         EXPECT_TRUE(ProInputs::SyncChallenge(db, "Steam|mate") == std::nullopt);
 
         AddMatch(22, 1700001200, 11, true, "[300,0]");
@@ -203,6 +204,7 @@ namespace {
         EXPECT_EQ(state->matches[1].matchId, 24);
         EXPECT_FALSE(state->matches[1].met);
         EXPECT_EQ(state->matches[4].matchId, 27);
+        EXPECT_EQ(state->recorded, 4);
         EXPECT_EQ(state->progress.status, ProProgress::ChallengeStatus::Failed);
         EXPECT_EQ(state->challenge.status, ProProgress::ChallengeStatus::Failed);
         EXPECT_TRUE(state->challenge.endedAtUnix);

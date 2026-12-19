@@ -190,6 +190,19 @@ namespace {
         EXPECT_EQ(view.CompareMode(), "hidden");
     }
 
+    TEST(ProInsightsView, ChallengeNoteOnlyAfterNewGames) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        ProChallengeState state{.challenge = {.id = 3, .metric = "zero_boost", .target = 8, .baseline = 11, .games = 5}};
+        state.progress = {.played = 3, .met = 2, .remaining = 2, .average = 9.4f};
+        EXPECT_EQ(ProInsightsView::ChallengeNote(state), "");
+        state.recorded = 1;
+        EXPECT_EQ(ProInsightsView::ChallengeNote(state), "Challenge: 3 of 5 games, averaging 9% (target 8% or less).");
+        state.progress = {.played = 5, .met = 4, .average = 7.2f, .status = ProProgress::ChallengeStatus::Completed};
+        EXPECT_EQ(ProInsightsView::ChallengeNote(state), "Challenge completed: you averaged 7% over 5 games (target 8% or less).");
+        state.progress.status = ProProgress::ChallengeStatus::Failed;
+        EXPECT_NE(ProInsightsView::ChallengeNote(state).find("Challenge missed"), std::string::npos);
+    }
+
     TEST(ProInsightsView, CoachPlaylistMustBeOffered) {
         ProInsightsView view;
         view.SetCoachPlaylists({{"11", "Doubles"}, {"13", "Standard"}}, "13");

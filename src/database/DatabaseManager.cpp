@@ -278,6 +278,10 @@ void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<S
     }
 }
 
+void DatabaseManager::AsyncAfterQueuedSaves(std::function<void()> job) {
+    (void)m_jobQueue.Enqueue(std::move(job), DbJobPriority::Normal);
+}
+
 bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
     auto lock = LockWriter();
     if (!m_db.IsOpen() || !repository::MatchRepository::ApplyRatingSpan(m_db, span)) return false;

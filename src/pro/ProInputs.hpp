@@ -9,6 +9,8 @@ struct ProChallengeState {
     ProProgress::Challenge challenge;
     std::vector<ProProgress::ChallengeMatch> matches;
     ProEngine::ChallengeProgress progress;
+    // Games this sync added.
+    int recorded = 0;
 };
 
 // Run on a background task.

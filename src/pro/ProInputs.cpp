@@ -169,7 +169,7 @@ std::optional<ProChallengeState> ProInputs::SyncChallenge(DatabaseManager& db, c
     // Oldest first, so the first measured games fill the challenge.
     for (const auto& match : played)
         if (const auto scored = ProEngine::ScoreChallengeMatch(state.challenge, match, primaryId, now))
-            ProProgressRepository::RecordChallengeMatch(db.m_db, *scored);
+            state.recorded += ProProgressRepository::RecordChallengeMatch(db.m_db, *scored);
     state.matches = ProProgressRepository::ListChallengeMatches(db.m_db, state.challenge.id);
     state.progress = ProEngine::EvaluateChallenge(state.challenge, state.matches);
     if (state.progress.status != ProProgress::ChallengeStatus::Active &&

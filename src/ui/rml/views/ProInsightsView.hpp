@@ -145,6 +145,8 @@ class ProInsightsView {
     void SetChallenges(const std::optional<ProChallengeState>& current, const std::vector<ProChallengeState>& past,
                        const std::map<int, std::string>& playlistNames, const std::string& message);
     const ProProgress::Challenge* PastChallenge(int index) const;
+    // Post-match toast text; empty when the sync added no games.
+    static std::string ChallengeNote(const ProChallengeState& state);
     void SetComparison(const ProComparisonInput& input);
     const std::vector<ProCompareRow>& CompareRows() const {
         return m_compareRows;

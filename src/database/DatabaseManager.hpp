@@ -98,6 +98,8 @@ class DatabaseManager {
 
     void SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
     void AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill = SessionBackfillContext{});
+    // Runs on the database queue after any match saves already queued.
+    void AsyncAfterQueuedSaves(std::function<void()> job);
     bool ApplyRatingSpan(std::span<const MatchRatingWrite> span);
     void AsyncApplyRatingSpan(std::vector<MatchRatingWrite> span);
     std::vector<RestorableRatingMatch> LoadOpenRatingWork();

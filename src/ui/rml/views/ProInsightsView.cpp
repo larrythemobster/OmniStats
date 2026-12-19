@@ -273,6 +273,24 @@ void ProInsightsView::SetChallenges(const std::optional<ProChallengeState>& curr
     Dirty("challenge_message");
 }
 
+std::string ProInsightsView::ChallengeNote(const ProChallengeState& state) {
+    if (state.recorded == 0 || !state.progress.average) return {};
+    const auto& c = state.challenge;
+    const auto& p = state.progress;
+    const auto metric = ProEngine::FindChallengeMetric(c.metric);
+    const bool share = metric && metric->share;
+    const auto target = std::format("target {} or {}", ChallengeValue(share, c.target), c.higherIsBetter ? "more" : "less");
+    const auto average = ChallengeValue(share, *p.average);
+    switch (p.status) {
+    case ProProgress::ChallengeStatus::Completed:
+        return std::format("Challenge completed: you averaged {} over {} games ({}).", average, p.played, target);
+    case ProProgress::ChallengeStatus::Failed:
+        return std::format("Challenge missed: you averaged {} over {} games ({}). Try again from Coach.", average, p.played, target);
+    default:
+        return std::format("Challenge: {} of {} games, averaging {} ({}).", p.played, c.games, average, target);
+    }
+}
+
 const ProProgress::Challenge* ProInsightsView::PastChallenge(int index) const {
     return index >= 0 && index < static_cast<int>(m_pastChallenges.size()) ? &m_pastChallenges[index] : nullptr;
 }
