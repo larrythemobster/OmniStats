@@ -183,11 +183,37 @@ namespace ProEngine {
         std::vector<TrendPoint> months;
     };
 
+    struct ChallengeInput {
+        std::string primaryId, findingId;
+        int playlistId = -1;
+        int games = 5;
+        int64_t nowUnix = 0;
+        // Only same-playlist matches from the 30 days before nowUnix form the baseline.
+        std::vector<Match> history;
+    };
+
+    struct ChallengePlan {
+        std::optional<ProProgress::Challenge> challenge;
+        std::string label, unavailableReason;
+    };
+
+    // Values are in display units: percent for shares, per game otherwise.
+    struct ChallengeProgress {
+        int played = 0, met = 0, remaining = 0;
+        std::optional<float> average;
+        ProProgress::ChallengeStatus status = ProProgress::ChallengeStatus::Active;
+    };
+
     bool Available();
     CoachReport BuildCoachReport(const EntitlementSnapshot&, const CoachInput&);
     ProTrendsReport BuildTrends(const EntitlementSnapshot&, const TrendsInput&);
     DuoReport BuildDuo(const EntitlementSnapshot&, const DuoInput&);
     WrappedFull BuildWrappedFull(const EntitlementSnapshot&, const WrappedInput&);
+    ChallengePlan PlanChallenge(const EntitlementSnapshot&, const ChallengeInput&);
+    // Returns nothing when the match can't count toward the challenge.
+    std::optional<ProProgress::ChallengeMatch> ScoreChallengeMatch(const ProProgress::Challenge&, const Match&,
+                                                                   const std::string& primaryId, int64_t nowUnix);
+    ChallengeProgress EvaluateChallenge(const ProProgress::Challenge&, const std::vector<ProProgress::ChallengeMatch>&);
 
     namespace Samples {
         CoachReport Coach();

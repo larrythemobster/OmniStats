@@ -16,4 +16,13 @@ namespace ProEngine {
     WrappedFull BuildWrappedFull(const EntitlementSnapshot&, const WrappedInput&) {
         return {};
     }
+    ChallengePlan PlanChallenge(const EntitlementSnapshot&, const ChallengeInput&) {
+        return {};
+    }
+    std::optional<ProProgress::ChallengeMatch> ScoreChallengeMatch(const ProProgress::Challenge&, const Match&, const std::string&, int64_t) {
+        return std::nullopt;
+    }
+    ChallengeProgress EvaluateChallenge(const ProProgress::Challenge&, const std::vector<ProProgress::ChallengeMatch>&) {
+        return {};
+    }
 }
