@@ -153,6 +153,59 @@ void ProInputs::SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& i
     ProProgressRepository::SaveCoachingReport(db.m_db, saved);
 }
 
+std::optional<ProChallengeState> ProInputs::SyncChallenge(DatabaseManager& db, const std::string& primaryId) {
+    std::optional<ProProgress::Challenge> active;
+    std::vector<ProEngine::Match> played;
+    {
+        auto read = db.ReadConnection();
+        active = ProProgressRepository::GetActiveChallenge(read.Get(), primaryId);
+        if (!active) return std::nullopt;
+        played = History(read.Get(), primaryId, {active->startedAtUnix + 1, INT64_MAX, active->playlistId});
+    }
+    ProChallengeState state{.challenge = std::move(*active)};
+    const int64_t now = std::time(nullptr);
+    auto lock = db.LockWriter();
+    if (!db.m_db.IsOpen()) return std::nullopt;
+    // Oldest first, so the first measured games fill the challenge.
+    for (const auto& match : played)
+        if (const auto scored = ProEngine::ScoreChallengeMatch(state.challenge, match, primaryId, now))
+            ProProgressRepository::RecordChallengeMatch(db.m_db, *scored);
+    state.matches = ProProgressRepository::ListChallengeMatches(db.m_db, state.challenge.id);
+    state.progress = ProEngine::EvaluateChallenge(state.challenge, state.matches);
+    if (state.progress.status != ProProgress::ChallengeStatus::Active &&
+        ProProgressRepository::FinishChallenge(db.m_db, state.challenge.id, state.progress.status, now)) {
+        state.challenge.status = state.progress.status;
+        state.challenge.endedAtUnix = now;
+    }
+    return state;
+}
+
+ProEngine::ChallengePlan ProInputs::StartChallenge(DatabaseManager& db, const EntitlementSnapshot& entitlement, const std::string& primaryId,
+                                                   const std::string& findingId, int playlistId, int games) {
+    if (const auto current = SyncChallenge(db, primaryId); current && current->challenge.status == ProProgress::ChallengeStatus::Active)
+        return {.unavailableReason = "Finish or cancel your current challenge first."};
+    const int64_t now = std::time(nullptr);
+    ProEngine::ChallengeInput input{.primaryId = primaryId, .findingId = findingId, .playlistId = playlistId, .games = games, .nowUnix = now};
+    {
+        auto read = db.ReadConnection();
+        input.history = History(read.Get(), primaryId, {now - kBaselineSeconds, now, playlistId});
+    }
+    auto plan = ProEngine::PlanChallenge(entitlement, input);
+    if (!plan.challenge) return plan;
+    auto lock = db.LockWriter();
+    const auto id = db.m_db.IsOpen() ? ProProgressRepository::StartChallenge(db.m_db, *plan.challenge) : std::nullopt;
+    if (!id) return {.label = std::move(plan.label), .unavailableReason = "The challenge couldn't be saved."};
+    plan.challenge->id = *id;
+    return plan;
+}
+
+bool ProInputs::CancelChallenge(DatabaseManager& db, const std::string& primaryId) {
+    auto lock = db.LockWriter();
+    if (!db.m_db.IsOpen()) return false;
+    const auto active = ProProgressRepository::GetActiveChallenge(db.m_db, primaryId);
+    return active && ProProgressRepository::FinishChallenge(db.m_db, active->id, ProProgress::ChallengeStatus::Cancelled, std::time(nullptr));
+}
+
 ProEngine::TrendsInput ProInputs::Trends(DatabaseManager& db, const std::string& primaryId) {
     auto read = db.ReadConnection();
     return {primaryId, History(read.Get(), primaryId, {})};

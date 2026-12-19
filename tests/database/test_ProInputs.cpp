@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include "database/DatabaseManager.hpp"
+#include "database/repository/ProProgressRepository.hpp"
 #include "pro/ProInputs.hpp"
 
 #include <algorithm>
+#include <ctime>
 
 namespace {
     constexpr const char* account = "Steam|hero";
@@ -141,5 +143,90 @@ namespace {
         EXPECT_EQ(wrapped.matches.front().row.matchId, 4);
         EXPECT_EQ(wrapped.matches.back().row.matchId, 6);
         EXPECT_TRUE(ProInputs::Wrapped(db, account, 22).matches.empty());
+    }
+
+    class ProChallengeInputsTest : public ProInputsTest {
+      protected:
+        void SetUp() override {
+            if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+            ProInputsTest::SetUp();
+        }
+
+        void AddMatch(int id, int64_t at, int playlist, bool pending, const char* possession) {
+            database::sqlite::Connection connection(db.GetRawDb(), false);
+            database::sqlite::Statement match(connection, R"(
+                INSERT INTO Matches(id,timestamp,match_guid,win,playlist_id,our_score,their_score,result_pending)
+                VALUES (?1,datetime(?2,'unixepoch'),'g'||?1,1,?3,2,1,?4);
+            )");
+            match.Bind(1, id);
+            match.Bind(2, at);
+            match.Bind(3, playlist);
+            match.Bind(4, pending ? 1 : 0);
+            match.Step();
+            database::sqlite::Statement player(connection, "INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES (?1,'Steam|hero','Hero',0);");
+            player.Bind(1, id);
+            player.Step();
+            if (!possession) return;
+            database::sqlite::Statement analytics(connection, "INSERT INTO MatchAnalytics(match_id,format_version,data) VALUES (?1,1,?2);");
+            analytics.Bind(1, id);
+            analytics.Bind(2, std::string(R"({"v":1,"playSeconds":300,"possession":)") + possession + "}");
+            analytics.Step();
+        }
+    };
+
+    TEST_F(ProChallengeInputsTest, RecordsFirstMeasuredGamesThenFinishes) {
+        database::sqlite::Connection connection(db.GetRawDb(), false);
+        const auto id = database::repository::ProProgressRepository::StartChallenge(
+            connection, {.account = account, .playlistId = 11, .metric = "possession", .target = 55, .baseline = 48, .baselineMatches = 30, .higherIsBetter = true, .games = 5, .sourceFinding = "possession", .startedAtUnix = 1700001000});
+        ASSERT_TRUE(id);
+
+        AddMatch(20, 1700001100, 11, false, "[180,120]");
+        AddMatch(21, 1700001150, 11, false, nullptr);
+        auto state = ProInputs::SyncChallenge(db, account);
+        ASSERT_TRUE(state);
+        EXPECT_EQ(state->progress.status, ProProgress::ChallengeStatus::Active);
+        EXPECT_EQ(state->progress.played, 1);
+        EXPECT_EQ(state->progress.remaining, 4);
+        EXPECT_TRUE(ProInputs::SyncChallenge(db, "Steam|mate") == std::nullopt);
+
+        AddMatch(22, 1700001200, 11, true, "[300,0]");
+        AddMatch(23, 1700001250, 13, false, "[300,0]");
+        AddMatch(24, 1700001300, 11, false, "[120,180]");
+        for (int i = 25; i < 28; ++i)
+            AddMatch(i, 1700001300 + (i - 24) * 100, 11, false, "[120,180]");
+        AddMatch(28, 1700001800, 11, false, "[300,0]");
+        state = ProInputs::SyncChallenge(db, account);
+        ASSERT_TRUE(state);
+        ASSERT_EQ(state->matches.size(), 5u);
+        EXPECT_EQ(state->matches[0].matchId, 20);
+        EXPECT_TRUE(state->matches[0].met);
+        EXPECT_EQ(state->matches[1].matchId, 24);
+        EXPECT_FALSE(state->matches[1].met);
+        EXPECT_EQ(state->matches[4].matchId, 27);
+        EXPECT_EQ(state->progress.status, ProProgress::ChallengeStatus::Failed);
+        EXPECT_EQ(state->challenge.status, ProProgress::ChallengeStatus::Failed);
+        EXPECT_TRUE(state->challenge.endedAtUnix);
+        EXPECT_FALSE(ProInputs::SyncChallenge(db, account));
+        EXPECT_FALSE(database::repository::ProProgressRepository::GetActiveChallenge(connection, account));
+    }
+
+    TEST_F(ProChallengeInputsTest, StartNeedsNoActiveChallengeAndEnoughHistory) {
+        const EntitlementSnapshot pro{.state = EntitlementSnapshot::State::Active, .checkedAtUnix = static_cast<int64_t>(std::time(nullptr))};
+        database::sqlite::Connection connection(db.GetRawDb(), false);
+        ASSERT_TRUE(database::repository::ProProgressRepository::StartChallenge(
+            connection, {.account = account, .playlistId = 11, .metric = "zero_boost", .target = 8, .baseline = 10, .games = 5, .startedAtUnix = 1700001000}));
+
+        auto plan = ProInputs::StartChallenge(db, pro, account, "zero_boost", 11, 5);
+        EXPECT_FALSE(plan.challenge);
+        EXPECT_EQ(plan.unavailableReason, "Finish or cancel your current challenge first.");
+
+        EXPECT_TRUE(ProInputs::CancelChallenge(db, account));
+        EXPECT_FALSE(ProInputs::CancelChallenge(db, account));
+        plan = ProInputs::StartChallenge(db, pro, account, "zero_boost", 11, 5);
+        EXPECT_FALSE(plan.challenge);
+        EXPECT_NE(plan.unavailableReason.find("You have 0"), std::string::npos) << plan.unavailableReason;
+        const auto history = database::repository::ProProgressRepository::ListChallenges(connection, account, 10);
+        ASSERT_EQ(history.size(), 1u);
+        EXPECT_EQ(history[0].status, ProProgress::ChallengeStatus::Cancelled);
     }
 }

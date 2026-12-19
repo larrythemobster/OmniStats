@@ -5,6 +5,12 @@
 class DatabaseManager;
 struct SessionRecap;
 
+struct ProChallengeState {
+    ProProgress::Challenge challenge;
+    std::vector<ProProgress::ChallengeMatch> matches;
+    ProEngine::ChallengeProgress progress;
+};
+
 // Run on a background task.
 class ProInputs {
   public:
@@ -14,4 +20,10 @@ class ProInputs {
     static ProEngine::TrendsInput Trends(DatabaseManager& db, const std::string& primaryId);
     static ProEngine::DuoInput Duo(DatabaseManager& db, const std::string& primaryId);
     static ProEngine::WrappedInput Wrapped(DatabaseManager& db, const std::string& primaryId, int season);
+    // Records matches played since the active challenge started and finishes it once all its games are in.
+    // Returns the active challenge, or the one this call finished.
+    static std::optional<ProChallengeState> SyncChallenge(DatabaseManager& db, const std::string& primaryId);
+    static ProEngine::ChallengePlan StartChallenge(DatabaseManager& db, const EntitlementSnapshot& entitlement, const std::string& primaryId,
+                                                   const std::string& findingId, int playlistId, int games);
+    static bool CancelChallenge(DatabaseManager& db, const std::string& primaryId);
 };
