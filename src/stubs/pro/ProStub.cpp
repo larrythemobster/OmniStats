@@ -28,4 +28,7 @@ namespace ProEngine {
     std::optional<ChallengeMetric> FindChallengeMetric(std::string_view) {
         return std::nullopt;
     }
+    RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&) {
+        return {};
+    }
 }

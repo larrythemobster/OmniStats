@@ -205,6 +205,38 @@ namespace ProEngine {
         ProProgress::ChallengeStatus status = ProProgress::ChallengeStatus::Active;
     };
 
+    struct RoadmapInput {
+        std::string primaryId;
+        int playlistId = -1;
+        // The saved goal; the next rank group when empty. Tiers index Bronze I = 1 through Supersonic Legend = 22.
+        std::optional<int> targetTier;
+        int64_t nowUnix = 0;
+        // Only matches in this playlist from the 90 days before nowUnix are compared.
+        std::vector<Match> matches;
+        // Saved Coach reports for this playlist, newest first.
+        std::vector<ProProgress::CoachingReport> saved;
+    };
+
+    // Values are in display units: percent for shares, per game otherwise.
+    struct RoadmapFocus {
+        std::string metric, label;
+        std::string where, split, trend, recurring, practice;
+        float yours = 0, wins = 0, losses = 0;
+        int games = 0, winGames = 0, lossGames = 0, recurringSessions = 0;
+    };
+
+    struct RoadmapReport {
+        static constexpr int MinSplitGames = 8;
+        bool locked = true;
+        std::optional<int> mmr;
+        std::string currentRank, targetRank;
+        int currentTier = 0, targetTier = 0, suggestedTier = 0;
+        std::optional<int> targetMmr, toTarget;
+        int matches = 0;
+        std::vector<RoadmapFocus> focus;
+        std::string emptyReason;
+    };
+
     struct ChallengeMetric {
         std::string id, label;
         bool share = false;
@@ -222,6 +254,7 @@ namespace ProEngine {
     ChallengeProgress EvaluateChallenge(const ProProgress::Challenge&, const std::vector<ProProgress::ChallengeMatch>&);
     // Accepts a challenge metric id or a Coach finding id that can start a challenge.
     std::optional<ChallengeMetric> FindChallengeMetric(std::string_view id);
+    RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&);
 
     namespace Samples {
         CoachReport Coach();
