@@ -86,6 +86,10 @@ namespace {
         p.togetherSamples.firstTouches = 40;
         p.overtimeWins = 2;
         p.overtimeLosses = 1;
+        p.togetherLeads = {.measured = 9, .trailed = 4, .comebacks = 2, .led = 0};
+        p.withoutLeads = {.measured = 20, .trailed = 8, .comebacks = 1, .led = 12, .blownLeads = 5};
+        p.bestWinStreak = 5;
+        p.currentStreak = -2;
         report.duos.push_back({.teammates = {{"Epic|b|0", "Bolt"}}, .playlistId = 11, .wins = 3, .losses = 2});
         view.SetDuo(report, {{11, "Doubles"}});
         ASSERT_EQ(view.Duos().size(), 2u);
@@ -110,6 +114,15 @@ namespace {
         EXPECT_EQ(values["Kickoff first touches"], "25.0% (40 KO)");
         EXPECT_EQ(values["Overtime record"], "2W 1L");
         EXPECT_EQ(values["Time on zero boost"], "-");
+        EXPECT_EQ(values["Comebacks"], "2 of 4 games trailing");
+        EXPECT_EQ(values["Blown leads"], "Never led (9 games)");
+        EXPECT_EQ(values["Win streaks"], "Best 5 · Now L2");
+        std::map<std::string, std::string> without;
+        for (const auto& metric : row.metrics)
+            without[metric.label] = metric.without;
+        EXPECT_EQ(without["Blown leads"], "5 of 12 games leading");
+        for (const auto& metric : view.Duos()[1].metrics)
+            if (metric.label == "Comebacks") EXPECT_EQ(metric.together, "-");
         view.ToggleParty(row.index);
         EXPECT_FALSE(row.expanded);
     }

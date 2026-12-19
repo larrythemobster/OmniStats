@@ -200,6 +200,22 @@ namespace {
         };
         rows.push_back({"Overtime record", record(p.overtimeWins, p.overtimeLosses),
                         p.delta.winRate ? record(p.withoutOvertimeWins, p.withoutOvertimeLosses) : ""});
+        const auto lead = [](int measured, int hits, int games, const char* when, const char* never) {
+            if (measured == 0) return std::string("-");
+            if (games == 0) return std::format("{} ({} games)", never, measured);
+            return std::format("{} of {} games {}", hits, games, when);
+        };
+        const auto& t = p.togetherLeads;
+        const auto& w = p.withoutLeads;
+        const bool compared = p.delta.winRate.has_value();
+        rows.push_back({"Comebacks", lead(t.measured, t.comebacks, t.trailed, "trailing", "Never trailed"),
+                        compared ? lead(w.measured, w.comebacks, w.trailed, "trailing", "Never trailed") : ""});
+        rows.push_back({"Blown leads", lead(t.measured, t.blownLeads, t.led, "leading", "Never led"),
+                        compared ? lead(w.measured, w.blownLeads, w.led, "leading", "Never led") : ""});
+        if (p.wins + p.losses > 0) {
+            const int streak = p.currentStreak;
+            rows.push_back({"Win streaks", std::format("Best {} · Now {}{}", p.bestWinStreak, streak >= 0 ? "W" : "L", std::abs(streak)), ""});
+        }
         return rows;
     }
 

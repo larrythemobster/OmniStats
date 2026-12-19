@@ -149,6 +149,11 @@ namespace ProEngine {
         int possession = 0, zeroBoost = 0, demos = 0, kickoffPossessions = 0, firstTouches = 0;
     };
 
+    // Games with a full goal timeline where the lineup trailed or led at some point.
+    struct LeadRecord {
+        int measured = 0, trailed = 0, comebacks = 0, led = 0, blownLeads = 0;
+    };
+
     struct PartyResult {
         std::vector<Teammate> teammates;
         int playlistId = -1, wins = 0, losses = 0;
@@ -159,6 +164,9 @@ namespace ProEngine {
         int64_t lastPlayedUnix = 0;
         int overtimeWins = 0, overtimeLosses = 0, withoutOvertimeWins = 0, withoutOvertimeLosses = 0;
         PartySamples togetherSamples, withoutSamples;
+        LeadRecord togetherLeads, withoutLeads;
+        // Games together only. currentStreak is positive for wins, negative for losses.
+        int bestWinStreak = 0, currentStreak = 0;
     };
 
     struct DuoReport {

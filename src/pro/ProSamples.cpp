@@ -46,6 +46,14 @@ namespace ProEngine::Samples {
         const Teammate sam{"sample-sam", "Sam"}, pine{"sample-pine", "Pinecone"};
         PartyResult duo{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.59f, .kickoffPossessionRate = 0.54f, .possessionShare = 0.56f, .zeroBoostShare = 0.11f, .demosTaken = 1.2f}, {.winRate = 0.12f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffFirstTouchRate = 0.08f, .kickoffPossessionRate = 0.05f, .possessionShare = 0.04f, .zeroBoostShare = -0.03f, .demosTaken = -0.4f}, "Win rate 65% together vs 53% without.", {.winRate = 0.53f, .goalsFor = 2.8f, .goalsAgainst = 2.7f, .kickoffFirstTouchRate = 0.51f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.52f, .zeroBoostShare = 0.14f, .demosTaken = 1.6f}, 100, 1796083200, 5, 2, 9, 8, {40, 40, 40, 240, 240}, {100, 100, 100, 600, 600}};
         PartyResult trio{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffFirstTouchRate = 0.54f, .kickoffPossessionRate = 0.52f, .possessionShare = 0.53f, .zeroBoostShare = 0.12f, .demosTaken = 1.4f}, {.winRate = 0.071f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffFirstTouchRate = 0.04f, .kickoffPossessionRate = 0.03f, .possessionShare = 0.02f, .zeroBoostShare = -0.01f, .demosTaken = -0.2f}, "Win rate 59% together vs 52% without.", {.winRate = 0.52f, .goalsFor = 2.5f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.50f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.51f, .zeroBoostShare = 0.13f, .demosTaken = 1.6f}, 50, 1795996800, 3, 2, 5, 5, {22, 22, 22, 132, 132}, {50, 50, 50, 300, 300}};
+        duo.togetherLeads = {.measured = 40, .trailed = 17, .comebacks = 8, .led = 29, .blownLeads = 4};
+        duo.withoutLeads = {.measured = 100, .trailed = 52, .comebacks = 15, .led = 63, .blownLeads = 14};
+        duo.bestWinStreak = 6;
+        duo.currentStreak = 3;
+        trio.togetherLeads = {.measured = 22, .trailed = 11, .comebacks = 4, .led = 15, .blownLeads = 3};
+        trio.withoutLeads = {.measured = 50, .trailed = 26, .comebacks = 8, .led = 31, .blownLeads = 7};
+        trio.bestWinStreak = 4;
+        trio.currentStreak = -1;
         return {.locked = false, .duos = {std::move(duo)}, .trios = {std::move(trio)}};
     }
 
