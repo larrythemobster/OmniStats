@@ -324,8 +324,8 @@ div.value { display: block; }
 .overlay-card .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 17dp; white-space: nowrap; }
 .overlay-card .chip-mmr.named-rank { flex-basis: 47%; font-size: 12dp; white-space: normal; overflow-wrap: break-word; }
 .overlay-card .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7dp; row-gap: 2dp; }
-.overlay-card .player-meta .badge, .overlay-card .player-count { border: 0; padding: 0; background-color: transparent; font-size: 11dp; }
-.overlay-card .player-count { font-weight: 400; }
+.overlay-card .player-meta .platform { font-size: 11dp; white-space: nowrap; }
+.overlay-card .player-count { padding: 0; border: 0; background-color: transparent; font-size: 11dp; font-weight: 400; }
 .overlay-card .player-meta .label { font-size: 11dp; white-space: nowrap; }
 .overlay-card .lobby-rank-row .player-name, .overlay-card .lobby-rank-row .player-name .label { font-size: 12dp; }
 .overlay-card .lobby-rank-heading { font-size: 11dp; }
