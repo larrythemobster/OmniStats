@@ -95,13 +95,14 @@ void RmlUiController::RebuildPromptRoot() {
         } else if (m_sharePrompt) {
             SetRootRml("prompt-root",
                        "<div class='prompt-backdrop'><div class='card prompt-card'>"
-                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>See how you compare with your rank?</div></div>"
-                       "<div class='prompt-body'>Share match summaries and Insights shows how your boost, speed and kickoffs stack up against players in the same playlist and rank.</div>"
-                       "<div class='prompt-detail'>Each ranked 1v1, 2v2 and 3v3 match sends numbers only: result, playlist, rank group, boost, speed, touches and kickoffs. "
-                       "No names or other players' IDs. Summaries are deleted after 180 days. You can turn this off any time in Settings &gt; Data.</div>"
-                       "<div class='prompt-detail'>We count views and both answers anonymously. Choosing Not now keeps match sharing off.</div>"
+                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>Share match summaries?</div></div>"
+                       "<div class='prompt-body'>Insights compares your stats with other players in your playlist and rank group.</div>"
+                       "<div class='prompt-detail'>For ranked 1v1, 2v2 and 3v3, OmniStats sends a random install ID, a hashed match ID, the result, playlist, rank group "
+                       "and stats such as boost, speed, touches and kickoffs. No names or other players' IDs.</div>"
+                       "<div class='prompt-detail'>We delete summaries after 180 days. Turn sharing off any time in Settings &gt; Data &amp; privacy.</div>"
+                       "<div class='prompt-detail'>We count views and both answers anonymously.</div>"
                        "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
-                           Button("share-prompt-decline", "Not now", "ghost") + Button("share-prompt-accept", "Share summaries", "primary") +
+                           Button("share-prompt-decline", "Keep sharing off", "ghost") + Button("share-prompt-accept", "Share summaries", "primary") +
                            "</div></div></div>");
         } else {
             SetRootRml("prompt-root", std::string{});
@@ -368,6 +369,7 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         m_renderDirty = true;
         return true;
     } else if (action == "open-rank-settings") {
+        if (m_accounts.IsVisible()) HideAccounts();
         m_settingsPage = SettingsPage::Accounts;
         m_settingsSearch.clear();
         if (m_state) m_state->ui.showMenu = true;

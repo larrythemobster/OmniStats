@@ -82,6 +82,9 @@ class AccountsViewTest : public ::testing::Test {
     Rml::ElementDocument* AccountsDocument(RmlUiController& controller) {
         return controller.m_accounts.Document();
     }
+    Rml::Element* SettingsRoot(RmlUiController& controller) {
+        return controller.Root("settings-root");
+    }
     AccountsView& AccountsModel(RmlUiController& controller) {
         return controller.m_accounts.model;
     }
@@ -543,8 +546,13 @@ TEST_F(AccountsViewTest, NoApiBannerWhenProviderUnavailable) {
     auto* openSettingsBtn = AccountsDocument(controller)->QuerySelector("[data-action='open-rank-settings']");
     ASSERT_NE(openSettingsBtn, nullptr);
     Click(controller, openSettingsBtn);
+    controller.Update(Config::Read(), false);
+    controller.Render();
 
     EXPECT_TRUE(state->ui.showMenu);
+    EXPECT_FALSE(IsAccountsVisible(controller));
+    ASSERT_NE(SettingsRoot(controller), nullptr);
+    EXPECT_NE(SettingsRoot(controller)->QuerySelector("[data-action='accounts-open']"), nullptr);
 
     service->Stop();
 }
