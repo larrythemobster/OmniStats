@@ -21,8 +21,8 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
                          : serverState == -1  ? "Server failed to start. Change the port or regenerate the source key."
                                               : "Starting server...",
                          c.streaming_enabled)
-        << ToggleControl("streaming_hide_names", "Hide player names on all sources",
-                         "Also removes platform labels, including on existing sources.", c.streaming_hide_names)
+        << ToggleControl("streaming_hide_names", "Hide player names in OBS",
+                         "Hides names and platforms on all browser sources. Exports and shared files are unchanged.", c.streaming_hide_names)
         << ActionRow("Second PC, port and source key",
                      (c.streaming_lan ? "Private network when streaming, port " : "This PC only, port ") + port,
                      Button("settings-group:obs-server", serverOpen ? "Hide server settings" : "Server settings", "ghost"));
