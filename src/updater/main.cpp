@@ -12,6 +12,7 @@
 #include "updater/UpdaterProcess.hpp"
 #include "updater/ReleaseManifest.hpp"
 #include "updater/StatsApiRepair.hpp"
+#include "utils/FileHash.hpp"
 #include <shellapi.h>
 #include <softpub.h>
 #include <wintrust.h>
@@ -241,7 +242,62 @@ namespace {
         return quoted;
     }
 
-    bool LaunchSilentMsiUpgrade(const std::string& msiPath, const std::string& targetVersion, const std::string& localVersion) {
+    // MSI replaces the installed updater. A private copy can wait for its exit code without locking the installation.
+    bool PrepareUpdate(DWORD parentPid, const std::string& targetVersion) {
+        if (!parentPid) return false;
+        char executable[MAX_PATH]{};
+        const DWORD length = GetModuleFileNameA(nullptr, executable, MAX_PATH);
+        if (!length || length >= MAX_PATH) return false;
+        const auto dir = UpdaterCommon::GetLocalAppDataDir() + "updates\\";
+        if (!UpdaterCommon::EnsureDirExists(dir)) return false;
+        const auto worker = dir + "OmniStatsUpdateWorker.exe";
+        DeleteFileA(worker.c_str());
+        if (!CopyFileA(executable, worker.c_str(), TRUE)) return false;
+        HANDLE image = CreateFileA(worker.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (image == INVALID_HANDLE_VALUE) return false;
+        const auto expected = CalculateSHA256(executable);
+        const bool matches = !expected.empty() && CalculateSHA256OfHandle(image) == expected;
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE ready = matches ? CreateEventW(&sa, TRUE, FALSE, nullptr) : nullptr;
+        if (!ready) {
+            CloseHandle(image);
+            return false;
+        }
+        std::string args = QuoteCommandLineArg(worker) + " --install-update " + std::to_string(parentPid) +
+                           " --ready-event " + std::to_string(reinterpret_cast<uintptr_t>(ready));
+        if (!targetVersion.empty()) args += " --target-version " + QuoteCommandLineArg(targetVersion);
+        if (!g_serverOverride.empty()) args += " --server " + QuoteCommandLineArg(g_serverOverride);
+        STARTUPINFOA si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        const bool started = CreateProcessA(worker.c_str(), args.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                                            nullptr, dir.c_str(), &si, &pi);
+        CloseHandle(image);
+        bool prepared = false;
+        if (started) {
+            CloseHandle(pi.hThread);
+            const HANDLE handles[]{pi.hProcess, ready};
+            prepared = WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+            CloseHandle(pi.hProcess);
+        }
+        CloseHandle(ready);
+        if (!prepared) DeleteFileA(worker.c_str());
+        return prepared;
+    }
+
+    void RecoverFromFailedInstall() {
+        const auto app = UpdaterCommon::GetLocalAppDataDir() + "OmniStats.exe";
+        STARTUPINFOA si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessA(app.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            MessageBoxW(nullptr, L"Windows Installer couldn't update OmniStats. Reinstall it from omnistats.org.",
+                        L"OmniStats update failed", MB_OK | MB_ICONERROR);
+        }
+    }
+
+    bool LaunchSilentMsiUpgrade(const std::string& msiPath, const std::string& targetVersion, const std::string& localVersion, bool monitor) {
         char systemDir[MAX_PATH];
         const UINT length = GetSystemDirectoryA(systemDir, MAX_PATH);
         if (length == 0 || length >= MAX_PATH) {
@@ -266,14 +322,23 @@ namespace {
             return false;
         }
 
-        std::cout << "[Updater] Windows Installer started. The updater will now exit so MSI can replace it.\n";
         UpdaterCommon::RecordUpdaterEvent("msi_launched", targetVersion, "", localVersion);
         CloseHandle(pi.hThread);
+        // Only the private worker can wait without locking the updater that MSI replaces.
+        if (!monitor) {
+            CloseHandle(pi.hProcess);
+            return true;
+        }
+        DWORD result = ERROR_INSTALL_FAILURE;
+        if (WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &result);
         CloseHandle(pi.hProcess);
-        return true;
+        if (result == ERROR_SUCCESS || result == ERROR_SUCCESS_REBOOT_REQUIRED || result == ERROR_SUCCESS_REBOOT_INITIATED) return true;
+        std::cout << "[Updater] Windows Installer failed: " << result << "\n";
+        UpdaterCommon::RecordUpdaterEvent("msi_launch_failed", targetVersion, "installer_failed", localVersion);
+        return false;
     }
 
-    bool DownloadAndLaunchMsiUpgrade(const std::string& serverUrl, const std::string& targetVersionParam = "") {
+    bool DownloadAndLaunchMsiUpgrade(const std::string& serverUrl, const std::string& targetVersionParam, DWORD parentPid, HANDLE ready) {
         const std::string localVersion = UpdaterCommon::GetInstalledAppVersion();
 
         ReleaseManifest manifest;
@@ -290,6 +355,8 @@ namespace {
         }
 
         const std::string targetVersion = manifest.version;
+        if (ready && (!UpdaterCommon::IsNewerVersion(localVersion, targetVersion) ||
+                      (!targetVersionParam.empty() && targetVersion != targetVersionParam))) return false;
         UpdaterCommon::RecordUpdaterEvent("update_started", targetVersion, "", localVersion);
 
         const std::string appDataDir = UpdaterCommon::GetAppDataDir();
@@ -323,8 +390,14 @@ namespace {
             return false;
         }
 
+        HANDLE package = CreateFileA(msiPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (package == INVALID_HANDLE_VALUE) {
+            UpdaterCommon::RecordUpdaterEvent("download_failed", targetVersion, "local_file", localVersion);
+            return false;
+        }
         const auto verifyRes = UpdaterCommon::VerifyMsiPackage(msiPath, manifest.msi_sha256);
         if (verifyRes != UpdaterCommon::MsiVerifyResult::Ok) {
+            CloseHandle(package);
             DeleteFileA(msiPath.c_str());
             if (verifyRes == UpdaterCommon::MsiVerifyResult::ChecksumMismatch) {
                 UpdaterCommon::RecordUpdaterEvent("checksum_failed", targetVersion, "checksum_mismatch", localVersion);
@@ -334,7 +407,20 @@ namespace {
             return false;
         }
 
-        return LaunchSilentMsiUpgrade(msiPath, targetVersion, localVersion);
+        if (ready) {
+            HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
+            const bool exited = parent && WaitForSingleObject(parent, 0) == WAIT_TIMEOUT && SetEvent(ready) &&
+                                WaitForSingleObject(parent, 60000) == WAIT_OBJECT_0;
+            if (parent) CloseHandle(parent);
+            if (!exited) {
+                CloseHandle(package);
+                return false;
+            }
+        }
+        const bool installed = LaunchSilentMsiUpgrade(msiPath, targetVersion, localVersion, ready != nullptr);
+        CloseHandle(package);
+        if (!installed && ready) RecoverFromFailedInstall();
+        return installed;
     }
 
     bool ShouldRetryStatsRepairElevated(int result) {
@@ -411,6 +497,8 @@ int main(int argc, char* argv[]) {
 
     bool check = false;
     bool installUpdate = false;
+    bool prepareUpdate = false;
+    HANDLE ready = nullptr;
     bool repairDependencies = false;
     bool repairStatsApi = false;
     bool elevatedRepair = false;
@@ -426,8 +514,15 @@ int main(int argc, char* argv[]) {
             g_serverOverride = argv[++i];
         } else if (arg == "--check") {
             check = true;
-        } else if (arg == "--install-update" && i + 1 < argc) {
-            installUpdate = true;
+        } else if (arg == "--ready-event" && i + 1 < argc) {
+            try {
+                ready = reinterpret_cast<HANDLE>(std::stoull(argv[++i]));
+            } catch (...) {
+                return 1;
+            }
+        } else if ((arg == "--prepare-update" || arg == "--install-update") && i + 1 < argc) {
+            prepareUpdate = arg == "--prepare-update";
+            installUpdate = !prepareUpdate;
             try {
                 parentPid = std::stoul(argv[++i]);
             } catch (...) {
@@ -464,6 +559,8 @@ int main(int argc, char* argv[]) {
             targetVersion = argv[++i];
         }
     }
+
+    if (prepareUpdate) return PrepareUpdate(parentPid, targetVersion) ? 0 : 1;
 
     if (repairStatsApi) {
         return RunStatsApiRepair(statsApiPath, statsApiPort, elevatedRepair);
@@ -505,7 +602,7 @@ int main(int argc, char* argv[]) {
     }
 
     if (installUpdate) {
-        if (parentPid != 0) {
+        if (!ready && parentPid != 0) {
             std::cout << "[Updater] Waiting for OmniStats process " << parentPid << " to exit...\n";
             // App shutdown can join an in-flight update check (20 s) after the telemetry shutdown requests.
             if (!UpdaterCommon::WaitForProcessExit(parentPid, 60000)) {
@@ -515,7 +612,8 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        const bool success = DownloadAndLaunchMsiUpgrade(serverUrl, targetVersion);
+        const bool success = DownloadAndLaunchMsiUpgrade(serverUrl, targetVersion, parentPid, ready);
+        if (ready) CloseHandle(ready);
         curl_global_cleanup();
         return success ? 0 : 1;
     }

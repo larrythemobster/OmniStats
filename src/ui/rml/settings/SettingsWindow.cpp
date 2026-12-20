@@ -223,7 +223,7 @@ void RmlUiController::RebuildSettings() {
         }
         const bool failed = m_state->status->updateDownloadFailed.load();
         const bool downloading = m_state->ui.updateDownloading;
-        std::string label = downloading ? (ver.empty() ? "Starting updater..." : "Starting v" + ver + "...")
+        std::string label = downloading ? (ver.empty() ? "Preparing update..." : "Preparing v" + ver + "...")
                             : failed    ? (ver.empty() ? "Retry update" : "Retry update v" + ver)
                                         : (ver.empty() ? "Update available" : "Update to v" + ver);
         out << Button("update-app", label, "primary");

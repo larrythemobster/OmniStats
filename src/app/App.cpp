@@ -62,17 +62,15 @@ int App::Run() {
         m_accountClient->SyncFromConfig();
     }
 
-    ConfigData startupUpdateConf = Config::Read();
-    if (consentedAtStartup && startupUpdateConf.enable_auto_updates && ExternalUpdaterLauncher::RunStartupUpdateCheck()) {
-        std::cout << "[Main] External updater launched for startup update.\n";
-        return 0;
-    }
-
     Config::InitSaver();
     m_saverStarted = true;
 
     ConfigData startupConf = Config::Read();
     m_state = std::make_shared<UiState>(startupConf.last_primary_id);
+    if (consentedAtStartup && startupConf.enable_auto_updates) {
+        ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
+            m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::AutoInstall);
+    }
     m_state->ui.showLifetimeGraph = startupConf.graph_default_lifetime;
 
     // Stats API config check

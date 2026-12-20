@@ -533,7 +533,7 @@ void RmlUiController::RebuildDashboard() {
     if (updateAvailable) {
         std::string updateTooltip;
         if (updateDownloading)
-            updateTooltip = updateVersion.empty() ? "Starting update..." : "Starting update to v" + updateVersion + "...";
+            updateTooltip = updateVersion.empty() ? "Preparing update..." : "Preparing update to v" + updateVersion + "...";
         else if (updateFailed)
             updateTooltip = updateVersion.empty() ? "Update failed - click to retry" : "Update to v" + updateVersion + " failed - click to retry";
         else

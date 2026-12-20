@@ -1,5 +1,6 @@
 #include "ExternalUpdaterLauncher.hpp"
 #include "ui/UiState.hpp"
+#include "core/state/LiveMatchStore.hpp"
 #include "core/config/AppVersion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "utils/ShutdownJoin.hpp"
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <utility>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,6 +34,13 @@ namespace {
         UpToDate,
         Failed
     };
+
+    HANDLE g_preparation = nullptr;
+    std::string g_preparingVersion;
+
+    std::string PendingInstallPath() {
+        return Storage::GetDataDirectory() + "pending-install.txt";
+    }
 
     std::mutex g_updateThreadMutex;
     std::thread g_updateThread;
@@ -147,29 +156,6 @@ namespace {
         return true;
     }
 
-    bool LaunchUpdateForCurrentApp(const std::string& targetVersion = "") {
-        const std::string currentExePath = GetCurrentExecutablePath();
-        if (currentExePath.empty()) {
-            std::cout << "[UpdaterLauncher] Failed to resolve current executable path.\n";
-            if (auto telemetry = s_telemetry.load()) telemetry->RecordUpdaterEvent("update_check_failed", targetVersion, "resolve_exe_failed", AppVersion::Current);
-            return false;
-        }
-
-        // Keep the legacy --update-app command shape so older installed updaters do not
-        // break during the one-time migration to MSI-based updater replacement. New updaters
-        // interpret the same command as an MSI upgrade and ignore the target path.
-        std::string arguments = "--update-app \"" + currentExePath + "\" " +
-                                std::to_string(GetCurrentProcessId());
-        if (!targetVersion.empty()) {
-            arguments += " --target-version " + targetVersion;
-        }
-        if (!LaunchUpdater(arguments)) {
-            if (auto telemetry = s_telemetry.load()) telemetry->RecordUpdaterEvent("update_check_failed", targetVersion, "updater_missing", AppVersion::Current);
-            return false;
-        }
-        return true;
-    }
-
     UpdateCheckResult RunInstalledUpdaterCheck(std::string& latestVersion,
                                                const std::shared_ptr<TelemetryManager>& telemetry,
                                                const BackgroundCheckState* state = nullptr) {
@@ -241,6 +227,7 @@ namespace {
 
     ULONGLONG MinimumIntervalFor(ExternalUpdaterLauncher::BackgroundUpdateCheckReason reason) {
         switch (reason) {
+        case ExternalUpdaterLauncher::BackgroundUpdateCheckReason::AutoInstall:
         case ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial:
             return 0;
         case ExternalUpdaterLauncher::BackgroundUpdateCheckReason::SettingsOpened:
@@ -300,27 +287,6 @@ namespace ExternalUpdaterLauncher {
         return minimumInterval == 0 || lastSuccess == 0 || now - lastSuccess >= minimumInterval;
     }
 
-    bool RunStartupUpdateCheck() {
-        const ULONGLONG now = GetTickCount64();
-        g_lastUpdateCheckAttemptMs.store(now, std::memory_order_relaxed);
-
-        std::string latestVersion;
-        const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion, s_telemetry.load());
-        if (result != UpdateCheckResult::Failed) {
-            g_backgroundCheck->lastSuccessfulCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
-        }
-        if (result != UpdateCheckResult::UpdateAvailable) {
-            return false;
-        }
-
-        if (!LaunchUpdateForCurrentApp(latestVersion)) {
-            ShowUpdaterMissingMessage();
-            return false;
-        }
-
-        return true;
-    }
-
     bool StartBackgroundUpdateCheck(std::shared_ptr<UiStatus> status, BackgroundUpdateCheckReason reason) {
         if (!status) {
             return false;
@@ -340,7 +306,7 @@ namespace ExternalUpdaterLauncher {
         }
         try {
             g_updateThread = std::thread([status = std::move(status), state = g_backgroundCheck,
-                                          telemetry = s_telemetry.load()] {
+                                          telemetry = s_telemetry.load(), reason] {
                 std::string latestVersion;
                 const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion, telemetry, state.get());
 
@@ -357,7 +323,14 @@ namespace ExternalUpdaterLauncher {
                     }
                     status->updateChecked.store(true);
                     if (!updateAvailable) {
+                        DeleteFileA(PendingInstallPath().c_str());
                         status->updateDownloadFailed.store(false);
+                    } else if (reason == BackgroundUpdateCheckReason::AutoInstall) {
+                        if (ReadFirstLine(PendingInstallPath()) == latestVersion) {
+                            status->updateDownloadFailed.store(true);
+                        } else {
+                            status->autoUpdateRequested.store(true);
+                        }
                     }
                 }
 
@@ -379,20 +352,35 @@ namespace ExternalUpdaterLauncher {
         if (std::exchange(state.ui.updateDownloading, true)) return;
         state.status->updateDownloadFailed.store(false);
 
-        std::string targetVersion;
         {
             std::lock_guard<std::mutex> lock(state.status->updateMutex);
-            targetVersion = state.status->updateAvailableVersion;
+            g_preparingVersion = state.status->updateAvailableVersion;
         }
 
-        if (!LaunchUpdateForCurrentApp(targetVersion)) {
+        const std::string args = "--prepare-update " + std::to_string(GetCurrentProcessId()) +
+                                 (g_preparingVersion.empty() ? "" : " --target-version " + g_preparingVersion);
+        if (!LaunchUpdater(args, &g_preparation)) {
             state.ui.updateDownloading = false;
             state.status->updateDownloadFailed.store(true);
             ShowUpdaterMissingMessage();
-            return;
         }
+    }
 
-        state.ui.appExitRequested = true;
+    void PollUpdatePreparation(UiState& state) {
+        if (!g_preparation || WaitForSingleObject(g_preparation, 0) == WAIT_TIMEOUT) return;
+        DWORD code = 0;
+        const bool ready = GetExitCodeProcess(g_preparation, &code) && code == 0;
+        CloseHandle(std::exchange(g_preparation, nullptr));
+        state.ui.updateDownloading = false;
+        if (ready) {
+            if (state.liveMatch->GetSnapshot()->inMatch) return;
+            // A rollback leaves the same release available. Require an explicit retry in that case.
+            if (g_preparingVersion.empty() || Storage::WriteFileAtomically(PendingInstallPath(), g_preparingVersion)) {
+                state.ui.appExitRequested = true;
+                return;
+            }
+        }
+        state.status->updateDownloadFailed.store(true);
     }
 
     bool RepairStatsApiConfig(const std::string& filePath, int expectedPort, std::stop_token stop) {
@@ -415,6 +403,7 @@ namespace ExternalUpdaterLauncher {
 
     void ShutdownBackgroundTasks() {
         JoinBackgroundThread();
+        if (g_preparation) CloseHandle(std::exchange(g_preparation, nullptr));
         s_telemetry.store(nullptr);
     }
 

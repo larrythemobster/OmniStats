@@ -12,6 +12,7 @@ struct UiStatus;
 namespace ExternalUpdaterLauncher {
 
     enum class BackgroundUpdateCheckReason {
+        AutoInstall,
         Initial,
         SettingsOpened,
         Periodic
@@ -33,7 +34,7 @@ namespace ExternalUpdaterLauncher {
     };
 
     void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm);
-    bool RunStartupUpdateCheck();
+    void PollUpdatePreparation(UiState& state);
     bool StartBackgroundUpdateCheck(std::shared_ptr<UiStatus> status,
                                     BackgroundUpdateCheckReason reason = BackgroundUpdateCheckReason::Initial);
     void StartInteractiveUpdate(UiState& state);

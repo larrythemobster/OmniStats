@@ -1,6 +1,7 @@
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include <asio.hpp>
+#include <atomic>
 #include <windows.h>
 #include <chrono>
 #include <filesystem>
@@ -366,6 +367,8 @@ namespace {
             return "http://127.0.0.1:" + std::to_string(port_);
         }
 
+        std::atomic<bool> requestedSignature{false};
+
       private:
         struct Session {
             explicit Session(asio::io_context& io) : socket(io) {}
@@ -387,6 +390,7 @@ namespace {
                                            request >> method >> path;
                                            const bool isManifest = method == "GET" && path.find("/release-manifest.json?") == 0;
                                            const bool isSignature = method == "GET" && path.find("/release-manifest.json.sig?") == 0;
+                                           if (isSignature) requestedSignature = true;
                                            const std::string& body = isManifest ? manifest_ : signature_;
                                            const int status = isManifest ? 200 : isSignature ? signatureStatus_
                                                                                              : 404;
@@ -481,6 +485,25 @@ namespace {
     };
 
 } // namespace
+
+TEST(ExternalUpdaterLauncherTest, RejectsUntrustedPreparationBeforeWaitingForAppExit) {
+    ManifestServer server(kFetchManifest, std::string(crypto_sign_BYTES, 'x'));
+    wchar_t executable[MAX_PATH] = {};
+    ASSERT_NE(GetModuleFileNameW(nullptr, executable, MAX_PATH), 0u);
+    const auto updater = std::filesystem::path(executable).parent_path() / "OmniStatsUpdater.exe";
+    const auto url = server.Url();
+    auto child = StartChild(L"\"" + updater.wstring() + L"\" --prepare-update " + std::to_wstring(GetCurrentProcessId()) +
+                            L" --server " + std::wstring(url.begin(), url.end()));
+    ASSERT_NE(child.hProcess, nullptr);
+    const auto waited = WaitForSingleObject(child.hProcess, 10'000);
+    if (waited != WAIT_OBJECT_0) TerminateProcess(child.hProcess, 1);
+    DWORD result = 0;
+    EXPECT_TRUE(GetExitCodeProcess(child.hProcess, &result));
+    CloseHandle(child.hProcess);
+    EXPECT_EQ(waited, WAIT_OBJECT_0);
+    EXPECT_TRUE(server.requestedSignature);
+    EXPECT_EQ(result, 1u);
+}
 
 TEST(ReleaseManifestTest, FetchPreservesSignedManifestWhitespace) {
     const auto kp = TestKeypair::Deterministic();

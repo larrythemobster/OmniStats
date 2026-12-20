@@ -18,6 +18,7 @@ struct UiStatus {
     std::atomic<int> lastRawControllerButtonPressed{-1};
 
     std::atomic<bool> updateChecked{false};
+    std::atomic<bool> autoUpdateRequested{false};
     std::atomic<bool> updateAvailable{false};
     std::atomic<bool> updateDownloadFailed{false};
     mutable std::mutex updateMutex;

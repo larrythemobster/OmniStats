@@ -32,7 +32,7 @@ std::string RenderReleaseBanners(const std::shared_ptr<UiState>& state, const Re
                                     : (remoteSnap.min_version_message.empty()
                                            ? ("OmniStats v" + remoteSnap.min_supported_version + " or newer is recommended.")
                                            : remoteSnap.min_version_message);
-        const std::string updateLabel = updateDownloading ? "Starting updater..."
+        const std::string updateLabel = updateDownloading ? "Preparing update..."
                                         : updateFailed    ? "Retry update"
                                                           : "Update now";
         out << "<div class='release-banner severity-warning min-version-banner'>"

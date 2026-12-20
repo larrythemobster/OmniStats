@@ -324,6 +324,7 @@ void Overlay::RunLoop() {
     ExternalUpdaterLauncher::PeriodicUpdateCheckPoll updateCheckPoll;
 
     while (!done) {
+        if (m_state->ui.updateDownloading) ExternalUpdaterLauncher::PollUpdatePreparation(*m_state);
         if (m_state->ui.appExitRequested) {
             std::cout << "[Overlay] Exit requested by external updater.\n";
             break;
@@ -354,6 +355,10 @@ void Overlay::RunLoop() {
             const auto handler = std::move(m_consentHandler);
             m_consentHandler = nullptr;
             handler();
+        }
+        if (m_state->status->autoUpdateRequested.load() && m_state->status->autoUpdateRequested.exchange(false) &&
+            updateChecksConsented && m_frameConfig.enable_auto_updates && !m_state->liveMatch->GetSnapshot()->inMatch) {
+            ExternalUpdaterLauncher::StartInteractiveUpdate(*m_state);
         }
         if (updateCheckPoll.Due(GetTickCount64(), updateChecksConsented)) {
             ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
