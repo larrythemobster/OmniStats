@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../database/TempDirectory.hpp"
 
 TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalidation) {
     WarpDevice warp;
@@ -71,6 +72,29 @@ TEST_F(RmlUiControllerStateTest, ManualStatsApiPathAcceptsOnlyStatsApiIniFiles) 
         EXPECT_FALSE(ValidateStatsPath((missingDir / name).string(), normalized, error));
         EXPECT_EQ(error, "File does not exist.") << name;
     }
+}
+
+TEST_F(RmlUiControllerStateTest, LatestStatsApiCheckWinsWhileThePreviousDiscoveryIsPending) {
+    TempDirectory dir;
+    const auto ini = dir.path / "DefaultStatsAPI.ini";
+    ASSERT_TRUE(std::ofstream(ini) << "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=30\nPort=49123\n");
+    auto config = Config::Read();
+    config.rocket_league_stats_api_config_path = ini.string();
+    config.port = 12345;
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    controller.Update(config, true);
+    RunStatsApiCheck(controller, false);
+    EXPECT_FALSE(state->status->statsApiChecked.load());
+    config.port = 49123;
+    controller.Update(config, true);
+    RunStatsApiCheck(controller, false);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(config, false);
+        return state->status->statsApiChecked.load();
+    }));
+    EXPECT_EQ(state->status->statsApiResult.status, StatsApiConfig::Status::Valid);
+    EXPECT_EQ(state->status->statsApiResult.expectedPort, 49123);
 }
 
 TEST_F(RmlUiControllerStateTest, StatsApiRepairRunsOffRenderThreadAndPublishesResult) {

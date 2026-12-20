@@ -18,7 +18,162 @@
 
 using namespace RmlUiDetail;
 
+void RmlUiController::LayoutDrag::BeginPreviewDrag(Rml::Element* block, Rml::Event& event) {
+    auto* map = block->Closest(".layout-map");
+    if (!map || map->GetClientWidth() <= 0 || map->GetClientHeight() <= 0) return;
+
+    m_drag = {};
+    if (map->IsClassSet("game")) {
+        auto* stack = block->GetParentNode();
+        const auto& containers = m_owner.m_config.overlay_layout.containers;
+        auto it = std::ranges::find(containers, Attribute(stack, "data-container"), &OverlayLayout::ContainerConfig::id);
+        if (it == containers.end()) return;
+        m_drag.containerId = it->id;
+        m_drag.element = stack;
+        m_drag.startX = it->x;
+        m_drag.startY = it->y;
+        m_drag.geometry = {it->x, it->y, stack->GetAttribute("data-width", 0.0f), stack->GetAttribute("data-height", 0.0f)};
+        // The map also fits saved stacks beyond the current viewport. Its two
+        // axes scale independently, and the rendered stack size already includes DPI.
+        m_drag.previewCanvas = {map->GetAttribute("data-left", 0.0f), map->GetAttribute("data-top", 0.0f),
+                                map->GetAttribute("data-width", 0.0f), map->GetAttribute("data-height", 0.0f)};
+    } else {
+        m_drag.widget = WidgetFromDom(Attribute(block, "data-card"));
+        m_drag.element = block;
+    }
+    m_drag.kind = DragKind::LayoutPreview;
+    m_drag.previewMap = map;
+    m_drag.startMouseX = event.GetParameter<float>("mouse_x", 0.0f);
+    m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
+}
+
+void RmlUiController::LayoutDrag::SetPreviewPosition(float x, float y) {
+    const auto& canvas = m_drag.previewCanvas;
+    if (x != m_drag.geometry.x) {
+        m_drag.element->SetProperty(Rml::PropertyId::Left, {100.0f * (x - canvas.x) / canvas.w, Rml::Unit::PERCENT});
+        m_drag.geometry.x = x;
+    }
+    if (y != m_drag.geometry.y) {
+        m_drag.element->SetProperty(Rml::PropertyId::Top, {100.0f * (y - canvas.y) / canvas.h, Rml::Unit::PERCENT});
+        m_drag.geometry.y = y;
+    }
+}
+
+void RmlUiController::LayoutDrag::SetPreviewDrop(Rml::Element* target, bool after) {
+    if (target == m_drag.dropTarget && after == m_drag.dropAfter) return;
+    const auto mark = [](Rml::Element* element, bool below, bool active) {
+        if (!element) return;
+        element->SetClass(element->HasAttribute("data-zone") ? "drop-empty" : below ? "drop-after"
+                                                                                    : "drop-before",
+                          active);
+    };
+    mark(m_drag.dropTarget, m_drag.dropAfter, false);
+    m_drag.dropTarget = target;
+    m_drag.dropAfter = after;
+    mark(target, after, true);
+}
+
+void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
+    auto* map = m_drag.previewMap;
+    const float x = event.GetParameter<float>("mouse_x", 0.0f);
+    const float y = event.GetParameter<float>("mouse_y", 0.0f);
+    const float dx = x - m_drag.startMouseX;
+    const float dy = y - m_drag.startMouseY;
+    if (!m_suppressPreviewClick) {
+        if (dx * dx + dy * dy < 9.0f) return;
+        // RmlUi can send click after mouseup, even if the stack followed the pointer.
+        m_suppressPreviewClick = true;
+        map->SetClass("dragging", true);
+        m_drag.element->SetClass("dragging", true);
+        m_owner.m_systemInterface.LockCursor("move");
+    }
+
+    auto* hovered = event.GetTargetElement();
+    Rml::Element* stack = nullptr;
+    while (hovered && hovered != map) {
+        if (hovered->HasAttribute("data-zone")) stack = hovered;
+        hovered = hovered->GetParentNode();
+    }
+    const bool inside = hovered && map->IsPointWithinElement({x, y});
+    if (!m_drag.containerId.empty()) {
+        if (!inside || (dx == 0 && dy == 0)) {
+            SetPreviewPosition(m_drag.startX, m_drag.startY);
+            return;
+        }
+        const float maxX = std::max(0.0f, m_owner.m_width - m_drag.geometry.w);
+        const float maxY = std::max(0.0f, m_owner.m_height - m_drag.geometry.h);
+        SetPreviewPosition(std::clamp(m_drag.startX + dx * m_drag.previewCanvas.w / map->GetClientWidth(), 0.0f, maxX),
+                           std::clamp(m_drag.startY + dy * m_drag.previewCanvas.h / map->GetClientHeight(), 0.0f, maxY));
+        return;
+    }
+
+    if (!inside || !stack) {
+        SetPreviewDrop(nullptr);
+        return;
+    }
+    auto* target = stack->GetFirstChild();
+    if (!target) {
+        SetPreviewDrop(stack);
+        return;
+    }
+    while (target->GetNextSibling() && y > target->GetAbsoluteTop() + target->GetOffsetHeight())
+        target = target->GetNextSibling();
+    const bool after = y > target->GetAbsoluteTop() + target->GetOffsetHeight() * 0.5f;
+    // Adjacent visible cards may have disabled cards between them in the config.
+    // Don't move those hidden cards or write a revision for a visual no-op.
+    if (target == m_drag.element || (after ? target->GetNextSibling() : target->GetPreviousSibling()) == m_drag.element)
+        SetPreviewDrop(nullptr);
+    else
+        SetPreviewDrop(target, after);
+}
+
+void RmlUiController::LayoutDrag::CancelPreviewDrag() {
+    if (m_drag.kind == DragKind::LayoutPreview) FinishPreviewDrag(false);
+}
+
+void RmlUiController::LayoutDrag::FinishPreviewDrag(bool commit) {
+    bool changed = false;
+    if (m_suppressPreviewClick) {
+        m_drag.previewMap->SetClass("dragging", false);
+        m_drag.element->SetClass("dragging", false);
+        m_owner.m_systemInterface.UnlockCursor();
+        if (!m_drag.containerId.empty()) {
+            if (!commit) {
+                SetPreviewPosition(m_drag.startX, m_drag.startY);
+            } else if (m_drag.geometry.x != m_drag.startX || m_drag.geometry.y != m_drag.startY) {
+                Config::Update([&](ConfigData& c) {
+                    auto& containers = c.overlay_layout.containers;
+                    auto it = std::ranges::find(containers, m_drag.containerId, &OverlayLayout::ContainerConfig::id);
+                    if (it == containers.end()) return;
+                    it->x = m_drag.geometry.x;
+                    it->y = m_drag.geometry.y;
+                });
+                m_owner.m_config = Config::Read();
+                changed = true;
+            }
+        } else if (auto* target = m_drag.dropTarget) {
+            if (commit) {
+                auto* stack = target->HasAttribute("data-zone") ? target : target->GetParentNode();
+                const int index = target->GetAttribute("data-order", 0) + (m_drag.dropAfter ? 1 : 0);
+                m_owner.MoveDashboardWidget(m_drag.widget, ZoneFromDom(Attribute(stack, "data-zone")), index);
+                changed = true;
+            }
+            SetPreviewDrop(nullptr);
+        }
+        m_owner.RequestRender();
+    }
+    if (!commit) m_suppressPreviewClick = true;
+    m_drag = {};
+    m_owner.m_pointerPressed = false;
+    if (changed) m_owner.RebuildVisibleUi(false, true);
+}
+
 void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Event& event) {
+    const bool left = event.GetParameter<int>("button", 0) == 0;
+    if (left)
+        m_suppressPreviewClick = false;
+    else if (m_drag.kind == DragKind::LayoutPreview)
+        return;
     for (Rml::Element* cur = target; cur; cur = cur->GetParentNode()) {
         const std::string tag = cur->GetTagName();
         if (tag == "button" || tag == "select" || tag == "option" || tag == "selectvalue" ||
@@ -34,7 +189,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
     }
 
     auto isDragAction = [](const std::string& a) {
-        return a == "dashboard-drag" || a == "graph-resize" || a == "overlay-toolbox-drag" ||
+        return a == "preview-select" || a == "dashboard-drag" || a == "graph-resize" || a == "overlay-toolbox-drag" ||
                a == "overlay-widget-drag" || a == "settings-drag" ||
                a == "overlay-drag" || a == "overlay-resize" ||
                a == "floating-card-drag" || a == "color-field" || a == "color-hue";
@@ -46,7 +201,9 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         actionElement = actionElement->GetParentNode();
         action = Attribute(actionElement, "data-action");
     }
-    if (action == "graph-resize") {
+    if (action == "preview-select") {
+        if (left) BeginPreviewDrag(actionElement, event);
+    } else if (action == "graph-resize") {
         if (!m_owner.m_config.second_monitor_mode || !actionElement->GetParentNode()) return;
         auto* graph = actionElement->GetParentNode()->QuerySelector(".graph-wrap");
         if (!graph) graph = actionElement->GetParentNode()->QuerySelector(".graph-empty");
@@ -183,6 +340,10 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
     m_owner.m_lastPointerX = static_cast<int>(std::lround(event.GetParameter<float>("mouse_x", 0.0f)));
     m_owner.m_lastPointerY = static_cast<int>(std::lround(event.GetParameter<float>("mouse_y", 0.0f)));
     m_owner.m_hasPointerPosition = true;
+    if (m_drag.kind == DragKind::LayoutPreview) {
+        UpdatePreviewDrag(event);
+        return;
+    }
     if (m_drag.kind == DragKind::DashboardGraphResize) {
         const float scale = SanitizedScale(m_owner.m_dpiScale) * SanitizedUiScale(m_owner.m_config.ui_scale);
         const float dy = event.GetParameter<float>("mouse_y", 0.0f) - m_drag.startMouseY;
@@ -424,6 +585,12 @@ void RmlUiController::LayoutDrag::UpdateOverlayDockHover(float mouseX, float mou
 }
 
 void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
+    if (m_drag.kind == DragKind::LayoutPreview) {
+        if (event.GetParameter<int>("button", 0) != 0) return;
+        UpdatePreviewDrag(event);
+        FinishPreviewDrag(true);
+        return;
+    }
     m_owner.m_systemInterface.UnlockCursor();
     const float mouseX = event.GetParameter<float>("mouse_x", 0.0f);
     const float mouseY = event.GetParameter<float>("mouse_y", 0.0f);

@@ -29,7 +29,7 @@ using namespace RmlUiDetail;
 namespace {
     bool SameSettingsElement(Rml::Element* current, Rml::Element* desired) {
         if (current->GetTagName() != desired->GetTagName()) return false;
-        for (const char* key : {"id", "data-setting", "data-action"}) {
+        for (const char* key : {"id", "data-setting", "data-action", "data-preview-key"}) {
             if (current->GetAttribute<Rml::String>(key, "") != desired->GetAttribute<Rml::String>(key, "")) return false;
         }
         return true;
@@ -41,6 +41,9 @@ namespace {
             if (newText && text->GetText() != newText->GetText()) text->SetText(newText->GetText());
             return;
         }
+
+        // A changed preview is replaced as a unit: removing inline styles does not reset old stack geometry.
+        if (desired->HasAttribute("data-preview-key")) return;
 
         if (updateAttributes) {
             Rml::StringList removed;
@@ -103,7 +106,9 @@ namespace {
     }
 }
 
-void RmlUiController::RebuildSettings() {
+void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
+    m_layoutDrag.CancelPreviewDrag();
+    m_lastSettingsHash = settingsHash ? *settingsHash : SettingsHash(false);
     float scrollTop = 0.0f;
     float navScrollTop = 0.0f;
     if (auto* root = Root("settings-root")) {
@@ -362,10 +367,7 @@ void RmlUiController::RebuildSettings() {
         m_rebuildingUi = true;
         m_systemInterface.BeginCursorUpdate();
         UpdateSettingsElement(root, desired.get(), false);
-        if (m_hasPointerPosition && m_context) {
-            m_context->Update();
-            m_context->ProcessMouseMove(m_lastPointerX, m_lastPointerY, 0);
-        }
+        m_pointerReplayPending = true;
         m_systemInterface.EndCursorUpdate();
         m_rebuildingUi = wasRebuilding;
         m_renderDirty = true;

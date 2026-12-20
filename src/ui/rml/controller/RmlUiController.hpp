@@ -84,6 +84,7 @@ class RmlUiController final : public Rml::EventListener {
     void Render();
     bool ShouldRender() const;
     void RequestRender();
+    bool IsDashboardCaption(int x, int y) const;
     bool HasPendingInteractionUpdate() const noexcept {
         return m_interactionUpdatePending;
     }
@@ -127,6 +128,7 @@ class RmlUiController final : public Rml::EventListener {
     using BindCaptureTarget = ::BindCaptureTarget;
 
     enum class DragKind { None,
+                          LayoutPreview,
                           DashboardWidget,
                           DashboardGraphResize,
                           OverlayMove,
@@ -170,6 +172,9 @@ class RmlUiController final : public Rml::EventListener {
         Rml::Element* guideX = nullptr;
         Rml::Element* guideY = nullptr;
         Rml::Element* dropTarget = nullptr;
+        bool dropAfter = false;
+        Rml::Element* previewMap = nullptr;
+        DragSnapRect previewCanvas;
         Rml::Element* dockGuide = nullptr;
         Rml::Element* dockTarget = nullptr;
         std::vector<DragSnapRect> snapRects;
@@ -181,9 +186,16 @@ class RmlUiController final : public Rml::EventListener {
         void HandleMouseDown(Rml::Element* target, Rml::Event& event);
         void HandleMouseMove(Rml::Event& event);
         void HandleMouseUp(Rml::Event& event);
+        void CancelPreviewDrag();
         DragState m_drag;
+        bool m_suppressPreviewClick = false;
 
       private:
+        void BeginPreviewDrag(Rml::Element* block, Rml::Event& event);
+        void UpdatePreviewDrag(Rml::Event& event);
+        void SetPreviewPosition(float x, float y);
+        void SetPreviewDrop(Rml::Element* target, bool after = false);
+        void FinishPreviewDrag(bool commit);
         void UpdateOverlayDockHover(float mouseX, float mouseY, const std::string& excludeId);
         RmlUiController& m_owner;
     };
@@ -237,7 +249,8 @@ class RmlUiController final : public Rml::EventListener {
     void SetElementText(Rml::Element* element, const std::string& text);
     void RebuildOverlay();
     void RebuildDashboard();
-    void RebuildSettings();
+    uint64_t SettingsHash(bool refreshRoster);
+    void RebuildSettings(std::optional<uint64_t> settingsHash = {});
     void RebuildToast();
 
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
@@ -281,6 +294,7 @@ class RmlUiController final : public Rml::EventListener {
     void SelectIdentity(const std::string& primaryId);
 
     void HandleClick(Rml::Element* target);
+    void SetCardEnabled(DashboardLayout::WidgetId widget, bool enabled);
     void HandleChange(Rml::Element* target, Rml::Event& event);
     void HandleInput(Rml::Element* target);
     LayoutDrag m_layoutDrag{*this};
@@ -565,6 +579,9 @@ class RmlUiController final : public Rml::EventListener {
     std::shared_ptr<TelemetryManager> m_telemetry;
 
     BackgroundTaskService m_backgroundTaskService;
+    BackgroundTaskService m_statsApiCheck;
+    uint64_t m_statsApiGeneration = 0;
+    std::optional<bool> m_pendingStatsApiCheck;
     InputCaptureService m_inputCaptureService;
     FontService m_fontService;
 };

@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "ui/config/LayoutPresets.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
@@ -17,38 +18,44 @@ namespace {
     struct LayoutPreview {
         std::ostringstream map;
         int count = 0;
-        void Block(Id id, char groupKey) {
+        void Block(Id id, char groupKey, int order = -1) {
             ++count;
-            map << "<div class='layout-block tooltip-host" << (groupKey == 'A' ? " first" : "") << "' data-card='" << WidgetDomId(id) << "'>"
-                << "<span>" << groupKey << "</span><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
+            map << "<div class='layout-block tooltip-host" << (groupKey == 'A' ? " first" : "")
+                << "' data-action='preview-select' data-card='" << WidgetDomId(id) << "'";
+            if (order >= 0) map << " data-order='" << order << "'";
+            map << "><span>" << groupKey << "</span><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
         }
 
         void Dashboard(const ConfigData& config, const SettingsPages::CardLegend& legend) {
             const auto groupKey = [&](Id id) { return legend.keys[static_cast<size_t>(id)]; };
-            const auto hasZone = [&](Zone zone) {
-                return std::ranges::any_of(config.dashboard_layout.widgets, [&](const auto& item) { return item.zone == zone && groupKey(item.id); });
+            const auto rows = [&](Zone zone) {
+                return std::ranges::count_if(config.dashboard_layout.widgets, [&](const auto& item) { return item.zone == zone && groupKey(item.id); });
             };
-            const auto stack = [&](Zone zone, float percent) {
-                map << "<div class='layout-stack' style='width:" << percent << "%;'>";
+            const auto stack = [&](Zone zone, float width, float height, bool populated) {
+                map << "<div class='layout-stack" << (populated ? "" : " empty") << "' data-zone='" << DashboardLayout::ToConfigString(zone)
+                    << "' style='width:" << width << "%;height:" << height << "%;'>";
                 for (const auto& item : config.dashboard_layout.widgets)
-                    if (item.zone == zone && groupKey(item.id)) Block(item.id, groupKey(item.id));
+                    if (item.zone == zone && groupKey(item.id)) Block(item.id, groupKey(item.id), item.order);
                 map << "</div>";
             };
-            if (hasZone(Zone::Top)) stack(Zone::Top, 100);
-            const bool hasLeft = hasZone(Zone::Left), hasRight = hasZone(Zone::Right);
-            if (hasLeft || hasRight) {
-                const float left = 100 * config.dashboard_layout.leftColumnWeight;
-                map << "<div class='layout-columns'>";
-                if (hasLeft) stack(Zone::Left, hasRight ? left : 100);
-                if (hasRight) stack(Zone::Right, hasLeft ? 100 - left : 100);
-                map << "</div>";
-            }
-            if (hasZone(Zone::Bottom)) stack(Zone::Bottom, 100);
+            // Reserve empty drop targets before a drag so the cards don't shift under the pointer.
+            const auto top = rows(Zone::Top), bottom = rows(Zone::Bottom);
+            const auto left = rows(Zone::Left), right = rows(Zone::Right);
+            const float leftWidth = left && !right ? 90.0f : right && !left ? 10.0f
+                                                                            : 100 * config.dashboard_layout.leftColumnWeight;
+            const auto weight = [](auto items) { return items ? static_cast<float>(items) : 0.5f; };
+            const float unit = 100 / (weight(top) + weight(std::max(left, right)) + weight(bottom));
+            map << "<div class='layout-map desk'>";
+            stack(Zone::Top, 100, weight(top) * unit, top != 0);
+            map << "<div class='layout-columns' style='height:" << weight(std::max(left, right)) * unit << "%;'>";
+            stack(Zone::Left, leftWidth, 100, left != 0);
+            stack(Zone::Right, 100 - leftWidth, 100, right != 0);
+            map << "</div>";
+            stack(Zone::Bottom, 100, weight(bottom) * unit, bottom != 0);
+            map << "</div>";
         }
 
         void Overlay(const ConfigData& config, float width, float height, float dpi, const SettingsPages::CardLegend& legend) {
-            map << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
-                   "<div class='box home'></div><div class='box away'></div></div>";
             struct Stack {
                 const OverlayLayout::ContainerConfig& source;
                 float w, h;
@@ -73,14 +80,43 @@ namespace {
                 bottom = std::max(bottom, stack.y + h);
                 stacks.push_back({stack, w, h});
             }
+            map << "<div class='layout-map game' data-left='" << left << "' data-top='" << top
+                << "' data-width='" << right - left << "' data-height='" << bottom - top << "'>"
+                << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
+                   "<div class='box home'></div><div class='box away'></div></div>";
             const float sx = 100 / (right - left), sy = 100 / (bottom - top);
             for (const auto& [stack, w, h] : stacks) {
-                map << "<div class='layout-stack' style='left:" << (stack.x - left) * sx << "%;top:" << (stack.y - top) * sy
+                map << "<div class='layout-stack" << (stack.y + h > (top + bottom) * 0.5f ? " lower" : "")
+                    << "' data-container='" << Escape(stack.id) << "' data-width='" << w << "' data-height='" << h
+                    << "' style='left:" << (stack.x - left) * sx << "%;top:" << (stack.y - top) * sy
                     << "%;width:" << w * sx << "%;height:" << h * sy << "%;'>";
                 for (auto id : stack.widgets)
                     if (const char key = groupKey(id)) Block(id, key);
                 map << "</div>";
             }
+            map << "</div>";
+        }
+
+        void Caption(std::ostringstream& out, const ConfigData& config, const SettingsPages::CardLegend& legend, bool signedIn) const {
+            const bool dashboard = config.second_monitor_mode;
+            std::ostringstream restore;
+            int hidden = 0;
+            for (size_t i = 0; i < legend.keys.size(); ++i) {
+                const auto id = static_cast<Id>(i);
+                if (legend.keys[i] || (id == Id::Tournaments && (dashboard || !signedIn)) || LayoutPresets::HidesWidget(config, id, dashboard)) continue;
+                ++hidden;
+                restore << "<button data-action='preview-restore' data-card='" << WidgetDomId(id) << "'>Show "
+                        << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</button>";
+            }
+            out << "<div class='layout-caption'><div class='layout-hint setting-help'>"
+                << (count ? "Drag to move. Click to select." : "Open Hidden to show a card.")
+                << "</div><div class='layout-selection'></div>"
+                << "<div class='row wrap gap-sm layout-tools'><div class='setting-name grow layout-count'>" << count << (count == 1 ? " card" : " cards") << "</div>"
+                << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost");
+            if (hidden) out << Button("preview-hidden", "Hidden (" + std::to_string(hidden) + ")");
+            out << "</div>";
+            if (hidden) out << "<div class='layout-restore'>" << restore.view() << "</div>";
+            out << "</div>";
         }
     };
 }
@@ -100,14 +136,14 @@ std::string SettingsPages::RenderGeneral(const ConfigData& config, int width, in
                                                                                             : "Hold " + legend.bindings + " in game.";
     }
     static const std::vector<SelectOption> modes{{"overlay", "In-game overlay"}, {"dashboard", "Second monitor"}};
+    preview.Caption(preview.map, config, legend, signedIn);
+    const auto key = std::hash<std::string_view>{}(preview.map.view());
     std::ostringstream out;
     out << "<div class='quick-setup'><div class='layout-options'>"
         << SelectRow("display_mode", "Display", hint, modes, dashboard ? "dashboard" : "overlay")
         << RenderLayoutPreset(config) << "</div>"
-        << "<div class='layout-preview'><div class='layout-map " << (dashboard ? "desk" : "game") << "'>" << preview.map.view() << "</div>"
-        << "<div class='row layout-caption'><div class='setting-name grow'>" << preview.count << (preview.count == 1 ? " card" : " cards") << "</div>"
-        << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost") << "</div></div></div>"
-        << "<div class='layout-summary'>" << summary.view() << "</div>";
+        << "<div class='layout-preview' data-preview-key='" << key << "'>" << preview.map.view()
+        << "</div></div><div class='layout-summary'>" << summary.view() << "</div>";
     return out.str();
 }
 

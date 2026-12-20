@@ -101,6 +101,52 @@ TEST_F(RmlUiControllerStateTest, RawControllerFallbackOnlyUpdatesSelectedBinding
     EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
+TEST_F(RmlUiControllerStateTest, DashboardControlsTakeClicksAndOpeningSettingsPreservesGraphState) {
+    constexpr int width = 1071, height = 1032;
+    WarpDevice warp;
+    if (!warp.Create(width, height)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& config) { config.second_monitor_mode = true; }, false);
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
+    const auto draw = [&] {
+        controller.Update(Config::Read(), false);
+        controller.Render();
+    };
+    draw();
+    auto* dashboard = DashboardRoot(controller);
+    const auto caption = [&](Rml::Element* element) {
+        const auto center = element->GetAbsoluteOffset() + element->GetBox().GetSize() * 0.5f;
+        return controller.IsDashboardCaption(static_cast<int>(center.x), static_cast<int>(center.y));
+    };
+    auto* title = dashboard->QuerySelector(".brand-title");
+    ASSERT_NE(title, nullptr);
+    EXPECT_TRUE(caption(title));
+    Rml::ElementList controls;
+    dashboard->QuerySelectorAll(controls, ".topbar-actions button");
+    ASSERT_FALSE(controls.empty());
+    for (auto* control : controls)
+        EXPECT_FALSE(caption(control)) << control->GetInnerRML();
+    auto* graph = dashboard->QuerySelector("[data-live-widget='mmr-graph']");
+    ASSERT_NE(graph, nullptr);
+    graph->SetAttribute("data-graph-probe", "active");
+    const auto click = [&](Rml::Element* button) {
+        ASSERT_NE(button, nullptr);
+        const auto point = button->GetAbsoluteOffset() + button->GetBox().GetSize() * 0.5f;
+        auto* context = RmlContext(controller);
+        context->ProcessMouseMove(static_cast<int>(point.x), static_cast<int>(point.y), 0);
+        context->ProcessMouseButtonDown(0, 0);
+        context->ProcessMouseButtonUp(0, 0);
+        draw();
+    };
+    ASSERT_NO_FATAL_FAILURE(click(dashboard->QuerySelector("[data-action='open-settings']")));
+    ASSERT_NE(SettingsRoot(controller)->QuerySelector(".layout-map"), nullptr);
+    EXPECT_NE(dashboard->QuerySelector("[data-graph-probe='active']"), nullptr);
+    ASSERT_NO_FATAL_FAILURE(click(SettingsRoot(controller)->QuerySelector("[data-action='close-settings']")));
+    EXPECT_FALSE(state->ui.showMenu);
+    EXPECT_NE(dashboard->QuerySelector("[data-graph-probe='active']"), nullptr);
+}
+
 TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidateSettings) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";

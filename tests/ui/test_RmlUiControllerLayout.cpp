@@ -667,6 +667,173 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
     EXPECT_FALSE(lobby->IsVisible());
 }
 
+namespace {
+    struct QuickSetupPreview {
+        using Id = DashboardLayout::WidgetId;
+        static constexpr int width = 1600, height = 1000;
+        WarpDevice warp;
+        std::shared_ptr<UiState> state = std::make_shared<UiState>();
+        RmlUiController controller{state, nullptr};
+
+        void Open(bool dashboard) {
+            ASSERT_TRUE(warp.Create(width, height));
+            Config::Update([&](ConfigData& c) {
+                c.ResetLayouts();
+                c.onboarding_checklist_pending = false;
+                c.ui_scale = 1.0f;
+                c.second_monitor_mode = true;
+                EXPECT_TRUE(LayoutPresets::Apply(c, "competitive", width, height));
+                c.overlay_layout.containers = {{.id = "pair", .x = 100, .y = 64, .w = 500, .h = 500, .widgets = {Id::LiveRoster, Id::SessionStats}}};
+                c.overlay_layout.disabledWidgets.clear();
+                c.second_monitor_mode = dashboard;
+            },
+                           false);
+            state->ui.showMenu = true;
+            ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.25f));
+            controller.Update(Config::Read());
+            controller.Render();
+        }
+
+        static Rml::Vector2f Point(Rml::Element* element, float y = 0.5f) {
+            return element->GetAbsoluteOffset() + Rml::Vector2f(element->GetOffsetWidth() * 0.5f, element->GetOffsetHeight() * y);
+        }
+
+        void Gesture(Rml::Element* element, std::optional<Rml::Vector2f> drop = std::nullopt) {
+            ASSERT_NE(element, nullptr);
+            const auto at = [](Rml::Vector2f p) { return MAKELPARAM(static_cast<int>(p.x), static_cast<int>(p.y)); };
+            const LPARAM start = at(Point(element));
+            controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, start);
+            controller.Render();
+            controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, start);
+            if (drop) {
+                controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, at(*drop));
+                controller.Render();
+            }
+            controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, drop ? at(*drop) : start);
+            controller.Update(Config::Read());
+            controller.Render();
+            EXPECT_TRUE(state->ui.showMenu);
+            EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
+        }
+    };
+
+    std::vector<DashboardLayout::WidgetId> SavedColumn(DashboardLayout::Zone zone) {
+        const auto config = Config::Read();
+        std::vector<DashboardLayout::WidgetId> ids;
+        for (const auto& card : config.dashboard_layout.widgets)
+            if (card.zone == zone) ids.push_back(card.id);
+        return ids;
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupReordersDashboardCardsAndMovesBetweenColumns) {
+    using Id = DashboardLayout::WidgetId;
+    using Zone = DashboardLayout::Zone;
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(true));
+    auto* root = SettingsRoot(ui.controller);
+    const auto roster = [&] { return root->QuerySelector(".desk [data-card='live-roster']"); };
+    const auto lobby = [&] { return root->QuerySelector(".desk [data-card='lobby-ranks']"); };
+    const auto session = [&] { return root->QuerySelector(".desk [data-card='session']"); };
+
+    ASSERT_NE(lobby(), nullptr);
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster(), ui.Point(lobby(), 0.75f)));
+    EXPECT_EQ(SavedColumn(Zone::Left), (std::vector{Id::LobbyRanks, Id::LiveRoster}));
+    ASSERT_NE(roster(), nullptr);
+    ASSERT_NE(lobby(), nullptr);
+    EXPECT_GT(roster()->GetAbsoluteTop(), lobby()->GetAbsoluteTop());
+
+    ASSERT_NE(session(), nullptr);
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster(), ui.Point(session(), 0.25f)));
+    EXPECT_EQ(SavedColumn(Zone::Left), (std::vector{Id::LobbyRanks}));
+    EXPECT_EQ(SavedColumn(Zone::Right), (std::vector{Id::RankProgress, Id::LiveRoster, Id::SessionStats, Id::LiveMatchStats}));
+    ASSERT_NE(roster(), nullptr);
+    ASSERT_NE(session(), nullptr);
+    EXPECT_NEAR(roster()->GetAbsoluteLeft(), session()->GetAbsoluteLeft(), 1);
+    EXPECT_LT(roster()->GetAbsoluteTop(), session()->GetAbsoluteTop());
+    EXPECT_EQ(root->QuerySelector("[data-action='preview-hide']"), nullptr);
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupDroppingOnSelfOrOutsideDoesNotMoveOrSelect) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(true));
+    auto* root = SettingsRoot(ui.controller);
+    auto* map = root->QuerySelector(".layout-map.desk");
+    auto* card = root->QuerySelector(".desk [data-card='live-roster']");
+    ASSERT_NE(map, nullptr);
+    ASSERT_NE(card, nullptr);
+    const auto outside = ui.Point(map, 0) - Rml::Vector2f(0, 12);
+    const auto left = SavedColumn(DashboardLayout::Zone::Left);
+    const auto start = ui.Point(card);
+    for (auto point : {start + Rml::Vector2f(14, 0), outside}) {
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(root->QuerySelector(".desk [data-card='live-roster']"), point));
+        EXPECT_EQ(SavedColumn(DashboardLayout::Zone::Left), left);
+        auto* dropped = root->QuerySelector(".desk [data-card='live-roster']");
+        ASSERT_NE(dropped, nullptr);
+        EXPECT_NEAR(ui.Point(dropped).x, start.x, 1);
+        EXPECT_NEAR(ui.Point(dropped).y, start.y, 1);
+        EXPECT_EQ(root->QuerySelector("[data-action='preview-hide']"), nullptr);
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupHidesAndRestoresOnlyOnTheCurrentDisplay) {
+    using Id = DashboardLayout::WidgetId;
+    for (bool dashboard : {false, true}) {
+        SCOPED_TRACE(dashboard);
+        QuickSetupPreview ui;
+        ASSERT_NO_FATAL_FAILURE(ui.Open(dashboard));
+        auto* root = SettingsRoot(ui.controller);
+        const auto roster = [&] { return root->QuerySelector(".layout-map [data-card='live-roster']"); };
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster()));
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(root->QuerySelector(".layout-caption [data-action='preview-hide']")));
+        const auto hidden = Config::Read();
+        EXPECT_FALSE(WidgetSettings::Enabled(hidden, Id::LiveRoster, dashboard));
+        EXPECT_TRUE(WidgetSettings::Enabled(hidden, Id::LiveRoster, !dashboard));
+        EXPECT_EQ(roster(), nullptr);
+        EXPECT_NE(root->QuerySelector(".layout-map [data-card='session']"), nullptr);
+
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(root->QuerySelector("[data-action='preview-hidden']")));
+        auto* restore = root->QuerySelector("[data-action='preview-restore'][data-card='live-roster']");
+        ASSERT_NE(restore, nullptr);
+        EXPECT_NE(restore->GetInnerRML().find("Roster"), std::string::npos);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(restore));
+        const auto restored = Config::Read();
+        EXPECT_TRUE(WidgetSettings::Enabled(restored, Id::LiveRoster, dashboard));
+        EXPECT_TRUE(WidgetSettings::Enabled(restored, Id::LiveRoster, !dashboard));
+        EXPECT_NE(roster(), nullptr);
+        EXPECT_EQ(SavedColumn(DashboardLayout::Zone::Left), (std::vector{Id::LiveRoster, Id::LobbyRanks}));
+        ASSERT_EQ(restored.overlay_layout.containers.size(), 1u);
+        EXPECT_EQ(restored.overlay_layout.containers.front().widgets, (std::vector{Id::LiveRoster, Id::SessionStats}));
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupScalesOverlayDragAndKeepsTheStackTogether) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(false));
+    auto* root = SettingsRoot(ui.controller);
+    auto* map = root->QuerySelector(".layout-map.game");
+    auto* session = root->QuerySelector(".game [data-card='session']");
+    const auto roster = [&] { return root->QuerySelector(".game [data-card='live-roster']"); };
+    ASSERT_NE(map, nullptr);
+    ASSERT_NE(session, nullptr);
+    ASSERT_NE(roster(), nullptr);
+    const auto start = ui.Point(roster());
+    const Rml::Vector2f delta(48, 26);
+    const float expectedX = 100 + delta.x * ui.width / map->GetClientWidth();
+    const float expectedY = 64 + delta.y * ui.height / map->GetClientHeight();
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(session, ui.Point(session) + delta));
+
+    const auto saved = Config::Read();
+    ASSERT_EQ(saved.overlay_layout.containers.size(), 1u);
+    const auto& stack = saved.overlay_layout.containers.front();
+    EXPECT_NEAR(stack.x, expectedX, 1);
+    EXPECT_NEAR(stack.y, expectedY, 1);
+    ASSERT_NE(roster(), nullptr);
+    EXPECT_NEAR(ui.Point(roster()).x, start.x + delta.x, 1);
+    EXPECT_NEAR(ui.Point(roster()).y, start.y + delta.y, 1);
+    EXPECT_EQ(root->QuerySelector("[data-action='preview-hide']"), nullptr);
+}
+
 TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKeepsPlacement) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

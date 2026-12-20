@@ -105,7 +105,30 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     if (HandleViewAction(action, target)) return;
     if (m_themeEditor.HandleAction(action, target)) return;
 
-    if (action == "toggle-card-details" || action == "toggle-advanced-appearance") {
+    if (action == "preview-select" || action == "preview-hidden") {
+        if (action == "preview-select" && m_layoutDrag.m_suppressPreviewClick) return;
+        auto* preview = target->Closest(".layout-preview");
+        auto* caption = preview->QuerySelector(".layout-caption");
+        auto* selected = preview->QuerySelector(".layout-block.selected");
+        if (selected) selected->SetClass("selected", false);
+        const bool select = action == "preview-select" && selected != target;
+        const bool showHidden = action == "preview-hidden" && !caption->IsClassSet("show-hidden");
+        caption->SetClass("has-selection", select);
+        caption->SetClass("show-hidden", showHidden);
+        if (auto* hidden = caption->QuerySelector("[data-action='preview-hidden']")) hidden->SetClass("primary", showHidden);
+        auto* selection = caption->QuerySelector(".layout-selection");
+        if (select) {
+            target->SetClass("selected", true);
+            const auto widget = WidgetFromDom(Attribute(target, "data-card"));
+            SetElementRml(selection, "<button data-action='preview-hide' data-card='" + WidgetDomId(widget) + "'>Hide " +
+                                         Escape(DashboardLayout::GetWidgetDisplayName(widget)) + "</button>");
+        } else if (selected) {
+            SetElementRml(selection, "");
+        }
+        m_renderDirty = true;
+    } else if (action == "preview-hide" || action == "preview-restore") {
+        SetCardEnabled(WidgetFromDom(Attribute(target, "data-card")), action == "preview-restore");
+    } else if (action == "toggle-card-details" || action == "toggle-advanced-appearance") {
         bool expanded = false;
         if (action == "toggle-card-details") expanded = m_showCardDetails = !m_showCardDetails;
         if (action == "toggle-advanced-appearance") {
@@ -342,9 +365,6 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (m_state) {
             m_state->ui.showMenu = false;
         }
-        SetRootRml("settings-root", "");
-        RebuildOverlay();
-        if (m_config.second_monitor_mode) RebuildDashboard();
     } else if (action == "open-settings" || action == "open-replay-settings") {
         if (action == "open-replay-settings") {
             if (m_history.IsVisible()) HideHistory();
@@ -356,9 +376,6 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             m_settingsSearch.clear();
         }
         OpenSettings();
-        RebuildSettings();
-        RebuildOverlay();
-        if (m_config.second_monitor_mode) RebuildDashboard();
     } else if (action == "help-discord") {
         ShellExecuteA(nullptr, "open", "https://discord.gg/CxMYAR4aUz", nullptr, nullptr, SW_SHOWNORMAL);
     } else if (action == "open-player-tracker") {
@@ -405,15 +422,11 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (m_state) {
             const bool fromSettings = target->Closest(".settings-window") != nullptr;
             const bool enabling = fromSettings || !m_state->ui.dashboardLayoutEditMode;
-            if (fromSettings) {
-                m_state->ui.showMenu = false;
-                SetRootRml("settings-root", "");
-            }
+            if (fromSettings) m_state->ui.showMenu = false;
             m_state->ui.dashboardLayoutEditMode = enabling;
             if (!enabling) Config::RequestSave();
         }
-        RebuildDashboard();
-        RebuildOverlay();
+        RebuildVisibleUi();
     } else if (action == "reset-dashboard") {
         Config::Update([this](ConfigData& c) { LayoutPresets::Reset(c, true, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale); });
         m_config = Config::Read();
@@ -738,6 +751,18 @@ void RmlUiController::SelectIdentity(const std::string& primaryId) {
     m_deferredSelectRebuild = true;
 }
 
+void RmlUiController::SetCardEnabled(DashboardLayout::WidgetId widget, bool enabled) {
+    const bool tournament = widget == DashboardLayout::WidgetId::Tournaments;
+    if (tournament && (m_config.second_monitor_mode || !m_accountClient || !m_accountClient->IsSignedIn(m_config))) return;
+    Config::Update([&](ConfigData& c) {
+        WidgetSettings::SetEnabled(c, widget, c.second_monitor_mode, enabled, static_cast<float>(m_width), static_cast<float>(m_height));
+    });
+    if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::SettingsChanged);
+    if (tournament && m_tournamentService) m_tournamentService->RequestRefresh();
+    m_config = Config::Read();
+    RebuildVisibleUi(false, true);
+}
+
 void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     const std::string key = Attribute(target, "data-setting");
     if (key.empty()) return;
@@ -801,14 +826,13 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         m_statsApiPathError.clear();
     }
 
-    const bool signedIn = m_accountClient && m_accountClient->IsSignedIn(m_config);
+    if (key.starts_with("widget_enabled:")) {
+        SetCardEnabled(WidgetFromDom(key.substr(15)), checked);
+        return;
+    }
     Config::Update([&](ConfigData& c) {
         if (key == "layout_preset") {
             LayoutPresets::Apply(c, value, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale);
-        } else if (key.rfind("widget_enabled:", 0) == 0) {
-            const auto widget = WidgetFromDom(key.substr(15));
-            if (widget != DashboardLayout::WidgetId::Tournaments || signedIn)
-                WidgetSettings::SetEnabled(c, widget, c.second_monitor_mode, checked, static_cast<float>(m_width), static_cast<float>(m_height));
         } else if (key == "widget_text_percent") {
             c.card_text_percent[static_cast<size_t>(m_cardTextWidget)] = ConfigData::NormalizeCardTextPercent(std::atoi(value.c_str()));
         } else if (key == "display_mode")
@@ -871,9 +895,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         }
     });
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::SettingsChanged);
-    if (key == "tournament_region" || key == "widget_enabled:tournaments") {
-        if (m_tournamentService) m_tournamentService->RequestRefresh();
-    }
+    if (key == "tournament_region" && m_tournamentService) m_tournamentService->RequestRefresh();
 
     if (key == "run_on_startup") Config::SetWindowsAutoStart(checked);
     if (key == "mmr_category" && m_state) {
@@ -895,7 +917,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         m_deferredSelectRebuild = true;
         return;
     }
-    RebuildVisibleUi(true, true);
+    RebuildVisibleUi(false, true);
 }
 
 void RmlUiController::BeginBindCapture(BindCaptureTarget target) {

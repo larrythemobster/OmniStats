@@ -417,6 +417,49 @@ namespace {
     }
 }
 
+TEST_F(RmlUiControllerStateTest, DashboardSettingsInputTiming) {
+    if (!TimingRequested()) GTEST_SKIP() << "Set OMNISTATS_UI_TIMING=1 to measure dashboard inputs.";
+    WarpDevice warp;
+    if (!warp.Create(1071, 1032)) GTEST_SKIP() << "WARP not available.";
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.show_running_indicator = false;
+    config.last_primary_id = kSelfId;
+    const TimingConfigOverride configOverride(config);
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, SeedTimingMatch);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    SeedTimingHistory(*db, *state->liveMatch->GetSnapshot());
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1071, 1032, 1.0f));
+    auto* context = RmlContext(controller);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(config, false);
+        controller.Render();
+        return DashboardRoot(controller)->QuerySelector("[data-match-guid='ui-timing-5']") != nullptr;
+    }));
+    const auto measure = [&](Rml::Element* button, double& ms) {
+        ASSERT_NE(button, nullptr);
+        const auto point = button->GetAbsoluteOffset() + button->GetBox().GetSize() * 0.5f;
+        context->ProcessMouseMove(static_cast<int>(point.x), static_cast<int>(point.y), 0);
+        const auto start = std::chrono::steady_clock::now();
+        context->ProcessMouseButtonDown(0, 0);
+        context->ProcessMouseButtonUp(0, 0);
+        controller.Update(config, false);
+        controller.Render();
+        ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    std::array<double, 7> open{}, close{};
+    for (size_t i = 0; i < open.size(); ++i) {
+        ASSERT_NO_FATAL_FAILURE(measure(DashboardRoot(controller)->QuerySelector("[data-action='open-settings']"), open[i]));
+        ASSERT_NE(SettingsRoot(controller)->QuerySelector(".layout-map"), nullptr);
+        ASSERT_NO_FATAL_FAILURE(measure(SettingsRoot(controller)->QuerySelector("[data-action='close-settings']"), close[i]));
+        ASSERT_FALSE(state->ui.showMenu);
+    }
+    std::printf("Dashboard button to render submission (ms): open median %.2f, close median %.2f\n", Median(open), Median(close));
+}
+
 TEST(UiThreadTiming, Dashboard) {
     if (!TimingRequested()) GTEST_SKIP() << "Set OMNISTATS_UI_TIMING=1 to measure UI update timing.";
     MeasureUiThread(true);

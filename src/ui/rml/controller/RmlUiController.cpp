@@ -185,10 +185,13 @@ void RmlUiController::Shutdown() {
 }
 
 void RmlUiController::ShutdownBackgroundTasks() {
+    m_pendingStatsApiCheck.reset();
+    m_statsApiCheck.Shutdown();
     m_backgroundTaskService.Shutdown();
 }
 
 void RmlUiController::Resize(int width, int height, float dpiScale) {
+    m_layoutDrag.CancelPreviewDrag();
     const bool sizeChanged = m_width != std::max(width, 1) || m_height != std::max(height, 1);
     m_width = std::max(width, 1);
     m_height = std::max(height, 1);
@@ -226,6 +229,16 @@ void RmlUiController::SetDpiScale(float dpiScale) {
 
 bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_KEYDOWN) m_accountOfferOpenedMenu = false;
+    if (message == WM_MOUSELEAVE || message == WM_KILLFOCUS) m_hasPointerPosition = false;
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_layoutDrag.m_drag.kind == DragKind::LayoutPreview) {
+        m_layoutDrag.CancelPreviewDrag();
+        if (hwnd && GetCapture() == hwnd) ReleaseCapture();
+        m_renderDirty = true;
+        return true;
+    }
+    // Normal mouse-up clears the pressed flag before ReleaseCapture sends WM_CAPTURECHANGED.
+    if (message == WM_KILLFOCUS || (message == WM_CAPTURECHANGED && m_pointerPressed))
+        m_layoutDrag.CancelPreviewDrag();
     // Losing the button (focus change or capture loss) never delivers `mouseup`,
     // so release the rebuild hold here or live updates would stay frozen.
     if (message == WM_KILLFOCUS || message == WM_CAPTURECHANGED || message == WM_LBUTTONUP) m_pointerPressed = false;
@@ -303,7 +316,8 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
                 if ((wParam == VK_RETURN || wParam == VK_UP || wParam == VK_DOWN) && m_context->GetFocusElement() == search &&
                     m_settingsSearch.find_first_not_of(" \t\r\n") != std::string::npos) {
                     // The last character and Enter can arrive before the next render tick.
-                    RebuildSettings();
+                    const auto hash = SettingsHash(false);
+                    if (m_lastSettingsHash != hash) RebuildSettings(hash);
                     Rml::ElementList results;
                     root->QuerySelectorAll(results, ".settings-nav [data-action='settings-page']");
                     const int count = static_cast<int>(results.size());
@@ -336,6 +350,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     }
     if (message == WM_KILLFOCUS && m_proPricingUntil) m_proPricingAway = true;
     const bool handled = RmlInputWin32::ProcessWindowMessage(m_context, hwnd, message, wParam, lParam);
+    if (message == WM_LBUTTONUP) m_layoutDrag.CancelPreviewDrag();
     // Hover/focus/scroll state can change RmlUi pseudo-classes without touching
     // application data, so any input consumed by RmlUi requests a new frame.
     if (handled || message == WM_KILLFOCUS || message == WM_SETFOCUS || message == WM_CAPTURECHANGED)
@@ -423,6 +438,15 @@ bool RmlUiController::ShouldRender() const {
 
 void RmlUiController::RequestRender() {
     m_renderDirty = true;
+}
+
+bool RmlUiController::IsDashboardCaption(int x, int y) const {
+    if (!m_context || y < 0 || y > 34 * m_dpiScale * m_appliedUiScale) return false;
+    for (auto* element = m_context->GetElementAtPoint({static_cast<float>(x), static_cast<float>(y)}); element; element = element->GetParentNode()) {
+        if (element->HasAttribute("data-action") || element->GetTagName() == "button") return false;
+        if (element->IsClassSet("dashboard-topbar")) return true;
+    }
+    return false;
 }
 
 bool RmlUiController::WantsInteraction() const {
@@ -524,10 +548,7 @@ void RmlUiController::SetElementRml(Rml::Element* element, const std::string& rm
     m_rebuildingUi = true;
     m_systemInterface.BeginCursorUpdate();
     element->SetInnerRML(rml);
-    if (replayPointer && m_hasPointerPosition && m_context) {
-        m_context->Update();
-        ReplayPointerAfterLayout();
-    }
+    m_pointerReplayPending |= replayPointer;
     m_systemInterface.EndCursorUpdate();
     m_rebuildingUi = prev;
     m_renderDirty = true;
@@ -551,6 +572,7 @@ void RmlUiController::SetRootRml(const char* id, const std::string& rml) {
     // Root replacement is now reserved for structural UI changes. Theme selector
     // work is intentionally not performed here; telemetry/data refreshes update
     // persistent child elements instead of recreating the large root tree.
+    if (std::string_view(id) == "settings-root") m_layoutDrag.CancelPreviewDrag();
     SetElementRml(Root(id), rml, true);
 }
 
@@ -826,118 +848,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     // Settings has its own narrow invalidation path. It is never tied to
     // game.version, match counters, or the dashboard render cadence.
     if (showMenu) {
-        uint64_t settingsHash = kFnvOffset;
-        HashAppend(settingsHash, static_cast<uint64_t>(m_settingsPage));
-        HashAppend(settingsHash, m_settingsSearch);
-        HashAppend(settingsHash, static_cast<uint64_t>(m_inputCaptureService.ActiveTarget()));
-        HashAppend(settingsHash, static_cast<uint64_t>(m_showBallchasingToken));
-        HashAppend(settingsHash, m_accountClient ? m_accountClient->GetStatus().version : 0);
-        HashAppend(settingsHash, static_cast<uint64_t>(m_onboarding.model.ShowFallback()));
-        HashAppend(settingsHash, static_cast<uint64_t>(m_confirmReplayUploads));
-        HashAppend(settingsHash, m_remoteConfig ? m_remoteConfig->Version() : 0);
-        HashAppend(settingsHash, (m_tournamentService && m_tournamentService->Snapshot()) ? m_tournamentService->Snapshot()->version : 0);
-        HashAppend(settingsHash, static_cast<uint64_t>(m_confirmDeleteHistory));
-        HashAppend(settingsHash, m_themeEditor.m_editColorKey);
-        HashAppend(settingsHash, static_cast<uint64_t>(m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty()));
-        HashAppend(settingsHash, m_statsApiPathError);
-        if (m_state) {
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateChecked.load(std::memory_order_relaxed)));
-            const bool updateAvailable = m_state->status->updateAvailable.load(std::memory_order_relaxed);
-            HashAppend(settingsHash, static_cast<uint64_t>(updateAvailable));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.updateDownloading));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateDownloadFailed.load(std::memory_order_relaxed)));
-            const bool controllerConnected = m_state->ui.controllerConnected;
-            HashAppend(settingsHash, static_cast<uint64_t>(controllerConnected));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.controllerIsGameController));
-            const bool capturing = m_inputCaptureService.IsCapturing();
-            if (capturing)
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastKeyboardKeyPressed)));
-            if (capturing || (controllerConnected && m_settingsPage == SettingsPage::Controls)) {
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastControllerButtonPressed.load())));
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastRawControllerButtonPressed.load())));
-            }
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiChecked.load(std::memory_order_relaxed)));
-            if (m_settingsPage == SettingsPage::Display)
-                HashAppend(settingsHash, static_cast<uint64_t>(m_config.onboarding_checklist_pending));
-            if (m_settingsPage == SettingsPage::Troubleshooting ||
-                (m_settingsPage == SettingsPage::Display && m_config.onboarding_checklist_pending))
-                HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiConnection.load(std::memory_order_relaxed)));
-            if (updateAvailable) {
-                std::lock_guard lock(m_state->status->updateMutex);
-                HashAppend(settingsHash, m_state->status->updateAvailableVersion);
-            }
-            if (controllerConnected) {
-                HashAppend(settingsHash, m_state->ui.controllerDebugName);
-            }
-            {
-                std::lock_guard lock(m_state->status->statsApiMutex);
-                const auto& result = m_state->status->statsApiResult;
-                HashAppend(settingsHash, static_cast<uint64_t>(result.status));
-                HashAppend(settingsHash, result.path);
-                HashAppend(settingsHash, static_cast<uint64_t>(result.repair));
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.expectedPort)));
-                HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.actualPort)));
-                HashAppend(settingsHash, static_cast<uint64_t>(std::bit_cast<uint32_t>(result.packetSendRate)));
-                HashAppend(settingsHash, static_cast<uint64_t>(result.rlRunning));
-            }
-        }
-        if (m_settingsPage == SettingsPage::Streaming && m_state) {
-            HashAppend(settingsHash, static_cast<uint64_t>(Streaming::ServerState(*m_state->status, m_config)));
-        }
-        if (m_settingsPage == SettingsPage::DataSupport) {
-            HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
-        }
-        if (m_settingsPage == SettingsPage::Replays && m_state) {
-            HashAppend(settingsHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
-            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->ballchasingTokenRejected.load(std::memory_order_relaxed)));
-        }
-        if (m_settingsPage == SettingsPage::Accounts || m_settingsPage == SettingsPage::Ranks) {
-            HashAppend(settingsHash, m_accountsService ? m_accountsService->Version() : 0);
-            // Only inspect rank/identity fields when their metadata may have changed.
-            if (force || configChanged || !m_hasSettingsRosterHash ||
-                m_lastSettingsRosterMetadataVersion != m_snap.live->rosterMetadataVersion ||
-                m_lastSettingsRosterPage != m_settingsPage) {
-                uint64_t rosterHash = kFnvOffset;
-                HashAppend(rosterHash, static_cast<uint64_t>(m_settingsPage));
-                HashAppend(rosterHash, static_cast<uint64_t>(m_snap.live->roster.size()));
-                uint64_t membersHash = 0;
-                for (const auto& [id, player] : m_snap.live->roster) {
-                    uint64_t playerHash = kFnvOffset;
-                    HashAppend(playerHash, id);
-                    HashAppend(playerHash, player.name);
-                    HashAppend(playerHash, static_cast<uint64_t>(player.fetched));
-                    HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(player.mmr)));
-                    HashAppend(playerHash, player.rankTier);
-                    if (m_settingsPage == SettingsPage::Ranks) {
-                        for (auto category : MmrCategories(false, m_config.show_extra_playlists)) {
-                            const std::string key = MmrCategoryToString(category);
-                            HashAppend(playerHash, key);
-                            const auto mmrIt = player.playlists.find(key);
-                            const auto tierIt = player.playlistTiers.find(key);
-                            const auto matchesIt = player.playlistMatches.find(key);
-                            HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(mmrIt == player.playlists.end() ? 0 : mmrIt->second)));
-                            if (tierIt != player.playlistTiers.end())
-                                HashAppend(playerHash, tierIt->second);
-                            else
-                                HashAppend(playerHash, std::string_view{});
-                            HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(matchesIt == player.playlistMatches.end() ? 0 : matchesIt->second)));
-                        }
-                    }
-                    membersHash ^= AvalancheHash(playerHash);
-                }
-                HashAppend(rosterHash, membersHash);
-                m_lastSettingsRosterHash = rosterHash;
-                m_hasSettingsRosterHash = true;
-                m_lastSettingsRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
-                m_lastSettingsRosterPage = m_settingsPage;
-            }
-            HashAppend(settingsHash, m_lastSettingsRosterHash);
-        }
-        const bool settingsDirty = force || configChanged || !m_lastShowMenu || m_lastSettingsHash != settingsHash;
-        if (settingsDirty) {
-            RebuildSettings();
-            m_lastSettingsHash = settingsHash;
-        }
+        const auto hash = SettingsHash(force || configChanged);
+        if (force || configChanged || !m_lastShowMenu || m_lastSettingsHash != hash) RebuildSettings(hash);
     } else if (m_lastShowMenu) {
         m_searchSelection = -1;
         m_settingsSearch.clear();
@@ -953,6 +865,116 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
 
     RefreshLiveUi(true, rebuiltMainStructure);
     RefreshTournaments(rebuiltMainStructure || renderConfigChanged);
+}
+
+uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
+    uint64_t settingsHash = kFnvOffset;
+    HashAppend(settingsHash, static_cast<uint64_t>(m_settingsPage));
+    HashAppend(settingsHash, m_settingsSearch);
+    HashAppend(settingsHash, static_cast<uint64_t>(m_inputCaptureService.ActiveTarget()));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_showBallchasingToken));
+    HashAppend(settingsHash, m_accountClient ? m_accountClient->GetStatus().version : 0);
+    HashAppend(settingsHash, static_cast<uint64_t>(m_onboarding.model.ShowFallback()));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_confirmReplayUploads));
+    HashAppend(settingsHash, m_remoteConfig ? m_remoteConfig->Version() : 0);
+    HashAppend(settingsHash, (m_tournamentService && m_tournamentService->Snapshot()) ? m_tournamentService->Snapshot()->version : 0);
+    HashAppend(settingsHash, static_cast<uint64_t>(m_confirmDeleteHistory));
+    HashAppend(settingsHash, m_themeEditor.m_editColorKey);
+    HashAppend(settingsHash, static_cast<uint64_t>(m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty()));
+    HashAppend(settingsHash, m_statsApiPathError);
+    if (m_state) {
+        HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateChecked.load(std::memory_order_relaxed)));
+        const bool updateAvailable = m_state->status->updateAvailable.load(std::memory_order_relaxed);
+        HashAppend(settingsHash, static_cast<uint64_t>(updateAvailable));
+        HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.updateDownloading));
+        HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateDownloadFailed.load(std::memory_order_relaxed)));
+        const bool controllerConnected = m_state->ui.controllerConnected;
+        HashAppend(settingsHash, static_cast<uint64_t>(controllerConnected));
+        HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.controllerIsGameController));
+        const bool capturing = m_inputCaptureService.IsCapturing();
+        if (capturing)
+            HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastKeyboardKeyPressed)));
+        if (capturing || (controllerConnected && m_settingsPage == SettingsPage::Controls)) {
+            HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastControllerButtonPressed.load())));
+            HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastRawControllerButtonPressed.load())));
+        }
+        if (m_settingsPage == SettingsPage::Display)
+            HashAppend(settingsHash, static_cast<uint64_t>(m_config.onboarding_checklist_pending));
+        if (updateAvailable) {
+            std::lock_guard lock(m_state->status->updateMutex);
+            HashAppend(settingsHash, m_state->status->updateAvailableVersion);
+        }
+        if (controllerConnected) {
+            HashAppend(settingsHash, m_state->ui.controllerDebugName);
+        }
+        if (m_settingsPage == SettingsPage::Troubleshooting ||
+            (m_settingsPage == SettingsPage::Display && m_config.onboarding_checklist_pending)) {
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiChecked.load(std::memory_order_relaxed)));
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiConnection.load(std::memory_order_relaxed)));
+            std::lock_guard lock(m_state->status->statsApiMutex);
+            const auto& result = m_state->status->statsApiResult;
+            HashAppend(settingsHash, static_cast<uint64_t>(result.status));
+            HashAppend(settingsHash, result.path);
+            HashAppend(settingsHash, static_cast<uint64_t>(result.repair));
+            HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.expectedPort)));
+            HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.actualPort)));
+            HashAppend(settingsHash, static_cast<uint64_t>(std::bit_cast<uint32_t>(result.packetSendRate)));
+            HashAppend(settingsHash, static_cast<uint64_t>(result.rlRunning));
+        }
+    }
+    if (m_settingsPage == SettingsPage::Streaming && m_state) {
+        HashAppend(settingsHash, static_cast<uint64_t>(Streaming::ServerState(*m_state->status, m_config)));
+    }
+    if (m_settingsPage == SettingsPage::DataSupport) {
+        HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
+    }
+    if (m_settingsPage == SettingsPage::Replays && m_state) {
+        HashAppend(settingsHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
+        HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->ballchasingTokenRejected.load(std::memory_order_relaxed)));
+    }
+    if (m_settingsPage == SettingsPage::Accounts || m_settingsPage == SettingsPage::Ranks) {
+        HashAppend(settingsHash, m_accountsService ? m_accountsService->Version() : 0);
+        // Only inspect rank/identity fields when their metadata may have changed.
+        if (refreshRoster || !m_hasSettingsRosterHash ||
+            m_lastSettingsRosterMetadataVersion != m_snap.live->rosterMetadataVersion ||
+            m_lastSettingsRosterPage != m_settingsPage) {
+            uint64_t rosterHash = kFnvOffset;
+            HashAppend(rosterHash, static_cast<uint64_t>(m_settingsPage));
+            HashAppend(rosterHash, static_cast<uint64_t>(m_snap.live->roster.size()));
+            uint64_t membersHash = 0;
+            for (const auto& [id, player] : m_snap.live->roster) {
+                uint64_t playerHash = kFnvOffset;
+                HashAppend(playerHash, id);
+                HashAppend(playerHash, player.name);
+                HashAppend(playerHash, static_cast<uint64_t>(player.fetched));
+                HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(player.mmr)));
+                HashAppend(playerHash, player.rankTier);
+                if (m_settingsPage == SettingsPage::Ranks) {
+                    for (auto category : MmrCategories(false, m_config.show_extra_playlists)) {
+                        const std::string key = MmrCategoryToString(category);
+                        HashAppend(playerHash, key);
+                        const auto mmrIt = player.playlists.find(key);
+                        const auto tierIt = player.playlistTiers.find(key);
+                        const auto matchesIt = player.playlistMatches.find(key);
+                        HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(mmrIt == player.playlists.end() ? 0 : mmrIt->second)));
+                        if (tierIt != player.playlistTiers.end())
+                            HashAppend(playerHash, tierIt->second);
+                        else
+                            HashAppend(playerHash, std::string_view{});
+                        HashAppend(playerHash, static_cast<uint64_t>(static_cast<int64_t>(matchesIt == player.playlistMatches.end() ? 0 : matchesIt->second)));
+                    }
+                }
+                membersHash ^= AvalancheHash(playerHash);
+            }
+            HashAppend(rosterHash, membersHash);
+            m_lastSettingsRosterHash = rosterHash;
+            m_hasSettingsRosterHash = true;
+            m_lastSettingsRosterMetadataVersion = m_snap.live->rosterMetadataVersion;
+            m_lastSettingsRosterPage = m_settingsPage;
+        }
+        HashAppend(settingsHash, m_lastSettingsRosterHash);
+    }
+    return settingsHash;
 }
 
 void RmlUiController::RefreshMmrGraph() {
@@ -1306,34 +1328,19 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
         if (result.repair == StatsApiConfig::RepairState::InProgress) return false;
         if (action != StatsApiAction::Check) path = result.path.empty() ? m_config.rocket_league_stats_api_config_path : result.path;
     }
-    if (action == StatsApiAction::Check) {
-        path = StatsApiConfig::ResolveConfigPath(m_config.rocket_league_stats_api_config_path);
-        if (!path.empty() && !m_config.rocket_league_stats_api_config_path.empty() && path != m_config.rocket_league_stats_api_config_path) {
-            Config::Update([](ConfigData& c) { c.rocket_league_stats_api_config_path.clear(); });
-            m_config = Config::Read();
-        }
-    }
-    if (action != StatsApiAction::Check && !path.empty()) {
-        bool remember = false;
-        if (action == StatsApiAction::Setup) {
-            auto* form = m_onboarding.IsVisible() ? m_onboarding.Document() : Root("prompt-root");
-            auto* optIn = form ? form->QuerySelector("[data-setting='remember_stats_api_repair']") : nullptr;
-            remember = optIn && optIn->IsVisible(true) && optIn->HasAttribute("checked");
-        }
-        // The elevated updater can wait on a UAC prompt indefinitely, so it never runs on the render thread.
-        const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
-            using Status = StatsApiConfig::Status;
-            auto result = StatsApiConfig::VerifyConfig(path, port);
-            bool repaired = false;
-            if (result.CanRepair() && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
-                repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(result.path, port, stop);
-                result = StatsApiConfig::VerifyConfig(path, port);
-                if (result.status != Status::Valid) result.repair = StatsApiConfig::RepairState::Failed;
-            }
-            return [this, result = std::move(result), showToast, action, remember, repaired] {
-                const bool valid = result.status == StatsApiConfig::Status::Valid;
-                if (valid && repaired && remember) {
-                    Config::Update([](ConfigData& c) { c.stats_api_startup_behavior = "auto_fix"; });
+    const auto generation = ++m_statsApiGeneration;
+    m_pendingStatsApiCheck.reset();
+    if (action == StatsApiAction::Check || path.empty()) {
+        const auto started = m_statsApiCheck.StartTask({}, [this, generation, saved = m_config.rocket_league_stats_api_config_path, port = m_config.port, showToast](std::stop_token) -> std::function<void()> {
+            const auto resolved = StatsApiConfig::ResolveConfigPath(saved);
+            auto result = StatsApiConfig::VerifyConfig(resolved, port);
+            const bool clearSaved = !resolved.empty() && !saved.empty() && resolved != saved;
+            return [this, generation, saved, port, showToast, clearSaved, result = std::move(result)] {
+                if (generation != m_statsApiGeneration || saved != m_config.rocket_league_stats_api_config_path || port != m_config.port) return;
+                if (clearSaved) {
+                    Config::Update([&](ConfigData& c) {
+                        if (c.rocket_league_stats_api_config_path == saved) c.rocket_league_stats_api_config_path.clear();
+                    });
                     m_config = Config::Read();
                 }
                 {
@@ -1341,50 +1348,75 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
                     m_state->status->statsApiResult = result;
                 }
                 m_state->status->statsApiChecked.store(true);
-                if (m_telemetry) {
-                    if (result.status != StatsApiConfig::Status::Valid) {
-                        m_telemetry->RecordSetupFriction(TelemetryManager::Milestone::SetupStatsApiRepairFailed);
-                    } else if (result.rlRunning) {
-                        // Rocket League reads the Stats API config only at startup.
-                        m_telemetry->RecordSetupFriction(TelemetryManager::Milestone::SetupStatsApiRestartNeeded);
-                    }
-                }
-                if (action == StatsApiAction::Automatic) {
-                    if (!valid)
-                        ShowToast("Couldn't fix the Stats API. Check Settings > Troubleshooting.", true);
-                    else if (repaired)
-                        ShowToast(result.rlRunning ? "Stats API fixed. Restart Rocket League to apply it." : "Stats API fixed.");
-                } else if (showToast) {
-                    ShowToast(valid ? (result.rlRunning ? "Stats API ready. Restart Rocket League to apply changes." : "Stats API ready.")
-                                    : "Couldn't fix the Stats API. Check Troubleshooting.",
-                              !valid);
-                }
-                if (m_state->ui.showMenu) RebuildSettings();
-                if (m_onboarding.IsVisible()) RefreshOnboarding();
-                if (m_statsApiPrompt == StatsApiPrompt::Repairing) {
-                    SetStatsApiPrompt(valid ? StatsApiPrompt::Repaired : result.CanRepair() ? StatsApiPrompt::Failed
-                                                                                            : StatsApiPrompt::NotFound);
+                if (m_telemetry) m_telemetry->RecordStatsApiCheck(result.status);
+                if (showToast) {
+                    const auto connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
+                    ShowToast(DescribeStatsApi(result, true, connection).title, result.status != StatsApiConfig::Status::Valid);
                 }
             };
-        });
-        if (started) {
-            std::lock_guard lock(m_state->status->statsApiMutex);
-            m_state->status->statsApiResult.repair = StatsApiConfig::RepairState::InProgress;
+        },
+                                                       {});
+        if (!started) m_pendingStatsApiCheck = showToast;
+        return true;
+    }
+    bool remember = false;
+    if (action == StatsApiAction::Setup) {
+        auto* form = m_onboarding.IsVisible() ? m_onboarding.Document() : Root("prompt-root");
+        auto* optIn = form ? form->QuerySelector("[data-setting='remember_stats_api_repair']") : nullptr;
+        remember = optIn && optIn->IsVisible(true) && optIn->HasAttribute("checked");
+    }
+    // The elevated updater can wait on a UAC prompt indefinitely, so it never runs on the render thread.
+    const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
+        using Status = StatsApiConfig::Status;
+        auto result = StatsApiConfig::VerifyConfig(path, port);
+        bool repaired = false;
+        if (result.CanRepair() && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
+            repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(result.path, port, stop);
+            result = StatsApiConfig::VerifyConfig(path, port);
+            if (result.status != Status::Valid) result.repair = StatsApiConfig::RepairState::Failed;
         }
-        return started;
-    }
-    auto result = StatsApiConfig::VerifyConfig(path, m_config.port);
-    {
+        return [this, result = std::move(result), showToast, action, remember, repaired] {
+            const bool valid = result.status == StatsApiConfig::Status::Valid;
+            if (valid && repaired && remember) {
+                Config::Update([](ConfigData& c) { c.stats_api_startup_behavior = "auto_fix"; });
+                m_config = Config::Read();
+            }
+            {
+                std::lock_guard lock(m_state->status->statsApiMutex);
+                m_state->status->statsApiResult = result;
+            }
+            m_state->status->statsApiChecked.store(true);
+            if (m_telemetry) {
+                if (result.status != StatsApiConfig::Status::Valid) {
+                    m_telemetry->RecordSetupFriction(TelemetryManager::Milestone::SetupStatsApiRepairFailed);
+                } else if (result.rlRunning) {
+                    // Rocket League reads the Stats API config only at startup.
+                    m_telemetry->RecordSetupFriction(TelemetryManager::Milestone::SetupStatsApiRestartNeeded);
+                }
+            }
+            if (action == StatsApiAction::Automatic) {
+                if (!valid)
+                    ShowToast("Couldn't fix the Stats API. Check Settings > Troubleshooting.", true);
+                else if (repaired)
+                    ShowToast(result.rlRunning ? "Stats API fixed. Restart Rocket League to apply it." : "Stats API fixed.");
+            } else if (showToast) {
+                ShowToast(valid ? (result.rlRunning ? "Stats API ready. Restart Rocket League to apply changes." : "Stats API ready.")
+                                : "Couldn't fix the Stats API. Check Troubleshooting.",
+                          !valid);
+            }
+            if (m_state->ui.showMenu) RebuildSettings();
+            if (m_onboarding.IsVisible()) RefreshOnboarding();
+            if (m_statsApiPrompt == StatsApiPrompt::Repairing) {
+                SetStatsApiPrompt(valid ? StatsApiPrompt::Repaired : result.CanRepair() ? StatsApiPrompt::Failed
+                                                                                        : StatsApiPrompt::NotFound);
+            }
+        };
+    });
+    if (started) {
         std::lock_guard lock(m_state->status->statsApiMutex);
-        m_state->status->statsApiResult = result;
+        m_state->status->statsApiResult.repair = StatsApiConfig::RepairState::InProgress;
     }
-    m_state->status->statsApiChecked.store(true);
-    if (m_telemetry) m_telemetry->RecordStatsApiCheck(result.status);
-    if (showToast) {
-        const auto connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
-        ShowToast(DescribeStatsApi(result, true, connection).title, result.status != StatsApiConfig::Status::Valid);
-    }
-    return true;
+    return started;
 }
 
 void RmlUiController::BrowseStatsApiPath() {
@@ -1413,4 +1445,6 @@ bool RmlUiController::StartBackgroundTask(std::string startedToast, std::functio
 
 void RmlUiController::PublishBackgroundTaskCompletion() {
     m_backgroundTaskService.PublishCompletion();
+    m_statsApiCheck.PublishCompletion();
+    if (m_pendingStatsApiCheck && !m_statsApiCheck.IsRunning()) CheckStatsApi(StatsApiAction::Check, *m_pendingStatsApiCheck);
 }
