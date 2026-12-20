@@ -141,7 +141,7 @@ TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClicka
     RmlContext(controller)->Update();
     auto* row = RosterRow(DashboardRoot(controller), "Merlin");
     ASSERT_NE(row, nullptr);
-    EXPECT_EQ(DirectText(row->QuerySelector(".player-headline .badge")), "BOT");
+    EXPECT_EQ(DirectText(row->QuerySelector(".player-meta .badge")), "BOT");
     EXPECT_EQ(row->QuerySelector("[data-action='open-player-tracker']"), nullptr);
 }
 
@@ -196,6 +196,61 @@ TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncou
     EXPECT_EQ(DirectText(encounters[1]), "vs 4-2");
     EXPECT_EQ(DirectText(encounters[0]->QuerySelector(".tooltip-bubble")), "As teammates: 8 matches · 5W 3L · 63%");
     EXPECT_EQ(DirectText(encounters[1]->QuerySelector(".tooltip-bubble")), "As opponents: 6 matches · 4W 2L · 67%");
+}
+
+TEST_F(RmlUiControllerStateTest, DashboardKeepsRatingsAlignedBesidePlayerHistoryAt720p) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    SeedRankPlayer(*state);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        PlayerData mate;
+        mate.primaryId = "Epic|teammate";
+        mate.name = "LongNameWithNoSpaces";
+        mate.team = 0;
+        mate.fetched = true;
+        mate.mmr = mate.playlists["2v2"] = 987;
+        mate.playlistMatches["2v2"] = 159;
+        mate.totalWins = 4260;
+        mate.hasLifetimeData = true;
+        mate.lifetimeWinsWith = 12;
+        mate.lifetimeLossesWith = 8;
+        mate.lifetimeWinsAgainst = 6;
+        mate.lifetimeLossesAgainst = 2;
+        match.roster[mate.primaryId] = mate;
+        match.roster["Epic|other"] = PlayerData{.primaryId = "Epic|other", .name = "Opponent", .team = 1};
+    });
+    auto config = RankWidgetsConfig();
+    config.use_rank_icons = true;
+    config.show_account_wins_overlay = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.0f));
+    controller.Update(config);
+    controller.Render();
+
+    auto* dashboard = DashboardRoot(controller);
+    auto* self = RosterRow(dashboard, "Ranked Player");
+    auto* mate = RosterRow(dashboard, "LongNameWithNoSpaces");
+    auto* other = RosterRow(dashboard, "Opponent");
+    ASSERT_NE(self, nullptr);
+    ASSERT_NE(mate, nullptr);
+    ASSERT_NE(other, nullptr);
+    EXPECT_GT(other->GetAbsoluteLeft(), self->GetAbsoluteLeft());
+    auto* myRating = self->QuerySelector(".chip-mmr");
+    auto* rating = mate->QuerySelector(".chip-mmr");
+    ASSERT_NE(myRating, nullptr);
+    ASSERT_NE(rating, nullptr);
+    EXPECT_EQ(DirectText(rating), "987");
+    EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), myRating->GetAbsoluteLeft() + myRating->GetOffsetWidth(), 1.0f);
+    const auto counts = Elements(mate, ".player-count");
+    ASSERT_EQ(counts.size(), 2u);
+    EXPECT_EQ(DirectText(counts[0]), "159 matches");
+    EXPECT_EQ(DirectText(counts[1]), "4260 wins");
+    for (auto* field : Elements(mate, ".player-name-text, .player-count, .encounter")) {
+        EXPECT_TRUE(field->IsVisible(true));
+        EXPECT_LE(field->GetAbsoluteLeft() + field->GetOffsetWidth(), rating->GetAbsoluteLeft() + 1.0f);
+        EXPECT_LE(field->GetAbsoluteTop() + field->GetOffsetHeight(), mate->GetAbsoluteTop() + mate->GetOffsetHeight() + 1.0f);
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, RosterSortFallsBackToBestMmrWhenSelectedPlaylistIsMissing) {
@@ -555,7 +610,8 @@ TEST_F(RmlUiControllerStateTest, RosterSwitchesBetweenNumericAndNamedRanks) {
     ASSERT_NE(row, nullptr);
     chip = row->QuerySelector(".chip-mmr");
     ASSERT_NE(chip, nullptr);
-    EXPECT_EQ(DirectText(chip), "Champion I Div II (1114)");
+    EXPECT_EQ(DirectText(chip), "1114");
+    EXPECT_EQ(DirectText(row->QuerySelector(".roster-tier")), "Champion I Div II");
     EXPECT_FALSE(chip->IsClassSet("tooltip-host"));
     auto* crest = row->QuerySelector(".player-crest");
     ASSERT_NE(crest, nullptr);
@@ -566,7 +622,19 @@ TEST_F(RmlUiControllerStateTest, RosterSwitchesBetweenNumericAndNamedRanks) {
     RmlContext(controller)->Update();
     row = RosterRow(DashboardRoot(controller), "TestPlayer");
     ASSERT_NE(row, nullptr);
-    EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), "Champion 1 Div 2 (1114)");
+    EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), "1114");
+    EXPECT_EQ(DirectText(row->QuerySelector(".roster-tier")), "Champion 1 Div 2");
+
+    config.second_monitor_mode = false;
+    config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
+    state->ui.showMenu = true;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    auto* overlayRow = RosterRow(OverlayRoot(controller), "TestPlayer");
+    ASSERT_NE(overlayRow, nullptr);
+    EXPECT_EQ(DirectText(overlayRow->QuerySelector(".chip-mmr")), "Champion 1 Div 2 (1114)");
+    state->ui.showMenu = false;
+    config.second_monitor_mode = true;
 
     state->ui.SelectRosterCategory(MmrCategory::Casual, 0);
     controller.Update(config);

@@ -38,26 +38,30 @@ namespace {
     }
 
     // RmlUi keeps hidden data-for templates in the DOM, so selectors must match the generated elements only.
-    constexpr auto kRosterRml =
+    constexpr auto kRosterTeamsRml =
         R"(<div class='muted label' data-if='!roster.has_players'>Waiting for players...</div>)"
-        R"(<div class='glance-columns' data-if='roster.has_players'><div class='team-block' data-for='team : roster.teams'><div class='team-header'><div data-attr-class='team.line_class'></div><div class='grow value'>{{team.label}}</div></div>)"
-        R"(<div class='muted label' data-if='team.players.size == 0'>Waiting for players...</div>)"
+        R"(<div class='glance-columns' data-if='roster.has_players'><div class='team-block' data-for='team : roster.teams'><div class='team-header'><div data-attr-class='team.line_class'></div><div class='grow value'>{{team.label}}</div>)";
+
+    constexpr auto kRosterPlayerRml =
+        R"(</div><div class='muted label' data-if='team.players.size == 0'>Waiting for players...</div>)"
         R"(<div class='player-row' data-for='player : team.players' data-class-self='player.self'>)"
         R"(<div class='player-crest' data-if="player.rank_icon != ''"><span class='rank-badge tooltip-host'><img class='rank-icon' data-attr-src='player.rank_icon'/>)"
         R"(<span class='division-stack' data-if="player.divisions[0] != ''"><img class='division-pill' data-for='pill : player.divisions' data-attr-src='pill'/></span>)"
         R"(<span class='tooltip-bubble' data-if="player.rank_tip != ''">{{player.rank_tip}}</span></span></div>)"
-        R"(<div class='player-identity'><div class='player-headline'><span class='value player-name-text' data-class-player-link="player.tracker_url != ''" data-attr-data-action='player.tracker_action' data-attr-data-url='player.tracker_url'>{{player.name}}</span>)"
+        R"(<div class='player-identity'><div class='player-headline'><span class='value player-name-text' data-class-player-link="player.tracker_url != ''" data-attr-data-action='player.tracker_action' data-attr-data-url='player.tracker_url'>{{player.name}}</span>)";
+
+    constexpr auto kPlatformAndScoutRml =
         R"(<span data-attr-class='player.platform_class' data-if="player.platform_class != ''">{{player.platform}}</span>)"
         R"(<span data-for='scout : player.scout' data-attr-class='scout.css_class' data-attr-data-action="'player-note-open'" data-attr-data-pid='player.primary_id' data-attr-data-name='player.name'>{{scout.label}})"
-        R"(<span class='tooltip-bubble note-preview' data-if='scout.has_preview'>{{scout.preview}}</span></span></div>)"
-        R"(<div class='player-chips'><span class='chip chip-mmr' data-if="player.rank_label != ''" data-class-tooltip-host="player.rank_icon == '' && player.rank_tip != ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}})"
-        R"(<span class='tooltip-bubble' data-if="player.rank_icon == '' && player.rank_tip != ''">{{player.rank_tip}}</span></span>)"
-        R"(<span class='chip' data-if="player.match_count != ''">{{player.match_count}}</span><span class='chip' data-if="player.wins != ''">{{player.wins}}</span>)"
-        R"(<span data-for='tag : player.tags' data-attr-class="'chip chip-tag'">{{tag.text}}</span></div></div>)"
-        R"(<div class='player-flags'><span class='badge accent' data-if='player.self'>YOU</span>)"
+        R"(<span class='tooltip-bubble note-preview' data-if='scout.has_preview'>{{scout.preview}}</span></span>)";
+
+    constexpr auto kPlayerStatsRml =
+        R"(<span class='chip player-count' data-if="player.match_count != ''">{{player.match_count}}</span><span class='chip player-count' data-if="player.wins != ''">{{player.wins}}</span>)"
+        R"(<span data-for='tag : player.tags' data-attr-class="'chip chip-tag'">{{tag.text}}</span>)";
+
+    constexpr auto kEncountersRml =
         R"(<div class='label encounter tooltip-host' data-if="player.with_record != ''">{{player.with_record}}<span class='tooltip-bubble align-right'>{{player.with_tip}}</span></div>)"
-        R"(<div class='label encounter tooltip-host' data-if="player.against_record != ''">{{player.against_record}}<span class='tooltip-bubble align-right'>{{player.against_tip}}</span></div>)"
-        R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div></div></div>)";
+        R"(<div class='label encounter tooltip-host' data-if="player.against_record != ''">{{player.against_record}}<span class='tooltip-bubble align-right'>{{player.against_tip}}</span></div>)";
 
     constexpr auto kLobbyRanksRml =
         R"(<div class='lobby-rank-table'><div class='player-row lobby-rank-row lobby-rank-header' data-if='lobby_ranks.rows.size != 0'><div class='player-name'><div class='lobby-rank-heading'>Name</div></div>)"
@@ -65,7 +69,7 @@ namespace {
         R"(<div class='player-row lobby-rank-row' data-for='player : lobby_ranks.rows' data-class-self='player.self'><div class='player-name'><span class='value'>{{player.name}}</span>)"
         R"(<div data-attr-class='player.platform_class' data-if="player.platform_class != ''">{{player.platform}}</div></div>)"
         R"(<div data-for='cell : player.cells' data-attr-class="'lobby-rank-cell tooltip-host'" data-attr-data-rank-color='cell.color'><div class='lobby-rank-value'>)"
-        R"(<div class='mono' data-if="cell.rank != ''">{{cell.rank}}</div><div data-if="cell.rating != ''"><span class='mono'>{{cell.rating}}</span>)"
+        R"(<div class='mono' data-if="cell.rank != ''">{{cell.rank}}</div><div class='lobby-rating' data-if="cell.rating != ''"><span class='mono'>{{cell.rating}}</span>)"
         R"(<span class='lobby-rank-matches' data-if="cell.matches != ''">{{cell.matches}}</span></div>)"
         R"(<div data-if="cell.placeholder != ''">{{cell.placeholder}}</div></div><span class='tooltip-bubble' data-if="cell.tooltip != ''">{{cell.tooltip}}</span></div></div>)"
         R"(<div class='muted label' data-if='lobby_ranks.rows.size == 0'>No lobby ratings yet.</div></div>)";
@@ -125,7 +129,24 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
                     R"(<span class='badge'>{{roster.category_label}}</span></div></div>)";
         }
         if (!dashboard) html << RankSourceHintRml(false);
-        html << kRosterRml;
+        html << kRosterTeamsRml;
+        if (dashboard) html << "<div class='label' data-if='team.players.size != 0'>MMR</div>";
+        html << kRosterPlayerRml;
+        if (dashboard) {
+            html << R"(<div class='player-flags' data-if='player.self || player.first_encounter'><span class='badge accent' data-if='player.self'>YOU</span>)"
+                    R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div>)"
+                    R"(<div class='player-meta'><span class='label roster-tier' data-if="player.rank_icon == '' && player.rank_tip != '' && roster.category != 'casual'" data-attr-data-rank-color='player.rank_color'>{{player.rank_tip}}</span>)"
+                 << kPlatformAndScoutRml << kPlayerStatsRml << kEncountersRml
+                 << R"(</div></div><div class='mono value chip-mmr' data-if="player.rank_label != ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)";
+        } else {
+            html << kPlatformAndScoutRml
+                 << R"(</div><div class='player-chips'><span class='chip chip-mmr' data-if="player.rank_label != ''" data-class-tooltip-host="player.rank_icon == '' && player.rank_tip != ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}})"
+                    R"(<span class='tooltip-bubble' data-if="player.rank_icon == '' && player.rank_tip != ''">{{player.rank_tip}}</span></span>)"
+                 << kPlayerStatsRml
+                 << R"(</div></div><div class='player-flags'><span class='badge accent' data-if='player.self'>YOU</span>)"
+                 << kEncountersRml << R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div>)";
+        }
+        html << "</div></div></div>";
         return html.str();
     }
     case DashboardLayout::WidgetId::LiveMatchStats:

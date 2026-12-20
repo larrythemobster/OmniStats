@@ -548,15 +548,7 @@ button.version-update .tooltip-bubble {
 .dashboard-widget.drag-target {
     border: 2dp #ff0021;
 }
-.dashboard-widget .player-row {
-    min-height: 38dp;
-    margin-bottom: 3dp;
-    padding: 3dp 6dp;
-    border-radius: 6dp;
-}
-.dashboard-widget .player-name-text { font-size: 12dp; }
-.dashboard-widget .player-flags .label { font-size: 10dp; font-weight: 600; }
-.dashboard-widget .chip { font-size: 10dp; padding: 1dp 5dp; }
+.dashboard-widget .player-row { margin-bottom: 0; border-radius: 0; padding: 4dp 8dp; }
 .dashboard-widget .stat-cell { min-height: 28dp; padding: 2dp 4dp; }
 .dashboard-widget .compact-stats .stat-cell { min-height: 25dp; padding: 2dp 4dp; }
 .dashboard-widget .metric-row { min-height: 21dp; padding: 1dp 1dp; }
@@ -1292,11 +1284,11 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     column-gap: 20dp;
 }
 .dashboard-widget .glance-columns > .team-block, .dashboard-widget .glance-columns > .match-group {
-    flex: 1 1 22em;
+    flex: 1 1 18.5em;
     min-width: 0;
-    max-width: 34em;
+    max-width: 40em;
 }
-.dashboard-widget .glance-columns > .match-group { margin-bottom: 5dp; }
+.dashboard-widget .glance-columns > .match-group { margin-bottom: 6dp; }
 .dashboard-widget .glance-metrics > .metric-row {
     flex: 1 1 16em;
     min-width: 0;
@@ -1304,9 +1296,14 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     gap: 8dp;
 }
 .dashboard-widget .glance-metrics .metric-value { min-width: 0; }
-.dashboard-widget .glance-metrics .metric-row, .dashboard-widget .match-group .metric-row { min-height: 27dp; }
-.dashboard-widget .glance-metrics .metric-label, .dashboard-widget .match-group .metric-label,
-.dashboard-widget .match-group .match-stat-value, .dashboard-widget .chip-mmr { font-size: 13dp; }
+.dashboard-widget .glance-metrics .metric-row { min-height: 27dp; }
+.dashboard-widget .glance-metrics .metric-label { font-size: 13dp; }
+.dashboard-widget .match-group .metric-row { min-height: 34dp; padding: 1dp 8dp; }
+.dashboard-widget .match-group .metric-label { font-size: 14dp; line-height: 1.1; }
+.dashboard-widget .match-group .match-stat-value { flex: 0 0 25%; min-width: 0; max-width: none; font-size: 14dp; }
+.dashboard-widget .match-group .match-stat-self { font-size: 16dp; }
+.dashboard-widget .match-group .match-stat-header { min-height: 28dp; }
+.dashboard-widget .match-group .match-stat-header .match-stat-value { font-size: 13dp; }
 .dashboard-widget .glance-metrics .metric-value { font-size: 14dp; }
 .dashboard-widget .glance-metrics .session-result .metric-label { font-weight: 700; }
 .dashboard-widget .glance-metrics .session-result .metric-value { font-size: 18dp; font-weight: 700; }
@@ -1315,12 +1312,34 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .rank-progress-card-head .value { font-size: 13dp; }
 .dashboard-widget .dashboard-widget-title { margin-bottom: 7dp; }
 .dashboard-widget .dashboard-widget-title .name { font-size: 15dp; }
-.dashboard-widget .team-block .player-name-text { font-size: 14dp; }
-.dashboard-widget .team-block .player-row { min-height: 50dp; }
-.dashboard-widget .lobby-rank-row { min-height: 34dp; margin-bottom: 0; border-radius: 0; }
-.dashboard-widget .lobby-rank-header { min-height: 24dp; }
-.dashboard-widget .lobby-rank-heading, .dashboard-widget .lobby-rank-value { font-size: 11dp; }
+
+/* The scoreboard keeps the rating at the right edge even when the player's details wrap. */
+.dashboard-widget .team-header { padding: 0 8dp; min-height: 24dp; }
+.dashboard-widget .team-line { width: 9dp; height: 9dp; border-radius: 5dp; }
+.dashboard-widget .team-header .label { font-weight: 700; }
+.dashboard-widget .team-block .player-row { min-height: 56dp; border: 0; border-bottom: 1dp #292929aa; padding: 6dp 8dp; }
+.dashboard-widget .team-block .player-crest { width: 56dp; margin-right: 6dp; }
+.dashboard-widget .team-block .player-name-text { font-size: 16dp; white-space: normal; overflow-wrap: break-word; }
+.dashboard-widget .team-block .player-flags { min-width: 0; margin-left: 0; }
+.dashboard-widget .team-block .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 20dp; white-space: nowrap; }
+.dashboard-widget .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8dp; row-gap: 2dp; }
+.dashboard-widget .player-meta .label { font-size: 12dp; }
+.dashboard-widget .player-meta .platform { font-size: 11dp; font-weight: 700; }
+.dashboard-widget .player-meta .badge, .dashboard-widget .player-meta .player-count { padding: 0; border: 0; background-color: transparent; }
+.dashboard-widget .player-meta .player-count { font-size: 12dp; font-weight: 400; }
+.dashboard-widget .player-meta .encounter { white-space: nowrap; }
+.dashboard-widget .player-meta .encounter .tooltip-bubble { left: 0; right: auto; }
+.dashboard-widget .player-meta .roster-tier { font-weight: 600; }
+.dashboard-widget .player-meta .note-badge, .dashboard-widget .player-meta .note-add { font-size: 11dp; }
+.dashboard-widget .lobby-rank-row { min-height: 42dp; }
+.dashboard-widget .lobby-rank-header { min-height: 26dp; }
+.dashboard-widget .lobby-rank-row .player-name, .dashboard-widget .lobby-rank-heading { font-size: 13dp; }
+.dashboard-widget .lobby-rank-row .player-name > .value { display: block; overflow: hidden; text-overflow: ellipsis; }
+.dashboard-widget .lobby-rank-row .player-name .label { display: block; margin-left: 0; }
+.dashboard-widget .lobby-rank-value { flex-direction: column-reverse; font-size: 12dp; }
 .dashboard-widget .lobby-rank-value .mono { font-weight: 700; }
+.dashboard-widget .lobby-rank-value span.mono { font-size: 14dp; }
+.dashboard-widget .lobby-rank-value .lobby-rating { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; }
 
 @media (max-width: 850dp) {
     .settings-window { width: 96%; max-width: 96%; height: 94%; max-height: 94%; }

@@ -96,7 +96,7 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             const bool showRank = ranksOn || p->fetched || mmr > 0;
             const bool showRankName = !config.use_rank_icons && mmr > 0 && rankSource != "casual" &&
                                       !tier.empty() && tier != "Unranked";
-            if (showRankName) {
+            if (showRankName && !config.second_monitor_mode) {
                 row.rank_label = SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals)) + " (" + std::to_string(mmr) + ")";
             } else if (showRank) {
                 row.rank_label = mmr > 0 ? std::to_string(mmr) : settled ? "-"

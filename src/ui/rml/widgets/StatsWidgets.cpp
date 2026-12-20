@@ -45,7 +45,7 @@ namespace {
         else
             row.append(condition);
         row += "'><div class='metric-label'>";
-        row.append(label).append("</div><div class='match-stat-value mono'>{{match_stats.").append(field).append(".you}}</div><div class='match-stat-value match-stat-lobby mono'>{{match_stats.").append(field).append(".lobby}}</div></div>");
+        row.append(label).append("</div><div class='match-stat-value match-stat-self mono'>{{match_stats.").append(field).append(".you}}</div><div class='match-stat-value match-stat-lobby mono'>{{match_stats.").append(field).append(".lobby}}</div></div>");
         return row;
     }
 

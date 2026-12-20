@@ -579,6 +579,7 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
         ranksOn,
         !ranksOn && OmniNet::Available(),
         !ranksOn && sessionExpired,
+        config.second_monitor_mode,
     };
     if (m_lastRankWidgetsInput == input && m_lastRankWidgetsPrimaryId == snapshot.myPrimaryId) return false;
     m_lastRankWidgetsInput = input;

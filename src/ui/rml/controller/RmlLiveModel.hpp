@@ -306,6 +306,7 @@ class RmlLiveModel {
         decltype(ConfigData::lobby_rank_columns) columns;
         bool extra_playlists, rank_icons, roman_numerals, account_wins;
         bool ranks_on, network_available, session_expired;
+        bool dashboard;
         bool operator==(const RankWidgetsInput&) const = default;
     };
 
