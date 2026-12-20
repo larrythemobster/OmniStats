@@ -60,8 +60,8 @@ namespace {
         R"(<span data-for='tag : player.tags' data-attr-class="'chip chip-tag'">{{tag.text}}</span>)";
 
     constexpr auto kEncountersRml =
-        R"(<div class='label encounter tooltip-host' data-if="player.with_record != ''">{{player.with_record}}<span class='tooltip-bubble align-right'>{{player.with_tip}}</span></div>)"
-        R"(<div class='label encounter tooltip-host' data-if="player.against_record != ''">{{player.against_record}}<span class='tooltip-bubble align-right'>{{player.against_tip}}</span></div>)";
+        R"(<div class='label encounter encounter-with tooltip-host' data-if="player.with_record != ''">{{player.with_record}}<span class='tooltip-bubble align-right'>{{player.with_tip}}</span></div>)"
+        R"(<div class='label encounter encounter-against tooltip-host' data-if="player.against_record != ''">{{player.against_record}}<span class='tooltip-bubble align-right'>{{player.against_tip}}</span></div>)";
 
     constexpr auto kLobbyRanksRml =
         R"(<div class='lobby-rank-table'><div class='player-row lobby-rank-row lobby-rank-header' data-if='lobby_ranks.rows.size != 0'><div class='player-name'><div class='lobby-rank-heading'>Name</div></div>)"
@@ -135,8 +135,13 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
              << R"(<div class='player-flags' data-if='player.self || player.first_encounter'><span class='badge accent' data-if='player.self'>YOU</span>)"
                 R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div>)"
                 R"(<div class='player-meta'><span class='label roster-tier' data-if="player.rank_icon == '' && player.rank_tip != '' && roster.category != 'casual'" data-attr-data-rank-color='player.rank_color'>{{player.rank_tip}}</span>)"
-             << kPlatformAndScoutRml << kPlayerStatsRml << kEncountersRml
-             << R"(</div></div><div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)"
+             << kPlatformAndScoutRml << kPlayerStatsRml;
+        if (dashboard) html << kEncountersRml;
+        html << "</div></div>";
+        if (!dashboard)
+            html << R"(<div class='player-records' data-if="player.with_record != '' || player.against_record != ''">)"
+                 << kEncountersRml << "</div>";
+        html << R"(<div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)"
              << "</div></div></div>";
         return html.str();
     }

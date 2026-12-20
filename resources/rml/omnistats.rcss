@@ -318,9 +318,13 @@ div.value { display: block; }
     border-bottom: 1dp #292929aa;
     border-radius: 0;
 }
-.overlay-card .player-crest { width: 54dp; margin-right: 6dp; }
+.overlay-card .player-crest { width: 56dp; margin-right: 12dp; }
 .overlay-card .player-name-text { font-size: 15dp; }
 .overlay-card .player-flags { min-width: 0; margin-left: 0; }
+.overlay-card .player-records { flex-shrink: 0; margin: 0 12dp 0 8dp; text-align: right; }
+.overlay-card .player-records .encounter { font-size: 12dp; font-weight: 700; white-space: nowrap; }
+#app .overlay-card .encounter-with { color: #38bdf8; }
+#app .overlay-card .encounter-against { color: #fbbf24; }
 .overlay-card .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 17dp; white-space: nowrap; }
 .overlay-card .chip-mmr.named-rank { flex-basis: 47%; font-size: 12dp; white-space: normal; overflow-wrap: break-word; }
 .overlay-card .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7dp; row-gap: 2dp; }
