@@ -86,10 +86,11 @@ namespace {
         return share ? std::format("{:.0f}%", v) : std::format("{:.1f} per game", v);
     }
 
-    ProChallengeRow ChallengeRow(const ProChallengeState& state, const std::map<int, std::string>& playlistNames) {
+    ProChallengeRow ChallengeRow(const ProChallengeState& state, const std::map<int, std::string>& playlistNames,
+                                 std::optional<ProEngine::ChallengeMetric> metric = std::nullopt) {
         const auto& c = state.challenge;
         const auto& p = state.progress;
-        const auto metric = ProEngine::FindChallengeMetric(c.metric);
+        if (!metric) metric = ProEngine::FindChallengeMetric(c.metric);
         const bool share = metric && metric->share;
         ProChallengeRow row;
         row.headline = std::format("{}: average {} or {} over {} games", metric ? metric->label : c.metric, ChallengeValue(share, c.target),
@@ -310,6 +311,7 @@ std::string ProInsightsView::ChallengeNote(const ProChallengeState& state) {
 }
 
 void ProInsightsView::SetRoadmap(const ProEngine::RoadmapReport& report, int playlistId) {
+    m_overview.SetRoadmap(report, playlistId);
     m_roadmapPlaylist = playlistId >= 0 ? std::to_string(playlistId) : "";
     m_roadmapTitle.clear();
     m_roadmapStatus.clear();
@@ -518,6 +520,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("compare_message", &m_compareMessage);
     c.Bind("compare_rows", &m_compareRows);
 
+    m_overview.Bind(c);
     c.Bind("pro_mode", &m_modeName);
     c.Bind("pro_loading", &m_loading);
     c.Bind("pro_locked_message", &m_lockedMessage);
@@ -567,11 +570,13 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
 }
 
 void ProInsightsView::Attach(Rml::DataModelHandle handle) {
+    m_overview.Attach(handle);
     m_handle = handle;
     m_bound = true;
 }
 
 void ProInsightsView::Detach() {
+    m_overview.Attach({});
     m_bound = false;
 }
 
@@ -589,6 +594,7 @@ bool ProInsightsView::SetMode(Mode mode) {
     m_modeName = mode == Mode::Pro ? "pro" : mode == Mode::Preview ? "preview"
                                                                    : "hidden";
     m_lockedMessage.clear();
+    m_loading = false;
     SetChallenges(std::nullopt, {}, {}, "");
     SetRoadmap({}, -1);
     if (mode == Mode::Preview) {
@@ -600,18 +606,14 @@ bool ProInsightsView::SetMode(Mode mode) {
         SetDuo(ProEngine::Samples::Duo(), names);
         SetWrapped(ProEngine::Samples::Wrapped(), names);
         SetRoadmap(ProEngine::Samples::Roadmap(), 11);
+        m_challengeActive = true;
+        m_challenge = ChallengeRow(ProEngine::Samples::Challenge(), names, ProEngine::ChallengeMetric{"zero_boost", "Time on zero boost", true});
     } else {
         SetCoach({.locked = false});
         SetCoachPlaylists({}, "");
-        m_trendsSource = {};
-        RebuildTrendRows();
-        for (auto& group : m_partyGroups)
-            group.rows.clear();
-        m_duoEmpty.clear();
-        m_wrappedStats.clear();
-        m_wrappedFindings.clear();
-        m_wrappedMonths.clear();
-        m_wrappedParties.clear();
+        SetTrends({.locked = false});
+        SetDuo({.locked = false}, {});
+        SetWrapped({.locked = false, .emptyReason = "No season selected."}, {});
     }
     DirtyAll();
     return true;
@@ -624,6 +626,7 @@ void ProInsightsView::SetLoading(bool loading) {
 }
 
 void ProInsightsView::SetLockedMessage(const std::string& message) {
+    if (message == m_lockedMessage) return;
     m_lockedMessage = message;
     Dirty("pro_locked_message");
 }
@@ -650,6 +653,7 @@ int ProInsightsView::SelectedCoachPlaylist() const {
 }
 
 void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
+    m_overview.SetCoach(report);
     m_findings.clear();
     for (const auto& f : report.findings)
         m_findings.push_back(Row(f));
@@ -691,6 +695,7 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
 }
 
 void ProInsightsView::SetTrends(const ProEngine::ProTrendsReport& report) {
+    m_overview.SetWeek(report.week);
     m_trendsSource = report;
     m_trendPlaylists.clear();
     for (const auto& p : report.playlists)
@@ -759,6 +764,7 @@ void ProInsightsView::SetDuo(const ProEngine::DuoReport& report, const std::map<
         }
     };
     fill(m_partyGroups[0], report.duos);
+    m_overview.SetTeammate(report.duos, m_partyGroups[0].rows);
     fill(m_partyGroups[1], report.trios);
     m_duoEmpty = report.locked ? "Refresh your Pro status in Settings > Accounts to see duo and trio reports." : report.emptyReason;
     Dirty("pro_party_groups");

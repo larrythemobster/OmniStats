@@ -3,6 +3,7 @@
 #include "core/pro/Entitlement.hpp"
 #include "pro/ProEngine.hpp"
 #include "pro/ProInputs.hpp"
+#include "ui/rml/views/ProOverviewView.hpp"
 
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Types.h>
@@ -105,6 +106,9 @@ class ProInsightsView {
     Mode GetMode() const {
         return m_mode;
     }
+    ProOverviewView& Overview() {
+        return m_overview;
+    }
     void SetLoading(bool loading);
     void SetLockedMessage(const std::string& message);
 
@@ -173,6 +177,7 @@ class ProInsightsView {
     void Dirty(const char* name);
     void DirtyAll();
 
+    ProOverviewView m_overview;
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
     Mode m_mode = Mode::Hidden;

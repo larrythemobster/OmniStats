@@ -218,6 +218,9 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
     ReplayUploader retry(state->liveMatch, state->status, db);
     ReplayUploaderTestAccess::AnalyzeSavedReplays(retry);
     EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
+    const auto linked = db->GetReplayUploadByPath(path);
+    ASSERT_TRUE(linked);
+    EXPECT_EQ(linked->matchGuid, report->matchGuid);
     MatchDetail detail;
     ASSERT_TRUE(db->GetMatchDetailByGuid(report->matchGuid, detail, pid));
     ASSERT_TRUE(detail.analytics && detail.analytics->players.size() == 1u);

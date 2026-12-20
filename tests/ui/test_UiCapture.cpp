@@ -1,11 +1,13 @@
 #include "../SessionTestState.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../database/TempDirectory.hpp"
 #include <gtest/gtest.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -378,7 +380,12 @@ static MatchAnalytics CaptureBoostMapAnalytics(const std::string& primaryId) {
     return a;
 }
 
-static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false) {
+enum class ReviewCapture { Off,
+                           Active,
+                           Preview,
+                           Empty };
+
+static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false, ReviewCapture review = ReviewCapture::Off) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
 
@@ -409,6 +416,15 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     const auto config = Config::Read();
 
     auto state = std::make_shared<UiState>();
+    std::optional<TempDirectory> replayDir;
+    if (review != ReviewCapture::Off) {
+        const bool preview = review == ReviewCapture::Preview;
+        state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
+        state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{
+            .state = preview ? EntitlementSnapshot::State::Inactive : EntitlementSnapshot::State::Active,
+            .offerEnabled = true,
+            .checkedAtUnix = std::time(nullptr)});
+    }
     if (captureOverlay)
         SeedCaptureFixtureState(*state);
     else
@@ -432,7 +448,27 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         snap.roster = live->roster;
         snap.roster.at(snap.myPrimaryId).mmr = 1220 + i * 10;
         if (captureCards) snap.roster.at(snap.myPrimaryId).playlists["2v2"] = 1220 + i * 10;
-        if (!native && !captureCards) snap.analytics = CaptureBoostMapAnalytics(snap.myPrimaryId);
+        if (!native && !captureCards && review != ReviewCapture::Empty) snap.analytics = CaptureBoostMapAnalytics(snap.myPrimaryId);
+        if (i == 3 && (review == ReviewCapture::Active || review == ReviewCapture::Preview)) {
+            auto& a = *snap.analytics;
+            a.kickoffs = {{.playSeconds = 0, .firstTouchTeam = 0, .possessionTeam = 1, .goalTeam = 1}};
+            a.goals = {{.playSeconds = 7, .clockSeconds = 293.0f, .team = 1, .scoreAfter = {0, 1}},
+                       {.playSeconds = 65, .clockSeconds = 235.0f, .team = 0, .scorerId = snap.myPrimaryId, .scoreAfter = {1, 1}},
+                       {.playSeconds = 89, .clockSeconds = 211.0f, .team = 0, .assisterId = snap.myPrimaryId, .scoreAfter = {2, 1}},
+                       {.playSeconds = 166, .clockSeconds = 134.0f, .team = 1, .scoreAfter = {2, 2}},
+                       {.playSeconds = 225, .clockSeconds = 75.0f, .team = 0, .scorerId = snap.myPrimaryId, .scoreAfter = {3, 2}},
+                       {.playSeconds = 281, .clockSeconds = 19.0f, .team = 1, .scoreAfter = {3, 3}},
+                       {.playSeconds = 314, .clockSeconds = 14.0f, .overtime = true, .team = 1, .scoreAfter = {3, 4}}};
+            a.endedInOvertime = true;
+            a.playSeconds = snap.durationSeconds = 314;
+            a.endClockSeconds = snap.overtimeSeconds = 14;
+            snap.events = {{.type = "epic_save", .observedAtUnixMs = snap.endedAtUnixMs - 202000, .matchClockSeconds = 188.0, .actorId = snap.myPrimaryId},
+                           {.type = "demolition", .observedAtUnixMs = snap.endedAtUnixMs - 37000, .matchClockSeconds = 23.0, .actorId = "Epic|opp_01", .secondaryId = snap.myPrimaryId}};
+            const auto replay = replayDir.emplace().path / "capture.replay";
+            ASSERT_TRUE(std::ofstream(replay) << "capture");
+            ASSERT_TRUE(db->RecordDiscoveredReplay(replay.string(), "capture.replay", "CAPTURE-MATCH-3", "skipped"));
+            ASSERT_TRUE(db->RecordDiscoveredReplay((replay.parent_path() / "deleted.replay").string(), "deleted.replay", snap.matchGuid, "skipped"));
+        }
         db->SaveMatch(snap);
     }
     if (native) {
@@ -584,12 +620,49 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         capture("history-native.png");
         return;
     }
-    capture("history.png");
+    if (review == ReviewCapture::Off) capture("history.png");
     row->DispatchEvent("click", {});
     ASSERT_TRUE(WaitForTestCondition([&] {
         const auto* result = find(".history-detail-result");
         return result && (result->GetInnerRML() == "WIN" || result->GetInnerRML() == "LOSS");
     }));
+    if (review != ReviewCapture::Off) {
+        auto* tab = find("button[data-tab='review']");
+        ASSERT_NE(tab, nullptr);
+        tab->DispatchEvent("click", {});
+        const auto* open = "[data-action='history-open-replay']";
+        if (review == ReviewCapture::Active) {
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(open) != nullptr; }));
+            const auto* list = find(".history-event-list");
+            ASSERT_NE(list, nullptr);
+            const auto html = list->GetInnerRML();
+            EXPECT_NE(html.find("4:53"), std::string::npos);
+            EXPECT_NE(html.find("4 s after you were demoed"), std::string::npos);
+            EXPECT_NE(html.find("OT 0:14"), std::string::npos);
+            EXPECT_EQ(find(".history-review-head .pro-preview-label"), nullptr);
+            capture("history-review.png");
+        } else if (review == ReviewCapture::Preview) {
+            auto* label = find(".history-review-head .pro-preview-label");
+            ASSERT_NE(label, nullptr);
+            EXPECT_EQ(label->GetInnerRML(), "Preview with sample data");
+            ASSERT_NE(find(".history-review-row"), nullptr);
+            EXPECT_EQ(find(open), nullptr);
+            capture("history-review-preview.png");
+        } else {
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* message = find(".history-review-message");
+                return message && message->GetInnerRML().find("No analytics") != std::string::npos;
+            }));
+            EXPECT_EQ(find(".history-review-row"), nullptr);
+            EXPECT_EQ(find(open), nullptr);
+            capture("history-review-empty.png");
+        }
+        state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::Inactive});
+        EXPECT_EQ(find("button[data-tab='review']"), nullptr);
+        EXPECT_EQ(find(".history-review-row"), nullptr);
+        EXPECT_EQ(find(open), nullptr);
+        return;
+    }
     capture("history-detail.png");
     auto* boostTab = find("button[data-tab='boost']");
     ASSERT_NE(boostTab, nullptr);
@@ -601,6 +674,20 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     EXPECT_NE(unused->GetInnerRML().find("Not taken"), std::string::npos);
     find(".boost-pad")->GetParentNode()->ScrollIntoView();
     capture("history-boost-map.png");
+}
+
+TEST(UiCapture, HistoryMatchReviewWithReplay) {
+    if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+    CaptureHistory(false, false, false, ReviewCapture::Active);
+}
+
+TEST(UiCapture, HistoryMatchReviewPreview) {
+    CaptureHistory(false, false, false, ReviewCapture::Preview);
+}
+
+TEST(UiCapture, HistoryMatchReviewWithoutAnalytics) {
+    if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+    CaptureHistory(false, false, false, ReviewCapture::Empty);
 }
 
 TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
@@ -847,7 +934,7 @@ TEST(UiCapture, EmitInsightsSeasonScreenshot) {
         << error;
 }
 
-static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std::string& prefix, bool expectVisible) {
+static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std::string& prefix, bool expectVisible, bool panel = false) {
     WarpCaptureDevice warp;
     if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
     const char* envDir = std::getenv("OMNISTATS_CAPTURE_DIR");
@@ -967,19 +1054,36 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             INSERT INTO ProChallengeMatches(challenge_id,match_id,value,met,recorded_at)
                 SELECT 1,id,CASE WHEN id<204 THEN 53 ELSE 60 END,id>=204,1700202000 FROM Matches WHERE id BETWEEN 201 AND 205;
         )");
+        if (panel) {
+            conn.Execute(R"(
+                UPDATE Matches SET timestamp=datetime('now','-'||(241-id)||' hours'), win=id%2 WHERE id>200;
+                UPDATE MatchPlayers SET mmr=1010+match_id WHERE match_id>200 AND primary_id='Steam|capture_self';
+                UPDATE MatchAnalytics SET data=replace(data,'"zeroBoostSeconds":42','"zeroBoostSeconds":36') WHERE match_id>200;
+                UPDATE MatchAnalytics SET data=replace(data,'"zeroBoostSeconds":36','"zeroBoostSeconds":54') WHERE match_id%2=0;
+                UPDATE ProChallenges SET started_at=unixepoch('now')-26*3600-1800 WHERE id=2;
+            )");
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+                match.sessionTotals.wins = 2;
+                match.sessionTotals.losses = 3;
+                match.sessionMatchGuids = {"party-16", "party-17", "party-18", "party-19", "party-20"};
+                match.sessionStartedAtUnix = std::time(nullptr) - 26 * 3600;
+                match.lastMatchEndedAtUnix = std::time(nullptr) - 21 * 3600;
+            });
+        }
     }
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
     controller.Update(config, false);
-    controller.OpenInsights();
     auto* context = Rml::GetContext("omnistats");
     ASSERT_NE(context, nullptr);
     const auto find = [&](const char* selector) -> Rml::Element* {
         controller.Update(config, false);
         controller.Render();
         for (int i = 0; i < context->GetNumDocuments(); ++i) {
-            if (auto* element = context->GetDocument(i)->QuerySelector(selector); element && element->IsVisible())
-                return element;
+            Rml::ElementList elements;
+            context->GetDocument(i)->QuerySelectorAll(elements, selector);
+            for (auto* element : elements)
+                if (element->IsVisible(true)) return element;
         }
         return nullptr;
     };
@@ -1010,6 +1114,81 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         find(selector);
     };
 
+    if (panel) {
+        const auto click = [&](const char* selector) {
+            auto* button = find(selector);
+            ASSERT_NE(button, nullptr) << selector;
+            button->DispatchEvent("click", {});
+        };
+        ASSERT_NE(find(".topbar-actions [data-action='pro-open']"), nullptr);
+        capture("topbar");
+        click("[data-action='pro-open']");
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* overview = find(".pro-overview");
+            return overview && overview->GetInnerRML().find(entitlement.IsPro() ? "+19" : "+32") != std::string::npos;
+        }));
+        const auto content = find(".pro-overview")->GetInnerRML();
+        if (entitlement.IsPro()) {
+            EXPECT_NE(content.find("50%"), std::string::npos);
+            EXPECT_NE(content.find("6 of 10 games"), std::string::npos);
+            EXPECT_NE(content.find("Pine"), std::string::npos);
+            EXPECT_NE(find(".pro-window .pro-trial"), nullptr);
+        } else {
+            EXPECT_NE(content.find("Sam"), std::string::npos);
+            EXPECT_NE(content.find("Improvement"), std::string::npos);
+            EXPECT_NE(content.find("Weakness"), std::string::npos);
+            ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
+        }
+        capture("overview");
+        click(".pro-overview [data-action='pro-open-trends']");
+        ASSERT_NE(find("#pro-body [data-action='pro-trend-metric']"), nullptr);
+        click(".pro-window [data-page='challenges']");
+        ASSERT_NE(find("#pro-body .coach-challenge"), nullptr);
+        EXPECT_EQ(find("#pro-body [data-action='challenge-cancel']") != nullptr, entitlement.IsPro());
+        capture("challenges");
+        click(".pro-window [data-page='coach']");
+        ASSERT_NE(find(entitlement.IsPro() ? "#pro-body .coach-observation" : "#pro-body .coach-finding"), nullptr);
+        click(".pro-window [data-page='roadmap']");
+        ASSERT_NE(find("#pro-body .roadmap"), nullptr);
+        EXPECT_EQ(find("#pro-body [data-action='roadmap-target']") != nullptr, entitlement.IsPro());
+        click(".pro-window [data-page='duo']");
+        click("#pro-body [data-action='pro-party-toggle']");
+        ASSERT_NE(find("#pro-body .party-details"), nullptr);
+        click(".pro-window [data-page='season']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .pro-stat") != nullptr; }));
+        if (!entitlement.IsPro()) {
+            click(".pro-window [data-page='overview']");
+            state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::SignedOut, .offerEnabled = true});
+            ASSERT_NE(find(".pro-window [data-action='account-sign-in']"), nullptr);
+            capture("signed-out");
+            state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::SignedOut});
+            EXPECT_EQ(find(".topbar-actions [data-action='pro-open']"), nullptr);
+            EXPECT_EQ(find(".pro-window"), nullptr);
+            capture("hidden");
+        } else {
+            click(".pro-window [data-page='overview']");
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+                match.myPrimaryId = "Steam|new_account";
+                match.sessionTotals = {};
+                match.sessionMatchGuids.clear();
+            });
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* overview = find(".pro-overview");
+                return overview && overview->GetInnerRML().find("No rating saved") != std::string::npos;
+            }));
+            const auto empty = find(".pro-overview")->GetInnerRML();
+            EXPECT_EQ(empty.find("Pine"), std::string::npos);
+            EXPECT_EQ(empty.find("6 of 10 games"), std::string::npos);
+            EXPECT_NE(empty.find("No 2v2 games in the last 7 days."), std::string::npos);
+            capture("empty");
+            click("[data-action='pro-close']");
+            EXPECT_EQ(find(".pro-window"), nullptr);
+            click("[data-action='insights-open']");
+            EXPECT_NE(find("[data-action='insights-tab'][data-tab='coach']"), nullptr);
+        }
+        return;
+    }
+    controller.OpenInsights();
     if (!expectVisible) {
         EXPECT_EQ(find("[data-tab='coach'][data-action='insights-tab']"), nullptr);
         openTab("people");
@@ -1174,6 +1353,17 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     openTab("playstyle");
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".compare-block") != nullptr; }));
     capture("playstyle-compare");
+}
+
+TEST(UiCapture, EmitProPanelTrialScreenshots) {
+    if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+    const auto now = static_cast<int64_t>(std::time(nullptr));
+    CaptureProInsights({.state = EntitlementSnapshot::State::Active, .status = "trialing", .expiresAtUnix = now + 4 * 86400 + 1800, .checkedAtUnix = now},
+                       "pro-trial-", true, true);
+}
+
+TEST(UiCapture, EmitProPanelPreviewScreenshots) {
+    CaptureProInsights({.state = EntitlementSnapshot::State::Inactive, .offerEnabled = true}, "pro-preview-", true, true);
 }
 
 TEST(UiCapture, EmitInsightsProPreviewScreenshots) {

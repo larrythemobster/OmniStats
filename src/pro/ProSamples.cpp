@@ -1,6 +1,24 @@
 #include "pro/ProEngine.hpp"
+#include "pro/ProInputs.hpp"
 
 namespace ProEngine::Samples {
+    MatchReview Review() {
+        return {.locked = false,
+                .moments = {
+                    {"4:32", MomentKind::GoalAgainst, "Conceded 6 s after kickoff. Opponents won possession.", 85},
+                    {"3:51", MomentKind::EpicSave, "You made an epic save.", 65},
+                    {"2:08", MomentKind::Assist, "Your assist tied the game at 1-1.", 80},
+                    {"1:43", MomentKind::DemoGiven, "You demoed an opponent.", 25},
+                    {"0:27", MomentKind::GoalFor, "You scored to take the lead, 2-1.", 90},
+                    {"0:09", MomentKind::GoalAgainst, "Conceded 3 s after you were demoed. Opponents tied it at 2-2.", 95},
+                    {"OT 0:16", MomentKind::GoalFor, "You scored in overtime.", 100}}};
+    }
+
+    ProChallengeState Challenge() {
+        return {.challenge = {.playlistId = 11, .metric = "zero_boost", .target = 12, .baseline = 14, .baselineMatches = 64, .games = 10},
+                .progress = {.played = 6, .met = 4, .remaining = 4, .average = 11.0f}};
+    }
+
     CoachReport Coach() {
         return {.locked = false,
                 .sessionMatches = 9,
@@ -39,6 +57,7 @@ namespace ProEngine::Samples {
             point(1789516800, 24, 201, 0.557f, 2.9f, 0.54f, 0.50f, 0.52f, 0.13f, 0.16f, 0.15f, 1.6f)};
         ProTrendsReport report{.locked = false};
         report.playlists.push_back(std::move(doubles));
+        report.week = {.playlistId = 11, .matches = 19, .winRate = 11.0f / 19, .mmr = 1262, .mmrChange = 32, .ratings = 19};
         return report;
     }
 

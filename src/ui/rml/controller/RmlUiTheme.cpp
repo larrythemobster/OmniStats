@@ -565,8 +565,9 @@ void RmlUiController::UpdateThemeProperties() {
     if (combined) {
         // The view documents link the same packaged RCSS, so one combined
         // sheet serves all of them.
-        for (Rml::ElementDocument* document : {m_document, m_insights.Document(), m_onboarding.Document(), m_history.Document(), m_accounts.Document(), m_playerNote.Document()})
-            if (document) document->SetStyleSheetContainer(combined);
+        m_document->SetStyleSheetContainer(combined);
+        for (auto* view : ModalDocuments())
+            if (auto* document = view->Document()) document->SetStyleSheetContainer(combined);
         m_renderDirty = true;
     }
 }

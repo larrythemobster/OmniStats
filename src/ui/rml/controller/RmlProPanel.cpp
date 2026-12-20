@@ -1,0 +1,39 @@
+#include "ui/rml/controller/RmlUiController.hpp"
+
+#include <RmlUi/Core/ElementDocument.h>
+
+void RmlUiController::ShowProPanel() {
+    if (!m_proEntryVisible || !m_proPanel.Document() || m_proPanel.IsVisible()) return;
+    m_proReturnTab = m_insights.model.CurrentTab();
+    if (m_insights.IsVisible()) HideInsights();
+    m_proPanel.Show();
+    SelectProPage("overview", true);
+    m_onboarding.Raise();
+}
+
+void RmlUiController::SelectProPage(const std::string& page, bool opening) {
+    if (!m_proPanel.IsVisible()) return;
+    using Tab = InsightsView::Tab;
+    auto& model = m_insights.model;
+    model.Pro().Overview().SetPage(page);
+    const bool latest = opening || (page == "overview" && model.SelectedSessionIndex() != 0);
+    if (latest) {
+        model.ClearArchivedSelection();
+        m_insightsShowsEndedSession = false;
+    }
+    model.SetTab(page == "season" ? Tab::Season : page == "trends" ? Tab::Trends
+                                              : page == "duo"      ? Tab::People
+                                                                   : Tab::Coach);
+    RefreshInsights(latest);
+    if (auto* body = m_proPanel.Document()->GetElementById("pro-body")) body->SetScrollTop(0);
+    m_renderDirty = true;
+}
+
+void RmlUiController::HideProPanel() {
+    m_proPanel.Hide();
+    m_insights.model.Pro().Overview().SetPage("");
+    m_insights.model.SetTab(m_proReturnTab);
+    m_insightsShowsEndedSession = false;
+    m_seasonRecapSelection = 0;
+    m_renderDirty = true;
+}

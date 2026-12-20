@@ -31,4 +31,7 @@ namespace ProEngine {
     RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&) {
         return {};
     }
+    MatchReview BuildMatchReview(const EntitlementSnapshot&, const ReviewInput&) {
+        return {};
+    }
 }

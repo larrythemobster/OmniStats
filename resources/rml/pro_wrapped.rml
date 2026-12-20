@@ -1,0 +1,36 @@
+<template name="pro_wrapped">
+<head></head>
+<body>
+    <div class="pro-stat-grid" data-if="pro_wrapped_stats.size > 0">
+        <div class="pro-stat" data-for="s : pro_wrapped_stats">
+            <div class="label">{{s.label}}</div>
+            <div class="pro-stat-value mono">{{s.value}}</div>
+        </div>
+    </div>
+    <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_findings.size > 0">SECOND HALF VS FIRST HALF</div>
+    <div class="coach-finding" data-for="f : pro_wrapped_findings">
+        <div class="coach-headline"><span class="coach-kind" data-class-win="f.kind != 'Weakness'">{{f.kind}}</span> {{f.headline}}</div>
+        <div class="label">{{f.detail}}</div>
+    </div>
+    <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_months.size > 0">WIN RATE BY MONTH</div>
+    <div class="trend-row" data-for="row : pro_wrapped_months">
+        <div class="trend-label">{{row.label}}</div>
+        <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
+        <div class="trend-rate mono">{{row.value}}</div>
+        <div class="trend-games label">{{row.games}}</div>
+    </div>
+    <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_parties.size > 0">TOP TEAMMATES</div>
+    <div class="party-item" data-for="p : pro_wrapped_parties">
+        <div class="party-row">
+            <div class="party-name">
+                <span class="value">{{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span>
+                <div class="label party-summary">{{p.samples}}</div>
+            </div>
+            <div class="party-cell mono">{{p.record}}</div>
+            <div class="party-cell mono">{{p.rate}}</div>
+            <div class="party-cell mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+        </div>
+    </div>
+    <div class="muted pro-empty" data-if="pro_wrapped_stats.size == 0 && pro_wrapped_empty != ''">{{pro_wrapped_empty}}</div>
+</body>
+</template>

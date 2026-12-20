@@ -128,6 +128,7 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
         CheckAccountLinkPrompt();
         OpenStatsApiFixIfNeeded();
     }
+    RefreshProStatus();
     RebuildVisibleUi(true);
     return true;
 }
@@ -141,6 +142,7 @@ void RmlUiController::Shutdown() {
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
+        m_proPanel.Hide();
         m_sessionRecapDismissAtMs.reset();
         m_onboarding.Hide();
         m_history.Hide();
@@ -226,6 +228,10 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_playerNote.IsVisible() && !m_onboarding.IsVisible()) {
         RequestClosePlayerNote();
+        return true;
+    }
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_proPanel.IsVisible() && !m_onboarding.IsVisible()) {
+        HideProPanel();
         return true;
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_insights.IsVisible() && !m_onboarding.IsVisible()) {
@@ -402,15 +408,15 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     }
 
     const int64_t nowMs = SteadyNowMs();
+    RefreshProStatus();
     RebuildVisibleUi(false, (configChanged && !localConfigEcho) || m_deferredSelectRebuild);
     if (m_snap.live->recapSequence > m_lastRecapSequence && m_insights.Document()) {
         m_lastRecapSequence = m_snap.live->recapSequence;
         ShowInsights(InsightsView::Tab::Recap, true);
     }
     if (m_sessionRecapDismissAtMs && nowMs >= *m_sessionRecapDismissAtMs) HideInsights();
-    RefreshProStatus();
     RefreshChallengeNote();
-    if (m_insights.IsVisible()) RefreshInsights(false);
+    if (m_insights.IsVisible() || m_proPanel.IsVisible()) RefreshInsights(false);
     if (m_history.IsVisible()) RefreshHistory(false);
     if (m_accounts.IsVisible()) RefreshAccounts(false);
     RefreshPlayerNote();
@@ -638,6 +644,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>((m_config.show_tournaments || (editMode && !m_config.second_monitor_mode)) && m_snap.accountSignedIn));
     if (m_state && m_config.second_monitor_mode) {
         HashAppend(runtimeStructuralHash, m_remoteConfig ? m_remoteConfig->Version() : 0);
+        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_proEntryVisible));
         const bool updateAvailable = m_state->status->updateAvailable.load(std::memory_order_relaxed);
         HashAppend(runtimeStructuralHash, static_cast<uint64_t>(updateAvailable));
         HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->ui.updateDownloading));
@@ -986,7 +993,7 @@ void RmlUiController::RefreshTournaments(bool force) {
             Config::Update([number = season.season](ConfigData& c) { c.season_recap_last_seen = number; }, false);
             Config::RequestSave();
         } else if (TournamentUi::ShouldShowSeasonRecap(previous, season.season, m_config.show_season_recap, m_snap.live->inMatch) &&
-                   !m_insights.IsVisible() && !m_history.IsVisible() && !m_accounts.IsVisible()) {
+                   !m_insights.IsVisible() && !m_proPanel.IsVisible() && !m_history.IsVisible() && !m_accounts.IsVisible()) {
             m_seasonRecapSelection = previous;
             m_config.season_recap_last_seen = season.season;
             Config::Update([number = season.season](ConfigData& c) { c.season_recap_last_seen = number; }, false);

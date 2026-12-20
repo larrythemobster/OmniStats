@@ -1,0 +1,55 @@
+<template name="pro_duo">
+<head></head>
+<body>
+    <div class="row gap-sm party-filters" data-if="pro_mode == 'pro'">
+        <span class="label">Sort by</span>
+        <button class="tab-button pill" data-action="pro-party-sort" data-sort="games" data-class-active="pro_party_sort == 'games'">Games</button>
+        <button class="tab-button pill" data-action="pro-party-sort" data-sort="rate" data-class-active="pro_party_sort == 'rate'">Win rate</button>
+        <button class="tab-button pill" data-action="pro-party-sort" data-sort="recent" data-class-active="pro_party_sort == 'recent'">Last played</button>
+        <div class="grow"></div>
+        <button class="tab-button pill" data-action="pro-party-days" data-days="30" data-class-active="pro_party_days == 30">30 days</button>
+        <button class="tab-button pill" data-action="pro-party-days" data-days="90" data-class-active="pro_party_days == 90">90 days</button>
+        <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0">All time</button>
+    </div>
+    <div class="muted pro-empty" data-if="pro_loading && pro_mode == 'pro'">Analyzing your games...</div>
+    <div class="label party-key" data-if="pro_party_groups[0].rows.size > 0 || pro_party_groups[1].rows.size > 0">Difference = win rate together minus win rate without this lineup, in percentage points (pp).</div>
+    <div data-for="group : pro_party_groups">
+        <div class="party-row header party-columns" data-if="group.rows.size > 0">
+            <div class="party-name">{{group.label}}</div>
+            <div class="party-cell">Record</div>
+            <div class="party-cell">Win rate</div>
+            <div class="party-cell">Difference</div>
+            <div class="party-action"></div>
+        </div>
+        <div class="party-item" data-for="p : group.rows">
+            <div class="party-row">
+                <div class="party-name">
+                    <span class="value">You + {{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span>
+                    <div class="label party-summary">{{p.samples}}<span class="party-playlist">{{p.last_played}}</span></div>
+                </div>
+                <div class="party-cell mono">{{p.record}}</div>
+                <div class="party-cell value mono">{{p.rate}}</div>
+                <div class="party-cell mono" data-if="p.delta != ''" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+                <div class="party-cell label" data-if="p.delta == ''">Too few games</div>
+                <button class="ghost compact party-action" data-action="pro-party-toggle" data-attr-data-index="p.index">{{p.expanded ? 'Hide stats' : 'Show stats'}}</button>
+            </div>
+            <div class="party-details" data-if="p.expanded">
+                <div class="party-note">{{p.summary}}</div>
+                <div class="party-row header">
+                    <div class="party-name">Metric</div>
+                    <div class="party-cell">Together</div>
+                    <div class="party-cell" data-if="p.delta != ''">Without</div>
+                    <div class="party-cell" data-if="p.delta != ''">Difference</div>
+                </div>
+                <div class="party-row" data-for="metric : p.metrics">
+                    <div class="party-name">{{metric.label}}</div>
+                    <div class="party-cell mono">{{metric.together}}</div>
+                    <div class="party-cell mono" data-if="p.delta != ''">{{metric.without}}</div>
+                    <div class="party-cell mono" data-if="p.delta != ''">{{metric.difference}}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="muted pro-empty party-empty" data-if="pro_duo_empty != '' && !pro_loading">{{pro_duo_empty}}</div>
+</body>
+</template>

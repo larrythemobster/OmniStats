@@ -319,9 +319,12 @@ class RmlUiController final : public Rml::EventListener {
     // Insights and onboarding documents (RmlUiViews.cpp).
     void LoadViewDocuments();
     void CloseViewDocuments();
-    std::array<ModalDocument*, 5> ModalDocuments() {
-        return {&m_insights, &m_onboarding, &m_history, &m_accounts, &m_playerNote};
+    std::array<ModalDocument*, 6> ModalDocuments() {
+        return {&m_insights, &m_proPanel, &m_onboarding, &m_history, &m_accounts, &m_playerNote};
     }
+    void ShowProPanel();
+    void SelectProPage(const std::string& page, bool opening = false);
+    void HideProPanel();
     void ShowInsights(InsightsView::Tab tab, bool endedSession);
     void HideInsights();
     void RefreshInsights(bool force);
@@ -343,6 +346,7 @@ class RmlUiController final : public Rml::EventListener {
     void TriggerHistoryQuery(bool append, bool refreshView = false);
     void ObserveHistoryPage(bool refreshView = false);
     void ObserveHistoryDetail(bool refreshView = false);
+    void RefreshMatchReview();
     void OpenHistoryDetail(int64_t matchId, const std::string& matchGuid = "");
     void ExportRecapPng();
     void ShowOnboarding();
@@ -381,6 +385,9 @@ class RmlUiController final : public Rml::EventListener {
     bool m_graphUpgradeLayoutDirty = false;
     ID3D11DeviceContext* m_d3dContext = nullptr;
     ModalView<InsightsView> m_insights{"res://insights.rml"};
+    ModalDocument m_proPanel{"res://pro.rml"};
+    InsightsView::Tab m_proReturnTab = InsightsView::Tab::Recap;
+    bool m_proEntryVisible = false;
     ModalView<OnboardingView> m_onboarding{"res://onboarding.rml"};
     ModalView<HistoryView> m_history{"res://history.rml"};
     ModalView<AccountsView> m_accounts{"res://accounts.rml"};
@@ -416,8 +423,10 @@ class RmlUiController final : public Rml::EventListener {
         bool cancel = false;
     };
     std::optional<ProChallengeCommand> m_proChallengeCommand;
-    // Saved for the selected roadmap playlist on the next Pro job; 0 clears the goal.
-    std::optional<int> m_proRankGoalTier;
+    struct ProRankGoalCommand {
+        int playlistId, tier;
+    };
+    std::optional<ProRankGoalCommand> m_proRankGoal;
     int m_proChallengeRevision = 0;
     void RefreshChallengeNote();
     std::optional<uint64_t> m_challengeNoteSequence;
@@ -431,6 +440,15 @@ class RmlUiController final : public Rml::EventListener {
     MatchDetailKey m_historyDetailKey;
     uint64_t m_lastHistoryPageRevision = 0;
     uint64_t m_lastHistoryDetailRevision = 0;
+    struct ReviewJobResult {
+        std::shared_ptr<const MatchDetail> detail;
+        std::string account;
+        int64_t checkedAtUnix = 0;
+        ProEngine::MatchReview report;
+        std::wstring replay;
+        bool replayLookupFailed = false;
+    };
+    std::future<ReviewJobResult> m_reviewJob;
     bool m_historyDeleteInProgress = false;
     std::string m_lastOnboardingIdentityRml;
     bool m_recapCapturePending = false;

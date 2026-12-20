@@ -13,6 +13,7 @@
 
 #include "core/game/SeasonCalendar.hpp"
 #include "core/state/SessionTypes.hpp"
+#include "ui/rml/views/ProInsightsView.hpp"
 
 namespace Rml {
     class Context;
@@ -75,6 +76,11 @@ struct HistoryDetailPlayerRow {
     Rml::String demos_inflicted;
     Rml::String demos_taken;
     Rml::String hits_by_third;
+};
+
+struct HistoryReviewRow {
+    Rml::String clock, text;
+    bool negative = false;
 };
 
 struct HistoryEventRow {
@@ -227,6 +233,14 @@ class HistoryView {
     }
     void SetEventFilter(const std::string& filter);
     void SetEventTeamFilter(const std::string& filter);
+    bool SetReviewMode(ProInsightsView::Mode mode, int64_t checkedAtUnix);
+    void SetReview(ProEngine::MatchReview report, std::wstring replay);
+    bool NeedsReview() const {
+        return m_reviewVisible && !m_reviewPreview && !m_reviewReady && m_detailTab == "review" && m_detailSource;
+    }
+    const std::wstring& ReviewReplay() const {
+        return m_reviewReplay;
+    }
 
     bool IsDetailOpen() const {
         return m_detailOpen;
@@ -252,6 +266,7 @@ class HistoryView {
   private:
     void UpdatePageBindings();
     void RebuildDetail();
+    void ResetReview();
     void Dirty(const char* name);
 
     Rml::DataModelHandle m_handle;
@@ -298,6 +313,15 @@ class HistoryView {
     Rml::String m_detailV1Note;
     bool m_hasV1Note = false;
     Rml::String m_detailBallchasingUrl;
+
+    bool m_reviewVisible = false;
+    bool m_reviewPreview = false;
+    bool m_reviewReady = false;
+    int64_t m_reviewCheckedAt = 0;
+    Rml::String m_reviewMessage;
+    std::vector<HistoryReviewRow> m_reviewRows;
+    std::wstring m_reviewReplay;
+    bool m_hasReviewReplay = false;
     std::vector<HistoryDetailPlayerRow> m_detailOurTeam;
     std::vector<HistoryDetailPlayerRow> m_detailTheirTeam;
 

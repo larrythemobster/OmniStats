@@ -3818,11 +3818,17 @@ TEST_F(DatabaseManagerTest, ReplayAnalysisQueueListsNewestFirstUntilMarked) {
     auto queue = dbManager->ListReplaysNeedingAnalysis(1, 10);
     ASSERT_EQ(queue.size(), 2u);
     EXPECT_EQ(queue[0].filePath, "C:/r/new.replay");
-    EXPECT_TRUE(dbManager->MarkReplayAnalyzed(queue[0].id, 1));
+    EXPECT_TRUE(dbManager->MarkReplayAnalyzed(queue[0].id, 1, "header-guid"));
+    const auto linked = dbManager->GetReplayUploadByPath(queue[0].filePath);
+    ASSERT_TRUE(linked);
+    EXPECT_EQ(linked->matchGuid, "header-guid");
     queue = dbManager->ListReplaysNeedingAnalysis(1, 10);
     ASSERT_EQ(queue.size(), 1u);
     EXPECT_EQ(queue[0].filePath, "C:/r/old.replay");
-    EXPECT_EQ(dbManager->ListReplaysNeedingAnalysis(2, 10).size(), 2u) << "a newer analysis version revisits analyzed replays";
+    const auto backfill = dbManager->ListReplaysNeedingAnalysis(2, 10);
+    ASSERT_EQ(backfill.size(), 2u) << "a newer analysis version revisits analyzed replays";
+    EXPECT_EQ(backfill[0].version, 1);
+    EXPECT_EQ(backfill[1].version, 0);
 }
 
 TEST_F(DatabaseManagerTest, VoidedPendingMatchRemovesAnalytics) {

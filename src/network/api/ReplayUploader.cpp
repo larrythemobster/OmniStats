@@ -377,9 +377,9 @@ void ReplayUploader::WorkerState::AnalyzeSavedReplays() {
     for (const auto& target : m_db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, kAnalysisBatch)) {
         if (!m_running.load()) return;
         if (const auto retry = m_analysisRetryAt.find(target.id); retry != m_analysisRetryAt.end() && now < retry->second) continue;
-        const auto finish = [&] {
+        const auto finish = [&](const std::string& matchGuid = {}) {
             m_analysisRetryAt.erase(target.id);
-            m_db->MarkReplayAnalyzed(target.id, kReplayAnalysisVersion);
+            m_db->MarkReplayAnalyzed(target.id, kReplayAnalysisVersion, matchGuid);
         };
         std::error_code ec;
         if (!fs::exists(target.filePath, ec)) {
@@ -393,12 +393,20 @@ void ReplayUploader::WorkerState::AnalyzeSavedReplays() {
         }
         std::string error;
         const auto guid = ReadReplayMatchGuid(*bytes, error);
-        if (!guid || guid->empty() || !m_db->HasMatchAnalytics(*guid)) {
-            if (guid && !guid->empty() && WrittenWithin(target.filePath, kAnalysisMatchWait)) {
+        if (!guid || guid->empty()) {
+            finish();
+            continue;
+        }
+        // Version 2 only adds the header GUID to replays already parsed for pad counts.
+        if (target.version == 1 && kReplayAnalysisVersion == 2) {
+            finish(*guid);
+            continue;
+        }
+        if (!m_db->HasMatchAnalytics(*guid)) {
+            if (WrittenWithin(target.filePath, kAnalysisMatchWait))
                 m_analysisRetryAt[target.id] = now + kAnalysisRetryDelay;
-            } else {
-                finish();
-            }
+            else
+                finish(*guid);
             continue;
         }
         if (const auto report = AnalyzeReplayBoost(*bytes, error)) {
@@ -407,7 +415,7 @@ void ReplayUploader::WorkerState::AnalyzeSavedReplays() {
             std::cout << "[ReplayUploader] Could not analyze replay " << PrivacyLog::Sensitive(target.filePath, "replay path")
                       << ": " << error << "\n";
         }
-        finish();
+        finish(*guid);
         return;
     }
 }

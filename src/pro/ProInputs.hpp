@@ -3,6 +3,7 @@
 #include "pro/ProEngine.hpp"
 
 class DatabaseManager;
+struct MatchDetail;
 struct SessionRecap;
 
 struct ProChallengeState {
@@ -13,9 +14,15 @@ struct ProChallengeState {
     int recorded = 0;
 };
 
+namespace ProEngine::Samples {
+    ProChallengeState Challenge();
+}
+
 // Run on a background task.
 class ProInputs {
   public:
+    static ProEngine::ReviewInput Review(const MatchDetail& detail, const std::string& account);
+    static std::wstring LocalReplay(DatabaseManager& db, const std::string& matchGuid);
     static ProEngine::CoachInput Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId);
     static void LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& input);
     static void SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& input, const ProEngine::CoachReport& report);

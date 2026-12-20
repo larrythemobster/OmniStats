@@ -2054,6 +2054,10 @@ body.view-document { pointer-events: none; }
 .history-event-clock { width: 45dp; flex-shrink: 0; color: #9da6b3; }
 .history-event-type { width: 88dp; flex-shrink: 0; font-weight: 700; }
 .history-event-player { min-width: 90dp; }
+.history-review-head { align-items: center; min-height: 32dp; margin-bottom: 10dp; }
+.history-review-row { min-height: 34dp; font-size: 13dp; }
+.history-review-clock { width: 76dp; flex-shrink: 0; color: #4a96ff; font-weight: 700; text-align: right; }
+.history-review-clock.negative { color: #ff6b6b; }
 
 /* Tracked-account MMR history: the dashboard graph classes draw the chart; these only lay out the panel. */
 .accounts-history-panel { display: block; padding: 14dp; border: 1dp #eef1f51a; border-radius: 6dp; margin-top: 14dp; }
@@ -2146,6 +2150,25 @@ body.view-document { pointer-events: none; }
 .settings-page .theme-group-toggle { flex: 1 1 0; min-width: 80dp; min-height: 40dp; line-height: 38dp; padding: 0 6dp; text-align: center; font-size: 12dp; }
 .theme-group { display: block; margin-top: 5dp; }
 .settings-page input.theme-hex { min-width: 100dp; width: 100dp; margin-left: 6dp; }
+
+.pro-window { width: 964dp; height: 654dp; }
+.pro-window .settings-nav { padding-top: 14dp; }
+.pro-window .settings-nav button { min-height: 38dp; line-height: 36dp; }
+.pro-window .view-body { width: 0; min-width: 0; padding: 18dp 22dp; }
+.pro-window .view-header { gap: 12dp; }
+.pro-window .pro-preview-label { font-size: 13dp; }
+.pro-window .roadmap .coach-section-title { font-size: 17dp; margin-top: 0; }
+.pro-window .settings-page-title, .pro-heading, .pro-overview, .pro-week-value, .pro-summary, .pro-summary .label, .pro-note { display: block; }
+.pro-heading { font-size: 17dp; font-weight: 700; }
+.pro-week { gap: 20dp; padding: 14dp 0; flex-wrap: wrap; }
+.pro-week-value { margin-top: 3dp; font-size: 17dp; font-weight: 700; }
+.pro-week-empty { display: block; margin: -4dp 0 14dp; }
+.pro-summary { padding: 14dp 0; border-top: 1dp #eef1f51f; }
+.pro-summary .row { gap: 12dp; }
+.pro-summary .coach-progress { margin-top: 8dp; }
+.pro-summary .label, .pro-note { margin-top: 5dp; line-height: 1.45; }
+.pro-note { font-size: 13dp; overflow-wrap: break-word; }
+.pro-note .value { margin-right: 8dp; }
 
 /* OmniStats Pro sections in Insights */
 .pro-badge { display: inline-block; padding: 0 4dp; margin-left: 4dp; border: 1dp #ff002188; border-radius: 4dp; color: #ff3a52; font-size: 9dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 14dp; }

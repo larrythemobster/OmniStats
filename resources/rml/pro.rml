@@ -1,0 +1,132 @@
+<rml>
+<head>
+    <title>OmniStats Pro</title>
+    <link type="text/rcss" href="res://omnistats.rcss" />
+    <link type="text/template" href="res://pro_duo.rml" />
+    <link type="text/template" href="res://pro_trends.rml" />
+    <link type="text/template" href="res://pro_wrapped.rml" />
+    <link type="text/template" href="res://pro_coach.rml" />
+</head>
+<body id="app" class="view-document" data-model="insights">
+    <div class="view-backdrop">
+        <div class="view-window pro-window">
+            <div class="view-header row">
+                <div class="brand-title grow">OmniStats Pro</div>
+                <span class="label pro-trial" data-if="pro_trial != ''">{{pro_trial}}</span>
+                <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
+                <button class="primary compact" data-if="pro_mode == 'preview' && pro_signed_out" data-action="account-sign-in">Sign in</button>
+                <button class="primary compact" data-if="pro_mode == 'preview' && !pro_signed_out && pro_locked_message == ''" data-action="pro-open-pricing">Start 7-day trial</button>
+                <button class="ghost compact" data-action="pro-close">Close</button>
+            </div>
+            <div class="settings-body">
+                <div class="settings-sidebar">
+                    <div class="settings-nav">
+                        <button data-action="pro-page" data-page="overview" data-class-active="pro_page == 'overview'">Overview</button>
+                        <button data-action="pro-page" data-page="coach" data-class-active="pro_page == 'coach'">Coach</button>
+                        <button data-action="pro-page" data-page="roadmap" data-class-active="pro_page == 'roadmap'">Road to GC</button>
+                        <button data-action="pro-page" data-page="duo" data-class-active="pro_page == 'duo'">Duo chemistry</button>
+                        <button data-action="pro-page" data-page="challenges" data-class-active="pro_page == 'challenges'">Challenges</button>
+                        <button data-action="pro-page" data-page="trends" data-class-active="pro_page == 'trends'">Trends</button>
+                        <button data-action="pro-page" data-page="season" data-class-active="pro_page == 'season'">Season Wrapped</button>
+                    </div>
+                </div>
+                <div class="view-body" id="pro-body">
+                    <div class="callout" data-if="pro_locked_message != ''">{{pro_locked_message}}</div>
+                    <div class="muted pro-empty" data-if="pro_loading">Analyzing your games...</div>
+                    <div class="muted pro-empty" data-if="!pro_loading && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
+                    <div data-if="!pro_loading && week_playlist != ''">
+                        <div class="pro-overview" data-if="pro_page == 'overview'">
+                            <div class="row">
+                                <div class="pro-heading grow">Last 7 days · {{week_playlist}}</div>
+                                <button class="ghost compact" data-action="pro-open-trends">Long-range trends</button>
+                            </div>
+                            <div class="pro-week row">
+                                <div class="grow"><div class="label">Last recorded rank</div><div class="pro-week-value">{{week_rank}}</div></div>
+                                <div class="grow"><div class="label">MMR change · {{week_ratings}}</div><div class="pro-week-value mono" data-class-win="week_tone > 0" data-class-loss="week_tone < 0">{{week_change}}</div></div>
+                                <div class="grow"><div class="label">Win rate</div><div class="pro-week-value mono">{{week_rate}}</div></div>
+                                <div><div class="label">Matches</div><div class="pro-week-value mono">{{week_matches}}</div></div>
+                            </div>
+                            <div class="label pro-week-empty" data-if="week_matches == 0">No {{week_playlist}} games in the last 7 days.</div>
+                            <div class="pro-summary" data-if="roadmap_title != ''">
+                                <div class="row">
+                                    <div class="pro-heading grow">{{roadmap_title}}</div>
+                                    <button class="ghost compact" data-action="pro-page" data-page="roadmap">View roadmap</button>
+                                </div>
+                                <div class="label">{{overview_roadmap_playlist}} · {{roadmap_status}}</div>
+                                <div class="pro-note" data-if="overview_focus != ''"><span class="value">Focus</span>{{overview_focus}}</div>
+                                <div class="label" data-if="roadmap_focus.size == 0">{{roadmap_empty}}</div>
+                            </div>
+                            <div class="pro-summary">
+                                <div class="row">
+                                    <div class="pro-heading grow">{{challenge_active ? 'Active challenge' : 'Challenges'}}</div>
+                                    <button class="ghost compact" data-action="pro-page" data-page="challenges">View challenges</button>
+                                </div>
+                                <div data-if="challenge_active">
+                                    <div class="pro-note">{{challenge.headline}}</div>
+                                    <div class="coach-progress row">
+                                        <div class="trend-track"><div class="trend-bar" data-style-width="challenge.width"></div></div>
+                                        <div class="coach-count mono">{{challenge.count}}</div>
+                                    </div>
+                                    <div class="label" data-if="challenge.progress != ''">{{challenge.progress}}</div>
+                                </div>
+                                <div class="label" data-if="!challenge_active">Start a 5- or 10-game challenge from Coach or your roadmap.</div>
+                            </div>
+                            <div class="pro-summary">
+                                <div class="pro-heading">Latest insights</div>
+                                <div class="pro-note" data-if="latest_improvement != ''"><span class="value win">Improvement</span>{{latest_improvement}}</div>
+                                <div class="pro-note" data-if="latest_weakness != ''"><span class="value loss">Weakness</span>{{latest_weakness}}</div>
+                                <div class="pro-note" data-if="coach_observation != ''">{{coach_meta}} · {{coach_observation}}</div>
+                                <div class="label" data-if="coach_empty != ''">{{coach_empty}}</div>
+                                <div class="coach-progress row" data-for="goal : coach_progress">
+                                    <div class="coach-period">{{goal.label}}</div>
+                                    <div class="trend-track"><div class="trend-bar" data-class-win="goal.width == '100%'" data-style-width="goal.width"></div></div>
+                                    <div class="coach-count mono">{{goal.value}}</div>
+                                </div>
+                                <div class="pro-note" data-if="latest_teammate != ''"><span class="value">Teammate</span>{{latest_teammate}}</div>
+                                <div class="label" data-if="latest_improvement == '' && latest_weakness == '' && coach_empty == '' && coach_observation == ''">{{coach_top != '' ? coach_top : 'Play a game to start your Coach report.'}}</div>
+                            </div>
+                        </div>
+                        <div data-if="pro_page == 'coach' || pro_page == 'roadmap' || pro_page == 'challenges'">
+                            <div class="settings-page-title" data-if="pro_page == 'coach'">Coach</div>
+                            <div data-if="pro_page == 'challenges'">
+                                <div class="settings-page-title">Challenges</div>
+                                <div class="row gap-sm view-filters" data-if="!challenge_active">
+                                    <div class="label grow">Choose a stat in Coach or on your roadmap to start a challenge.</div>
+                                    <button class="ghost compact" data-action="pro-page" data-page="coach">Open Coach</button>
+                                </div>
+                            </div>
+                            <template src="pro_coach" />
+                        </div>
+                        <div data-if="pro_page == 'duo'">
+                            <div class="settings-page-title">Duo and trio chemistry</div>
+                            <template src="pro_duo" />
+                        </div>
+                        <div data-if="pro_page == 'trends'">
+                            <div class="settings-page-title">Long-range trends</div>
+                            <template src="pro_trends" />
+                        </div>
+                        <div data-if="pro_page == 'season'">
+                            <div class="settings-page-title">Season Wrapped</div>
+                            <div class="row gap-sm recap-stepper" data-if="pro_mode == 'pro' && season_available">
+                                <button class="ghost compact" data-action="season-select" data-attr-data-season="season_older" data-attrif-disabled="season_older == 0">&#x2039;</button>
+                                <button class="ghost compact" data-action="season-select" data-attr-data-season="season_newer" data-attrif-disabled="season_newer == 0">&#x203A;</button>
+                                <div class="label grow">{{season_title}} · {{season_dates}}</div>
+                                <button class="ghost compact" data-if="season_viewing_past" data-action="season-select" data-season="0">Back to current season</button>
+                            </div>
+                            <div class="label" data-if="pro_mode == 'pro' && !season_available">Season dates unavailable</div>
+                            <div class="label" data-if="pro_mode == 'pro' && season_available && !season_has_games">No ranked games this season.</div>
+                            <div data-if="pro_mode == 'preview' || season_has_games">
+                                <template src="pro_wrapped" />
+                            </div>
+                            <div class="row gap-sm view-actions" data-if="pro_mode == 'pro' && wrapped_season > 0">
+                                <button class="ghost" data-action="season-share-wrapped">Share Season Wrapped</button>
+                                <button class="primary" data-action="season-export">Copy Wrapped card</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

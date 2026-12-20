@@ -9,7 +9,9 @@
 #include <shellapi.h>
 #include <ctime>
 
+#include "core/pro/EntitlementService.hpp"
 #include "database/DatabaseManager.hpp"
+#include "pro/ProInputs.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "ui/rml/widgets/TournamentWidget.hpp"
 #include "core/state/MatchCardUrl.hpp"
@@ -152,6 +154,37 @@ void RmlUiController::RefreshHistory(bool force) {
     if (RefreshHistorySeasonOptions(force)) TriggerHistoryQuery(false);
     ObserveHistoryPage(force);
     ObserveHistoryDetail(force);
+    if (m_history.model.IsDetailOpen()) RefreshMatchReview();
+}
+
+void RmlUiController::RefreshMatchReview() {
+    auto& view = m_history.model;
+    const auto entitlement = m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{};
+    const auto mode = ProInsightsView::ModeFor(entitlement, ProEngine::Available());
+    if (view.SetReviewMode(mode, entitlement.checkedAtUnix)) m_renderDirty = true;
+    if (!m_dbManager || !view.NeedsReview()) return;
+    if (m_reviewJob.valid()) {
+        if (m_reviewJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        auto result = m_reviewJob.get();
+        if (result.detail == view.Detail() && result.account == view.Account() && result.checkedAtUnix == entitlement.checkedAtUnix) {
+            view.SetReview(std::move(result.report), std::move(result.replay));
+            if (result.replayLookupFailed) ShowToast("Couldn't check for a saved replay.", true);
+            m_renderDirty = true;
+            return;
+        }
+    }
+    m_reviewJob = std::async(std::launch::async, [db = m_dbManager, detail = view.Detail(), account = view.Account(), entitlement] {
+        ReviewJobResult result{detail, account, entitlement.checkedAtUnix};
+        result.report = ProEngine::BuildMatchReview(entitlement, ProInputs::Review(*detail, account));
+        if (!result.report.locked && !account.empty() && detail->accountPrimaryId == account) {
+            try {
+                result.replay = ProInputs::LocalReplay(*db, detail->matchGuid);
+            } catch (const std::runtime_error&) {
+                result.replayLookupFailed = true;
+            }
+        }
+        return result;
+    });
 }
 
 bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Element* target) {
@@ -225,6 +258,14 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         if (!text.empty()) {
             m_systemInterface.SetClipboardText(text);
             ShowToast("Copied match summary to clipboard.");
+        }
+    } else if (action == "history-open-replay") {
+        const auto& view = m_history.model;
+        const auto& replay = view.ReviewReplay();
+        if (view.IsDetailOpen() && view.DetailTab() == "review" && !replay.empty()) {
+            const std::wstring args = L"/select,\"" + replay + L"\"";
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32)
+                ShowToast("Couldn't show this replay in Explorer.", true);
         }
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();

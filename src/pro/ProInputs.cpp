@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
 #include <map>
 #include <string_view>
 #include <unordered_set>
@@ -76,6 +77,39 @@ namespace {
         }
         return matches;
     }
+}
+
+ProEngine::ReviewInput ProInputs::Review(const MatchDetail& detail, const std::string& account) {
+    if (!detail.analytics || account.empty() || account != detail.accountPrimaryId) return {};
+    const auto* player = detail.analytics->FindPlayer(account);
+    int team = player ? player->team : -1;
+    if (team == -1) {
+        for (const auto* roster : {&detail.ourTeam, &detail.theirTeam})
+            for (const auto& p : *roster)
+                if (p.primaryId == account) team = p.team;
+    }
+    return {&*detail.analytics, detail.events, account, team};
+}
+
+std::wstring ProInputs::LocalReplay(DatabaseManager& db, const std::string& matchGuid) {
+    if (matchGuid.empty()) return {};
+    std::vector<std::string> paths;
+    {
+        auto read = db.ReadConnection();
+        Statement files(read.Get(), "SELECT file_path FROM ReplayUploads WHERE match_guid = ?1 COLLATE NOCASE ORDER BY id DESC;");
+        files.Bind(1, matchGuid);
+        while (files.Step())
+            paths.push_back(files.Get<std::string>(0));
+    }
+    for (const auto& path : paths) {
+        // Imported history may contain paths from another machine. Never probe network shares.
+        if (path.size() < 3 || path[1] != ':' || path.find('"') != std::string::npos || path.find('\0') != std::string::npos) continue;
+        const std::filesystem::path file(path);
+        if (!file.is_absolute() || _wcsicmp(file.extension().c_str(), L".replay") != 0) continue;
+        std::error_code error;
+        if (std::filesystem::is_regular_file(file, error)) return file.wstring();
+    }
+    return {};
 }
 
 ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId) {

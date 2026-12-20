@@ -89,6 +89,7 @@ struct ReplayUploadRecord {
 struct ReplayAnalysisTarget {
     int64_t id = 0;
     std::string filePath;
+    int version = 0;
 };
 
 struct PlayerStatRow {

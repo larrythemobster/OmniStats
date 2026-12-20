@@ -247,19 +247,24 @@ namespace database::repository {
     std::vector<ReplayAnalysisTarget> ReplayRepository::ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit) {
         std::vector<ReplayAnalysisTarget> out;
         if (!db.IsOpen()) return out;
-        sqlite::Statement stmt(db, "SELECT id, file_path FROM ReplayUploads WHERE analysis_version < ?1 ORDER BY id DESC LIMIT ?2;");
+        sqlite::Statement stmt(db, "SELECT id, file_path, analysis_version FROM ReplayUploads WHERE analysis_version < ?1 ORDER BY id DESC LIMIT ?2;");
         stmt.Bind(1, version);
         stmt.Bind(2, limit);
         while (stmt.Step())
-            out.push_back({stmt.Get<int64_t>(0), stmt.Get<std::string>(1)});
+            out.push_back({stmt.Get<int64_t>(0), stmt.Get<std::string>(1), stmt.Get<int>(2)});
         return out;
     }
 
-    bool ReplayRepository::MarkReplayAnalyzed(sqlite::Connection& db, int64_t id, int version) {
+    bool ReplayRepository::MarkReplayAnalyzed(sqlite::Connection& db, int64_t id, int version, const std::string& matchGuid) {
         if (!db.IsOpen()) return false;
-        sqlite::Statement stmt(db, "UPDATE ReplayUploads SET analysis_version = ?2 WHERE id = ?1;");
+        sqlite::Statement stmt(db, R"(
+            UPDATE ReplayUploads SET analysis_version = ?2,
+                match_guid = CASE WHEN ?3 = '' OR match_guid = ?3 COLLATE NOCASE THEN match_guid ELSE ?3 END
+            WHERE id = ?1;
+        )");
         stmt.Bind(1, id);
         stmt.Bind(2, version);
+        stmt.Bind(3, matchGuid);
         stmt.Execute();
         return db.Changes() > 0;
     }

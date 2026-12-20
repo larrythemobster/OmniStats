@@ -4,10 +4,12 @@
 #include "core/pro/Entitlement.hpp"
 #include "core/pro/ProProgress.hpp"
 #include "core/state/AnalyticsMatchRow.hpp"
+#include "core/state/MatchEvent.hpp"
 #include "database/DatabaseTypes.hpp"
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +43,8 @@ namespace ProEngine {
     struct TrendsInput {
         std::string primaryId;
         std::vector<Match> matches;
+        int mainPlaylist = -1;
+        int64_t nowUnix = 0;
     };
 
     struct DuoOptions {
@@ -139,10 +143,18 @@ namespace ProEngine {
         std::vector<TrendPoint> weekly, seasons;
     };
 
+    struct WeekSummary {
+        int playlistId = -1, matches = 0;
+        std::optional<float> winRate;
+        std::optional<int> mmr, mmrChange;
+        int ratings = 0;
+    };
+
     struct ProTrendsReport {
         bool locked = true;
         std::vector<PlaylistSeries> playlists;
         std::string emptyReason;
+        WeekSummary week;
     };
 
     struct PartySamples {
@@ -246,6 +258,34 @@ namespace ProEngine {
         std::string emptyReason;
     };
 
+    struct ReviewInput {
+        const MatchAnalytics* analytics = nullptr;
+        std::span<const MatchJournalEvent> events;
+        std::string_view primaryId;
+        int team = -1;
+    };
+
+    enum class MomentKind { GoalFor,
+                            GoalAgainst,
+                            Assist,
+                            Save,
+                            EpicSave,
+                            DemoGiven,
+                            DemoTaken };
+
+    struct ReviewMoment {
+        std::string clock;
+        MomentKind kind;
+        std::string text;
+        int importance = 0;
+    };
+
+    struct MatchReview {
+        bool locked = true;
+        std::vector<ReviewMoment> moments;
+        std::string emptyReason;
+    };
+
     struct ChallengeMetric {
         std::string id, label;
         bool share = false;
@@ -264,6 +304,7 @@ namespace ProEngine {
     // Accepts a challenge metric id or a Coach finding id that can start a challenge.
     std::optional<ChallengeMetric> FindChallengeMetric(std::string_view id);
     RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&);
+    MatchReview BuildMatchReview(const EntitlementSnapshot&, const ReviewInput&);
 
     namespace Samples {
         CoachReport Coach();
@@ -271,5 +312,6 @@ namespace ProEngine {
         DuoReport Duo();
         WrappedFull Wrapped();
         RoadmapReport Roadmap();
+        MatchReview Review();
     }
 }

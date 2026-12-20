@@ -442,6 +442,18 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("detail_their_team", &m_detailTheirTeam);
     constructor.Bind("detail_ballchasing_url", &m_detailBallchasingUrl);
 
+    if (auto row = constructor.RegisterStruct<HistoryReviewRow>()) {
+        row.RegisterMember("clock", &HistoryReviewRow::clock);
+        row.RegisterMember("text", &HistoryReviewRow::text);
+        row.RegisterMember("negative", &HistoryReviewRow::negative);
+    }
+    constructor.RegisterArray<std::vector<HistoryReviewRow>>();
+    constructor.Bind("review_visible", &m_reviewVisible);
+    constructor.Bind("review_preview", &m_reviewPreview);
+    constructor.Bind("review_message", &m_reviewMessage);
+    constructor.Bind("review_rows", &m_reviewRows);
+    constructor.Bind("review_replay", &m_hasReviewReplay);
+
     // Overview
     constructor.Bind("detail_story_lines", &m_detailStoryLines);
     constructor.Bind("timeline_has_data", &m_timelineHasData);
@@ -560,6 +572,7 @@ void HistoryView::Reset() {
     m_detailOpen = false;
     m_detailLoading = false;
     m_detailTab = "overview";
+    SetReviewMode(ProInsightsView::Mode::Hidden, 0);
     m_detailOurTeam.clear();
     m_hasV1Note = false;
     m_detailTheirTeam.clear();
@@ -746,6 +759,7 @@ void HistoryView::OpenDetail() {
 void HistoryView::SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading) {
     m_detailLoading = loading;
     m_detailSource = detail && detail->found ? std::move(detail) : nullptr;
+    ResetReview();
     RebuildDetail();
 }
 
@@ -753,6 +767,7 @@ void HistoryView::CloseDetail() {
     m_detailOpen = false;
     m_detailLoading = false;
     m_detailSource.reset();
+    ResetReview();
     m_detailEvents.clear();
     m_eventTeamAvailable = false;
     RebuildDetail();
@@ -761,12 +776,58 @@ void HistoryView::CloseDetail() {
 
 void HistoryView::SetDetailTab(const std::string& tab) {
     if (tab == "overview" || tab == "scoreboard" || tab == "boost" ||
-        tab == "mechanics" || tab == "field" || tab == "events") {
+        tab == "mechanics" || tab == "field" || tab == "events" || (m_reviewVisible && tab == "review")) {
         m_detailTab = tab;
     } else {
         m_detailTab = "overview";
     }
     Dirty("detail_tab");
+}
+
+bool HistoryView::SetReviewMode(ProInsightsView::Mode mode, int64_t checkedAtUnix) {
+    const bool visible = mode != ProInsightsView::Mode::Hidden;
+    const bool preview = mode == ProInsightsView::Mode::Preview;
+    if (m_reviewVisible == visible && m_reviewPreview == preview && m_reviewCheckedAt == checkedAtUnix) return false;
+    m_reviewVisible = visible;
+    m_reviewPreview = preview;
+    m_reviewCheckedAt = checkedAtUnix;
+    Dirty("review_visible");
+    Dirty("review_preview");
+    if (!visible && m_detailTab == "review") SetDetailTab("overview");
+    ResetReview();
+    return true;
+}
+
+void HistoryView::ResetReview() {
+    if (m_reviewPreview && m_detailSource) {
+        SetReview(ProEngine::Samples::Review(), {});
+        return;
+    }
+    m_reviewReady = false;
+    m_reviewRows.clear();
+    m_reviewReplay.clear();
+    m_hasReviewReplay = false;
+    m_reviewMessage = m_detailSource ? "Finding moments to review..." : "";
+    Dirty("review_rows");
+    Dirty("review_message");
+    Dirty("review_replay");
+}
+
+void HistoryView::SetReview(ProEngine::MatchReview report, std::wstring replay) {
+    using ProEngine::MomentKind;
+    m_reviewReady = true;
+    m_reviewRows.clear();
+    m_reviewRows.reserve(report.moments.size());
+    for (auto& moment : report.moments) {
+        const bool negative = moment.kind == MomentKind::GoalAgainst || moment.kind == MomentKind::DemoTaken;
+        m_reviewRows.push_back({std::move(moment.clock), std::move(moment.text), negative});
+    }
+    m_reviewMessage = report.locked ? "Refresh your Pro status in Settings to see this review." : std::move(report.emptyReason);
+    m_reviewReplay = std::move(replay);
+    m_hasReviewReplay = !m_reviewReplay.empty();
+    Dirty("review_rows");
+    Dirty("review_message");
+    Dirty("review_replay");
 }
 
 void HistoryView::SetEventFilter(const std::string& filter) {

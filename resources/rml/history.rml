@@ -130,11 +130,28 @@
                         <button class="tab-button" data-action="history-detail-tab" data-tab="mechanics" data-class-active="detail_tab == 'mechanics'">Mechanics</button>
                         <button class="tab-button" data-action="history-detail-tab" data-tab="field" data-class-active="detail_tab == 'field'">Field</button>
                         <button class="tab-button" data-action="history-detail-tab" data-tab="events" data-class-active="detail_tab == 'events'">Events</button>
+                        <button class="tab-button" data-if="review_visible" data-action="history-detail-tab" data-tab="review" data-class-active="detail_tab == 'review'">Match review<span class="pro-badge">PRO</span></button>
                     </div>
 
                     <div class="history-detail-body">
                         <div class="label" data-if="detail_loading">Loading match details...</div>
                         <div class="callout" data-if="has_v1_note">{{detail_v1_note}}</div>
+
+                        <div data-if="review_visible && detail_tab == 'review'">
+                            <div class="row gap-sm history-review-head">
+                                <span class="value">Moments to rewatch</span>
+                                <span class="pro-preview-label" data-if="review_preview">Preview with sample data</span>
+                                <div class="grow"></div>
+                                <button class="ghost compact tooltip-host" data-if="review_replay && !review_preview" data-action="history-open-replay">Open replay<span class="tooltip-bubble">Show the replay file in Explorer</span></button>
+                            </div>
+                            <div class="history-event-list" data-if="review_rows.size > 0">
+                                <div class="history-event-row history-review-row" data-for="moment : review_rows">
+                                    <span class="history-review-clock mono" data-class-negative="moment.negative">{{moment.clock}}</span>
+                                    <span class="grow">{{moment.text}}</span>
+                                </div>
+                            </div>
+                            <div class="label pro-empty history-review-message" data-if="review_message != ''">{{review_message}}</div>
+                        </div>
 
                         <!-- 1. OVERVIEW TAB -->
                         <div data-if="detail_tab == 'overview'">

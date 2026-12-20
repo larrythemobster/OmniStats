@@ -652,10 +652,14 @@ std::vector<ReplayAnalysisTarget> DatabaseManager::ListReplaysNeedingAnalysis(in
     }
 }
 
-bool DatabaseManager::MarkReplayAnalyzed(int64_t id, int version) {
+bool DatabaseManager::MarkReplayAnalyzed(int64_t id, int version, const std::string& matchGuid) {
     auto lock = LockWriter();
     try {
-        return repository::ReplayRepository::MarkReplayAnalyzed(m_db, id, version);
+        if (!repository::ReplayRepository::MarkReplayAnalyzed(m_db, id, version, matchGuid)) return false;
+        const auto detail = m_matchDetail.Read().value;
+        if (detail && !matchGuid.empty() && _stricmp(matchGuid.c_str(), detail->matchGuid.c_str()) == 0)
+            m_matchDetail.InvalidateAll();
+        return true;
     } catch (const std::exception& e) {
         std::cerr << "[Database] Failed to mark replay analyzed: " << e.what() << "\n";
         return false;

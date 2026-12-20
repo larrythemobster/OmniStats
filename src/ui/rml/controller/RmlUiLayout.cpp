@@ -556,6 +556,7 @@ void RmlUiController::RebuildDashboard() {
         << Button("history-open", "History", "ghost compact")
         << Button("accounts-open", "Accounts", "ghost compact")
         << Button("insights-open", "Insights", "ghost compact")
+        << (m_proEntryVisible ? Button("pro-open", "Pro", "ghost compact") : "")
         << Button("dashboard-edit", editMode ? "Done editing" : "Edit layout", editMode ? "primary compact" : "ghost compact")
         << Button("open-settings", "Settings", "ghost compact")
         << "<button class='window-control' data-action='window-minimize'><span class='win-icon-min'></span></button>"
