@@ -125,6 +125,11 @@ struct MmrGraphView {
         bool operator==(const Segment&) const = default;
     };
 
+    struct Tick {
+        Rml::String x;
+        int number = 0;
+        bool operator==(const Tick&) const = default;
+    };
     struct Point {
         Rml::String css_class, x, y, hit_width, hit_margin, tooltip_left, tooltip;
         bool below = false;
@@ -134,6 +139,7 @@ struct MmrGraphView {
     Rml::String category, category_label, mode, session_title, viewing_account, height;
     Rml::String empty_text, empty_hint;
     Rml::String baseline, upgrade_x;
+    Rml::String first_label, last_label, neutral_label;
     Rml::String halo_class, halo_x, halo_y;
     Rml::String grid_mid, grid_mid_label;
     int grid_upper = 0, grid_center = 0, grid_lower = 0;
@@ -143,6 +149,7 @@ struct MmrGraphView {
     std::vector<Boundary> boundaries;
     std::vector<Segment> segments;
     std::vector<Point> points;
+    std::vector<Tick> ticks;
     bool operator==(const MmrGraphView&) const = default;
 };
 

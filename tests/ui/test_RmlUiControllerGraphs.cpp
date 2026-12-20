@@ -298,10 +298,27 @@ TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatches
     EXPECT_TRUE(graph.pan.value.can_pan_older);
     EXPECT_FALSE(graph.pan.value.can_pan_newer);
     EXPECT_EQ(graph.segments.size(), 1u);
-    EXPECT_EQ(graph.points.size(), 25u);
-    EXPECT_FALSE(graph.baseline.empty());
+    ASSERT_EQ(graph.points.size(), 25u);
+    EXPECT_EQ(graph.baseline, graph.points.front().y);
+    EXPECT_EQ(graph.first_label, "Point 26: 1225");
+    EXPECT_EQ(graph.last_label, "Latest 1249");
+    ASSERT_EQ(graph.ticks.size(), 3u);
+    EXPECT_EQ(graph.ticks.front().number, 26);
+    EXPECT_EQ(graph.ticks[1].number, 38);
+    EXPECT_EQ(graph.ticks.back().number, 50);
+    EXPECT_EQ(graph.ticks[1].x, graph.points[12].x);
+    EXPECT_NE(graph.points.front().tooltip.find("2023"), std::string::npos) << graph.points.front().tooltip;
     DispatchGraphHotKey(state, InputManager::HotKeyPanLeft);
     EXPECT_EQ(state->ui.graphOffset, 5);
+    controller.Update(Config::Read());
+    const auto& older = GraphView(controller);
+    ASSERT_FALSE(older.points.empty());
+    EXPECT_EQ(older.baseline, older.points.front().y);
+    EXPECT_EQ(older.first_label, "Point 21: 1220");
+    EXPECT_EQ(older.last_label, "Point 45: 1244");
+    ASSERT_EQ(older.ticks.size(), 3u);
+    EXPECT_EQ(older.ticks.front().number, 21);
+    EXPECT_EQ(older.ticks.back().number, 45);
 }
 
 TEST_F(RmlUiControllerStateTest, MmrGraphShowsLabeledDivisionBoundariesPerPlaylist) {
@@ -362,7 +379,12 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     ASSERT_EQ(first.segments.size(), 1u);
     EXPECT_EQ(std::count(first.segments[0].points.begin(), first.segments[0].points.end(), ';'), 1);
     ASSERT_EQ(first.points.size(), 2u);
+    EXPECT_EQ(first.first_label, "Start 1000");
+    EXPECT_EQ(first.last_label, "Latest 1009");
+    EXPECT_TRUE(first.neutral_label.empty());
+    EXPECT_EQ(first.baseline, first.points.front().y);
     EXPECT_EQ(first.points[0].css_class, "graph-point start");
+    EXPECT_TRUE(first.ticks.empty());
     EXPECT_EQ(first.points[0].tooltip, "Session start \xC2\xB7 1000 MMR");
     EXPECT_EQ(first.points[1].tooltip, "Game 1 \xC2\xB7 1009 MMR (+9)");
 
@@ -376,6 +398,20 @@ TEST_F(RmlUiControllerStateTest, SessionGraphStartsFromThePreSessionRating) {
     controller.Update(Config::Read());
     EXPECT_TRUE(GraphView(controller).bands.empty());
     EXPECT_FALSE(GraphView(controller).grid_mid.empty());
+}
+
+TEST_F(RmlUiControllerStateTest, SingleEstimatedGraphPointDoesNotImplyAnObservedSessionStartOrChange) {
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+        match.mmrOwnerPrimaryId = kSelfId;
+        AddGraphFixtureMatch(match, kSelfId, "2v2", "first", 1208, 1, std::nullopt, 0, "fixture", true);
+    });
+    RmlUiController controller(state, nullptr);
+    controller.Update(Config::Read());
+    const auto& graph = GraphView(controller);
+    EXPECT_EQ(graph.first_label, "Game 1: ~1208");
+    EXPECT_TRUE(graph.last_label.empty());
+    EXPECT_EQ(graph.neutral_label, "Change unknown");
 }
 
 TEST_F(RmlUiControllerStateTest, MmrGraphOmitsRankLinesWithoutATableAndExplainsEmptyHistory) {
@@ -446,6 +482,7 @@ TEST_F(RmlUiControllerStateTest, FloatingSessionGraphBindsNewPointAndReplaysHove
     ASSERT_NE(newTooltip, nullptr);
     EXPECT_TRUE(newTooltip->IsVisible(true));
     EXPECT_EQ(TextOf(newTooltip), "Game 2 \xC2\xB7 1009 MMR (+0)");
+    EXPECT_EQ(TextOf(sessionCard()->QuerySelector(".graph-neutral-label")), "No change");
 }
 
 TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundaryActions) {
@@ -484,6 +521,13 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     Rml::ElementList points;
     plot->QuerySelectorAll(points, ".graph-point");
     ASSERT_EQ(points.size(), 25u);
+    auto* line = plot->QuerySelector(".graph-polyline");
+    ASSERT_NE(line, nullptr);
+    Rml::ElementList labels;
+    plot->QuerySelectorAll(labels, ".graph-label");
+    ASSERT_FALSE(labels.empty());
+    for (auto* label : labels)
+        EXPECT_LT(line->GetAbsoluteLeft() + line->GetOffsetWidth(), label->GetAbsoluteLeft());
     const float firstY = points.front()->GetAbsoluteTop();
     const float lastY = points.back()->GetAbsoluteTop();
     EXPECT_GT(firstY - lastY, plot->GetOffsetHeight() * 0.5f);
@@ -495,6 +539,8 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     EXPECT_EQ(state->ui.graphOffset, 0);
 
     EXPECT_EQ(TextOf(graph->QuerySelector(".graph-range")), "16-40 of 40");
+    EXPECT_EQ(TextOf(graph->QuerySelector(".graph-first")), "Game 16: 830");
+    EXPECT_EQ(TextOf(graph->QuerySelector(".graph-last")), "Latest 878");
     EXPECT_EQ(graph->QuerySelector("[data-action='graph-zoom-in']"), nullptr);
     EXPECT_EQ(graph->QuerySelector("[data-action='graph-zoom-out']"), nullptr);
     EXPECT_EQ(graph->QuerySelector("[data-action='graph-mode']"), nullptr);
@@ -511,6 +557,11 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         EXPECT_TRUE(plot->HasAttribute("data-retained-graph"));
         EXPECT_EQ(TextOf(graph->QuerySelector(".graph-range")),
                   std::to_string(16 - offset) + '-' + std::to_string(40 - offset) + " of 40");
+        EXPECT_EQ(TextOf(graph->QuerySelector(".graph-last")),
+                  "Game " + std::to_string(40 - offset) + ": " + std::to_string(878 - 2 * offset));
+        const auto& visible = GraphView(controller);
+        ASSERT_FALSE(visible.points.empty());
+        EXPECT_EQ(visible.baseline, visible.points.front().y);
     }
     auto* older = DashboardRoot(controller)->QuerySelector("[data-action='graph-pan-older']");
     ASSERT_NE(older, nullptr);
@@ -672,19 +723,41 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
             auto* line = plot->QuerySelector(".graph-polyline");
             ASSERT_NE(area, nullptr);
             ASSERT_NE(line, nullptr);
-            Rml::ElementList labels, points;
+            Rml::ElementList labels, floors, points, hits;
             plot->QuerySelectorAll(labels, ".graph-band-label");
+            plot->QuerySelectorAll(floors, ".graph-rank-label");
             plot->QuerySelectorAll(points, ".graph-point");
+            plot->QuerySelectorAll(hits, ".graph-hit");
             ASSERT_FALSE(labels.empty());
+            ASSERT_FALSE(floors.empty());
             ASSERT_FALSE(points.empty());
+            ASSERT_EQ(hits.size(), points.size());
+            auto* halo = plot->QuerySelector(".graph-point-halo");
+            auto* baseline = plot->QuerySelector(".graph-baseline");
+            ASSERT_NE(halo, nullptr);
+            ASSERT_NE(baseline, nullptr);
+            const auto right = [](Rml::Element* element) { return element->GetAbsoluteLeft() + element->GetOffsetWidth(); };
+            EXPECT_NEAR(baseline->GetAbsoluteLeft(), line->GetAbsoluteLeft(), 1.0f);
+            EXPECT_NEAR(right(baseline), right(line), 1.0f);
             for (auto* label : labels) {
                 auto* band = label->GetParentNode();
                 EXPECT_GE(label->GetAbsoluteTop(), band->GetAbsoluteTop() - 1.0f);
                 EXPECT_NEAR(label->GetAbsoluteTop() + label->GetOffsetHeight(),
                             band->GetAbsoluteTop() + band->GetOffsetHeight() - 2.0f, 2.0f);
+                EXPECT_LT(right(label), line->GetAbsoluteLeft());
+                EXPECT_LT(right(label), points.front()->GetAbsoluteLeft());
             }
-            EXPECT_LT(points.front()->GetAbsoluteLeft() - area->GetAbsoluteLeft(), area->GetOffsetWidth() * 0.08f);
-            EXPECT_GT(points.back()->GetAbsoluteLeft() - area->GetAbsoluteLeft(), area->GetOffsetWidth() * 0.9f);
+            for (auto* floor : floors) {
+                EXPECT_LT(right(line), floor->GetAbsoluteLeft());
+                EXPECT_LT(right(halo), floor->GetAbsoluteLeft());
+            }
+            EXPECT_GT(line->GetOffsetWidth(), 0.0f);
+            EXPECT_NEAR(points.front()->GetAbsoluteLeft() + points.front()->GetOffsetWidth() * 0.5f, line->GetAbsoluteLeft(), 1.5f);
+            EXPECT_NEAR(halo->GetAbsoluteLeft() + halo->GetOffsetWidth() * 0.5f, right(line), 1.5f);
+            for (size_t i = 0; i < points.size(); ++i) {
+                EXPECT_NEAR(hits[i]->GetAbsoluteLeft() + hits[i]->GetOffsetWidth() * 0.5f,
+                            points[i]->GetAbsoluteLeft() + points[i]->GetOffsetWidth() * 0.5f, 1.5f);
+            }
             std::istringstream encoded(line->GetAttribute<Rml::String>("points", ""));
             for (auto* point : points) {
                 float x, y;
@@ -697,9 +770,27 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
                 EXPECT_NEAR(point->GetAbsoluteTop() + point->GetOffsetHeight() * 0.5f,
                             line->GetAbsoluteTop() + y * line->GetOffsetHeight(), 1.5f);
             }
-            EXPECT_NEAR(plot->GetAbsoluteTop() + plot->GetOffsetHeight() -
-                            (area->GetAbsoluteTop() + area->GetOffsetHeight()),
-                        1.0f, 1.0f);
+            const auto bottom = [](Rml::Element* element) { return element->GetAbsoluteTop() + element->GetOffsetHeight(); };
+            Rml::ElementList ticks;
+            plot->QuerySelectorAll(ticks, ".graph-tick");
+            if (name == "long-session") {
+                ASSERT_EQ(ticks.size(), 3u);
+                const size_t games[] = {1, 13, 25};
+                ASSERT_EQ(points.size(), ratings.size() + 1);
+                for (size_t i = 0; i < ticks.size(); ++i) {
+                    auto* tick = ticks[i];
+                    auto* point = points[games[i]];
+                    EXPECT_EQ(TextOf(tick), "#" + std::to_string(games[i]));
+                    EXPECT_NEAR(tick->GetAbsoluteLeft() + tick->GetOffsetWidth() * 0.5f,
+                                point->GetAbsoluteLeft() + point->GetOffsetWidth() * 0.5f, 1.5f);
+                    EXPECT_GE(tick->GetAbsoluteTop(), bottom(area) - 1.0f);
+                    EXPECT_LE(bottom(tick), bottom(plot));
+                    if (i) EXPECT_LT(right(ticks[i - 1]), tick->GetAbsoluteLeft());
+                }
+            } else {
+                EXPECT_TRUE(ticks.empty());
+                EXPECT_NEAR(bottom(plot) - bottom(area), 1.0f, 1.0f);
+            }
             EXPECT_NEAR(area->GetAbsoluteTop() - plot->GetAbsoluteTop(), 1.0f, 1.0f);
             Rml::ElementList bands;
             area->QuerySelectorAll(bands, ".graph-band");
@@ -712,7 +803,6 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
                 top = band->GetAbsoluteTop() + band->GetOffsetHeight();
             }
             EXPECT_NEAR(top, area->GetAbsoluteTop() + area->GetOffsetHeight(), 2.0f);
-            EXPECT_EQ(plot->QuerySelector(".graph-axis-label"), nullptr);
         }
         if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
             std::filesystem::create_directories(dir);
@@ -721,6 +811,35 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
                                                                 (std::filesystem::path(dir) / ("rank-graph-" + name + ".png")).wstring(), error))
                 << error;
         }
+        auto* card = cards.front();
+        auto* line = card->QuerySelector(".graph-polyline");
+        auto* full = card->QuerySelector(".graph-band-label");
+        auto* abbreviated = card->QuerySelector(".graph-band-short");
+        ASSERT_NE(full, nullptr);
+        ASSERT_NE(abbreviated, nullptr);
+        ASSERT_NE(line, nullptr);
+        ASSERT_TRUE(card->SetProperty("width", "220dp"));
+        controller.Render();
+        EXPECT_EQ(TextOf(card->QuerySelector(".graph-first")), "Start " + std::to_string(static_cast<int>(ratings.front()) - 10));
+        EXPECT_EQ(TextOf(card->QuerySelector(".graph-last")), "Latest " + std::to_string(static_cast<int>(ratings.back())));
+        for (const auto* selector : {".graph-first", ".graph-last", ".graph-neutral-label"}) {
+            auto* label = card->QuerySelector(selector);
+            if (label && label->IsVisible(true)) {
+                EXPECT_GE(label->GetAbsoluteLeft(), card->GetAbsoluteLeft());
+                EXPECT_LE(label->GetAbsoluteLeft() + label->GetOffsetWidth(), card->GetAbsoluteLeft() + card->GetOffsetWidth());
+                EXPECT_LE(label->GetAbsoluteTop() + label->GetOffsetHeight(), line->GetAbsoluteTop());
+            }
+        }
+        EXPECT_FALSE(full->IsVisible(true));
+        EXPECT_TRUE(abbreviated->IsVisible(true));
+        EXPECT_FALSE(TextOf(abbreviated).empty());
+        EXPECT_LT(abbreviated->GetAbsoluteLeft() + abbreviated->GetOffsetWidth(), line->GetAbsoluteLeft());
+        EXPECT_GT(line->GetOffsetWidth(), 0.0f);
+        ASSERT_TRUE(card->SetProperty("width", "390dp"));
+        controller.Render();
+        EXPECT_TRUE(full->IsVisible(true));
+        EXPECT_FALSE(abbreviated->IsVisible(true));
+        EXPECT_LT(full->GetAbsoluteLeft() + full->GetOffsetWidth(), line->GetAbsoluteLeft());
     }
 }
 

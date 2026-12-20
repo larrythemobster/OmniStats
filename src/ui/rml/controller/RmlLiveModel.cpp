@@ -252,8 +252,13 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
     auto boundary = constructor.RegisterStruct<Graph::Boundary>();
     auto segment = constructor.RegisterStruct<Graph::Segment>();
     auto point = constructor.RegisterStruct<Graph::Point>();
+    auto tick = constructor.RegisterStruct<Graph::Tick>();
     auto graph = constructor.RegisterStruct<Graph>();
-    return pan && band && boundary && segment && point && graph &&
+    return pan && band && boundary && segment && point && tick && graph &&
+           tick.RegisterMember("x", &Graph::Tick::x) &&
+           tick.RegisterMember("number", &Graph::Tick::number) &&
+           constructor.RegisterArray<decltype(Graph::ticks)>() &&
+           graph.RegisterMember("ticks", &Graph::ticks) &&
            pan.RegisterMember("range", &Graph::Pan::range) &&
            pan.RegisterMember("can_pan_older", &Graph::Pan::can_pan_older) &&
            pan.RegisterMember("can_pan_newer", &Graph::Pan::can_pan_newer) &&
@@ -291,6 +296,9 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
            graph.RegisterMember("empty_text", &Graph::empty_text) &&
            graph.RegisterMember("empty_hint", &Graph::empty_hint) &&
            graph.RegisterMember("baseline", &Graph::baseline) &&
+           graph.RegisterMember("first_label", &Graph::first_label) &&
+           graph.RegisterMember("last_label", &Graph::last_label) &&
+           graph.RegisterMember("neutral_label", &Graph::neutral_label) &&
            graph.RegisterMember("upgrade_x", &Graph::upgrade_x) &&
            graph.RegisterMember("halo_class", &Graph::halo_class) &&
            graph.RegisterMember("halo_x", &Graph::halo_x) &&
@@ -581,8 +589,8 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
         hint = {"Your OmniStats session expired. Sign in again to load player ranks.", "session-sign-in", "Sign in"};
     } else if (!ranksOn) {
         hint = input.network_available
-                   ? RankSourceHint{"Ranks are off. Connect live ranks in Settings › Accounts.", "open-rank-settings", "Connect"}
-                   : RankSourceHint{"Ranks are off. Enable Tracker Network rank lookup in Settings › Accounts.", "open-rank-settings", "Configure"};
+                   ? RankSourceHint{"Live updates are off. Connect live ranks in Accounts.", "open-rank-settings", "Connect"}
+                   : RankSourceHint{"Live updates are off. Enable Tracker Network in Accounts.", "open-rank-settings", "Configure"};
     }
 
     bool changed = false;

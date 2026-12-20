@@ -1078,7 +1078,14 @@ scrollbarvertical sliderbar {
 }
 scrollbarvertical sliderbar:hover { background-color: #626262dd; }
 scrollbarvertical sliderbar:active { background-color: #ff0021cc; }
-.graph-header { min-height: 24dp; margin-bottom: 4dp; }
+.graph-header { min-height: 22dp; margin-bottom: 4dp; column-gap: 10dp; row-gap: 3dp; }
+.graph-navigation { flex: 0 0 auto; margin-left: auto; }
+.graph-reading { flex: 0 0 auto; gap: 5dp; font-size: 12dp; font-weight: 600; white-space: nowrap; }
+.graph-reading.muted { font-weight: 400; }
+.graph-interaction { font-size: 11dp; }
+.overlay-card .graph-interaction { display: none; }
+.graph-reading .graph-baseline { position: static; flex: 0 0 24dp; width: 24dp; height: 2dp; opacity: 0.8; }
+.graph-reading .graph-point { position: static; flex: 0 0 8dp; margin: 0; }
 .graph-range { font-size: 10dp; margin-right: 6dp; }
 .graph-mode-badge { margin-right: 6dp; }
 .graph-zoom { display: flex; flex-direction: row; gap: 3dp; margin-right: 5dp; }
@@ -1164,16 +1171,23 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .color-channel-value { width: 30dp; text-align: right; color: #9da6b3; }
 
 .graph-wrap { position: relative; z-index: 0; height: 220dp; background-color: #0a0a0a; border: 1dp #242424; border-radius: 6dp; overflow: hidden; }
-.graph-plot { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+.graph-plot { display: block; position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+.graph-track { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.graph-wrap.numbered .graph-plot { bottom: 18dp; }
+.graph-tick { position: absolute; top: 100%; width: 56dp; margin-left: -28dp; line-height: 18dp; font-size: 11dp; text-align: center; pointer-events: none; }
 .graph-empty { min-height: 150dp; display: flex; flex-direction: column; justify-content: center; gap: 4dp; padding: 0 8dp; }
 .graph-gridline { position: absolute; height: 1dp; background-color: #69728040; }
-.graph-label { position: absolute; color: #778190; font-family: "JetBrains Mono"; font-size: 10dp; white-space: nowrap; pointer-events: none; }
+.graph-label { position: absolute; font-family: "JetBrains Mono"; font-size: 12dp; font-weight: 700; white-space: nowrap; pointer-events: none; }
 .graph-last { text-align: right; }
 /* Labels sit inside their division, directly above its entry threshold. */
 .graph-band { position: absolute; pointer-events: none; overflow: hidden; }
-.graph-band-label { position: absolute; left: 5dp; bottom: 2dp; font-family: "Inter"; font-size: 10dp; font-weight: 600; height: 13dp; line-height: 13dp; opacity: 0.95; white-space: nowrap; pointer-events: none; }
+.graph-band-label, .graph-band-short, .graph-rank-label { display: block; position: absolute; bottom: 2dp; font-size: 12dp; height: 14dp; line-height: 14dp; white-space: nowrap; pointer-events: none; }
+.graph-band-label, .graph-band-short { left: 6dp; font-weight: 600; }
+.graph-band-short, .short-ranks .graph-band-label { visibility: hidden; }
+.short-ranks .graph-band-short { visibility: visible; }
+.graph-rank-label { right: 6dp; font-weight: 700; text-align: right; }
 .graph-polyline { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; color: #5480d8; pointer-events: none; }
-.graph-baseline { display: block; position: absolute; left: 0; width: 100%; height: 1dp; color: #e8f300; opacity: 0.4; pointer-events: none; }
+.graph-baseline { display: block; position: absolute; left: 0; width: 100%; height: 1dp; color: #e8f300; opacity: 0.65; pointer-events: none; }
 .graph-upgrade-divider { position: absolute; top: 0; bottom: 0; width: 1dp; background-color: #9da6b3; opacity: 0.65; pointer-events: none; }
 .graph-upgrade-label { position: absolute; top: 3dp; width: 86dp; margin-left: 4dp; font-size: 10dp; color: #c4cbd5; white-space: nowrap; pointer-events: none; }
 .graph-upgrade-label.before-divider { margin-left: -4dp; transform: translateX(-100%); text-align: right; }
@@ -1204,7 +1218,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 /* Tooltip positioning uses the graph width, not the narrow point target. */
 .graph-hover-row { position: absolute; left: 0; width: 100%; height: 0; pointer-events: none; z-index: 5; }
 .graph-hit { position: absolute; top: 0; width: 20dp; height: 24dp; margin-left: -10dp; margin-top: -12dp; pointer-events: auto; }
-.graph-hover-row .tooltip-bubble { left: 4%; bottom: 0; width: 54%; min-width: 0; max-width: 250dp; margin-left: 0; margin-bottom: 16dp; white-space: normal; line-height: 1.35; font-family: "JetBrains Mono"; font-size: 10dp; }
+.graph-hover-row .tooltip-bubble { left: 0; bottom: 0; width: 72%; min-width: 0; max-width: 250dp; margin-left: 0; margin-bottom: 16dp; white-space: normal; line-height: 1.35; font-family: "JetBrains Mono"; font-size: 11dp; }
 .graph-hover-row .tooltip-bubble.below { top: 0; bottom: auto; margin-top: 16dp; margin-bottom: 0; }
 .graph-hit:hover ~ .tooltip-bubble { display: block; }
 
@@ -1215,21 +1229,6 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-rank-line.tier-start .graph-rank-rule { opacity: 0.8; }
 .graph-rank-line .tooltip-bubble { left: 6%; right: auto; width: 80%; min-width: 0; margin-left: 0; max-width: 250dp; white-space: normal; line-height: 1.35; }
 .graph-rank-line .tooltip-bubble.below { top: 100%; bottom: auto; margin-top: 5dp; margin-bottom: 0; }
-.graph-rank-label {
-    position: absolute;
-    right: 5dp;
-    bottom: 2dp;
-    height: 13dp;
-    padding: 0 3dp;
-    border-radius: 3dp;
-    background-color: #0a0a0acc;
-    font-size: 10dp;
-    line-height: 13dp;
-    white-space: nowrap;
-    text-align: right;
-    pointer-events: none;
-}
-
 .rank-progress { display: block; margin-bottom: 6dp; }
 .rank-progress-names { gap: 8dp; min-height: 18dp; margin-bottom: 3dp; }
 .rank-progress-tier { font-size: 12dp; font-weight: 700; white-space: nowrap; }

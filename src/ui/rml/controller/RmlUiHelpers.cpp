@@ -572,7 +572,13 @@ namespace RmlUiDetail {
         if (diff < 60) return "now";
         if (diff < 3600) return std::to_string(diff / 60) + "m ago";
         if (diff < 86400) return std::to_string(diff / 3600) + "h ago";
-        return std::to_string(diff / 86400) + "d ago";
+        if (diff < 30 * 86400) return std::to_string(diff / 86400) + "d ago";
+        const auto time = static_cast<std::time_t>(unixSeconds);
+        std::tm local{};
+        if (localtime_s(&local, &time) != 0) return "--";
+        char date[32]{};
+        std::strftime(date, sizeof(date), "%d %b %Y", &local);
+        return date;
     }
 
     std::string ToggleSwitch(std::string_view key, bool checked, bool disabled) {

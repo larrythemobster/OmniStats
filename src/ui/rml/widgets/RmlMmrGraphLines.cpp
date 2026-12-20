@@ -2,6 +2,7 @@
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ID.h>
 #include <RmlUi/Core/Mesh.h>
 #include <RmlUi/Core/RenderManager.h>
 #include <algorithm>
@@ -9,6 +10,8 @@
 #include <cstdlib>
 #include <span>
 #include <string>
+
+#include "ui/Formatting.hpp"
 
 namespace {
     void AddLineQuad(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float thickness, Rml::ColourbPremultiplied colour) {
@@ -99,6 +102,74 @@ namespace {
         strip(4);
     }
 
+    class ShortRank final : public Rml::Element {
+      public:
+        using Element::Element;
+
+      protected:
+        void OnAttributeChange(const Rml::ElementAttributes& changed) override {
+            Element::OnAttributeChange(changed);
+            if (changed.find("rank") != changed.end())
+                SetInnerRML(Format::AbbreviateRank(GetAttribute<Rml::String>("rank", "")));
+        }
+    };
+
+    // The rank bands span the panel. Only the series, baseline and hit targets
+    // share the inset track. Measure the actual labels, including custom fonts.
+    class GraphPlot final : public Rml::Element {
+      public:
+        GraphPlot(const Rml::String& tag, bool& layoutDirty) : Element(tag), m_layoutDirty(layoutDirty) {}
+
+      protected:
+        void OnLayout() override {
+            if (!IsVisible(true)) return;
+            auto* track = GetLastChild();
+            if (!track || !track->IsClassSet("graph-track")) return;
+
+            float nameWidth = 0.0f;
+            float shortWidth = 0.0f;
+            float ratingWidth = 0.0f;
+            for (auto* row = GetFirstChild(); row != track; row = row->GetNextSibling()) {
+                if (row->IsClassSet("graph-band")) {
+                    for (auto* label = row->GetFirstChild(); label; label = label->GetNextSibling()) {
+                        if (label->IsClassSet("graph-band-label"))
+                            nameWidth = std::max(nameWidth, label->GetOffsetWidth());
+                        else if (label->IsClassSet("graph-band-short"))
+                            shortWidth = std::max(shortWidth, label->GetOffsetWidth());
+                        else if (label->IsClassSet("graph-rank-label"))
+                            ratingWidth = std::max(ratingWidth, label->GetOffsetWidth());
+                    }
+                } else if (row->IsClassSet("graph-label") && row->IsVisible()) {
+                    ratingWidth = std::max(ratingWidth, row->GetOffsetWidth());
+                }
+            }
+
+            const float dp = GetContext()->GetDensityIndependentPixelRatio();
+            // Leave room for the outer padding, the current point's 8dp halo and a gap.
+            const float right = std::ceil(ratingWidth + (ratingWidth > 0.0f ? 18.0f : 12.0f) * dp);
+            // A resizable overlay can be just 220dp wide. Keep both text sizes
+            // measurable so switching to the lobby notation never oscillates.
+            const bool compact = shortWidth > 0.0f && GetClientWidth() - nameWidth - right - 18.0f * dp < 144.0f * dp;
+            if (compact != IsClassSet("short-ranks")) {
+                SetClass("short-ranks", compact);
+                m_layoutDirty = true;
+            }
+            if (compact) nameWidth = shortWidth;
+            const float left = std::ceil(nameWidth + (nameWidth > 0.0f ? 18.0f : 12.0f) * dp);
+            if (left == m_left && right == m_right) return;
+            track->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::PX));
+            track->SetProperty(Rml::PropertyId::Right, Rml::Property(right, Rml::Unit::PX));
+            m_left = left;
+            m_right = right;
+            m_layoutDirty = true;
+        }
+
+      private:
+        bool& m_layoutDirty;
+        float m_left = 0.0f;
+        float m_right = 0.0f;
+    };
+
     class UpgradeLabel final : public Rml::Element {
       public:
         UpgradeLabel(const Rml::String& tag, bool& layoutDirty) : Element(tag), m_layoutDirty(layoutDirty) {}
@@ -123,6 +194,8 @@ namespace {
 
 Rml::ElementPtr RmlMmrGraphLineInstancer::InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) {
     if (tag == "mmrgraphupgradelabel") return Rml::ElementPtr(new UpgradeLabel(tag, m_upgradeLayoutDirty));
+    if (attributes.find("plot") != attributes.end()) return Rml::ElementPtr(new GraphPlot(tag, m_upgradeLayoutDirty));
+    if (attributes.find("short-rank") != attributes.end()) return Rml::ElementPtr(new ShortRank(tag));
     return Rml::ElementInstancerGeneric<RmlMmrGraphLines>::InstanceElement(parent, tag, attributes);
 }
 
@@ -184,22 +257,25 @@ void RmlMmrGraphLines::RebuildGeometry() {
 
     const Rml::Vector2f size = GetBox().GetSize();
     if (!(size.x > 0.0f) || !(size.y > 0.0f) || !std::isfinite(size.x) || !std::isfinite(size.y)) return;
+    const float dpRatio = GetContext() ? GetContext()->GetDensityIndependentPixelRatio() : 1.0f;
     if (HasAttribute("dashed")) {
         const auto& computed = GetComputedValues();
         const auto colour = computed.color().ToPremultiplied(computed.opacity());
         Rml::Mesh mesh;
-        mesh.vertices.reserve(19 * 4);
-        mesh.indices.reserve(19 * 6);
-        for (int i = 0; i < 19; ++i) {
-            const float left = (static_cast<float>(i) / 19.0f) * size.x;
-            AddLineQuad(mesh, {left, size.y * 0.5f}, {left + 0.02f * size.x, size.y * 0.5f}, size.y, colour);
+        // Use the same dash length on a legend swatch and a wide dashboard.
+        const int count = std::max(1, static_cast<int>(std::round(size.x / (12.0f * std::max(dpRatio, 0.5f)))));
+        const float step = size.x / count;
+        mesh.vertices.reserve(count * 4);
+        mesh.indices.reserve(count * 6);
+        for (int i = 0; i < count; ++i) {
+            const float left = (i + 0.25f) * step;
+            AddLineQuad(mesh, {left, size.y * 0.5f}, {left + 0.5f * step, size.y * 0.5f}, size.y, colour);
         }
         if (mesh) m_geometry = GetRenderManager()->MakeGeometry(std::move(mesh));
         return;
     }
     if (m_points.size() < 2) return;
 
-    const float dpRatio = GetContext() ? GetContext()->GetDensityIndependentPixelRatio() : 1.0f;
     const float thickness = 2.5f * std::max(dpRatio, 0.5f);
     const auto& computed = GetComputedValues();
     const Rml::ColourbPremultiplied colour = computed.color().ToPremultiplied(computed.opacity() * 0.95f);
