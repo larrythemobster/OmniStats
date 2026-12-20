@@ -679,6 +679,9 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     SetSettingsPage(controller, 6);
     controller.Update(Config::Read(), true);
     controller.Render();
+    auto* details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
     auto* toggle = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:mmr-graph']");
     ASSERT_NE(toggle, nullptr);
     Rml::Dictionary parameters;
@@ -688,6 +691,10 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
     ASSERT_TRUE(WidgetSettings::Enabled(Config::Read(), DashboardLayout::WidgetId::MmrGraph, false));
     const auto saved = Config::Read().overlay_layout.containers.front();
+    details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
+    EXPECT_NE(SettingsRoot(controller)->GetInnerRML().find("MMR Graph"), std::string::npos);
     auto* position = SettingsRoot(controller)->QuerySelector("[data-action='overlay-edit-toggle']");
     ASSERT_NE(position, nullptr);
     Click(controller, position);
@@ -706,6 +713,9 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     EXPECT_TRUE(state->ui.showMenu);
     EXPECT_TRUE(controller.WantsAttention());
     controller.Update(Config::Read());
+    details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
     toggle = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:mmr-graph']");
     ASSERT_NE(toggle, nullptr);
     parameters["checked"] = false;

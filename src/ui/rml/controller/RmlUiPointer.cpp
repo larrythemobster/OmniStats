@@ -88,17 +88,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         m_drag.dockGuide = m_owner.m_document ? m_owner.m_document->GetElementById("overlay-dock-indicator") : nullptr;
         m_owner.m_systemInterface.LockCursor("move");
     } else if (action == "settings-drag") {
-        const float rmlScale = SanitizedScale(m_owner.m_dpiScale) * SanitizedUiScale(m_owner.m_config.ui_scale);
-        const float logicalWidth = static_cast<float>(m_owner.m_width) / std::max(rmlScale, 0.01f);
-        const bool compactViewport = logicalWidth <= 850.0f;
-        const float settingsWidth = compactViewport ? static_cast<float>(m_owner.m_width) * 0.96f
-                                                    : std::min(900.0f * rmlScale, static_cast<float>(m_owner.m_width) * 0.94f);
-        const float settingsHeight = compactViewport ? static_cast<float>(m_owner.m_height) * 0.94f
-                                                     : std::min(650.0f * rmlScale, static_cast<float>(m_owner.m_height) * 0.92f);
-        if (!m_owner.m_settingsPositioned) {
-            m_owner.m_settingsX = std::max(0.0f, (static_cast<float>(m_owner.m_width) - settingsWidth) * 0.5f);
-            m_owner.m_settingsY = std::max(0.0f, (static_cast<float>(m_owner.m_height) - settingsHeight) * 0.5f);
-        }
+        auto* window = actionElement->GetParentNode();
         m_owner.m_settingsPositioned = true;
         m_drag = {};
         m_drag.kind = DragKind::SettingsMove;
@@ -106,9 +96,9 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
         m_drag.startX = m_owner.m_settingsX;
         m_drag.startY = m_owner.m_settingsY;
-        m_drag.startW = settingsWidth;
-        m_drag.startH = settingsHeight;
-        if (auto* root = m_owner.Root("settings-root")) m_drag.element = root->QuerySelector(".settings-window");
+        m_drag.startW = window->GetOffsetWidth();
+        m_drag.startH = window->GetOffsetHeight();
+        m_drag.element = window;
         m_owner.m_systemInterface.LockCursor("move");
     } else if (action == "overlay-drag" || action == "overlay-resize") {
         const std::string id = Attribute(actionElement, "data-container");

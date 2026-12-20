@@ -73,7 +73,7 @@ TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) 
     ASSERT_NE(OverlayRoot(controller), nullptr);
 
     state->ui.showMenu = true;
-    for (int page = 0; page < 12; ++page) {
+    for (int page = 0; page < SettingsPageCount; ++page) {
         SetSettingsPage(controller, page);
         update();
     }

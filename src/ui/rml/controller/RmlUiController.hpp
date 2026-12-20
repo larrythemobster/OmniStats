@@ -485,6 +485,7 @@ class RmlUiController final : public Rml::EventListener {
 
     SettingsPage m_settingsPage = SettingsPage::Display;
     bool m_moreSettings = false;
+    std::set<std::string> m_openSettingsGroups;
     SettingsPages::StatGroup m_statGroup = SettingsPages::StatGroup::Session;
     bool m_showBallchasingToken = false;
     bool m_showCardDetails = false;

@@ -162,7 +162,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
     std::string RenderIntegrationSettings(RmlUiController& controller) {
         return SettingsPages::RenderReplays(controller.m_config,
                                             controller.m_pendingBallchasingToken, controller.m_showBallchasingToken,
-                                            controller.m_state, controller.m_inputCaptureService.ActiveTarget());
+                                            controller.m_state, controller.m_inputCaptureService.ActiveTarget(), controller.m_openSettingsGroups);
     }
     void SelectDataSettings(RmlUiController& controller) {
         controller.m_settingsPage = RmlUiController::SettingsPage::DataSupport;
@@ -214,6 +214,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
         return controller.m_showBallchasingToken || controller.m_confirmReplayUploads ||
                controller.m_confirmDeleteHistory || !controller.m_themeEditor.m_editColorKey.empty();
     }
+    static constexpr int SettingsPageCount = static_cast<int>(RmlUiController::SettingsPage::Count);
     void SetSettingsPage(RmlUiController& controller, int page) {
         controller.m_settingsPage = static_cast<RmlUiController::SettingsPage>(page);
     }

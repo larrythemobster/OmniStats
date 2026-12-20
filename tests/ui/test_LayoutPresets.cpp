@@ -189,6 +189,29 @@ TEST(LayoutPresets, NeverGrantsSharingOrRollsBackPrivacyWhenRestoringCards) {
     EXPECT_EQ(Streaming::SourceUrl(config, "127.0.0.1"), source);
 }
 
+TEST(LayoutPresets, CardsOverviewUsesEditedVisibilityAndActualShortcuts) {
+    ConfigData config;
+    config.key_overlay = VK_F4;
+    config.gamepad_overlay_raw = true;
+    config.gamepad_overlay_raw_button = 13;
+    ASSERT_TRUE(LayoutPresets::Apply(config, "competitive", 1280, 800));
+    config.overlay_layout.widgetVisibility[Id::SessionStats] = {
+        .mode = Visibility::AfterEvent, .event = Visibility::Goal, .seconds = 12, .alsoWhileKeyHeld = false};
+    const auto overview = SettingsPages::RenderCards(config, false, false);
+    EXPECT_NE(overview.find("F4 or Raw Button 13"), std::string::npos);
+    EXPECT_NE(overview.find("Goal for 12 s"), std::string::npos);
+    EXPECT_EQ(overview.find("Match end"), std::string::npos);
+    EXPECT_EQ(overview.find("MMR Graph"), std::string::npos);
+
+    config.key_overlay = 0;
+    config.gamepad_overlay_raw_button = -1;
+    ASSERT_TRUE(LayoutPresets::Apply(config, "minimal", 1280, 800));
+    const auto unbound = SettingsPages::RenderCards(config, false, false);
+    EXPECT_NE(unbound.find("Show overlay"), std::string::npos);
+    EXPECT_NE(unbound.find("Session Stats"), std::string::npos);
+    EXPECT_EQ(unbound.find("Hold "), std::string::npos);
+}
+
 TEST(LayoutPresets, UnknownChoiceOrCorruptBackupCannotReplaceAnExistingLayout) {
     ConfigData config;
     config.overlay_layout.containers = {{.id = "personal", .x = 64.0f, .widgets = {Id::SessionStats}}};
@@ -242,9 +265,15 @@ TEST_F(RmlUiControllerStateTest, LayoutPresetSelectChangesVisibleOverlayAndResto
     EXPECT_EQ(OverlayRoot(controller)->QuerySelector("[data-live-widget='live-roster']"), nullptr);
     EXPECT_NE(OverlayRoot(controller)->QuerySelector("[data-live-widget='session']"), nullptr);
     EXPECT_NE(OverlayRoot(controller)->QuerySelector("[data-live-widget='streaks']"), nullptr);
+    auto* details = SettingsRoot(controller)->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
     auto* roster = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:live-roster']");
     ASSERT_NE(roster, nullptr);
     EXPECT_TRUE(roster->HasAttribute("disabled"));
+    auto* lobby = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:lobby-ranks']");
+    ASSERT_NE(lobby, nullptr);
+    EXPECT_TRUE(lobby->HasAttribute("disabled"));
     ASSERT_NE(preset(), nullptr);
     preset()->SetValue("custom");
     controller.Update(Config::Read(), true, Config::Revision());

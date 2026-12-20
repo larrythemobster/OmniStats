@@ -111,6 +111,10 @@ TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidat
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
+    auto* behavior = SettingsRoot(controller)->QuerySelector("[data-action='settings-group:behavior']");
+    ASSERT_NE(behavior, nullptr);
+    Click(controller, behavior);
+    controller.Render();
     auto* before = SettingsRoot(controller)->QuerySelector("[data-setting='require_rl_focus']");
     ASSERT_NE(before, nullptr);
 
@@ -127,6 +131,41 @@ TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidat
     controller.Update(config, false);
     controller.Render();
     EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-setting='require_rl_focus']"), before);
+}
+
+TEST_F(RmlUiControllerStateTest, ClearingAnEditedShortcutEndsCaptureAndKeepsTheMenuReachable) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    SetSettingsPage(controller, 3);
+    controller.Update(Config::Read());
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    const auto start = [&](BindCaptureTarget target) {
+        auto* edit = root->QuerySelector("[data-action='capture-bind'][data-bind='" + std::to_string(static_cast<int>(target)) + "']");
+        ASSERT_NE(edit, nullptr);
+        Click(controller, edit);
+        EXPECT_TRUE(state->status->inputCaptureActive.load());
+    };
+    const auto menu = Config::Read().key_menu;
+    start(BindCaptureTarget::KeyOverlay);
+    auto* clear = root->QuerySelector("[data-action='clear-bind']");
+    ASSERT_NE(clear, nullptr);
+    Click(controller, clear);
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
+    state->ui.lastKeyboardKeyPressed = 'Q';
+    controller.Update(Config::Read(), false);
+    EXPECT_EQ(Config::Read().key_overlay, -1);
+    start(BindCaptureTarget::KeyMenu);
+    EXPECT_EQ(root->QuerySelector("[data-action='clear-bind']"), nullptr);
+    auto* cancel = root->QuerySelector("[data-action='cancel-bind']");
+    ASSERT_NE(cancel, nullptr);
+    Click(controller, cancel);
+    EXPECT_EQ(Config::Read().key_menu, menu);
+    EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
 TEST_F(RmlUiControllerStateTest, EscapeNeutralizesDataBindingBraces) {

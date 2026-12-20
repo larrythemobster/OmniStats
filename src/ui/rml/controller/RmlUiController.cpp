@@ -876,6 +876,9 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
             m_lastSettingsHash = settingsHash;
         }
     } else if (m_lastShowMenu) {
+        m_moreSettings = false;
+        m_settingsSearch.clear();
+        m_openSettingsGroups.clear();
         SetRootRml("settings-root", "");
         m_lastSettingsHash = 0;
         m_hasSettingsRosterHash = false;
@@ -958,7 +961,7 @@ bool RmlUiController::ValidateStatsApiPath(std::string input, std::string& norma
 const char* RmlUiController::SettingsPageName(SettingsPage page) {
     switch (page) {
     case SettingsPage::Display:
-        return "General";
+        return "Quick setup";
     case SettingsPage::Reminders:
         return "Reminders";
     case SettingsPage::Appearance:

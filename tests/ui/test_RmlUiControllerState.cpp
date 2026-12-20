@@ -179,6 +179,9 @@ TEST_F(RmlUiControllerStateTest, DeferredSelectRebuildSurvivesBlockedUpdateUntil
 
     auto* root = SettingsRoot(controller);
     ASSERT_NE(root, nullptr);
+    auto* details = root->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
     ASSERT_EQ(root->QuerySelector("[data-setting='widget_vis_event:live-roster']"), nullptr);
 
     auto* modeSelect = dynamic_cast<Rml::ElementFormControl*>(

@@ -17,8 +17,10 @@ namespace Tournaments {
 }
 
 namespace SettingsPages {
-    std::string RenderGeneral(const ConfigData& config);
-    std::string RenderStreaming(const ConfigData& config, int serverState, const EntitlementSnapshot& pro);
+    std::string RenderGeneral(const ConfigData& config, bool showBehavior);
+    std::string RenderLayoutPreset(const ConfigData& config);
+    std::string RenderStreaming(const ConfigData& config, int serverState, const EntitlementSnapshot& pro,
+                                const std::set<std::string>& openGroups);
     std::string RenderSeasons(const ConfigData& config);
     std::string RenderFormatting(const ConfigData& config);
     enum class StatGroup { Session,
@@ -34,9 +36,10 @@ namespace SettingsPages {
     std::string RenderAccounts(const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback, bool pro);
     std::string RenderPro(const EntitlementSnapshot& pro, bool signedIn);
     std::string RenderReplays(const ConfigData& config, const std::string& pendingToken, bool showToken,
-                              const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget);
+                              const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget,
+                              const std::set<std::string>& openGroups);
     std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError);
     std::string RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy);
-    std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget);
+    std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget, bool showController);
     std::string RenderRanks(const ConfigData& config, const RmlRenderSnapshot& snap);
 }

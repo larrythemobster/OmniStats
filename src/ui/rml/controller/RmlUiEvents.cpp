@@ -241,15 +241,19 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "settings-more") {
         m_moreSettings = !m_moreSettings;
         RebuildSettings();
-        if (m_moreSettings) {
-            if (auto* nav = Root("settings-root")->QuerySelector(".settings-nav")) nav->SetScrollTop(nav->GetScrollHeight());
-        }
+        if (auto* nav = Root("settings-root")->QuerySelector(".settings-nav")) nav->SetScrollTop(0);
+    } else if (action.starts_with("settings-group:")) {
+        const auto group = action.substr(std::string_view("settings-group:").size());
+        if (!m_openSettingsGroups.erase(group)) m_openSettingsGroups.insert(group);
+        if (group == "uploads") m_showBallchasingToken = false;
+        RebuildSettings();
     } else if (action == "stats-group") {
         m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
         RebuildSettings();
         if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
     } else if (action == "settings-page") {
         FinishBindCapture();
+        m_moreSettings = false;
         m_showBallchasingToken = false;
         const int page = std::clamp(std::atoi(Attribute(target, "data-page").c_str()), 0, static_cast<int>(SettingsPage::Count) - 1);
         m_settingsPage = static_cast<SettingsPage>(page);
@@ -258,6 +262,21 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             if (m_settingsPage == SettingsPage::Statistics)
                 m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
             const auto query = ToLower(m_settingsSearch);
+            const auto matches = [&](std::initializer_list<std::string_view> words) {
+                return std::any_of(words.begin(), words.end(), [&](auto word) { return query.find(word) != std::string::npos; });
+            };
+            if (m_settingsPage == SettingsPage::Controls && matches({"controller", "gamepad"}))
+                m_openSettingsGroups.insert("controller");
+            if (m_settingsPage == SettingsPage::Display && matches({"behavior", "focus", "startup", "windows", "update", "summary", "indicator", "running"}))
+                m_openSettingsGroups.insert("behavior");
+            if (m_settingsPage == SettingsPage::Replays && matches({"ballchasing", "upload", "token", "visibility", "public", "private", "unlisted", "filter", "ranked", "wins"}))
+                m_openSettingsGroups.insert("uploads");
+            if (m_settingsPage == SettingsPage::Streaming) {
+                if (matches({"lan", "dual", "second", "pc", "firewall", "network", "port", "key", "server"}))
+                    m_openSettingsGroups.insert("obs-server");
+                if (matches({"font", "text", "size", "opacity", "style", "title", "vertical", "layout", "color", "colour", "theme", "widget", "playlist", "source", "stats"}))
+                    m_openSettingsGroups.insert("obs-design");
+            }
             if (m_settingsPage == SettingsPage::Cards && (query.find("replay") != std::string::npos || query.find("visibility") != std::string::npos || query.find("held") != std::string::npos))
                 m_showCardDetails = true;
             if (m_settingsPage == SettingsPage::Appearance && (query.find("advanced") != std::string::npos || query.find("hex") != std::string::npos))
@@ -381,6 +400,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         FinishBindCapture();
         RebuildSettings();
     } else if (action == "clear-bind") {
+        FinishBindCapture();
         const int value = std::atoi(Attribute(target, "data-bind").c_str());
         if (value >= static_cast<int>(BindCaptureTarget::KeyOverlay) && value <= static_cast<int>(BindCaptureTarget::GamepadGraphPanRight)) ClearBind(static_cast<BindCaptureTarget>(value));
         m_config = Config::Read();

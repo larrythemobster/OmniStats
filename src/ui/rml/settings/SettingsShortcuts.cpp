@@ -21,30 +21,43 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget) {
+std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget, bool showController) {
     auto bindTarget = [](BindCaptureTarget target) { return std::to_string(static_cast<int>(target)); };
     auto bindRow = [&](const char* label, BindCaptureTarget target, const std::string& name, const char* prompt, bool canClear) {
         std::ostringstream html;
         const bool active = bindCaptureTarget == target;
         html << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>" << Escape(label) << "</div></div><div class='row gap-xs'>"
              << "<button data-action='capture-bind' data-bind='" << bindTarget(target) << "'>" << (active ? prompt : Escape(name)) << "</button>";
-        if (active || canClear)
-            html << "<button class='ghost' data-action='" << (active ? "cancel-bind" : "clear-bind") << "' data-bind='" << bindTarget(target) << "'>" << (active ? "Cancel" : "Clear") << "</button>";
-        else
-            html << "<span class='bind-fixed'>Required</span>";
+        if (active) {
+            if (canClear)
+                html << "<button class='ghost' data-action='clear-bind' data-bind='" << bindTarget(target) << "'>Clear</button>";
+            html << "<button class='ghost' data-action='cancel-bind'>Cancel</button>";
+        }
         html << "</div></div>";
         return html.str();
     };
 
     std::ostringstream out;
-    out << SectionStart("Keyboard");
+    out << "<div class='setting-help section-help'>Select a shortcut to change or clear it. The Settings key is required.</div>"
+        << SectionStart("Keyboard");
     for (const auto& binding : ShortcutBindings::Keyboard)
         out << bindRow(binding.label, binding.target, GetKeyDisplayName(config.*binding.key), "Press a key...", binding.canClear);
     out << SectionEnd() << SectionStart("Controller");
+    const bool connected = state && state->ui.controllerConnected;
+    if (!connected) {
+        const bool editing = bindCaptureTarget >= BindCaptureTarget::GamepadOverlay;
+        if (!editing)
+            out << ActionRow("No controller connected", "Connect a controller or review your saved bindings.",
+                             Button("settings-group:controller", showController ? "Hide bindings" : "Show bindings", "ghost"));
+        if (!showController && !editing) {
+            out << SectionEnd();
+            return out.str();
+        }
+    }
     for (const auto& binding : ShortcutBindings::Controller)
         out << bindRow(binding.label, binding.target, GamepadBindName(config.*binding.button, config.*binding.raw, config.*binding.rawButton), "Press a button...", true);
-    out << "<div class='controller-debug'><div class='setting-help'>Controller diagnostics</div>";
-    if (state && state->ui.controllerConnected) {
+    if (connected) {
+        out << "<div class='controller-debug'><div class='setting-help'>Controller diagnostics</div>";
         const auto& controllerName = state->ui.controllerDebugName;
         const bool mapped = state->ui.controllerIsGameController;
         const int lastMapped = mapped ? state->status->lastControllerButtonPressed.load() : -1;
@@ -58,9 +71,8 @@ std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::
         else
             out << "none";
         out << "</span></div><div class='debug-row'><span class='debug-label'>Last raw</span><span class='debug-value'>" << (lastRaw >= 0 ? std::to_string(lastRaw) : "none") << "</span></div></div>";
-    } else {
-        out << "<div class='setting-help'>No controller detected.</div>";
+        out << "</div>";
     }
-    out << "</div>" << SectionEnd();
+    out << SectionEnd();
     return out.str();
 }

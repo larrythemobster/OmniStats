@@ -212,7 +212,7 @@ TEST(StreamingSnapshotTest, ProRemovesTheMarkAndUnlocksTheChosenStyle) {
 
 TEST(StreamingSnapshotTest, FailedProVerificationOffersRetryWithoutPurchase) {
     const EntitlementSnapshot error{.state = EntitlementSnapshot::State::Error, .offerEnabled = true};
-    for (const auto& page : {SettingsPages::RenderPro(error, true), SettingsPages::RenderStreaming(ConfigData{}, 1, error)}) {
+    for (const auto& page : {SettingsPages::RenderPro(error, true), SettingsPages::RenderStreaming(ConfigData{}, 1, error, {"obs-design"})}) {
         EXPECT_NE(page.find("pro-refresh"), std::string::npos);
         EXPECT_EQ(page.find("pro-open-pricing"), std::string::npos);
         EXPECT_EQ(page.find("Not active"), std::string::npos);
@@ -222,12 +222,12 @@ TEST(StreamingSnapshotTest, FailedProVerificationOffersRetryWithoutPurchase) {
 TEST(StreamingSnapshotTest, StylePickerFollowsPlanAndOffer) {
     ConfigData config;
     using State = EntitlementSnapshot::State;
-    const auto proPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Active});
+    const auto proPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Active}, {"obs-design"});
     EXPECT_NE(proPage.find("streaming_style"), std::string::npos);
-    const auto offerPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Inactive, .offerEnabled = true});
+    const auto offerPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Inactive, .offerEnabled = true}, {"obs-design"});
     EXPECT_EQ(offerPage.find("streaming_style"), std::string::npos);
     EXPECT_NE(offerPage.find("pro-open-pricing"), std::string::npos);
-    const auto plainPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Inactive});
+    const auto plainPage = SettingsPages::RenderStreaming(config, 1, {.state = State::Inactive}, {"obs-design"});
     EXPECT_EQ(plainPage.find("streaming_style"), std::string::npos);
     EXPECT_EQ(plainPage.find("pro-open-pricing"), std::string::npos);
 }

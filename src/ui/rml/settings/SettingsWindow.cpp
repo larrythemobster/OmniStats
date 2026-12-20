@@ -117,11 +117,13 @@ void RmlUiController::RebuildSettings() {
     switch (m_settingsPage) {
     case SettingsPage::Display:
         if (m_state) content << m_onboarding.model.RenderChecklist(m_config, *m_state->status, static_cast<int>(SettingsPage::Cards), static_cast<int>(SettingsPage::Troubleshooting));
-        content << SettingsPages::RenderGeneral(m_config)
-                << SectionStart("Startup and updates")
-                << ToggleControl("run_on_startup", "Run on Windows startup", "", m_config.run_on_startup)
-                << ToggleControl("enable_auto_updates", "Automatically install updates", "Installs updates the next time OmniStats starts.", m_config.enable_auto_updates)
-                << SectionEnd();
+        content << "<div class='quick-setup'>" << SettingsPages::RenderGeneral(m_config, m_openSettingsGroups.contains("behavior")) << "</div>"
+                << "<div class='row wrap gap-sm quick-links'>";
+        for (auto page : {SettingsPage::Accounts, SettingsPage::DataSupport, SettingsPage::Troubleshooting}) {
+            content << "<button class='ghost' data-action='settings-page' data-page='" << static_cast<int>(page) << "'>"
+                    << Escape(SettingsPageName(page)) << "</button>";
+        }
+        content << "</div>";
         break;
     case SettingsPage::Cards:
         content << SettingsPages::RenderCards(m_config, m_showCardDetails, m_accountClient && m_accountClient->IsSignedIn());
@@ -149,7 +151,7 @@ void RmlUiController::RebuildSettings() {
                                                    m_themeEditor.m_resetUndo.has_value(), m_themeEditor.m_openGroups, m_cardTextWidget);
         break;
     case SettingsPage::Controls:
-        content << SettingsPages::RenderShortcuts(m_config, m_state, m_inputCaptureService.ActiveTarget());
+        content << SettingsPages::RenderShortcuts(m_config, m_state, m_inputCaptureService.ActiveTarget(), m_openSettingsGroups.contains("controller"));
         break;
     case SettingsPage::Accounts: {
         const std::string activeId = EffectivePrimaryId();
@@ -166,7 +168,7 @@ void RmlUiController::RebuildSettings() {
         break;
     }
     case SettingsPage::Replays:
-        content << SettingsPages::RenderReplays(m_config, m_pendingBallchasingToken, m_showBallchasingToken, m_state, m_inputCaptureService.ActiveTarget());
+        content << SettingsPages::RenderReplays(m_config, m_pendingBallchasingToken, m_showBallchasingToken, m_state, m_inputCaptureService.ActiveTarget(), m_openSettingsGroups);
         break;
     case SettingsPage::DataSupport:
         content << SettingsPages::RenderData(m_config, m_snap.detailedStatsSummary.value.get(), m_backgroundTaskService.IsRunning());
@@ -176,7 +178,7 @@ void RmlUiController::RebuildSettings() {
         break;
     case SettingsPage::Streaming:
         content << SettingsPages::RenderStreaming(m_config, m_state ? Streaming::ServerState(*m_state->status, m_config) : 0,
-                                                  m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{});
+                                                  m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{}, m_openSettingsGroups);
         break;
     case SettingsPage::Count:
         break;
@@ -195,8 +197,13 @@ void RmlUiController::RebuildSettings() {
     const bool compactViewport = logicalWidth <= 850.0f;
     const float settingsWidth = compactViewport ? static_cast<float>(m_width) * 0.96f
                                                 : std::min(900.0f * rmlScale, static_cast<float>(m_width) * 0.94f);
+    const auto banners = RenderReleaseBanners(m_state, m_remoteConfig.get());
+    const bool shortView = !compactViewport && !m_moreSettings && banners.empty() &&
+                           ((m_settingsPage == SettingsPage::Display && !m_config.onboarding_checklist_pending && !m_openSettingsGroups.contains("behavior")) ||
+                            (m_settingsPage == SettingsPage::Cards && !m_showCardDetails));
+    const int heightDp = shortView ? 440 : 650;
     const float settingsHeight = compactViewport ? static_cast<float>(m_height) * 0.94f
-                                                 : std::min(650.0f * rmlScale, static_cast<float>(m_height) * 0.92f);
+                                                 : std::min(heightDp * rmlScale, static_cast<float>(m_height) * 0.92f);
     if (!m_settingsPositioned) {
         m_settingsX = std::max(0.0f, (static_cast<float>(m_width) - settingsWidth) * 0.5f);
         m_settingsY = std::max(0.0f, (static_cast<float>(m_height) - settingsHeight) * 0.5f);
@@ -208,8 +215,9 @@ void RmlUiController::RebuildSettings() {
     const float settingsTopDp = m_settingsY / std::max(rmlScale, 0.01f);
 
     std::ostringstream out;
-    out << "<div class='settings-window' style='left:" << settingsLeftDp
-        << "dp;top:" << settingsTopDp << "dp'><div class='settings-header row' data-action='settings-drag'>"
+    out << "<div class='settings-window' style='left:" << settingsLeftDp << "dp;top:" << settingsTopDp << "dp";
+    if (!compactViewport) out << ";height:" << heightDp << "dp";
+    out << "'><div class='settings-header row' data-action='settings-drag'>"
         << "<div class='grow'><div class='brand-title'>Settings</div><div class='label'>"
         << (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending() ? "Select Apply to keep theme changes. Other settings save automatically." : "Changes save automatically.")
         << "</div></div>";
@@ -228,8 +236,9 @@ void RmlUiController::RebuildSettings() {
     }
     out << "</div><div class='settings-body'><div class='settings-sidebar'>"
         << "<div class='settings-search-row'><input class='text settings-search' type='text' data-setting='settings_search' placeholder='Find a setting' value='"
-        << Escape(m_settingsSearch) << "'/>" << Button("settings-search-clear", "Clear", "ghost compact", m_settingsSearch.empty()) << "</div>"
-        << "<div class='settings-nav'>";
+        << Escape(m_settingsSearch) << "'/>";
+    if (!m_settingsSearch.empty()) out << Button("settings-search-clear", "Clear", "ghost compact");
+    out << "</div><div class='settings-nav" << (m_moreSettings ? " expanded" : "") << "'>";
     using Group = SettingsPages::StatGroup;
     struct NavEntry {
         SettingsPage page;
@@ -238,27 +247,29 @@ void RmlUiController::RebuildSettings() {
         Group tab = Group::Session;
     };
     static constexpr NavEntry pages[] = {
-        {SettingsPage::Display, "Essentials", "use omnistats as in-game overlay dashboard monitor display mode focus startup updates match summary running indicator setup checklist"},
-        {SettingsPage::Cards, "Essentials", "widgets cards positions layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
-        {SettingsPage::Appearance, "Essentials", "theme colors colour accent dark light font text size scale typography import export advanced hex"},
-        {SettingsPage::Controls, "Essentials", "keyboard controller shortcuts hotkeys keybind bindings gamepad"},
-        {SettingsPage::Ranks, "Essentials", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
+        {SettingsPage::Display, "Play", "general quick setup in-game overlay dashboard monitor display mode focus startup windows updates post match summary running indicator behavior checklist"},
+        {SettingsPage::Cards, "Play", "widgets cards positions layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
+        {SettingsPage::Appearance, "Play", "theme colors colour accent dark light font card text size scale typography import export advanced hex"},
+        {SettingsPage::Controls, "Play", "keyboard controller shortcuts hotkeys keybind bindings gamepad settings menu"},
+        {SettingsPage::Ranks, "Play", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
+        {SettingsPage::Statistics, "Match details", "session stats record goals saves demos assists boost participation recap reset mmr change"},
+        {SettingsPage::Statistics, "Match details", "stats lobby ranks playlists icons account wins", Group::Ranks},
+        {SettingsPage::Statistics, "Match details", "stats other cards details previous games longest loss streaks gamemode breakdown scope 1v1 2v2 3v3", Group::Details},
+        {SettingsPage::Formatting, "Match details", "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
+        {SettingsPage::Reminders, "Match details", "season tournament reminders reward countdown region schedule sound"},
+        {SettingsPage::Replays, "Capture", "replay saving ballchasing uploads api token visibility private public unlisted filter ranked wins queue auto-save key local analysis analyze boost pads positioning field maps"},
+        {SettingsPage::Streaming, "Capture", "obs browser source streaming broadcast twitch youtube lan dual second pc overlay port network server firewall private key widget playlist stats style font text size color colour layout theme vertical opacity title hide player names"},
         {SettingsPage::Accounts, "Account and help", "identity sign in login epic steam tracker live ranks discord rich presence devices rocket league camera preset settings import export pro subscription"},
-        {SettingsPage::DataSupport, "Account and help", "privacy diagnostics crash reports summaries history database local data folder import export backup merge delete"},
-        {SettingsPage::Troubleshooting, "Account and help", "stats api connection port path ini repair debug logs diagnostics support bundle"},
-        {SettingsPage::Statistics, "More settings", "session stats record goals saves demos assists boost participation recap reset mmr change"},
-        {SettingsPage::Statistics, "More settings", "stats lobby ranks playlists icons account wins", Group::Ranks},
-        {SettingsPage::Statistics, "More settings", "stats other cards details previous games longest loss streaks gamemode breakdown scope 1v1 2v2 3v3", Group::Details},
-        {SettingsPage::Formatting, "More settings", "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
-        {SettingsPage::Reminders, "More settings", "season tournament reminders reward countdown region schedule sound"},
-        {SettingsPage::Replays, "More settings", "replay saving ballchasing uploads api token visibility ranked wins queue save key local analysis analyze boost pads positioning field maps"},
-        {SettingsPage::Streaming, "More settings", "obs browser source streaming broadcast twitch youtube lan dual pc overlay"},
+        {SettingsPage::DataSupport, "Account and help", "privacy diagnostics crash reports share sharing match summaries history database local data folder import export backup merge delete"},
+        {SettingsPage::Troubleshooting, "Account and help", "stats api connection port path ini repair debug logs diagnostics help discord support bundle"},
     };
     std::vector<std::string> terms;
     std::istringstream query(ToLower(m_settingsSearch));
     for (std::string word; query >> word;)
         terms.push_back(std::move(word));
     const bool searching = !terms.empty();
+    const bool showAll = !searching && m_moreSettings;
+    if (showAll) out << Button("settings-more", "Show fewer", "settings-more");
     std::string_view previousGroup;
     SettingsPage previousPage = SettingsPage::Count;
     for (const auto& entry : pages) {
@@ -266,35 +277,33 @@ void RmlUiController::RebuildSettings() {
         const std::string_view group = entry.group;
         const char* name = SettingsPageName(entry.page);
         if (searching) {
-            const auto haystack = ToLower(std::string(name) + " " + entry.group + " " + entry.keywords);
+            auto haystack = ToLower(std::string(name) + " " + entry.keywords);
+            if (entry.page == SettingsPage::Controls) haystack += " " + ToLower(GetKeyDisplayName(m_config.key_menu));
             if (!std::all_of(terms.begin(), terms.end(), [&](const auto& word) { return haystack.find(word) != std::string::npos; })) continue;
+        } else if (!showAll && group != "Play" && entry.page != m_settingsPage) {
+            continue;
         }
-        const bool secondary = group == "More settings";
-        if (group != previousGroup) {
+        if (showAll && group != previousGroup) {
             previousGroup = group;
-            if (secondary && !searching) {
-                out << Button("settings-more", m_moreSettings ? "Show fewer settings" : "More settings", "settings-more");
-                if (!m_moreSettings) out << "<div class='setting-help more-preview'>Statistics, units, reminders, replays and streaming</div>";
-            } else {
-                out << "<div class='settings-nav-group'>" << Escape(group) << "</div>";
-            }
+            out << "<div class='settings-nav-group'>" << Escape(group) << "</div>";
         }
-        if (secondary && !searching && !m_moreSettings && entry.page != m_settingsPage) continue;
         previousPage = entry.page;
         out << "<button class='" << (entry.page == m_settingsPage ? "active" : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'";
         if (searching && entry.page == SettingsPage::Statistics) out << " data-group='" << static_cast<int>(entry.tab) << "'";
         out << ">" << Escape(name) << "</button>";
     }
+    if (!searching && !showAll) out << Button("settings-more", "All settings", "settings-more");
     if (previousPage == SettingsPage::Count) out << "<div class='setting-help settings-no-results'>No matches. Try a shorter search or clear the filter.</div>";
     out << "</div></div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
-        << "<div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>" << RenderReleaseBanners(m_state, m_remoteConfig.get()) << content.str() << "</div></div><div class='settings-footer'>"
-        << Button("history-open", "History", "ghost") << Button("accounts-open", "Accounts", "ghost")
-        << Button("insights-open", "Insights", "ghost") << (m_proEntryVisible ? Button("pro-open", "Pro", "ghost") : "")
-        << Button("help-discord", "Help on Discord", "ghost") << "<div class='grow'></div>";
+        << "<div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>" << banners << content.str() << "</div></div><div class='settings-footer'>"
+        << Button("history-open", "History", "ghost") << Button("insights-open", "Insights", "ghost")
+        << (m_proEntryVisible ? Button("pro-open", "Pro", "ghost") : "");
+    if (m_settingsPage == SettingsPage::Troubleshooting) out << Button("help-discord", "Help on Discord", "ghost");
+    out << "<div class='grow'></div>";
     if (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending())
         out << Button("theme-revert", "Revert", "ghost", !m_themeEditor.Pending())
             << Button("theme-apply", "Apply", "primary", !m_themeEditor.Pending());
-    out << Button("close-settings", "Done", "primary") << "</div></div>";
+    out << Button("close-settings", "Done", m_themeEditor.Pending() ? "ghost" : "primary") << "</div></div>";
 
     if (m_confirmReplayUploads) {
         out << "<div class='confirm-backdrop'><div class='card privacy-dialog'><div class='card-title'>Before you upload replays</div>"

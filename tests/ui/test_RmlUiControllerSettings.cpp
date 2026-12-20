@@ -95,13 +95,12 @@ TEST_F(RmlUiControllerStateTest, LiveTelemetryDoesNotInvalidateOpenSettingsDom) 
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
+    auto* behavior = SettingsRoot(controller)->QuerySelector("[data-action='settings-group:behavior']");
+    ASSERT_NE(behavior, nullptr);
+    Click(controller, behavior);
+    controller.Render();
     auto* before = SettingsRoot(controller)->QuerySelector("[data-setting='require_rl_focus']");
     ASSERT_NE(before, nullptr);
-
-    // Ordinary match telemetry changes the game version and overlay, but none
-    // of the identity/rank fields rendered by the General settings page. The
-    // Settings DOM should therefore remain stable instead of being recreated
-    // under the mouse every telemetry tick.
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.currentMatch.goals += 1;
         ms.currentMatch.shots += 2;
@@ -380,6 +379,44 @@ TEST_F(RmlUiControllerStateTest, SettingsWindowStaysInsideClientAreaAfterResize)
     DestroyWindow(hwnd);
 }
 
+TEST_F(RmlUiControllerStateTest, DraggingQuickSetupToAnEdgeKeepsDoneReachableAfterExpansionAndResize) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    auto* header = root->QuerySelector(".settings-header");
+    ASSERT_NE(header, nullptr);
+    const auto point = header->GetAbsoluteOffset() + Rml::Vector2f(40, 12);
+    controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(static_cast<int>(point.x), static_cast<int>(point.y)));
+    controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(1260, 795));
+    controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, MAKELPARAM(1260, 795));
+    controller.Render();
+    auto* window = root->QuerySelector(".settings-window");
+    ASSERT_NE(window, nullptr);
+    EXPECT_NEAR(window->GetAbsoluteTop() + window->GetOffsetHeight(), 800, 1.0f);
+    auto* behavior = root->QuerySelector("[data-action='settings-group:behavior']");
+    ASSERT_NE(behavior, nullptr);
+    Click(controller, behavior);
+    const auto check = [&](int width, int height) {
+        controller.Update(Config::Read(), true);
+        controller.Render();
+        auto* done = root->QuerySelector("[data-action='close-settings']");
+        ASSERT_NE(done, nullptr);
+        const auto pos = done->GetAbsoluteOffset();
+        EXPECT_LE(pos.x + done->GetOffsetWidth(), width + 1);
+        EXPECT_LE(pos.y + done->GetOffsetHeight(), height + 1);
+        EXPECT_TRUE(done->IsVisible());
+    };
+    check(1280, 800);
+    controller.Resize(800, 600, 1.25f);
+    check(800, 600);
+}
+
 TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfterChanges) {
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -402,8 +439,7 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
     controller.Update(Config::Read());
     controller.Render();
 
-    // 2. Iterate through all settings pages
-    for (int page = 0; page < 12; ++page) {
+    for (int page = 0; page < SettingsPageCount; ++page) {
         SetSettingsPage(controller, page);
         controller.Update(Config::Read());
         controller.Render();
@@ -416,6 +452,11 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
         EXPECT_GT(body->GetClientHeight(), 0.0f);
         EXPECT_LE(footer->GetAbsoluteOffset().y + footer->GetOffsetHeight(), 1080.0f);
         if (page == 6) {
+            auto* edit = body->QuerySelector("[data-action='toggle-card-details']");
+            ASSERT_NE(edit, nullptr);
+            Click(controller, edit);
+            controller.Render();
+            body = root->QuerySelector(".settings-page");
             ASSERT_GT(body->GetScrollHeight(), body->GetClientHeight());
             body->SetScrollTop(220.0f);
             const float offset = body->GetScrollTop();
@@ -426,6 +467,10 @@ TEST_F(RmlUiControllerStateTest, LongSettingsPagesScrollAndPreservePositionAfter
             EXPECT_FLOAT_EQ(body->GetScrollTop(), offset);
         }
         if (page == 9) {
+            auto* uploads = root->QuerySelector("[data-action='settings-group:uploads']");
+            ASSERT_NE(uploads, nullptr);
+            Click(controller, uploads);
+            controller.Render();
             auto* token = root->QuerySelector("[data-setting='ballchasing_token']");
             ASSERT_NE(token, nullptr);
             ASSERT_TRUE(token->Focus());
@@ -782,7 +827,7 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     auto* root = SettingsRoot(controller);
     Rml::ElementList links;
     EXPECT_EQ(root->QuerySelector(".settings-nav [data-page='9']"), nullptr);
-    EXPECT_NE(root->QuerySelector(".settings-nav [data-page='10']"), nullptr);
+    EXPECT_NE(root->QuerySelector("[data-action='settings-page'][data-page='10']"), nullptr);
     auto* search = dynamic_cast<Rml::ElementFormControl*>(root->QuerySelector("[data-setting='settings_search']"));
     ASSERT_NE(search, nullptr);
     const auto center = search->GetAbsoluteOffset() + Rml::Vector2f(search->GetOffsetWidth() * .5f, search->GetOffsetHeight() * .5f);
@@ -876,6 +921,66 @@ TEST_F(RmlUiControllerStateTest, SearchOpensCollapsedStatisticsAtMatchingTabWith
     EXPECT_EQ(Config::Revision(), revision);
 }
 
+TEST_F(RmlUiControllerStateTest, FindHiddenSettingsWithoutOptingInOrLeavingTheUploadTokenVisible) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    Config::Update([](ConfigData& c) {
+        c.auto_upload_replays = false;
+        c.streaming_enabled = false;
+        c.optin_summaries = false;
+        c.ballchasing_token = "saved-token";
+        c.key_menu = VK_F8;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    const auto revision = Config::Revision();
+    const auto open = [&](std::string_view term, int page, const char* selector) {
+        SCOPED_TRACE(term);
+        auto* search = root->QuerySelector("[data-setting='settings_search']");
+        ASSERT_NE(search, nullptr);
+        ASSERT_TRUE(search->Focus());
+        for (char ch : term)
+            controller.ProcessWindowMessage(nullptr, WM_CHAR, ch, 0);
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        auto* result = root->QuerySelector(".settings-nav [data-page='" + std::to_string(page) + "']");
+        ASSERT_NE(result, nullptr);
+        Click(controller, result);
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        auto* control = root->QuerySelector(selector);
+        ASSERT_NE(control, nullptr);
+        EXPECT_TRUE(control->IsVisible());
+    };
+    open("startup", 0, "[data-setting='run_on_startup']");
+    open("F8", 3, "[data-action='capture-bind']");
+    open("share match summaries", 5, "[data-setting='optin_summaries']");
+    open("hide player names", 12, "[data-setting='streaming_hide_names']");
+    open("obs port", 12, "[data-setting='streaming_port']");
+    open("obs font", 12, "[data-setting='streaming_font']");
+    open("auto-save", 9, "[data-setting='auto_save_replays']");
+    EXPECT_EQ(root->QuerySelector("[data-setting='ballchasing_token']"), nullptr);
+    open("ballchasing token", 9, "input[type='password'][data-setting='ballchasing_token']");
+    auto* show = root->QuerySelector("[data-action='toggle-token']");
+    ASSERT_NE(show, nullptr);
+    Click(controller, show);
+    EXPECT_NE(root->QuerySelector("input[type='text'][data-setting='ballchasing_token']"), nullptr);
+    for (int i = 0; i < 2; ++i) {
+        auto* fold = root->QuerySelector("[data-action='settings-group:uploads']");
+        ASSERT_NE(fold, nullptr);
+        Click(controller, fold);
+        if (i == 0) EXPECT_EQ(root->GetInnerRML().find("saved-token"), std::string::npos);
+    }
+    EXPECT_NE(root->QuerySelector("input[type='password'][data-setting='ballchasing_token']"), nullptr);
+    EXPECT_EQ(Config::Revision(), revision);
+}
+
 TEST_F(RmlUiControllerStateTest, PageResetPreservesIdentityAndOtherPreferences) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
@@ -931,10 +1036,14 @@ TEST_F(RmlUiControllerStateTest, FixedHeightButtonsHaveCenteredLineBoxes) {
                     1.0f)
             << button->GetInnerRML();
     };
-    auto* clear = root->QuerySelector("[data-action='settings-search-clear']");
     auto* search = root->QuerySelector("[data-setting='settings_search']");
-    ASSERT_NE(clear, nullptr);
     ASSERT_NE(search, nullptr);
+    ASSERT_TRUE(search->Focus());
+    controller.ProcessWindowMessage(nullptr, WM_CHAR, 'c', 0);
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    auto* clear = root->QuerySelector("[data-action='settings-search-clear']");
+    ASSERT_NE(clear, nullptr);
     EXPECT_NEAR(clear->GetOffsetHeight(), search->GetOffsetHeight(), 1.0f);
     check(clear);
     check(root->QuerySelector(".settings-nav button"));
@@ -1004,6 +1113,12 @@ TEST_F(RmlUiControllerStateTest, StreamingSettingsShowBrowserSourceControls) {
     Click(controller, *streaming);
     controller.Update(Config::Read(), true);
     controller.Render();
+    for (const auto* selector : {"[data-action='settings-group:obs-server']", "[data-action='settings-group:obs-design']"}) {
+        auto* options = root->QuerySelector(selector);
+        ASSERT_NE(options, nullptr);
+        Click(controller, options);
+        controller.Render();
+    }
     for (const auto* selector : {"[data-setting='streaming_enabled']", "[data-setting='streaming_lan']",
                                  "[data-setting='streaming_widget']", "[data-setting='streaming_show_winrate']", "[data-action='streaming-copy-local']",
                                  "[data-action='streaming-preview']"}) {

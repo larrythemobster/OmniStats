@@ -20,21 +20,27 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderGeneral(const ConfigData& config) {
+std::string SettingsPages::RenderGeneral(const ConfigData& config, bool showBehavior) {
     std::ostringstream out;
-    out << SectionStart("Display mode")
-        << SelectRow("display_mode", "Use OmniStats as", "", {{"overlay", "In-game overlay"}, {"dashboard", "Second-monitor dashboard"}}, config.second_monitor_mode ? "dashboard" : "overlay")
-        << ToggleControl("require_rl_focus", "Only show while Rocket League is active",
-                         config.second_monitor_mode ? "Hides the dashboard when Rocket League isn't running." : "Hides the overlay when you tab out of Rocket League.",
-                         config.require_rl_focus)
-        << SectionEnd();
-
-    const std::string summaryHelp = "Displays the result and match statistics for " +
-                                    std::to_string(std::clamp(config.match_summary_seconds, 5, 60)) + " seconds.";
-    out << SectionStart("Match behavior")
-        << ToggleControl("show_match_summary", "Show post-match summary", summaryHelp, config.show_match_summary)
-        << ToggleControl("show_running_indicator", "Show running indicator", "A small badge that shows the overlay is running.", config.show_running_indicator)
-        << SectionEnd();
+    const bool dashboard = config.second_monitor_mode;
+    const auto shortcut = !dashboard && config.key_overlay > 0 ? "Show overlay shortcut: " + GetKeyDisplayName(config.key_overlay) : "";
+    out << SelectRow("display_mode", "Display", shortcut, {{"overlay", "In-game overlay"}, {"dashboard", "Second-monitor dashboard"}}, dashboard ? "dashboard" : "overlay")
+        << RenderLayoutPreset(config)
+        << ActionRow("App behavior", "Focus, post-match summary, running indicator, startup and updates.",
+                     Button("settings-group:behavior", showBehavior ? "Hide options" : "Show options", "ghost"));
+    if (showBehavior) {
+        out << SectionStart("During play")
+            << ToggleControl("require_rl_focus", "Only show while Rocket League is active",
+                             dashboard ? "Hides the dashboard when Rocket League isn't running." : "Hides the overlay when you tab out of Rocket League.",
+                             config.require_rl_focus)
+            << ToggleControl("show_match_summary", "Show post-match summary", "Shows the result and stats for " + std::to_string(std::clamp(config.match_summary_seconds, 5, 60)) + " seconds.", config.show_match_summary)
+            << ToggleControl("show_running_indicator", "Show running indicator", "A small badge shows that OmniStats is running.", config.show_running_indicator)
+            << SectionEnd()
+            << SectionStart("Startup and updates")
+            << ToggleControl("run_on_startup", "Run on Windows startup", "", config.run_on_startup)
+            << ToggleControl("enable_auto_updates", "Automatically install updates", "Installs updates the next time OmniStats starts.", config.enable_auto_updates)
+            << SectionEnd();
+    }
     return out.str();
 }
 

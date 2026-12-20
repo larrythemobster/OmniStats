@@ -23,9 +23,130 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetails, bool signedIn) {
+namespace {
+    using CardId = DashboardLayout::WidgetId;
+    using Visibility = OverlayLayout::Visibility;
+
+    constexpr std::array kCards{
+        CardId::LiveRoster, CardId::LiveMatchStats, CardId::SessionStats, CardId::RankProgress,
+        CardId::MmrGraph, CardId::PreviousGames, CardId::LobbyRanks, CardId::DemoTracker,
+        CardId::StreaksStats, CardId::GamemodeBreakdown, CardId::Tournaments};
+
+    const char* CardName(CardId id) {
+        return id == CardId::Tournaments ? "Tournament countdown" : DashboardLayout::GetWidgetDisplayName(id);
+    }
+
+    const char* PresetHelp(LayoutPresets::Mode mode, bool dashboard) {
+        using Mode = LayoutPresets::Mode;
+        switch (mode) {
+        case Mode::Competitive:
+            return dashboard ? "For tracking ranks and match stats." : "For quick checks at kickoff and after matches.";
+        case Mode::Analyst:
+            return "For reviewing results and rating trends.";
+        case Mode::Streamer:
+            return "Keeps roster and lobby cards off screen. No server starts.";
+        case Mode::Minimal:
+            return dashboard ? "For a smaller set of match and session stats." : "For checking stats on demand.";
+        case Mode::Custom:
+            return "Each preset keeps your edits. Return to Custom for your own layout.";
+        }
+        return "";
+    }
+
+    std::string OverlayBindings(const ConfigData& config) {
+        std::string bindings;
+        if (config.key_overlay > 0) bindings = GetKeyDisplayName(config.key_overlay);
+        if ((config.gamepad_overlay_raw ? config.gamepad_overlay_raw_button : config.gamepad_overlay) >= 0) {
+            if (!bindings.empty()) bindings += " or ";
+            bindings += GamepadBindName(config.gamepad_overlay, config.gamepad_overlay_raw, config.gamepad_overlay_raw_button);
+        }
+        return bindings;
+    }
+
+    const auto& EventOptions() {
+        static const auto events = OverlayVisibilityEventOptions();
+        return events;
+    }
+
+    std::string VisibilitySummary(const Visibility& vis, const std::string& bindings) {
+        std::string label;
+        switch (vis.mode) {
+        case Visibility::Always:
+            label = "Always";
+            break;
+        case Visibility::KeyHeld:
+            label = bindings.empty() ? "Set a Show overlay shortcut in Controls" : "Hold " + bindings;
+            break;
+        case Visibility::AlwaysInMatch:
+            label = "In matches";
+            break;
+        case Visibility::MenusOnly:
+            label = "In menus";
+            break;
+        case Visibility::AfterEvent: {
+            const auto event = std::ranges::find(EventOptions(), OverlayLayout::ToConfigString(vis.event), &SelectOption::value);
+            label = event->label + " for " + std::to_string(vis.seconds) + " s";
+            break;
+        }
+        }
+        if (vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always && vis.alsoWhileKeyHeld && !bindings.empty())
+            label += " · Also while holding " + bindings;
+        if (vis.hideDuringReplay) label += " · Hidden during goal replays";
+        return label;
+    }
+
+    void RenderActiveCards(std::ostringstream& out, const ConfigData& config, bool signedIn) {
+        struct Group {
+            std::string label;
+            std::string cards;
+        };
+        std::array<Group, kCards.size()> groups;
+        size_t count = 0;
+        const auto add = [&](std::string label, CardId id, bool collapsed = false) {
+            auto end = groups.begin() + count;
+            auto group = std::find_if(groups.begin(), end, [&](const Group& g) { return g.label == label; });
+            if (group == end) {
+                group->label = std::move(label);
+                ++count;
+            } else {
+                group->cards += " · ";
+            }
+            group->cards += CardName(id);
+            if (collapsed) group->cards += " (collapsed)";
+        };
+        if (config.second_monitor_mode) {
+            using Zone = DashboardLayout::Zone;
+            const auto column = [&](Zone zone, const char* label) {
+                for (const auto& placement : config.dashboard_layout.widgets) {
+                    if (placement.zone == zone && WidgetSettings::Enabled(config, placement.id, true))
+                        add(label, placement.id, placement.collapsed);
+                }
+            };
+            column(Zone::Top, "Top row");
+            column(Zone::Left, "Left column");
+            column(Zone::Right, "Right column");
+            column(Zone::Bottom, "Bottom row");
+        } else {
+            const auto bindings = OverlayBindings(config);
+            for (auto id : kCards) {
+                if (id == CardId::Tournaments && !signedIn) continue;
+                if (WidgetSettings::Enabled(config, id, false))
+                    add(VisibilitySummary(OverlayLayout::GetWidgetVisibility(config.overlay_layout, id), bindings), id);
+            }
+        }
+        if (count == 0)
+            out << "<div class='setting-help'>No active cards. Add a card or choose another preset.</div>";
+        for (size_t i = 0; i < count; ++i) {
+            out << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>"
+                << Escape(groups[i].label) << "</div><div class='setting-help'>" << Escape(groups[i].cards) << "</div></div></div>";
+        }
+    }
+}
+
+std::string SettingsPages::RenderLayoutPreset(const ConfigData& config) {
     std::ostringstream out;
     const bool dashboard = config.second_monitor_mode;
+    const auto mode = LayoutPresets::Active(config, dashboard);
     static const auto presets = [] {
         std::vector<SelectOption> options;
         options.reserve(LayoutPresets::kChoices.size());
@@ -33,60 +154,66 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
             options.push_back({choice.key, choice.label});
         return options;
     }();
-    out << SectionStart(dashboard ? "Dashboard cards" : "Overlay cards")
-        << SelectRow("layout_preset", "Layout preset", "Each preset keeps your edits. Choose Custom to restore your original cards.",
+    out << SelectRow("layout_preset", dashboard ? "Dashboard preset" : "Overlay preset", PresetHelp(mode, dashboard),
                      presets, LayoutPresets::Current(config));
-    if (LayoutPresets::Active(config, dashboard) == LayoutPresets::Mode::Streamer) {
-        out << "<div class='setting-notice'>Streamer hides roster and lobby cards. "
+    if (mode == LayoutPresets::Mode::Streamer) {
+        out << "<div class='setting-notice'>"
             << (config.streaming_hide_names ? "OBS names stay hidden until you change this in Streaming."
                                             : "OBS sources may show names. Turn on Hide player names in Streaming.")
             << "</div>";
-    } else if (!config.streaming_hide_names) {
-        out << "<div class='setting-help section-help'>Choosing Streamer also hides player names in OBS. It won't start a server.</div>";
+    } else if (config.streaming_enabled && !config.streaming_hide_names) {
+        out << "<div class='setting-help section-help'>Streamer hides player names in your OBS sources.</div>";
     }
-    out << ActionRow("Card positions", dashboard ? "Move and resize cards on the dashboard." : "Move, resize, and dock cards on screen.",
-                     Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost"));
-    std::vector<DashboardLayout::WidgetId> cards = {
-        DashboardLayout::WidgetId::LiveRoster,
-        DashboardLayout::WidgetId::LiveMatchStats, DashboardLayout::WidgetId::SessionStats,
-        DashboardLayout::WidgetId::RankProgress, DashboardLayout::WidgetId::MmrGraph,
-        DashboardLayout::WidgetId::PreviousGames, DashboardLayout::WidgetId::LobbyRanks,
-        DashboardLayout::WidgetId::DemoTracker, DashboardLayout::WidgetId::StreaksStats,
-        DashboardLayout::WidgetId::GamemodeBreakdown};
-    if (!dashboard) cards.insert(cards.begin(), DashboardLayout::WidgetId::Tournaments);
-    out << "<div class='settings-disclosure card-options-disclosure'>"
-        << Button("toggle-card-details", showDetails ? "Hide advanced visibility" : "Advanced visibility", "ghost")
+    return out.str();
+}
+
+std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetails, bool signedIn) {
+    std::ostringstream out;
+    const bool dashboard = config.second_monitor_mode;
+    out << RenderLayoutPreset(config)
+        << "<div class='settings-disclosure card-options-disclosure gap-sm'>"
+        << Button("toggle-card-details", showDetails ? "Back to overview" : "Add or edit cards", "ghost")
+        << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost")
         << "</div>";
+    if (!showDetails) {
+        out << SectionStart("Active cards");
+        RenderActiveCards(out, config, signedIn);
+        out << SectionEnd();
+        return out.str();
+    }
+    out << SectionStart(dashboard ? "Dashboard cards" : "Cards and visibility");
     out << "<div class='row card-list-head'><span class='grow'>Card</span>";
     if (!dashboard) out << "<span class='card-head-rule'>Show when</span>";
     out << "<span class='card-head-toggle'>On</span></div>";
-    for (auto widget : cards) {
-        const bool tournament = widget == DashboardLayout::WidgetId::Tournaments;
+    for (auto widget : kCards) {
+        const bool tournament = widget == CardId::Tournaments;
+        if (dashboard && tournament) continue;
         const bool enabled = WidgetSettings::Enabled(config, widget, dashboard);
         const bool disabled = (tournament && !signedIn) || LayoutPresets::HidesWidget(config, widget, dashboard);
         const std::string dom = WidgetDomId(widget);
         out << "<div class='display-card-setting'><div class='setting-row card-row'><div class='setting-info'><div class='setting-name'>"
-            << Escape(tournament ? "Tournament countdown" : DashboardLayout::GetWidgetDisplayName(widget)) << "</div>";
+            << Escape(CardName(widget)) << "</div>";
         if (disabled) out << "<div class='setting-help'>" << (tournament ? "Sign in under Accounts to see tournaments." : "Hidden in Streamer.") << "</div>";
         out << "</div>";
         const bool showRules = enabled && !disabled && !dashboard;
-        const auto vis = OverlayLayout::GetWidgetVisibility(config.overlay_layout, widget);
+        Visibility vis;
         if (showRules) {
+            static const auto modes = OverlayVisibilityModeOptions();
+            vis = OverlayLayout::GetWidgetVisibility(config.overlay_layout, widget);
             out << "<div class='row card-rule'>"
-                << SelectControl("widget_vis_mode:" + dom, OverlayVisibilityModeOptions(), OverlayLayout::ToConfigString(vis.mode)) << "</div>";
+                << SelectControl("widget_vis_mode:" + dom, modes, OverlayLayout::ToConfigString(vis.mode)) << "</div>";
         }
         out << ToggleSwitch("widget_enabled:" + dom, enabled, disabled) << "</div>";
-        if (showRules && vis.mode == OverlayLayout::Visibility::AfterEvent) {
+        if (showRules && vis.mode == Visibility::AfterEvent) {
+            static const auto seconds = OverlayVisibilitySecondsOptions();
             out << "<div class='row card-rule card-rule-sub'><span class='card-rule-label'>After</span>"
-                << SelectControl("widget_vis_event:" + dom, OverlayVisibilityEventOptions(), OverlayLayout::ToConfigString(vis.event))
+                << SelectControl("widget_vis_event:" + dom, EventOptions(), OverlayLayout::ToConfigString(vis.event))
                 << "<span class='card-rule-label'>for</span>"
-                << SelectControl("widget_vis_seconds:" + dom, OverlayVisibilitySecondsOptions(), std::to_string(vis.seconds), "seconds-select")
+                << SelectControl("widget_vis_seconds:" + dom, seconds, std::to_string(vis.seconds), "seconds-select")
                 << "</div>";
         }
-        if (showRules && showDetails) {
-            const bool keyHeldOption = vis.mode == OverlayLayout::Visibility::AlwaysInMatch ||
-                                       vis.mode == OverlayLayout::Visibility::MenusOnly ||
-                                       vis.mode == OverlayLayout::Visibility::AfterEvent;
+        if (showRules) {
+            const bool keyHeldOption = vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always;
             out << "<div class='display-card-options'>";
             if (keyHeldOption)
                 out << ToggleControl("widget_vis_key_held:" + dom, "Also show while key held", "", vis.alsoWhileKeyHeld);
