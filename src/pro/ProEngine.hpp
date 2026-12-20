@@ -267,6 +267,7 @@ namespace ProEngine {
     struct ChallengePlan {
         std::optional<ProProgress::Challenge> challenge;
         std::string label, unavailableReason;
+        bool needsMoreMeasurements = false;
     };
 
     // Values are in display units: percent for shares, per game otherwise.

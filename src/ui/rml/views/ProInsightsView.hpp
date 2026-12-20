@@ -44,13 +44,13 @@ struct ProOption {
 };
 
 struct ProTrendRow {
-    Rml::String label, value, width, games;
+    Rml::String label, value, width, games, gap;
 };
 
 struct ProTrendWeek {
-    Rml::String date, rate, possession, zeroBoost;
+    Rml::String date, rate, possession, zeroBoost, gap;
     int games = 0;
-    bool winning = false;
+    int tone = 0;
 };
 
 struct ProTrendOverview {
@@ -74,7 +74,7 @@ struct ProPartyRow {
     int playlistId = -1;
     int tone = 0, index = 0;
     bool expanded = false;
-    std::vector<ProPartyMetric> metrics;
+    std::vector<ProPartyMetric> metrics, replayMetrics;
 };
 
 struct ProPartyGroup {
@@ -87,7 +87,7 @@ struct ProStatRow {
 };
 
 struct ProCompareRow {
-    Rml::String label, yours, standing, width;
+    Rml::String label, sample, yours, standing, width, median;
     int tone = 0;
     bool operator==(const ProCompareRow&) const = default;
 };
@@ -195,6 +195,7 @@ class ProInsightsView {
     bool SelectRoadmapPlaylist(const std::string& id);
     // -1 until a roadmap has loaded; the Pro job then picks the most played ranked playlist.
     int SelectedRoadmapPlaylist() const;
+    static std::string ChallengeUnavailable(const ProEngine::ChallengePlan& plan, const std::string& finding, int playlistId);
     // Post-match toast text; empty when the sync added no games.
     static std::string ChallengeNote(const ProChallengeState& state);
     void SetComparison(const ProComparisonInput& input);

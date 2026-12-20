@@ -89,17 +89,18 @@ namespace {
         view.SetTrends(report);
         const auto& overview = view.TrendOverview();
         ASSERT_EQ(overview.weeks.size(), 4u);
-        EXPECT_EQ(overview.period, "Last 4 weeks");
-        EXPECT_EQ(overview.weeks.front().date, "Dec 8");
+        EXPECT_EQ(overview.period, "Latest 4 qualifying weeks · 50 games");
+        EXPECT_EQ(overview.weeks.front().date, "Dec 8, 2025");
         EXPECT_EQ(overview.weeks.front().games, 11);
         EXPECT_EQ(overview.weeks.front().rate, "45%");
-        EXPECT_FALSE(overview.weeks.front().winning);
-        EXPECT_EQ(overview.weeks.back().date, "Dec 29");
+        EXPECT_EQ(overview.weeks.front().tone, -1);
+        EXPECT_EQ(overview.weeks.back().date, "Dec 29, 2025");
+        EXPECT_TRUE(overview.weeks.back().gap.empty());
         EXPECT_EQ(overview.weeks.back().rate, "50%");
-        EXPECT_TRUE(overview.weeks.back().winning);
+        EXPECT_EQ(overview.weeks.back().tone, 0);
         EXPECT_EQ(overview.weeks.back().possession, "48%");
         EXPECT_EQ(overview.weeks.back().zeroBoost, "0%");
-        EXPECT_EQ(overview.seasons, "Season 23 → Season 24");
+        EXPECT_EQ(overview.seasons, "Season 23 (100 games) → Season 24 (100 games)");
         EXPECT_EQ(overview.winRate, "49% → 56%");
         EXPECT_EQ(overview.zeroBoost, "17% → 13%");
         view.SetTrendMetric("possession");
@@ -116,20 +117,51 @@ namespace {
         view.SetTrends(report);
         const auto& overview = view.TrendOverview();
         ASSERT_EQ(overview.weeks.size(), 2u);
-        EXPECT_EQ(overview.period, "Last 2 qualifying weeks");
+        EXPECT_EQ(overview.period, "Latest 2 qualifying weeks · 27 games");
+        EXPECT_TRUE(overview.weeks.front().gap.empty());
+        EXPECT_EQ(overview.weeks.back().gap, "1 week below the 5-game minimum");
         EXPECT_EQ(overview.weeks.back().rate, "0%");
-        EXPECT_EQ(overview.weeks.back().possession, "--");
+        EXPECT_EQ(overview.weeks.back().possession, "No data");
         EXPECT_EQ(overview.weeks.back().zeroBoost, "12% (4/17)");
         view.SetTrendPlaylist("13");
         EXPECT_TRUE(overview.weeks.empty());
         EXPECT_TRUE(overview.period.empty());
-        EXPECT_EQ(overview.seasons, "Season 24");
+        EXPECT_EQ(overview.seasons, "Season 24 (20 games)");
         EXPECT_EQ(overview.winRate, "75%");
-        EXPECT_EQ(overview.zeroBoost, "--");
+        EXPECT_EQ(overview.zeroBoost, "No data");
         view.SetTrendPlaylist("11");
         EXPECT_TRUE(overview.seasons.empty());
         EXPECT_TRUE(overview.winRate.empty());
         EXPECT_TRUE(overview.zeroBoost.empty());
+    }
+
+    TEST(ProInsightsView, SparseTrendsDistinguishOneBaselineFromSeparatedSamples) {
+        ProInsightsView view;
+        ProEngine::ProTrendsReport report{.locked = false};
+        auto& series = report.playlists.emplace_back();
+        series.playlistId = 11;
+        constexpr int64_t monday = 1764547200;
+        series.weekly.push_back({.startsAtUnix = monday, .matches = 20, .metrics = {.winRate = 0.5f}});
+        view.SetTrends(report);
+        const auto& overview = view.TrendOverview();
+        EXPECT_EQ(overview.period, "Weekly baseline · 10 wins in 20 games");
+        EXPECT_NE(overview.sample.find("another week"), std::string::npos);
+        EXPECT_NE(overview.sample.find("Monday at 00:00 UTC"), std::string::npos);
+
+        series.weekly.push_back({.startsAtUnix = monday + 104 * ProEngine::WeekSeconds, .matches = 9, .metrics = {.winRate = 1.0f}});
+        series.seasons = {{.season = 20, .matches = 20, .metrics = {.winRate = 0.5f}},
+                          {.season = 23, .matches = 9, .metrics = {.winRate = 1.0f, .zeroBoostShare = 0.0f, .zeroBoostGames = 7}}};
+        view.SetTrends(report);
+        ASSERT_EQ(overview.weeks.size(), 2u);
+        EXPECT_EQ(overview.weeks.back().gap, "103 weeks below the 5-game minimum");
+        EXPECT_EQ(overview.weeks.back().tone, 1);
+        EXPECT_EQ(overview.winRate, "50% / 100%");
+        EXPECT_EQ(overview.zeroBoost, "No data / 0% (7/9)");
+        ASSERT_EQ(view.TrendWeeks().size(), 2u);
+        EXPECT_TRUE(view.TrendWeeks().front().gap.empty());
+        EXPECT_EQ(view.TrendWeeks().front().label, "Nov 29, 2027");
+        EXPECT_EQ(view.TrendWeeks().back().gap, "103 weeks without a qualifying reading");
+        EXPECT_EQ(view.TrendWeeks().back().label, "Dec 1, 2025");
     }
 
     TEST(ProInsightsView, PartyRowsShowBothSamplesAndExpandOnlyTheSelectedReport) {
@@ -163,6 +195,9 @@ namespace {
         EXPECT_EQ(row.delta, "+15.0 pp");
         EXPECT_EQ(row.tone, 0);
         EXPECT_NE(row.summary.find("95% intervals"), std::string::npos);
+        EXPECT_NE(row.summary.find("ranges overlap"), std::string::npos);
+        EXPECT_TRUE(row.replayMetrics.empty());
+        EXPECT_NE(row.replaySample.find("Save replays"), std::string::npos);
         EXPECT_EQ(row.samples, "10 together, 20 without");
         EXPECT_EQ(row.playlist, "Doubles");
         view.ToggleParty(row.index);
@@ -191,6 +226,40 @@ namespace {
             if (metric.label == "Comebacks") EXPECT_EQ(metric.together, "-");
         view.ToggleParty(row.index);
         EXPECT_FALSE(row.expanded);
+    }
+
+    TEST(ProInsightsView, ReplayStatsHaveTheirOwnSampleAndDoNotReplaceMatchStats) {
+        ProInsightsView view;
+        ProEngine::DuoReport report{.locked = false};
+        auto& party = report.duos.emplace_back();
+        party.wins = 38;
+        party.losses = 2;
+        party.withoutGames = 50;
+        party.together.winRate = 0.95f;
+        party.without.winRate = 0.2f;
+        party.delta.winRate = 0.75f;
+        party.adjustedWinRate = 0.9f;
+        party.adjustedWithoutWinRate = 0.25f;
+        party.adjustedGames = 30;
+        party.adjustedWithoutGames = 40;
+        party.togetherPositioning = {.games = 12, .spacingGames = 8, .offensiveThirdShare = 0.4f};
+        party.withoutPositioning = {.games = 15, .spacingGames = 14, .offensiveThirdShare = 0.5f};
+        view.SetDuo(report, {});
+        ASSERT_EQ(view.Duos().size(), 1u);
+        const auto& row = view.Duos().front();
+        EXPECT_NE(row.summary.find("ranges are separate"), std::string::npos);
+        EXPECT_NE(row.opponentNote.find("opponent ratings"), std::string::npos);
+        EXPECT_EQ(row.replaySample, "Analyzed replays: 12 together, 15 without.");
+        std::map<std::string, std::string> match, replay;
+        for (const auto& stat : row.metrics)
+            match[stat.label] = stat.together;
+        for (const auto& stat : row.replayMetrics)
+            replay[stat.label] = stat.together;
+        EXPECT_EQ(match.at("Adjusted win rate"), "90.0% (30 games)");
+        EXPECT_FALSE(match.contains("Time in offensive third"));
+        EXPECT_EQ(replay.at("Time in offensive third"), "40.0%");
+        EXPECT_EQ(replay.at("Avg. distance to teammates"), "8 games");
+        EXPECT_FALSE(replay.contains("Adjusted win rate"));
     }
 
     TEST(ProInsightsView, PreviewHasEveryTrendAndSeparatesKickoffOutcomes) {
@@ -243,6 +312,7 @@ namespace {
         in.percentiles["zero_boost_share"] = {0.05, 0.06, 0.08, 0.10, 0.13, 0.16, 0.20};
         in.percentiles["slow_share"] = {0.2, 0.22, 0.25, 0.3, 0.35, 0.4, 0.45};
         in.yours = {{"zero_boost_share", 0.07}, {"slow_share", 0.25}};
+        in.samples = {{"zero_boost_share", 10}, {"slow_share", 1}};
         view.SetComparison(in);
         ASSERT_EQ(view.CompareRows().size(), 1u);
         EXPECT_EQ(view.CompareRows()[0].yours, "7%");
@@ -250,8 +320,37 @@ namespace {
         EXPECT_EQ(view.CompareRows()[0].tone, 1);
         in.pro = true;
         view.SetComparison(in);
-        EXPECT_EQ(view.CompareRows().size(), 2u);
+        ASSERT_EQ(view.CompareRows().size(), 2u);
         EXPECT_EQ(view.CompareMode(), "ready");
+        const auto& early = view.CompareRows()[1];
+        EXPECT_EQ(early.sample, "1 game");
+        EXPECT_EQ(early.yours, "25%");
+        EXPECT_EQ(early.median, "Rank median 30%");
+        EXPECT_EQ(early.tone, 0);
+        EXPECT_EQ(early.standing, "Provisional");
+        EXPECT_TRUE(early.width.empty());
+    }
+
+    TEST(ProInsightsView, RankEstimatesNeedMeasuredGamesNotKickoffOrRankGroupCounts) {
+        ProInsightsView view;
+        ProComparisonInput in{.state = ProComparisonInput::State::Ready, .matches = 4200};
+        const char* rate = "kickoff_possession_won_rate";
+        in.percentiles[rate] = {0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75};
+        in.yours[rate] = 0.8;
+        in.samples[rate] = 30;
+        view.SetComparison(in);
+        ASSERT_EQ(view.CompareRows().size(), 1u);
+        EXPECT_EQ(view.CompareRows().front().standing, "Provisional");
+        in.samples["kickoff_possession_won"] = ProEngine::PartyResult::MinComparisonGames - 1;
+        view.SetComparison(in);
+        EXPECT_EQ(view.CompareRows().front().sample, "30 kickoffs · 9 games");
+        EXPECT_EQ(view.CompareRows().front().tone, 0);
+        EXPECT_TRUE(view.CompareRows().front().width.empty());
+        ++in.samples["kickoff_possession_won"];
+        view.SetComparison(in);
+        EXPECT_EQ(view.CompareRows().front().tone, 1);
+        EXPECT_FALSE(view.CompareRows().front().width.empty());
+        EXPECT_TRUE(view.CompareRows().front().median.empty());
     }
 
     TEST(ProInsightsView, ComparisonPromptsOnlyWhenItCanHelp) {
@@ -267,6 +366,21 @@ namespace {
         EXPECT_EQ(view.CompareMode(), "message");
         view.SetComparison({.state = CompareState::Error});
         EXPECT_EQ(view.CompareMode(), "hidden");
+    }
+
+    TEST(ProInsightsView, ChallengeFailureIdentifiesTheAttemptedMetricAndPlaylist) {
+        ProEngine::ChallengePlan plan{.label = "Time on zero boost", .unavailableReason = "You have 0 of 20 measured games in the last 30 days.", .needsMoreMeasurements = true};
+        const auto boost = ProInsightsView::ChallengeUnavailable(plan, "zero_boost", 11);
+        EXPECT_TRUE(boost.starts_with("Time on zero boost · Doubles: You have 0 of 20 measured games"));
+        EXPECT_NE(boost.find("60 seconds of recorded car data"), std::string::npos);
+        plan.label = "Team possession";
+        const auto possession = ProInsightsView::ChallengeUnavailable(plan, "possession", 2);
+        EXPECT_TRUE(possession.starts_with("Team possession · Casual Doubles: You have 0 of 20 measured games"));
+        EXPECT_NE(possession.find("recorded team possession"), std::string::npos);
+        plan.needsMoreMeasurements = false;
+        plan.unavailableReason = "The challenge couldn't be saved.";
+        EXPECT_EQ(ProInsightsView::ChallengeUnavailable(plan, "possession", 2),
+                  "Team possession · Casual Doubles: The challenge couldn't be saved.");
     }
 
     TEST(ProInsightsView, ChallengeNoteOnlyAfterNewGames) {
@@ -310,11 +424,12 @@ namespace {
         ProComparisonInput in{.state = ProComparisonInput::State::Ready, .playlist = "2v2", .rankGroup = "gold"};
         in.percentiles["kickoff_possession_won_rate"] = {0, 0, 0.25, 0.5, 0.5, 0.75, 1};
         in.yours["kickoff_possession_won_rate"] = 0.5;
-        in.samples["kickoff_possession_won_rate"] = 2;
+        in.samples["kickoff_possession_won_rate"] = 24;
+        in.samples["kickoff_possession_won"] = 12;
         view.SetComparison(in);
         ASSERT_EQ(view.CompareRows().size(), 1u);
         const auto& row = view.CompareRows().front();
-        EXPECT_NE(row.label.find("2 kickoffs"), std::string::npos);
+        EXPECT_EQ(row.sample, "24 kickoffs · 12 games");
         EXPECT_TRUE(row.width.empty());
         EXPECT_EQ(row.standing, "At the median");
         EXPECT_EQ(row.tone, 0);

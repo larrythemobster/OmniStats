@@ -17,6 +17,8 @@
                     <div class="label" data-if="tab == 'trends' && !pro_weekly_trends && subtitle != ''">{{subtitle}}</div>
                     <div class="label" data-if="tab == 'trends' && pro_weekly_trends">Weekly and season trends<span data-if="pro_mode == 'preview'"> · Preview with sample data</span></div>
                     <div class="label" data-if="tab == 'coach' && pro_mode == 'preview'">Coach preview with sample data</div>
+                    <div class="label" data-if="tab == 'people' && pro_mode == 'preview'">Duos and trios use sample data. The player list is yours.</div>
+                    <div class="label" data-if="tab == 'season' && pro_mode == 'preview' && season_available && season_has_games">Season Wrapped uses sample data. The season summary is yours.</div>
                 </div>
                 <button class="ghost compact" data-if="pro_mode == 'preview' && (tab == 'coach' || (tab == 'trends' && pro_weekly_trends))" data-action="pro-open-pricing">See plans</button>
                 <button class="ghost compact" data-if="tab == 'trends' && pro_weekly_trends" data-event-click="pro_weekly_trends = false">Match breakdowns</button>
@@ -311,6 +313,12 @@
                         </div>
                     </div>
 
+                    <div class="row gap-sm view-actions wrap">
+                        <button class="ghost" data-if="wrapped_season > 0" data-action="season-share-wrapped">Share my season</button>
+                        <button class="primary" data-if="wrapped_season > 0" data-action="season-export">Copy my season card</button>
+                        <button class="ghost" data-if="season_history_filter != ''" data-action="season-history">Open in match history</button>
+                    </div>
+
                     <div class="pro-section" data-if="pro_mode != 'hidden' && season_has_games">
                         <div class="row pro-section-head">
                             <div class="coach-headline grow">Season Wrapped <span class="pro-badge">PRO</span></div>
@@ -320,11 +328,6 @@
                         <template src="pro_wrapped" />
                     </div>
 
-                    <div class="row gap-sm view-actions">
-                        <button class="ghost" data-if="wrapped_season > 0" data-action="season-share-wrapped">Share Season Wrapped</button>
-                        <button class="primary" data-if="wrapped_season > 0" data-action="season-export">Copy Wrapped card</button>
-                        <button class="ghost" data-if="season_history_filter != ''" data-action="season-history">Open in match history</button>
-                    </div>
                 </div>
             </div>
 
@@ -356,13 +359,21 @@
                 </div>
 
                 <div class="compare-block" data-if="compare_mode != 'hidden'">
-                    <div class="stat-section-title">{{compare_title}}</div>
+                    <div class="value">{{compare_title}}</div>
                     <div class="label" data-if="compare_message != ''">{{compare_message}}</div>
                     <button class="ghost compact compare-share" data-if="compare_mode == 'share'" data-action="optin-enable">Turn on match summary sharing</button>
+                    <div class="trend-row compare-head" data-if="compare_rows.size > 0">
+                        <div class="trend-label">Stat</div>
+                        <div class="compare-sample">Your sample</div>
+                        <div class="grow">Rank group</div>
+                        <div class="trend-rate">You</div>
+                        <div class="compare-standing">Estimate</div>
+                    </div>
                     <div class="trend-row" data-for="row : compare_rows">
                         <div class="trend-label">{{row.label}}</div>
+                        <div class="compare-sample label">{{row.sample}}</div>
                         <div class="trend-track" data-if="row.width != ''"><div class="trend-bar" data-style-width="row.width" data-class-win="row.tone == 1" data-class-loss="row.tone == -1"></div></div>
-                        <div class="grow" data-if="row.width == ''"></div>
+                        <div class="grow label" data-if="row.width == ''">{{row.median}}</div>
                         <div class="trend-rate mono">{{row.yours}}</div>
                         <div class="compare-standing label">{{row.standing}}</div>
                     </div>

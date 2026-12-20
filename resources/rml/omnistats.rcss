@@ -1390,7 +1390,7 @@ body.view-document { pointer-events: none; }
 }
 .view-header .brand-title { font-size: 17dp; }
 .view-header .label { font-size: 12dp; margin-top: 2dp; }
-.view-tabs { flex-shrink: 0; gap: 4dp; padding: 8dp 16dp 0 16dp; border-bottom: 1dp #eef1f517; }
+.view-tabs { flex-shrink: 0; flex-wrap: wrap; gap: 4dp; padding: 8dp 16dp 0 16dp; border-bottom: 1dp #eef1f517; }
 .tab-button {
     min-height: 32dp;
     line-height: 30dp;
@@ -1407,6 +1407,10 @@ body.view-document { pointer-events: none; }
 .tab-button.active { color: #eef1f5; border-bottom-color: #eef1f5; }
 .tab-button.pill { border: 1dp #eef1f51f; border-radius: 14dp; min-height: 28dp; line-height: 26dp; padding: 0 12dp; }
 .tab-button.pill.active { border-color: #eef1f5; background-color: #eef1f50f; }
+@media (max-width: 720dp) {
+    .view-tabs { gap: 2dp; padding: 6dp 8dp 0; }
+    .view-tabs .tab-button { padding: 0 7dp; font-size: 12dp; }
+}
 .view-body { display: block; flex-grow: 1; min-height: 0; padding: 14dp 16dp; overflow-y: auto; }
 .view-actions { margin-top: 12dp; align-items: center; }
 .view-filters { margin-bottom: 10dp; }
@@ -1575,17 +1579,34 @@ body.view-document { pointer-events: none; }
 .trend-bar.loss { background-color: #ff3030; }
 .trend-rate { min-width: 44dp; flex-shrink: 0; text-align: right; }
 .trend-games { width: 72dp; flex-shrink: 0; text-align: right; }
-.trend-week-table .people-row { min-height: 32dp; gap: 10dp; }
-.trend-week-table .people-row.header { min-height: 26dp; font-size: 11dp; }
-.trend-week-date { width: 15%; }
-.trend-week-games { width: 10%; text-align: right; }
-.trend-week-rate { flex: 1; min-width: 0; gap: 8dp; margin-left: 12dp; }
-.trend-week-rate .trend-track, .trend-week-rate .trend-bar { height: 5dp; }
-.trend-week-percent { width: 38dp; text-align: right; }
-.trend-week-stat { width: 17%; text-align: right; }
-.trend-season-change { display: block; margin-top: 12dp; }
-.trend-season-change .row { margin-top: 5dp; font-size: 13dp; }
+.trend-period { margin-left: 4dp; font-size: 14dp; font-weight: 600; }
+.trend-week, .trend-history-week { display: block; }
+.trend-week { border-top: 1dp #eef1f50f; }
+.trend-week-table .people-row { min-height: 36dp; gap: 8dp; border-top: 0; font-size: 13dp; }
+.trend-week-table .people-row.header { min-height: 30dp; font-size: 12dp; }
+.trend-week-date { width: 17%; }
+.trend-week-games { width: 9%; text-align: right; }
+.trend-week-rate { flex: 1; min-width: 0; gap: 8dp; margin-left: 8dp; }
+.trend-week-rate .trend-track, .trend-week-rate .trend-bar { height: 6dp; border-radius: 3dp; }
+.trend-week-percent { width: 38dp; flex-shrink: 0; text-align: right; }
+.trend-week-stat { width: 18%; text-align: right; overflow-wrap: break-word; }
+.trend-week .label, .trend-season-change .label { font-size: 13dp; }
+.trend-season-change { display: block; margin-top: 16dp; }
+.trend-season-change .row { margin-top: 5dp; font-size: 14dp; }
+.trend-season-change .value { margin-left: 4dp; }
+.trend-gap { padding: 7dp 10dp; background-color: #eef1f508; text-align: center; font-size: 13dp; }
+.trend-sample { flex: 1 1 300dp; min-width: 0; line-height: 1.45; font-size: 13dp; }
 .trend-history { display: block; margin-top: 12dp; }
+.trend-history .trend-row { min-height: 30dp; font-size: 13dp; }
+.trend-history .trend-label { width: 112dp; }
+.trend-history .people-cell.wide { width: 124dp; }
+@media (max-width: 800dp) {
+    .trend-week-table .people-row { padding: 4dp; gap: 4dp; }
+    .trend-week-games { width: 46dp; }
+    .trend-week-rate { gap: 4dp; margin-left: 4dp; }
+    .trend-week-stat { min-width: 73dp; }
+    .trend-week-table .people-row.header { letter-spacing: 0; }
+}
 
 
 /* Recap pills */
@@ -2318,7 +2339,10 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .party-columns .party-name { color: #eef1f5; font-size: 13dp; }
 .party-row .party-action { box-sizing: border-box; width: 92dp; flex-shrink: 0; }
 .party-details { display: block; padding: 6dp 0; }
-.party-details .party-cell { width: 140dp; }
+.party-details .party-positioning { margin-top: 10dp; padding-top: 8dp; border-top: 1dp #eef1f51a; }
+.party-details .party-row.header { margin-top: 6dp; }
+.party-details .party-note { min-width: 0; line-height: 1.35; }
+.party-details .party-cell { width: 20%; }
 .party-note { display: block; margin: 4dp 0 8dp; font-size: 13dp; font-weight: 600; }
 .party-cell { width: 96dp; flex-shrink: 0; text-align: right; }
 .party-summary { display: block; margin-top: 2dp; font-size: 11dp; }
@@ -2330,3 +2354,12 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .compare-block .label { display: block; margin-bottom: 6dp; }
 .compare-share { margin-bottom: 4dp; }
 .compare-standing { width: 170dp; flex-shrink: 0; text-align: right; }
+.compare-block .value { margin-bottom: 5dp; font-size: 14dp; }
+.compare-block .trend-row { min-height: 27dp; gap: 8dp; font-size: 13dp; }
+.compare-block .trend-row .label { margin-bottom: 0; }
+.compare-block .compare-head { font-size: 12dp; font-weight: 700; border-bottom: 1dp #eef1f51a; }
+.compare-block .trend-label { width: 26%; }
+.compare-block .compare-sample { width: 22%; flex-shrink: 0; }
+.compare-block .compare-standing { width: 23%; }
+.compare-block .trend-rate { width: 44dp; }
+.compare-block .trend-row .grow { flex: 1; min-width: 0; overflow-wrap: break-word; }
