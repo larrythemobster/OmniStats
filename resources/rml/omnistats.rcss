@@ -485,8 +485,8 @@ button.version-update .tooltip-bubble {
 .playlist-icon { width: 20dp; height: 20dp; }
 .roster-header { display: block; padding-bottom: 4dp; border-bottom: 1dp #2a2a2a55; }
 .roster-footer { display: flex; flex-direction: row; justify-content: space-between; gap: 7dp; margin-top: 4dp; padding-top: 4dp; border-top: 1dp #2a2a2a55; color: #9aa4b2; font-size: 11dp; }
-.dashboard-widget-title { display: flex; flex-direction: row; align-items: center; margin-bottom: 5dp; }
-.dashboard-widget-title .name { font-family: "Russo One"; font-size: 13dp; letter-spacing: 0.4dp; }
+.dashboard-widget-title { display: flex; flex-direction: row; align-items: center; margin-bottom: 4dp; }
+.dashboard-widget-title .name { font-family: "Russo One"; font-size: 15dp; letter-spacing: 0.4dp; }
 .dashboard-content { display: block; width: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; padding: 6dp 8dp; box-sizing: border-box; overflow-y: auto; }
 .dashboard-zone-top { display: block; width: 100%; margin-bottom: 6dp; box-sizing: border-box; }
 .dashboard-columns { display: flex; flex-direction: row; width: 100%; gap: 16dp; align-items: flex-start; box-sizing: border-box; }
@@ -551,11 +551,12 @@ button.version-update .tooltip-bubble {
 .dashboard-widget .player-row { margin-bottom: 0; border-radius: 0; padding: 4dp 8dp; }
 .dashboard-widget .stat-cell { min-height: 28dp; padding: 2dp 4dp; }
 .dashboard-widget .compact-stats .stat-cell { min-height: 25dp; padding: 2dp 4dp; }
-.dashboard-widget .metric-row { min-height: 21dp; padding: 1dp 1dp; }
+.dashboard-widget .metric-row { min-height: 22dp; padding: 1dp 0; }
 /* Keep normal-weight UI text at 11dp or larger. RmlUi/FreeType uses
    grayscale glyph rasterization, and 9-10px regular Inter loses too much
    coverage in rounded glyphs (notably o/e/g) at 100% scaling. */
-.dashboard-widget .metric-label, .dashboard-widget .metric-value { font-size: 12dp; }
+.dashboard-widget .metric-label { font-size: 12dp; }
+.dashboard-widget .metric-value { font-family: "JetBrains Mono"; font-size: 13dp; min-width: 0; }
 .dashboard-widget .graph-wrap, .dashboard-widget .graph-empty { box-sizing: border-box; }
 .graph-resize-handle { display: flex; height: 14dp; align-items: center; justify-content: center; cursor: resize-vertical; }
 .graph-resize-grip { width: 32dp; height: 4dp; border-radius: 2dp; background-color: #626262; pointer-events: none; }
@@ -1335,37 +1336,31 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     flex-direction: row;
     flex-wrap: wrap;
     align-items: flex-start;
-    column-gap: 20dp;
 }
-.dashboard-widget .glance-columns > .team-block, .dashboard-widget .glance-columns > .match-group {
-    flex: 1 1 18.5em;
-    min-width: 0;
-    max-width: 40em;
-}
-.dashboard-widget .glance-columns > .match-group { margin-bottom: 6dp; }
+.dashboard-widget .glance-columns { column-gap: 16dp; }
+.dashboard-widget .glance-columns > .team-block { flex: 1 1 18.5em; min-width: 0; max-width: 40em; }
+.dashboard-widget .glance-columns > .match-group { flex: 2 1 11.5em; min-width: 0; }
+.dashboard-widget .glance-columns > .highlights { flex: 3 1 18.5em; }
+.dashboard-widget .match-group .match-stat-value { flex: 0 0 23%; min-width: 0; max-width: none; font-size: 12dp; }
 .dashboard-widget .glance-metrics > .metric-row {
-    flex: 1 1 16em;
-    min-width: 0;
-    max-width: 23em;
-    gap: 8dp;
+    flex: 0 0 33.33%;
+    min-width: 10em;
+    padding-right: 14dp;
+    gap: 4dp;
 }
-.dashboard-widget .glance-metrics .metric-value { min-width: 0; }
-.dashboard-widget .glance-metrics .metric-row { min-height: 27dp; }
-.dashboard-widget .glance-metrics .metric-label { font-size: 13dp; }
-.dashboard-widget .match-group .metric-row { min-height: 34dp; padding: 1dp 8dp; }
-.dashboard-widget .match-group .metric-label { font-size: 14dp; line-height: 1.1; }
-.dashboard-widget .match-group .match-stat-value { flex: 0 0 25%; min-width: 0; max-width: none; font-size: 14dp; }
-.dashboard-widget .match-group .match-stat-self { font-size: 16dp; }
-.dashboard-widget .match-group .match-stat-header { min-height: 28dp; }
-.dashboard-widget .match-group .match-stat-header .match-stat-value { font-size: 13dp; }
-.dashboard-widget .glance-metrics .metric-value { font-size: 14dp; }
-.dashboard-widget .glance-metrics .session-result .metric-label { font-weight: 700; }
-.dashboard-widget .glance-metrics .session-result .metric-value { font-size: 18dp; font-weight: 700; }
-.dashboard-widget .widget-controls { gap: 10dp; }
-.dashboard-widget .gamemode-breakdown { max-width: 32em; }
+.dashboard-widget .glance-metrics .metric-value { white-space: nowrap; }
+.dashboard-widget .glance-metrics .metric-label { overflow-wrap: break-word; }
+.dashboard-widget .widget-controls { gap: 10dp; margin-bottom: 3dp; }
+.dashboard-widget .gamemode-breakdown { gap: 0; }
+.dashboard-widget .gamemode-breakdown .row { min-height: 20dp; }
+.dashboard-widget .gamemode-breakdown .value, .dashboard-widget .gamemode-breakdown .label,
+.dashboard-widget .gamemode-breakdown .mono { font-size: 12dp; }
+.dashboard-widget .rank-progress-card-head { margin-bottom: 2dp; }
 .dashboard-widget .rank-progress-card-head .value { font-size: 13dp; }
-.dashboard-widget .dashboard-widget-title { margin-bottom: 7dp; }
-.dashboard-widget .dashboard-widget-title .name { font-size: 15dp; }
+.dashboard-widget .rank-progress { margin-bottom: 0; }
+.dashboard-widget .graph-header { margin-bottom: 2dp; min-height: 18dp; }
+.dashboard-widget .mini-metric { flex-direction: row; gap: 8dp; min-height: 26dp; padding: 2dp 4dp; }
+.dashboard-widget .mini-metric .label { margin-bottom: 0; }
 
 /* The scoreboard keeps the rating at the right edge even when the player's details wrap. */
 .dashboard-widget .team-header { padding: 0 8dp; min-height: 24dp; }
@@ -1385,8 +1380,8 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .player-meta .encounter .tooltip-bubble { left: 0; right: auto; }
 .dashboard-widget .player-meta .roster-tier { font-weight: 600; }
 .dashboard-widget .player-meta .note-badge, .dashboard-widget .player-meta .note-add { font-size: 11dp; }
-.dashboard-widget .lobby-rank-row { min-height: 42dp; }
-.dashboard-widget .lobby-rank-header { min-height: 26dp; }
+.dashboard-widget .lobby-rank-row { min-height: 34dp; padding: 1dp 4dp; }
+.dashboard-widget .lobby-rank-header { min-height: 22dp; }
 .dashboard-widget .lobby-rank-row .player-name, .dashboard-widget .lobby-rank-heading { font-size: 13dp; }
 .dashboard-widget .lobby-rank-row .player-name > .value { display: block; overflow: hidden; text-overflow: ellipsis; }
 .dashboard-widget .lobby-rank-row .player-name .label { display: block; margin-left: 0; }

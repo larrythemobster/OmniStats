@@ -29,8 +29,8 @@ namespace {
     }
 
     // A metric row whose value is the live-model variable `variable`.
-    std::string BoundMetricRow(std::string_view label, std::string_view variable, std::string_view toneVariable = {}, bool featured = false) {
-        std::string out = featured ? "<div class='metric-row session-result'>" : "<div class='metric-row'>";
+    std::string BoundMetricRow(std::string_view label, std::string_view variable, std::string_view toneVariable = {}) {
+        std::string out = "<div class='metric-row'>";
         out += "<div class='metric-label'>" + Escape(label) + "</div><div class='metric-value mono'";
         if (!toneVariable.empty()) out += ToneClasses(toneVariable, false);
         out += ">{{" + std::string(variable) + "}}</div></div>";
@@ -72,7 +72,7 @@ std::string RmlUiController::RenderLiveMatchStats() {
     out += MatchStatRow("Times demoed", "demoed");
     out += MatchStatRow("Own goals", "own_goals", "match_stats.show_own_goals");
     if (dashboard) {
-        out += "</div><div class='match-group' data-if='match_stats.has_stats'>"
+        out += "</div><div class='match-group highlights' data-if='match_stats.has_stats'>"
                "<div class='metric-row match-stat-header'><div class='metric-label'>Match highlights</div>";
         out += columns;
     } else {
@@ -118,9 +118,9 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
     if (compact) {
         const bool dashboard = config.second_monitor_mode;
         std::string out = "<div class='metric-list glance-metrics'>";
-        if (config.show_session_record) out += BoundMetricRow(dashboard ? "Record (W-L)" : "Record", "session_record", {}, dashboard);
+        if (config.show_session_record) out += BoundMetricRow(dashboard ? "Record (W-L)" : "Record", "session_record");
         const auto appendResults = [&] {
-            if (config.show_session_mmr_change) out += BoundMetricRow(dashboard ? "Ranked MMR change" : "MMR change", "session_mmr", "session_mmr_tone", dashboard);
+            if (config.show_session_mmr_change) out += BoundMetricRow("MMR change", "session_mmr", "session_mmr_tone");
             if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Net wins", "session_net");
         };
         if (dashboard) appendResults();
