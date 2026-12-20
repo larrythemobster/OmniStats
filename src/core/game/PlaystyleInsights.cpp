@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -10,8 +11,12 @@ namespace Playstyle {
 
     namespace {
 
+        constexpr int kMinSplitGames = 8;
+        constexpr int kRecentGames = 10;
+
         struct Sample {
             bool win = false;
+            bool hasHits = false, hasFirstTouch = false, hasPossession = false;
             float boostPerMinute = 0.0f;
             float avgBoost = 0.0f;
             float timeAtZeroBoostPct = 0.0f;
@@ -114,6 +119,7 @@ namespace Playstyle {
             float (*getter)(const Sample&);
             std::string (*formatter)(float);
             std::string (*sentenceBuilder)(float winMean, float lossMean);
+            bool Sample::* measured = nullptr;
         };
 
         const MetricDef kMetricDefs[] = {
@@ -181,7 +187,7 @@ namespace Playstyle {
             {"avg_hit_speed", "Average hit speed", "Mechanics & Ball",
              [](const Sample& s) { return s.avgHitSpeed; },
              [](float v) { return FormatSpeed(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctSpeed(w, l); return "In wins your average hit speed is " + sw + "; in losses " + sl + "."; }},
+             [](float w, float l) { auto [sw, sl] = FormatDistinctSpeed(w, l); return "In wins your average hit speed is " + sw + "; in losses " + sl + "."; }, &Sample::hasHits},
             {"aerial_hits", "Aerial hits / game", "Mechanics & Ball",
              [](const Sample& s) { return s.aerialHits; },
              [](float v) { return FormatFloat(v, 1); },
@@ -189,11 +195,11 @@ namespace Playstyle {
             {"first_touch", "First-touch rate", "Mechanics & Ball",
              [](const Sample& s) { return s.firstTouchRate; },
              [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you win the first touch " + sw + " of the time; in losses " + sl + "."; }},
+             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you win the first touch " + sw + " of the time; in losses " + sl + "."; }, &Sample::hasFirstTouch},
             {"possession", "Possession", "Mechanics & Ball",
              [](const Sample& s) { return s.possessionPct; },
              [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins your team holds " + sw + " possession; in losses " + sl + "."; }},
+             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins your team holds " + sw + " possession; in losses " + sl + "."; }, &Sample::hasPossession},
             {"demos_inflicted", "Demos inflicted / game", "Mechanics & Ball",
              [](const Sample& s) { return s.demosInflicted; },
              [](float v) { return FormatFloat(v, 1); },
@@ -244,29 +250,25 @@ namespace Playstyle {
         return row.playlist.find(playlistFilter) != std::string::npos;
     }
 
-    PlaystyleReport ComputePlaystyle(const std::vector<AnalyticsMatchRow>& matches,
+    PlaystyleReport ComputePlaystyle(const std::vector<AnalyticsMatchRow>& matches, const std::string& primaryId,
                                      const std::string& playlistFilter) {
         PlaystyleReport report;
 
         // Collect telemetry samples in original order (newest first)
         std::vector<Sample> samples;
         int totalMatchesInFilter = 0;
+        int estimatedPads = 0;
         for (const auto& match : matches) {
             if (!MatchMatchesPlaylist(match, playlistFilter)) continue;
             ++totalMatchesInFilter;
             if (!match.analytics.has_value()) continue;
 
             const auto& a = *match.analytics;
-            const PlayerAnalytics* localPlayer = nullptr;
-            for (const auto& p : a.players) {
-                if (p.car.has_value()) {
-                    localPlayer = &p;
-                    break;
-                }
-            }
-            if (!localPlayer || !localPlayer->car.has_value()) continue;
+            const auto* localPlayer = a.FindPlayer(primaryId);
+            if (!localPlayer || !localPlayer->car || localPlayer->car->sampledSeconds <= 0) continue;
 
             const auto& car = *localPlayer->car;
+            if (!car.padsFromPickupEvents) ++estimatedPads;
             Sample s;
             s.win = match.win;
 
@@ -283,26 +285,30 @@ namespace Playstyle {
             s.airPct = car.Share(car.airSeconds) * 100.0f;
             s.wallPct = car.Share(car.wallSeconds) * 100.0f;
             s.avgSpeed = car.AverageSpeed();
-            s.powerslidesPerMin = car.sampledSeconds > 0.0f
-                                      ? (static_cast<float>(car.powerslideCount) * 60.0f / car.sampledSeconds)
-                                      : 0.0f;
+            s.powerslidesPerMin = car.powerslideCount * 60.0f / car.sampledSeconds;
 
             // PlayerAnalytics metrics
             s.hits = static_cast<float>(localPlayer->hits);
+            s.hasHits = localPlayer->hits > 0;
             s.avgHitSpeed = localPlayer->AverageHitSpeed();
             s.aerialHits = static_cast<float>(localPlayer->aerialHits);
             s.demosInflicted = static_cast<float>(localPlayer->demosInflicted);
             s.demosTaken = static_cast<float>(localPlayer->demosTaken);
 
-            // Kickoff first touch rate
-            if (!a.kickoffs.empty()) {
-                s.firstTouchRate = (static_cast<float>(localPlayer->firstTouches) * 100.0f) /
-                                   static_cast<float>(a.kickoffs.size());
+            int known = 0, won = 0;
+            for (const auto& ko : a.kickoffs) {
+                if (ko.firstTouchId.empty()) continue;
+                ++known;
+                won += ko.firstTouchId == localPlayer->primaryId;
+            }
+            if (known) {
+                s.hasFirstTouch = true;
+                s.firstTouchRate = 100.0f * won / known;
             }
 
-            // Possession
             const int myTeam = localPlayer->team >= 0 ? localPlayer->team : match.myTeam;
-            if (myTeam >= 0 && myTeam < 2) {
+            if ((myTeam == 0 || myTeam == 1) && a.possessionSeconds[0] + a.possessionSeconds[1] > 0) {
+                s.hasPossession = true;
                 s.possessionPct = a.PossessionShare(myTeam) * 100.0f;
             }
 
@@ -322,7 +328,7 @@ namespace Playstyle {
             } else {
                 report.emptyMessage = "No saved matches with car telemetry yet. Telemetry is recorded live during your games.";
             }
-            report.splitsEmptyMessage = "Need at least 8 wins and 8 losses with telemetry.";
+            report.splitsEmptyMessage = std::format("Need at least {0} wins and {0} losses with telemetry.", kMinSplitGames);
             return report;
         }
 
@@ -349,37 +355,21 @@ namespace Playstyle {
                                    " with car telemetry (" + std::to_string(wins) + "W - " + std::to_string(losses) + "L).";
         }
 
-        // 1. Overall averages for all 24 metrics
-        const float countF = static_cast<float>(samples.size());
-        for (const auto& def : kMetricDefs) {
-            float sum = 0.0f;
-            for (const auto& s : samples) {
-                sum += def.getter(s);
-            }
-            const float mean = sum / countF;
-            MetricSummary ms;
-            ms.key = def.key;
-            ms.label = def.label;
-            ms.category = def.category;
-            ms.overallMean = mean;
-            ms.formattedValue = def.formatter(mean);
-            report.metrics.push_back(std::move(ms));
-        }
+        if (estimatedPads)
+            report.sampleSummary += std::format(" Pad counts use estimates from boost changes in {} game{}.", estimatedPads, estimatedPads == 1 ? "" : "s");
 
-        // 2. Recent form: last 10 vs previous 40
-        const int recentCount = std::min(10, static_cast<int>(samples.size()));
-        const int previousStart = 10;
-        const int previousCount = (static_cast<int>(samples.size()) > 10)
-                                      ? std::min(40, static_cast<int>(samples.size()) - 10)
-                                      : 0;
+        const int recentCount = std::min(kRecentGames, report.totalMatchesWithTelemetry);
+        const int previousCount = std::min(40, report.totalMatchesWithTelemetry - recentCount);
         report.recentCount = recentCount;
         report.previousCount = previousCount;
-
-        if (previousCount > 0) {
-            report.recentFormSubtitle = "Last " + std::to_string(recentCount) + " vs previous " +
-                                        std::to_string(previousCount) + " matches";
+        if (previousCount) {
+            report.recentFormSubtitle = std::format("Last {} games vs {} earlier game{} with telemetry.", recentCount, previousCount,
+                                                    previousCount == 1 ? "" : "s");
+            if (previousCount < recentCount) report.recentFormSubtitle += " The smaller group can change quickly.";
         } else {
-            report.recentFormSubtitle = "Last " + std::to_string(recentCount) + " matches (need 11+ for comparison)";
+            const int need = kRecentGames + 1 - recentCount;
+            report.recentFormSubtitle = std::format("Play {} more game{} with telemetry to compare your latest {} with earlier games.",
+                                                    need, need == 1 ? "" : "s", kRecentGames);
         }
 
         auto getRecentFormMetric = [&](const char* label,
@@ -388,27 +378,29 @@ namespace Playstyle {
                                        bool isInt,
                                        bool isPct,
                                        bool isSpeed) -> RecentFormMetric {
-            float recentSum = 0.0f;
-            for (int i = 0; i < recentCount; ++i) {
-                recentSum += getter(samples[i]);
+            int recent = 0, previous = 0;
+            float recentSum = 0, prevSum = 0;
+            for (int i = 0; i < recentCount + previousCount; ++i) {
+                const auto& sample = samples[i];
+                if (isSpeed && !sample.hasHits) continue;
+                if (i < recentCount)
+                    recentSum += getter(sample), ++recent;
+                else
+                    prevSum += getter(sample), ++previous;
             }
-            const float recentMean = recentSum / static_cast<float>(recentCount);
-
             RecentFormMetric rfm;
             rfm.label = label;
-            rfm.recentVal = fmt(recentMean);
-
-            if (previousCount > 0) {
-                float prevSum = 0.0f;
-                for (int i = previousStart; i < previousStart + previousCount; ++i) {
-                    prevSum += getter(samples[i]);
-                }
-                const float prevMean = prevSum / static_cast<float>(previousCount);
+            if (recent != recentCount || previous != previousCount)
+                report.recentFormSubtitle += std::format(" Hit speed: {} recent and {} earlier games with hits.", recent, previous);
+            const float recentMean = recent ? recentSum / recent : 0;
+            rfm.recentVal = recent ? fmt(recentMean) : "No hits";
+            if (recent && previous) {
+                const float prevMean = prevSum / previous;
                 rfm.previousVal = fmt(prevMean);
                 const float delta = recentMean - prevMean;
 
                 if (isPct) {
-                    rfm.delta = FormatSignedDelta1Dec(delta, "%");
+                    rfm.delta = FormatSignedDelta1Dec(delta, "pp");
                     const float r10 = std::lround(delta * 10.0f) / 10.0f;
                     rfm.tone = r10 > 0.0f ? 1 : (r10 < 0.0f ? -1 : 0);
                 } else if (isSpeed) {
@@ -425,9 +417,7 @@ namespace Playstyle {
                     rfm.tone = r10 > 0.0f ? 1 : (r10 < 0.0f ? -1 : 0);
                 }
             } else {
-                rfm.previousVal = "—";
-                rfm.delta = "—";
-                rfm.tone = 0;
+                rfm.previousVal = previous ? fmt(prevSum / previous) : "-";
             }
             return rfm;
         };
@@ -437,107 +427,70 @@ namespace Playstyle {
         report.recentForm.push_back(getRecentFormMetric("Avg hit speed", [](const Sample& s) { return s.avgHitSpeed; }, [](float v) { return FormatSpeed(v); }, false, false, true));
         report.recentForm.push_back(getRecentFormMetric("Hits / game", [](const Sample& s) { return s.hits; }, [](float v) { return FormatFloat(v, 1); }, false, false, false));
 
-        // 3. What separates your wins (only metrics with >=8 wins and >=8 losses)
-        if (wins < 8 || losses < 8) {
-            std::ostringstream ss;
-            ss << "Need at least 8 wins and 8 losses with telemetry (have " << wins << " wins and " << losses
-               << " losses; need ";
-            if (wins < 8 && losses < 8) {
-                ss << (8 - wins) << " more wins and " << (8 - losses) << " more losses).";
-            } else if (wins < 8) {
-                ss << (8 - wins) << " more wins).";
-            } else {
-                ss << (8 - losses) << " more losses).";
+        struct Group {
+            int games = 0;
+            double mean = 0, squaredError = 0;
+
+            void Add(double x) {
+                const double delta = x - mean;
+                mean += delta / ++games;
+                squaredError += delta * (x - mean);
             }
-            report.splitsEmptyMessage = ss.str();
-        } else {
-            report.splitsEmptyMessage.clear();
-            std::vector<WinSplit> splits;
-            const float nw = static_cast<float>(wins);
-            const float nl = static_cast<float>(losses);
-
-            for (const auto& def : kMetricDefs) {
-                float sumW = 0.0f;
-                float sumL = 0.0f;
-                for (const auto& s : samples) {
-                    const float val = def.getter(s);
-                    if (s.win)
-                        sumW += val;
-                    else
-                        sumL += val;
-                }
-                const float meanW = sumW / nw;
-                const float meanL = sumL / nl;
-
-                // Sample variances
-                float sqErrW = 0.0f;
-                float sqErrL = 0.0f;
-                for (const auto& s : samples) {
-                    const float val = def.getter(s);
-                    if (s.win) {
-                        const float d = val - meanW;
-                        sqErrW += d * d;
-                    } else {
-                        const float d = val - meanL;
-                        sqErrL += d * d;
-                    }
-                }
-
-                const float varW = nw > 1.0f ? sqErrW / (nw - 1.0f) : 0.0f;
-                const float varL = nl > 1.0f ? sqErrL / (nl - 1.0f) : 0.0f;
-                const float pooledVar = (nw + nl > 2.0f)
-                                            ? ((nw - 1.0f) * varW + (nl - 1.0f) * varL) / (nw + nl - 2.0f)
-                                            : 0.0f;
-                const float pooledSd = pooledVar > 0.0f ? std::sqrt(pooledVar) : 0.0f;
-
-                float d = 0.0f;
-                if (pooledSd > 1e-4f) {
-                    d = (meanW - meanL) / pooledSd;
-                } else if (std::abs(meanW - meanL) > 1e-4f) {
-                    // Within-group variance is zero; fall back to combined sample SD so perfectly separated groups are not dropped.
-                    float totalSqErr = 0.0f;
-                    const float grandMean = (sumW + sumL) / (nw + nl);
-                    for (const auto& s : samples) {
-                        const float diff = def.getter(s) - grandMean;
-                        totalSqErr += diff * diff;
-                    }
-                    const float totalSd = (nw + nl > 1.0f && totalSqErr > 0.0f)
-                                              ? std::sqrt(totalSqErr / (nw + nl - 1.0f))
-                                              : 0.0f;
-                    if (totalSd > 1e-4f) {
-                        d = (meanW - meanL) / totalSd;
-                    }
-                }
-                WinSplit split;
-                split.metricKey = def.key;
-                split.winMean = meanW;
-                split.lossMean = meanL;
-                split.effectSize = d;
-                std::ostringstream ss;
-                ss << "d = " << (d >= 0.0f ? "+" : "") << std::fixed << std::setprecision(2) << d;
-                split.effectLabel = ss.str();
-                split.sentence = def.sentenceBuilder(meanW, meanL);
-                splits.push_back(std::move(split));
+        };
+        for (const auto& def : kMetricDefs) {
+            Group w, l;
+            for (const auto& sample : samples) {
+                if (def.measured && !(sample.*def.measured)) continue;
+                (sample.win ? w : l).Add(def.getter(sample));
             }
+            const int games = w.games + l.games;
+            if (!games) continue;
+            const double mean = (w.mean * w.games + l.mean * l.games) / games;
+            const float value = static_cast<float>(mean);
+            report.metrics.push_back({def.key, def.label, def.category, value, def.formatter(value), games});
+            if (w.games < kMinSplitGames || l.games < kMinSplitGames) continue;
 
-            // Top 5 by |effect size|
-            std::stable_sort(splits.begin(), splits.end(), [](const WinSplit& a, const WinSplit& b) {
-                return std::abs(a.effectSize) > std::abs(b.effectSize);
-            });
-
-            const size_t keep = std::min<size_t>(5, splits.size());
-            for (size_t i = 0; i < keep; ++i) {
-                if (std::abs(splits[i].effectSize) > 1e-3f) {
-                    report.topSplits.push_back(std::move(splits[i]));
-                }
+            const double difference = w.mean - l.mean;
+            double sd = std::sqrt((w.squaredError + l.squaredError) / (games - 2));
+            // Perfectly separated groups have no within-group variation. Use the combined sample deviation.
+            if (sd <= 1e-4 && std::abs(difference) > 1e-4) {
+                const double between = difference * difference * w.games * l.games / games;
+                sd = std::sqrt((w.squaredError + l.squaredError + between) / (games - 1));
             }
-            if (report.topSplits.empty()) {
-                report.splitsEmptyMessage = "No significant playstyle differences found between your wins and losses yet.";
-            }
+            if (sd <= 1e-4) continue;
+            const float d = static_cast<float>(difference / sd);
+            if (std::abs(d) <= 1e-3f) continue;
+            WinSplit split;
+            split.metricKey = def.key;
+            split.winMean = static_cast<float>(w.mean);
+            split.lossMean = static_cast<float>(l.mean);
+            split.effectSize = d;
+            split.effectLabel = std::format("d = {:+.2f}", d);
+            split.sentence = def.sentenceBuilder(split.winMean, split.lossMean);
+            if (games != report.totalMatchesWithTelemetry)
+                split.sentence += std::format(" {} wins, {} losses measured.", w.games, l.games);
+            report.topSplits.push_back(std::move(split));
         }
 
+        if (wins < kMinSplitGames || losses < kMinSplitGames) {
+            report.splitsEmptyMessage = std::format("Each stat needs {0} wins and {0} losses with telemetry. Still needed: ", kMinSplitGames);
+            if (wins < kMinSplitGames)
+                report.splitsEmptyMessage += std::format("{} win{}", kMinSplitGames - wins, wins + 1 == kMinSplitGames ? "" : "s");
+            if (wins < kMinSplitGames && losses < kMinSplitGames) report.splitsEmptyMessage += " and ";
+            if (losses < kMinSplitGames)
+                report.splitsEmptyMessage += std::format("{} loss{}", kMinSplitGames - losses, losses + 1 == kMinSplitGames ? "" : "es");
+            report.splitsEmptyMessage += ".";
+        } else if (report.topSplits.empty()) {
+            report.splitsEmptyMessage = std::format("No differences to show among stats measured in at least {0} wins and {0} losses.", kMinSplitGames);
+        } else {
+            std::stable_sort(report.topSplits.begin(), report.topSplits.end(), [](const WinSplit& a, const WinSplit& b) {
+                return std::abs(a.effectSize) > std::abs(b.effectSize);
+            });
+            if (report.topSplits.size() > 5) report.topSplits.resize(5);
+        }
         return report;
     }
+
     AnalyticsTrendsReport ComputeAnalyticsTrends(const std::vector<AnalyticsMatchRow>& matches,
                                                  const std::string& playlistFilter) {
         AnalyticsTrendsReport report;
@@ -552,11 +505,12 @@ namespace Playstyle {
         report.endedEarlyGames.label = "Ended early (forfeit)";
 
         std::map<std::string, TrendBucket> arenas;
-        int analyticsMatchCount = 0;
 
         for (const auto& match : matches) {
             if (!MatchMatchesPlaylist(match, playlistFilter)) continue;
 
+            ++report.overall.games;
+            report.overall.wins += match.win;
             // Overtime & one-goal games
             const bool isOt = (match.analytics.has_value() && match.analytics->endedInOvertime) ||
                               (match.overtimeSeconds.has_value() && *match.overtimeSeconds > 0.0f);
@@ -579,15 +533,15 @@ namespace Playstyle {
 
             if (match.analytics.has_value()) {
                 const auto& a = *match.analytics;
-                ++analyticsMatchCount;
+                const bool teamKnown = match.myTeam == 0 || match.myTeam == 1;
 
                 // Scored first vs conceded first
-                if (!a.goals.empty()) {
+                if (teamKnown && !a.goals.empty()) {
                     const int firstGoalTeam = a.goals.front().team;
-                    if (firstGoalTeam == match.myTeam && match.myTeam >= 0) {
+                    if (firstGoalTeam == match.myTeam) {
                         ++report.scoredFirst.games;
                         if (match.win) ++report.scoredFirst.wins;
-                    } else if (firstGoalTeam >= 0) {
+                    } else if (firstGoalTeam == 1 - match.myTeam) {
                         ++report.concededFirst.games;
                         if (match.win) ++report.concededFirst.wins;
                     }
@@ -606,18 +560,20 @@ namespace Playstyle {
                 if (s.lateWinner) {
                     ++report.lateRegulationWinners;
                 }
-                report.totalKickoffGoalsFor += s.goalsAfterKickoffFor;
-                report.totalKickoffGoalsAgainst += s.goalsAfterKickoffAgainst;
-
-                const auto ko = a.KickoffsFor(match.myTeam);
-                report.totalKickoffs += static_cast<int>(a.kickoffs.size());
-                report.kickoffFirstTouches += ko.firstTouches;
-                report.kickoffFirstTouchesWon += ko.firstTouchesWon;
-                report.kickoffPossessions += ko.possessions;
-                report.kickoffPossessionWon += ko.possessionsWon;
+                if (teamKnown && !a.kickoffs.empty()) {
+                    ++report.kickoffGames;
+                    const auto ko = a.KickoffsFor(match.myTeam);
+                    report.totalKickoffGoalsFor += ko.goalsFor;
+                    report.totalKickoffGoalsAgainst += ko.goalsAgainst;
+                    report.totalKickoffs += static_cast<int>(a.kickoffs.size());
+                    report.kickoffFirstTouches += ko.firstTouches;
+                    report.kickoffFirstTouchesWon += ko.firstTouchesWon;
+                    report.kickoffPossessions += ko.possessions;
+                    report.kickoffPossessionWon += ko.possessionsWon;
+                }
 
                 // Match length
-                if (a.endedInOvertime) {
+                if (isOt) {
                     ++report.overtimeLengthGames.games;
                     if (match.win) ++report.overtimeLengthGames.wins;
                 } else if (a.EndedEarly()) {
@@ -630,15 +586,14 @@ namespace Playstyle {
             }
         }
 
-        if (analyticsMatchCount > 0) {
-            report.goalsAfterKickoffForPerGame =
-                static_cast<float>(report.totalKickoffGoalsFor) / static_cast<float>(analyticsMatchCount);
-            report.goalsAfterKickoffAgainstPerGame =
-                static_cast<float>(report.totalKickoffGoalsAgainst) / static_cast<float>(analyticsMatchCount);
+        if (report.kickoffGames > 0) {
+            report.goalsAfterKickoffForPerGame = static_cast<float>(report.totalKickoffGoalsFor) / report.kickoffGames;
+            report.goalsAfterKickoffAgainstPerGame = static_cast<float>(report.totalKickoffGoalsAgainst) / report.kickoffGames;
         }
 
         for (auto& [_, ab] : arenas) {
-            if (ab.games >= 3) {
+            report.busiestArenaGames = std::max(report.busiestArenaGames, ab.games);
+            if (ab.games >= AnalyticsTrendsReport::MinArenaGames) {
                 report.byArena.push_back(ab);
             }
         }

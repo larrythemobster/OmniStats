@@ -55,37 +55,18 @@ namespace {
         return {"", "", 0};
     }
 
-    int Percent(float rate) {
-        return static_cast<int>(std::lround(rate * 100.0f));
+    int Percent(double rate) {
+        return static_cast<int>(std::lround(rate * 100.0));
     }
 
     std::string BuildGapCallout(const std::vector<GapBucket>& buckets, std::string_view playlistLabel) {
         const std::string inPlaylist = playlistLabel.empty() ? "" : " in " + std::string(playlistLabel);
         auto formatBucketCallout = [&](size_t idx, const GapBucket& bucket, const ConfidenceInterval& ci) -> std::string {
-            const std::string pct = std::to_string(Percent(bucket.WinRate())) + "%";
-            if (idx <= 1) {
-                if (ci.low > 0.5) {
-                    return "You win " + pct + " against stronger teams" + inPlaylist + ". You're climbing on merit.";
-                }
-                if (ci.high < 0.5) {
-                    return "You win " + pct + " against stronger teams" + inPlaylist + ". Tougher lobbies are costing you games.";
-                }
-            } else if (idx == 2) {
-                if (ci.high < 0.5) {
-                    return "Against even lobbies you win " + pct + inPlaylist + ". Your losses aren't mostly mismatches.";
-                }
-                if (ci.low > 0.5) {
-                    return "Against even lobbies you win " + pct + inPlaylist + ". You're outplaying peers at your rank.";
-                }
-            } else {
-                if (ci.low > 0.5) {
-                    return "You win " + pct + " against weaker teams" + inPlaylist + ". You close out favorable lobbies.";
-                }
-                if (ci.high < 0.5) {
-                    return "You win " + pct + " against weaker teams" + inPlaylist + ". You're dropping games to lower-rated lobbies.";
-                }
-            }
-            return {};
+            const char* opposition = idx <= 1 ? "stronger teams" : idx == 2 ? "evenly rated teams"
+                                                                            : "weaker teams";
+            return "You won " + std::to_string(bucket.wins) + " of " + std::to_string(bucket.games) + " games against " +
+                   opposition + inPlaylist + ". The 95% win rate interval is " + std::to_string(Percent(ci.low)) +
+                   "% to " + std::to_string(Percent(ci.high)) + "%.";
         };
 
         // Prefer notable patterns first: beating stronger teams, struggling in even lobbies,
@@ -166,8 +147,8 @@ namespace Insights {
 
         const TrendBucket& tilt = report.afterTwoPlusLosses;
         if (tilt.games >= kTiltMinimumGames && tilt.WinRate() <= report.WinRate() - kTiltMargin) {
-            report.tiltWarning = "You win " + std::to_string(Percent(tilt.WinRate())) +
-                                 "% of games after two straight losses, compared with " +
+            report.tiltWarning = "You won " + std::to_string(tilt.wins) + " of " + std::to_string(tilt.games) +
+                                 " games after two or more straight losses (" + std::to_string(Percent(tilt.WinRate())) + "%), compared with " +
                                  std::to_string(Percent(report.WinRate())) +
                                  "% overall. Taking a break after two losses in a row may help.";
         }
@@ -213,6 +194,7 @@ namespace Insights {
             ++bucket.games;
             if (match.win) ++bucket.wins;
             ++report.games;
+            if (match.mmrEstimated) ++report.estimatedGames;
             if (match.win) ++report.wins;
 
             if (pl.teamSize > 1) {

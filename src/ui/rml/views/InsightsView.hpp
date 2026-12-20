@@ -40,7 +40,7 @@ struct PersonRow {
     Rml::String platform;
     Rml::String games;
     Rml::String record;
-    Rml::String rate;
+    Rml::String rate, interval;
     Rml::String last_seen;
     int tone = 0;
     // The record in the relationship the active tab does not list, e.g. "4-2".
@@ -57,6 +57,7 @@ struct TrendRow {
     Rml::String games;
     Rml::String width;
     int tone = 0;
+    Rml::String interval;
 };
 
 struct TrendSection {
@@ -293,6 +294,7 @@ class InsightsView {
     Rml::String m_recapCompareTitle;
     std::vector<RecapCompareRow> m_recapCompareRows;
     bool m_recapHasTelemetry = false;
+    Rml::String m_recapTelemetrySample;
     Rml::String m_recapBpm;
     Rml::String m_recapSupersonic;
     Rml::String m_recapHits;
@@ -316,6 +318,7 @@ class InsightsView {
     std::vector<TrendSection> m_trendSections;
     Rml::String m_trendsEmpty;
 
+    std::string m_analyticsPrimaryId;
     std::vector<AnalyticsMatchRow> m_analyticsMatchesSource;
     bool m_playstyleHasData = false;
     Rml::String m_playstyleSampleSummary;

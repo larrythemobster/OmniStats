@@ -16,6 +16,7 @@ namespace Playstyle {
         std::string category; // "Boost", "Movement", "Mechanics & Ball", "Scoreboard"
         float overallMean = 0.0f;
         std::string formattedValue;
+        int games = 0;
     };
 
     struct WinSplit {
@@ -56,6 +57,9 @@ namespace Playstyle {
         std::vector<WinSplit> topSplits;
     };
     struct AnalyticsTrendsReport {
+        static constexpr int MinArenaGames = 3;
+        TrendBucket overall;
+        int kickoffGames = 0, busiestArenaGames = 0;
         // Clutch & game state
         TrendBucket overtimeGames;
         TrendBucket oneGoalGames;
@@ -87,7 +91,7 @@ namespace Playstyle {
     bool MatchMatchesPlaylist(const AnalyticsMatchRow& row, const std::string& playlistFilter);
 
     // Compute pure playstyle aggregations from matches newest-first
-    PlaystyleReport ComputePlaystyle(const std::vector<AnalyticsMatchRow>& matches,
+    PlaystyleReport ComputePlaystyle(const std::vector<AnalyticsMatchRow>& matches, const std::string& primaryId,
                                      const std::string& playlistFilter = "All");
 
     // Compute clutch, arenas, kickoffs, and match length trends from analytics matches

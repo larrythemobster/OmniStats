@@ -303,13 +303,14 @@ TEST_F(RmlUiControllerStateTest, BuildTrendSectionsIncludesLobbyStrengthSection)
     EXPECT_EQ(sections[2].title, "GAMES INTO A SITTING");
     EXPECT_EQ(sections[3].title, "AFTER THE PREVIOUS GAME");
     EXPECT_EQ(sections[4].title, "LOBBY STRENGTH");
-    EXPECT_EQ(sections[4].subtitle, "Opponents vs your team, MMR recorded at match time");
+    EXPECT_NE(sections[4].subtitle.find("10 games"), std::string::npos);
     ASSERT_GE(sections[4].rows.size(), 5u);
     EXPECT_EQ(sections[4].rows[0].label, "Much stronger (+75 or more)");
     EXPECT_EQ(sections[4].rows[0].rate, "50%");
     EXPECT_EQ(sections[4].rows[0].games, "12 games");
     EXPECT_EQ(sections[4].rows[1].label, "Stronger (+25 to +75)");
-    EXPECT_EQ(sections[4].rows[1].rate, "Not enough games");
+    EXPECT_EQ(sections[4].rows[1].interval, "Need 10 more");
+    EXPECT_TRUE(sections[4].rows[1].width.empty());
     EXPECT_EQ(sections[4].rows[2].label, "Even (±25)");
     EXPECT_EQ(sections[4].rows[3].label, "Weaker (-25 to -75)");
     EXPECT_EQ(sections[4].rows[4].label, "Much weaker (-75 or less)");
@@ -318,7 +319,31 @@ TEST_F(RmlUiControllerStateTest, BuildTrendSectionsIncludesLobbyStrengthSection)
     const std::vector<TrendSection> emptySections = InsightsView::BuildTrendSections(trends, emptyGap);
     ASSERT_EQ(emptySections.size(), 5u);
     ASSERT_EQ(emptySections[4].rows.size(), 1u);
-    EXPECT_EQ(emptySections[4].rows[0].label, "Not enough ranked data");
+    EXPECT_NE(emptySections[4].rows[0].label.find("both full teams"), std::string::npos);
+}
+
+TEST(InsightsTrendView, SeparatesUncertainRatesFromCountsAndMissingMeasurements) {
+    TrendsReport trends{.games = 100, .wins = 50, .byPlaylist = {{"Duel", 1, 1}, {"Doubles", 30, 24}}};
+    Playstyle::AnalyticsTrendsReport analytics;
+    analytics.totalKickoffs = 7;
+    analytics.kickoffGames = 2;
+    analytics.kickoffFirstTouches = 1;
+    analytics.kickoffFirstTouchesWon = 1;
+    const auto sections = InsightsView::BuildTrendSections(trends, {}, analytics);
+    const auto& playlists = sections.front().rows;
+    ASSERT_EQ(playlists.size(), 2u);
+    EXPECT_EQ(playlists[0].rate, "100%");
+    EXPECT_EQ(playlists[0].interval, "21% to 100%");
+    EXPECT_EQ(playlists[0].tone, 0);
+    EXPECT_GT(playlists[1].tone, 0);
+    const auto& kickoffs = sections.back().rows;
+    ASSERT_EQ(kickoffs.size(), 4u);
+    EXPECT_EQ(kickoffs[0].games, "1 of 1");
+    EXPECT_EQ(kickoffs[0].interval, playlists[0].interval);
+    EXPECT_EQ(kickoffs[1].games, "Unknown");
+    EXPECT_TRUE(kickoffs[1].interval.empty());
+    EXPECT_TRUE(kickoffs[2].width.empty());
+    EXPECT_TRUE(kickoffs[2].interval.empty());
 }
 
 TEST_F(RmlUiControllerStateTest, SeasonTabRendersSummaryRewardAndPreviousSeason) {

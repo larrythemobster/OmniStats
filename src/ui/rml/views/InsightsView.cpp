@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <format>
 #include <iterator>
 #include <set>
 
@@ -110,21 +111,27 @@ namespace {
         return PlatformDisplayName(PlatformKindFor(platform), platform);
     }
 
+    std::string IntervalLabel(const ConfidenceInterval& ci) {
+        return std::format("{:.0f}% to {:.0f}%", ci.low * 100, ci.high * 100);
+    }
+
     template <typename Bucket>
-    TrendRow MakeTrendRow(const Bucket& bucket, float overallRate, int minimumGames = 1, const char* insufficientDataLabel = "-") {
+    TrendRow MakeTrendRow(const Bucket& bucket, float overallRate, int minimumGames = 1) {
         TrendRow row;
         row.label = bucket.label;
         row.games = std::to_string(bucket.games) + (bucket.games == 1 ? " game" : " games");
         if (bucket.games < minimumGames) {
-            row.rate = insufficientDataLabel;
-            row.width = "0%";
+            row.rate = "-";
+            if (minimumGames > 1) row.interval = std::format("Need {} more", minimumGames - bucket.games);
             return row;
         }
         const float rate = bucket.WinRate();
         row.rate = Percent(rate);
-        row.width = Percent(rate);
-        row.tone = rate > overallRate + kTrendToneMargin ? 1 : rate < overallRate - kTrendToneMargin ? -1
-                                                                                                     : 0;
+        row.width = row.rate;
+        const auto ci = Insights::WilsonInterval(bucket.wins, bucket.games);
+        row.interval = IntervalLabel(ci);
+        if (ci.Excludes(overallRate) && std::abs(rate - overallRate) > kTrendToneMargin)
+            row.tone = rate > overallRate ? 1 : -1;
         return row;
     }
 
@@ -163,6 +170,7 @@ bool InsightsView::Create(Rml::Context* context) {
         person.RegisterMember("games", &PersonRow::games);
         person.RegisterMember("record", &PersonRow::record);
         person.RegisterMember("rate", &PersonRow::rate);
+        person.RegisterMember("interval", &PersonRow::interval);
         person.RegisterMember("last_seen", &PersonRow::last_seen);
         person.RegisterMember("tone", &PersonRow::tone);
         person.RegisterMember("other_record", &PersonRow::other_record);
@@ -178,6 +186,7 @@ bool InsightsView::Create(Rml::Context* context) {
         row.RegisterMember("games", &TrendRow::games);
         row.RegisterMember("width", &TrendRow::width);
         row.RegisterMember("tone", &TrendRow::tone);
+        row.RegisterMember("interval", &TrendRow::interval);
     }
     constructor.RegisterArray<std::vector<TrendRow>>();
     if (auto section = constructor.RegisterStruct<TrendSection>()) {
@@ -316,6 +325,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("recap_has_games", &m_recapHasGames);
     constructor.Bind("recap_stats", &m_recapStats);
     constructor.Bind("recap_has_telemetry", &m_recapHasTelemetry);
+    constructor.Bind("recap_telemetry_sample", &m_recapTelemetrySample);
     constructor.Bind("recap_bpm", &m_recapBpm);
     constructor.Bind("recap_supersonic", &m_recapSupersonic);
     constructor.Bind("recap_hits", &m_recapHits);
@@ -600,30 +610,31 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     float totalSupersonicShare = 0.0f;
     int totalHits = 0;
     int telemetryMatchesCount = 0;
+    int sessionGames = 0;
 
     for (const auto& m : m_analyticsMatchesSource) {
+        if (sessionGames == games) break;
         bool inSession = false;
         if (currentSession) {
-            inSession = (recap.startedAtUnix > 0 && m.timestampUnix >= recap.startedAtUnix - 60) ||
-                        (recap.startedAtUnix == 0 && telemetryMatchesCount < recap.Games());
+            inSession = recap.startedAtUnix == 0 || m.timestampUnix >= recap.startedAtUnix - 60;
         } else {
             inSession = (recap.startedAtUnix > 0 && recap.endedAtUnix > 0 &&
                          m.timestampUnix >= recap.startedAtUnix - 60 && m.timestampUnix <= recap.endedAtUnix + 300);
         }
         if (!inSession) continue;
-        if (!m.analytics.has_value()) continue;
-
-        for (const auto& p : m.analytics->players) {
-            if (p.car.has_value()) {
-                totalBpm += p.car->BoostPerMinute();
-                totalSupersonicShare += p.car->Share(p.car->supersonicSeconds);
-                totalHits += p.hits;
-                ++telemetryMatchesCount;
-                break;
-            }
-        }
+        ++sessionGames;
+        if (!m.analytics) continue;
+        const auto* player = m.analytics->FindPlayer(m_analyticsPrimaryId);
+        if (!player || !player->car || player->car->sampledSeconds <= 0) continue;
+        totalBpm += player->car->BoostPerMinute();
+        totalSupersonicShare += player->car->Share(player->car->supersonicSeconds);
+        totalHits += player->hits;
+        ++telemetryMatchesCount;
     }
 
+    m_recapTelemetrySample = telemetryMatchesCount > 0 && telemetryMatchesCount < games
+                                 ? std::format("Measured in {} of {} games", telemetryMatchesCount, games)
+                                 : "";
     if (telemetryMatchesCount > 0) {
         m_recapHasTelemetry = true;
         m_recapBpm = std::to_string(static_cast<int>(std::lround(totalBpm / static_cast<float>(telemetryMatchesCount))));
@@ -639,7 +650,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     RebuildComparison();
     for (const char* name : {"recap_title", "recap_date", "recap_wins", "recap_losses", "recap_rate", "recap_mmr",
                              "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games", "recap_win_width",
-                             "recap_has_telemetry", "recap_bpm", "recap_supersonic", "recap_hits"})
+                             "recap_has_telemetry", "recap_telemetry_sample", "recap_bpm", "recap_supersonic", "recap_hits"})
         Dirty(name);
 }
 
@@ -685,7 +696,7 @@ void InsightsView::ClearArchivedSelection() {
 
 std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& report, const GapReport& gap,
                                                            const Playstyle::AnalyticsTrendsReport& analyticsTrends) {
-    if (report.games == 0 && gap.games == 0 && analyticsTrends.overtimeGames.games == 0 && analyticsTrends.totalKickoffs == 0) return {};
+    if (!report.games && !gap.games && !analyticsTrends.overall.games && !analyticsTrends.overtimeGames.games && !analyticsTrends.totalKickoffs) return {};
     std::vector<TrendSection> sections;
     const float overall = report.games > 0 ? report.WinRate() : gap.WinRate();
     if (report.games > 0) {
@@ -693,23 +704,29 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
         sections.push_back(MakeSection("TIME OF DAY", report.byTimeOfDay, overall));
         sections.push_back(MakeSection("GAMES INTO A SITTING", report.bySessionGame, overall));
         sections.push_back(MakeSection("AFTER THE PREVIOUS GAME", report.afterStreak, overall));
+        if (report.afterTwoPlusLosses.games < Insights::kTiltMinimumGames)
+            sections.back().subtitle = std::format("Break suggestions need {} games after two or more losses in a row. You have {}.",
+                                                   Insights::kTiltMinimumGames, report.afterTwoPlusLosses.games);
     }
 
     const float gapOverall = gap.games > 0 ? gap.WinRate() : overall;
     TrendSection lobbySection;
     lobbySection.title = "LOBBY STRENGTH";
-    lobbySection.subtitle = "Opponents vs your team, MMR recorded at match time";
-    lobbySection.tooltip =
-        "Buckets compare opponent and team average MMR recorded at match time (pre- or post-match depending on reconciliation).";
+    lobbySection.subtitle = std::format("Each MMR group needs {} games for a rate and {} for a callout. Callouts require a 95% interval that excludes 50%.",
+                                        Insights::kGapMinimumBucketGames, Insights::kGapCalloutMinimumGames);
+    if (gap.estimatedGames)
+        lobbySection.subtitle += std::format(" Your MMR was an estimate in {} of {} games.", gap.estimatedGames, gap.games);
+    lobbySection.tooltip = "Opponent MMR minus team MMR, using complete lobbies. Ratings may come from before or after the match.";
     if (gap.games == 0) {
-        lobbySection.rows.push_back({"Not enough ranked data", "-", "0 games", "0%", 0});
+        lobbySection.rows.push_back({"Need MMR for both full teams", "-", "0 games"});
     } else {
         for (const auto& bucket : gap.buckets)
-            lobbySection.rows.push_back(MakeTrendRow(bucket, gapOverall, Insights::kGapMinimumBucketGames, "Not enough games"));
+            lobbySection.rows.push_back(MakeTrendRow(bucket, gapOverall, Insights::kGapMinimumBucketGames));
         if (gap.carryGames > 0)
-            lobbySection.rows.push_back(MakeTrendRow(gap.carryHigher, gapOverall, Insights::kGapMinimumBucketGames, "Not enough games"));
+            lobbySection.rows.push_back(MakeTrendRow(gap.carryHigher, gapOverall, Insights::kGapMinimumBucketGames));
     }
     sections.push_back(std::move(lobbySection));
+    const float filteredRate = analyticsTrends.overall.games ? analyticsTrends.overall.WinRate() : overall;
 
     // Clutch & game state
     const bool hasClutch = analyticsTrends.overtimeGames.games > 0 ||
@@ -722,56 +739,30 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
     if (hasClutch) {
         TrendSection clutch;
         clutch.title = "CLUTCH & GAME STATE";
-        clutch.subtitle = "Performance in tight games and critical situations";
-        clutch.tooltip = "Record in overtime, one-goal margins, comebacks when trailing, and leads preserved.";
-        if (analyticsTrends.overtimeGames.games > 0)
-            clutch.rows.push_back(MakeTrendRow(analyticsTrends.overtimeGames, overall));
-        if (analyticsTrends.oneGoalGames.games > 0)
-            clutch.rows.push_back(MakeTrendRow(analyticsTrends.oneGoalGames, overall));
-        if (analyticsTrends.scoredFirst.games > 0)
-            clutch.rows.push_back(MakeTrendRow(analyticsTrends.scoredFirst, overall));
-        if (analyticsTrends.concededFirst.games > 0)
-            clutch.rows.push_back(MakeTrendRow(analyticsTrends.concededFirst, overall));
-        if (analyticsTrends.comebacks.games > 0) {
-            TrendRow r;
-            r.label = "Comebacks (when trailing)";
-            r.rate = Percent(analyticsTrends.comebacks.WinRate());
-            r.games = std::to_string(analyticsTrends.comebacks.wins) + " of " + std::to_string(analyticsTrends.comebacks.games);
-            r.width = r.rate;
-            r.tone = analyticsTrends.comebacks.WinRate() >= 0.35f ? 1 : (analyticsTrends.comebacks.WinRate() < 0.20f ? -1 : 0);
-            clutch.rows.push_back(std::move(r));
+        clutch.subtitle = "Comebacks count wins after trailing. Blown leads count losses after leading.";
+        for (const auto* bucket : {&analyticsTrends.overtimeGames, &analyticsTrends.oneGoalGames,
+                                   &analyticsTrends.scoredFirst, &analyticsTrends.concededFirst})
+            if (bucket->games) clutch.rows.push_back(MakeTrendRow(*bucket, filteredRate));
+        for (const auto* bucket : {&analyticsTrends.comebacks, &analyticsTrends.blownLeads}) {
+            if (!bucket->games) continue;
+            auto& row = clutch.rows.emplace_back(MakeTrendRow(*bucket, filteredRate));
+            row.games = std::format("{} of {}", bucket->wins, bucket->games);
+            row.tone = 0;
         }
-        if (analyticsTrends.blownLeads.games > 0) {
-            TrendRow r;
-            r.label = "Blown leads (when leading)";
-            const float blownRate = analyticsTrends.blownLeads.WinRate();
-            r.rate = Percent(blownRate);
-            r.games = std::to_string(analyticsTrends.blownLeads.wins) + " of " + std::to_string(analyticsTrends.blownLeads.games);
-            r.width = r.rate;
-            r.tone = blownRate <= 0.15f ? 1 : (blownRate > 0.30f ? -1 : 0);
-            clutch.rows.push_back(std::move(r));
-        }
-        if (analyticsTrends.lateRegulationWinners > 0) {
-            TrendRow r;
-            r.label = "Late regulation winners";
-            r.rate = std::to_string(analyticsTrends.lateRegulationWinners);
-            r.games = "Final 30s deciders";
-            r.width = "100%";
-            r.tone = 1;
-            clutch.rows.push_back(std::move(r));
-        }
+        if (analyticsTrends.lateRegulationWinners)
+            clutch.rows.push_back({"Winners in the final 30s", std::to_string(analyticsTrends.lateRegulationWinners), "total"});
         sections.push_back(std::move(clutch));
     }
 
     // Arenas
-    if (!analyticsTrends.byArena.empty()) {
+    if (analyticsTrends.busiestArenaGames || !analyticsTrends.byArena.empty()) {
         TrendSection arenaSection;
         arenaSection.title = "ARENAS";
-        arenaSection.subtitle = "Win rate by arena (minimum 3 games)";
-        arenaSection.tooltip = "Performance on each field. OmniStats tracks every stadium automatically.";
-        for (const auto& arena : analyticsTrends.byArena) {
-            arenaSection.rows.push_back(MakeTrendRow(arena, overall));
-        }
+        arenaSection.subtitle = std::format("Win rates appear after {} games on the same field.", Playstyle::AnalyticsTrendsReport::MinArenaGames);
+        if (analyticsTrends.byArena.empty())
+            arenaSection.subtitle += std::format(" Most played so far: {}.", analyticsTrends.busiestArenaGames);
+        for (const auto& arena : analyticsTrends.byArena)
+            arenaSection.rows.push_back(MakeTrendRow(arena, filteredRate));
         sections.push_back(std::move(arenaSection));
     }
 
@@ -779,43 +770,20 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
     if (analyticsTrends.totalKickoffs > 0) {
         TrendSection kickoffSection;
         kickoffSection.title = "KICKOFFS";
-        kickoffSection.subtitle = "First touches, possession and goals after kickoffs";
+        kickoffSection.subtitle = std::format("{} kickoffs. Rates use only known outcomes. Goal averages cover {} game{} with kickoffs.",
+                                              analyticsTrends.totalKickoffs, analyticsTrends.kickoffGames, analyticsTrends.kickoffGames == 1 ? "" : "s");
         kickoffSection.tooltip = "Which team touched the ball first, who had possession after 3 seconds and goals within 10 seconds.";
         const auto addRate = [&](const char* label, int won, int total) {
-            if (total == 0) return;
-            TrendRow r;
-            r.label = label;
-            const float rate = static_cast<float>(won) / total;
-            r.rate = Percent(rate);
-            r.games = std::to_string(won) + " of " + std::to_string(total);
-            r.width = r.rate;
-            r.tone = rate >= 0.50f ? 1 : -1;
-            kickoffSection.rows.push_back(std::move(r));
+            auto& row = kickoffSection.rows.emplace_back(MakeTrendRow(TrendBucket{label, total, won}, 0.5f));
+            row.games = total ? std::format("{} of {}", won, total) : "Unknown";
         };
         addRate("Kickoff first touch", analyticsTrends.kickoffFirstTouchesWon, analyticsTrends.kickoffFirstTouches);
         addRate("Kickoff possession", analyticsTrends.kickoffPossessionWon, analyticsTrends.kickoffPossessions);
-        {
-            TrendRow r;
-            r.label = "Kickoff goals (for)";
-            std::ostringstream ss;
-            ss << std::fixed << std::setprecision(2) << analyticsTrends.goalsAfterKickoffForPerGame << " / game";
-            r.rate = ss.str();
-            r.games = std::to_string(analyticsTrends.totalKickoffGoalsFor) + " total";
-            r.width = "50%";
-            r.tone = analyticsTrends.goalsAfterKickoffForPerGame >= 0.15f ? 1 : 0;
-            kickoffSection.rows.push_back(std::move(r));
-        }
-        {
-            TrendRow r;
-            r.label = "Kickoff goals (against)";
-            std::ostringstream ss;
-            ss << std::fixed << std::setprecision(2) << analyticsTrends.goalsAfterKickoffAgainstPerGame << " / game";
-            r.rate = ss.str();
-            r.games = std::to_string(analyticsTrends.totalKickoffGoalsAgainst) + " total";
-            r.width = "50%";
-            r.tone = analyticsTrends.goalsAfterKickoffAgainstPerGame > analyticsTrends.goalsAfterKickoffForPerGame ? -1 : 0;
-            kickoffSection.rows.push_back(std::move(r));
-        }
+        const auto addGoals = [&](const char* label, float perGame, int total) {
+            kickoffSection.rows.push_back({label, std::format("{:.2f} / game", perGame), std::format("{} total", total)});
+        };
+        addGoals("Kickoff goals (for)", analyticsTrends.goalsAfterKickoffForPerGame, analyticsTrends.totalKickoffGoalsFor);
+        addGoals("Kickoff goals (against)", analyticsTrends.goalsAfterKickoffAgainstPerGame, analyticsTrends.totalKickoffGoalsAgainst);
         sections.push_back(std::move(kickoffSection));
     }
 
@@ -828,12 +796,8 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
         lengthSection.title = "MATCH LENGTH";
         lengthSection.subtitle = "Win rate by game conclusion";
         lengthSection.tooltip = "Outcomes in full regulation games, overtime, or early finishes (forfeits).";
-        if (analyticsTrends.regulationGames.games > 0)
-            lengthSection.rows.push_back(MakeTrendRow(analyticsTrends.regulationGames, overall));
-        if (analyticsTrends.overtimeLengthGames.games > 0)
-            lengthSection.rows.push_back(MakeTrendRow(analyticsTrends.overtimeLengthGames, overall));
-        if (analyticsTrends.endedEarlyGames.games > 0)
-            lengthSection.rows.push_back(MakeTrendRow(analyticsTrends.endedEarlyGames, overall));
+        for (const auto* bucket : {&analyticsTrends.regulationGames, &analyticsTrends.overtimeLengthGames, &analyticsTrends.endedEarlyGames})
+            if (bucket->games) lengthSection.rows.push_back(MakeTrendRow(*bucket, filteredRate));
         sections.push_back(std::move(lengthSection));
     }
 
@@ -850,6 +814,7 @@ void InsightsView::SetHistory(const std::string& primaryId, bool loaded, const s
     m_outcomesSource = outcomes;
     m_mmrContextSource = mmrContext;
     m_sessionsSource = sessions;
+    m_analyticsPrimaryId = primaryId;
     m_analyticsMatchesSource = analyticsMatches;
     RebuildPeople();
     RebuildTrends();
@@ -1110,7 +1075,9 @@ void InsightsView::RebuildTrends() {
     if (report.games > 0) {
         m_trendsSummary = std::to_string(report.games) + " games over " + std::to_string(report.sessions) +
                           (report.sessions == 1 ? " sitting" : " sittings") + ", " + Percent(report.WinRate()) +
-                          " won overall. Green bars beat your average, red bars trail it.";
+                          " won overall.";
+        if (m_trendPlaylistFilter != "All")
+            m_trendsSummary += " The playlist filter applies from Lobby strength onward.";
         m_subtitle = m_trendsSummary.substr(0, m_trendsSummary.find(','));
     } else {
         m_trendsSummary.clear();
@@ -1125,7 +1092,7 @@ void InsightsView::RebuildTrends() {
 
 void InsightsView::RebuildPlaystyle() {
     const Playstyle::PlaystyleReport report =
-        Playstyle::ComputePlaystyle(m_analyticsMatchesSource, m_trendPlaylistFilter);
+        Playstyle::ComputePlaystyle(m_analyticsMatchesSource, m_analyticsPrimaryId, m_trendPlaylistFilter);
 
     m_playstyleHasData = report.totalMatchesWithTelemetry > 0;
     m_playstyleSampleSummary = report.sampleSummary;
@@ -1141,7 +1108,9 @@ void InsightsView::RebuildPlaystyle() {
 
     m_playstyleMetrics.clear();
     for (const auto& m : report.metrics) {
-        m_playstyleMetrics.push_back({m.label, m.formattedValue, m.category});
+        auto& row = m_playstyleMetrics.emplace_back(PlaystyleMetricRow{m.label, m.formattedValue, m.category});
+        if (m.games < report.totalMatchesWithTelemetry)
+            row.label += std::format(" · {} game{}", m.games, m.games == 1 ? "" : "s");
     }
 
     m_playstyleSplitsEmpty = report.splitsEmptyMessage;
@@ -1170,8 +1139,10 @@ void InsightsView::RebuildPeople() {
         row.record = FormatRecord(wins, losses);
         const float rate = static_cast<float>(wins) / static_cast<float>(games);
         row.rate = Percent(rate);
-        row.tone = rate > 0.5f ? 1 : rate < 0.5f ? -1
-                                                 : 0;
+        const auto ci = Insights::WilsonInterval(wins, games);
+        row.interval = IntervalLabel(ci);
+        row.tone = ci.low > 0.5 ? 1 : ci.high < 0.5 ? -1
+                                                    : 0;
         row.last_seen = FormatClock(person.lastSeenUnix);
         const int otherWins = teammates ? person.winsAgainst : person.winsWith;
         const int otherLosses = teammates ? person.lossesAgainst : person.lossesWith;

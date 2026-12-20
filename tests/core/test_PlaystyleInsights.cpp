@@ -2,6 +2,8 @@
 
 #include "core/game/PlaystyleInsights.hpp"
 
+#include <algorithm>
+
 namespace {
 
     AnalyticsMatchRow CreateMatchSample(bool win,
@@ -69,7 +71,7 @@ namespace {
 } // namespace
 
 TEST(PlaystyleInsightsTest, EmptyMatchesYieldEmptyState) {
-    const auto report = Playstyle::ComputePlaystyle({}, "All");
+    const auto report = Playstyle::ComputePlaystyle({}, "local_player");
     EXPECT_EQ(report.totalMatchesWithTelemetry, 0);
     EXPECT_FALSE(report.emptyMessage.empty());
     EXPECT_TRUE(report.topSplits.empty());
@@ -89,7 +91,7 @@ TEST(PlaystyleInsightsTest, MatchesWithoutCarTelemetryAreSkipped) {
     rowWithPlayerNoCar.analytics = ma;
     matches.push_back(rowWithPlayerNoCar);
 
-    const auto report = Playstyle::ComputePlaystyle(matches, "All");
+    const auto report = Playstyle::ComputePlaystyle(matches, "local_player");
     EXPECT_EQ(report.totalMatchesWithTelemetry, 0);
     EXPECT_FALSE(report.emptyMessage.empty());
 }
@@ -100,16 +102,16 @@ TEST(PlaystyleInsightsTest, PlaylistFilteringWorks) {
     matches.push_back(CreateMatchSample(false, 350.0f, 15.0f, 60.0f, 25, "1v1", 10));
     matches.push_back(CreateMatchSample(true, 420.0f, 22.0f, 70.0f, 35, "3v3", 13));
 
-    const auto allReport = Playstyle::ComputePlaystyle(matches, "All");
+    const auto allReport = Playstyle::ComputePlaystyle(matches, "local_player");
     EXPECT_EQ(allReport.totalMatchesWithTelemetry, 3);
 
-    const auto doublesReport = Playstyle::ComputePlaystyle(matches, "2v2");
+    const auto doublesReport = Playstyle::ComputePlaystyle(matches, "local_player", "2v2");
     EXPECT_EQ(doublesReport.totalMatchesWithTelemetry, 1);
 
-    const auto duelReport = Playstyle::ComputePlaystyle(matches, "1v1");
+    const auto duelReport = Playstyle::ComputePlaystyle(matches, "local_player", "1v1");
     EXPECT_EQ(duelReport.totalMatchesWithTelemetry, 1);
 
-    const auto standardReport = Playstyle::ComputePlaystyle(matches, "3v3");
+    const auto standardReport = Playstyle::ComputePlaystyle(matches, "local_player", "3v3");
     EXPECT_EQ(standardReport.totalMatchesWithTelemetry, 1);
 }
 
@@ -124,7 +126,7 @@ TEST(PlaystyleInsightsTest, RecentFormLast10VsPrevious40) {
         matches.push_back(CreateMatchSample(false, 350.0f, 15.0f, 60.0f, 30));
     }
 
-    const auto report = Playstyle::ComputePlaystyle(matches, "All");
+    const auto report = Playstyle::ComputePlaystyle(matches, "local_player");
     EXPECT_EQ(report.totalMatchesWithTelemetry, 30);
     EXPECT_EQ(report.recentCount, 10);
     EXPECT_EQ(report.previousCount, 20);
@@ -141,7 +143,7 @@ TEST(PlaystyleInsightsTest, RecentFormLast10VsPrevious40) {
     EXPECT_EQ(report.recentForm[1].label, "Supersonic");
     EXPECT_EQ(report.recentForm[1].recentVal, "25%");
     EXPECT_EQ(report.recentForm[1].previousVal, "15%");
-    EXPECT_EQ(report.recentForm[1].delta, "+10.0%");
+    EXPECT_EQ(report.recentForm[1].delta, "+10.0 pp");
     EXPECT_EQ(report.recentForm[1].tone, 1);
 }
 
@@ -153,11 +155,65 @@ TEST(PlaystyleInsightsTest, WinsSplitsRequiresEightWinsAndLosses) {
     for (int i = 0; i < 8; ++i)
         matches.push_back(CreateMatchSample(false, 350.0f, 15.0f, 60.0f, 25));
 
-    const auto report = Playstyle::ComputePlaystyle(matches, "All");
+    const auto report = Playstyle::ComputePlaystyle(matches, "local_player");
     EXPECT_EQ(report.winsWithTelemetry, 7);
     EXPECT_EQ(report.lossesWithTelemetry, 8);
     EXPECT_TRUE(report.topSplits.empty());
-    EXPECT_NE(report.splitsEmptyMessage.find("need 1 more wins"), std::string::npos);
+    EXPECT_NE(report.splitsEmptyMessage.find("1 win."), std::string::npos);
+}
+
+TEST(PlaystyleInsightsTest, OtherCarsCannotSupplyLocalReadingsOrHideEstimatedPads) {
+    auto game = CreateMatchSample(true, 400, 20, 60, 30);
+    auto teammate = game.analytics->players.front();
+    teammate.primaryId = "teammate";
+    teammate.car->boostUsed = 0;
+    teammate.car->padsFromPickupEvents = true;
+    game.analytics->players.insert(game.analytics->players.begin(), teammate);
+    const auto report = Playstyle::ComputePlaystyle({game}, "local_player");
+    EXPECT_EQ(report.recentForm.at(0).recentVal, "400");
+    EXPECT_NE(report.sampleSummary.find("estimates"), std::string::npos);
+    game.analytics->players.pop_back();
+    EXPECT_EQ(Playstyle::ComputePlaystyle({game}, "local_player").totalMatchesWithTelemetry, 0);
+}
+
+TEST(PlaystyleInsightsTest, MissingReadingsCannotBecomeZeroesOrQualifyAWinSplit) {
+    std::vector<AnalyticsMatchRow> matches;
+    for (int i = 0; i < 16; ++i) {
+        auto& match = matches.emplace_back(CreateMatchSample(i < 8, 400, 20, 60, 30));
+        match.analytics->kickoffs[0].firstTouchId = "local_player";
+        match.analytics->kickoffs[1].firstTouchId = "other";
+        match.analytics->possessionSeconds = i < 8 ? std::array{200.f, 100.f} : std::array{100.f, 200.f};
+    }
+    matches[0].analytics->possessionSeconds = {};
+    matches[0].analytics->kickoffs.clear();
+    matches[0].analytics->players.front().hits = 0;
+    auto empty = CreateMatchSample(true, 100, 10, 60, 30);
+    empty.analytics->players.front().car->sampledSeconds = 0;
+    matches.push_back(empty);
+    const auto report = Playstyle::ComputePlaystyle(matches, "local_player");
+    EXPECT_EQ(report.totalMatchesWithTelemetry, 16);
+    for (const auto* key : {"possession", "avg_hit_speed", "first_touch"}) {
+        const auto it = std::ranges::find(report.metrics, key, &Playstyle::MetricSummary::key);
+        ASSERT_NE(it, report.metrics.end());
+        EXPECT_EQ(it->games, 15);
+    }
+    const auto touch = std::ranges::find(report.metrics, "first_touch", &Playstyle::MetricSummary::key);
+    EXPECT_EQ(touch->formattedValue, "50%");
+    EXPECT_EQ(report.recentForm.at(2).recentVal, "60 km/h");
+    EXPECT_EQ(std::ranges::find(report.topSplits, "possession", &Playstyle::WinSplit::metricKey), report.topSplits.end());
+}
+
+TEST(PlaystyleInsightsTest, KickoffGoalAveragesRequireAnObservedKickoffAndKnownTeam) {
+    auto scored = CreateMatchSample(true, 400, 20, 60, 30);
+    scored.analytics->kickoffs[0].goalTeam = 0;
+    auto unknown = scored;
+    unknown.myTeam = -1;
+    auto missing = scored;
+    missing.analytics->kickoffs.clear();
+    const auto report = Playstyle::ComputeAnalyticsTrends({scored, unknown, missing});
+    EXPECT_EQ(report.kickoffGames, 1);
+    EXPECT_EQ(report.kickoffPossessions, 2);
+    EXPECT_FLOAT_EQ(report.goalsAfterKickoffForPerGame, 1.0f);
 }
 
 TEST(PlaystyleInsightsTest, WinsSplitsComputesStandardizedEffectSize) {
@@ -168,7 +224,7 @@ TEST(PlaystyleInsightsTest, WinsSplitsComputesStandardizedEffectSize) {
     for (int i = 0; i < 10; ++i)
         matches.push_back(CreateMatchSample(false, 300.0f, 15.0f, 55.0f, 25));
 
-    const auto report = Playstyle::ComputePlaystyle(matches, "All");
+    const auto report = Playstyle::ComputePlaystyle(matches, "local_player");
     EXPECT_EQ(report.winsWithTelemetry, 10);
     EXPECT_EQ(report.lossesWithTelemetry, 10);
     EXPECT_TRUE(report.splitsEmptyMessage.empty());

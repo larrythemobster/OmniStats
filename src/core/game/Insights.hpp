@@ -85,6 +85,7 @@ struct GapReport {
     int carryGames = 0;
     std::string callout;
     std::string statusMessage;
+    int estimatedGames = 0;
 
     float WinRate() const {
         return games > 0 ? static_cast<float>(wins) / static_cast<float>(games) : 0.0f;
