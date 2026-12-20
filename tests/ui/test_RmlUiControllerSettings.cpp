@@ -1161,6 +1161,16 @@ TEST_F(RmlUiControllerStateTest, FixedHeightButtonsHaveCenteredLineBoxes) {
     check(root->QuerySelector(".settings-nav button"));
     check(root->QuerySelector(".settings-footer button"));
 
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* details = root->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
+    controller.Render();
+    check(root->QuerySelector(".card-options-disclosure [data-action='overlay-edit-toggle']"));
+    check(root->QuerySelector(".card-options-disclosure [data-action='toggle-card-details']"));
+
     // Exercise the same shared styles used by Accounts, history filters and graphs.
     auto samples = root->GetOwnerDocument()->CreateElement("div");
     samples->SetInnerRML(
