@@ -31,6 +31,7 @@ TEST(StreamingSnapshotTest, RetainsLastMatchAndFiltersPrivateData) {
     const auto retained = builder.Build(config, {}, "match", "follow", false);
     EXPECT_EQ(retained["match"]["retained"], true);
     EXPECT_EQ(retained["match"]["goals"], 2);
+    EXPECT_TRUE(builder.Build(config, {}, "lobby", "follow", false)["lobby"].empty());
     idle = std::make_shared<LiveMatchSnapshot>();
     idle->myPrimaryId = "Epic|other";
     builder.Observe(idle, config);
@@ -106,7 +107,7 @@ TEST(StreamingSnapshotTest, TrainingAndReplayDoNotOverwriteRetainedMatch) {
         const auto match = builder.Build(config, {}, "match", "follow", false)["match"];
         EXPECT_EQ(match["retained"], true);
         EXPECT_EQ(match["goals"], 3);
-        EXPECT_EQ(builder.Build(config, {}, "lobby", "follow", false)["lobby"].size(), 1u);
+        EXPECT_TRUE(builder.Build(config, {}, "lobby", "follow", false)["lobby"].empty());
     }
     for (bool replay : {false, true}) {
         auto other = std::make_shared<LiveMatchSnapshot>();
@@ -117,6 +118,7 @@ TEST(StreamingSnapshotTest, TrainingAndReplayDoNotOverwriteRetainedMatch) {
         other->spectating = !replay;
         builder.Observe(other, config);
         EXPECT_EQ(builder.Build(config, {}, "match", "follow", false)["match"]["retained"], true);
+        EXPECT_TRUE(builder.Build(config, {}, "lobby", "follow", false)["lobby"].empty());
     }
 }
 

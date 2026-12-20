@@ -196,9 +196,9 @@ namespace Streaming {
         }
         if (widget == "lobby") {
             auto players = Json::array();
-            if (m_lastMatch) {
+            if (IsLiveMatch(live)) {
                 std::vector<const PlayerData*> roster;
-                for (const auto& [id, p] : m_lastMatch->roster)
+                for (const auto& [id, p] : live.roster)
                     if (p.team == 0 || p.team == 1) roster.push_back(&p);
                 std::sort(roster.begin(), roster.end(), [&](const auto* a, const auto* b) {
                     if (a->team != b->team) return a->team < b->team;
