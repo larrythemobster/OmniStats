@@ -274,6 +274,8 @@ TEST(UiCapture, EmitGuideScreenshots) {
     Storage::InitializeEnvironment();
     const ConfigData original = Config::Read();
     const auto capturePanel = [&](bool wizard, bool prompt) {
+        const int width = wizard ? 680 : 1440;
+        const int height = wizard ? 540 : 900;
         Config::Update([&](ConfigData& c) {
             c = ConfigData{};
             c.onboarding_completed = !wizard;
@@ -292,7 +294,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
             state->status->statsApiResult.status = StatsApiConfig::Status::DisabledPacketSendRate;
         }
         RmlUiController controller(state, nullptr);
-        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1440, 900, 1.0f));
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
         auto* context = Rml::GetContext("omnistats");
         ASSERT_NE(context, nullptr);
         const auto find = [&](const char* selector) -> Rml::Element* {
@@ -310,7 +312,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string error;
-            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1440, 900, 0.0f,
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, width, height, 0.0f,
                                                                 (std::filesystem::path(dir) / file).wstring(), error))
                 << error;
         };
@@ -362,6 +364,8 @@ TEST(UiCapture, EmitGuideScreenshots) {
             Config::Update([](ConfigData& c) { c.onboarding_checklist_pending = false; }, false);
             controller.Update(Config::Read(), true);
             settings(0, "[data-setting='display_mode']", "settings-essentials.png");
+            settings(2, "[data-setting='ui_scale']", "settings-appearance.png");
+            settings(12, "[data-setting='streaming_enabled']", "settings-obs-off.png");
             settings(10, "[data-setting='stats_api_startup_behavior']", "stats-api-settings.png");
             settings(5, "[data-setting='optin_summaries']", "privacy-settings.png");
             settings(8, "[data-setting='graph_default_lifetime']", "rank-settings.png");
@@ -655,7 +659,19 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         capture("history-native.png");
         return;
     }
-    if (review == ReviewCapture::Off) capture("history.png");
+    if (review == ReviewCapture::Off) {
+        capture("history.png");
+        auto* filters = find("#history-more-filters");
+        ASSERT_NE(filters, nullptr);
+        EXPECT_EQ(find("#history-date-filters"), nullptr);
+        filters->Click();
+        EXPECT_NE(find("#history-date-filters"), nullptr);
+        capture("history-filters.png");
+        filters->Click();
+        EXPECT_EQ(find("#history-date-filters"), nullptr);
+        row = find(".history-row.item");
+        ASSERT_NE(row, nullptr);
+    }
     row->DispatchEvent("click", {});
     ASSERT_TRUE(WaitForTestCondition([&] {
         const auto* result = find(".history-detail-result");
@@ -1254,6 +1270,9 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         capture("weekly");
         click(".pro-window [data-page='overview']");
         click(".pro-overview [data-action='pro-open-trends']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .trend-week-table") != nullptr; }));
+        capture("trends");
+        click("#pro-body #trend-details-toggle");
         ASSERT_NE(find("#pro-body [data-action='pro-trend-metric']"), nullptr);
         click(".pro-window [data-page='challenges']");
         ASSERT_NE(find("#pro-body .coach-challenge"), nullptr);
