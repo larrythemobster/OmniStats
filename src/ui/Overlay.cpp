@@ -55,7 +55,9 @@ namespace {
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (InputManager::HandleWindowMessage(msg, wParam, lParam)) return 0;
+    // Escape dismisses the innermost dialog or search before it closes Settings.
+    const bool escape = msg == WM_KEYDOWN && wParam == VK_ESCAPE;
+    if (!escape && InputManager::HandleWindowMessage(msg, wParam, lParam)) return 0;
 
     Overlay* overlay = nullptr;
     const LONG_PTR ptr = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
@@ -65,6 +67,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         overlay->m_rmlUi->ProcessWindowMessage(hWnd, msg, wParam, lParam)) {
         return 0;
     }
+
+    if (escape && InputManager::HandleWindowMessage(msg, wParam, lParam)) return 0;
 
     switch (msg) {
     case WM_SETCURSOR:

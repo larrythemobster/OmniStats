@@ -411,6 +411,7 @@ TEST_F(RmlUiControllerStateTest, DraggingQuickSetupToAnEdgeKeepsDoneReachableAft
         EXPECT_LE(pos.x + done->GetOffsetWidth(), width + 1);
         EXPECT_LE(pos.y + done->GetOffsetHeight(), height + 1);
         EXPECT_TRUE(done->IsVisible());
+        EXPECT_EQ(RmlContext(controller)->GetElementAtPoint(pos + done->GetBox().GetSize() * 0.5f), done);
     };
     check(1280, 800);
     controller.Resize(800, 600, 1.25f);
@@ -652,7 +653,7 @@ TEST_F(RmlUiControllerStateTest, SettingsDataShowsDetailedStatsRecordedSummary) 
     }));
     controller.Update(config, false);
     const std::string rendered = SettingsRoot(controller)->GetInnerRML();
-    EXPECT_NE(rendered.find("Detailed stats recorded since 2026-10-14 · 1 matches"), std::string::npos) << rendered;
+    EXPECT_NE(rendered.find("Detailed stats recorded since 2026-10-14 · 1 match"), std::string::npos) << rendered;
 }
 
 TEST_F(RmlUiControllerStateTest, DisplaySettingsPersistsReplayVisibilityWithoutEditMode) {
@@ -813,6 +814,76 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
     controller.Render();
     ASSERT_NE(lobbyText(DashboardRoot(controller)), nullptr);
     EXPECT_NEAR(lobbyText(DashboardRoot(controller))->GetComputedValues().font_size(), lobbyFont * 1.5f, 0.01f);
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupFollowsActualOverlayBindingsAndDisplay) {
+    ConfigData config;
+    config.second_monitor_mode = false;
+    config.key_overlay = VK_F4;
+    config.gamepad_overlay_raw = true;
+    config.gamepad_overlay_raw_button = 13;
+    EXPECT_NE(SettingsPages::RenderGeneral(config, false).find("F4 or Raw Button 13"), std::string::npos);
+    config.key_overlay = 0;
+    EXPECT_NE(SettingsPages::RenderGeneral(config, false).find("Raw Button 13"), std::string::npos);
+    config.gamepad_overlay_raw_button = -1;
+    EXPECT_NE(SettingsPages::RenderGeneral(config, false).find("Controls"), std::string::npos);
+    config.second_monitor_mode = true;
+    config.key_overlay = VK_F4;
+    EXPECT_EQ(SettingsPages::RenderGeneral(config, false).find("F4"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, SettingsRailStaysPutAndKeyboardFindRevealsTheMatchedRow) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    auto* context = RmlContext(controller);
+    auto* appearance = root->QuerySelector(".settings-nav [data-page='2']");
+    ASSERT_NE(appearance, nullptr);
+    const auto pos = appearance->GetAbsoluteOffset() + appearance->GetBox().GetSize() * 0.5f;
+    const auto revision = Config::Revision();
+    for (const auto* selector : {".settings-nav [data-page='2']", "[data-action='settings-more']", ".settings-nav [data-page='12']", ".settings-nav [data-page='3']"}) {
+        auto* link = root->QuerySelector(selector);
+        ASSERT_NE(link, nullptr) << selector;
+        Click(controller, link);
+        controller.Render();
+        EXPECT_EQ(context->GetElementAtPoint(pos), root->QuerySelector(".settings-nav [data-page='2']"));
+    }
+    const auto find = [&](std::string_view text) {
+        BYTE original[256], keys[256]{};
+        ASSERT_TRUE(GetKeyboardState(original));
+        keys[VK_CONTROL] = 0x80;
+        ASSERT_TRUE(SetKeyboardState(keys));
+        controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, 'F', 0);
+        ASSERT_TRUE(SetKeyboardState(original));
+        ASSERT_EQ(context->GetFocusElement(), root->QuerySelector(".settings-search"));
+        for (auto ch : text)
+            controller.ProcessWindowMessage(nullptr, WM_CHAR, ch, 0);
+        controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_RETURN, 0);
+        controller.Update(Config::Read(), false);
+        controller.Render();
+    };
+    find("font");
+    EXPECT_NE(root->QuerySelector(".settings-page[data-page='3']"), nullptr);
+    EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+    EXPECT_TRUE(state->ui.showMenu);
+    EXPECT_EQ(root->QuerySelector("[data-action='settings-search-clear']"), nullptr);
+    for (const auto& [term, setting] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"obs font", "streaming_font"}, {"obs opacity", "streaming_opacity"}, {"appearance fonts", "font_ui"}, {"auto updates", "enable_auto_updates"}}) {
+        SCOPED_TRACE(term);
+        find(term);
+        auto* field = root->QuerySelector(std::string("[data-setting='") + setting + "']");
+        ASSERT_NE(field, nullptr);
+        auto* body = root->QuerySelector(".settings-page");
+        EXPECT_GE(field->GetAbsoluteTop(), body->GetAbsoluteTop() - 1);
+        EXPECT_LE(field->GetAbsoluteTop() + field->GetOffsetHeight(), body->GetAbsoluteTop() + body->GetClientHeight() + 1);
+    }
+    EXPECT_EQ(Config::Revision(), revision);
 }
 
 TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSectionsReachable) {
