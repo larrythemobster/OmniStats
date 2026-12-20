@@ -6,7 +6,8 @@
            UpgradeCode="bf1ea8b0-8c2f-48eb-bf8c-1e24bc30cdff"
            Scope="perUser">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of OmniStats is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of OmniStats is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="LogoIcon" SourceFile="$(var.ResourceDir)\Logo.ico" />
