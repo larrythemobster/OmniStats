@@ -348,7 +348,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
             capture("setup-wizard.png");
         } else {
             const auto settings = [&](int page, const char* control, const char* file) {
-                const auto selector = ".settings-nav [data-action='settings-page'][data-page='" + std::to_string(page) + "']";
+                const auto selector = "[data-action='settings-page'][data-page='" + std::to_string(page) + "']";
                 auto* button = find(selector.c_str());
                 if (!button) {
                     auto* expand = find("[data-action='settings-more']");
@@ -368,11 +368,100 @@ TEST(UiCapture, EmitGuideScreenshots) {
             },
                            false);
             controller.Update(Config::Read(), true);
-            ASSERT_NE(find(".first-match-checklist"), nullptr);
+            const auto checkFirstMatch = [&] {
+                auto* help = find(".first-match-instruction");
+                auto* action = find(".first-match-checklist button");
+                auto* setup = find(".quick-setup");
+                ASSERT_NE(help, nullptr);
+                ASSERT_NE(action, nullptr);
+                ASSERT_NE(setup, nullptr);
+                auto* shortcut = find(".layout-options .setting-help");
+                auto* footer = find(".settings-footer");
+                ASSERT_NE(shortcut, nullptr);
+                ASSERT_NE(footer, nullptr);
+                EXPECT_NE(shortcut->GetInnerRML().find(SettingsPages::OverlayBindings(Config::Read())), std::string::npos);
+                EXPECT_LE(shortcut->GetAbsoluteTop() + shortcut->GetOffsetHeight(), footer->GetAbsoluteTop());
+                EXPECT_GE(help->GetClientWidth(), setup->GetClientWidth() * 0.95f);
+                EXPECT_LE(help->GetOffsetHeight(), help->GetComputedValues().line_height().value * 2 + 1);
+                EXPECT_LE(help->GetAbsoluteTop() + help->GetOffsetHeight(), action->GetAbsoluteTop());
+                EXPECT_LE(action->GetAbsoluteTop() + action->GetOffsetHeight(), setup->GetAbsoluteTop());
+            };
+            checkFirstMatch();
             capture("first-match-checklist.png");
+            controller.Resize(800, 600, 1.25f);
+            controller.Update(Config::Read(), true);
+            checkFirstMatch();
+            capture("first-match-compact.png");
+            controller.Resize(width, height, 1.0f);
             Config::Update([](ConfigData& c) { c.onboarding_checklist_pending = false; }, false);
             controller.Update(Config::Read(), true);
             settings(0, "[data-setting='display_mode']", "settings-essentials.png");
+            const auto checkPreview = [&] {
+                auto* map = find(".settings-page .layout-map");
+                auto* nav = find(".settings-window .settings-nav");
+                ASSERT_NE(map, nullptr);
+                ASSERT_NE(nav, nullptr);
+                EXPECT_LE(nav->GetScrollHeight(), nav->GetClientHeight() + 1);
+                Rml::ElementList stacks;
+                map->QuerySelectorAll(stacks, ".layout-stack");
+                ASSERT_FALSE(stacks.empty());
+                for (auto* stack : stacks) {
+                    EXPECT_LE(stack->GetAbsoluteTop() + stack->GetOffsetHeight(), map->GetAbsoluteTop() + map->GetOffsetHeight() + 1);
+                    EXPECT_LE(stack->GetAbsoluteLeft() + stack->GetOffsetWidth(), map->GetAbsoluteLeft() + map->GetOffsetWidth() + 1);
+                }
+            };
+            checkPreview();
+            const auto identify = [&](const char* name, const char* id, const char* label) {
+                auto* card = find((".layout-map [data-card='" + std::string(id) + "']").c_str());
+                ASSERT_NE(card, nullptr);
+                const auto center = card->GetAbsoluteOffset() + card->GetBox().GetSize() * 0.5f;
+                context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+                controller.Update(Config::Read(), false);
+                controller.Render();
+                auto* tip = card->QuerySelector(".tooltip-bubble");
+                ASSERT_NE(tip, nullptr);
+                ASSERT_TRUE(tip->IsVisible(true));
+                EXPECT_NE(tip->GetInnerRML().find(label), std::string::npos);
+                auto* window = find(".settings-window");
+                ASSERT_NE(window, nullptr);
+                EXPECT_GE(tip->GetAbsoluteLeft(), window->GetAbsoluteLeft());
+                EXPECT_LE(tip->GetAbsoluteLeft() + tip->GetOffsetWidth(), card->GetAbsoluteLeft());
+                EXPECT_LE(tip->GetScrollWidth(), tip->GetClientWidth() + 1);
+                EXPECT_LE(tip->GetAbsoluteTop() + tip->GetOffsetHeight(), find(".layout-caption")->GetAbsoluteTop());
+                capture(name);
+                context->ProcessMouseMove(0, 0, 0);
+                controller.Render();
+                EXPECT_FALSE(tip->IsVisible(true));
+            };
+            identify("settings-identify-card.png", "live-roster", "Roster");
+            identify("settings-identify-edge.png", "previous-games", "Previous Games");
+            const auto custom = Config::Read();
+            for (const auto& choice : LayoutPresets::kChoices) {
+                if (std::string_view(choice.key) == "custom") continue;
+                SCOPED_TRACE(choice.key);
+                Config::Update([&](ConfigData& c) { EXPECT_TRUE(LayoutPresets::Apply(c, choice.key, static_cast<float>(width), static_cast<float>(height))); }, false);
+                controller.Update(Config::Read(), true);
+                checkPreview();
+                capture(("settings-preset-" + std::string(choice.key) + ".png").c_str());
+            }
+            Config::Update([&](ConfigData& c) {
+                c = custom;
+                c.second_monitor_mode = true;
+            },
+                           false);
+            controller.Update(Config::Read(), true);
+            ASSERT_NE(find(".settings-page .layout-map.desk .layout-block"), nullptr);
+            ASSERT_NE(find(".settings-page [data-action='dashboard-edit']"), nullptr);
+            checkPreview();
+            capture("settings-dashboard-home.png");
+            identify("settings-dashboard-identify.png", "live-roster", "Roster");
+            Config::Update([](ConfigData& c) { c.second_monitor_mode = false; }, false);
+            controller.Update(Config::Read(), true);
+            auto* more = find("[data-action='settings-more']");
+            ASSERT_NE(more, nullptr);
+            more->Click();
+            ASSERT_NE(find("[data-setting='run_on_startup']"), nullptr);
+            capture("settings-more.png");
             settings(2, "[data-setting='ui_scale']", "settings-appearance.png");
             auto* apply = find("[data-action='theme-apply']");
             EXPECT_TRUE(!apply || !apply->IsVisible(true));
@@ -392,13 +481,41 @@ TEST(UiCapture, EmitGuideScreenshots) {
             settings(8, "[data-setting='graph_default_lifetime']", "rank-settings.png");
             settings(9, "[data-setting='auto_save_replays']", "replay-settings.png");
             settings(6, "[data-action='toggle-card-details']", "card-settings.png");
+            find("[data-action='toggle-card-details']")->Click();
+            ASSERT_NE(find("[data-setting^='widget_enabled:']"), nullptr);
+            capture("card-editor.png");
+            auto* cardSearch = find(".settings-search");
+            ASSERT_NE(cardSearch, nullptr);
+            ASSERT_TRUE(cardSearch->Focus());
+            for (char ch : std::string("demolition"))
+                controller.ProcessWindowMessage(nullptr, WM_CHAR, ch, 0);
+            ASSERT_NE(find(".settings-nav [data-card='demos']"), nullptr);
+            capture("settings-find-card.png");
+            ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_RETURN, 0));
+            auto* timing = find("[data-setting='widget_vis_mode:demos']");
+            ASSERT_NE(timing, nullptr);
+            EXPECT_EQ(context->GetFocusElement(), timing);
+            capture("settings-edit-card.png");
             settings(3, "[data-action='capture-bind']", "controls.png");
             settings(7, "[data-setting='reset_session_on_close']", "sessions.png");
             settings(0, "[data-setting='display_mode']", "display-mode.png");
-            if (auto* fewer = find(".settings-nav.expanded [data-action='settings-more']")) fewer->Click();
             controller.Resize(800, 600, 1.25f);
             controller.Update(Config::Read(), true);
+            checkPreview();
             capture("settings-compact.png");
+            identify("settings-compact-identify.png", "lobby-ranks", "Lobby Ranks");
+            auto* input = find(".settings-search");
+            ASSERT_NE(input, nullptr);
+            ASSERT_TRUE(input->Focus());
+            for (char ch : std::string("font"))
+                controller.ProcessWindowMessage(nullptr, WM_CHAR, ch, 0);
+            ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_DOWN, 0));
+            ASSERT_NE(find(".settings-nav button.active"), nullptr);
+            capture("settings-search.png");
+            ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+            find("[data-action='settings-more']")->Click();
+            ASSERT_NE(find(".settings-directory"), nullptr);
+            capture("settings-compact-more.png");
             settings(2, "[data-setting='ui_scale']", "appearance-compact.png");
             auto* light = find("[data-theme-id='light']");
             ASSERT_NE(light, nullptr);
@@ -529,8 +646,15 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         snap.myPrimaryId = live->myPrimaryId;
         snap.roster = live->roster;
         constexpr int ratings[] = {1258, 1248, 1260, 1250};
-        snap.roster.at(snap.myPrimaryId).mmr = ratings[i];
-        if (captureCards) snap.roster.at(snap.myPrimaryId).playlists["2v2"] = ratings[i];
+        auto& player = snap.roster.at(snap.myPrimaryId);
+        player.mmr = player.playlists["2v2"] = ratings[i];
+        constexpr int goals[] = {1, 0, 3, 2};
+        constexpr int assists[] = {1, 2, 0, 1};
+        player.goals = goals[i];
+        player.assists = assists[i];
+        player.saves = i;
+        player.shots = goals[i] + 2;
+        snap.roster.at("Epic|mate_01").goals = snap.score[0] - player.goals;
         if (!native && !captureCards && review != ReviewCapture::Empty) snap.analytics = CaptureBoostMapAnalytics(snap.myPrimaryId);
         if (i == 3 && (review == ReviewCapture::Active || review == ReviewCapture::Preview)) {
             auto& a = *snap.analytics;
@@ -1361,11 +1485,23 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             EXPECT_NE(details.find("5.0 m closer together"), std::string::npos);
             EXPECT_NE(details.find("Both groups had the same win rate"), std::string::npos);
             EXPECT_EQ(details.find("treat the gap"), std::string::npos);
+        } else {
+            EXPECT_EQ(details.find("+0.0 pp"), std::string::npos);
+            EXPECT_EQ(details.find("+0.00"), std::string::npos);
         }
         EXPECT_NE(details.find("Time as first man"), std::string::npos);
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         controller.Update(config, false);
+        EXPECT_EQ(find("#pro-body .party-method"), nullptr);
         capture("duo-expanded");
+        click("#pro-body [data-section='party-method']");
+        auto* method = find("#pro-body .party-method");
+        ASSERT_NE(method, nullptr);
+        EXPECT_NE(method->GetInnerRML().find("95% intervals"), std::string::npos);
+        EXPECT_NE(method->GetInnerRML().find("100 MMR"), std::string::npos);
+        capture("duo-method");
+        click("#pro-body [data-section='party-method']");
+        EXPECT_EQ(find("#pro-body .party-method"), nullptr);
         if (entitlement.IsPro()) {
             click("#pro-body [data-action='pro-party-history']");
             ASSERT_TRUE(WaitForTestCondition([&] { return find(".history-row[data-match-id='211']") != nullptr; }));
