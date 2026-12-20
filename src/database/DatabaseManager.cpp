@@ -183,6 +183,12 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         return false;
     }
     repository::Migrations::RepairArenaNames(m_db);
+    try {
+        sqlite::Statement recorded(m_db, "SELECT 1 FROM Settings WHERE key = 'local_match_recorded';");
+        m_recordedMatch.store(recorded.Step(), std::memory_order_relaxed);
+    } catch (const sqlite::SqliteError& e) {
+        std::cerr << "[Database] Failed to read first match status: " << e.what() << "\n";
+    }
 
     if (repository::SessionRepository::HasUnlinkedMatches(m_db) ||
         repository::SessionRepository::HasUnversionedBackfills(m_db)) {
@@ -197,6 +203,16 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     }
 
     return true;
+}
+
+void DatabaseManager::MarkRecordedMatchOnWriter() {
+    if (HasRecordedMatch()) return;
+    try {
+        m_db.Execute("INSERT OR IGNORE INTO Settings (key, value) VALUES ('local_match_recorded', '1');");
+    } catch (const sqlite::SqliteError& e) {
+        std::cerr << "[Database] Failed to save first match status: " << e.what() << "\n";
+    }
+    m_recordedMatch.store(true, std::memory_order_relaxed);
 }
 
 void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill) {
@@ -231,7 +247,9 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             m_insights.InvalidateAll();
             m_matchPage.InvalidateAll();
         }
-        needsBackfill = backfill && ((outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed);
+        const bool recorded = (outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed;
+        if (recorded) MarkRecordedMatchOnWriter();
+        needsBackfill = backfill && recorded;
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             m_seasonSummaries.InvalidateAll();
             m_recentMatches.InvalidateAll();
@@ -287,6 +305,7 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
     auto lock = LockWriter();
     if (!m_db.IsOpen() || !repository::MatchRepository::ApplyRatingSpan(m_db, span)) return false;
     if (std::any_of(span.begin(), span.end(), [](const auto& write) { return write.confirmedWin.has_value(); })) {
+        MarkRecordedMatchOnWriter();
         m_accountStats.InvalidateAll();
         m_matchPage.InvalidateAll();
         m_recentMatches.InvalidateAll();

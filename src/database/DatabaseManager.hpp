@@ -21,6 +21,7 @@ class SummaryService;
 #include "core/accounts/PlayerNotes.hpp"
 #include "core/accounts/PlayerScout.hpp"
 #include "database/sqlite/Connection.hpp"
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -96,6 +97,10 @@ class DatabaseManager {
         return m_initializationError;
     }
 
+    // A committed local result, independent of imported history and subsequent deletion.
+    bool HasRecordedMatch() const noexcept {
+        return m_recordedMatch.load(std::memory_order_relaxed);
+    }
     void SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
     void AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill = SessionBackfillContext{});
     // Runs on the database queue after any match saves already queued.
@@ -283,6 +288,7 @@ class DatabaseManager {
 
     int64_t SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill);
     bool DeleteHistoryOnWriter(std::string& error);
+    void MarkRecordedMatchOnWriter();
     void InvalidateHistoryStats();
     void InvalidateSessionInsights(const SessionRecap& recap);
 
@@ -291,6 +297,7 @@ class DatabaseManager {
     std::string m_dbPath;
     std::string m_initializationError;
     std::mutex m_writeMutex;
+    std::atomic<bool> m_recordedMatch{false};
 
     database::AcceptedHistoryOverlay m_historyOverlay;
 
