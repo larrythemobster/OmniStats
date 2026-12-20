@@ -135,6 +135,20 @@ namespace {
         EXPECT_EQ(BuildMatchCardJson(detail)["mmr"], nlohmann::json({{"b", 1200}}));
     }
 
+    TEST(MatchCardUrlTest, ForfeitsKeepTheRecordedLossEvenWhenTiedOrAhead) {
+        MatchDetail detail;
+        detail.found = true;
+        detail.win = false;
+        detail.theirScore = 1;
+        for (int goals : {1, 2}) {
+            detail.ourScore = goals;
+            const auto card = ParseMatchCardUrl(BuildMatchCardUrl(detail));
+            ASSERT_TRUE(card);
+            EXPECT_EQ(card->at("res"), "L");
+            EXPECT_EQ(card->at("sc"), nlohmann::json::array({goals, 1}));
+        }
+    }
+
     TEST(MatchCardUrlTest, ParseInvalidUrl) {
         EXPECT_FALSE(ParseMatchCardUrl("").has_value());
         EXPECT_FALSE(ParseMatchCardUrl("https://omnistats.org/card").has_value());

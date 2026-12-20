@@ -79,13 +79,7 @@ namespace OmniStats::MatchCard {
         nlohmann::json j = nlohmann::json::object();
         j["v"] = 1;
 
-        if (detail.ourScore > detail.theirScore) {
-            j["res"] = "W";
-        } else if (detail.ourScore < detail.theirScore) {
-            j["res"] = "L";
-        } else {
-            j["res"] = detail.win ? "W" : "D";
-        }
+        j["res"] = detail.win ? "W" : "L";
 
         j["sc"] = nlohmann::json::array({detail.ourScore, detail.theirScore});
 
