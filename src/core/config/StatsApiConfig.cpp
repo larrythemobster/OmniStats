@@ -379,6 +379,11 @@ namespace StatsApiConfig {
         return "";
     }
 
+    std::string ResolveConfigPath(const std::string& savedPath) {
+        if (!savedPath.empty() && PathExists(StatsApiIni::EffectiveConfigPath(savedPath))) return savedPath;
+        return DetectConfigPath();
+    }
+
     CheckResult VerifyConfig(const std::string& requestedPath, int expectedPort) {
         CheckResult result;
         result.expectedPort = expectedPort;

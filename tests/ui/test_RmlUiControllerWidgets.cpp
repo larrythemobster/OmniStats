@@ -1050,7 +1050,7 @@ TEST(RmlLiveModelTest, RefreshTracksStatisticsAndFormattingOptions) {
     initial.currentMatch.maxImpactForce = 1000.0f;
     initial.currentMatch.demosSelf = 2;
     auto publish = [&](const LiveMatchSnapshot& snapshot) {
-        return model.Refresh(std::make_shared<const LiveMatchSnapshot>(snapshot), config);
+        return model.Refresh(std::make_shared<const LiveMatchSnapshot>(snapshot), config, StatsApiConfig::Connection::Receiving);
     };
     EXPECT_TRUE(publish(initial));
     EXPECT_EQ(model.Values().match_stats.last_goal_speed.you, "143 kph");
@@ -1080,4 +1080,9 @@ TEST(RmlLiveModelTest, RefreshTracksStatisticsAndFormattingOptions) {
     EXPECT_TRUE(publish(initial));
     EXPECT_EQ(model.Values().dashboard_status, "WAITING IN LOBBY");
     EXPECT_FALSE(publish(initial));
+    auto idle = std::make_shared<const LiveMatchSnapshot>(initial);
+    EXPECT_TRUE(model.Refresh(idle, config, StatsApiConfig::Connection::Disconnected));
+    EXPECT_EQ(model.Values().dashboard_status, "DISCONNECTED");
+    EXPECT_TRUE(model.Refresh(idle, config, StatsApiConfig::Connection::WaitingForData));
+    EXPECT_EQ(model.Values().dashboard_status, "WAITING FOR DATA");
 }

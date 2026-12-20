@@ -339,10 +339,7 @@ namespace SupportBundle {
 
         out << "[Rocket League Connection]\n";
         const ConfigData conf = Config::Read();
-        std::string statsPath = conf.rocket_league_stats_api_config_path;
-        if (statsPath.empty()) {
-            statsPath = StatsApiConfig::DetectConfigPath();
-        }
+        const auto statsPath = StatsApiConfig::ResolveConfigPath(conf.rocket_league_stats_api_config_path);
         const auto statsCheck = StatsApiConfig::VerifyConfig(statsPath, conf.port);
         out << "Configuration: " << StatsApiConfig::GetStatusMessage(statsCheck.status) << "\n";
         out << "Config file: " << (statsCheck.path.empty() ? "(none)" : std::filesystem::path(statsCheck.path).filename().string()) << "\n";

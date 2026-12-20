@@ -29,7 +29,7 @@ class OnboardingView {
     }
     void SetStep(int step);
     void Refresh(const ConfigData& config, const StatsApiConfig::CheckResult& statsApi, bool statsApiChecked,
-                 bool statsApiConnected, bool accountDetected, const AccountStatusSnapshot& account = {});
+                 StatsApiConfig::Connection connection, bool accountDetected, const AccountStatusSnapshot& account = {});
 
     void ToggleFallback();
     void SetShowFallback(bool show);
@@ -61,6 +61,7 @@ class OnboardingView {
     bool m_omninetAvailable = true;
     int m_totalSteps = 5;
     Rml::String m_identityHint;
+    Rml::String m_shortcuts;
     bool m_accountSignedIn = false;
     bool m_accountAwaiting = false;
     bool m_accountMigrating = false;

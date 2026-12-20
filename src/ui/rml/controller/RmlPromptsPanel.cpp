@@ -105,8 +105,8 @@ void RmlUiController::RebuildPromptRoot() {
         body = "Approve the Windows permission prompt to continue. It may be behind other windows.";
         break;
     case StatsApiPrompt::Repaired:
-        title = "Live match data is on";
-        body = result.rlRunning ? "Restart Rocket League so it picks up the change." : "OmniStats will see your next match.";
+        title = "Stats API configured";
+        body = result.rlRunning ? "Restart Rocket League so it picks up the change." : "Start Rocket League to connect.";
         actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Done", "primary");
         break;
     case StatsApiPrompt::Failed:

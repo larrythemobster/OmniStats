@@ -31,19 +31,29 @@ void StatsClient::Stop() {
 }
 
 void StatsClient::RunLoop() {
+    using Connection = StatsApiConfig::Connection;
     bool errorLogged = false;
     while (m_isRunning) {
+        bool received = false;
         try {
-            m_parser.ConnectAndRead([this](const std::string& line) {
+            m_parser.ConnectAndRead([this, &received](const std::string& line) {
                 if (m_recorder) m_recorder->Record(line);
                 try {
-                    if (auto event = TelemetryEvents::ParseWireLine(line)) m_mailbox->Post(std::move(*event));
+                    if (auto event = TelemetryEvents::ParseWireLine(line)) {
+                        if (!received) {
+                            m_status->statsApiConnection.store(Connection::Receiving, std::memory_order_relaxed);
+                            received = true;
+                        }
+                        m_mailbox->Post(std::move(*event));
+                    }
                 } catch (const std::exception& e) {
                     std::cout << "[StatsClient] Error processing line: " << e.what() << "\n";
-                } }, [this] { m_status->statsApiConnected.store(true, std::memory_order_relaxed); });
-            errorLogged = false;
+                } }, [this, &errorLogged] {
+                errorLogged = false;
+                m_status->statsApiConnection.store(Connection::WaitingForData, std::memory_order_relaxed); });
+            m_status->statsApiConnection.store(Connection::Disconnected, std::memory_order_relaxed);
         } catch (const std::exception& e) {
-            m_status->statsApiConnected.store(false, std::memory_order_relaxed);
+            m_status->statsApiConnection.store(Connection::Disconnected, std::memory_order_relaxed);
             if (!m_isRunning) break;
             if (!errorLogged) {
                 std::cout << "[StatsClient] Connection error: " << e.what() << " (Suppressing further errors until connected)\n";

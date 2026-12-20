@@ -15,6 +15,10 @@ namespace StatsApiConfig {
         WriteError
     };
 
+    enum class Connection { Disconnected,
+                            WaitingForData,
+                            Receiving };
+
     struct CheckResult {
         Status status = Status::NotFound;
         std::string path;
@@ -23,10 +27,16 @@ namespace StatsApiConfig {
         int actualPort = 0;
         float packetSendRate = 0.0f;
         bool rlRunning = false;
+
+        bool CanRepair() const {
+            return !path.empty() && (status == Status::DisabledPacketSendRate || status == Status::WrongPacketSendRate ||
+                                     status == Status::MissingPacketSendRate || status == Status::MissingPort || status == Status::WrongPort);
+        }
     };
 
     std::string GetStatusMessage(Status status);
     std::string DetectConfigPath();
+    std::string ResolveConfigPath(const std::string& savedPath);
     std::string DetectConfigPathFromRunningProcess();
     std::string FindConfigPathFromExecutable(const std::filesystem::path& exePath);
     std::string FindConfigPathInLegendaryInstalled(const std::filesystem::path& installedJson);

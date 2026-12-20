@@ -42,15 +42,15 @@ void RmlUiController::FinishOnboarding() {
 void RmlUiController::RefreshOnboarding() {
     StatsApiConfig::CheckResult result;
     bool checked = false;
-    bool connected = false;
+    auto connection = StatsApiConfig::Connection::Disconnected;
     if (m_state) {
         std::lock_guard lock(m_state->status->statsApiMutex);
         result = m_state->status->statsApiResult;
         checked = m_state->status->statsApiChecked.load();
-        connected = m_state->status->statsApiConnected.load(std::memory_order_relaxed);
+        connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
     }
-    m_lastStatsApiConnected = connected;
-    m_onboarding.model.Refresh(m_config, result, checked, connected, !m_snap.myPrimaryId.empty(), m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{});
+    m_onboardingConnection = connection;
+    m_onboarding.model.Refresh(m_config, result, checked, connection, !m_snap.myPrimaryId.empty(), m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{});
 
     // The account list changes with the live roster, so it is rendered with
     // the same select helper as Settings instead of a bound option list.

@@ -126,7 +126,7 @@ namespace {
     }
 }
 
-LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config) {
+LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config, StatsApiConfig::Connection connection) {
     const auto& match = snapshot.currentMatch;
     const auto& session = snapshot.sessionTotals;
     const int ratingChange = static_cast<int>(std::lround(session.totalMmrChange));
@@ -166,9 +166,11 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
     v.demo_session_tone = KdTone(demos.demos, demos.demoed);
 
     v.roster_arena = snapshot.arenaName.empty() ? (snapshot.inMatch ? "Active match" : "No active match connected") : snapshot.arenaName;
-    v.dashboard_status = !snapshot.inMatch            ? "WAITING IN LOBBY"
-                         : snapshot.arenaName.empty() ? "ACTIVE MATCH"
-                                                      : "ACTIVE MATCH · " + snapshot.arenaName;
+    v.dashboard_status = connection == StatsApiConfig::Connection::Disconnected     ? "DISCONNECTED"
+                         : connection == StatsApiConfig::Connection::WaitingForData ? "WAITING FOR DATA"
+                         : !snapshot.inMatch                                        ? "WAITING IN LOBBY"
+                         : snapshot.arenaName.empty()                               ? "ACTIVE MATCH"
+                                                                                    : "ACTIVE MATCH · " + snapshot.arenaName;
     return v;
 }
 
@@ -324,10 +326,11 @@ bool RmlLiveModel::SetOverlayExpanded(bool expanded) {
     return true;
 }
 
-bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config) {
+bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config, StatsApiConfig::Connection connection) {
     const bool crossbarSpeed = config.crossbar_display_mode == "speed";
     const auto& next = *snapshot;
     const bool unchanged = m_lastInput &&
+                           m_lastConnection == connection &&
                            m_lastImperial == config.imperial_units &&
                            m_lastCrossbarSpeed == crossbarSpeed &&
                            m_lastInput->currentMatch == next.currentMatch &&
@@ -344,7 +347,8 @@ bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, co
 
     m_lastImperial = config.imperial_units;
     m_lastCrossbarSpeed = crossbarSpeed;
-    return SetValues(ComputeLiveValues(*m_lastInput, config));
+    m_lastConnection = connection;
+    return SetValues(ComputeLiveValues(*m_lastInput, config, connection));
 }
 
 Rml::String RmlLiveModel::GamemodeBreakdownViewModel::Row::Percent() {

@@ -43,6 +43,19 @@ TEST_F(StatsApiConfigTest, VerifyValidConfig) {
     EXPECT_EQ(res.actualPort, 49123);
 }
 
+TEST_F(StatsApiConfigTest, MissingSavedConfigUsesEffectiveOverrideAndNeverOffersToRepairMissingFiles) {
+    const auto overridePath = tempDir / "TAStatsAPI.ini";
+    std::ofstream(overridePath) << "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=30\nPort=49123\n";
+    const auto path = StatsApiConfig::ResolveConfigPath(testFilePath.string());
+    const auto verified = StatsApiConfig::VerifyConfig(path, 49123);
+    EXPECT_EQ(verified.path, overridePath.string());
+    EXPECT_EQ(verified.status, StatsApiConfig::Status::Valid);
+    std::filesystem::remove(overridePath);
+    const auto missing = StatsApiConfig::VerifyConfig(testFilePath.string(), 49123);
+    EXPECT_EQ(missing.status, StatsApiConfig::Status::NotFound);
+    EXPECT_FALSE(missing.CanRepair());
+}
+
 TEST_F(StatsApiConfigTest, LegendaryInstalledResolvesRocketLeagueOnly) {
     const auto rlRoot = tempDir / "Heroic" / "rocketleague";
     const auto otherRoot = tempDir / "Heroic" / "other";

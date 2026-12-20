@@ -27,7 +27,7 @@ struct UiStatus {
     StatsApiConfig::CheckResult statsApiResult;
     std::atomic<bool> statsApiChecked{false};
     bool statsApiAutoRepairAttempted = false;
-    std::atomic<bool> statsApiConnected{false};
+    std::atomic<StatsApiConfig::Connection> statsApiConnection{StatsApiConfig::Connection::Disconnected};
 
     std::atomic<int> streamingServerState{0};
     mutable std::mutex streamingMutex;

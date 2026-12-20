@@ -2,6 +2,7 @@
 
 #include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
+#include "ui/window/KeyNames.hpp"
 #include <RmlUi/Core/Context.h>
 
 #include <algorithm>
@@ -61,6 +62,7 @@ bool OnboardingView::Create(Rml::Context* context) {
     constructor.Bind("crash_reports", &m_crashReports);
     constructor.Bind("auto_updates", &m_autoUpdates);
     constructor.Bind("identity_hint", &m_identityHint);
+    constructor.Bind("shortcuts", &m_shortcuts);
     constructor.Bind("account_signed_in", &m_accountSignedIn);
     constructor.Bind("account_awaiting", &m_accountAwaiting);
     constructor.Bind("account_migrating", &m_accountMigrating);
@@ -111,23 +113,30 @@ void OnboardingView::SetShowFallback(bool show) {
 }
 
 void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::CheckResult& statsApi, bool statsApiChecked,
-                             bool statsApiConnected, bool accountDetected, const AccountStatusSnapshot& account) {
+                             StatsApiConfig::Connection connection, bool accountDetected, const AccountStatusSnapshot& account) {
+    using Connection = StatsApiConfig::Connection;
     const bool ok = statsApiChecked && statsApi.status == StatsApiConfig::Status::Valid;
     Set(m_statsOk, ok, "stats_ok");
-    const char* okStatus = statsApiConnected    ? "Stats API is on. You're connected."
-                           : statsApi.rlRunning ? "Stats API is on. Waiting for Rocket League to connect."
-                                                : "Stats API is on. Start Rocket League and OmniStats will connect.";
+    const char* okStatus = connection == Connection::Receiving        ? "Receiving Rocket League data."
+                           : connection == Connection::WaitingForData ? "Connected. Waiting for the first game event."
+                           : statsApi.rlRunning                       ? "Configured, but Rocket League hasn't connected."
+                                                                      : "Configured. Start Rocket League to connect.";
     Set(m_statsStatus, Rml::String(!statsApiChecked ? "Checking the Stats API config..." : ok ? okStatus
                                                                                               : StatsApiConfig::GetStatusMessage(statsApi.status)),
         "stats_status");
     Set(m_statsPath, Rml::String(statsApi.path.empty() ? "Stats API config file not found" : statsApi.path), "stats_path");
     const char* notFoundHelp = "Couldn't find Rocket League automatically. Start the game and click Check again, or choose DefaultStatsAPI.ini from your Rocket League folder under TAGame\\Config.";
-    Set(m_statsMessage, Rml::String(ok ? "" : statsApi.path.empty() ? notFoundHelp
-                                                                    : statsApi.message),
+    Set(m_statsMessage, Rml::String(ok ? "" : statsApi.status == StatsApiConfig::Status::NotFound ? notFoundHelp
+                                                                                                  : statsApi.message),
         "stats_message");
-    Set(m_statsCanFix, !ok && !statsApi.path.empty(), "stats_can_fix");
-    // Rocket League reads the config only at startup, so a running game needs a restart after any fix.
-    Set(m_showRestartHint, statsApi.rlRunning && !statsApiConnected, "show_restart_hint");
+    Set(m_statsCanFix, statsApi.CanRepair(), "stats_can_fix");
+    Set(m_showRestartHint, statsApi.rlRunning && connection != Connection::Receiving, "show_restart_hint");
+    std::string shortcuts = "OmniStats stays in the system tray. Open Settings there";
+    if (config.key_menu > 0) shortcuts += " or press " + GetKeyDisplayName(config.key_menu);
+    shortcuts += ".";
+    if (!config.second_monitor_mode && config.key_overlay > 0)
+        shortcuts += " Hold " + GetKeyDisplayName(config.key_overlay) + " in a match to see the overlay.";
+    Set(m_shortcuts, std::move(shortcuts), "shortcuts");
 
     Set(m_consentRequired, !Config::HasCurrentConsent(config), "consent_required");
     Set(m_secondMonitor, config.second_monitor_mode, "second_monitor");

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../TestWait.hpp"
 #include "../SessionTestState.hpp"
 #include "network/api/StatsClient.hpp"
 #include "core/session/SessionCore.hpp"
@@ -117,8 +118,10 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     asio::ip::tcp::socket peer(io);
     static constexpr std::string_view wire =
         "{\"Event\":\"MatchEnded\",\"Data\":{\"MatchGuid\":\"test_guid\",\"WinnerTeamNum\":0}}\n";
+    std::promise<void> sendMatch;
+    auto matchReady = sendMatch.get_future();
     acceptor.async_accept(peer, [&](const asio::error_code& error) {
-        if (!error) asio::write(peer, asio::buffer(wire));
+        if (!error && matchReady.wait_for(3s) == std::future_status::ready) asio::write(peer, asio::buffer(wire));
     });
     std::jthread server([&] { io.run(); });
     const auto backup = Config::Read();
@@ -132,8 +135,13 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     discord->onPush = [&] { pushed.set_value(); };
     core.Start();
     client.Start();
+    using Connection = StatsApiConfig::Connection;
+    EXPECT_TRUE(WaitForTestCondition([&] { return state->status->statsApiConnection == Connection::WaitingForData; }));
+    sendMatch.set_value();
     EXPECT_EQ(completed.wait_for(2s), std::future_status::ready);
+    EXPECT_EQ(state->status->statsApiConnection.load(), Connection::Receiving);
     client.Stop();
+    EXPECT_EQ(state->status->statsApiConnection.load(), Connection::Disconnected);
     core.Stop();
     io.stop();
     Config::Update([&](ConfigData& c) { c = backup; }, false);

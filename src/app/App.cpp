@@ -76,9 +76,9 @@ int App::Run() {
     m_state->ui.showLifetimeGraph = startupConf.graph_default_lifetime;
 
     // Stats API config check
-    std::string apiPath = startupConf.rocket_league_stats_api_config_path;
-    if (apiPath.empty()) {
-        apiPath = StatsApiConfig::DetectConfigPath();
+    const auto apiPath = StatsApiConfig::ResolveConfigPath(startupConf.rocket_league_stats_api_config_path);
+    if (!startupConf.rocket_league_stats_api_config_path.empty() && apiPath != startupConf.rocket_league_stats_api_config_path && !apiPath.empty()) {
+        Config::Update([](ConfigData& c) { c.rocket_league_stats_api_config_path.clear(); });
     }
     StatsApiConfig::CheckResult checkRes = StatsApiConfig::VerifyConfig(apiPath, startupConf.port);
     {

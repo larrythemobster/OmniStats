@@ -595,7 +595,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         }
     }
     if (m_onboarding.IsVisible() && m_state &&
-        m_state->status->statsApiConnected.load(std::memory_order_relaxed) != m_lastStatsApiConnected) {
+        m_state->status->statsApiConnection.load(std::memory_order_relaxed) != m_onboardingConnection) {
         RefreshOnboarding();
     }
     // Do not replace DOM while a pointer target is active, but keep safe leaf
@@ -773,6 +773,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                 HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastRawControllerButtonPressed.load())));
             }
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiChecked.load(std::memory_order_relaxed)));
+            if (m_settingsPage == SettingsPage::Troubleshooting)
+                HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiConnection.load(std::memory_order_relaxed)));
             if (updateAvailable) {
                 std::lock_guard lock(m_state->status->updateMutex);
                 HashAppend(settingsHash, m_state->status->updateAvailableVersion);
@@ -882,8 +884,10 @@ void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStruct
         if (rankChanged || previousGamesChanged || streaksChanged) m_renderDirty = true;
     }
 
-    if (rebuiltMainStructure || m_lastLeafGameVersion != m_lastGameVersion) {
-        if (m_liveModel.Refresh(m_snap.live, m_config)) m_renderDirty = true;
+    const auto connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
+    if (rebuiltMainStructure || m_lastLeafGameVersion != m_lastGameVersion || connection != m_dashboardConnection) {
+        m_dashboardConnection = connection;
+        if (m_liveModel.Refresh(m_snap.live, m_config, connection)) m_renderDirty = true;
         m_lastLeafGameVersion = m_lastGameVersion;
     }
 }
@@ -1048,7 +1052,7 @@ void RmlUiController::RefreshTournaments(bool force) {
         m_lastTournamentWinAt = 0;
         m_tournamentAdvancedSlot = 0;
     }
-    m_tournamentReminder.Observe(now, m_state && !m_tournamentPlayer.empty() && m_state->status->statsApiConnected.load(std::memory_order_relaxed), officialMatch,
+    m_tournamentReminder.Observe(now, m_state && !m_tournamentPlayer.empty() && m_state->status->statsApiConnection.load(std::memory_order_relaxed) != StatsApiConfig::Connection::Disconnected, officialMatch,
                                  officialMatch ? std::string_view(live->matchGuid) : std::string_view{});
     if (officialMatch && live->matchFinalized && live->localPlayerWasActive &&
         (live->matchSummaryMyTeam == 0 || live->matchSummaryMyTeam == 1) &&
@@ -1203,13 +1207,16 @@ void RmlUiController::DeleteLocalHistory() {
 bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
     if (!m_state) return false;
     std::string path;
-    if (action != StatsApiAction::Automatic) {
-        path = m_config.rocket_league_stats_api_config_path;
-        if (path.empty()) path = StatsApiConfig::DetectConfigPath();
-    }
-    if (path.empty()) {
+    if (action == StatsApiAction::Check) {
+        path = StatsApiConfig::ResolveConfigPath(m_config.rocket_league_stats_api_config_path);
+        if (!path.empty() && !m_config.rocket_league_stats_api_config_path.empty() && path != m_config.rocket_league_stats_api_config_path) {
+            Config::Update([](ConfigData& c) { c.rocket_league_stats_api_config_path.clear(); });
+            m_config = Config::Read();
+        }
+    } else {
         std::lock_guard lock(m_state->status->statsApiMutex);
         path = m_state->status->statsApiResult.path;
+        if (path.empty()) path = m_config.rocket_league_stats_api_config_path;
     }
     if (action != StatsApiAction::Check && !path.empty()) {
         const bool remember = action == StatsApiAction::Setup && m_rememberStatsApiRepair;
@@ -1217,10 +1224,8 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
         const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
             using Status = StatsApiConfig::Status;
             auto result = StatsApiConfig::VerifyConfig(path, port);
-            const bool repairable = result.status == Status::DisabledPacketSendRate || result.status == Status::WrongPacketSendRate ||
-                                    result.status == Status::MissingPacketSendRate || result.status == Status::MissingPort || result.status == Status::WrongPort;
             bool repaired = false;
-            if (repairable && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
+            if (result.CanRepair() && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
                 repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(result.path, port, stop);
                 result = StatsApiConfig::VerifyConfig(path, port);
                 if (result.status != Status::Valid)
@@ -1256,8 +1261,8 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
                 if (m_state->ui.showMenu) RebuildSettings();
                 if (m_onboarding.IsVisible()) RefreshOnboarding();
                 if (m_statsApiPrompt == StatsApiPrompt::Repairing) {
-                    SetStatsApiPrompt(result.status == StatsApiConfig::Status::Valid ? StatsApiPrompt::Repaired
-                                                                                     : StatsApiPrompt::Failed);
+                    SetStatsApiPrompt(valid ? StatsApiPrompt::Repaired : result.CanRepair() ? StatsApiPrompt::Failed
+                                                                                            : StatsApiPrompt::NotFound);
                 }
             };
         });

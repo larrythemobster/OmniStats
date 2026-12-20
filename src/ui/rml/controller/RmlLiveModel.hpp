@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/config/Config.hpp"
+#include "core/config/StatsApiConfig.hpp"
 #include "core/game/StatsScope.hpp"
 
 struct LiveMatchSnapshot;
@@ -67,7 +68,8 @@ struct LiveValues {
     int demo_session_tone = 0;
 };
 
-LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config);
+LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config,
+                             StatsApiConfig::Connection connection = StatsApiConfig::Connection::Disconnected);
 
 struct OverlayCardView {
     struct Widget {
@@ -152,7 +154,7 @@ class RmlLiveModel {
     }
 
     // Returns true when any bound value changed.
-    bool Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config);
+    bool Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, const ConfigData& config, StatsApiConfig::Connection connection);
 
     bool RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, const ConfigData& config);
     bool RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
@@ -387,6 +389,7 @@ class RmlLiveModel {
     std::optional<PreviousGamesInput> m_lastPreviousGamesInput;
     std::optional<StreaksStatsInput> m_lastStreaksStatsInput;
     std::shared_ptr<const LiveMatchSnapshot> m_lastInput;
+    StatsApiConfig::Connection m_lastConnection = StatsApiConfig::Connection::Disconnected;
     bool m_lastImperial = false;
     bool m_lastCrossbarSpeed = false;
 };

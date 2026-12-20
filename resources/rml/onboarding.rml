@@ -82,7 +82,7 @@
                 <div class="row gap-md">
                     <div class="choice-card grow" data-action="onboarding-layout" data-mode="overlay" data-class-selected="!second_monitor">
                         <div class="choice-title">In-game overlay</div>
-                        <div class="setting-help">A transparent layer on top of Rocket League. Press Tab to show your roster and ranks mid-match.</div>
+                        <div class="setting-help">Show your roster and ranks over Rocket League. Use Borderless or Windowed mode in the game.</div>
                     </div>
                     <div class="choice-card grow" data-action="onboarding-layout" data-mode="dashboard" data-class-selected="second_monitor">
                         <div class="choice-title">Second-monitor dashboard</div>
@@ -200,6 +200,7 @@
                 <div class="wizard-lead">OmniStats tracks match history for your Rocket League account. Leave this on auto-detect and it picks you up in your first match.</div>
                 <div id="onboarding-identity"></div>
                 <div class="setting-help">{{identity_hint}}</div>
+                <div class="setting-help">{{shortcuts}}</div>
             </div>
 
             <div class="wizard-footer row">
