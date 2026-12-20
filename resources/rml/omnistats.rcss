@@ -851,6 +851,7 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
     flex-shrink: 0;
     padding: 9dp 16dp 9dp 0;
     border-bottom: 1dp #303030;
+    border-radius: 11dp 11dp 0 0;
     cursor: move;
 }
 .settings-identity { width: 192dp; flex-shrink: 0; padding-left: 16dp; }
@@ -898,10 +899,13 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .settings-support button { min-height: 32dp; line-height: 30dp; }
 .settings-sidebar button.active { font-weight: 700; }
 .settings-sidebar button.settings-more { margin-top: 3dp; }
-.settings-directory { margin-bottom: 14dp; padding-bottom: 6dp; border-bottom: 1dp #303030; }
-.settings-directory ~ .setting-section { margin-bottom: 14dp; }
-.settings-directory ~ .setting-section:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom-width: 0; }
-.settings-directory button.settings-destination { display: flex; align-items: center; width: 100%; min-height: 42dp; padding: 4dp 10dp; border-color: transparent; text-align: left; }
+.settings-sidebar .settings-more + .settings-nav-hint { font-size: 11dp; margin-top: 0; }
+.settings-directory { display: block; padding-bottom: 10dp; border-bottom: 1dp #303030; }
+.settings-directory ~ .setting-section { margin: 0; padding: 16dp 0 8dp; }
+.settings-directory ~ .setting-section:last-child { padding-bottom: 0; border-bottom-width: 0; }
+.settings-directory ~ .setting-section .setting-title { margin-bottom: 8dp; }
+.settings-directory ~ .setting-section .setting-row { padding: 6dp 0; }
+.settings-directory button.settings-destination { display: flex; align-items: center; width: 100%; min-height: 36dp; padding: 5dp 10dp; border-color: transparent; text-align: left; }
 .settings-destination .setting-name { width: 165dp; flex-shrink: 0; }
 .settings-destination .setting-help { margin: 0; min-width: 0; }
 .settings-destination .destination-arrow { font-size: 21dp; line-height: 1; margin-left: 10dp; }
