@@ -206,6 +206,93 @@ TEST(MatchRepositoryRating, ObservedPreRetainsSeparateRosterContext) {
     EXPECT_EQ(read->pre.evidence->rosterReceivedAtMs, 25);
 }
 
+TEST(MatchRepositoryRating, DelayedCounterKeepsEachLossOnItsOwnBoundary) {
+    DatabaseManager manager;
+    ASSERT_TRUE(manager.Initialize(":memory:"));
+    Connection db(manager.GetRawDb(), false);
+    SessionState state(kLocal);
+    SessionCore core(state);
+    const auto save = [&](int order, int mmr, int count, bool won) {
+        SideEffects terminal;
+        terminal.saveMatch = true;
+        auto& snap = terminal.saveSnapshot;
+        snap = Snapshot("game-" + std::to_string(order));
+        snap.playlistId = 11;
+        snap.ratingCapture->order = order;
+        snap.endedAtUnixMs = kReceiptTime + order * 1000;
+        snap.winnerTeam = won ? 0 : 1;
+        snap.score[0] = won ? 2 : 0;
+        auto& local = snap.roster.at(kLocal);
+        local.playlists["2v2"] = mmr;
+        local.playlistMatches["2v2"] = count;
+        local.rankVerificationSource = "ServerA";
+        local.rankReceivedAtMs = snap.endedAtUnixMs - 500;
+        terminal.postMatchMmrRefresh = PostMatchMmrRefresh{
+            .primaryId = kLocal, .matchGuid = snap.matchGuid, .playlist = "2v2", .previousMmr = mmr, .previousMatches = count, .previousMmrIsPlaylistSpecific = true, .won = won, .provisionalImmediately = order == 2, .counterScope = {"ServerA", 11}, .previousRankAtMs = local.rankReceivedAtMs, .endedAtUnixMs = snap.endedAtUnixMs};
+        const auto effects = core.PrepareEffects(std::move(terminal));
+        ASSERT_EQ(MatchRepository::SaveMatch(db, effects.saveSnapshot), MatchRepository::SaveOutcome::Inserted);
+    };
+    const auto publish = [&](int mmr, int count, int order) {
+        const auto elapsed = std::chrono::milliseconds{order * 1000 + 100};
+        const auto reply = core.Process({ProfileResult{
+                                             {.primaryId = kLocal, .reason = MMRRequestReason::Roster},
+                                             {.playlistMMRs = {{"2v2", mmr}}, .playlistMatches = {{"2v2", count}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"2v2", 11}}}},
+                                         {kStamp.steady + elapsed, kStamp.wall + elapsed}});
+        ASSERT_EQ(reply.ratingSpans.size(), 1u);
+        const auto& span = reply.ratingSpans.front();
+        ASSERT_TRUE(MatchRepository::ApplyRatingSpan(db, span));
+        EXPECT_FALSE(MatchRepository::ApplyRatingSpan(db, span));
+    };
+
+    save(1, 1213, 70, true);
+    publish(1222, 71, 1);
+    save(2, 1222, 71, false);
+    save(3, 1222, 71, false);
+    publish(1203, 73, 3);
+    save(4, 1203, 73, false);
+    publish(1194, 74, 4);
+
+    const auto graph = state.liveMatch->GetSnapshot()->sessionGraph;
+    const auto* series = graph->FindPlaylist("2v2");
+    ASSERT_NE(series, nullptr);
+    ASSERT_EQ(series->raw.size(), 4u);
+    Statement players(db, R"(
+        SELECT p.id, p.mmr FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = m.rating_owner
+        ORDER BY m.rating_order;
+    )");
+    constexpr std::array path{1213, 1222, 1213, 1203, 1194};
+    for (int i = 0; i < 4; ++i) {
+        SCOPED_TRACE(i);
+        ASSERT_TRUE(players.Step());
+        const auto row = MatchRatingAttributions::Read(db, players.Get<int64_t>(0));
+        ASSERT_TRUE(row);
+        EXPECT_EQ(row->segment, "generation:1");
+        EXPECT_EQ(row->ordinal, i + 1);
+        EXPECT_EQ(row->coverage, RatingCoverage::Covered);
+        EXPECT_EQ(row->pre.mmr, path[i]);
+        EXPECT_EQ(row->post.mmr, path[i + 1]);
+        EXPECT_EQ(row->pre.state, i == 2 ? RatingSideState::Estimated : RatingSideState::Observed);
+        EXPECT_EQ(row->post.state, i == 1 ? RatingSideState::Estimated : RatingSideState::Observed);
+        const auto delta = MatchRatingDelta(*row);
+        ASSERT_TRUE(delta);
+        EXPECT_EQ(delta->value, path[i + 1] - path[i]);
+        EXPECT_EQ(delta->estimated, i == 1 || i == 2);
+        EXPECT_EQ(series->raw[i].matchDelta, delta->value);
+        EXPECT_EQ(series->raw[i].deltaEstimated, delta->estimated);
+        if (i == 2) {
+            EXPECT_EQ(players.Get<int>(1), 1222);
+            ASSERT_TRUE(row->pre.evidence);
+            const auto& sample = *row->pre.evidence;
+            EXPECT_EQ(sample.source, "ServerA");
+            EXPECT_EQ(sample.count, 71);
+            EXPECT_TRUE(sample.scope.empty());
+            EXPECT_EQ(sample.receivedAtMs, kReceiptTime + 2500);
+            EXPECT_EQ(sample.rosterMmr, 1222);
+            EXPECT_EQ(sample.rosterReceivedAtMs, sample.receivedAtMs);
+        }
+    }
+}
+
 TEST(MatchRepositoryRating, SpanRollsBackOutcomeAndSharedSidesAndKeepsFirstObservation) {
     DatabaseManager manager;
     ASSERT_TRUE(manager.Initialize(":memory:"));

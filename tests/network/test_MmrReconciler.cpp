@@ -220,6 +220,37 @@ TEST(MmrReconcilerTest, CumulativeCatchUpReplacesMultipleProvisionalPoints) {
     EXPECT_EQ(recResult.span[1].attribution.post.mmr, 1220);
 }
 
+TEST(MmrReconcilerTest, PendingLossUsesOnlyThePreviousEstimateFromTheSameCounter) {
+    for (const bool sameCounter : {true, false}) {
+        SCOPED_TRACE(sameCounter);
+        MmrReconciler reconciler;
+        reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1222, 71, true, false, 1);
+        const auto first = reconciler.EnsureProvisionalPoint(MakeRequest("first"), 1222, 1222, {}, 1222);
+        ASSERT_TRUE(first.attribution);
+        ASSERT_EQ(first.attribution->post.mmr, 1213);
+
+        const int count = sameCounter ? 71 : 72;
+        reconciler.EnqueuePostMatch("Steam|123", "second", "2v2", 1222, count, true, false, 1);
+        reconciler.SetCapture("second", MatchRatingCapture{"generation", 2});
+        const float tail[]{1213.0f};
+        const auto second = reconciler.EnsureProvisionalPoint(MakeRequest("second"), 1222, 1222, tail, 1222);
+        ASSERT_TRUE(second.pendingWrite);
+        const auto& row = second.pendingWrite->attribution;
+        EXPECT_EQ(row.pre.state, RatingSideState::Estimated);
+        EXPECT_EQ(row.pre.mmr, sameCounter ? 1213 : 1222);
+        ASSERT_TRUE(row.pre.evidence);
+        EXPECT_EQ(row.pre.evidence->count, count);
+        if (sameCounter) {
+            EXPECT_EQ(row.pre.evidence->rosterMmr, 1222);
+            EXPECT_EQ(row.pre.evidence->rosterReceivedAtMs, 1);
+            const auto delta = MatchRatingDelta(row);
+            ASSERT_TRUE(delta);
+            EXPECT_EQ(delta->value, -9);
+            EXPECT_TRUE(delta->estimated);
+        }
+    }
+}
+
 TEST(MmrReconcilerTest, AmbiguousDestroyedMatchResolvedByScore) {
     MmrReconciler reconciler;
 

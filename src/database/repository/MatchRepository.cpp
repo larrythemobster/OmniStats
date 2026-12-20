@@ -405,14 +405,10 @@ namespace database::repository {
                     if (row.pre.state == RatingSideState::Observed) {
                         row.pre.evidence->rosterMmr = playlistMmr->second;
                         row.pre.evidence->rosterReceivedAtMs = p.rankReceivedAtMs;
-                    } else if (row.pre.state == RatingSideState::Estimated) {
-                        if (row.pre.mmr != playlistMmr->second) {
-                            evidence.rosterMmr = playlistMmr->second;
-                            evidence.rosterReceivedAtMs = p.rankReceivedAtMs;
-                        }
-                        row.pre.evidence = std::move(evidence);
                     } else {
-                        row.pre = {.state = RatingSideState::Estimated, .mmr = playlistMmr->second, .evidence = std::move(evidence)};
+                        RatingSide sample{.state = RatingSideState::Estimated, .mmr = playlistMmr->second, .evidence = std::move(evidence)};
+                        if (row.pre.state == RatingSideState::Estimated) sample.SetEstimatedMmr(row.pre.mmr.value());
+                        row.pre = std::move(sample);
                     }
                 }
                 attributions->Insert(db.LastInsertRowId(), row);
@@ -514,7 +510,9 @@ namespace database::repository {
                         next.pre.evidence->rosterReceivedAtMs = oldEvidence.receivedAtMs;
                     }
                 } else if (old->pre.state == RatingSideState::Estimated && old->pre.evidence) {
-                    next.pre = old->pre;
+                    auto sample = old->pre;
+                    if (next.pre.state == RatingSideState::Estimated) sample.SetEstimatedMmr(next.pre.mmr.value());
+                    next.pre = std::move(sample);
                 }
                 if (!changedSlots.emplace(std::pair{std::string_view(*write.attribution.segment), *next.ordinal}, rows.size()).second)
                     return false;

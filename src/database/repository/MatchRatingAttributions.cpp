@@ -137,6 +137,17 @@ namespace database::repository {
         };
     }
 
+    void RatingSide::SetEstimatedMmr(int value) {
+        if (state != RatingSideState::Estimated || value <= 0)
+            throw std::invalid_argument("Expected a positive MMR for an estimated rating side");
+        // An estimated pre without an explicit roster pair still holds the original sample.
+        if (evidence && !evidence->rosterMmr && mmr != value) {
+            evidence->rosterMmr = mmr;
+            evidence->rosterReceivedAtMs = evidence->receivedAtMs;
+        }
+        mmr = value;
+    }
+
     std::optional<RatingDelta> MatchRatingDelta(const MatchRatingAttribution& row) {
         if (!row.segment || !row.ordinal || !row.coverage || row.coverage == RatingCoverage::ClosedGap ||
             !row.pre.mmr || !row.post.mmr) return {};

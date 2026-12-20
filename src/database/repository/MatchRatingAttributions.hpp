@@ -31,6 +31,7 @@ namespace database::repository {
         std::optional<int> mmr;
         std::optional<RatingEvidence> evidence;
 
+        void SetEstimatedMmr(int value);
         bool operator==(const RatingSide&) const = default;
     };
 

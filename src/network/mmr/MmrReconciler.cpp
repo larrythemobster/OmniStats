@@ -761,6 +761,21 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     if (record.destroyedMatch && !record.databaseMatchFinalized) {
         result.unresolvedMmr = provisionalMmr;
     } else {
+        // A repeated counter can leave the roster one or more games behind the provisional path.
+        auto& pre = record.attribution.pre;
+        if (pre.state == RatingSideState::Estimated && pre.evidence && pre.mmr != baselineMmr && !visibleTail.empty() &&
+            record.counterScope && record.preMatchMatchesPlayed >= 0) {
+            const auto& pending = m_pendingPostMatchesByPlaylist.at(PendingPostMatchKey(record.primaryId, record.playlist));
+            const auto current = std::find(pending.rbegin(), pending.rend(), record.matchGuid);
+            if (current + 1 != pending.rend()) {
+                const auto& prior = m_postMatchRecordsByGuid.at(*(current + 1));
+                if (prior.sessionGeneration == record.sessionGeneration && prior.endedAtUnixMs <= record.endedAtUnixMs &&
+                    prior.counterScope == record.counterScope && prior.preMatchMatchesPlayed == record.preMatchMatchesPlayed &&
+                    prior.attribution.pre.evidence && prior.preMatchMmr == record.preMatchMmr &&
+                    prior.attribution.post.state == RatingSideState::Estimated && prior.attribution.post.mmr == baselineMmr)
+                    pre.SetEstimatedMmr(baselineMmr);
+            }
+        }
         record.attribution.post = Estimated(provisionalMmr);
         result.attribution = record.attribution;
         if (record.capture) result.pendingWrite = WriteFor(record);
