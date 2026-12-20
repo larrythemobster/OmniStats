@@ -26,6 +26,7 @@
                 <div class="coach-count mono">{{challenge.count}}</div>
             </div>
             <div class="label" data-if="challenge.progress != ''">{{challenge.progress}}</div>
+            <div class="label mono" data-if="challenge.measurements != ''">{{challenge.measurements}}</div>
             <div class="row gap-sm coach-actions" data-if="pro_mode == 'pro'">
                 <button class="ghost compact" data-action="challenge-cancel">Cancel challenge</button>
             </div>
@@ -54,6 +55,7 @@
         </div>
         <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_observation == '' && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
         <div class="coach-section-title" data-if="coach_practice.size > 0">Earlier practice goals</div>
+        <div class="label trends-summary" data-if="coach_practice.size > 0">Coach checks your game stats and session limits. It can't tell whether you did a drill. Changes in rates use percentage points (pp).</div>
         <div class="coach-finding" data-for="g : coach_practice">
             <div class="coach-headline"><span class="coach-status" data-class-win="g.tone > 0" data-class-loss="g.tone < 0">{{g.status}}</span> {{g.headline}}</div>
             <div class="label">{{g.detail}}</div>
@@ -96,6 +98,7 @@
         <div class="coach-finding" data-for="c : challenge_past">
             <div class="coach-headline"><span class="coach-status" data-class-win="c.tone > 0" data-class-loss="c.tone < 0">{{c.status}}</span> {{c.headline}}</div>
             <div class="label">{{c.detail}}</div>
+            <div class="label mono" data-if="c.measurements != ''">{{c.measurements}}</div>
             <div class="row gap-sm coach-actions" data-if="pro_mode == 'pro' && !challenge_active">
                 <button class="ghost compact" data-action="challenge-retry" data-attr-data-index="c.index">Try again</button>
             </div>

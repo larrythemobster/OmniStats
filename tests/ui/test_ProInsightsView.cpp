@@ -98,7 +98,8 @@ namespace {
         const auto& row = view.Duos().front();
         EXPECT_EQ(row.record, "8W 2L");
         EXPECT_EQ(row.delta, "+15.0 pp");
-        EXPECT_EQ(row.tone, 1);
+        EXPECT_EQ(row.tone, 0);
+        EXPECT_NE(row.summary.find("95% intervals"), std::string::npos);
         EXPECT_EQ(row.samples, "10 together, 20 without");
         EXPECT_EQ(row.playlist, "Doubles");
         view.ToggleParty(row.index);
@@ -182,7 +183,7 @@ namespace {
         view.SetComparison(in);
         ASSERT_EQ(view.CompareRows().size(), 1u);
         EXPECT_EQ(view.CompareRows()[0].yours, "7%");
-        EXPECT_EQ(view.CompareRows()[0].standing, "Better than 82% of games");
+        EXPECT_NE(view.CompareRows()[0].standing.find("about 82%"), std::string::npos);
         EXPECT_EQ(view.CompareRows()[0].tone, 1);
         in.pro = true;
         view.SetComparison(in);
@@ -216,6 +217,71 @@ namespace {
         EXPECT_EQ(ProInsightsView::ChallengeNote(state), "Challenge completed: you averaged 7% over 5 games (target 8% or less).");
         state.progress.status = ProProgress::ChallengeStatus::Failed;
         EXPECT_NE(ProInsightsView::ChallengeNote(state).find("Challenge missed"), std::string::npos);
+    }
+
+    TEST(ProInsightsView, PartialTrendAndSeasonStatsShowTheMeasurementsThatCounted) {
+        ProInsightsView view;
+        ProEngine::ProTrendsReport trends{.locked = false};
+        auto& playlist = trends.playlists.emplace_back();
+        playlist.playlistId = 11;
+        playlist.weekly.push_back({.matches = 19, .metrics = {.zeroBoostShare = 0.10f, .zeroBoostGames = 2}});
+        view.SetTrends(trends);
+        view.SetTrendMetric("zero_boost");
+        ASSERT_EQ(view.TrendWeeks().size(), 1u);
+        EXPECT_EQ(view.TrendWeeks().front().games, "2 of 19 games");
+
+        ProEngine::WrappedFull season{.locked = false};
+        season.metrics.oneGoalGames = 2;
+        season.metrics.overtimeGames = 4;
+        season.metrics.overtimeWinRate = 0.75f;
+        view.SetWrapped(season, {});
+        std::map<std::string, std::string> stats;
+        for (const auto& row : view.WrappedStats())
+            stats[row.label] = row.value;
+        EXPECT_EQ(stats.at("One-goal wins outside OT"), "2 of 3 needed");
+        EXPECT_EQ(stats.at("Overtimes won"), "75% · 4 games");
+    }
+
+    TEST(ProInsightsView, TiedRankCutoffsDoNotImplyAnExactStanding) {
+        ProInsightsView view;
+        ProComparisonInput in{.state = ProComparisonInput::State::Ready, .playlist = "2v2", .rankGroup = "gold"};
+        in.percentiles["kickoff_possession_won_rate"] = {0, 0, 0.25, 0.5, 0.5, 0.75, 1};
+        in.yours["kickoff_possession_won_rate"] = 0.5;
+        in.samples["kickoff_possession_won_rate"] = 2;
+        view.SetComparison(in);
+        ASSERT_EQ(view.CompareRows().size(), 1u);
+        const auto& row = view.CompareRows().front();
+        EXPECT_NE(row.label.find("2 kickoffs"), std::string::npos);
+        EXPECT_TRUE(row.width.empty());
+        EXPECT_EQ(row.standing, "At the median");
+        EXPECT_EQ(row.tone, 0);
+        in.yours.clear();
+        view.SetComparison(in);
+        EXPECT_EQ(view.CompareMode(), "message");
+        EXPECT_TRUE(view.CompareRows().empty());
+    }
+
+    TEST(ProInsightsView, ChallengeShowsNextMeasurementAndDistinguishesHitsFromTheAverage) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        ProInsightsView view;
+        ProChallengeState state{.challenge = {.id = 7, .playlistId = 11, .metric = "zero_boost", .target = 8, .baseline = 11, .baselineMatches = 25, .games = 5}};
+        for (int i = 0; i < 4; ++i)
+            state.matches.push_back({.challengeId = 7, .matchId = i + 1, .value = 8, .met = true});
+        state.progress = ProEngine::EvaluateChallenge(state.challenge, state.matches);
+        view.SetChallenges(state, {}, {{11, "Doubles"}}, "");
+        EXPECT_NE(view.ActiveChallenge().progress.find("1 more game in Doubles"), std::string::npos);
+        EXPECT_NE(view.ActiveChallenge().progress.find("60 seconds"), std::string::npos);
+        EXPECT_NE(view.ActiveChallenge().detail.find("25 measured games"), std::string::npos);
+
+        state.matches.push_back({.challengeId = 7, .matchId = 5, .value = 9});
+        state.progress = ProEngine::EvaluateChallenge(state.challenge, state.matches);
+        view.SetChallenges(std::nullopt, {state}, {{11, "Doubles"}}, "");
+        ASSERT_EQ(view.PastChallengeRows().size(), 1u);
+        const auto& row = view.PastChallengeRows().front();
+        EXPECT_EQ(row.status, "Missed");
+        EXPECT_NE(row.detail.find("just above 8%"), std::string::npos);
+        EXPECT_NE(row.detail.find("4 of 5 games on target"), std::string::npos);
+        EXPECT_NE(row.measurements.find("9.0%"), std::string::npos);
     }
 
     TEST(ProInsightsView, CoachPlaylistMustBeOffered) {

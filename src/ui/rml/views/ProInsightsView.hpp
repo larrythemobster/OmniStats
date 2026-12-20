@@ -29,7 +29,7 @@ struct ProRoadmapRow {
 };
 
 struct ProChallengeRow {
-    Rml::String headline, detail, count, progress, status, width;
+    Rml::String headline, detail, count, progress, status, width, measurements;
     int tone = 0, index = 0;
 };
 
@@ -169,6 +169,12 @@ class ProInsightsView {
     void SetWrapped(const ProEngine::WrappedFull& wrapped, const std::map<int, std::string>& playlistNames);
     void SetChallenges(const std::optional<ProChallengeState>& current, const std::vector<ProChallengeState>& past,
                        const std::map<int, std::string>& playlistNames, const std::string& message);
+    const ProChallengeRow& ActiveChallenge() const {
+        return m_challenge;
+    }
+    const std::vector<ProChallengeRow>& PastChallengeRows() const {
+        return m_challengeRows;
+    }
     const ProProgress::Challenge* PastChallenge(int index) const;
     void SetRoadmap(const ProEngine::RoadmapReport& report, int playlistId);
     bool SelectRoadmapPlaylist(const std::string& id);
@@ -183,7 +189,7 @@ class ProInsightsView {
     const Rml::String& CompareMode() const {
         return m_compareMode;
     }
-    // Share of players at the same rank this value beats, 0-100.
+    // Interpolated standing among recorded games, oriented to the metric.
     static double BetterThan(double value, const std::array<double, 7>& percentiles, bool higherIsBetter);
     const std::vector<ProStatRow>& WrappedStats() const {
         return m_wrappedStats;
@@ -232,7 +238,7 @@ class ProInsightsView {
     std::vector<ProOption> m_trendPlaylists;
     Rml::String m_trendPlaylist;
     std::vector<ProTrendRow> m_trendWeeks, m_trendSeasons;
-    Rml::String m_trendsEmpty;
+    Rml::String m_trendsEmpty, m_trendsSample;
 
     std::vector<ProPartyGroup> m_partyGroups{{"Teammates"}, {"Exact trios"}};
     Rml::String m_duoEmpty, m_partySort = "games";

@@ -77,13 +77,30 @@ namespace {
         r.id = f.id;
         r.challenge = ProEngine::FindChallengeMetric(f.id).has_value();
         if (f.recurringSessions >= 2)
-            r.recurring = std::format("Recurring · {} of your last {} sessions", f.recurringSessions, f.checkedSessions);
+            r.recurring = std::format("Recurring · {} of {} sessions with enough data", f.recurringSessions, f.checkedSessions);
         return r;
     }
 
     // Challenge values are in display units: percent for shares, per game otherwise.
     std::string ChallengeValue(bool share, float v) {
         return share ? std::format("{:.0f}%", v) : std::format("{:.1f} per game", v);
+    }
+
+    std::string ChallengeAverage(bool share, float average, float target) {
+        const auto value = ChallengeValue(share, average);
+        if (average != target && value == ChallengeValue(share, target))
+            return (average > target ? "just above " : "just below ") + value;
+        return value;
+    }
+
+    std::string MeasurementRule(std::string_view id) {
+        if (id == "zero_boost" || id == "supersonic" || id == "slow")
+            return std::format("at least {} seconds of car telemetry", ProEngine::Metrics::MinCarSeconds);
+        if (id == "kickoff_possession") return "a recorded kickoff possession";
+        if (id == "aerial_share" || id == "hard_hits") return "at least one recorded hit";
+        if (id == "own_third") return "at least one hit with a recorded location";
+        if (id == "possession") return "recorded team possession";
+        return "this stat recorded";
     }
 
     ProChallengeRow ChallengeRow(const ProChallengeState& state, const std::map<int, std::string>& playlistNames,
@@ -96,24 +113,37 @@ namespace {
         row.headline = std::format("{}: average {} or {} over {} games", metric ? metric->label : c.metric, ChallengeValue(share, c.target),
                                    c.higherIsBetter ? "more" : "less", c.games);
         const auto name = playlistNames.find(c.playlistId);
-        const std::string playlist = name == playlistNames.end() ? "Same playlist" : name->second;
-        const std::string average = p.average ? ChallengeValue(share, *p.average) : "";
+        const std::string playlist = name == playlistNames.end() ? "the same playlist" : name->second;
+        const std::string average = p.average ? ChallengeAverage(share, *p.average, c.target) : "";
+        const auto baseline = std::format("30-day average: {} over {} measured games.", ChallengeValue(share, c.baseline), c.baselineMatches);
+        int shown = 0;
+        for (const auto& match : state.matches) {
+            if (shown == p.played) break;
+            if (match.challengeId != c.id) continue;
+            row.measurements += shown++ ? " · " : "By game: ";
+            row.measurements += share ? std::format("{:.1f}%", match.value) : std::format("{:.1f}", match.value);
+        }
         switch (p.status) {
         case ProProgress::ChallengeStatus::Active:
-            row.detail = std::format("{} · Your 30-day average was {} over {} games.", playlist, ChallengeValue(share, c.baseline), c.baselineMatches);
+            row.detail = baseline + " The final average decides the result.";
             row.count = std::format("{} of {} games", p.played, c.games);
-            if (p.played > 0) row.progress = std::format("Average so far {} · {} of {} games on target", average, p.met, p.played);
+            if (p.average) row.progress = std::format("Average so far {} · {} of {} games on target. ", average, p.met, p.played);
+            row.progress += std::format("Play {} more game{} in {} with {}.", p.remaining, p.remaining == 1 ? "" : "s", playlist, MeasurementRule(c.metric));
             row.width = std::format("{}%", 100 * p.played / std::max(1, c.games));
             break;
         case ProProgress::ChallengeStatus::Completed:
         case ProProgress::ChallengeStatus::Failed:
             row.status = p.status == ProProgress::ChallengeStatus::Completed ? "Completed" : "Missed";
             row.tone = p.status == ProProgress::ChallengeStatus::Completed ? 1 : -1;
-            row.detail = std::format("Averaged {} over {} games. Your 30-day average was {}.", average, p.played, ChallengeValue(share, c.baseline));
+            if (p.played == c.games && p.average)
+                row.detail = std::format("{} · Final average: {}. {} of {} games on target. {}", playlist, average, p.met, p.played, baseline);
+            else
+                row.detail = std::format("{} · Only {} of {} readings remain. Final average unavailable.", playlist, p.played, c.games);
             break;
         case ProProgress::ChallengeStatus::Cancelled:
             row.status = "Cancelled";
-            row.detail = std::format("Stopped after {} of {} games.", p.played, c.games);
+            row.detail = std::format("{} · Stopped after {} of {} games.", playlist, p.played, c.games);
+            if (p.average) row.detail += std::format(" Average: {}. {} of {} games on target.", average, p.met, p.played);
             break;
         }
         return row;
@@ -136,7 +166,7 @@ namespace {
         }
         switch (c.trend) {
         case T::Pending:
-            n.status = "In progress";
+            n.status = c.id == "late_session" ? "Session in progress" : "Collecting games";
             break;
         case T::Improved:
             n.status = "Improving";
@@ -164,12 +194,20 @@ namespace {
         if (p.delta.winRate) {
             const float delta = *p.delta.winRate * 100;
             r.delta = std::format("{:+.1f} pp", delta);
-            r.tone = delta >= 5 ? 1 : delta <= -5 ? -1
-                                                  : 0;
+            if (p.without.winRate && p.withoutGames > 0) {
+                const auto together = Insights::WilsonInterval(p.wins, p.wins + p.losses);
+                const auto wins = static_cast<int>(std::lround(*p.without.winRate * p.withoutGames));
+                const auto without = Insights::WilsonInterval(wins, p.withoutGames);
+                if (together.low > without.high || together.high < without.low)
+                    r.tone = delta >= 5 ? 1 : delta <= -5 ? -1
+                                                          : 0;
+                r.summary = std::format("{} 95% intervals: {:.0f}% to {:.0f}% together, {:.0f}% to {:.0f}% without.",
+                                        p.summary, together.low * 100, together.high * 100, without.low * 100, without.high * 100);
+            }
         }
         r.samples = std::format("{} together, {} without", p.wins + p.losses, p.withoutGames);
         if (p.lastPlayedUnix > 0) r.lastPlayed = "Last played " + Date(p.lastPlayedUnix, "%b %d, %Y");
-        r.summary = p.summary;
+        if (r.summary.empty()) r.summary = p.summary;
         r.playlistId = p.playlistId;
         for (const auto& mate : p.teammates)
             r.teammateIds.push_back(mate.primaryId);
@@ -183,7 +221,8 @@ namespace {
         if (t.offensiveThirdShare)
             r.replaySample = std::format("From {} replay-analyzed games: {} together, {} without.", t.games + w.games, t.games, w.games);
         else
-            r.replaySample = std::format("Replays analyzed: {} together, {} without. Save more replays to reach 10 in each group.", t.games, w.games);
+            r.replaySample = std::format("Replays analyzed: {} together, {} without. Save replays to reach {} in each group.",
+                                         t.games, w.games, ProEngine::PartyResult::MinComparisonGames);
         return r;
     }
 
@@ -210,7 +249,7 @@ namespace {
                     const float gap = *(together.*field) - *(without.*field);
                     row.difference = meters ? std::format("{:+.1f} m", gap) : std::format("{:+.1f} pp", gap * 100);
                 } else {
-                    row.difference = "Need 10 each";
+                    row.difference = std::format("Need {} each", ProEngine::PartyResult::MinComparisonGames);
                 }
             };
             replay("Avg. distance to teammates", &P::spacingMeters, &P::spacingGames, true);
@@ -224,6 +263,8 @@ namespace {
             };
             const int a = p.togetherSamples.changes, b = p.withoutSamples.changes;
             rows.push_back({"Measured MMR change", change(p.together.mmrChange, a), p.delta.winRate ? change(p.without.mmrChange, b) : ""});
+            if (p.delta.winRate && !p.delta.mmrChange)
+                rows.back().difference = std::format("Need {} each for per-game MMR", ProEngine::PartyResult::MinComparisonGames);
             if (p.delta.mmrChange)
                 rows.push_back({"MMR per measured game", std::format("{:+.2f}", *p.together.mmrChange / a),
                                 std::format("{:+.2f}", *p.without.mmrChange / b), std::format("{:+.2f}", *p.delta.mmrChange)});
@@ -364,7 +405,7 @@ std::string ProInsightsView::ChallengeNote(const ProChallengeState& state) {
     const auto metric = ProEngine::FindChallengeMetric(c.metric);
     const bool share = metric && metric->share;
     const auto target = std::format("target {} or {}", ChallengeValue(share, c.target), c.higherIsBetter ? "more" : "less");
-    const auto average = ChallengeValue(share, *p.average);
+    const auto average = ChallengeAverage(share, *p.average, c.target);
     switch (p.status) {
     case ProProgress::ChallengeStatus::Completed:
         return std::format("Challenge completed: you averaged {} over {} games ({}).", average, p.played, target);
@@ -467,20 +508,36 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
             const auto p = in.percentiles.find(def.key);
             const auto y = in.yours.find(def.key);
             if (p == in.percentiles.end() || y == in.yours.end()) continue;
-            const double better = BetterThan(y->second, p->second, def.higherIsBetter);
-            std::string label = def.label;
-            if (const auto it = in.samples.find(def.key); it != in.samples.end())
-                label += std::format(" ({}{})", it->second, std::string_view(def.key).starts_with("kickoff_") ? " KO" : " g");
-            rows.push_back({label, def.share ? Percent(static_cast<float>(y->second)) : std::format("{:.1f}", y->second),
-                            std::format("Better than {:.0f}% of games", better), std::format("{:.0f}%", better),
-                            better >= 60.0 ? 1 : better <= 40.0 ? -1
-                                                                : 0});
+            const auto& cutoffs = p->second;
+            const double value = y->second;
+            auto& row = rows.emplace_back();
+            row.label = def.label;
+            if (const auto it = in.samples.find(def.key); it != in.samples.end()) {
+                const bool kickoff = std::string_view(def.key).starts_with("kickoff_");
+                row.label += std::format(" · {} {}{}", it->second, kickoff ? "kickoff" : "game", it->second == 1 ? "" : "s");
+            }
+            row.yours = def.share ? Percent(static_cast<float>(value)) : std::format("{:.1f}", value);
+            if (std::ranges::count(cutoffs, value) > 1) {
+                row.standing = value == cutoffs[3] ? "At the median" : value > cutoffs[3] ? "Above the median"
+                                                                                          : "Below the median";
+                continue;
+            }
+            const double better = BetterThan(value, cutoffs, def.higherIsBetter);
+            row.standing = better > 95 ? "Above the top 5% cutoff" : better < 5 ? "Below the bottom 5% cutoff"
+                                                                                : std::format("Ahead of about {:.0f}%", better);
+            row.width = std::format("{:.0f}%", std::clamp(better, 5.0, 95.0));
+            row.tone = better >= 60 ? 1 : better <= 40 ? -1
+                                                       : 0;
         }
     }
     std::string mode = "hidden", message;
     const std::string bucket = in.playlist + " at " + RankLabel(in.rankGroup);
     if (!rows.empty()) {
         mode = "ready";
+        message = "These estimates compare your averages with games at this rank. Each row shows your sample. The rank group may have fewer readings for some stats.";
+    } else if (in.state == State::Ready) {
+        mode = "message";
+        message = "No shared stats to compare yet. Play a tracked game in " + in.playlist + " to record your measurements.";
     } else if (in.state == State::Collecting) {
         mode = "message";
         message = "Still collecting data for " + bucket + ". Comparisons appear once enough players share summaries.";
@@ -530,6 +587,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("headline", &ProChallengeRow::headline);
         s.RegisterMember("detail", &ProChallengeRow::detail);
         s.RegisterMember("progress", &ProChallengeRow::progress);
+        s.RegisterMember("measurements", &ProChallengeRow::measurements);
         s.RegisterMember("count", &ProChallengeRow::count);
         s.RegisterMember("status", &ProChallengeRow::status);
         s.RegisterMember("width", &ProChallengeRow::width);
@@ -663,6 +721,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("pro_trend_weeks", &m_trendWeeks);
     c.Bind("pro_trend_seasons", &m_trendSeasons);
     c.Bind("pro_trends_empty", &m_trendsEmpty);
+    c.Bind("pro_trends_sample", &m_trendsSample);
     c.Bind("pro_party_groups", &m_partyGroups);
     c.Bind("pro_party_sort", &m_partySort);
     c.Bind("pro_party_days", &m_partyDays);
@@ -790,8 +849,9 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
     m_coachProgress.clear();
     if (report.sessionMatches > 0) {
         m_coachMeta = report.playlist.empty() ? "This playlist" : report.playlist;
-        if (report.progress.empty()) {
-            m_coachMeta += std::format(" · {} games this session vs {} in the previous 30 days", report.sessionMatches, report.baselineMatches);
+        if (report.progress.empty() || !report.coverage.empty()) {
+            m_coachMeta += std::format(" · {} games this session vs {} in the previous 30 days.", report.sessionMatches, report.baselineMatches);
+            if (!report.coverage.empty()) m_coachMeta += " " + report.coverage;
         } else {
             const auto addProgress = [&](const char* label, int count, int target) {
                 const auto width = std::format("{}%", 100 * std::min(count, target) / target);
@@ -840,8 +900,10 @@ void ProInsightsView::SetTrends(const ProEngine::ProTrendsReport& report) {
         if (p.current.winRate && p.previous.winRate) {
             const float change = (*p.current.winRate - *p.previous.winRate) * 100;
             row.change = std::format("{:+.1f} pp", change);
-            row.tone = change > 0 ? 1 : change < 0 ? -1
-                                                   : 0;
+            const auto now = Insights::WilsonInterval(p.current.wins, p.current.matches);
+            const auto before = Insights::WilsonInterval(p.previous.wins, p.previous.matches);
+            row.tone = now.low > before.high ? 1 : now.high < before.low ? -1
+                                                                         : 0;
         }
     }
     for (const char* name : {"weekly_rows", "weekly_games", "weekly_improvements", "weekly_recurring", "weekly_sessions",
@@ -874,6 +936,7 @@ void ProInsightsView::SetTrendPlaylist(const std::string& id) {
 void ProInsightsView::RebuildTrendRows() {
     m_trendWeeks.clear();
     m_trendSeasons.clear();
+    m_trendsSample.clear();
     const auto& def = Metric(m_trendMetric);
     const ProEngine::PlaylistSeries* series = nullptr;
     for (const auto& p : m_trendsSource.playlists)
@@ -889,7 +952,13 @@ void ProInsightsView::RebuildTrendRows() {
             const float width = def.share ? *v : max > 0 ? *v / max
                                                          : 0.0f;
             const int n = def.count ? it->metrics.*def.count : it->matches;
-            const auto sample = n > 0 ? std::format("{} {}{}", n, def.kickoff ? "kickoff" : "game", n == 1 ? "" : "s") : "";
+            std::string sample;
+            if (n > 0) {
+                if (!def.kickoff && n < it->matches)
+                    sample = std::format("{} of {} games", n, it->matches);
+                else
+                    sample = std::format("{} {}{}", n, def.kickoff ? "kickoff" : "game", n == 1 ? "" : "s");
+            }
             out.push_back({weekly ? "Week of " + Date(it->startsAtUnix, "%b %d") : std::format("Season {}", it->season),
                            Format(def, *v), std::format("{:.0f}%", std::clamp(width, 0.0f, 1.0f) * 100.0f), sample});
         }
@@ -897,7 +966,17 @@ void ProInsightsView::RebuildTrendRows() {
     if (series) {
         build(series->weekly, true, m_trendWeeks);
         build(series->seasons, false, m_trendSeasons);
+        m_trendsSample = std::format("{} · Only weeks and seasons with at least {} games qualify.", series->playlist, ProEngine::ProTrendsReport::MinPeriodGames);
+        if (def.kickoff)
+            m_trendsSample += " Rates use kickoffs with a known outcome, not the number of games.";
+        else if (def.count)
+            m_trendsSample += " Each game needs " + MeasurementRule(def.id == std::string_view("aerials") ? "aerial_share" : def.id) + " to count.";
+        if (m_trendWeeks.empty() && !series->weekly.empty() && !m_trendSeasons.empty())
+            m_trendsSample += " No weekly readings for this stat.";
+        if (series->weekly.empty() && !m_trendSeasons.empty())
+            m_trendsSample += " No single week qualifies yet.";
     }
+    Dirty("pro_trends_sample");
     Dirty("pro_trend_weeks");
     Dirty("pro_trend_seasons");
 }
@@ -980,17 +1059,26 @@ void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map
         if (w.goals || w.assists || w.saves)
             add("Goals / assists / saves", std::format("{} / {} / {}", total(w.goals), total(w.assists), total(w.saves)));
         if (w.fastestGoalKph) add("Fastest goal", std::format("{:.0f} km/h", *w.fastestGoalKph));
-        add("Playstyle", StyleLabel(w.playstyle));
+        const auto measured = [](const std::string& value, int games) {
+            return games ? std::format("{} · {} game{}", value, games, games == 1 ? "" : "s") : value;
+        };
+        add("Playstyle", measured(StyleLabel(w.playstyle), w.styleGames));
         if (!w.playstyleEarly.empty() && !w.playstyleLate.empty() && w.playstyleEarly != w.playstyleLate)
-            add("Style shift", StyleLabel(w.playstyleEarly) + " to " + StyleLabel(w.playstyleLate));
+            add("Style shift", measured(StyleLabel(w.playstyleEarly), w.earlyStyleGames) + " to " + measured(StyleLabel(w.playstyleLate), w.lateStyleGames));
         if (w.metrics.kickoffFirstTouchRate)
             add("Kickoff first touch", std::format("{} / {} KO", PctOrDash(w.metrics.kickoffFirstTouchRate), w.metrics.firstTouches));
         if (w.metrics.kickoffPossessionRate)
             add("Kickoff possession", std::format("{} / {} KO", PctOrDash(w.metrics.kickoffPossessionRate), w.metrics.kickoffPossessions));
-        add("One-goal games won", PctOrDash(w.metrics.lateWinRate));
-        add("Overtimes won", PctOrDash(w.metrics.overtimeWinRate));
-        add("Best arena", w.bestArena);
-        add("Worst arena", w.worstArena);
+        const auto rate = [&](const char* label, std::optional<float> value, int games) {
+            if (value)
+                add(label, measured(Percent(*value), games));
+            else if (games)
+                add(label, std::format("{} of {} needed", games, ProEngine::Metrics::MinSituationalGames));
+        };
+        rate("One-goal wins outside OT", w.metrics.lateWinRate, w.metrics.oneGoalGames);
+        rate("Overtimes won", w.metrics.overtimeWinRate, w.metrics.overtimeGames);
+        add("Best arena", measured(w.bestArena, w.bestArenaGames));
+        add("Worst arena", measured(w.worstArena, w.worstArenaGames));
         for (const auto& f : w.findings)
             m_wrappedFindings.push_back(Row(f));
         for (const auto& m : w.months)

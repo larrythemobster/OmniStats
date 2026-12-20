@@ -122,6 +122,7 @@ namespace ProEngine {
         std::optional<float> since;
         PracticeTrend trend = PracticeTrend::Pending;
         int completedSessions = 0, sessionsWithinLimit = 0;
+        int baselineGames = 0;
     };
 
     struct CoachReport {
@@ -135,9 +136,12 @@ namespace ProEngine {
         std::string observation, progress;
         std::vector<RecurringProblem> recurring;
         std::vector<PracticeCheck> practice;
+        std::string coverage;
     };
 
     struct Metrics {
+        static constexpr int MinSituationalGames = 3;
+        static constexpr int MinCarSeconds = 60;
         std::optional<float> winRate, goalsFor, goalsAgainst, mmrChange;
         std::optional<float> kickoffFirstTouchRate, kickoffPossessionRate, kickoffGoalsAgainst, possessionShare;
         std::optional<float> zeroBoostShare, stolenBigPads, stolenSmallPads, ownThirdShare;
@@ -145,6 +149,7 @@ namespace ProEngine {
         std::optional<float> lateWinRate, overtimeWinRate, afterLossStreakWinRate, lateSessionWinRate;
         int firstTouches = 0, kickoffPossessions = 0;
         int possessionGames = 0, zeroBoostGames = 0, supersonicGames = 0, aerialGames = 0, demoGames = 0;
+        int oneGoalGames = 0, overtimeGames = 0;
     };
 
     struct TrendPoint {
@@ -181,6 +186,7 @@ namespace ProEngine {
     };
 
     struct ProTrendsReport {
+        static constexpr int MinPeriodGames = 5;
         bool locked = true;
         std::vector<PlaylistSeries> playlists;
         std::string emptyReason;
@@ -204,6 +210,7 @@ namespace ProEngine {
     };
 
     struct PartyResult {
+        static constexpr int MinComparisonGames = 10;
         std::vector<Teammate> teammates;
         int playlistId = -1, wins = 0, losses = 0;
         Metrics together, delta;
@@ -244,6 +251,8 @@ namespace ProEngine {
         std::string emptyReason;
         std::string playstyleEarly, playstyleLate, bestArena, worstArena;
         std::vector<TrendPoint> months;
+        int styleGames = 0, earlyStyleGames = 0, lateStyleGames = 0;
+        int bestArenaGames = 0, worstArenaGames = 0;
     };
 
     struct ChallengeInput {
