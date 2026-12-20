@@ -4,7 +4,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use boxcars::{HeaderProp, ParserBuilder, RemoteId};
 use serde_json::{json, Value};
 use subtr_actor::boost_pad_locations::boost_pad_layout_for_arena;
-use subtr_actor::{ArenaGeometry, BoostPadSize, StatsCollector};
+use subtr_actor::{ArenaGeometry, BoostPadSize, PositioningStats, RotationPlayerStats, StatsCollector};
 
 const SNAP_MAX_DISTANCE: f32 = 600.0;
 
@@ -58,13 +58,51 @@ fn nearest_pad(pads: &[Pad], x: f32, y: f32, big: bool) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+fn take_player_stats(module: &mut Value, id: &Value) -> Option<Value> {
+    let entry = module.get_mut("player_stats")?.as_array_mut()?.iter_mut()
+        .find(|entry| entry.get("player_id") == Some(id))?;
+    Some(entry.get_mut("stats")?.take())
+}
+
+fn positioning(p: PositioningStats, rotation: Option<RotationPlayerStats>) -> Option<Value> {
+    if p.tracked_time <= 0.0 {
+        return None;
+    }
+    let mut result = json!({
+        "trackedSeconds": p.tracked_time,
+        "avgBallDistance": p.sum_distance_to_ball / p.tracked_time,
+        "mostBackSeconds": p.time_most_back,
+        "mostForwardSeconds": p.time_most_forward,
+        "midRoleSeconds": p.time_mid_role,
+        "thirdSeconds": [p.time_defensive_zone, p.time_neutral_zone, p.time_offensive_zone],
+        "behindBallSeconds": p.time_behind_ball,
+        "levelWithBallSeconds": p.time_level_with_ball,
+        "inFrontOfBallSeconds": p.time_in_front_of_ball,
+        "shadowDefenseSeconds": p.time_shadow_defense,
+        "closestToBallTeamSeconds": p.time_closest_to_ball_team,
+    });
+    let with_teammates = p.tracked_time - p.time_no_teammates;
+    if with_teammates > 0.0 {
+        result["avgTeammateDistance"] = json!(p.sum_distance_to_teammates / with_teammates);
+    }
+    if let Some(r) = rotation.filter(|r| r.active_game_time > 0.0) {
+        result["rotationSeconds"] = json!(r.active_game_time);
+        result["firstManSeconds"] = json!(r.time_first_man);
+        result["secondManSeconds"] = json!(r.time_second_man);
+        result["thirdManSeconds"] = json!(r.time_third_man);
+        result["ambiguousRoleSeconds"] = json!(r.time_ambiguous_role);
+        result["becameFirstManCount"] = json!(r.became_first_man_count);
+    }
+    Some(result)
+}
+
 pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
     let replay = ParserBuilder::new(bytes)
         .must_parse_network_data()
         .on_error_check_crc()
         .parse()
         .map_err(|e| format!("parse: {e}"))?;
-    let stats = StatsCollector::with_builtin_module_names(["boost"])
+    let stats = StatsCollector::with_builtin_module_names(["boost", "positioning", "rotation"])
         .and_then(|c| c.get_stats(&replay))
         .map_err(|e| format!("analyze: {e:?}"))?;
     let meta = &stats.replay_meta;
@@ -73,7 +111,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .iter()
         .map(|(position, size)| Pad { x: position.x, y: position.y, big: *size == BoostPadSize::Big })
         .collect();
-    let value = serde_json::to_value(&stats).map_err(|e| format!("serialize: {e}"))?;
+    let mut value = serde_json::to_value(&stats).map_err(|e| format!("serialize: {e}"))?;
     let events = value
         .pointer("/modules/boost/pickup_events")
         .and_then(Value::as_array)
@@ -84,6 +122,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .iter()
         .map(|p| (p, 0))
         .chain(meta.team_one.iter().map(|p| (p, 1)))
+        .map(|(p, team)| (p, team, json!(p.remote_id)))
         .collect();
     let mut totals: Vec<Totals> = roster
         .iter()
@@ -94,9 +133,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         if event.get("activity").and_then(Value::as_str) != Some("active") {
             continue;
         }
-        let Some(index) = roster.iter().position(|(p, _)| {
-            serde_json::to_value(&p.remote_id).ok().as_ref() == event.get("player_id")
-        }) else {
+        let Some(index) = roster.iter().position(|(_, _, id)| event.get("player_id") == Some(id)) else {
             continue;
         };
         let big = event.get("pad_type").and_then(Value::as_str) == Some("big");
@@ -115,19 +152,28 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         }
     }
 
-    let players: Vec<Value> = roster
-        .iter()
-        .zip(totals)
-        .map(|((p, team), t)| {
-            let (platform, id) = platform_id(&p.remote_id).unwrap_or(("", String::new()));
-            json!({
-                "name": p.name, "team": team, "platform": platform, "id": id,
-                "big": t.big, "small": t.small,
-                "stolen_big": t.stolen_big, "stolen_small": t.stolen_small,
-                "pad_taken": t.pad_taken,
-            })
-        })
-        .collect();
+    let modules = &mut value["modules"];
+    let mut players = Vec::with_capacity(roster.len());
+    for ((p, team, remote_id), t) in roster.into_iter().zip(totals) {
+        let (platform, id) = platform_id(&p.remote_id).unwrap_or_default();
+        let mut player = json!({
+            "name": p.name, "team": team, "platform": platform, "id": id,
+            "big": t.big, "small": t.small,
+            "stolen_big": t.stolen_big, "stolen_small": t.stolen_small,
+            "pad_taken": t.pad_taken,
+        });
+        if let Some(stats) = take_player_stats(&mut modules["positioning"], &remote_id) {
+            let position = serde_json::from_value(stats).map_err(|e| format!("positioning: {e}"))?;
+            let rotation = take_player_stats(&mut modules["rotation"], &remote_id)
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| format!("rotation: {e}"))?;
+            if let Some(data) = positioning(position, rotation) {
+                player["positioning"] = data;
+            }
+        }
+        players.push(player);
+    }
     let pad_layout: Vec<Value> = pads
         .iter()
         .map(|p| json!([p.x.round() as i32, p.y.round() as i32, u8::from(p.big)]))
@@ -193,5 +239,30 @@ pub unsafe extern "C" fn omni_replay_match_guid(data: *const u8, len: usize) -> 
 pub unsafe extern "C" fn omni_replay_free(ptr: *mut c_char) {
     if !ptr.is_null() {
         drop(CString::from_raw(ptr));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_uses_only_time_with_teammates() {
+        assert!(positioning(PositioningStats::default(), None).is_none());
+        let mut stats = PositioningStats {
+            tracked_time: 12.0,
+            time_no_teammates: 12.0,
+            sum_distance_to_ball: 12000.0,
+            ..Default::default()
+        };
+        let solo = positioning(stats.clone(), None).unwrap();
+        assert!(solo.get("avgTeammateDistance").is_none());
+        assert!(solo.get("rotationSeconds").is_none());
+        assert_eq!(solo["avgBallDistance"], 1000.0);
+
+        stats.time_no_teammates = 4.0;
+        stats.sum_distance_to_teammates = 20000.0;
+        let team = positioning(stats, None).unwrap();
+        assert_eq!(team["avgTeammateDistance"], 2500.0);
     }
 }

@@ -156,6 +156,32 @@ const PlayerAnalytics* MatchAnalytics::FindPlayer(const std::string& primaryId) 
     return nullptr;
 }
 
+std::optional<ReplayPositioning> ReplayPositioningFromJson(const nlohmann::json& player) {
+    const auto* j = Child(player, "positioning");
+    if (!j || !j->is_object()) return std::nullopt;
+    ReplayPositioning p;
+    Read(*j, "trackedSeconds", p.trackedSeconds);
+    if (p.trackedSeconds <= 0.0f) return std::nullopt;
+    ReadOpt(*j, "avgTeammateDistance", p.avgTeammateDistance);
+    Read(*j, "avgBallDistance", p.avgBallDistance);
+    Read(*j, "mostBackSeconds", p.mostBackSeconds);
+    Read(*j, "mostForwardSeconds", p.mostForwardSeconds);
+    Read(*j, "midRoleSeconds", p.midRoleSeconds);
+    ReadArray(*j, "thirdSeconds", p.thirdSeconds);
+    Read(*j, "behindBallSeconds", p.behindBallSeconds);
+    Read(*j, "levelWithBallSeconds", p.levelWithBallSeconds);
+    Read(*j, "inFrontOfBallSeconds", p.inFrontOfBallSeconds);
+    Read(*j, "shadowDefenseSeconds", p.shadowDefenseSeconds);
+    Read(*j, "closestToBallTeamSeconds", p.closestToBallTeamSeconds);
+    Read(*j, "rotationSeconds", p.rotationSeconds);
+    Read(*j, "firstManSeconds", p.firstManSeconds);
+    Read(*j, "secondManSeconds", p.secondManSeconds);
+    Read(*j, "thirdManSeconds", p.thirdManSeconds);
+    Read(*j, "ambiguousRoleSeconds", p.ambiguousRoleSeconds);
+    Read(*j, "becameFirstManCount", p.becameFirstManCount);
+    return p;
+}
+
 nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
     nlohmann::json j;
     j["v"] = a.formatVersion;
@@ -212,6 +238,30 @@ nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
                          {"demolishedSeconds", Round1(c.demolishedSeconds)}};
         }
         if (!p.padsTaken.empty()) pj["padsTaken"] = p.padsTaken;
+        if (p.positioning) {
+            const auto& pos = *p.positioning;
+            auto& data = pj["positioning"];
+            data = {{"trackedSeconds", pos.trackedSeconds},
+                    {"avgBallDistance", pos.avgBallDistance},
+                    {"mostBackSeconds", pos.mostBackSeconds},
+                    {"mostForwardSeconds", pos.mostForwardSeconds},
+                    {"midRoleSeconds", pos.midRoleSeconds},
+                    {"thirdSeconds", pos.thirdSeconds},
+                    {"behindBallSeconds", pos.behindBallSeconds},
+                    {"levelWithBallSeconds", pos.levelWithBallSeconds},
+                    {"inFrontOfBallSeconds", pos.inFrontOfBallSeconds},
+                    {"shadowDefenseSeconds", pos.shadowDefenseSeconds},
+                    {"closestToBallTeamSeconds", pos.closestToBallTeamSeconds}};
+            if (pos.avgTeammateDistance) data["avgTeammateDistance"] = *pos.avgTeammateDistance;
+            if (pos.rotationSeconds > 0.0f) {
+                data["rotationSeconds"] = pos.rotationSeconds;
+                data["firstManSeconds"] = pos.firstManSeconds;
+                data["secondManSeconds"] = pos.secondManSeconds;
+                data["thirdManSeconds"] = pos.thirdManSeconds;
+                data["ambiguousRoleSeconds"] = pos.ambiguousRoleSeconds;
+                data["becameFirstManCount"] = pos.becameFirstManCount;
+            }
+        }
         players.push_back(std::move(pj));
     }
     if (!a.boostPads.empty()) {
@@ -355,6 +405,7 @@ std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& j) {
                 p.car = c;
             }
             if (!a.boostPads.empty()) p.padsTaken = ReadCounts(pj, "padsTaken", a.boostPads.size());
+            p.positioning = ReplayPositioningFromJson(pj);
             a.players.push_back(std::move(p));
         }
     }

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include "core/game/ReplayBoost.hpp"
 #include "utils/Env.hpp"
@@ -89,6 +90,69 @@ TEST(ReplayBoost, StoresPadMapForEveryMatchedPlayer) {
     EXPECT_EQ(restored->players[1].padsTaken, (std::vector<int>{2, 0}));
 }
 
+TEST(ReplayBoost, MatchesPositioningWithoutCarTelemetryAndPreservesMissingMeasurements) {
+    std::string error;
+    const auto report = ParseReplayBoostJson(R"({"players":[
+        {"name":"Mate","team":0,"positioning":{
+            "trackedSeconds":60.25,"avgTeammateDistance":2400,"avgBallDistance":1500,
+            "mostBackSeconds":10,"mostForwardSeconds":20,"midRoleSeconds":30.25,
+            "thirdSeconds":[16,24.25,20],"behindBallSeconds":25,"levelWithBallSeconds":5,
+            "inFrontOfBallSeconds":30.25,"shadowDefenseSeconds":9,"closestToBallTeamSeconds":19,
+            "rotationSeconds":55,"firstManSeconds":18,"secondManSeconds":21,
+            "thirdManSeconds":14,"ambiguousRoleSeconds":2,"becameFirstManCount":7}},
+        {"name":"Opp","team":1,"platform":"Steam","id":"9","positioning":{"trackedSeconds":40,"avgBallDistance":1100}},
+        {"name":"Old","team":1},{"name":"Idle","team":1,"positioning":{"trackedSeconds":0}}]})",
+                                             error);
+    ASSERT_TRUE(report) << error;
+    ASSERT_EQ(report->players.size(), 4u);
+    EXPECT_FALSE(report->players[2].positioning);
+    EXPECT_FALSE(report->players[3].positioning);
+
+    MatchAnalytics a;
+    a.players = {Player("Steam|9|0", "Renamed", 1, false), Player("Epic|2|0", "Mate", 0, false),
+                 Player("Epic|3|0", "Mate", 1, false)};
+    EXPECT_EQ(ApplyReplayBoost(a, *report), 2);
+    const auto doc = MatchAnalyticsToJson(a);
+    EXPECT_FALSE(doc["players"][0]["positioning"].contains("avgTeammateDistance"));
+    EXPECT_FALSE(doc["players"][0]["positioning"].contains("rotationSeconds"));
+    EXPECT_FALSE(doc["players"][2].contains("positioning"));
+    const auto restored = MatchAnalyticsFromJson(doc);
+    ASSERT_TRUE(restored);
+    ASSERT_EQ(restored->players.size(), 3u);
+    EXPECT_FALSE(restored->players[2].positioning);
+    ASSERT_TRUE(restored->players[0].positioning);
+    EXPECT_FALSE(restored->players[0].positioning->avgTeammateDistance);
+    EXPECT_FLOAT_EQ(restored->players[0].positioning->avgBallDistance, 1100);
+    ASSERT_TRUE(restored->players[1].positioning);
+    const auto& p = *restored->players[1].positioning;
+    EXPECT_FLOAT_EQ(p.trackedSeconds, 60.25f);
+    EXPECT_EQ(p.avgTeammateDistance, 2400.0f);
+    EXPECT_FLOAT_EQ(p.avgBallDistance, 1500);
+    EXPECT_FLOAT_EQ(p.mostBackSeconds, 10);
+    EXPECT_FLOAT_EQ(p.mostForwardSeconds, 20);
+    EXPECT_FLOAT_EQ(p.midRoleSeconds, 30.25f);
+    EXPECT_EQ(p.thirdSeconds, (std::array<float, 3>{16, 24.25f, 20}));
+    EXPECT_FLOAT_EQ(p.behindBallSeconds, 25);
+    EXPECT_FLOAT_EQ(p.levelWithBallSeconds, 5);
+    EXPECT_FLOAT_EQ(p.inFrontOfBallSeconds, 30.25f);
+    EXPECT_FLOAT_EQ(p.shadowDefenseSeconds, 9);
+    EXPECT_FLOAT_EQ(p.closestToBallTeamSeconds, 19);
+    EXPECT_FLOAT_EQ(p.rotationSeconds, 55);
+    EXPECT_FLOAT_EQ(p.firstManSeconds, 18);
+    EXPECT_FLOAT_EQ(p.secondManSeconds, 21);
+    EXPECT_FLOAT_EQ(p.thirdManSeconds, 14);
+    EXPECT_FLOAT_EQ(p.ambiguousRoleSeconds, 2);
+    EXPECT_EQ(p.becameFirstManCount, 7);
+}
+
+TEST(ReplayBoost, LoadsPrePositioningAnalytics) {
+    const auto restored = MatchAnalyticsFromJson(nlohmann::json::parse(R"({"v":1,"players":[{"id":"old","hits":4}]})"));
+    ASSERT_TRUE(restored);
+    ASSERT_EQ(restored->players.size(), 1u);
+    EXPECT_EQ(restored->players.front().hits, 4);
+    EXPECT_FALSE(restored->players.front().positioning);
+}
+
 TEST(ReplayBoost, ReportsParserErrorsAndRejectsGarbage) {
     std::string error;
     EXPECT_FALSE(ParseReplayBoostJson(R"({"error":"parse: bad crc"})", error));
@@ -115,10 +179,26 @@ TEST(ReplayBoost, ReadsARealReplayWhenProvided) {
     ASSERT_EQ(report->pads.size(), 34u);
     EXPECT_EQ(std::count_if(report->pads.begin(), report->pads.end(), [](const BoostPad& p) { return p.big; }), 6);
     int pads = 0;
+    int tracked = 0;
     for (const auto& p : report->players) {
         pads += p.bigPads + p.smallPads;
         ASSERT_EQ(p.padsTaken.size(), 34u);
         EXPECT_EQ(std::accumulate(p.padsTaken.begin(), p.padsTaken.end(), 0), p.bigPads + p.smallPads) << "every pickup maps to a pad";
+        if (!p.positioning) continue;
+        const auto& pos = *p.positioning;
+        const auto thirds = std::accumulate(pos.thirdSeconds.begin(), pos.thirdSeconds.end(), 0.0f);
+        const auto roles = pos.firstManSeconds + pos.secondManSeconds + pos.thirdManSeconds;
+        EXPECT_GT(pos.trackedSeconds, 0);
+        if (report->players.size() == 2 && report->players.front().team != report->players.back().team) {
+            EXPECT_FALSE(pos.avgTeammateDistance);
+            EXPECT_FLOAT_EQ(pos.rotationSeconds, 0);
+        }
+        EXPECT_NEAR(thirds, pos.trackedSeconds, 0.1f);
+        EXPECT_NEAR(roles + pos.ambiguousRoleSeconds, pos.rotationSeconds, 0.1f);
+        const auto key = "player" + std::to_string(++tracked);
+        RecordProperty(key + "Thirds", std::to_string(thirds) + "/" + std::to_string(pos.trackedSeconds));
+        RecordProperty(key + "Roles", std::to_string(roles) + "+" + std::to_string(pos.ambiguousRoleSeconds) + "/" + std::to_string(pos.rotationSeconds));
     }
     EXPECT_GT(pads, 0);
+    EXPECT_GT(tracked, 0);
 }

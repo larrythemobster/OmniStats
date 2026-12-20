@@ -196,6 +196,11 @@ namespace ProEngine {
         int measured = 0, trailed = 0, comebacks = 0, led = 0, blownLeads = 0;
     };
 
+    struct PartyPositioning {
+        int games = 0, spacingGames = 0, rotationGames = 0;
+        std::optional<float> spacingMeters, lastBackShare, firstManShare, offensiveThirdShare;
+    };
+
     struct PartyResult {
         std::vector<Teammate> teammates;
         int playlistId = -1, wins = 0, losses = 0;
@@ -213,6 +218,7 @@ namespace ProEngine {
         std::optional<float> adjustedWinRate, adjustedWithoutWinRate;
         int adjustedGames = 0, adjustedWithoutGames = 0;
         std::string opponentNote, focus;
+        PartyPositioning togetherPositioning, withoutPositioning;
     };
 
     struct DuoReport {
@@ -323,17 +329,24 @@ namespace ProEngine {
         float ownHalf = 0, attackingHalf = 0;
     };
 
+    struct TimeShares {
+        int games = 0;
+        std::array<float, 3> shares{};
+    };
+
     struct FieldSplit {
         int matches = 0, padGames = 0, possessionGames = 0;
         std::optional<float> teamPossession;
         std::optional<TouchMap> touches;
         std::vector<PadRate> pads;
+        std::optional<TimeShares> thirds, roles;
     };
 
     struct FieldMapsReport {
         bool locked = true;
         FieldSplit wins, losses;
         std::string takeaway;
+        std::string positioningTakeaway;
     };
 
     struct ReviewInput {

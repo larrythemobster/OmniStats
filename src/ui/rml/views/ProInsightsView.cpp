@@ -171,6 +171,12 @@ namespace {
                                 p.togetherSamples.changes == 1 ? "" : "s");
         r.opponentNote = p.opponentNote;
         r.focus = p.focus;
+        const auto& t = p.togetherPositioning;
+        const auto& w = p.withoutPositioning;
+        if (t.offensiveThirdShare)
+            r.replaySample = std::format("From {} replay-analyzed games: {} together, {} without.", t.games + w.games, t.games, w.games);
+        else
+            r.replaySample = std::format("Replays analyzed: {} together, {} without. Save more replays to reach 10 in each group.", t.games, w.games);
         return r;
     }
 
@@ -178,7 +184,33 @@ namespace {
         using M = ProEngine::Metrics;
         using S = ProEngine::PartySamples;
         std::vector<ProPartyMetric> rows;
-        rows.reserve(15);
+        const auto& together = p.togetherPositioning;
+        const auto& without = p.withoutPositioning;
+        rows.reserve(together.offensiveThirdShare ? 19 : 15);
+        if (together.offensiveThirdShare) {
+            using P = ProEngine::PartyPositioning;
+            auto replay = [&](const char* label, std::optional<float> P::* field, int P::* samples, bool meters = false) {
+                const auto value = [&](const P& side) {
+                    const auto v = side.*field;
+                    const int games = side.*samples;
+                    if (!v) return std::format("{} game{}", games, games == 1 ? "" : "s");
+                    auto text = meters ? std::format("{:.1f} m", *v) : std::format("{:.1f}%", *v * 100);
+                    if (games != side.games) text += std::format(" ({} games)", games);
+                    return text;
+                };
+                auto& row = rows.emplace_back(ProPartyMetric{label, value(together), value(without)});
+                if (together.*field && without.*field) {
+                    const float gap = *(together.*field) - *(without.*field);
+                    row.difference = meters ? std::format("{:+.1f} m", gap) : std::format("{:+.1f} pp", gap * 100);
+                } else {
+                    row.difference = "Need 10 each";
+                }
+            };
+            replay("Avg. distance to teammates", &P::spacingMeters, &P::spacingGames, true);
+            replay("Time as last back", &P::lastBackShare, &P::games);
+            replay("Time as first man", &P::firstManShare, &P::rotationGames);
+            replay("Time in offensive third", &P::offensiveThirdShare, &P::games);
+        }
         if (p.together.mmrChange || p.without.mmrChange) {
             const auto change = [](std::optional<float> value, int games) {
                 return value ? std::format("{:+.0f} ({} game{})", *value, games, games == 1 ? "" : "s") : std::string("-");
@@ -560,6 +592,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("mmr", &ProPartyRow::mmr);
         s.RegisterMember("opponent_note", &ProPartyRow::opponentNote);
         s.RegisterMember("focus", &ProPartyRow::focus);
+        s.RegisterMember("replay_sample", &ProPartyRow::replaySample);
         s.RegisterMember("tone", &ProPartyRow::tone);
     }
     c.RegisterArray<std::vector<ProPartyRow>>();

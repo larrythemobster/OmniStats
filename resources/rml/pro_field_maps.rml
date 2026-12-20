@@ -57,6 +57,27 @@
             </div>
         </div>
         <div class="field-key label">Your goal is at the bottom. Brighter pads mean more pickups per game. Hover over a pad for its rate.</div>
+        <div class="field-positioning">
+            <div class="row gap-sm party-columns">
+                <div class="pro-heading">Positioning</div>
+                <span class="label" data-if="field_positioning.size > 0">Replay-analyzed games only<span data-if="field_positioning.size > 1"> · Unassigned roles count toward total time.</span></span>
+            </div>
+            <div class="row wrap field-results">
+                <div class="field-column" data-for="section : field_positioning">
+                    <div class="party-row header">
+                        <div class="party-name">{{section.title}}</div>
+                        <div class="party-cell win">{{section.wins}}</div>
+                        <div class="party-cell loss">{{section.losses}}</div>
+                    </div>
+                    <div class="party-row" data-for="stat : section.rows">
+                        <div class="party-name">{{stat.label}}</div>
+                        <div class="party-cell mono">{{stat.wins}}</div>
+                        <div class="party-cell mono">{{stat.losses}}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="pro-note">{{field_positioning_takeaway}}</div>
+        </div>
     </div>
 </body>
 </template>

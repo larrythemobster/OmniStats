@@ -59,7 +59,7 @@ std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& text, s
         if (!p.is_object()) continue;
         report.players.push_back({p.value("name", ""), p.value("team", -1), p.value("platform", ""), p.value("id", ""),
                                   p.value("big", 0), p.value("small", 0), p.value("stolen_big", 0), p.value("stolen_small", 0),
-                                  Counts(p, "pad_taken", report.pads.size())});
+                                  Counts(p, "pad_taken", report.pads.size()), ReplayPositioningFromJson(p)});
     }
     return report;
 }
@@ -115,6 +115,10 @@ int ApplyReplayBoost(MatchAnalytics& analytics, const ReplayBoostReport& report)
         }
         if (hasMap && !r->padsTaken.empty()) {
             player.padsTaken = r->padsTaken;
+            changed = true;
+        }
+        if (r->positioning) {
+            player.positioning = r->positioning;
             changed = true;
         }
         applied += changed;

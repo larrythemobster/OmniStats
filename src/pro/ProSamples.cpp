@@ -7,6 +7,11 @@ namespace ProEngine::Samples {
                                .wins = {41, 32, 39, 0.54f, TouchMap{41, 900, {0.12f, 0.18f, 0.11f, 0.09f, 0.15f, 0.08f, 0.08f, 0.12f, 0.07f}, 0.40f, 0.56f}},
                                .losses = {31, 24, 30, 0.47f, TouchMap{31, 700, {0.07f, 0.09f, 0.08f, 0.09f, 0.16f, 0.08f, 0.13f, 0.19f, 0.11f}, 0.57f, 0.39f}},
                                .takeaway = "You made 56% of your touches in their half in 41 wins vs 39% in 31 losses (+17.0 pp)."};
+        report.wins.thirds = TimeShares{32, {0.32f, 0.34f, 0.34f}};
+        report.losses.thirds = TimeShares{24, {0.41f, 0.33f, 0.26f}};
+        report.wins.roles = TimeShares{32, {0.47f, 0.44f, 0}};
+        report.losses.roles = TimeShares{24, {0.51f, 0.40f, 0}};
+        report.positioningTakeaway = "You spent 9.0 percentage points more time in the defensive third in losses than in wins.";
         constexpr BoostPad half[] = {{0, -4240}, {-1792, -4184}, {1792, -4184}, {-3072, -4096, true}, {3072, -4096, true}, {-940, -3308}, {940, -3308}, {0, -2816}, {-3584, -2484}, {3584, -2484}, {-1788, -2300}, {1788, -2300}, {-2048, -1036}, {0, -1024}, {2048, -1036}, {-3584, 0, true}, {-1024, 0}};
         for (const float direction : {-1.0f, 1.0f}) {
             for (const auto& pad : half) {
@@ -111,6 +116,10 @@ namespace ProEngine::Samples {
         duo.withoutLeads = {.measured = 100, .trailed = 52, .comebacks = 15, .led = 63, .blownLeads = 14};
         duo.bestWinStreak = 6;
         duo.currentStreak = 3;
+        duo.togetherPositioning = {32, 32, 32, 26.4f, 0.46f, 0.49f, 0.35f};
+        duo.withoutPositioning = {79, 79, 79, 24.1f, 0.51f, 0.43f, 0.29f};
+        trio.togetherPositioning = {17, 17, 17, 31.1f, 0.34f, 0.32f, 0.31f};
+        trio.withoutPositioning = {39, 39, 39, 28.2f, 0.29f, 0.37f, 0.33f};
         trio.togetherLeads = {.measured = 22, .trailed = 11, .comebacks = 4, .led = 15, .blownLeads = 3};
         trio.withoutLeads = {.measured = 50, .trailed = 26, .comebacks = 8, .led = 31, .blownLeads = 7};
         trio.bestWinStreak = 4;

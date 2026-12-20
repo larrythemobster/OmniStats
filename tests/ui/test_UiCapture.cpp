@@ -1068,6 +1068,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         if (panel) {
             conn.Execute(R"(
                 UPDATE Matches SET timestamp=datetime('now','-'||(241-id)||' hours'), win=id%2 WHERE id>200;
+                UPDATE MatchPlayers SET primary_id='Steam|pine', name='Pine' WHERE match_id=201 AND primary_id='Steam|sam';
                 UPDATE MatchPlayers SET mmr=1010+match_id WHERE match_id>200 AND primary_id='Steam|capture_self';
                 UPDATE MatchAnalytics SET data=replace(data,'"zeroBoostSeconds":42','"zeroBoostSeconds":36') WHERE match_id>200;
                 UPDATE MatchAnalytics SET data=replace(data,'"zeroBoostSeconds":36','"zeroBoostSeconds":54') WHERE match_id%2=0;
@@ -1101,6 +1102,24 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                 addMaps.Bind(1, MatchAnalyticsToJson(field).dump());
                 addMaps.Bind(2, win);
                 addMaps.Execute();
+                for (const bool sam : {false, true}) {
+                    MatchAnalytics replay;
+                    ReplayPositioning pos{.trackedSeconds = 300, .avgTeammateDistance = sam ? 2200.0f : 2700.0f, .mostBackSeconds = sam ? 126.0f : 150.0f, .thirdSeconds = win ? std::array{96.0f, 99.0f, 105.0f} : std::array{126.0f, 99.0f, 75.0f}, .rotationSeconds = 300, .firstManSeconds = win ? 144.0f : 126.0f, .secondManSeconds = win ? 132.0f : 150.0f, .ambiguousRoleSeconds = 24};
+                    replay.players.push_back({.primaryId = account, .team = 0, .positioning = pos});
+                    std::swap(pos.firstManSeconds, pos.secondManSeconds);
+                    pos.mostBackSeconds = 300 - pos.mostBackSeconds;
+                    replay.players.push_back({.primaryId = sam ? "Steam|sam" : "Steam|pine", .team = 0, .positioning = pos});
+                    database::sqlite::Statement positions(conn, R"(
+                        UPDATE MatchAnalytics SET data=json_set(data,
+                            '$.players[0].positioning',json_extract(?1,'$.players[0].positioning'),
+                            '$.players[1]',json_extract(?1,'$.players[1]'))
+                        WHERE match_id>200 AND match_id%2=?2 AND (match_id BETWEEN 202 AND 211)=?3;
+                    )");
+                    positions.Bind(1, MatchAnalyticsToJson(replay).dump());
+                    positions.Bind(2, win);
+                    positions.Bind(3, static_cast<int>(sam));
+                    positions.Execute();
+                }
             }
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
                 match.sessionTotals.wins = 2;
@@ -1220,10 +1239,14 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         controller.Update(config, false);
         capture("roadmap");
         click(".pro-window [data-page='duo']");
-        click("#pro-body [data-action='pro-party-toggle']");
+        click(entitlement.IsPro() ? "#pro-body [data-action='pro-party-toggle'][data-index='1']" : "#pro-body [data-action='pro-party-toggle']");
         ASSERT_NE(find("#pro-body .party-details"), nullptr);
         EXPECT_EQ(find("#pro-body [data-action='pro-party-history']") != nullptr, entitlement.IsPro());
         EXPECT_NE(find("#pro-body .party-details")->GetInnerRML().find("Opponent MMR"), std::string::npos);
+        const auto details = find("#pro-body .party-details")->GetInnerRML();
+        EXPECT_NE(details.find(entitlement.IsPro() ? "10 together, 10 without" : "32 together, 79 without"), std::string::npos);
+        EXPECT_NE(details.find(entitlement.IsPro() ? "-5.0 m" : "+2.3 m"), std::string::npos);
+        EXPECT_NE(details.find("Time as first man"), std::string::npos);
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         controller.Update(config, false);
         capture("duo-expanded");
@@ -1245,6 +1268,19 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         controller.Update(config, false);
         capture("field-maps");
+        auto* positioning = find("#pro-body .field-positioning");
+        ASSERT_NE(positioning, nullptr);
+        const auto times = positioning->GetInnerRML();
+        EXPECT_NE(times.find("First man"), std::string::npos);
+        EXPECT_NE(times.find(entitlement.IsPro() ? "48.0%" : "47.0%"), std::string::npos);
+        EXPECT_NE(times.find(entitlement.IsPro() ? "42.0%" : "41.0%"), std::string::npos);
+        auto* mapsBody = find("#pro-body");
+        ASSERT_NE(mapsBody, nullptr);
+        mapsBody->SetScrollTop(mapsBody->GetScrollHeight());
+        controller.Update(config, false);
+        capture("field-positioning");
+        mapsBody->SetScrollTop(0);
+        controller.Update(config, false);
         if (entitlement.IsPro()) {
             const auto maps = find("#pro-body .field-results")->GetInnerRML();
             EXPECT_NE(maps.find("9 of 10 with pad data"), std::string::npos);

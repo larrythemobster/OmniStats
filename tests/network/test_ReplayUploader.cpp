@@ -193,7 +193,13 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
 
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = false; });
     ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
-    EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u) << "a fresh replay waits for its match";
+    const auto queue = db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10);
+    ASSERT_EQ(queue.size(), 1u) << "a fresh replay waits for its match";
+    ASSERT_TRUE(db->MarkReplayAnalyzed(queue.front().id, 1, ""));
+    ReplayUploader legacy(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(legacy);
+    EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u) << "v1 still needs positioning";
+    ASSERT_TRUE(db->MarkReplayAnalyzed(queue.front().id, 2, ""));
 
     MatchSaveSnapshot snap;
     snap.arenaName = "Mannfield";
@@ -227,6 +233,12 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
     const auto& stored = detail.analytics->players.front();
     EXPECT_EQ(detail.analytics->boostPads.size(), 34u);
     EXPECT_EQ(stored.padsTaken, replayPlayer.padsTaken);
+    ASSERT_TRUE(replayPlayer.positioning);
+    ASSERT_TRUE(stored.positioning);
+    EXPECT_FLOAT_EQ(stored.positioning->trackedSeconds, replayPlayer.positioning->trackedSeconds);
+    EXPECT_EQ(stored.positioning->avgTeammateDistance, replayPlayer.positioning->avgTeammateDistance);
+    EXPECT_EQ(stored.positioning->thirdSeconds, replayPlayer.positioning->thirdSeconds);
+    EXPECT_FLOAT_EQ(stored.positioning->firstManSeconds, replayPlayer.positioning->firstManSeconds);
     ASSERT_TRUE(stored.car);
     EXPECT_TRUE(stored.car->padsFromPickupEvents);
     EXPECT_EQ(stored.car->bigPads, replayPlayer.bigPads);

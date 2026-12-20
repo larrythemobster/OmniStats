@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-// Exact boost pad pickups read from a saved .replay file.
 struct ReplayBoostPlayer {
     std::string name;
     int team = -1;
@@ -20,6 +19,7 @@ struct ReplayBoostPlayer {
     int stolenSmallPads = 0;
     // Per entry of ReplayBoostReport::pads.
     std::vector<int> padsTaken;
+    std::optional<ReplayPositioning> positioning;
 };
 
 struct ReplayBoostReport {
@@ -29,13 +29,12 @@ struct ReplayBoostReport {
 };
 
 // Bumped when replay analysis gains new outputs, so saved replays are analyzed again.
-inline constexpr int kReplayAnalysisVersion = 2;
+inline constexpr int kReplayAnalysisVersion = 3;
 
 std::optional<ReplayBoostReport> AnalyzeReplayBoost(std::span<const unsigned char> replay, std::string& error);
 std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& json, std::string& error);
 // Reads only the replay header.
 std::optional<std::string> ReadReplayMatchGuid(std::span<const unsigned char> replay, std::string& error);
 
-// Replaces estimated pad counts for players with car telemetry and stores the pad map for every
-// matched player. Returns how many players changed.
+// Only players with car telemetry have estimated pad counts. Any matched player can have a pad map and positioning.
 int ApplyReplayBoost(MatchAnalytics& analytics, const ReplayBoostReport& report);

@@ -20,6 +20,15 @@ struct ProFieldColumn {
     std::vector<ProFieldPad> pads;
 };
 
+struct ProTimeRow {
+    Rml::String label, wins, losses;
+};
+
+struct ProTimeTable {
+    Rml::String title, wins, losses;
+    std::vector<ProTimeRow> rows;
+};
+
 class ProFieldMapsView {
   public:
     void Bind(Rml::DataModelConstructor& constructor);
@@ -39,6 +48,7 @@ class ProFieldMapsView {
   private:
     std::optional<Rml::DataModelHandle> m_handle;
     int m_playlist = 11, m_days = 30;
-    Rml::String m_takeaway;
+    Rml::String m_takeaway, m_positioningTakeaway;
+    std::vector<ProTimeTable> m_positioning;
     std::vector<ProFieldColumn> m_columns;
 };

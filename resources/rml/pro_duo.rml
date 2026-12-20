@@ -46,6 +46,7 @@
                 </div>
                 <div class="pro-note" data-if="p.opponent_note != ''">{{p.opponent_note}}</div>
                 <div class="pro-note" data-if="p.focus != ''"><span class="value">Practice together</span>{{p.focus}}</div>
+                <div class="pro-note party-positioning"><span class="value">Spacing and rotation</span>{{p.replay_sample}}</div>
                 <div class="party-row header">
                     <div class="party-name">Metric</div>
                     <div class="party-cell">Together</div>

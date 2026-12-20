@@ -397,11 +397,6 @@ void ReplayUploader::WorkerState::AnalyzeSavedReplays() {
             finish();
             continue;
         }
-        // Version 2 only adds the header GUID to replays already parsed for pad counts.
-        if (target.version == 1 && kReplayAnalysisVersion == 2) {
-            finish(*guid);
-            continue;
-        }
         if (!m_db->HasMatchAnalytics(*guid)) {
             if (WrittenWithin(target.filePath, kAnalysisMatchWait))
                 m_analysisRetryAt[target.id] = now + kAnalysisRetryDelay;

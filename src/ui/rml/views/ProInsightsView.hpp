@@ -58,7 +58,7 @@ struct ProPartyMetric {
 
 struct ProPartyRow {
     Rml::String names, playlist, record, rate, delta, summary, samples, lastPlayed;
-    Rml::String mmr, opponentNote, focus;
+    Rml::String mmr, opponentNote, focus, replaySample;
     std::vector<std::string> teammateIds;
     int playlistId = -1;
     int tone = 0, index = 0;

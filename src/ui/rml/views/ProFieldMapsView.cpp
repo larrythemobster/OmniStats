@@ -13,6 +13,16 @@ namespace {
         return std::format("{:.1f}%", 100 * fraction);
     }
 
+    ProTimeTable PositionTable(const char* title, const std::optional<ProEngine::TimeShares>& wins,
+                               const std::optional<ProEngine::TimeShares>& losses, const std::array<const char*, 3>& labels) {
+        ProTimeTable table{title, std::format("Wins · {}", wins ? wins->games : 0), std::format("Losses · {}", losses ? losses->games : 0)};
+        table.rows.reserve(labels.size());
+        for (size_t i = 0; i < labels.size(); ++i) {
+            if (labels[i]) table.rows.push_back({labels[i], wins ? Percent(wins->shares[i]) : "-", losses ? Percent(losses->shares[i]) : "-"});
+        }
+        return table;
+    }
+
     ProFieldColumn Column(const ProEngine::FieldSplit& split, bool won, float topShare, float topRate) {
         ProFieldColumn column;
         column.won = won;
@@ -80,6 +90,21 @@ void ProFieldMapsView::Bind(Rml::DataModelConstructor& c) {
         column.RegisterMember("pads", &ProFieldColumn::pads);
     }
     c.RegisterArray<std::vector<ProFieldColumn>>();
+    if (auto row = c.RegisterStruct<ProTimeRow>()) {
+        row.RegisterMember("label", &ProTimeRow::label);
+        row.RegisterMember("wins", &ProTimeRow::wins);
+        row.RegisterMember("losses", &ProTimeRow::losses);
+    }
+    c.RegisterArray<std::vector<ProTimeRow>>();
+    if (auto table = c.RegisterStruct<ProTimeTable>()) {
+        table.RegisterMember("title", &ProTimeTable::title);
+        table.RegisterMember("wins", &ProTimeTable::wins);
+        table.RegisterMember("losses", &ProTimeTable::losses);
+        table.RegisterMember("rows", &ProTimeTable::rows);
+    }
+    c.RegisterArray<std::vector<ProTimeTable>>();
+    c.Bind("field_positioning", &m_positioning);
+    c.Bind("field_positioning_takeaway", &m_positioningTakeaway);
     c.Bind("field_playlist", &m_playlist);
     c.Bind("field_days", &m_days);
     c.Bind("field_takeaway", &m_takeaway);
@@ -106,6 +131,8 @@ bool ProFieldMapsView::Select(int playlist, int days) {
 
 void ProFieldMapsView::SetReport(const ProEngine::FieldMapsReport& report) {
     m_takeaway = report.takeaway;
+    m_positioningTakeaway = report.positioningTakeaway;
+    m_positioning.clear();
     m_columns.clear();
     if (!report.locked && (report.wins.matches || report.losses.matches)) {
         float topShare = 0, topRate = 0;
@@ -117,9 +144,18 @@ void ProFieldMapsView::SetReport(const ProEngine::FieldMapsReport& report) {
         m_columns.reserve(2);
         m_columns.push_back(Column(report.wins, true, topShare, topRate));
         m_columns.push_back(Column(report.losses, false, topShare, topRate));
+        if (report.wins.thirds || report.losses.thirds) {
+            m_positioning.reserve(2);
+            m_positioning.push_back(PositionTable("Time by third", report.wins.thirds, report.losses.thirds, {"Defensive", "Neutral", "Offensive"}));
+            if (report.wins.roles || report.losses.roles)
+                m_positioning.push_back(PositionTable("Rotation", report.wins.roles, report.losses.roles,
+                                                      {"First man", "Second man", m_playlist == 13 ? "Third man" : nullptr}));
+        }
     }
     if (m_handle) {
         m_handle->DirtyVariable("field_takeaway");
+        m_handle->DirtyVariable("field_positioning");
+        m_handle->DirtyVariable("field_positioning_takeaway");
         m_handle->DirtyVariable("field_columns");
     }
 }

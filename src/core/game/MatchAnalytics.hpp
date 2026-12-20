@@ -53,6 +53,31 @@ struct CarTelemetry {
     float Share(float seconds) const; // fraction of sampled time
 };
 
+// Whole-match positioning and rotation for one player, read from a saved replay (subtr-actor
+// "positioning" and "rotation" modules). Seconds are active play; distances are uu.
+struct ReplayPositioning {
+    float trackedSeconds = 0.0f;
+    // Absent in 1v1 or when no teammate was tracked.
+    std::optional<float> avgTeammateDistance;
+    float avgBallDistance = 0.0f;
+    float mostBackSeconds = 0.0f;
+    float mostForwardSeconds = 0.0f;
+    float midRoleSeconds = 0.0f;
+    // Thirds relative to the player's own goal.
+    std::array<float, 3> thirdSeconds{};
+    float behindBallSeconds = 0.0f;
+    float levelWithBallSeconds = 0.0f;
+    float inFrontOfBallSeconds = 0.0f;
+    float shadowDefenseSeconds = 0.0f;
+    float closestToBallTeamSeconds = 0.0f;
+    float rotationSeconds = 0.0f;
+    float firstManSeconds = 0.0f;
+    float secondManSeconds = 0.0f;
+    float thirdManSeconds = 0.0f;
+    float ambiguousRoleSeconds = 0.0f;
+    int becameFirstManCount = 0;
+};
+
 struct PlayerAnalytics {
     std::string primaryId;
     std::string name;
@@ -73,6 +98,8 @@ struct PlayerAnalytics {
     std::optional<CarTelemetry> car;
     // Per entry of MatchAnalytics::boostPads; empty unless a saved replay was analyzed.
     std::vector<int> padsTaken;
+    // Empty unless a saved replay was analyzed.
+    std::optional<ReplayPositioning> positioning;
 
     float AverageHitSpeed() const;
     int StatEvent(const std::string& eventName) const;
@@ -172,6 +199,7 @@ struct MatchAnalytics {
     const PlayerAnalytics* FindPlayer(const std::string& primaryId) const;
 };
 
+std::optional<ReplayPositioning> ReplayPositioningFromJson(const nlohmann::json& player);
 nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& analytics);
 std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& json);
 

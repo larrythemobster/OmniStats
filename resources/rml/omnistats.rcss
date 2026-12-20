@@ -2231,6 +2231,8 @@ body.view-document { pointer-events: none; }
 .field-stats .row { min-height: 21dp; }
 .field-stats .label { font-size: 13dp; }
 .field-key { margin-top: 8dp; line-height: 1.45; }
+.field-positioning .field-column { padding-top: 4dp; }
+.field-positioning .party-row { min-height: 20dp; font-size: 13dp; }
 
 /* OmniStats Pro sections in Insights */
 .pro-badge { display: inline-block; padding: 0 4dp; margin-left: 4dp; border: 1dp #ff002188; border-radius: 4dp; color: #ff3a52; font-size: 9dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 14dp; }
