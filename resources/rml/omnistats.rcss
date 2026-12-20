@@ -809,24 +809,22 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
     pointer-events: auto;
 }
 .settings-header {
-    height: 58dp;
-    min-height: 58dp;
+    min-height: 68dp;
     flex-shrink: 0;
-    padding: 11dp 16dp;
-    background-color: #151515;
-    border-bottom: 1dp #2d2d2d;
-    border-radius: 11dp 11dp 0 0;
+    padding: 9dp 16dp 9dp 0;
+    border-bottom: 1dp #303030;
     cursor: move;
 }
+.settings-identity { width: 192dp; flex-shrink: 0; padding-left: 16dp; }
 .settings-header button { cursor: pointer; }
-.settings-header > .grow { display: flex; flex-direction: column; justify-content: center; }
+.settings-header > .grow { min-width: 0; padding-left: 20dp; }
 .settings-header .brand-title { font-size: 17dp; }
-.settings-header .label { font-size: 12dp; margin-top: 2dp; }
+.settings-header .label { margin-top: 3dp; }
+.settings-header .settings-page-title { font-size: 19dp; margin: 0; }
 .settings-body { display: flex; flex-direction: row; flex-grow: 1; height: 0; min-height: 0; }
 .settings-sidebar {
     width: 192dp;
     min-width: 192dp;
-    background-color: #111111;
     border-right: 1dp #2a2a2a;
     flex-shrink: 0;
     display: flex;
@@ -834,43 +832,89 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
     min-height: 0;
 }
 .settings-search-row { display: flex; flex-direction: row; align-items: center; gap: 4dp; padding: 14dp 10dp 10dp; flex-shrink: 0; }
-.settings-search-row input.settings-search { flex-grow: 1; width: 0; min-width: 0; font-size: 12dp; height: 30dp; }
-.settings-search-row button { min-height: 30dp; height: 30dp; line-height: 28dp; font-size: 11dp; padding: 0 7dp; }
+.settings-search-row input.settings-search { flex-grow: 1; width: 0; min-width: 0; font-size: 12dp; height: 32dp; }
 .settings-nav { flex-grow: 1; height: 0; min-height: 0; padding: 0 8dp 8dp; overflow-y: auto; }
-.settings-nav-group { font-size: 10dp; font-weight: 700; color: #8f98a5; padding: 8dp 9dp 3dp; }
-.settings-no-results, .settings-nav-hint { padding: 4dp 10dp; }
-.settings-nav button.settings-more { margin-top: 8dp; border-color: #303030; color: #eef1f5; font-size: 12dp; }
-.settings-window .settings-nav button { font-size: 13dp; font-weight: 400; min-height: 32dp; line-height: 30dp; }
-.settings-window .settings-nav button.active { font-weight: 700; }
-.settings-window .settings-nav.expanded .settings-nav-group ~ button { min-height: 26dp; line-height: 24dp; }
+.settings-support { flex-shrink: 0; margin: 0 8dp; padding: 6dp 0; border-top: 1dp #303030; }
+.settings-sidebar .settings-nav-hint { padding: 0 10dp; margin-top: 1dp; line-height: 1.3; }
+.settings-window .settings-nav button.search-result { border-radius: 4dp; }
+.settings-window .settings-nav button.card-result { white-space: normal; line-height: 1.35; padding: 7dp; }
+.settings-window .card-search-help { margin-bottom: 10dp; }
 .settings-window .setting-name { font-size: 13dp; }
 .settings-window .setting-help { font-size: 12dp; }
-.settings-window .settings-nav-group { font-size: 11dp; padding: 6dp 9dp 2dp; }
-.settings-window .quick-setup .setting-row { min-height: 56dp; }
-.settings-window .quick-setup .setting-section { margin-top: 16dp; }
-.settings-window .quick-setup .setting-section .setting-row { min-height: 40dp; }
-.settings-window .quick-setup select { height: 32dp; min-width: 215dp; font-size: 12dp; }
-.settings-window .quick-links { margin-top: 16dp; padding-top: 16dp; border-top: 1dp #303030; }
-.settings-window .quick-links button { height: 30dp; min-height: 30dp; line-height: 28dp; padding: 0 10dp; font-size: 12dp; }
-.stats-groups { margin-bottom: 14dp; }
-.settings-page-title { display: block; font-size: 18dp; font-weight: 700; margin-bottom: 14dp; }
-.settings-nav button {
+.settings-sidebar button {
     display: block;
     width: 100%;
-    min-height: 28dp;
-    padding: 0 9dp;
+    min-height: 36dp;
+    padding: 0 10dp;
     text-align: left;
-    margin: 0 0 2dp 0;
+    margin: 0 0 1dp;
     border-color: transparent;
-    border-radius: 8dp;
+    border-radius: 6dp;
     background-color: transparent;
-    color: #939dab;
-    font-size: 14dp;
-    font-weight: 600;
-    line-height: 26dp;
+    font-size: 13dp;
+    font-weight: 400;
+    line-height: 34dp;
 }
-.settings-nav button:hover { color: #eef1f5; background-color: #1c1c1c; border-color: #2a2a2a; }
-.settings-nav button.active { border-color: #5d1a25; color: #ffffff; background-color: #251218; }
+.settings-sidebar .settings-search-row button { width: auto; flex-shrink: 0; margin: 0; min-height: 32dp; height: 32dp; line-height: 30dp; font-size: 12dp; padding: 0 7dp; }
+.settings-window .settings-nav button { min-height: 34dp; line-height: 32dp; }
+.pro-window .settings-nav-group { padding: 10dp 10dp 4dp; font-size: 12dp; font-weight: 600; }
+.settings-support button { min-height: 32dp; line-height: 30dp; }
+.settings-sidebar button.active { font-weight: 700; }
+.settings-sidebar button.settings-more { margin-top: 3dp; }
+.settings-directory { margin-bottom: 14dp; padding-bottom: 6dp; border-bottom: 1dp #303030; }
+.settings-directory ~ .setting-section { margin-bottom: 14dp; }
+.settings-directory ~ .setting-section:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom-width: 0; }
+.settings-directory button.settings-destination { display: flex; align-items: center; width: 100%; min-height: 42dp; padding: 4dp 10dp; border-color: transparent; text-align: left; }
+.settings-destination .setting-name { width: 165dp; flex-shrink: 0; }
+.settings-destination .setting-help { margin: 0; min-width: 0; }
+.settings-destination .destination-arrow { font-size: 21dp; line-height: 1; margin-left: 10dp; }
+.quick-setup { display: flex; align-items: flex-start; gap: 26dp; margin: 12dp 0 26dp; }
+.layout-options { flex: 1; min-width: 0; }
+.layout-options .setting-row { flex-direction: column; align-items: stretch; border-width: 0; padding: 0; }
+.layout-options .setting-row + .setting-row { margin-top: 22dp; }
+.layout-options .setting-info { display: block; padding: 0; }
+.layout-options .setting-name { margin-bottom: 3dp; }
+.settings-window .layout-options select { width: 100%; min-width: 0; max-width: none; height: 36dp; font-size: 13dp; margin-top: 9dp; }
+.layout-preview { width: 45%; }
+.layout-map { position: relative; width: 100%; height: 164dp; overflow: hidden; border: 1dp #303030; border-radius: 7dp; }
+.layout-map .pitch { position: absolute; left: 5%; right: 5%; top: 8%; bottom: 8%; border: 1dp #303030; border-radius: 22dp; }
+.layout-map .halfway { position: absolute; left: 50%; top: 0; bottom: 0; width: 1dp; }
+.layout-map .circle { position: absolute; left: 50%; top: 50%; width: 44dp; height: 44dp; margin: -22dp 0 0 -22dp; border: 1dp #303030; border-radius: 22dp; }
+.layout-map .box { position: absolute; top: 30%; height: 40%; width: 12%; border: 1dp #303030; }
+.layout-map .home { left: 0; }
+.layout-map .away { right: 0; }
+.layout-map.desk { display: flex; flex-direction: column; padding: 4dp; }
+.layout-columns { display: flex; flex: 4; min-height: 0; }
+.layout-stack { display: flex; flex-direction: column; padding: 2dp; min-height: 0; }
+.desk > .layout-stack { flex: 1; }
+.game .layout-stack { position: absolute; }
+.layout-block { display: flex; align-items: center; justify-content: center; flex: 1; margin: 1dp; min-height: 0; border: 1dp #9da6b3; border-radius: 3dp; font-size: 11dp; font-weight: 700; line-height: 1; }
+.layout-block > span { max-height: 100%; overflow: hidden; pointer-events: none; }
+.layout-block:hover { z-index: 5; }
+.layout-map .layout-block .tooltip-bubble {
+    clip: 1;
+    width: 168dp;
+    top: 50%;
+    bottom: auto;
+    left: auto;
+    right: 100%;
+    margin: -13dp 5dp 0 0;
+    text-align: center;
+    white-space: normal;
+    font-size: 12dp;
+    line-height: 1.25;
+}
+.layout-caption { margin-top: 10dp; gap: 6dp; }
+.settings-page .layout-caption button { min-height: 32dp; line-height: 30dp; padding: 0 10dp; font-size: 12dp; }
+.layout-summary { padding-top: 10dp; border-top: 1dp #303030; }
+.layout-summary .legend-row { align-items: flex-start; padding: 8dp 0; gap: 10dp; }
+.layout-key { flex-shrink: 0; width: 20dp; height: 20dp; line-height: 18dp; text-align: center; font-size: 12dp; font-weight: 700; border: 1dp #999999; border-radius: 4dp; }
+.legend-trigger { width: 33%; flex-shrink: 0; }
+.settings-window .legend-trigger { line-height: 1.5; }
+.settings-window .layout-summary .legend-detail.setting-help { margin-top: 2dp; font-size: 12dp; }
+.settings-window .layout-summary .setting-help { margin: 0; line-height: 1.5; font-size: 13dp; }
+.stats-groups { margin-bottom: 14dp; }
+.settings-page-title { display: block; font-size: 18dp; font-weight: 700; margin-bottom: 14dp; }
 .settings-page {
     flex-grow: 1;
     min-width: 0;
@@ -880,8 +924,8 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
     background-color: #0d0d0d;
 }
 .settings-footer {
-    height: 42dp;
-    min-height: 42dp;
+    height: 50dp;
+    min-height: 50dp;
     flex-shrink: 0;
     padding: 0 13dp;
     border-top: 1dp #2d2d2d;
@@ -893,8 +937,8 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
     gap: 6dp;
     border-radius: 0 0 11dp 11dp;
 }
-.settings-footer button { min-height: 28dp; height: 28dp; line-height: 26dp; padding: 0 10dp; font-size: 12dp; }
-.settings-footer button.primary { min-width: 64dp; }
+.settings-footer button { min-height: 32dp; height: 32dp; line-height: 30dp; padding: 0 12dp; font-size: 13dp; }
+.settings-footer button.primary { min-width: 80dp; }
 .settings-footer button[disabled] { display: none; }
 .setting-section {
     display: block;
@@ -927,7 +971,17 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .setting-path { display: block; margin: -2dp 0 6dp 0; color: #707987; font-size: 10dp; }
 .setting-actions { flex-shrink: 0; }
 .settings-disclosure { display: flex; flex-direction: row; margin: -6dp 0 22dp 0; }
-.card-options-disclosure { margin: 12dp 0 14dp 0; }
+.card-options-disclosure { margin: 12dp 0 6dp; }
+.card-options-disclosure .setting-title { margin-bottom: 0; }
+.settings-page .card-options-disclosure button { min-height: 32dp; height: 32dp; line-height: 30dp; font-size: 12dp; }
+.card-group { align-items: flex-start; padding: 11dp 0; border-top: 1dp #88888844; }
+.card-trigger { width: 37%; flex-shrink: 0; padding: 8dp 20dp 8dp 0; }
+.card-trigger .setting-help { margin-top: 5dp; }
+.card-members { width: 0; min-width: 0; }
+.card-member { min-height: 33dp; padding: 6dp 0; }
+.card-member + .card-member { border-top: 1dp #88888822; }
+.card-member .setting-name { font-weight: 400; }
+.card-member .setting-help { margin-top: 0; }
 .settings-page select { min-width: 180dp; max-width: 270dp; font-size: 11.5dp; height: 26dp; }
 .settings-page input.text, .settings-page input.password { min-width: 190dp; max-width: 320dp; font-size: 11.5dp; height: 26dp; }
 .settings-page button, .settings-page .button { font-size: 11.5dp; }
@@ -1344,12 +1398,36 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 @media (max-width: 850dp) {
     .settings-window { width: 96%; max-width: 96%; height: 94%; max-height: 94%; }
     .settings-window .settings-sidebar { width: 155dp; min-width: 155dp; }
-    .settings-window .settings-nav button { font-size: 12dp; }
+    .settings-header { min-height: 56dp; padding: 7dp 10dp 7dp 0; }
+    .settings-identity { width: 155dp; padding-left: 10dp; }
+    .settings-header > .grow { padding-left: 12dp; }
+    .settings-header .label { font-size: 11dp; }
+    .settings-header .settings-page-title { font-size: 16dp; }
+    .settings-search-row { padding: 7dp 8dp; }
+    .settings-window .settings-nav button { font-size: 12dp; min-height: 28dp; line-height: 26dp; }
+    .settings-sidebar .settings-support button { font-size: 12dp; min-height: 26dp; line-height: 24dp; }
+    .settings-support { padding: 4dp 0; }
     .settings-window .settings-page { padding: 12dp; }
-    .settings-window .quick-setup select { min-width: 160dp; }
-    .settings-footer button { padding: 0 6dp; }
-    .settings-window .quick-links { gap: 4dp; margin-top: 8dp; padding-top: 8dp; }
-    .settings-window .quick-links button { padding: 0 7dp; }
+    .settings-destination .setting-name { width: 130dp; }
+    .settings-footer { height: 42dp; min-height: 42dp; padding: 0 8dp; gap: 4dp; }
+    .settings-footer button { padding: 0 6dp; font-size: 12dp; }
+    .quick-setup { margin: 2dp 0 14dp; gap: 14dp; }
+    .settings-window .layout-options select { height: 32dp; font-size: 12dp; margin-top: 5dp; }
+    .layout-options .setting-row + .setting-row { margin-top: 12dp; }
+    .layout-map { height: 105dp; }
+    .settings-page .layout-caption button { padding: 0 6dp; }
+    .settings-window .layout-caption .setting-name { font-size: 12dp; }
+    .first-match-checklist ~ .quick-setup { margin: 0 0 6dp; }
+    .first-match-checklist ~ .layout-summary { padding-top: 5dp; }
+    .layout-summary { padding-top: 12dp; }
+    .settings-window .layout-summary .setting-help { font-size: 12dp; line-height: 1.35; }
+    .settings-sidebar .settings-nav-hint { padding: 0 6dp; font-size: 11dp; }
+    .settings-window .settings-nav { padding-bottom: 2dp; }
+    .layout-summary .legend-row { gap: 6dp; padding: 4dp 0; }
+    .settings-window .legend-trigger { width: 31%; font-size: 12dp; line-height: 1.35; }
+    .layout-key { width: 17dp; height: 17dp; line-height: 15dp; font-size: 11dp; }
+    .layout-block { font-size: 9dp; }
+    .layout-stack { padding: 1dp; }
     .settings-window .settings-search-row input.settings-search { font-size: 11dp; }
     .settings-window .setting-info { padding-right: 8dp; }
     .settings-window .setting-help { font-size: 11.5dp; }
@@ -2278,8 +2356,18 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .stat-field input.checkbox, .card-replay input.checkbox { width: 32dp; min-width: 32dp; height: 18dp; border-radius: 9dp; }
 .stat-field .toggle-thumb, .card-replay .toggle-thumb { top: 4dp; width: 10dp; height: 10dp; }
 .stat-field input.checkbox:checked ~ .toggle-thumb, .card-replay input.checkbox:checked ~ .toggle-thumb { left: 18dp; }
-.display-card-setting { border-top: 1dp #25252544; }
-.display-card-setting .card-row { border-top: 0; min-height: 40dp; }
+.display-card-setting { border-top: 1dp #88888829; }
+.display-card-setting .card-row { border-top: 0; min-height: 37dp; padding: 1dp 0; }
+.card-switch { width: 0; min-width: 0; min-height: 35dp; padding-right: 10dp; cursor: pointer; }
+.card-switch .toggle-switch, .card-locked .toggle-switch { margin-left: 0; }
+.card-add-title { margin: 10dp 0 2dp; }
+.card-add { width: 50%; min-height: 36dp; padding-right: 10dp; cursor: pointer; border-top: 0; }
+.card-add > .setting-name { font-weight: 400; }
+.card-add-box { position: relative; width: 24dp; height: 24dp; flex-shrink: 0; }
+.card-add-box input.checkbox { width: 24dp; min-width: 24dp; height: 24dp; border: 1dp #88888888; border-radius: 6dp; cursor: pointer; }
+.card-add:hover input { border-color: #999999; }
+.card-add-box .setting-name { position: absolute; top: 0; left: 0; width: 24dp; line-height: 24dp; text-align: center; pointer-events: none; }
+.card-locked { min-height: 40dp; border-top: 1dp #88888822; }
 .card-rule { flex-shrink: 0; gap: 6dp; }
 .settings-page .card-rule select { width: 140dp; min-width: 140dp; }
 .settings-page .card-rule-sub select { width: 174dp; min-width: 174dp; }
@@ -2288,12 +2376,16 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .card-head-rule { width: 140dp; flex-shrink: 0; }
 .card-replay { width: 146dp; flex-shrink: 0; text-align: center; }
 label.card-replay { min-height: 32dp; cursor: pointer; }
-.card-head-toggle { width: 42dp; margin-left: 10dp; flex-shrink: 0; text-align: center; }
-.display-card-options { padding: 0 0 6dp 14dp; }
+.display-card-options { padding: 0 0 8dp 52dp; }
 .display-card-options .stat-field { min-height: 32dp; }
 @media (max-width: 720dp) {
+    .card-options-disclosure { margin: 12dp 0 8dp; }
+    .card-group { padding: 6dp 0; }
+    .card-trigger { width: 42%; padding: 6dp 10dp 6dp 0; }
+    .card-member { min-height: 29dp; flex-wrap: wrap; }
     .card-replay { width: 86dp; }
     .card-rule-sub { flex-wrap: wrap; flex-shrink: 1; }
+    .display-card-options { padding-left: 0; }
 }
 .layout-position-toolbar { position: absolute; right: 16dp; bottom: 16dp; gap: 16dp; pointer-events: auto; }
 .toast.tournament-compact { font-size: 12dp; padding: 5dp 10dp; max-width: 300dp; border-radius: 6dp; }

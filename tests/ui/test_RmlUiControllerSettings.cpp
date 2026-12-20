@@ -95,7 +95,7 @@ TEST_F(RmlUiControllerStateTest, LiveTelemetryDoesNotInvalidateOpenSettingsDom) 
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
-    auto* behavior = SettingsRoot(controller)->QuerySelector("[data-action='settings-group:behavior']");
+    auto* behavior = SettingsRoot(controller)->QuerySelector("[data-action='settings-more']");
     ASSERT_NE(behavior, nullptr);
     Click(controller, behavior);
     controller.Render();
@@ -399,7 +399,7 @@ TEST_F(RmlUiControllerStateTest, DraggingQuickSetupToAnEdgeKeepsDoneReachableAft
     auto* window = root->QuerySelector(".settings-window");
     ASSERT_NE(window, nullptr);
     EXPECT_NEAR(window->GetAbsoluteTop() + window->GetOffsetHeight(), 800, 1.0f);
-    auto* behavior = root->QuerySelector("[data-action='settings-group:behavior']");
+    auto* behavior = root->QuerySelector("[data-action='settings-more']");
     ASSERT_NE(behavior, nullptr);
     Click(controller, behavior);
     const auto check = [&](int width, int height) {
@@ -822,14 +822,37 @@ TEST_F(RmlUiControllerStateTest, QuickSetupFollowsActualOverlayBindingsAndDispla
     config.key_overlay = VK_F4;
     config.gamepad_overlay_raw = true;
     config.gamepad_overlay_raw_button = 13;
-    EXPECT_NE(SettingsPages::RenderGeneral(config, false).find("F4 or Raw Button 13"), std::string::npos);
+    EXPECT_NE(SettingsPages::RenderGeneral(config, 1920, 1080, 1.0f, false).find("F4 or Raw Button 13"), std::string::npos);
     config.key_overlay = 0;
-    EXPECT_NE(SettingsPages::RenderGeneral(config, false).find("Raw Button 13"), std::string::npos);
+    EXPECT_NE(SettingsPages::RenderGeneral(config, 1920, 1080, 1.0f, false).find("Raw Button 13"), std::string::npos);
     config.gamepad_overlay_raw_button = -1;
-    EXPECT_NE(SettingsPages::RenderGeneral(config, false).find("Controls"), std::string::npos);
+    EXPECT_NE(SettingsPages::RenderGeneral(config, 1920, 1080, 1.0f, false).find("Controls"), std::string::npos);
     config.second_monitor_mode = true;
     config.key_overlay = VK_F4;
-    EXPECT_EQ(SettingsPages::RenderGeneral(config, false).find("F4"), std::string::npos);
+    EXPECT_EQ(SettingsPages::RenderGeneral(config, 1920, 1080, 1.0f, false).find("F4"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupOpensPositioningWithoutTogglingAnActiveEditorOff) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    for (bool dashboard : {false, true}) {
+        Config::Update([&](ConfigData& c) { c.second_monitor_mode = dashboard; }, false);
+        auto state = std::make_shared<UiState>();
+        RmlUiController controller(state, nullptr);
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+        for (bool editing : {false, true}) {
+            state->ui.showMenu = true;
+            state->ui.dashboardLayoutEditMode = editing;
+            controller.Update(Config::Read(), true);
+            controller.Render();
+            auto* position = SettingsRoot(controller)->QuerySelector(".layout-caption button");
+            ASSERT_NE(position, nullptr);
+            Click(controller, position);
+            controller.Render();
+            EXPECT_TRUE(state->ui.dashboardLayoutEditMode);
+            EXPECT_FALSE(state->ui.showMenu);
+        }
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, SettingsRailStaysPutAndKeyboardFindRevealsTheMatchedRow) {
@@ -847,7 +870,7 @@ TEST_F(RmlUiControllerStateTest, SettingsRailStaysPutAndKeyboardFindRevealsTheMa
     ASSERT_NE(appearance, nullptr);
     const auto pos = appearance->GetAbsoluteOffset() + appearance->GetBox().GetSize() * 0.5f;
     const auto revision = Config::Revision();
-    for (const auto* selector : {".settings-nav [data-page='2']", "[data-action='settings-more']", ".settings-nav [data-page='12']", ".settings-nav [data-page='3']"}) {
+    for (const auto* selector : {".settings-nav [data-page='2']", "[data-action='settings-more']", ".settings-page [data-page='12']", ".settings-nav [data-page='3']"}) {
         auto* link = root->QuerySelector(selector);
         ASSERT_NE(link, nullptr) << selector;
         Click(controller, link);
@@ -873,6 +896,21 @@ TEST_F(RmlUiControllerStateTest, SettingsRailStaysPutAndKeyboardFindRevealsTheMa
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
     EXPECT_TRUE(state->ui.showMenu);
     EXPECT_EQ(root->QuerySelector("[data-action='settings-search-clear']"), nullptr);
+    find("font");
+    ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_DOWN, 0));
+    EXPECT_NE(root->QuerySelector(".settings-nav button.active[data-page='2']"), nullptr);
+    ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_UP, 0));
+    EXPECT_NE(root->QuerySelector(".settings-nav button.active[data-page='12']"), nullptr);
+    ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_RETURN, 0));
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    EXPECT_NE(root->QuerySelector("[data-setting='streaming_font']"), nullptr);
+    EXPECT_EQ(root->QuerySelector("[data-action='settings-search-clear']"), nullptr);
+    find("Demolition Tracker");
+    auto* timing = root->QuerySelector("[data-setting='widget_vis_mode:demos']");
+    ASSERT_NE(timing, nullptr);
+    EXPECT_EQ(context->GetFocusElement(), timing);
+    EXPECT_LE(timing->GetAbsoluteTop() + timing->GetOffsetHeight(), root->QuerySelector(".settings-footer")->GetAbsoluteTop());
     for (const auto& [term, setting] : std::initializer_list<std::pair<const char*, const char*>>{
              {"obs font", "streaming_font"}, {"obs opacity", "streaming_opacity"}, {"appearance fonts", "font_ui"}, {"auto updates", "enable_auto_updates"}}) {
         SCOPED_TRACE(term);
@@ -936,8 +974,8 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     ASSERT_NE(more, nullptr);
     Click(controller, more);
     controller.Update(Config::Read(), false);
-    EXPECT_NE(root->QuerySelector(".settings-nav [data-page='9']"), nullptr);
-    EXPECT_NE(root->QuerySelector(".settings-nav [data-page='12']"), nullptr);
+    EXPECT_NE(root->QuerySelector(".settings-page [data-action='settings-page'][data-page='9']"), nullptr);
+    EXPECT_NE(root->QuerySelector(".settings-page [data-action='settings-page'][data-page='12']"), nullptr);
     EXPECT_EQ(root->QuerySelector("[data-setting='ballchasing_token']"), nullptr);
     if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
         std::filesystem::create_directories(dir);
@@ -982,7 +1020,8 @@ TEST_F(RmlUiControllerStateTest, SearchOpensCollapsedStatisticsAtMatchingTabWith
         controller.Update(Config::Read(), false);
         controller.Render();
         EXPECT_NE(root->QuerySelector("[data-setting='" + setting + "']"), nullptr) << query;
-        EXPECT_NE(root->QuerySelector(".settings-nav button.active[data-page='7']"), nullptr);
+        EXPECT_NE(root->QuerySelector(".settings-nav button.active[data-action='settings-more']"), nullptr);
+        EXPECT_NE(root->QuerySelector(".settings-page[data-page='7']"), nullptr);
     }
     auto* details = root->QuerySelector("[data-action='stats-group'][data-group='2']");
     ASSERT_NE(details, nullptr);
@@ -1029,7 +1068,7 @@ TEST_F(RmlUiControllerStateTest, FindHiddenSettingsWithoutOptingInOrLeavingTheUp
         ASSERT_NE(control, nullptr);
         EXPECT_TRUE(control->IsVisible());
     };
-    open("startup", 0, "[data-setting='run_on_startup']");
+    open("startup", 13, "[data-setting='run_on_startup']");
     open("F8", 3, "[data-action='capture-bind']");
     open("share match summaries", 5, "[data-setting='optin_summaries']");
     open("hide player names", 12, "[data-setting='streaming_hide_names']");
@@ -1177,11 +1216,9 @@ TEST_F(RmlUiControllerStateTest, StreamingSettingsShowBrowserSourceControls) {
     auto* more = root->QuerySelector("[data-action='settings-more']");
     ASSERT_NE(more, nullptr);
     Click(controller, more);
-    Rml::ElementList links;
-    root->QuerySelectorAll(links, ".settings-nav button");
-    auto streaming = std::find_if(links.begin(), links.end(), [](auto* link) { return link->GetInnerRML() == "Streaming"; });
-    ASSERT_NE(streaming, links.end());
-    Click(controller, *streaming);
+    auto* streaming = root->QuerySelector(".settings-page [data-action='settings-page'][data-page='12']");
+    ASSERT_NE(streaming, nullptr);
+    Click(controller, streaming);
     controller.Update(Config::Read(), true);
     controller.Render();
     for (const auto* selector : {"[data-action='settings-group:obs-server']", "[data-action='settings-group:obs-design']"}) {

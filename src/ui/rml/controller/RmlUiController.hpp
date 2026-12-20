@@ -120,6 +120,7 @@ class RmlUiController final : public Rml::EventListener {
         Troubleshooting,
         Formatting,
         Streaming,
+        More,
         Count
     };
 
@@ -485,7 +486,7 @@ class RmlUiController final : public Rml::EventListener {
     RmlLiveModel m_liveModel;
 
     SettingsPage m_settingsPage = SettingsPage::Display;
-    bool m_moreSettings = false;
+    int m_searchSelection = -1;
     std::set<std::string> m_openSettingsGroups;
     SettingsPages::StatGroup m_statGroup = SettingsPages::StatGroup::Session;
     bool m_showBallchasingToken = false;

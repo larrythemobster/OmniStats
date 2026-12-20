@@ -242,10 +242,6 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_settingsSearch.clear();
         RebuildSettings();
         if (auto* search = Root("settings-root")->QuerySelector(".settings-search")) search->Focus();
-    } else if (action == "settings-more") {
-        m_moreSettings = !m_moreSettings;
-        RebuildSettings();
-        if (auto* nav = Root("settings-root")->QuerySelector(".settings-nav")) nav->SetScrollTop(0);
     } else if (action.starts_with("settings-group:")) {
         const auto group = action.substr(std::string_view("settings-group:").size());
         if (!m_openSettingsGroups.erase(group)) m_openSettingsGroups.insert(group);
@@ -255,14 +251,14 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
         RebuildSettings();
         if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
-    } else if (action == "settings-page") {
+    } else if (action == "settings-page" || action == "settings-more") {
         FinishBindCapture();
         m_themeEditor.m_deleteTheme.reset();
         m_showBallchasingToken = false;
-        const int page = std::clamp(std::atoi(Attribute(target, "data-page").c_str()), 0, static_cast<int>(SettingsPage::Count) - 1);
-        m_settingsPage = static_cast<SettingsPage>(page);
+        m_settingsPage = action == "settings-more" ? SettingsPage::More : static_cast<SettingsPage>(std::clamp(target->GetAttribute<int>("data-page", 0), 0, static_cast<int>(SettingsPage::Count) - 1));
         const bool fromSearch = !m_settingsSearch.empty();
         const char* destination = nullptr;
+        const auto card = Attribute(target, "data-card");
         if (fromSearch) {
             if (m_settingsPage == SettingsPage::Statistics) {
                 m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
@@ -276,13 +272,16 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                 m_openSettingsGroups.insert("controller");
                 destination = "#controller-bindings";
             }
-            if (m_settingsPage == SettingsPage::Display && matches({"behavior", "focus", "startup", "launch", "windows", "update", "summary", "indicator", "running"})) {
-                m_openSettingsGroups.insert("behavior");
+            if (m_settingsPage == SettingsPage::More) {
                 if (matches({"update"}))
                     destination = "[data-setting='enable_auto_updates']";
                 else if (matches({"startup", "launch", "windows"}))
                     destination = "[data-setting='run_on_startup']";
-                else
+                else if (matches({"summary", "post match"}))
+                    destination = "[data-setting='show_match_summary']";
+                else if (matches({"running", "indicator"}))
+                    destination = "[data-setting='show_running_indicator']";
+                else if (matches({"focus", "behavior"}))
                     destination = "[data-setting='require_rl_focus']";
             }
             if (m_settingsPage == SettingsPage::Replays && matches({"ballchasing", "upload", "token", "visibility", "public", "private", "unlisted", "filter", "ranked", "wins"})) {
@@ -305,7 +304,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                 else if (matches({"widget", "playlist", "source", "stats"}))
                     destination = "[data-setting='streaming_widget']";
             }
-            if (m_settingsPage == SettingsPage::Cards && (query.find("replay") != std::string::npos || query.find("visibility") != std::string::npos || query.find("held") != std::string::npos))
+            if (m_settingsPage == SettingsPage::Cards && (!card.empty() || matches({"replay", "visibility", "held"})))
                 m_showCardDetails = true;
             if (m_settingsPage == SettingsPage::Appearance && matches({"advanced", "hex", "font", "typography", "import", "export", "copy", "code", "save", "custom", "manage", "load", "reset", "delete"})) {
                 m_showAdvancedAppearance = true;
@@ -315,11 +314,24 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             if (m_settingsPage == SettingsPage::Accounts && matches({"camera", "preset"})) destination = "[data-action='camera-preset-import']";
         }
         m_settingsSearch.clear();
+        m_searchSelection = -1;
         RebuildSettings();
-        if (fromSearch) {
+        if (fromSearch || action == "settings-more") {
             if (auto* body = Root("settings-root")->QuerySelector(".settings-page")) {
                 body->SetScrollTop(0);
-                if (auto* match = destination ? body->QuerySelector(destination) : nullptr) {
+                if (!card.empty()) {
+                    auto* field = body->QuerySelector("[data-setting='widget_vis_mode:" + card + "']");
+                    if (!field) field = body->QuerySelector("[data-setting='widget_enabled:" + card + "']");
+                    if (field) {
+                        auto* row = field->Closest(".setting-row");
+                        auto* match = row ? row : field;
+                        match->SetClass("matched-card", true);
+                        if (!field->HasAttribute("disabled")) field->Focus();
+                        const float offset = match->GetAbsoluteTop() - body->GetAbsoluteTop();
+                        if (offset < 0 || offset + match->GetOffsetHeight() > body->GetClientHeight())
+                            match->ScrollIntoView(offset < 0);
+                    }
+                } else if (auto* match = destination ? body->QuerySelector(destination) : nullptr) {
                     auto* row = match->Closest(".setting-row");
                     (row ? row : match)->ScrollIntoView(true);
                 }
@@ -391,7 +403,12 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
     } else if (action == "dashboard-edit") {
         if (m_state) {
-            const bool enabling = !m_state->ui.dashboardLayoutEditMode;
+            const bool fromSettings = target->Closest(".settings-window") != nullptr;
+            const bool enabling = fromSettings || !m_state->ui.dashboardLayoutEditMode;
+            if (fromSettings) {
+                m_state->ui.showMenu = false;
+                SetRootRml("settings-root", "");
+            }
             m_state->ui.dashboardLayoutEditMode = enabling;
             if (!enabling) Config::RequestSave();
         }
@@ -652,6 +669,7 @@ void RmlUiController::HandleInput(Rml::Element* target) {
     if (key == "settings_search") {
         // The settings hash already tracks the query. Do not request a
         // structural overlay/dashboard rebuild on every keystroke.
+        m_searchSelection = -1;
         m_settingsSearch = value;
         return;
     }

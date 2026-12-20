@@ -1,6 +1,10 @@
 #pragma once
 
+#include <array>
+#include <iosfwd>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <set>
 #include <string>
 
@@ -17,8 +21,15 @@ namespace Tournaments {
 }
 
 namespace SettingsPages {
-    std::string RenderGeneral(const ConfigData& config, bool showBehavior);
+    std::string RenderGeneral(const ConfigData& config, int width, int height, float dpiScale, bool signedIn);
+    std::string RenderBehavior(const ConfigData& config);
     std::string RenderLayoutPreset(const ConfigData& config);
+    struct CardLegend {
+        std::array<char, static_cast<size_t>(DashboardLayout::WidgetId::Tournaments) + 1> keys{};
+        std::string bindings;
+        bool keyHeld = false;
+    };
+    CardLegend RenderCardLegend(std::ostringstream& out, const ConfigData& config, bool signedIn);
     std::string RenderStreaming(const ConfigData& config, int serverState, const EntitlementSnapshot& pro,
                                 const std::set<std::string>& openGroups);
     std::string RenderSeasons(const ConfigData& config);
@@ -27,6 +38,7 @@ namespace SettingsPages {
                            Ranks,
                            Details };
     std::string OverlayBindings(const ConfigData& config);
+    std::optional<DashboardLayout::WidgetId> FindCardByName(std::string_view query, bool dashboard);
     std::string RenderStatistics(const ConfigData& config, StatGroup group, bool showSessionFields);
     std::string RenderAppearance(const ConfigData& config, const std::string& editColorKey, float editColorHue, bool showAdvanced,
                                  bool pending, const std::string& nameDraft, const std::string& importDraft,

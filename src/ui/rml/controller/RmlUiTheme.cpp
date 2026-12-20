@@ -387,7 +387,26 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".settings-window", "background-color", panel);
     rule(".settings-header", "background-color", scaledColor(m_config.themeSettingsPanel, 1.08f, 1.0f));
     rule(".settings-sidebar", "background-color", scaledColor(m_config.themeSettingsPanel, 0.90f, 1.0f));
-    rule(".settings-nav-group", "color", muted);
+    const auto panelInk = Themes::ReadableText(config.themeSettingsPanel);
+    const auto line = CssColor(config.themeBorder);
+    rule(".settings-window, .settings-header, .settings-sidebar, .settings-footer, .settings-support, .settings-directory, .layout-summary", "border-color", line);
+    rule(".settings-sidebar button", "color", labelOn(config.themeMuted, config.themeSettingsPanel));
+    rule(".settings-sidebar button:hover, .settings-directory button:hover", "background-color", CssColor(config.themeRowHover));
+    rule(".settings-sidebar button:hover", "color", labelOn(config.themeText, config.themeRowHover));
+    rule(".settings-window .setting-help, .settings-header .label, .settings-page .destination-arrow", "color", labelOn(config.themeMuted, config.themeSettingsPanel));
+    rule(".layout-map", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.04f)));
+    rule(".layout-map, .layout-map .pitch, .layout-map .circle, .layout-map .box", "border-color", line);
+    rule(".layout-map .halfway", "background-color", line);
+    const auto diagram = AccentOn(config.themeAccent, config.themeSettingsPanel);
+    rule(".layout-block, .layout-key", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.20f)));
+    rule(".layout-block, .layout-key", "border-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.62f)));
+    const auto firstGroup = MixThemeColor(config.themeSettingsPanel, config.themeAccent, 0.38f);
+    rule(".layout-block, .layout-key", "color", CssColor(panelInk));
+    rule(".layout-block.first, .layout-key.first", "background-color", CssColor(firstGroup));
+    rule(".layout-block.first, .layout-key.first", "border-color", CssColor(diagram));
+    rule(".layout-block.first, .layout-key.first", "color", labelOn(config.themeText, firstGroup));
+    rule(".settings-page .setting-row.matched-card", "background-color", accentDark);
+    rule(".pro-window .settings-nav-group", "color", muted);
     rule(".settings-page", "background-color", panel);
     rule(".settings-footer", "background-color", scaledColor(m_config.themeSettingsPanel, 1.05f, 1.0f));
     rule(".update-dialog", "background-color", panel);
@@ -422,13 +441,13 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".overlay-card.dock-hover-target", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "background-color", CssColor(MixThemeColor(m_config.themeBg, accentFill, 0.12f)));
     rule(".dashboard-widget.dragging", "border-color", accent);
-    rule(".settings-nav button.active", "border-color", accent);
-    rule(".settings-nav button.active", "background-color", accentDark);
-    rule(".settings-nav button.active", "color", text);
+    rule(".settings-nav button.search-result.active", "background-color", CssColor(config.themeRowHover));
+    rule(".settings-nav button.search-result.active", "border-color", labelOn(config.themeText, config.themeSettingsPanel));
+    rule(".settings-sidebar button.active", "background-color", accentDark);
+    rule(".settings-sidebar button.active", "color", labelOn(config.themeText, config.themeSelection));
     rule(".choice-card.selected", "border-color", accent);
     rule(".choice-card.selected, .session-row.item.selected", "background-color", accentDark);
     rule(".session-row.item:hover, .history-row.item:hover, .accounts-row.item:hover, .people-row.item:hover, .settings-page .setting-row:hover", "background-color", CssColor(config.themeRowHover));
-    rule(".settings-window button:focus, .settings-window input:focus, .settings-window select:focus", "border-color", labelOn(config.themeText, config.themeSettingsPanel));
     rule("select selectbox option:checked", "background-color", accentDark);
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));
     rule(".player-row", "background-color", CssColor(m_config.themeRosterCard));
@@ -469,7 +488,6 @@ void RmlUiController::UpdateThemeProperties() {
     rule("scrollbarvertical sliderbar:hover, scrollbarhorizontal sliderbar:hover", "background-color", labelOn(config.themeText, config.themeSettingsPanel));
     rule("scrollbarvertical sliderbar:active, scrollbarhorizontal sliderbar:active", "background-color", CssColor(AccentOn(config.themeAccent, config.themeSettingsPanel)));
 
-    const std::string line = CssColor(config.themeBorder);
     ColorRGBA softBorder = config.themeBorder;
     softBorder.a *= 0.6f;
     const std::string lineSoft = CssColor(softBorder);
@@ -556,6 +574,13 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".theme-group-toggle.active", "color", text);
     rule(".theme-field-error, .theme-message.error, .theme-invalid", "color", loss);
     rule(".theme-invalid", "border-color", loss);
+    rule(".settings-window button:focus, .settings-window input:focus, .settings-window select:focus, .settings-window .settings-sidebar button:focus", "border-color", labelOn(config.themeText, config.themeSettingsPanel));
+    const ColorRGBA sample = Themes::Composite(config.themeBg, config.themeSettingsPanel);
+    rule(".appearance-preview, .appearance-preview .card-title", "color", labelOn(config.themeText, config.themeBg));
+    rule(".appearance-preview .label", "color", labelOn(config.themeMuted, config.themeBg));
+    rule(".appearance-preview .accent", "color", CssColor(AccentOn(config.themeAccent, sample)));
+    rule(".appearance-preview .win", "color", CssColor(AccentOn(config.themeWin, sample)));
+    rule(".appearance-preview .loss", "color", CssColor(AccentOn(config.themeLoss, sample)));
     const auto scaledChipBackground = MixThemeColor(config.themeSettingsPanel, Themes::ReadableText(config.themeSettingsPanel), 0.08f);
     for (const char* tier : {"Unranked", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champion", "Grand Champion", "Supersonic Legend"}) {
         const ColorRGBA rank = Format::RankColor(tier);

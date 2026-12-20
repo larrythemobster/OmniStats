@@ -111,7 +111,7 @@ TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidat
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
-    auto* behavior = SettingsRoot(controller)->QuerySelector("[data-action='settings-group:behavior']");
+    auto* behavior = SettingsRoot(controller)->QuerySelector("[data-action='settings-more']");
     ASSERT_NE(behavior, nullptr);
     Click(controller, behavior);
     controller.Render();

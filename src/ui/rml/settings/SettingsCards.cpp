@@ -58,7 +58,7 @@ namespace {
         case Mode::Minimal:
             return dashboard ? "For a smaller set of match and session stats." : "For checking stats on demand.";
         case Mode::Custom:
-            return "Each preset keeps your edits. Return to Custom for your own layout.";
+            return "Each preset saves its own layout.";
         }
         return "";
     }
@@ -72,31 +72,44 @@ namespace {
         return events;
     }
 
-    std::string VisibilitySummary(const Visibility& vis, const std::string& bindings) {
+    struct CardTrigger {
         std::string label;
+        std::string detail;
+        bool held = false;
+
+        bool operator==(const CardTrigger&) const = default;
+    };
+
+    CardTrigger VisibilitySummary(const Visibility& vis, const std::string& bindings) {
+        CardTrigger trigger;
         switch (vis.mode) {
         case Visibility::Always:
-            label = "Always";
+            trigger.label = "Always";
             break;
         case Visibility::KeyHeld:
-            label = bindings.empty() ? "Set a Show overlay shortcut in Controls" : "Hold " + bindings;
+            trigger.held = true;
+            trigger.label = bindings.empty() ? "No shortcut set" : "Hold " + bindings;
+            if (bindings.empty()) trigger.detail = "Set Show overlay in Controls.";
             break;
         case Visibility::AlwaysInMatch:
-            label = "In matches";
+            trigger.label = "In matches";
             break;
         case Visibility::MenusOnly:
-            label = "In menus";
+            trigger.label = "In menus";
             break;
         case Visibility::AfterEvent: {
             const auto event = std::ranges::find(EventOptions(), OverlayLayout::ToConfigString(vis.event), &SelectOption::value);
-            label = event->label + " for " + std::to_string(vis.seconds) + " s";
+            trigger.label = event->label + " for " + std::to_string(vis.seconds) + "s";
             break;
         }
         }
         if (vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always && vis.alsoWhileKeyHeld && !bindings.empty())
-            label += " · Also while holding " + bindings;
-        if (vis.hideDuringReplay && CanShowDuringReplay(vis)) label += " · Hidden during goal replays";
-        return label;
+            trigger.detail = "Also while holding " + bindings;
+        if (vis.hideDuringReplay && CanShowDuringReplay(vis)) {
+            if (!trigger.detail.empty()) trigger.detail += " · ";
+            trigger.detail += "Hidden during goal replays";
+        }
+        return trigger;
     }
 
     void RenderField(std::ostringstream& out, std::string_view key, std::string_view label, bool checked) {
@@ -137,31 +150,38 @@ namespace {
         out << "</div>";
     }
 
-    void RenderActiveCards(std::ostringstream& out, const ConfigData& config, bool signedIn) {
+    void RenderActiveCards(std::ostringstream& out, const ConfigData& config, bool signedIn, SettingsPages::CardLegend* legend = nullptr) {
         struct Group {
-            std::string label;
-            std::string cards;
+            CardTrigger trigger;
+            std::string items;
         };
         std::array<Group, kCards.size()> groups;
         size_t count = 0;
-        const auto add = [&](std::string label, CardId id, bool collapsed = false) {
-            auto end = groups.begin() + count;
-            auto group = std::find_if(groups.begin(), end, [&](const Group& g) { return g.label == label; });
+        const auto add = [&](CardTrigger trigger, CardId id, bool collapsed = false) {
+            const auto end = groups.begin() + count;
+            auto group = std::ranges::find(groups.begin(), end, trigger, &Group::trigger);
             if (group == end) {
-                group->label = std::move(label);
+                group->trigger = std::move(trigger);
                 ++count;
-            } else {
-                group->cards += " · ";
             }
-            group->cards += CardName(id);
-            if (collapsed) group->cards += " (collapsed)";
+            if (legend) {
+                legend->keys[static_cast<size_t>(id)] = static_cast<char>('A' + (group - groups.begin()));
+                legend->keyHeld |= group->trigger.held;
+                if (!group->items.empty()) group->items += ", ";
+                group->items += Escape(CardName(id));
+                if (collapsed) group->items += " (collapsed)";
+                return;
+            }
+            group->items += "<div class='row gap-sm card-member'><span class='setting-name'>" + Escape(CardName(id)) + "</span>";
+            if (collapsed) group->items += "<span class='setting-help'>Collapsed</span>";
+            group->items += "</div>";
         };
         if (config.second_monitor_mode) {
             using Zone = DashboardLayout::Zone;
             const auto column = [&](Zone zone, const char* label) {
                 for (const auto& placement : config.dashboard_layout.widgets) {
                     if (placement.zone == zone && WidgetSettings::Enabled(config, placement.id, true))
-                        add(label, placement.id, placement.collapsed);
+                        add({label, {}}, placement.id, placement.collapsed);
                 }
             };
             column(Zone::Top, "Top row");
@@ -170,6 +190,7 @@ namespace {
             column(Zone::Bottom, "Bottom row");
         } else {
             const auto bindings = SettingsPages::OverlayBindings(config);
+            if (legend) legend->bindings = bindings;
             for (auto id : kCards) {
                 if (id == CardId::Tournaments && !signedIn) continue;
                 if (WidgetSettings::Enabled(config, id, false))
@@ -179,10 +200,55 @@ namespace {
         if (count == 0)
             out << "<div class='setting-help'>No active cards. Add a card or choose another preset.</div>";
         for (size_t i = 0; i < count; ++i) {
-            out << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>"
-                << Escape(groups[i].label) << "</div><div class='setting-help'>" << Escape(groups[i].cards) << "</div></div></div>";
+            const auto& [trigger, items] = groups[i];
+            if (legend) {
+                out << "<div class='row legend-row'><div class='layout-key" << (i == 0 ? " first" : "") << "'>" << static_cast<char>('A' + i) << "</div>"
+                    << "<div class='legend-trigger setting-name'>" << (trigger.held && !legend->bindings.empty() ? "While held" : Escape(trigger.label)) << "</div>"
+                    << "<div class='grow'><div class='setting-help'>" << items << "</div>";
+                if (!trigger.detail.empty()) out << "<div class='setting-help legend-detail'>" << Escape(trigger.detail) << "</div>";
+                out << "</div></div>";
+                continue;
+            }
+            out << "<div class='row card-group'><div class='card-trigger'><div class='setting-name'>"
+                << Escape(trigger.label) << "</div>";
+            if (!trigger.detail.empty()) out << "<div class='setting-help'>" << Escape(trigger.detail) << "</div>";
+            out << "</div><div class='grow card-members'>" << items << "</div></div>";
         }
     }
+
+    void RenderTimingOptions(std::ostringstream& out, const std::string& dom, const Visibility& vis) {
+        out << "<div class='row wrap gap-md display-card-options'>";
+        if (vis.mode == Visibility::AfterEvent) {
+            static const auto seconds = OverlayVisibilitySecondsOptions();
+            out << "<div class='row card-rule card-rule-sub'><span class='setting-help'>After</span>"
+                << SelectControl("widget_vis_event:" + dom, EventOptions(), OverlayLayout::ToConfigString(vis.event))
+                << "<span class='setting-help'>for</span>"
+                << SelectControl("widget_vis_seconds:" + dom, seconds, std::to_string(vis.seconds), "seconds-select")
+                << "</div>";
+        }
+        RenderField(out, "widget_vis_key_held:" + dom, "Also while key held", vis.alsoWhileKeyHeld);
+        out << "</div>";
+    }
+}
+
+std::optional<DashboardLayout::WidgetId> SettingsPages::FindCardByName(std::string_view query, bool dashboard) {
+    if (query.size() < 3) return std::nullopt;
+    std::optional<CardId> match;
+    for (auto id : kCards) {
+        if (dashboard && id == CardId::Tournaments) continue;
+        const auto name = ToLower(CardName(id));
+        if (name == query) return id;
+        if (name.find(query) == std::string::npos) continue;
+        if (match) return std::nullopt;
+        match = id;
+    }
+    return match;
+}
+
+SettingsPages::CardLegend SettingsPages::RenderCardLegend(std::ostringstream& out, const ConfigData& config, bool signedIn) {
+    CardLegend legend;
+    RenderActiveCards(out, config, signedIn, &legend);
+    return legend;
 }
 
 std::string SettingsPages::RenderLayoutPreset(const ConfigData& config) {
@@ -213,39 +279,44 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
     std::ostringstream out;
     const bool dashboard = config.second_monitor_mode;
     out << RenderLayoutPreset(config)
-        << "<div class='settings-disclosure card-options-disclosure gap-sm'>"
+        << "<div class='row wrap gap-sm card-options-disclosure'><div class='setting-title grow'>"
+        << (!showDetails ? "Active cards" : dashboard ? "Dashboard cards"
+                                                      : "Cards and visibility")
+        << "</div>"
         << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost")
-        << Button("toggle-card-details", showDetails ? "Back to overview" : "Add or edit cards", "ghost")
+        << Button("toggle-card-details", showDetails ? "Back to overview" : "Add or edit cards")
         << "</div>";
     if (!showDetails) {
-        out << SectionStart("Active cards");
+        out << "<div class='setting-help card-search-help'>Press Ctrl+F and type a card name to edit it.</div>";
         RenderActiveCards(out, config, signedIn);
-        out << SectionEnd();
         return out.str();
     }
-    out << SectionStart(dashboard ? "Dashboard cards" : "Cards and visibility");
-    if (!dashboard) {
-        const auto bindings = OverlayBindings(config);
-        out << "<div class='setting-help section-help'>"
-            << (bindings.empty() ? "Set a Show overlay shortcut in Controls to use While key held."
-                                 : "Show overlay shortcut: " + Escape(bindings))
-            << "</div><div class='row card-list-head muted'><span class='grow'>Card</span>"
-            << "<span class='card-head-rule'>Show when</span><span class='card-replay'>Hide in goal replays</span>"
-            << "<span class='card-head-toggle'>On</span></div>";
-    }
+
+    std::array<CardId, kCards.size()> available;
+    size_t availableCount = 0;
+    bool hasActive = false;
     for (auto widget : kCards) {
-        const bool tournament = widget == CardId::Tournaments;
-        if (dashboard && tournament) continue;
-        const bool enabled = WidgetSettings::Enabled(config, widget, dashboard);
-        const bool disabled = (tournament && !signedIn) || LayoutPresets::HidesWidget(config, widget, dashboard);
-        const std::string dom = WidgetDomId(widget);
-        out << "<div class='display-card-setting'><div class='setting-row card-row'><div class='setting-info'><div class='setting-name'>"
-            << Escape(CardName(widget)) << "</div>";
-        if (disabled) out << "<div class='setting-help'>" << (tournament ? "Sign in under Accounts to see tournaments." : "Hidden in Streamer.") << "</div>";
-        out << "</div>";
-        const bool showRules = enabled && !disabled && !dashboard;
+        if (widget == CardId::Tournaments && (dashboard || !signedIn)) continue;
+        if (!WidgetSettings::Enabled(config, widget, dashboard)) {
+            if (!LayoutPresets::HidesWidget(config, widget, dashboard))
+                available[availableCount++] = widget;
+            continue;
+        }
+        if (!hasActive && !dashboard) {
+            const auto bindings = OverlayBindings(config);
+            out << "<div class='setting-help section-help'>"
+                << (bindings.empty() ? "Set a Show overlay shortcut in Controls to use While key held."
+                                     : "Show overlay shortcut: " + Escape(bindings))
+                << "</div><div class='row card-list-head muted'><span class='grow'>Active cards</span>"
+                << "<span class='card-head-rule'>Show when</span><span class='card-replay'>Hide in goal replays</span></div>";
+        }
+        hasActive = true;
+        const auto dom = WidgetDomId(widget);
+        out << "<div class='display-card-setting'><div class='setting-row card-row'>"
+            << "<label class='row gap-md grow card-switch'>" << ToggleSwitch("widget_enabled:" + dom, true)
+            << "<span class='setting-name'>" << Escape(CardName(widget)) << "</span></label>";
         Visibility vis;
-        if (showRules) {
+        if (!dashboard) {
             static const auto modes = OverlayVisibilityModeOptions();
             vis = OverlayLayout::GetWidgetVisibility(config.overlay_layout, widget);
             out << "<div class='row card-rule'>"
@@ -257,23 +328,29 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
                 out << "<div class='card-replay'></div>";
             }
         }
-        out << ToggleSwitch("widget_enabled:" + dom, enabled, disabled) << "</div>";
-        if (showRules && vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always) {
-            out << "<div class='row wrap gap-lg display-card-options'>";
-            if (vis.mode == Visibility::AfterEvent) {
-                static const auto seconds = OverlayVisibilitySecondsOptions();
-                out << "<div class='row card-rule card-rule-sub'><span class='setting-help'>After</span>"
-                    << SelectControl("widget_vis_event:" + dom, EventOptions(), OverlayLayout::ToConfigString(vis.event))
-                    << "<span class='setting-help'>for</span>"
-                    << SelectControl("widget_vis_seconds:" + dom, seconds, std::to_string(vis.seconds), "seconds-select")
-                    << "</div>";
-            }
-            RenderField(out, "widget_vis_key_held:" + dom, "Also while key held", vis.alsoWhileKeyHeld);
-            out << "</div>";
+        out << "</div>";
+        if (!dashboard && vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always)
+            RenderTimingOptions(out, dom, vis);
+        out << "</div>";
+    }
+    if (availableCount) {
+        out << "<div class='setting-title card-add-title'>Add cards</div><div class='row wrap'>";
+        for (size_t i = 0; i < availableCount; ++i) {
+            const auto widget = available[i];
+            out << "<label class='setting-row gap-md card-add'><div class='card-add-box'>"
+                << "<input type='checkbox' data-setting='widget_enabled:" << WidgetDomId(widget) << "'/>"
+                << "<span class='setting-name'>+</span></div><span class='setting-name'>" << Escape(CardName(widget)) << "</span></label>";
         }
         out << "</div>";
     }
-    out << SectionEnd();
+    for (auto widget : kCards) {
+        const bool needsAccount = widget == CardId::Tournaments && !dashboard && !signedIn;
+        if (!needsAccount && !LayoutPresets::HidesWidget(config, widget, dashboard)) continue;
+        out << "<div class='row gap-md card-locked'>"
+            << ToggleSwitch("widget_enabled:" + WidgetDomId(widget), WidgetSettings::Enabled(config, widget, dashboard), true)
+            << "<div class='setting-help'>" << Escape(CardName(widget)) << ". "
+            << (needsAccount ? "Sign in under Accounts to see tournaments." : "Hidden in Streamer.") << "</div></div>";
+    }
     return out.str();
 }
 
@@ -300,8 +377,11 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
         const bool session = enabled(Id::SessionStats);
         const bool dashboard = config.second_monitor_mode;
         std::string visibility;
-        if (session && !dashboard)
-            visibility = VisibilitySummary(OverlayLayout::GetWidgetVisibility(config.overlay_layout, Id::SessionStats), OverlayBindings(config));
+        if (session && !dashboard) {
+            auto trigger = VisibilitySummary(OverlayLayout::GetWidgetVisibility(config.overlay_layout, Id::SessionStats), OverlayBindings(config));
+            visibility = std::move(trigger.label);
+            if (!trigger.detail.empty()) visibility += " · " + trigger.detail;
+        }
         out << SectionEnd()
             << SectionStart("Session Stats card")
             << ToggleControl("widget_enabled:session", dashboard ? "Show on the dashboard" : "Show on the overlay", visibility, session);

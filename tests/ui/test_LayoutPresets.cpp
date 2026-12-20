@@ -199,7 +199,7 @@ TEST(LayoutPresets, CardsOverviewUsesEditedVisibilityAndActualShortcuts) {
         .mode = Visibility::AfterEvent, .event = Visibility::Goal, .seconds = 12, .alsoWhileKeyHeld = false};
     const auto overview = SettingsPages::RenderCards(config, false, false);
     EXPECT_NE(overview.find("F4 or Raw Button 13"), std::string::npos);
-    EXPECT_NE(overview.find("Goal for 12 s"), std::string::npos);
+    EXPECT_NE(overview.find("Goal for 12s"), std::string::npos);
     EXPECT_EQ(overview.find("Match end"), std::string::npos);
     EXPECT_EQ(overview.find("MMR Graph"), std::string::npos);
 
@@ -210,6 +210,57 @@ TEST(LayoutPresets, CardsOverviewUsesEditedVisibilityAndActualShortcuts) {
     EXPECT_NE(unbound.find("Show overlay"), std::string::npos);
     EXPECT_NE(unbound.find("Session Stats"), std::string::npos);
     EXPECT_EQ(unbound.find("Hold "), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, LayoutPresetAddingCardExposesTimingAndRemovingItKeepsTheRule) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.ResetLayouts();
+        LayoutPresets::Apply(c, "minimal", 1280, 800);
+        c.overlay_layout.widgetVisibility[Id::MmrGraph] = {
+            .mode = Visibility::AfterEvent, .event = Visibility::Goal, .seconds = 12};
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
+    auto* root = SettingsRoot(controller);
+    auto* edit = root->QuerySelector("[data-action='toggle-card-details']");
+    ASSERT_NE(edit, nullptr);
+    Click(controller, edit);
+    const auto graph = [&] { return root->QuerySelector("[data-setting='widget_enabled:mmr-graph']"); };
+    const auto duration = [&] {
+        return dynamic_cast<Rml::ElementFormControlSelect*>(root->QuerySelector("[data-setting='widget_vis_seconds:mmr-graph']"));
+    };
+    ASSERT_NE(graph(), nullptr);
+    EXPECT_EQ(duration(), nullptr);
+    controller.Render();
+    auto* add = graph()->Closest(".card-add");
+    ASSERT_NE(add, nullptr);
+    auto* label = add->QuerySelector(".card-add > .setting-name");
+    ASSERT_NE(label, nullptr);
+    EXPECT_LT(graph()->GetAbsoluteLeft() + graph()->GetOffsetWidth(), label->GetAbsoluteLeft());
+    graph()->Click();
+    controller.Update(Config::Read(), true, Config::Revision());
+    ASSERT_TRUE(Enabled(Config::Read(), Id::MmrGraph));
+    ASSERT_NE(duration(), nullptr);
+    EXPECT_EQ(duration()->GetValue(), "12");
+    duration()->SetValue("7");
+    controller.Update(Config::Read(), true, Config::Revision());
+    ASSERT_NE(graph(), nullptr);
+    graph()->Click();
+    controller.Update(Config::Read(), true, Config::Revision());
+    EXPECT_FALSE(Enabled(Config::Read(), Id::MmrGraph));
+    EXPECT_EQ(duration(), nullptr);
+    ASSERT_NE(graph(), nullptr);
+    graph()->Click();
+    controller.Update(Config::Read(), true, Config::Revision());
+    ASSERT_NE(duration(), nullptr);
+    EXPECT_EQ(duration()->GetValue(), "7");
 }
 
 TEST_F(RmlUiControllerStateTest, LayoutPresetSessionFieldsCanChangeWithoutAddingTheCard) {

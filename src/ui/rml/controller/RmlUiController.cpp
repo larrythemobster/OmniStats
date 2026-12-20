@@ -273,7 +273,8 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         return true;
     }
     if (message == WM_KEYDOWN && m_state && m_state->ui.showMenu && !m_inputCaptureService.IsCapturing() &&
-        (wParam == VK_ESCAPE || wParam == VK_RETURN || (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)))) {
+        (wParam == VK_ESCAPE || wParam == VK_RETURN || wParam == VK_UP || wParam == VK_DOWN ||
+         (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)))) {
         auto* prompt = Root("prompt-root");
         const bool blocked = (prompt && prompt->GetFirstChild() && prompt->IsVisible(true)) ||
                              std::ranges::any_of(ModalDocuments(), &ModalDocument::IsVisible);
@@ -299,12 +300,27 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
                     search->Focus();
                     return true;
                 }
-                if (wParam == VK_RETURN && m_context->GetFocusElement() == search) {
-                    // The last character and Enter may arrive before the next render tick.
+                if ((wParam == VK_RETURN || wParam == VK_UP || wParam == VK_DOWN) && m_context->GetFocusElement() == search &&
+                    m_settingsSearch.find_first_not_of(" \t\r\n") != std::string::npos) {
+                    // The last character and Enter can arrive before the next render tick.
                     RebuildSettings();
                     Rml::ElementList results;
                     root->QuerySelectorAll(results, ".settings-nav [data-action='settings-page']");
-                    if (results.size() == 1) results.front()->Click();
+                    const int count = static_cast<int>(results.size());
+                    if (!count) return true;
+                    if (wParam == VK_RETURN) {
+                        if (count == 1)
+                            results.front()->Click();
+                        else if (m_searchSelection >= 0 && m_searchSelection < count)
+                            results[m_searchSelection]->Click();
+                    } else {
+                        if (m_searchSelection >= 0 && m_searchSelection < count) results[m_searchSelection]->SetClass("active", false);
+                        m_searchSelection = wParam == VK_DOWN ? (m_searchSelection + 1) % count : (m_searchSelection <= 0 ? count - 1 : m_searchSelection - 1);
+                        auto* selected = results[m_searchSelection];
+                        selected->SetClass("active", true);
+                        selected->ScrollIntoView(false);
+                        m_renderDirty = true;
+                    }
                     return true;
                 }
             }
@@ -923,7 +939,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
             m_lastSettingsHash = settingsHash;
         }
     } else if (m_lastShowMenu) {
-        m_moreSettings = false;
+        m_searchSelection = -1;
         m_settingsSearch.clear();
         m_openSettingsGroups.clear();
         SetRootRml("settings-root", "");
@@ -1033,6 +1049,8 @@ const char* RmlUiController::SettingsPageName(SettingsPage page) {
         return "Units & formatting";
     case SettingsPage::Streaming:
         return "Streaming";
+    case SettingsPage::More:
+        return "More settings";
     case SettingsPage::Count:
         break;
     }
