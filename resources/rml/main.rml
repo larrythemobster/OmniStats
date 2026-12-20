@@ -9,5 +9,7 @@
     <div id="settings-root" class="modal-layer"></div>
     <div id="prompt-root" class="modal-layer"></div>
     <div id="toast-root" class="toast-root"></div>
+    <div id="drag-insertion" class="drag-feedback"></div>
+    <div id="drag-label" class="drag-feedback"></div>
 </body>
 </rml>

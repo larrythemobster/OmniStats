@@ -28,6 +28,11 @@
 using namespace RmlUiDetail;
 
 namespace {
+    bool HasRankHint(DashboardLayout::WidgetId id) {
+        using Id = DashboardLayout::WidgetId;
+        return id == Id::LiveRoster || id == Id::LobbyRanks || id == Id::RankProgress;
+    }
+
     std::string RankSourceHintRml(bool interactive, std::string_view unlessVisible = {}) {
         std::string rml = R"(<div class='rank-source-hint row' data-if="rank_source_hint.message != '')";
         if (!unlessVisible.empty()) rml.append(" && !").append(unlessVisible);
@@ -517,27 +522,28 @@ void RmlUiController::RebuildDashboard() {
         z << "<div class='" << klass << "' data-zone='" << ZoneName(zone) << "'>";
         if (editMode) {
             z << "<div class='dashboard-drop-slot' data-zone='" << ZoneName(zone)
-              << "' data-drop-index='0'><span class='drop-hint'>── Drop at top ──</span></div>";
+              << "' data-drop-index='" << (placements.empty() ? 0 : placements.front().order)
+              << "'><span class='drop-hint'>── Drop at top ──</span></div>";
         }
         for (size_t index = 0; index < placements.size(); ++index) {
             const auto& placement = placements[index];
             const std::string id = WidgetDomId(placement.id);
             if (editMode && index > 0) {
                 z << "<div class='dashboard-drop-slot' data-zone='" << ZoneName(zone)
-                  << "' data-drop-index='" << index << "'><span class='drop-hint'>── Drop here ──</span></div>";
+                  << "' data-drop-index='" << placement.order << "'><span class='drop-hint'>── Drop here ──</span></div>";
             }
             z << "<div class='dashboard-widget card-text-" << m_config.CardTextPercent(placement.id)
-              << "' data-widget='" << id << "' data-zone='" << ZoneName(zone) << "' data-order='" << index << "'>"
+              << "' data-widget='" << id << "' data-zone='" << ZoneName(zone) << "' data-order='" << placement.order << "'>"
               << "<div class='dashboard-widget-title' data-action='dashboard-drag' data-widget='" << id << "'><span class='name'>" << Escape(DashboardLayout::GetWidgetDisplayName(placement.id)) << "</span>";
             if (editMode) z << "<span class='badge'>DRAG</span>";
             z << "</div>";
             if (!placement.collapsed) {
                 z << "<div class='live-widget' data-live-widget='" << id
                   << "' data-live-surface='dashboard'>";
-                using Id = DashboardLayout::WidgetId;
-                if (!rankHintPlaced && zone != DashboardLayout::Zone::Hidden &&
-                    (placement.id == Id::LiveRoster || placement.id == Id::LobbyRanks || placement.id == Id::RankProgress)) {
-                    z << RankSourceHintRml(true);
+                if (zone != DashboardLayout::Zone::Hidden && HasRankHint(placement.id)) {
+                    z << "<div class='rank-hint-slot'>";
+                    if (!rankHintPlaced) z << RankSourceHintRml(true);
+                    z << "</div>";
                     rankHintPlaced = true;
                 }
                 z << RenderWidget(placement.id, true) << "</div>";
@@ -546,7 +552,7 @@ void RmlUiController::RebuildDashboard() {
         }
         if (editMode && !placements.empty()) {
             z << "<div class='dashboard-drop-slot end' data-zone='" << ZoneName(zone)
-              << "' data-drop-index='" << placements.size() << "'><span class='drop-hint'>── Drop at bottom ──</span></div>";
+              << "' data-drop-index='" << placements.back().order + 1 << "'><span class='drop-hint'>── Drop at bottom ──</span></div>";
         }
         z << "</div>";
         return z.str();
@@ -635,43 +641,81 @@ void RmlUiController::RebuildDashboard() {
     SetRootRml("dashboard-root", out.str());
 }
 
-void RmlUiController::MoveDashboardWidget(DashboardLayout::WidgetId widget, DashboardLayout::Zone zone, int insertIndex) {
-    Config::Update([=](ConfigData& c) {
-        DashboardLayout::Sanitize(c.dashboard_layout);
+void RmlUiController::RepositionDashboardWidget(DashboardLayout::WidgetId widget) {
+    using namespace DashboardLayout;
+    auto* root = Root("dashboard-root");
+    const auto& widgets = m_config.dashboard_layout.widgets;
+    const auto item = std::ranges::find(widgets, widget, &WidgetPlacement::id);
+    auto* card = root->QuerySelector(".dashboard-widget[data-widget='" + WidgetDomId(widget) + "']");
+    auto* destination = root->QuerySelector("[data-zone='" + std::string(ZoneName(item->zone)) + "']");
+    auto* source = card->GetParentNode();
+    auto* body = card->QuerySelector(".live-widget");
 
-        std::vector<DashboardLayout::WidgetId> zoneIds;
-        int currentIndex = -1;
-        int sourceIndex = 0;
-        for (const auto& placement : c.dashboard_layout.widgets) {
-            if (placement.zone != zone) continue;
-            if (placement.id == widget)
-                currentIndex = sourceIndex;
-            else
-                zoneIds.push_back(placement.id);
-            ++sourceIndex;
+    // Detaching an RmlUi subtree drops all data-for aliases. Rebind only the moved card.
+    if (body) SetElementRml(body, "");
+    auto detached = source->RemoveChild(card);
+    Rml::Element* before = nullptr;
+    for (auto it = std::next(item); it != widgets.end() && it->zone == item->zone; ++it) {
+        if (!WidgetSettings::Enabled(m_config, it->id, true)) continue;
+        before = destination->QuerySelector("[data-widget='" + WidgetDomId(it->id) + "']");
+        break;
+    }
+    card->SetAttribute("data-zone", ZoneName(item->zone));
+    destination->InsertBefore(std::move(detached), before);
+    if (body) {
+        std::string markup = HasRankHint(widget) ? "<div class='rank-hint-slot'></div>" : "";
+        markup += RenderWidget(widget, true);
+        SetElementRml(body, markup);
+    }
+    for (auto* zone : {source, destination}) {
+        for (int i = 0; i < zone->GetNumChildren(); ++i) {
+            auto* child = zone->GetChild(i);
+            const auto id = WidgetFromDom(Attribute(child, "data-widget"));
+            const auto placement = std::ranges::find(widgets, id, &WidgetPlacement::id);
+            if (child->GetAttribute("data-order", -1) != placement->order)
+                child->SetAttribute("data-order", placement->order);
         }
+        if (source == destination) break;
+    }
+    if (HasRankHint(widget)) {
+        bool first = true;
+        for (const char* selector : {".dashboard-zone-top", ".dashboard-zone-left", ".dashboard-zone-right", ".dashboard-zone-bottom"}) {
+            Rml::ElementList slots;
+            root->QuerySelector(selector)->QuerySelectorAll(slots, ".rank-hint-slot");
+            for (auto* slot : slots) {
+                if (first != (slot->GetFirstChild() != nullptr)) SetElementRml(slot, first ? RankSourceHintRml(true) : "");
+                first = false;
+            }
+        }
+    }
+    m_pointerReplayPending = true;
+    RequestRender();
+}
 
-        int targetIndex = insertIndex < 0 ? static_cast<int>(zoneIds.size()) : insertIndex;
-        if (currentIndex >= 0 && currentIndex < targetIndex) --targetIndex;
-        targetIndex = std::clamp(targetIndex, 0, static_cast<int>(zoneIds.size()));
-        zoneIds.insert(zoneIds.begin() + targetIndex, widget);
-
+void RmlUiController::MoveDashboardWidget(DashboardLayout::WidgetId widget, DashboardLayout::Zone zone, int insertIndex) {
+    using namespace DashboardLayout;
+    const auto& widgets = m_config.dashboard_layout.widgets;
+    const auto current = std::ranges::find(widgets, widget, &WidgetPlacement::id);
+    if (current == widgets.end()) return;
+    const int count = static_cast<int>(std::ranges::count(widgets, zone, &WidgetPlacement::zone));
+    int target = insertIndex < 0 ? count : std::min(insertIndex, count);
+    if (current->zone == zone) {
+        if (current->order < target) --target;
+        if (current->order == target) return;
+    }
+    Config::Update([=](ConfigData& c) {
         for (auto& placement : c.dashboard_layout.widgets) {
             if (placement.id == widget) {
                 placement.zone = zone;
-                placement.enabled = true;
-                break;
+                placement.order = target;
+                placement.enabled = zone != Zone::Hidden;
+            } else if (placement.zone == zone) {
+                if (current->zone == zone && placement.order > current->order) --placement.order;
+                if (placement.order >= target) ++placement.order;
             }
         }
-        for (int i = 0; i < static_cast<int>(zoneIds.size()); ++i) {
-            for (auto& placement : c.dashboard_layout.widgets) {
-                if (placement.id == zoneIds[i]) {
-                    placement.order = i;
-                    break;
-                }
-            }
-        }
-        DashboardLayout::Sanitize(c.dashboard_layout);
+        Sanitize(c.dashboard_layout);
     });
     m_config = Config::Read();
+    RebuildVisibleUi(false, true, widget);
 }

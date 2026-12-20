@@ -106,7 +106,22 @@ namespace {
     }
 }
 
+void RmlUiController::RefreshLayoutPreview() {
+    auto* root = Root("settings-root");
+    auto* preview = root->QuerySelector(".layout-preview");
+    if (!preview) return;
+    const bool cards = m_settingsPage == SettingsPage::Cards;
+    auto* names = root->QuerySelector(cards ? ".card-list" : ".layout-summary");
+    std::ostringstream summary;
+    const auto legend = SettingsPages::RenderCardLegend(summary, m_config, m_snap.accountSignedIn, cards);
+    auto replacement = m_document->CreateElement("div");
+    replacement->SetInnerRML(SettingsPages::RenderLayoutMap(m_config, legend, m_width, m_height, m_dpiScale, m_snap.accountSignedIn));
+    preview->GetParentNode()->ReplaceChild(replacement->RemoveChild(replacement->GetFirstChild()), preview);
+    SetElementRml(names, std::move(summary).str(), true);
+}
+
 void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
+    m_deferredSettingsRefresh = false;
     m_layoutDrag.CancelPreviewDrag();
     m_lastSettingsHash = settingsHash ? *settingsHash : SettingsHash(false);
     float scrollTop = 0.0f;

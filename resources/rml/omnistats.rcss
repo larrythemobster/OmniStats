@@ -542,13 +542,21 @@ button.version-update .tooltip-bubble {
     border-radius: 6dp;
     padding: 4dp 6dp;
 }
-.dashboard-widget.dragging {
-    opacity: 0.65;
+.drag-feedback { position: absolute; top: 0; left: 0; visibility: hidden; z-index: 500; pointer-events: none; }
+.drag-feedback.active { visibility: visible; }
+#drag-insertion { height: 3dp; border-radius: 1dp; background-color: #ff0021; }
+#drag-label {
+    width: 176dp;
+    line-height: 28dp;
+    font-size: 12dp;
+    font-weight: 700;
+    text-align: center;
+    white-space: nowrap;
     border: 1dp #ff0021;
+    border-radius: 5dp;
+    background-color: #141414;
 }
-.dashboard-widget.drag-target {
-    border: 1dp #ff0021;
-}
+.dashboard-widget.dragging .dashboard-widget-title { opacity: 0.5; }
 .dashboard-drop-slot {
     display: none;
     height: 16dp;
@@ -576,13 +584,6 @@ button.version-update .tooltip-bubble {
 .dashboard-drop-slot.drag-target .drop-hint {
     color: #ff8088;
     font-weight: 700;
-}
-.dashboard-widget.dragging {
-    opacity: 0.45;
-    border: 2dp #ff0021;
-}
-.dashboard-widget.drag-target {
-    border: 2dp #ff0021;
 }
 .dashboard-widget .player-row { margin-bottom: 0; border-radius: 0; padding: 4dp 8dp; }
 .dashboard-widget .stat-cell { min-height: 28dp; padding: 2dp 4dp; }
@@ -940,8 +941,6 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .layout-map.dragging .layout-stack.drop-empty { border-color: #808080; background-color: #80808066; }
 .layout-stack.dragging { z-index: 6; opacity: 0.85; }
 .layout-block.dragging { opacity: 0.45; }
-.layout-block.drop-before { border-top-width: 3dp; margin-top: -1dp; }
-.layout-block.drop-after { border-bottom-width: 3dp; margin-bottom: -1dp; }
 .layout-map .layout-block .tooltip-bubble {
     clip: 1;
     width: 168dp;

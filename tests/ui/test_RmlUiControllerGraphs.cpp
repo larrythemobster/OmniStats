@@ -873,6 +873,13 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
     handle->DispatchEvent("mousemove", parameters);
     controller.Render();
     EXPECT_NEAR(graph()->GetOffsetHeight(), 420.0f, 2.0f);
+    controller.ProcessWindowMessage(nullptr, WM_CAPTURECHANGED, 0, 0);
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 220.0f, 2.0f);
+    parameters["mouse_y"] = 500.0f;
+    handle->DispatchEvent("mousedown", parameters);
+    parameters["mouse_y"] = 700.0f;
+    handle->DispatchEvent("mousemove", parameters);
     handle->DispatchEvent("mouseup", parameters);
     controller.Update(Config::Read(), true);
     controller.Render();

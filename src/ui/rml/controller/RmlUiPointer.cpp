@@ -1,5 +1,6 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
+#include <RmlUi/Core/Transform.h>
 #include <shobjidl.h>
 #include <commdlg.h>
 
@@ -20,6 +21,14 @@
 using namespace RmlUiDetail;
 
 namespace {
+    void PlaceInsertionLine(Rml::Element* line, Rml::Element* target, bool after) {
+        line->SetClass("active", target != nullptr);
+        if (!target) return;
+        const float y = target->GetAbsoluteTop() + (after ? target->GetOffsetHeight() : 0);
+        line->SetProperty(Rml::PropertyId::Width, {target->GetOffsetWidth(), Rml::Unit::PX});
+        line->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Translate2D(target->GetAbsoluteLeft(), y - 1)}));
+    }
+
     struct SnapResult {
         float value;
         float guide = 0;
@@ -128,10 +137,37 @@ void RmlUiController::LayoutDrag::SetPreviewPosition(float x, float y) {
     }
 }
 
+void RmlUiController::LayoutDrag::FollowPointer(float x, float y) {
+    if (!m_drag.dragLabel) {
+        m_drag.dragLabel = m_owner.Root("drag-label");
+        m_owner.SetElementText(m_drag.dragLabel, DashboardLayout::GetWidgetDisplayName(m_drag.widget));
+        m_drag.dragLabel->SetClass("active", true);
+    }
+    const float scale = SanitizedScale(m_owner.m_dpiScale) * SanitizedUiScale(m_owner.m_config.ui_scale);
+    const float left = std::clamp(x - 88 * scale, 0.0f, std::max(0.0f, m_owner.m_width - 176 * scale));
+    const float top = y > 48 * scale ? y - 46 * scale : y + 16 * scale;
+    m_drag.dragLabel->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Translate2D(left, top)}));
+    m_owner.RequestRender();
+}
+
+void RmlUiController::LayoutDrag::ClearDashboardFeedback() {
+    if (m_drag.dragLabel) m_drag.dragLabel->SetClass("active", false);
+    if (m_drag.element) m_drag.element->SetClass("dragging", false);
+    if (m_drag.previewMap) {
+        m_drag.previewMap->SetClass("dragging", false);
+        SetPreviewDrop(nullptr);
+    } else if (m_drag.dropTarget) {
+        m_drag.dropTarget->SetClass("drag-target", false);
+    }
+    if (m_drag.guideY) m_drag.guideY->SetClass("active", false);
+    m_owner.m_systemInterface.UnlockCursor();
+    m_owner.RequestRender();
+}
+
 void RmlUiController::LayoutDrag::SetPreviewDrop(Rml::Element* target, bool after) {
     if (target == m_drag.dropTarget && after == m_drag.dropAfter) return;
     const auto mark = [](Rml::Element* element, bool below, bool active) {
-        if (!element) return;
+        if (!element || element->HasAttribute("data-order")) return;
         element->SetClass(element->HasAttribute("data-zone") ? "drop-empty" : below ? "drop-after"
                                                                                     : "drop-before",
                           active);
@@ -140,6 +176,10 @@ void RmlUiController::LayoutDrag::SetPreviewDrop(Rml::Element* target, bool afte
     m_drag.dropTarget = target;
     m_drag.dropAfter = after;
     mark(target, after, true);
+    if (m_drag.containerId.empty()) {
+        m_drag.guideY = m_owner.Root("drag-insertion");
+        PlaceInsertionLine(m_drag.guideY, target && !target->HasAttribute("data-zone") ? target : nullptr, after);
+    }
 }
 
 void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
@@ -186,6 +226,7 @@ void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
         return;
     }
 
+    FollowPointer(x, y);
     if (!inside || !hovered || !stack) {
         SetPreviewDrop(nullptr);
         return;
@@ -210,12 +251,31 @@ void RmlUiController::LayoutDrag::CancelPreviewDrag() {
     if (m_drag.kind == DragKind::LayoutPreview) FinishPreviewDrag(false);
 }
 
+void RmlUiController::LayoutDrag::Cancel() {
+    const auto kind = m_drag.kind;
+    if (kind == DragKind::None) return;
+    if (kind == DragKind::LayoutPreview) {
+        FinishPreviewDrag(false);
+        return;
+    }
+    if (kind == DragKind::DashboardWidget) ClearDashboardFeedback();
+    if (kind == DragKind::DashboardGraphResize && m_drag.element)
+        m_drag.element->SetProperty(Rml::PropertyId::Height, {m_drag.startH, Rml::Unit::DP});
+    m_drag = {};
+    m_owner.m_pointerPressed = false;
+    m_owner.m_systemInterface.UnlockCursor();
+    if (kind == DragKind::OverlayMove || kind == DragKind::OverlayResize ||
+        kind == DragKind::OverlayWidget || kind == DragKind::OverlayToolboxWidget || kind == DragKind::FloatingCard)
+        m_owner.RebuildOverlay();
+    m_owner.RequestRender();
+}
+
 void RmlUiController::LayoutDrag::FinishPreviewDrag(bool commit) {
     bool changed = false;
+    std::optional<DashboardLayout::Zone> zone;
+    int index = 0;
+    const auto widget = m_drag.widget;
     if (m_suppressPreviewClick) {
-        m_drag.previewMap->SetClass("dragging", false);
-        m_drag.element->SetClass("dragging", false);
-        m_owner.m_systemInterface.UnlockCursor();
         if (!m_drag.containerId.empty()) {
             m_drag.guideX->SetClass("active", false);
             m_drag.guideY->SetClass("active", false);
@@ -230,22 +290,21 @@ void RmlUiController::LayoutDrag::FinishPreviewDrag(bool commit) {
                 m_owner.m_config = Config::Read();
                 changed = true;
             }
-            SetPreviewDrop(nullptr);
-        } else if (auto* target = m_drag.dropTarget) {
-            if (commit) {
-                auto* stack = target->HasAttribute("data-zone") ? target : target->GetParentNode();
-                const int index = target->GetAttribute("data-order", 0) + (m_drag.dropAfter ? 1 : 0);
-                m_owner.MoveDashboardWidget(m_drag.widget, ZoneFromDom(Attribute(stack, "data-zone")), index);
-                changed = true;
-            }
-            SetPreviewDrop(nullptr);
+        } else if (commit && m_drag.dropTarget) {
+            auto* target = m_drag.dropTarget;
+            auto* stack = target->HasAttribute("data-zone") ? target : target->GetParentNode();
+            zone = ZoneFromDom(Attribute(stack, "data-zone"));
+            index = target->GetAttribute("data-order", 0) + (m_drag.dropAfter ? 1 : 0);
         }
-        m_owner.RequestRender();
+        ClearDashboardFeedback();
     }
     if (!commit) m_suppressPreviewClick = true;
     m_drag = {};
     m_owner.m_pointerPressed = false;
-    if (changed) m_owner.RebuildVisibleUi(false, true);
+    if (zone)
+        m_owner.MoveDashboardWidget(widget, *zone, index);
+    else if (changed)
+        m_owner.RebuildVisibleUi(false, true);
 }
 
 void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Event& event) {
@@ -300,12 +359,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         m_drag.widget = WidgetFromDom(Attribute(actionElement, "data-widget"));
         m_drag.startMouseX = event.GetParameter<float>("mouse_x", 0.0f);
         m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
-        if (auto* root = m_owner.Root("dashboard-root")) {
-            const std::string draggedDomId = WidgetDomId(m_drag.widget);
-            m_drag.element = root->QuerySelector(("[data-widget='" + draggedDomId + "']").c_str());
-            if (m_drag.element) m_drag.element->SetClass("dragging", true);
-        }
-        m_owner.m_systemInterface.LockCursor("move");
+        m_drag.element = actionElement->Closest(".dashboard-widget");
     } else if (action == "overlay-toolbox-drag" || action == "overlay-widget-drag") {
         m_drag = {};
         m_drag.kind = action == "overlay-toolbox-drag" ? DragKind::OverlayToolboxWidget : DragKind::OverlayWidget;
@@ -441,8 +495,16 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
     if (m_drag.kind == DragKind::DashboardWidget) {
         const float mouseX = event.GetParameter<float>("mouse_x", 0.0f);
         const float mouseY = event.GetParameter<float>("mouse_y", 0.0f);
+        if (!m_drag.moved) {
+            const float dx = mouseX - m_drag.startMouseX, dy = mouseY - m_drag.startMouseY;
+            if (dx * dx + dy * dy < 9.0f) return;
+            m_drag.moved = true;
+            m_drag.element->SetClass("dragging", true);
+            m_owner.m_systemInterface.LockCursor("move");
+        }
+        FollowPointer(mouseX, mouseY);
         if (auto* root = m_owner.Root("dashboard-root")) {
-            Rml::Element* hovered = m_owner.m_context ? m_owner.m_context->GetElementAtPoint(Rml::Vector2f(mouseX, mouseY)) : nullptr;
+            Rml::Element* hovered = event.GetTargetElement();
             Rml::Element* targetSlot = nullptr;
             while (hovered && hovered != root) {
                 if (hovered->HasAttribute("data-drop-index")) {
@@ -455,10 +517,16 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
                 }
                 hovered = hovered->GetParentNode();
             }
-            if (targetSlot != m_drag.dropTarget) {
+            if (targetSlot == m_drag.element) targetSlot = nullptr;
+            const bool after = targetSlot && mouseY > targetSlot->GetAbsoluteTop() + targetSlot->GetOffsetHeight() * 0.5f;
+            if (targetSlot != m_drag.dropTarget || m_drag.dropAfter != after) {
                 if (m_drag.dropTarget) m_drag.dropTarget->SetClass("drag-target", false);
-                if (targetSlot) targetSlot->SetClass("drag-target", true);
                 m_drag.dropTarget = targetSlot;
+                m_drag.dropAfter = after;
+                m_drag.guideY = m_owner.Root("drag-insertion");
+                const bool onCard = targetSlot && targetSlot->HasAttribute("data-order");
+                PlaceInsertionLine(m_drag.guideY, onCard ? targetSlot : nullptr, after);
+                if (targetSlot && !onCard) targetSlot->SetClass("drag-target", true);
             }
         }
         return;
@@ -608,6 +676,21 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
         FinishPreviewDrag(true);
         return;
     }
+    if (m_drag.kind == DragKind::DashboardWidget) {
+        HandleMouseMove(event);
+        const auto widget = m_drag.widget;
+        auto* target = m_drag.dropTarget;
+        ClearDashboardFeedback();
+        const bool after = m_drag.dropAfter;
+        m_drag = {};
+        m_owner.m_pointerPressed = false;
+        if (target) {
+            const int index = target->HasAttribute("data-drop-index") ? target->GetAttribute("data-drop-index", 0)
+                                                                      : target->GetAttribute("data-order", 0) + (after ? 1 : 0);
+            m_owner.MoveDashboardWidget(widget, ZoneFromDom(Attribute(target, "data-zone")), index);
+        }
+        return;
+    }
     m_owner.m_systemInterface.UnlockCursor();
     const float mouseX = event.GetParameter<float>("mouse_x", 0.0f);
     const float mouseY = event.GetParameter<float>("mouse_y", 0.0f);
@@ -664,46 +747,6 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             m_owner.m_config = Config::Read();
             m_owner.RebuildDashboard();
         }
-    } else if (m_drag.kind == DragKind::DashboardWidget) {
-        Rml::Element* element = m_owner.m_context ? m_owner.m_context->GetElementAtPoint(Rml::Vector2f(mouseX, mouseY)) : nullptr;
-        if (!element) element = event.GetTargetElement();
-        DashboardLayout::Zone targetZone = DashboardLayout::Zone::Left;
-        int targetIndex = -1;
-        bool found = false;
-
-        Rml::Element* cur = element;
-        while (cur) {
-            const std::string dropIndex = Attribute(cur, "data-drop-index");
-            const std::string zone = Attribute(cur, "data-zone");
-            if (!zone.empty() && !dropIndex.empty()) {
-                targetZone = ZoneFromDom(zone);
-                targetIndex = std::max(0, std::atoi(dropIndex.c_str()));
-                found = true;
-                break;
-            }
-            const std::string widgetAttr = Attribute(cur, "data-widget");
-            const std::string orderAttr = Attribute(cur, "data-order");
-            if (!zone.empty() && !widgetAttr.empty() && !orderAttr.empty()) {
-                targetZone = ZoneFromDom(zone);
-                const int order = std::atoi(orderAttr.c_str());
-                const float top = cur->GetAbsoluteTop();
-                const float height = cur->GetOffsetHeight();
-                targetIndex = (mouseY > top + height * 0.5f) ? (order + 1) : order;
-                found = true;
-                break;
-            }
-            if (!zone.empty() && !found) {
-                targetZone = ZoneFromDom(zone);
-                found = true;
-            }
-            cur = cur->GetParentNode();
-        }
-
-        if (found) {
-            m_owner.MoveDashboardWidget(m_drag.widget, targetZone, targetIndex);
-            Config::RequestSave();
-        }
-        m_owner.RebuildDashboard();
     } else if (m_drag.kind == DragKind::OverlayToolboxWidget || m_drag.kind == DragKind::OverlayWidget) {
         const bool fromToolbox = m_drag.kind == DragKind::OverlayToolboxWidget;
         const std::string sourceId = m_drag.sourceContainerId;

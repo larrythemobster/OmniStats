@@ -398,6 +398,10 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".layout-map, .layout-map .pitch, .layout-map .circle, .layout-map .box", "border-color", line);
     rule(".layout-map .halfway", "background-color", line);
     const auto diagram = AccentOn(config.themeAccent, config.themeSettingsPanel);
+    rule("#drag-label", "background-color", panel);
+    rule("#drag-label", "color", labelOn(config.themeText, config.themeSettingsPanel));
+    rule("#drag-label", "border-color", CssColor(diagram));
+    rule("#drag-insertion", "background-color", CssColor(diagram));
     rule(".layout-block, .layout-key", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.20f)));
     rule(".layout-block, .layout-key", "border-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.62f)));
     const auto firstGroup = MixThemeColor(config.themeSettingsPanel, config.themeAccent, 0.38f);

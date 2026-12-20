@@ -40,6 +40,8 @@ namespace {
         case WM_MOUSEMOVE:
         case WM_MOUSELEAVE:
         case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+        case WM_SETTINGCHANGE:
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL:
         case WM_SETFOCUS:

@@ -286,12 +286,13 @@ void RmlUiController::RefreshProStatus() {
     }
     const int state = static_cast<int>(snapshot.state);
     const bool visible = ProInsightsView::ModeFor(snapshot, ProEngine::Available()) != ProInsightsView::Mode::Hidden;
-    if (snapshot.checkedAtUnix == m_proStatusChecked && state == m_proStatusState && visible == m_proEntryVisible) return;
+    const bool entryChanged = visible != m_proEntryVisible;
+    if (snapshot.checkedAtUnix == m_proStatusChecked && state == m_proStatusState && !entryChanged) return;
     m_proEntryVisible = visible;
     if (!visible && m_proPanel.IsVisible()) HideProPanel();
     m_proStatusChecked = snapshot.checkedAtUnix;
     m_proStatusState = state;
-    if (m_state->ui.showMenu) RebuildSettings();
+    if (m_state->ui.showMenu && entryChanged) m_deferredSettingsRefresh = true;
 }
 
 void RmlUiController::RefreshChallengeNote() {

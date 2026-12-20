@@ -84,6 +84,7 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
         Shutdown();
         return false;
     }
+    UpdateMotionPreference();
     if (!m_liveModel.Create(m_context) ||
         !m_insights.model.Create(m_context) || !m_history.model.Create(m_context) || !m_accounts.model.Create(m_context) || !m_playerNote.model.Create(m_context) || !m_onboarding.model.Create(m_context)) {
         Shutdown();
@@ -190,8 +191,15 @@ void RmlUiController::ShutdownBackgroundTasks() {
     m_backgroundTaskService.Shutdown();
 }
 
+void RmlUiController::UpdateMotionPreference() {
+    BOOL enabled = FALSE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
+    m_context->ActivateTheme("motion", enabled != FALSE);
+    RequestRender();
+}
+
 void RmlUiController::Resize(int width, int height, float dpiScale) {
-    m_layoutDrag.CancelPreviewDrag();
+    m_layoutDrag.Cancel();
     const bool sizeChanged = m_width != std::max(width, 1) || m_height != std::max(height, 1);
     m_width = std::max(width, 1);
     m_height = std::max(height, 1);
@@ -228,25 +236,21 @@ void RmlUiController::SetDpiScale(float dpiScale) {
 }
 
 bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_SETTINGCHANGE && m_context) {
+        UpdateMotionPreference();
+        return false;
+    }
     if (message == WM_KEYDOWN) m_accountOfferOpenedMenu = false;
     if (message == WM_MOUSELEAVE || message == WM_KILLFOCUS) m_hasPointerPosition = false;
-    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_layoutDrag.m_drag.kind == DragKind::LayoutPreview) {
-        m_layoutDrag.CancelPreviewDrag();
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_layoutDrag.m_drag.kind != DragKind::None) {
+        m_layoutDrag.Cancel();
         if (hwnd && GetCapture() == hwnd) ReleaseCapture();
         m_renderDirty = true;
         return true;
     }
     // Normal mouse-up clears the pressed flag before ReleaseCapture sends WM_CAPTURECHANGED.
-    if (message == WM_KILLFOCUS || (message == WM_CAPTURECHANGED && m_pointerPressed)) {
-        m_layoutDrag.CancelPreviewDrag();
-        auto& drag = m_layoutDrag.m_drag;
-        if (drag.kind == DragKind::OverlayMove || drag.kind == DragKind::OverlayResize ||
-            drag.kind == DragKind::OverlayWidget || drag.kind == DragKind::OverlayToolboxWidget) {
-            drag = {};
-            m_systemInterface.UnlockCursor();
-            RebuildOverlay();
-        }
-    }
+    if (message == WM_KILLFOCUS || message == WM_CANCELMODE || (message == WM_CAPTURECHANGED && m_pointerPressed))
+        m_layoutDrag.Cancel();
     // Losing the button (focus change or capture loss) never delivers `mouseup`,
     // so release the rebuild hold here or live updates would stay frozen.
     if (message == WM_KILLFOCUS || message == WM_CAPTURECHANGED || message == WM_LBUTTONUP) m_pointerPressed = false;
@@ -358,7 +362,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     }
     if (message == WM_KILLFOCUS && m_proPricingUntil) m_proPricingAway = true;
     const bool handled = RmlInputWin32::ProcessWindowMessage(m_context, hwnd, message, wParam, lParam);
-    if (message == WM_LBUTTONUP) m_layoutDrag.CancelPreviewDrag();
+    if (message == WM_LBUTTONUP) m_layoutDrag.Cancel();
     // Hover/focus/scroll state can change RmlUi pseudo-classes without touching
     // application data, so any input consumed by RmlUi requests a new frame.
     if (handled || message == WM_KILLFOCUS || message == WM_SETFOCUS || message == WM_CAPTURECHANGED)
@@ -493,9 +497,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     const bool settingsOpen = m_state && m_state->ui.showMenu;
     if (m_layoutDrag.m_drag.kind != DragKind::None && m_state &&
         (m_lastLayoutEdit != m_state->ui.dashboardLayoutEditMode || m_lastShowMenu != settingsOpen)) {
-        m_layoutDrag.m_drag = {};
-        m_pointerPressed = false;
-        m_systemInterface.UnlockCursor();
+        m_layoutDrag.Cancel();
         if (m_hwnd && GetCapture() == m_hwnd) ReleaseCapture();
     }
     if (!m_lastShowMenu && settingsOpen) {
@@ -669,7 +671,7 @@ void RmlUiController::SnapshotState() {
     SnapshotNotes();
 }
 
-void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
+void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::optional<DashboardLayout::WidgetId> moved) {
     if (m_rebuildingUi) return;
 
     // A pointer release is not always delivered: switching out of second-monitor
@@ -834,8 +836,12 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     const bool structuralDirty = force || renderConfigChanged || modeChanged ||
                                  m_lastRuntimeStructuralHash != runtimeStructuralHash;
 
+    const bool reorderOnly = moved && m_config.second_monitor_mode && !editMode && !force && !modeChanged &&
+                             !m_onboarding.IsVisible() && m_lastRuntimeStructuralHash == runtimeStructuralHash;
     bool rebuiltMainStructure = false;
-    if (structuralDirty) {
+    if (reorderOnly) {
+        RepositionDashboardWidget(*moved);
+    } else if (structuralDirty) {
         if (m_onboarding.IsVisible()) {
             SetRootRml("dashboard-root", "");
             SetRootRml("overlay-root", "");
@@ -859,7 +865,12 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     // game.version, match counters, or the dashboard render cadence.
     if (showMenu) {
         const auto hash = SettingsHash(force || configChanged);
-        if (force || configChanged || !m_lastShowMenu || m_lastSettingsHash != hash) RebuildSettings(hash);
+        if (force || !m_lastShowMenu || m_lastSettingsHash != hash || m_deferredSettingsRefresh)
+            RebuildSettings(hash);
+        else if (moved)
+            RefreshLayoutPreview();
+        else if (configChanged)
+            RebuildSettings(hash);
     } else if (m_lastShowMenu) {
         m_searchSelection = -1;
         m_settingsSearch.clear();
@@ -874,7 +885,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     m_lastLayoutEdit = editMode;
 
     RefreshLiveUi(true, rebuiltMainStructure);
-    RefreshTournaments(rebuiltMainStructure || renderConfigChanged);
+    RefreshTournaments(rebuiltMainStructure || (renderConfigChanged && !reorderOnly));
 }
 
 uint64_t RmlUiController::SettingsHash(bool refreshRoster) {

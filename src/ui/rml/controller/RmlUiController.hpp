@@ -174,6 +174,7 @@ class RmlUiController final : public Rml::EventListener {
         Rml::Element* dropTarget = nullptr;
         bool dropAfter = false;
         Rml::Element* previewMap = nullptr;
+        Rml::Element* dragLabel = nullptr;
         DragSnapRect previewCanvas;
         Rml::Element* dockGuide = nullptr;
         Rml::Element* dockTarget = nullptr;
@@ -191,6 +192,7 @@ class RmlUiController final : public Rml::EventListener {
         void HandleMouseMove(Rml::Event& event);
         void HandleMouseUp(Rml::Event& event);
         void CancelPreviewDrag();
+        void Cancel();
         DragState m_drag;
         bool m_suppressPreviewClick = false;
 
@@ -200,6 +202,8 @@ class RmlUiController final : public Rml::EventListener {
         void SetPreviewPosition(float x, float y);
         void SetPreviewDrop(Rml::Element* target, bool after = false);
         void FinishPreviewDrag(bool commit);
+        void FollowPointer(float x, float y);
+        void ClearDashboardFeedback();
         void CollectOverlayTargets(Rml::Element* source);
         const DragState::OverlayTarget* OverlayTargetAt(float x, float y) const;
         void UpdateOverlayDockHover(float mouseX, float mouseY);
@@ -247,7 +251,8 @@ class RmlUiController final : public Rml::EventListener {
     void UpdateThemeProperties();
     void CaptureBaseStyleSheet();
     void ReloadUiResources();
-    void RebuildVisibleUi(bool force = false, bool configChanged = false);
+    void RebuildVisibleUi(bool force = false, bool configChanged = false, std::optional<DashboardLayout::WidgetId> moved = {});
+    void UpdateMotionPreference();
     void RefreshLiveUi(bool allowStructural, bool rebuiltMainStructure = false);
     void RefreshMmrGraph();
     void ReplayPointerAfterLayout();
@@ -255,6 +260,8 @@ class RmlUiController final : public Rml::EventListener {
     void SetElementText(Rml::Element* element, const std::string& text);
     void RebuildOverlay();
     void RebuildDashboard();
+    void RepositionDashboardWidget(DashboardLayout::WidgetId widget);
+    void RefreshLayoutPreview();
     uint64_t SettingsHash(bool refreshRoster);
     void RebuildSettings(std::optional<uint64_t> settingsHash = {});
     void RebuildToast();
@@ -565,6 +572,7 @@ class RmlUiController final : public Rml::EventListener {
     std::chrono::steady_clock::time_point m_nextRmlUpdateAt = std::chrono::steady_clock::time_point::max();
     std::optional<int64_t> m_nextVisibilityWakeMs;
     bool m_deferredSelectRebuild = false;
+    bool m_deferredSettingsRefresh = false;
     uint64_t m_lastLocalConfigRevision = 0;
 
     // Replayed after an overlay DOM rebuild so RmlUi immediately resolves the
