@@ -9,7 +9,6 @@
 #include "core/config/Constants.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
-#include "utils/PrivacyLog.hpp"
 
 using namespace TelemetryReducerDetail;
 
@@ -154,7 +153,7 @@ namespace TelemetryReducerDetail {
         } else if (feedEvent == "OwnGoal") {
             state.currentMatch.ownGoals++;
             if (isMainSelf) state.currentMatch.ownGoalsSelf++;
-            std::cout << "[Event] OWN GOAL by " << PrivacyLog::Sensitive(mainName, "player name") << "!\n";
+            std::cout << "[Event] OWN GOAL!\n";
         } else if (feedEvent == "Assist") {
             state.currentMatch.assists++;
             if (isMainSelf) state.currentMatch.assistsSelf++;

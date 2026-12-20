@@ -101,6 +101,11 @@ namespace {
         EXPECT_EQ(scrubbed.find(plantedToken), std::string::npos);
     }
 
+    TEST_F(SupportBundleTest, RemovesUnknownScorersFromRotatedVerboseLogs) {
+        const auto log = SupportBundle::RedactLog("[Event] OWN GOAL by Untracked player!\r\n[Event] GOAL SCORED!\n[Event] OWN GOAL by Second");
+        EXPECT_EQ(log, "[Event] OWN GOAL!\r\n[Event] GOAL SCORED!\n[Event] OWN GOAL!");
+    }
+
     TEST_F(SupportBundleTest, ZipWriterRoundTripReadable) {
         Core::ZipWriter zip;
 

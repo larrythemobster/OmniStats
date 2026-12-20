@@ -45,8 +45,8 @@ std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const
     out << SectionEnd();
     out << SectionStart("Diagnostics and logs")
         << ToggleControl("debug_logging", "Verbose debug logging", "Off by default. Sensitive identifiers are redacted when disabled.", config.debug_logging)
-        << ActionRow("Support bundle", "A redacted ZIP with recent logs and system diagnostics.", Button("create-support-bundle", "Create", "primary"))
-        << ActionRow("Diagnostics summary", "A short text summary you can paste into a support message.", Button("copy-diagnostics-summary", "Copy", "ghost"))
+        << ActionRow("Diagnostics summary", "Start with this short summary when asking for help.", Button("copy-diagnostics-summary", "Copy", "ghost"))
+        << ActionRow("Support bundle", "Review the ZIP before sharing it privately with support. Logs may contain personal details.", Button("create-support-bundle", "Create", "primary"))
         << ActionRow("Log file", "", Button("show-log", "Show", "ghost"))
         << SectionEnd();
     return out.str();

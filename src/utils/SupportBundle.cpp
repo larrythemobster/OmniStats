@@ -49,6 +49,7 @@ namespace SupportBundle {
             "account_refresh_token",
             "account_access_token",
             "account_signed_in_name",
+            "rocket_league_stats_api_config_path",
             "client_uuid",
             "last_primary_id",
             "known_primary_ids"};
@@ -184,6 +185,12 @@ namespace SupportBundle {
 
     std::string RedactLog(const std::string& logText, const std::vector<std::string>& knownSecrets) {
         std::string result = logText;
+        // Older verbose logs include untracked players who aren't in the local account list.
+        constexpr std::string_view scorer = "[Event] OWN GOAL by ";
+        for (size_t pos = 0; (pos = result.find(scorer, pos)) != std::string::npos;) {
+            const auto end = result.find_first_of("\r\n", pos);
+            result.replace(pos, end - pos, "[Event] OWN GOAL!");
+        }
 
         for (const auto& secret : knownSecrets) {
             if (secret.size() >= 4) {
@@ -221,7 +228,7 @@ namespace SupportBundle {
     std::string GetDatabaseSummary(const std::filesystem::path& dbPath) {
         std::error_code ec;
         if (!std::filesystem::exists(dbPath, ec)) {
-            return "Database file not found: " + dbPath.string() + "\n";
+            return "Database file not found.\n";
         }
 
         database::sqlite::Connection db;
@@ -337,8 +344,8 @@ namespace SupportBundle {
             statsPath = StatsApiConfig::DetectConfigPath();
         }
         const auto statsCheck = StatsApiConfig::VerifyConfig(statsPath, conf.port);
-        out << "Status: " << StatsApiConfig::GetStatusMessage(statsCheck.status) << "\n";
-        out << "Detected Path: " << (statsCheck.path.empty() ? "(none)" : statsCheck.path) << "\n";
+        out << "Configuration: " << StatsApiConfig::GetStatusMessage(statsCheck.status) << "\n";
+        out << "Config file: " << (statsCheck.path.empty() ? "(none)" : std::filesystem::path(statsCheck.path).filename().string()) << "\n";
         if (!statsCheck.message.empty()) {
             out << "Message: " << statsCheck.message << "\n";
         }
