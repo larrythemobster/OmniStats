@@ -398,6 +398,8 @@ void RmlUiController::RefreshInsights(bool force) {
         if (auto& pro = m_insights.model.Pro(); pro.GetMode() == ProInsightsView::Mode::Pro)
             pro.SetMode(ProInsightsView::Mode::Hidden);
         m_insights.model.ClearArchivedSelection();
+        m_insightsShowsEndedSession = m_snap.live->lastSessionRecap.valid &&
+                                      m_snap.live->sessionTotals.wins + m_snap.live->sessionTotals.losses == 0;
         if (m_insights.IsVisible() || m_proPanel.IsVisible()) m_seasonRecapSelection = 0;
     }
     force = force || accountChanged;
@@ -414,7 +416,7 @@ void RmlUiController::RefreshInsights(bool force) {
     }
 
     const auto snap = m_dbManager ? m_dbManager->InsightsModel().Use(account) : database::ReadSnapshot<InsightsHistory>{};
-    if (!force && snap.revision == m_lastInsightsRevision) {
+    if (!force && (snap.revision == m_lastInsightsRevision || (snap.state == database::ReadState::Loading && snap.value))) {
         RefreshPro(false);
         return;
     }

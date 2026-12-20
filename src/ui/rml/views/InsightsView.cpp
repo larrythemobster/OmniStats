@@ -29,6 +29,38 @@ namespace {
         return (value > 0 ? "+" : "") + std::to_string(value);
     }
 
+    bool SameArchivedSession(const SessionRecap& a, const SessionRecap& b) {
+        if (!a.valid || !b.valid || a.source == "live_active" || b.source == "live_active" || a.account != b.account)
+            return false;
+        if (!a.ratingGeneration.empty() && !b.ratingGeneration.empty())
+            return a.ratingGeneration == b.ratingGeneration;
+        if (a.id > 0 && b.id > 0) return a.id == b.id;
+        return a.ratingGeneration.empty() && b.ratingGeneration.empty() &&
+               a.endedAtUnix == b.endedAtUnix && a.Games() == b.Games();
+    }
+
+    bool ComparableMmr(const SessionRecap& session) {
+        return session.HasKnownMmrChange() &&
+               (!session.totals.rating || session.totals.rating->ranked.status == SessionRating::Status::Complete);
+    }
+
+    std::string MmrCoverage(const SessionRecap& session) {
+        if (!session.totals.rating) return {};
+        const auto& change = session.totals.rating->ranked;
+        if (change.verified >= change.expected) return {};
+        return std::to_string(change.verified) + "/" + std::to_string(change.expected) + " confirmed";
+    }
+
+    std::string PlaylistChange(const SessionTotals& totals, const std::string& key, int delta) {
+        auto label = SignedNumber(delta);
+        if (totals.rating) {
+            const auto& change = totals.rating->byKey.at(key);
+            if (change.status == SessionRating::Status::Partial)
+                label += " (" + std::to_string(change.verified) + "/" + std::to_string(change.expected) + ")";
+        }
+        return label;
+    }
+
     int Tone(int value) {
         return value > 0 ? 1 : value < 0 ? -1
                                          : 0;
@@ -178,6 +210,7 @@ bool InsightsView::Create(Rml::Context* context) {
         srow.RegisterMember("win_width", &SessionRow::win_width);
         srow.RegisterMember("mmr", &SessionRow::mmr);
         srow.RegisterMember("mmr_tooltip", &SessionRow::mmr_tooltip);
+        srow.RegisterMember("mmr_coverage", &SessionRow::mmr_coverage);
         srow.RegisterMember("mmr_tone", &SessionRow::mmr_tone);
         srow.RegisterMember("badge", &SessionRow::badge);
         srow.RegisterMember("badge_kind", &SessionRow::badge_kind);
@@ -194,6 +227,8 @@ bool InsightsView::Create(Rml::Context* context) {
         crow.RegisterMember("tone", &RecapCompareRow::tone);
         crow.RegisterMember("current_unknown", &RecapCompareRow::current_unknown);
         crow.RegisterMember("previous_unknown", &RecapCompareRow::previous_unknown);
+        crow.RegisterMember("current_coverage", &RecapCompareRow::current_coverage);
+        crow.RegisterMember("previous_coverage", &RecapCompareRow::previous_coverage);
     }
     constructor.RegisterArray<std::vector<RecapCompareRow>>();
     if (auto prow = constructor.RegisterStruct<PlaystyleRecentRow>()) {
@@ -273,6 +308,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("recap_losses", &m_recapLosses);
     constructor.Bind("recap_rate", &m_recapRate);
     constructor.Bind("recap_mmr", &m_recapMmr);
+    constructor.Bind("recap_mmr_label", &m_recapMmrLabel);
     constructor.Bind("recap_mmr_tooltip", &m_recapMmrTooltip);
     constructor.Bind("recap_mmr_tone", &m_recapMmrTone);
     constructor.Bind("recap_games", &m_recapGames);
@@ -494,9 +530,7 @@ std::vector<RecapModeRow> InsightsView::BuildRecapModes(const SessionRecap& reca
             row.record = "-";
         }
         if (auto it = recap.totals.mmrChangeByPlaylist.find(key); it != recap.totals.mmrChangeByPlaylist.end()) {
-            row.mmr = SignedNumber(it->second);
-            if (recap.totals.rating && recap.totals.rating->byKey.at(key).status == SessionRating::Status::Partial)
-                row.mmr += " (partial)";
+            row.mmr = PlaylistChange(recap.totals, key, it->second);
             row.tone = Tone(it->second);
         } else {
             row.mmr = "-";
@@ -516,7 +550,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     const auto& totals = recap.totals;
     const int games = totals.wins + totals.losses;
     const bool unknownMmr = (totals.rating || (!currentSession && recap.source == "backfill")) && !recap.HasKnownMmrChange();
-    const int mmr = static_cast<int>(std::lround(totals.totalMmrChange));
+    const int mmr = recap.HasKnownMmrChange() ? recap.NetMmrChange() : static_cast<int>(std::lround(totals.totalMmrChange));
 
     if (currentSession) {
         m_recapTitle = "Current session";
@@ -539,7 +573,8 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
     m_recapWinWidth = games > 0 ? m_recapRate : "0%";
     m_recapGames = std::to_string(games) + (games == 1 ? " game" : " games");
     m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
-    if (totals.rating && totals.rating->ranked.status == SessionRating::Status::Partial) m_recapMmr += " (partial)";
+    m_recapMmrLabel = "MMR change";
+    if (const auto coverage = MmrCoverage(recap); !coverage.empty()) m_recapMmrLabel += " · " + coverage;
     m_recapMmrTooltip = !unknownMmr && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
     m_recapMmrTone = unknownMmr ? 0 : Tone(mmr);
     m_recapHasGames = games > 0;
@@ -603,22 +638,42 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     RebuildComparison();
     for (const char* name : {"recap_title", "recap_date", "recap_wins", "recap_losses", "recap_rate", "recap_mmr",
-                             "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games", "recap_win_width",
+                             "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games", "recap_win_width",
                              "recap_has_telemetry", "recap_bpm", "recap_supersonic", "recap_hits"})
         Dirty(name);
 }
 
 void InsightsView::SetLiveAndEndedSession(const SessionRecap& liveRecap, const SessionRecap& endedRecap, bool preferEnded) {
+    const bool corrected = SameArchivedSession(m_endedRecap, endedRecap) && m_endedRecap.totals != endedRecap.totals;
     m_liveRecap = liveRecap;
     m_endedRecap = endedRecap;
-    RebuildSessions();
-    if (!m_viewingArchivedSession) {
-        if (preferEnded) {
-            SetRecap(endedRecap, false);
-        } else {
-            SetRecap(liveRecap, true);
+    if (corrected) {
+        for (auto& saved : m_sessionsSource) {
+            if (!SameArchivedSession(saved, endedRecap)) continue;
+            const auto id = saved.id;
+            saved = endedRecap;
+            saved.id = id;
+            break;
         }
     }
+    if (m_viewingArchivedSession) {
+        RebuildSessions();
+        if (corrected && SameArchivedSession(m_displayedRecap, endedRecap))
+            RefreshDisplayedSession();
+        else
+            RebuildComparison();
+        return;
+    }
+
+    m_displayedIsLive = !preferEnded || !endedRecap.valid;
+    RebuildSessions(m_displayedIsLive ? nullptr : &endedRecap);
+    if (m_displayedIsLive)
+        SetRecap(liveRecap, true);
+    else if (m_selectedSessionIndex < m_allSessions.size() &&
+             SameArchivedSession(endedRecap, m_allSessions[m_selectedSessionIndex]))
+        SetRecap(m_allSessions[m_selectedSessionIndex], false);
+    else
+        SetRecap(endedRecap, false);
 }
 
 void InsightsView::ClearArchivedSelection() {
@@ -800,7 +855,7 @@ void InsightsView::SetHistory(const std::string& primaryId, bool loaded, const s
     RebuildTrends();
     RebuildPlaystyle();
     RebuildSessions();
-    RebuildComparison();
+    RefreshDisplayedSession();
 }
 
 void InsightsView::SetSessions(const std::vector<SessionRecap>& sessions) {
@@ -808,7 +863,17 @@ void InsightsView::SetSessions(const std::vector<SessionRecap>& sessions) {
     m_historyLoaded = true;
     m_hasAccount = true;
     RebuildSessions();
-    RebuildComparison();
+    RefreshDisplayedSession();
+}
+
+void InsightsView::RefreshDisplayedSession() {
+    if (!m_displayedIsLive && m_selectedSessionIndex < m_allSessions.size() &&
+        SameArchivedSession(m_displayedRecap, m_allSessions[m_selectedSessionIndex])) {
+        SetRecap(m_allSessions[m_selectedSessionIndex], false);
+    } else {
+        if (!m_displayedIsLive) ClearArchivedSelection();
+        SetRecap(m_liveRecap, true);
+    }
 }
 
 bool InsightsView::OpenSession(size_t index) {
@@ -850,7 +915,7 @@ void InsightsView::LoadMoreSessions() {
     RebuildSessions();
 }
 
-void InsightsView::RebuildSessions() {
+void InsightsView::RebuildSessions(const SessionRecap* selection) {
     m_allSessions.clear();
     if (m_liveRecap.valid && m_liveRecap.Games() > 0) {
         SessionRecap liveCopy = m_liveRecap;
@@ -860,8 +925,7 @@ void InsightsView::RebuildSessions() {
     }
     if (m_endedRecap.valid && m_endedRecap.Games() > 0) {
         const bool alreadyInDb = std::any_of(m_sessionsSource.begin(), m_sessionsSource.end(), [&](const SessionRecap& s) {
-            if (m_endedRecap.id > 0 && s.id == m_endedRecap.id) return true;
-            return s.endedAtUnix == m_endedRecap.endedAtUnix && s.Games() == m_endedRecap.Games();
+            return SameArchivedSession(s, m_endedRecap);
         });
         if (!alreadyInDb) {
             m_allSessions.push_back(m_endedRecap);
@@ -873,9 +937,9 @@ void InsightsView::RebuildSessions() {
     }
 
     if (m_viewingArchivedSession || !m_displayedIsLive) {
+        const auto& target = selection ? *selection : m_displayedRecap;
         const auto selected = std::find_if(m_allSessions.begin(), m_allSessions.end(), [&](const SessionRecap& s) {
-            if (m_displayedRecap.id > 0) return m_displayedRecap.id == s.id;
-            return s.source != "live_active" && s.endedAtUnix == m_displayedRecap.endedAtUnix && s.Games() == m_displayedRecap.Games();
+            return SameArchivedSession(target, s);
         });
         m_selectedSessionIndex = selected == m_allSessions.end() ? 0 : static_cast<size_t>(selected - m_allSessions.begin());
     } else {
@@ -884,7 +948,7 @@ void InsightsView::RebuildSessions() {
 
     std::vector<size_t> mmrRankedIndices;
     for (size_t i = 0; i < m_allSessions.size(); ++i) {
-        if (m_allSessions[i].source != "live_active" && m_allSessions[i].HasKnownMmrChange()) {
+        if (m_allSessions[i].source != "live_active" && ComparableMmr(m_allSessions[i])) {
             mmrRankedIndices.push_back(i);
         }
     }
@@ -944,6 +1008,7 @@ void InsightsView::RebuildSessions() {
         row.badge = badges[i].first;
         row.badge_kind = badges[i].second;
 
+        row.mmr_coverage = MmrCoverage(s);
         if (s.HasKnownMmrChange()) {
             const int net = s.NetMmrChange();
             row.mmr = SignedNumber(net);
@@ -957,9 +1022,7 @@ void InsightsView::RebuildSessions() {
             for (const auto& [playlist, delta] : s.totals.mmrChangeByPlaylist) {
                 SessionPlaylistMmr pm;
                 pm.playlist = MmrLabel(StringToMmrCategory(playlist));
-                pm.mmr = SignedNumber(delta);
-                if (s.totals.rating && s.totals.rating->byKey.at(playlist).status == SessionRating::Status::Partial)
-                    pm.mmr += " (partial)";
+                pm.mmr = PlaylistChange(s.totals, playlist, delta);
                 pm.label = pm.playlist + " " + pm.mmr;
                 pm.tone = Tone(delta);
                 row.playlist_mmrs.push_back(std::move(pm));
@@ -1016,24 +1079,17 @@ void InsightsView::RebuildComparison() {
         compare("Games", curGames, prevGames, true, true);
         compare("Wins", cur.totals.wins, prev.totals.wins, true, true);
         compare("Win rate", curRatePct, prevRatePct, true, true, "%");
-        if (cur.HasKnownMmrChange() && prev.HasKnownMmrChange()) {
-            const int mmrDelta = cur.NetMmrChange() - prev.NetMmrChange();
-            m_recapCompareRows.push_back({
-                "Net MMR",
-                SignedNumber(cur.NetMmrChange()),
-                SignedNumber(prev.NetMmrChange()),
-                SignedNumber(mmrDelta),
-                Tone(mmrDelta),
-            });
-        } else {
-            m_recapCompareRows.push_back({
-                "Net MMR",
-                cur.HasKnownMmrChange() ? SignedNumber(cur.NetMmrChange()) : "--",
-                prev.HasKnownMmrChange() ? SignedNumber(prev.NetMmrChange()) : "--",
-                "--",
-                0,
-            });
-        }
+        const bool comparable = ComparableMmr(cur) && ComparableMmr(prev);
+        const int mmrDelta = comparable ? cur.NetMmrChange() - prev.NetMmrChange() : 0;
+        m_recapCompareRows.push_back({
+            .label = "Net MMR",
+            .current_val = cur.HasKnownMmrChange() ? SignedNumber(cur.NetMmrChange()) : "--",
+            .previous_val = prev.HasKnownMmrChange() ? SignedNumber(prev.NetMmrChange()) : "--",
+            .delta = comparable ? SignedNumber(mmrDelta) : "--",
+            .tone = Tone(mmrDelta),
+            .current_coverage = MmrCoverage(cur),
+            .previous_coverage = MmrCoverage(prev),
+        });
         compare("Goals", cur.totals.goals, prev.totals.goals, cur.HasKnownOrdinary("goals"), prev.HasKnownOrdinary("goals"));
         compare("Saves", cur.totals.saves, prev.totals.saves, cur.HasKnownOrdinary("saves"), prev.HasKnownOrdinary("saves"));
     }

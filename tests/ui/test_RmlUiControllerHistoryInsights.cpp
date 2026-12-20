@@ -556,6 +556,88 @@ TEST_F(RmlUiControllerStateTest, SeasonTabOpensEndedSeasonsAndTheirWrapped) {
     EXPECT_FALSE(back->IsVisible());
 }
 
+TEST(InsightsSessionView, HistoryRefreshRebindsDisplayedRecapAndComparisonById) {
+    InsightsView view;
+    SessionRecap selected{.valid = true, .endedAtUnix = 1000, .id = 11, .account = "Steam|A"};
+    selected.totals.wins = 1;
+    SessionRecap previous = selected;
+    previous.id = 10;
+    previous.totals.mmrChangeByPlaylist["2v2"] = 5;
+    view.SetSessions({selected, previous});
+    ASSERT_TRUE(view.OpenSessionById(11));
+    view.ToggleCompareWithPrevious();
+    ASSERT_TRUE(view.IsComparingWithPrevious());
+
+    selected.totals.losses = 1;
+    selected.totals.mmrChangeByPlaylist["2v2"] = 12;
+    auto newer = previous;
+    newer.id = 12;
+    view.SetHistory("Steam|A", true, {}, {}, {}, {newer, selected, previous});
+    EXPECT_TRUE(view.ViewingArchivedSession());
+    EXPECT_EQ(view.SelectedSessionIndex(), 1u);
+    EXPECT_EQ(view.DisplayedRecap().id, 11);
+    EXPECT_EQ(view.DisplayedRecap().Games(), 2);
+    EXPECT_EQ(view.RecapMmr(), "+12");
+    EXPECT_TRUE(view.IsComparingWithPrevious());
+    ASSERT_GT(view.CompareRows().size(), 3u);
+    EXPECT_EQ(view.CompareRows()[3].delta, "+7");
+    view.SetSessions({});
+    EXPECT_FALSE(view.ViewingArchivedSession());
+    EXPECT_FALSE(view.RecapHasGames());
+}
+
+TEST(InsightsSessionView, ConfirmationsFollowTransientRecapIntoDatabaseWithoutMatchingTimestampSibling) {
+    InsightsView view;
+    SessionRecap ended{.valid = true, .endedAtUnix = 1000, .account = "Steam|A", .ratingGeneration = "gen-A"};
+    ended.totals.wins = 1;
+    auto sibling = ended;
+    sibling.id = 22;
+    sibling.ratingGeneration = "gen-B";
+    view.SetLiveAndEndedSession({}, ended, true);
+    view.SetSessions({sibling});
+    ASSERT_EQ(view.SessionRows().size(), 2u);
+    ASSERT_TRUE(view.OpenSession(0));
+    ended.totals.losses = 1;
+    view.SetLiveAndEndedSession({}, ended, true);
+    EXPECT_EQ(view.DisplayedRecap().Games(), 2);
+    ended.id = 21;
+    ended.totals.goals = 4;
+    view.SetSessions({sibling, ended});
+    EXPECT_EQ(view.SelectedSessionIndex(), 1u);
+    EXPECT_EQ(view.DisplayedRecap().id, 21);
+    EXPECT_EQ(view.DisplayedRecap().totals.goals, 4);
+    EXPECT_EQ(view.SessionRows().size(), 2u);
+}
+
+TEST(InsightsSessionView, PartialChangeShowsCoverageWithoutAComparisonDelta) {
+    InsightsView view;
+    SessionRecap live{.valid = true, .account = "Steam|A"};
+    live.totals.wins = 2;
+    live.totals.SetRating({.ranked = {SessionRating::Status::Partial, 10, 1, 2}});
+    SessionRecap previous{.valid = true, .endedAtUnix = 1000, .id = 1, .account = "Steam|A"};
+    previous.totals.wins = 1;
+    previous.totals.SetRating({.ranked = {SessionRating::Status::Complete, 6, 1, 1}});
+    view.SetLiveAndEndedSession(live, {}, false);
+    view.SetSessions({previous});
+    EXPECT_EQ(view.RecapMmr(), "+10");
+    EXPECT_NE(view.RecapMmrLabel().find("1/2 confirmed"), std::string::npos);
+    ASSERT_EQ(view.SessionRows().size(), 2u);
+    EXPECT_EQ(view.SessionRows()[0].mmr_coverage, "1/2 confirmed");
+    ASSERT_GT(view.CompareRows().size(), 3u);
+    EXPECT_EQ(view.CompareRows()[3].current_coverage, "1/2 confirmed");
+    EXPECT_EQ(view.CompareRows()[3].delta, "--");
+    EXPECT_EQ(view.CompareRows()[3].tone, 0);
+
+    live.totals.SetRating({.ranked = {SessionRating::Status::Complete, 15, 2, 2}});
+    view.SetLiveAndEndedSession(live, {}, false);
+    EXPECT_EQ(view.CompareRows()[3].delta, "+9");
+    EXPECT_TRUE(view.SessionRows()[0].mmr_coverage.empty());
+    previous.totals.SetRating({.ranked = {SessionRating::Status::Unknown, {}, 1, 2}});
+    view.SetSessions({previous});
+    EXPECT_EQ(view.CompareRows()[3].previous_coverage, "1/2 confirmed");
+    EXPECT_EQ(view.CompareRows()[3].delta, "--");
+}
+
 TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComparesWithPrevious) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

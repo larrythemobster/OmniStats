@@ -88,6 +88,7 @@ struct SessionRow {
     Rml::String win_width;
     Rml::String mmr;
     Rml::String mmr_tooltip;
+    Rml::String mmr_coverage;
     int mmr_tone = 0;
     Rml::String badge;
     Rml::String badge_kind;
@@ -104,6 +105,8 @@ struct RecapCompareRow {
     int tone = 0;
     bool current_unknown = false;
     bool previous_unknown = false;
+    Rml::String current_coverage;
+    Rml::String previous_coverage;
 };
 
 struct PlaystyleRecentRow {
@@ -205,6 +208,9 @@ class InsightsView {
     const SessionRecap& DisplayedRecap() const {
         return m_displayedRecap;
     }
+    bool DisplayedIsLive() const {
+        return m_displayedIsLive;
+    }
     bool RecapHasGames() const {
         return m_recapHasGames;
     }
@@ -223,6 +229,9 @@ class InsightsView {
     const Rml::String& RecapMmr() const {
         return m_recapMmr;
     }
+    const Rml::String& RecapMmrLabel() const {
+        return m_recapMmrLabel;
+    }
     size_t SelectedSessionIndex() const {
         return m_selectedSessionIndex;
     }
@@ -234,7 +243,8 @@ class InsightsView {
     void RebuildPeople();
     void RebuildTrends();
     void RebuildPlaystyle();
-    void RebuildSessions();
+    void RebuildSessions(const SessionRecap* selection = nullptr);
+    void RefreshDisplayedSession();
     void RebuildComparison();
     void Dirty(const char* name);
 
@@ -266,6 +276,7 @@ class InsightsView {
     Rml::String m_recapLosses;
     Rml::String m_recapRate;
     Rml::String m_recapMmr;
+    Rml::String m_recapMmrLabel;
     Rml::String m_recapMmrTooltip;
     Rml::String m_recapGames;
     Rml::String m_recapWinWidth;
