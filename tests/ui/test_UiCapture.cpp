@@ -72,9 +72,9 @@ namespace {
         self.name = "SelfPlayer";
         self.team = 0;
         self.mmr = 1250;
-        self.rankTier = "Champion II Div II";
-        self.playlists["2v2"] = 1250;
-        self.playlistTiers["2v2"] = "Champion II Div II";
+        self.rankTier = "Champion II Div III";
+        self.playlists["2v2"] = self.mmr;
+        self.playlistTiers["2v2"] = self.rankTier;
         self.fetched = true;
         game.roster[self.primaryId] = self;
 
@@ -83,9 +83,9 @@ namespace {
         mate.name = "Teammate";
         mate.team = 0;
         mate.mmr = 1230;
-        mate.rankTier = "Champion II Div I";
-        mate.playlists["2v2"] = 1230;
-        mate.playlistTiers["2v2"] = "Champion II Div I";
+        mate.rankTier = "Champion II Div II";
+        mate.playlists["2v2"] = mate.mmr;
+        mate.playlistTiers["2v2"] = mate.rankTier;
         mate.fetched = true;
         game.roster[mate.primaryId] = mate;
 
@@ -121,10 +121,12 @@ namespace {
     }
 
     void SeedCaptureFixtureState(UiState& state) {
+        state.status->statsApiConnection = StatsApiConfig::Connection::Receiving;
         LiveMatchStoreTestAccess::Update(*state.liveMatch, [](MatchState& match) {
             SeedMatch(match);
             match.mmrOwnerPrimaryId = match.myPrimaryId;
-            const int deltas[] = {0, 15, -10, 15, 15, 15};
+            const int deltas[] = {14, 14, -10, 14, -10, 14, 14};
+            match.sessionTotals.totalMmrChange = 50;
             int rating = 1200;
             int64_t ordinal = 0;
             for (const int delta : deltas) {
@@ -158,6 +160,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     Config::Update([](ConfigData& c) {
         c.last_primary_id.clear();
         c.graph_mmr_category = "2v2";
+        c.enable_mmr_tracking = true;
         c.onboarding_completed = true;
         c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
         c.terms_accepted_version = Config::CurrentTermsVersion;
@@ -246,9 +249,14 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string err;
-            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f, (outDir / filename).wstring(), err)) << err;
+            const auto size = Rml::GetContext("omnistats")->GetDimensions();
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, size.x, size.y, 0.0f, (outDir / filename).wstring(), err)) << err;
         };
         capture("dashboard.png");
+        controller.Resize(1280, 720, 1.0f);
+        controller.Update(config, true);
+        capture("dashboard-720.png");
+        controller.Resize(1920, 1080, 1.0f);
 
         config.use_rank_icons = false;
         controller.Update(config, true);
@@ -312,7 +320,8 @@ TEST(UiCapture, EmitGuideScreenshots) {
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string error;
-            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, width, height, 0.0f,
+            const auto size = context->GetDimensions();
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, size.x, size.y, 0.0f,
                                                                 (std::filesystem::path(dir) / file).wstring(), error))
                 << error;
         };
@@ -365,15 +374,46 @@ TEST(UiCapture, EmitGuideScreenshots) {
             controller.Update(Config::Read(), true);
             settings(0, "[data-setting='display_mode']", "settings-essentials.png");
             settings(2, "[data-setting='ui_scale']", "settings-appearance.png");
+            auto* apply = find("[data-action='theme-apply']");
+            EXPECT_TRUE(!apply || !apply->IsVisible(true));
             settings(12, "[data-setting='streaming_enabled']", "settings-obs-off.png");
             settings(10, "[data-setting='stats_api_startup_behavior']", "stats-api-settings.png");
             settings(5, "[data-setting='optin_summaries']", "privacy-settings.png");
+            auto* review = find("[data-action='delete-history']");
+            ASSERT_NE(review, nullptr);
+            review->ScrollIntoView(false);
+            capture("privacy-delete-review.png");
+            review->Click();
+            ASSERT_NE(find("[data-action='cancel-delete-history']"), nullptr);
+            capture("privacy-confirmation.png");
+            EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+            EXPECT_EQ(find("[data-action='confirm-delete-history']"), nullptr);
+            EXPECT_TRUE(state->ui.showMenu);
             settings(8, "[data-setting='graph_default_lifetime']", "rank-settings.png");
             settings(9, "[data-setting='auto_save_replays']", "replay-settings.png");
             settings(6, "[data-action='toggle-card-details']", "card-settings.png");
             settings(3, "[data-action='capture-bind']", "controls.png");
             settings(7, "[data-setting='reset_session_on_close']", "sessions.png");
             settings(0, "[data-setting='display_mode']", "display-mode.png");
+            if (auto* fewer = find(".settings-nav.expanded [data-action='settings-more']")) fewer->Click();
+            controller.Resize(800, 600, 1.25f);
+            controller.Update(Config::Read(), true);
+            capture("settings-compact.png");
+            settings(2, "[data-setting='ui_scale']", "appearance-compact.png");
+            auto* light = find("[data-theme-id='light']");
+            ASSERT_NE(light, nullptr);
+            light->Click();
+            ASSERT_NE(find("[data-action='theme-apply']"), nullptr);
+            capture("settings-light-preview.png");
+            settings(0, "[data-setting='display_mode']", "settings-light.png");
+            auto* close = find("[data-action='close-settings']");
+            ASSERT_NE(close, nullptr);
+            EXPECT_EQ(close->GetInnerRML(), "Discard and close");
+            const auto revision = Config::Revision();
+            close->Click();
+            controller.Update(Config::Read(), false);
+            EXPECT_FALSE(state->ui.showMenu);
+            EXPECT_EQ(Config::Revision(), revision);
         }
     };
     capturePanel(false, true);
@@ -444,7 +484,10 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     Config::Update([&](ConfigData& c) {
         c = ConfigData{};
         c.second_monitor_mode = !captureOverlay;
-        if (captureOverlay) c.show_running_indicator = false;
+        if (captureOverlay) {
+            c.show_running_indicator = false;
+            c.enable_mmr_tracking = true;
+        }
         if (captureCards && !captureOverlay) c.graph_default_lifetime = true;
         c.onboarding_completed = true;
         c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
@@ -485,8 +528,9 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         snap.durationSeconds = 300.0f;
         snap.myPrimaryId = live->myPrimaryId;
         snap.roster = live->roster;
-        snap.roster.at(snap.myPrimaryId).mmr = 1220 + i * 10;
-        if (captureCards) snap.roster.at(snap.myPrimaryId).playlists["2v2"] = 1220 + i * 10;
+        constexpr int ratings[] = {1258, 1248, 1260, 1250};
+        snap.roster.at(snap.myPrimaryId).mmr = ratings[i];
+        if (captureCards) snap.roster.at(snap.myPrimaryId).playlists["2v2"] = ratings[i];
         if (!native && !captureCards && review != ReviewCapture::Empty) snap.analytics = CaptureBoostMapAnalytics(snap.myPrimaryId);
         if (i == 3 && (review == ReviewCapture::Active || review == ReviewCapture::Preview)) {
             auto& a = *snap.analytics;
@@ -515,8 +559,9 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         database::sqlite::Connection conn(db->GetRawDb(), false);
         database::sqlite::Statement match(conn, R"(
             INSERT INTO Matches(id, timestamp, arena, win, match_guid, playlist_id, gamemode,
-                                rating_generation, rating_owner, rating_order)
-            VALUES (?1, datetime(?2,'unixepoch'), 'DFH Stadium', 1, ?3, 11, '2v2', 'capture', ?4, ?5);
+                                rating_generation, rating_owner, rating_order, our_score, their_score)
+            VALUES (?1, datetime(?2,'unixepoch'), 'DFH Stadium', 1, ?3, 11, '2v2', 'capture', ?4, ?5,
+                    CASE WHEN ?5 > 1 THEN 2 END, CASE WHEN ?5 > 1 THEN 1 END);
         )");
         database::sqlite::Statement player(conn, "INSERT INTO MatchPlayers(id,match_id,primary_id,name,team,mmr) VALUES(?1,?2,?3,'Local',0,0);");
         MatchRatingAttributions ratings(conn);
@@ -585,7 +630,8 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         warp.context->ClearRenderTargetView(warp.target.Get(), clear);
         controller.Render();
         std::string error;
-        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
+        const auto size = context->GetDimensions();
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, size.x, size.y, 0.0f,
                                                             (outDir / name).wstring(), error))
             << error;
     };
@@ -605,7 +651,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         if (captureOverlay) {
             auto* legacy = find("[data-match-guid='capture-match-3'] .match-mmr");
             ASSERT_NE(legacy, nullptr);
-            EXPECT_NE(legacy->GetInnerRML().find("1250 (+10)"), std::string::npos);
+            EXPECT_NE(legacy->GetInnerRML().find("1250 (-10)"), std::string::npos);
             EXPECT_NE(legacy->GetInnerRML().find("Recorded by older versions"), std::string::npos);
             capture("overlay-populated.png");
             return;
@@ -657,6 +703,9 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         ASSERT_NE(tooltip, nullptr);
         EXPECT_EQ(tooltip->GetInnerRML(), "Recorded by older versions");
         capture("history-native.png");
+        controller.Resize(800, 600, 1.25f);
+        controller.Update(config, true);
+        capture("history-compact.png");
         return;
     }
     if (review == ReviewCapture::Off) {
@@ -1202,7 +1251,8 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         warp.context->ClearRenderTargetView(warp.target.Get(), clear);
         controller.Render();
         std::string error;
-        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1920, 1080, 0.0f,
+        const auto size = context->GetDimensions();
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, size.x, size.y, 0.0f,
                                                             (outDir / (prefix + name + ".png")).wstring(), error))
             << error;
     };
@@ -1272,6 +1322,11 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         click(".pro-overview [data-action='pro-open-trends']");
         ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .trend-week-table") != nullptr; }));
         capture("trends");
+        controller.Resize(800, 600, 1.25f);
+        controller.Update(Config::Read(), true);
+        capture("trends-compact");
+        controller.Resize(1920, 1080, 1.0f);
+        controller.Update(Config::Read(), true);
         click("#pro-body #trend-details-toggle");
         ASSERT_NE(find("#pro-body [data-action='pro-trend-metric']"), nullptr);
         click(".pro-window [data-page='challenges']");
@@ -1302,6 +1357,11 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         const auto details = find("#pro-body .party-details")->GetInnerRML();
         EXPECT_NE(details.find(entitlement.IsPro() ? "10 together, 10 without" : "32 together, 79 without"), std::string::npos);
         EXPECT_NE(details.find(entitlement.IsPro() ? "-5.0 m" : "+2.3 m"), std::string::npos);
+        if (entitlement.IsPro()) {
+            EXPECT_NE(details.find("5.0 m closer together"), std::string::npos);
+            EXPECT_NE(details.find("Both groups had the same win rate"), std::string::npos);
+            EXPECT_EQ(details.find("treat the gap"), std::string::npos);
+        }
         EXPECT_NE(details.find("Time as first man"), std::string::npos);
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         controller.Update(config, false);
@@ -1418,7 +1478,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             auto* observation = find(".coach-observation");
             return observation && observation->GetInnerRML().find(record) != std::string::npos;
         };
-        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time without boost: 14%"); }));
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time on zero boost: 14%"); }));
         openTab("recap");
         showSection(".coach-top");
         capture("recap-coach");
@@ -1431,7 +1491,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         auto* newer = find("[data-action='coach-prev-session']");
         ASSERT_NE(newer, nullptr);
         newer->DispatchEvent("click", {});
-        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time without boost: 14%"); }));
+        ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time on zero boost: 14%"); }));
     } else {
         ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr; }));
     }
@@ -1484,9 +1544,20 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         find("[data-action='challenge-retry']")->DispatchEvent("click", {});
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* message = find(".challenge-message");
-            return message && message->GetInnerRML().find("You have") != std::string::npos;
+            return message && message->GetInnerRML().find("Time on zero boost · Doubles: You have 0 of 20 measured games in the last 30 days.") != std::string::npos;
         }));
-        showSection(".challenge-message");
+        auto* message = find(".challenge-message");
+        ASSERT_NE(message, nullptr);
+        auto* body = message->GetParentNode();
+        while (body && !body->IsClassSet("view-body"))
+            body = body->GetParentNode();
+        ASSERT_NE(body, nullptr);
+        EXPECT_GE(message->GetAbsoluteTop(), body->GetAbsoluteTop());
+        EXPECT_LE(message->GetAbsoluteTop() + message->GetOffsetHeight(), body->GetAbsoluteTop() + body->GetClientHeight());
+        auto* retry = find("[data-action='challenge-retry']");
+        ASSERT_NE(retry, nullptr);
+        EXPECT_GT(retry->GetAbsoluteTop(), message->GetAbsoluteTop() + message->GetOffsetHeight());
+        EXPECT_LE(retry->GetAbsoluteTop() + retry->GetOffsetHeight(), body->GetAbsoluteTop() + body->GetClientHeight());
         capture("coach-challenge-unavailable");
 
         ASSERT_TRUE(WaitForTestCondition([&] {
@@ -1541,6 +1612,11 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     ASSERT_NE(longRange, nullptr);
     EXPECT_LT(longRange->GetAbsoluteTop(), longRange->GetParentNode()->GetAbsoluteTop() + longRange->GetParentNode()->GetClientHeight());
     capture("trends");
+    controller.Resize(800, 600, 1.25f);
+    controller.Update(config, true);
+    capture("trends-compact");
+    controller.Resize(1920, 1080, 1.0f);
+    controller.Update(config, true);
     openTab("people");
     ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
     showSection(".pro-section");
