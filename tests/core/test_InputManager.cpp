@@ -201,6 +201,36 @@ TEST_F(InputManagerActionTest, CaptureReceivesKeyAndSuppressesQueuedHotkeyAndEsc
     EXPECT_FALSE(m_state->ui.dashboardLayoutEditMode);
 }
 
+TEST_F(InputManagerActionTest, LayoutShortcutIsLocalNonRepeatingAndEscapeEndsEditingWithoutSettings) {
+    struct KeyState {
+        BYTE saved[256]{};
+        ~KeyState() {
+            SetKeyboardState(saved);
+        }
+    } keys;
+    ASSERT_TRUE(GetKeyboardState(keys.saved));
+    BYTE ctrl[256]{};
+    ctrl[VK_CONTROL] = 0x80;
+    ASSERT_TRUE(SetKeyboardState(ctrl));
+
+    EXPECT_FALSE(InputManager::HandleWindowMessage(WM_KEYDOWN, 'E', 0));
+    m_state->ui.showMenu = true;
+    m_state->status->inputCaptureActive.store(true);
+    EXPECT_FALSE(InputManager::HandleWindowMessage(WM_KEYDOWN, 'E', 0));
+    EXPECT_EQ(m_state->ui.lastKeyboardKeyPressed, 'E');
+    EXPECT_FALSE(m_state->ui.dashboardLayoutEditMode);
+    m_state->status->inputCaptureActive.store(false);
+
+    EXPECT_TRUE(InputManager::HandleWindowMessage(WM_KEYDOWN, 'E', 0));
+    EXPECT_FALSE(m_state->ui.showMenu);
+    EXPECT_TRUE(m_state->ui.dashboardLayoutEditMode);
+    EXPECT_TRUE(InputManager::HandleWindowMessage(WM_KEYDOWN, 'E', 1L << 30));
+    EXPECT_TRUE(m_state->ui.dashboardLayoutEditMode);
+    EXPECT_TRUE(InputManager::HandleWindowMessage(WM_KEYDOWN, VK_ESCAPE, 0));
+    EXPECT_FALSE(m_state->ui.dashboardLayoutEditMode);
+    EXPECT_FALSE(InputManager::HandleWindowMessage(WM_KEYDOWN, VK_ESCAPE, 0));
+}
+
 TEST_F(InputManagerActionTest, BothWorkersApplyAnOrderedBurstExactlyOnce) {
     using namespace std::chrono_literals;
     constexpr int pairs = 512;

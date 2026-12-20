@@ -22,7 +22,6 @@ class InputManager {
         HotKeyCycle = 2,
         HotKeyExpand = 3,
         HotKeySession = 4,
-        HotKeyDashboardEdit = 5,
         HotKeyPanLeft = 6,
         HotKeyPanRight = 7,
         HotKeyLifetimeGraph = 8,
@@ -57,7 +56,6 @@ class InputManager {
     enum class HotKeyScope { Always,
                              Overlay,
                              Graph };
-    static constexpr int EscapeHotKey = 0;
 
     InputManager(std::shared_ptr<UiState> state, std::shared_ptr<TelemetryManager> telemetry,
                  WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan);

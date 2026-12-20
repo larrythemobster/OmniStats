@@ -472,6 +472,7 @@ class RmlUiController final : public Rml::EventListener {
     StatsApiConfig::Connection m_dashboardConnection = StatsApiConfig::Connection::Disconnected;
     bool m_lastSecondMonitor = false;
     bool m_lastShowMenu = false;
+    bool m_lastLayoutEdit = false;
     uint64_t m_lastRuntimeStructuralHash = 0;
     uint64_t m_lastRenderConfigHash = 0;
     uint64_t m_lastSettingsHash = 0;

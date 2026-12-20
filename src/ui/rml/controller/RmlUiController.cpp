@@ -390,6 +390,13 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     SnapshotState();
 
     const bool settingsOpen = m_state && m_state->ui.showMenu;
+    if (m_layoutDrag.m_drag.kind != DragKind::None && m_state &&
+        (m_lastLayoutEdit != m_state->ui.dashboardLayoutEditMode || m_lastShowMenu != settingsOpen)) {
+        m_layoutDrag.m_drag = {};
+        m_pointerPressed = false;
+        m_systemInterface.UnlockCursor();
+        if (m_hwnd && GetCapture() == m_hwnd) ReleaseCapture();
+    }
     if (!m_lastShowMenu && settingsOpen) {
         ExternalUpdaterLauncher::StartBackgroundUpdateCheck(
             m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::SettingsOpened);
@@ -859,6 +866,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
     }
 
     m_lastShowMenu = showMenu;
+    m_lastLayoutEdit = editMode;
 
     RefreshLiveUi(true, rebuiltMainStructure);
     RefreshTournaments(rebuiltMainStructure || renderConfigChanged);

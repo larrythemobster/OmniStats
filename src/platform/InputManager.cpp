@@ -1,4 +1,5 @@
 #include "platform/InputManager.hpp"
+#include "platform/KeyPressSimulator.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "ui/UiState.hpp"
@@ -13,7 +14,6 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
-#include <cstring>
 #include <mutex>
 #include <stop_token>
 #include <string>
@@ -78,34 +78,21 @@ namespace {
     };
 
     bool IsRocketLeagueForeground() {
-        HWND foreground = GetForegroundWindow();
-        if (!foreground) {
-            return false;
+        // Avoid opening the foreground process on every keyboard and controller poll.
+        static thread_local HWND lastWindow = nullptr;
+        static thread_local bool isGame = false;
+        const HWND foreground = GetForegroundWindow();
+        if (foreground != lastWindow) {
+            lastWindow = foreground;
+            isGame = IsRocketLeagueWindow(foreground);
         }
-
-        char className[256] = {0};
-        if (GetClassNameA(foreground, className, sizeof(className)) > 0 &&
-            std::strcmp(className, "LaunchUnrealUWindowsClient") == 0) {
-            return true;
-        }
-
-        char windowTitle[256] = {0};
-        DWORD_PTR textLength = 0;
-        if (SendMessageTimeoutA(foreground, WM_GETTEXT, sizeof(windowTitle),
-                                reinterpret_cast<LPARAM>(windowTitle),
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &textLength) == 0 ||
-            textLength == 0) {
-            return false;
-        }
-
-        return std::strcmp(windowTitle, "Rocket League (64-bit, DX11)") == 0 ||
-               std::strcmp(windowTitle, "Rocket League (32-bit, DX11)") == 0 ||
-               std::strcmp(windowTitle, "Rocket League") == 0;
+        return isGame;
     }
 
     void ToggleDashboardEditMode(UiState& state) {
         const bool current = state.ui.dashboardLayoutEditMode;
         state.ui.dashboardLayoutEditMode = !current;
+        state.ui.showMenu = false;
         if (current) {
             Config::RequestSave();
         } else {
@@ -117,7 +104,7 @@ namespace {
         const bool showMenu = !state.ui.showMenu;
         state.ui.showMenu = showMenu;
         const bool wasEditing = std::exchange(state.ui.dashboardLayoutEditMode, false);
-        if (!showMenu && wasEditing) Config::RequestSave();
+        if (wasEditing) Config::RequestSave();
     }
 
     void HandleEscape(UiState& state) {
@@ -242,9 +229,6 @@ namespace {
             break;
         case InputManager::HotKeySession:
             ToggleSessionView(state, graphDefaultLifetime);
-            break;
-        case InputManager::HotKeyDashboardEdit:
-            if (state.ui.showMenu) ToggleDashboardEditMode(state);
             break;
         case InputManager::HotKeyPanLeft:
             PanGraph(state, -1);
@@ -494,11 +478,7 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
             const auto scope = static_cast<HotKeyScope>(lParam);
             if (scope == HotKeyScope::Overlay && !state.ui.showOverlay) return 0;
             if (scope == HotKeyScope::Graph && !state.ui.showGraphView) return 0;
-            if (wParam == EscapeHotKey) {
-                HandleEscape(state);
-            } else {
-                PerformHotKeyAction(state, static_cast<int>(wParam), owner->m_graphDefaultLifetime, owner->m_telemetry.get());
-            }
+            PerformHotKeyAction(state, static_cast<int>(wParam), owner->m_graphDefaultLifetime, owner->m_telemetry.get());
         }
         return 0;
     default:
@@ -507,7 +487,6 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
 }
 
 bool InputManager::HandleWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
-    (void)lParam;
     const auto* owner = g_instance;
     if (!owner || !owner->m_state) {
         return false;
@@ -520,8 +499,14 @@ bool InputManager::HandleWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return false;
     }
 
-    if (msg == WM_KEYDOWN && wParam == VK_ESCAPE && state.ui.showMenu) {
+    if (msg != WM_KEYDOWN || (!state.ui.showMenu && !state.ui.dashboardLayoutEditMode)) return false;
+    if (wParam == VK_ESCAPE) {
         HandleEscape(state);
+        return true;
+    }
+    if (wParam == 'E' && (GetKeyState(VK_CONTROL) & 0x8000) &&
+        !(GetKeyState(VK_SHIFT) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+        if (!(lParam & (1L << 30))) ToggleDashboardEditMode(state);
         return true;
     }
 
@@ -566,7 +551,6 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
     int registeredPanLeftKey = -1;
     int registeredPanRightKey = -1;
     int registeredLifetimeKey = -1;
-    bool registeredDashboardEdit = false;
     bool overlayHeld = false;
     auto unregisterRegisteredHotkeys = [&]() {
         call.Run("UnregisterHotKey", [&] {
@@ -574,7 +558,6 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
             UnregisterHotKey(nullptr, HotKeyCycle);
             UnregisterHotKey(nullptr, HotKeyExpand);
             UnregisterHotKey(nullptr, HotKeySession);
-            UnregisterHotKey(nullptr, HotKeyDashboardEdit);
             UnregisterHotKey(nullptr, HotKeyPanLeft);
             UnregisterHotKey(nullptr, HotKeyPanRight);
             UnregisterHotKey(nullptr, HotKeyLifetimeGraph);
@@ -586,7 +569,6 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
         registeredPanLeftKey = -1;
         registeredPanRightKey = -1;
         registeredLifetimeKey = -1;
-        registeredDashboardEdit = false;
     };
 
     auto registerHotKeyIfNeeded = [&](int id, int key, int& registeredKey) {
@@ -614,48 +596,19 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
         }
     };
 
-    auto registerDashboardEditIfNeeded = [&]() {
-        if (stop.stop_requested() || registeredDashboardEdit) {
-            return;
-        }
-        if (call.Run("RegisterHotKey", RegisterHotKey, nullptr, HotKeyDashboardEdit, MOD_CONTROL | MOD_NOREPEAT, 'E')) {
-            registeredDashboardEdit = true;
-        } else {
-            char message[96];
-            std::snprintf(message, sizeof(message), "[Input] Failed to register dashboard edit hotkey. Error: %lu\n",
-                          GetLastError());
-            call.Run("OutputDebugString", OutputDebugStringA, message);
-        }
-    };
-
     while (!stop.stop_requested()) {
         const auto bindings = call.Run("bindings snapshot", [&] { return w.ReadBindings(); });
-        const auto key = [&](Action action) { return bindings[action].key; };
         const bool inputCaptureActive = w.status && w.status->inputCaptureActive.load(std::memory_order_relaxed);
-
-        if (inputCaptureActive) {
-            unregisterRegisteredHotkeys();
-        } else {
-            registerHotKeyIfNeeded(HotKeyMenu, key(Action::Menu), registeredMenuKey);
-            registerHotKeyIfNeeded(HotKeyCycle, key(Action::Cycle), registeredCycleKey);
-            registerHotKeyIfNeeded(HotKeyExpand, key(Action::Expand), registeredExpandKey);
-            registerHotKeyIfNeeded(HotKeySession, key(Action::Session), registeredSessionKey);
-            registerHotKeyIfNeeded(HotKeyLifetimeGraph, key(Action::Lifetime), registeredLifetimeKey);
-            registerDashboardEditIfNeeded();
-            if (w.status && (w.status->inputView.load(std::memory_order_relaxed) & UiStatus::GraphView) != 0) {
-                registerHotKeyIfNeeded(HotKeyPanLeft, key(Action::PanLeft), registeredPanLeftKey);
-                registerHotKeyIfNeeded(HotKeyPanRight, key(Action::PanRight), registeredPanRightKey);
-            } else {
-                if (registeredPanLeftKey != -1) {
-                    call.Run("UnregisterHotKey", UnregisterHotKey, nullptr, HotKeyPanLeft);
-                    registeredPanLeftKey = -1;
-                }
-                if (registeredPanRightKey != -1) {
-                    call.Run("UnregisterHotKey", UnregisterHotKey, nullptr, HotKeyPanRight);
-                    registeredPanRightKey = -1;
-                }
-            }
-        }
+        const bool inGame = !inputCaptureActive && call.Run("foreground window query", IsRocketLeagueForeground);
+        const bool graph = inGame && w.status && (w.status->inputView.load(std::memory_order_relaxed) & UiStatus::GraphView);
+        const auto key = [&](Action action) { return inGame ? bindings[action].key : -1; };
+        registerHotKeyIfNeeded(HotKeyMenu, inputCaptureActive ? -1 : bindings[Action::Menu].key, registeredMenuKey);
+        registerHotKeyIfNeeded(HotKeyCycle, key(Action::Cycle), registeredCycleKey);
+        registerHotKeyIfNeeded(HotKeyExpand, key(Action::Expand), registeredExpandKey);
+        registerHotKeyIfNeeded(HotKeySession, key(Action::Session), registeredSessionKey);
+        registerHotKeyIfNeeded(HotKeyLifetimeGraph, key(Action::Lifetime), registeredLifetimeKey);
+        registerHotKeyIfNeeded(HotKeyPanLeft, graph ? key(Action::PanLeft) : -1, registeredPanLeftKey);
+        registerHotKeyIfNeeded(HotKeyPanRight, graph ? key(Action::PanRight) : -1, registeredPanRightKey);
         while (!stop.stop_requested() &&
                call.Run("PeekMessage", PeekMessage, &msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
@@ -663,7 +616,8 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
                 break;
             }
             if (msg.message == WM_HOTKEY) {
-                if (w.status && !w.status->inputCaptureActive.load(std::memory_order_relaxed)) {
+                if (w.status && !w.status->inputCaptureActive.load(std::memory_order_relaxed) &&
+                    (msg.wParam == HotKeyMenu || IsRocketLeagueForeground())) {
                     call.Run("post hotkey", [&] { PostHotKey(w, static_cast<int>(msg.wParam)); });
                 }
             } else {
@@ -678,11 +632,8 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
 
         if (w.status) {
             const int keyOverlay = key(Action::Overlay);
-            const bool keyboardHeld = !inputCaptureActive &&
-                                      call.Run("foreground window query (SendMessageTimeout)", IsRocketLeagueForeground) &&
-                                      !stop.stop_requested() &&
+            const bool keyboardHeld = keyOverlay > 0 && keyOverlay < 256 && !stop.stop_requested() &&
                                       (call.Run("GetAsyncKeyState", GetAsyncKeyState, VK_MENU) & 0x8000) == 0 &&
-                                      keyOverlay > 0 && keyOverlay < 256 &&
                                       (call.Run("GetAsyncKeyState", GetAsyncKeyState, keyOverlay) & 0x8000) != 0;
             call.Run("post overlay hold", [&] { w.PostOverlayHeld(OverlayHoldSource::Keyboard, keyboardHeld, overlayHeld); });
         }
@@ -733,6 +684,16 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
             if (vk == keyOverlay && !keyDown) w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
             return;
         }
+        if (vk == key(Action::Menu)) {
+            if (keyDown && !w->menuKeyDown) dispatch(HotKeyMenu);
+            w->menuKeyDown = keyDown;
+            return;
+        }
+        if (!IsRocketLeagueForeground()) {
+            w->sessionKeyDown = false;
+            if (w->hookOverlayHeld) w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
+            return;
+        }
         if (vk == keyOverlay) {
             const bool isAltDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
             w->PostOverlayHeld(OverlayHoldSource::Keyboard, keyDown && !isAltDown, w->hookOverlayHeld);
@@ -748,16 +709,6 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
         if (vk == key(Action::Session)) {
             if (keyDown && !w->sessionKeyDown) dispatch(HotKeySession);
             w->sessionKeyDown = keyDown;
-        }
-        if (vk == key(Action::Menu)) {
-            if (keyDown && !w->menuKeyDown) dispatch(HotKeyMenu);
-            w->menuKeyDown = keyDown;
-        }
-        if (wParam == WM_KEYDOWN) {
-            if (vk == 'E' && (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) {
-                dispatch(HotKeyDashboardEdit);
-            }
-            if (vk == VK_ESCAPE) dispatch(EscapeHotKey);
         }
     });
     return w->keyboardCall.Run("CallNextHookEx", CallNextHookEx, nullptr, nCode, wParam, lParam);
@@ -855,15 +806,17 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     return states[index];
                 };
                 auto pressed = [&](Action action) { return held(action, false) && !held(action, true); };
-                w.PostOverlayHeld(OverlayHoldSource::Gamepad, !inputCaptureActive && held(Action::Overlay, false), overlayHeld);
+                const bool inGame = !inputCaptureActive && IsRocketLeagueForeground();
+                w.PostOverlayHeld(OverlayHoldSource::Gamepad, inGame && held(Action::Overlay, false), overlayHeld);
                 if (inputCaptureActive || stop.stop_requested()) return;
                 auto dispatch = [&](Action action, int id, HotKeyScope scope = HotKeyScope::Always) {
                     if (pressed(action)) PostHotKey(w, id, scope);
                 };
+                dispatch(Action::Menu, HotKeyMenu);
+                if (!inGame) return;
                 dispatch(Action::Cycle, HotKeyCycle, HotKeyScope::Overlay);
                 dispatch(Action::Expand, HotKeyExpand, HotKeyScope::Overlay);
                 dispatch(Action::Session, HotKeySession, HotKeyScope::Overlay);
-                dispatch(Action::Menu, HotKeyMenu);
                 dispatch(Action::PanLeft, HotKeyPanLeft, HotKeyScope::Graph);
                 dispatch(Action::PanRight, HotKeyPanRight, HotKeyScope::Graph);
             };
