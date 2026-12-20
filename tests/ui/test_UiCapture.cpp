@@ -23,6 +23,7 @@
 #include "network/telemetry/SummaryService.hpp"
 #include "pro/ProEngine.hpp"
 #include "ui/UiState.hpp"
+#include "ui/config/LayoutPresets.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
@@ -215,6 +216,13 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         state->ui.h2hExpanded = true;
         controller.Update(config, true);
         capture("overlay-live-stats.png");
+        state->ui.h2hExpanded = false;
+        for (const auto& choice : LayoutPresets::kChoices) {
+            if (std::string_view(choice.key) == "custom") continue;
+            ASSERT_TRUE(LayoutPresets::Apply(config, choice.key, 1920, 1080));
+            controller.Update(config, true);
+            capture(("overlay-" + std::string(choice.key) + ".png").c_str());
+        }
     }
 
     // 2. Capture Dashboard view
@@ -245,6 +253,13 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         config.use_rank_icons = false;
         controller.Update(config, true);
         capture("dashboard-named-ranks.png");
+        config.use_rank_icons = true;
+        for (const auto& choice : LayoutPresets::kChoices) {
+            if (std::string_view(choice.key) == "custom") continue;
+            ASSERT_TRUE(LayoutPresets::Apply(config, choice.key, 1920, 1080));
+            controller.Update(config, true);
+            capture(("dashboard-" + std::string(choice.key) + ".png").c_str());
+        }
     }
     Config::Update([&](ConfigData& c) { c = original; }, true);
 }

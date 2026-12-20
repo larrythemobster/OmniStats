@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "ui/config/LayoutPresets.hpp"
 #include "ui/config/WidgetSettings.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "network/api/AccountClient.hpp"
@@ -25,8 +26,25 @@ using namespace RmlUiDetail;
 std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetails, bool signedIn) {
     std::ostringstream out;
     const bool dashboard = config.second_monitor_mode;
+    static const auto presets = [] {
+        std::vector<SelectOption> options;
+        options.reserve(LayoutPresets::kChoices.size());
+        for (const auto& choice : LayoutPresets::kChoices)
+            options.push_back({choice.key, choice.label});
+        return options;
+    }();
     out << SectionStart(dashboard ? "Dashboard cards" : "Overlay cards")
-        << ActionRow("Card positions", dashboard ? "Move and resize cards on the dashboard." : "Move, resize, and dock cards on screen.",
+        << SelectRow("layout_preset", "Layout preset", "Each preset keeps your edits. Choose Custom to restore your original cards.",
+                     presets, LayoutPresets::Current(config));
+    if (LayoutPresets::Active(config, dashboard) == LayoutPresets::Mode::Streamer) {
+        out << "<div class='setting-notice'>Streamer hides roster and lobby cards. "
+            << (config.streaming_hide_names ? "OBS names stay hidden until you change this in Streaming."
+                                            : "OBS sources may show names. Turn on Hide player names in Streaming.")
+            << "</div>";
+    } else if (!config.streaming_hide_names) {
+        out << "<div class='setting-help section-help'>Choosing Streamer also hides player names in OBS. It won't start a server.</div>";
+    }
+    out << ActionRow("Card positions", dashboard ? "Move and resize cards on the dashboard." : "Move, resize, and dock cards on screen.",
                      Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost"));
     std::vector<DashboardLayout::WidgetId> cards = {
         DashboardLayout::WidgetId::LiveRoster,
@@ -45,11 +63,11 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
     for (auto widget : cards) {
         const bool tournament = widget == DashboardLayout::WidgetId::Tournaments;
         const bool enabled = WidgetSettings::Enabled(config, widget, dashboard);
-        const bool disabled = tournament && !signedIn;
+        const bool disabled = (tournament && !signedIn) || LayoutPresets::HidesWidget(config, widget, dashboard);
         const std::string dom = WidgetDomId(widget);
         out << "<div class='display-card-setting'><div class='setting-row card-row'><div class='setting-info'><div class='setting-name'>"
             << Escape(tournament ? "Tournament countdown" : DashboardLayout::GetWidgetDisplayName(widget)) << "</div>";
-        if (disabled) out << "<div class='setting-help'>Sign in under Accounts to see tournaments.</div>";
+        if (disabled) out << "<div class='setting-help'>" << (tournament ? "Sign in under Accounts to see tournaments." : "Hidden in Streamer.") << "</div>";
         out << "</div>";
         const bool showRules = enabled && !disabled && !dashboard;
         const auto vis = OverlayLayout::GetWidgetVisibility(config.overlay_layout, widget);

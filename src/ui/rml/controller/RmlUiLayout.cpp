@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "ui/config/LayoutPresets.hpp"
 #include "ui/config/WidgetSettings.hpp"
 #include "ui/rml/widgets/TournamentWidget.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -181,9 +182,9 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
 }
 
 bool RmlUiController::OverlayWidgetEnabled(DashboardLayout::WidgetId widget, bool editMode) const {
-    return editMode || (WidgetSettings::Enabled(m_config, widget, false) &&
-                        (widget != DashboardLayout::WidgetId::Tournaments ||
-                         (m_accountClient && m_accountClient->IsSignedIn())));
+    if (editMode) return !LayoutPresets::HidesWidget(m_config, widget, false);
+    return WidgetSettings::Enabled(m_config, widget, false) &&
+           (widget != DashboardLayout::WidgetId::Tournaments || (m_accountClient && m_accountClient->IsSignedIn()));
 }
 
 bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
@@ -396,6 +397,7 @@ std::string RmlUiController::RenderOverlayToolbox(bool editMode) {
     const std::array<DashboardLayout::WidgetId, 11> all = {DashboardLayout::WidgetId::LiveRoster, DashboardLayout::WidgetId::LiveMatchStats, DashboardLayout::WidgetId::SessionStats, DashboardLayout::WidgetId::RankProgress, DashboardLayout::WidgetId::MmrGraph, DashboardLayout::WidgetId::StreaksStats, DashboardLayout::WidgetId::GamemodeBreakdown, DashboardLayout::WidgetId::LobbyRanks, DashboardLayout::WidgetId::DemoTracker, DashboardLayout::WidgetId::PreviousGames, DashboardLayout::WidgetId::Tournaments};
     const bool signedIn = m_accountClient && m_accountClient->IsSignedIn();
     for (auto w : all) {
+        if (LayoutPresets::HidesWidget(m_config, w, false)) continue;
         const bool active = present.count(w) != 0;
         const bool locked = !active && w == DashboardLayout::WidgetId::Tournaments && !signedIn;
         const bool addable = !active && !locked;
@@ -462,7 +464,7 @@ void RmlUiController::RebuildDashboard() {
         std::vector<DashboardLayout::WidgetPlacement> result;
         for (const auto& p : layout.widgets) {
             if (p.zone != zone) continue;
-            if (!editMode && !WidgetSettings::Enabled(m_config, p.id, true)) continue;
+            if (editMode ? LayoutPresets::HidesWidget(m_config, p.id, true) : !WidgetSettings::Enabled(m_config, p.id, true)) continue;
             result.push_back(p);
         }
         std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.order < b.order; });

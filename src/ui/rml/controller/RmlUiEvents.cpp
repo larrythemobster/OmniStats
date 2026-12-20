@@ -3,6 +3,7 @@
 #include "network/api/AccountClient.hpp"
 #include <windows.h>
 #include <shellapi.h>
+#include "ui/config/LayoutPresets.hpp"
 #include "ui/config/WidgetSettings.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -130,6 +131,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         RebuildVisibleUi(true, true);
     } else if (action == "overlay-add-widget") {
         const auto widget = WidgetFromDom(Attribute(target, "data-widget"));
+        if (LayoutPresets::HidesWidget(m_config, widget, false)) return;
         const float screenWidth = static_cast<float>(m_width);
         const float screenHeight = static_cast<float>(m_height);
         const auto [defaultWidth, defaultHeight] = OverlayWidgetDefaultSize(widget, m_dpiScale);
@@ -339,7 +341,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         RebuildDashboard();
         RebuildOverlay();
     } else if (action == "reset-dashboard") {
-        Config::Update([](ConfigData& c) { c.dashboard_layout = DashboardLayout::DefaultLayout(); });
+        Config::Update([this](ConfigData& c) { LayoutPresets::Reset(c, true, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale); });
         m_config = Config::Read();
         RebuildDashboard();
         RebuildSettings();
@@ -353,7 +355,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_config = Config::Read();
         RebuildOverlay();
     } else if (action == "reset-overlay") {
-        Config::Update([](ConfigData& c) { c.overlay_layout = OverlayLayout::DefaultOverlayLayout(); });
+        Config::Update([this](ConfigData& c) { LayoutPresets::Reset(c, false, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale); });
         m_config = Config::Read();
         RebuildOverlay();
         RebuildSettings();
@@ -676,6 +678,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
     std::string value = ControlValue(target);
     // RmlUi dispatches change for programmatic select values too.
+    if (key == "layout_preset" && value == LayoutPresets::Current(m_config)) return;
     if (key == "gamemode_breakdown_scope" && value == GamemodeScopeValue(m_config)) return;
     if (key == "mmr_category" && target->HasAttribute("data-attr-value") && m_state &&
         StringToMmrCategory(value) == m_state->ui.rosterMmrCategory) return;
@@ -727,7 +730,9 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
 
     const bool signedIn = m_accountClient && m_accountClient->IsSignedIn(m_config);
     Config::Update([&](ConfigData& c) {
-        if (key.rfind("widget_enabled:", 0) == 0) {
+        if (key == "layout_preset") {
+            LayoutPresets::Apply(c, value, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale);
+        } else if (key.rfind("widget_enabled:", 0) == 0) {
             const auto widget = WidgetFromDom(key.substr(15));
             if (widget != DashboardLayout::WidgetId::Tournaments || signedIn)
                 WidgetSettings::SetEnabled(c, widget, c.second_monitor_mode, checked, static_cast<float>(m_width), static_cast<float>(m_height));

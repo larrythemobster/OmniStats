@@ -7,6 +7,7 @@
 #include "core/game/RankTiers.hpp"
 #include "ui/UiState.hpp"
 #include "ui/Formatting.hpp"
+#include "ui/config/LayoutPresets.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/window/KeyNames.hpp"
 #include "ui/rml/controller/RatingCellFormat.hpp"
@@ -370,7 +371,9 @@ std::string RmlUiController::RenderGraphPanControls() const {
 }
 
 std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPanControls) {
-    std::string rml = R"(<div class='label' data-if="mmr_graph.viewing_account != ''">{{mmr_graph.viewing_account}}</div>)";
+    std::string rml;
+    if (LayoutPresets::Active(m_config, m_config.second_monitor_mode) != LayoutPresets::Mode::Streamer)
+        rml = R"(<div class='label' data-if="mmr_graph.viewing_account != ''">{{mmr_graph.viewing_account}}</div>)";
     if (showCategoryBadge) {
         rml += R"(<div class='row graph-header'><span class='badge'>{{mmr_graph.category_label}}</span><div class='grow'></div>)";
         if (showPanControls) rml += kGraphPanRml;

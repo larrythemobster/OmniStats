@@ -254,6 +254,45 @@ namespace {
             {"containers", std::move(containers)}};
     }
 
+    template <typename Layout>
+    static std::shared_ptr<const LayoutPresets::Profiles<Layout>> ReadProfiles(
+        const nlohmann::json& layout, const char* itemsKey, void (*read)(const nlohmann::json&, Layout&)) {
+        using namespace LayoutPresets;
+        const auto preset = layout.find("preset");
+        const auto saved = layout.find("saved_layouts");
+        if (preset == layout.end() || !preset->is_string() || saved == layout.end() || !saved->is_object()) return {};
+        const auto active = Parse(preset->get_ref<const std::string&>());
+        if (!active) return {};
+
+        auto profiles = std::make_shared<Profiles<Layout>>();
+        profiles->active = *active;
+        for (const auto& [key, value] : saved->items()) {
+            const auto mode = Parse(key);
+            if (!mode || mode == active || !value.is_object()) continue;
+            const auto items = value.find(itemsKey);
+            if (items == value.end() || !items->is_array()) continue;
+            auto snapshot = std::make_shared<Layout>();
+            read(value, *snapshot);
+            profiles->saved[static_cast<size_t>(*mode)] = std::move(snapshot);
+        }
+        if (*active != Mode::Custom && !profiles->saved[static_cast<size_t>(Mode::Custom)]) return {};
+        return profiles;
+    }
+
+    template <typename Layout>
+    static nlohmann::json WriteProfiles(const Layout& layout, const std::shared_ptr<const LayoutPresets::Profiles<Layout>>& profiles,
+                                        nlohmann::json (*write)(const Layout&)) {
+        auto result = write(layout);
+        if (!profiles) return result;
+        result["preset"] = LayoutPresets::kChoices[static_cast<size_t>(profiles->active)].key;
+        auto& saved = result["saved_layouts"] = nlohmann::json::object();
+        for (size_t i = 0; i < profiles->saved.size(); ++i) {
+            if (const auto& snapshot = profiles->saved[i])
+                saved[LayoutPresets::kChoices[i].key] = write(*snapshot);
+        }
+        return result;
+    }
+
     enum FieldUse { Stored = 0,
                     Control = 1,
                     Structure = 2,
@@ -502,20 +541,28 @@ namespace {
 
                 {"dashboard_layout",
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
-                     if (const auto entry = j.find("dashboard_layout"); entry != j.end() && entry->is_object())
+                     if (const auto entry = j.find("dashboard_layout"); entry != j.end() && entry->is_object()) {
                          ReadDashboardLayout(*entry, cfg.dashboard_layout);
+                         cfg.dashboard_profiles = ReadProfiles(*entry, "widgets", ReadDashboardLayout);
+                     }
                  },
                  [](nlohmann::json& j, const ConfigData& cfg, SecretStore&) {
-                     j["dashboard_layout"] = WriteDashboardLayout(cfg.dashboard_layout);
-                 }},
+                     j["dashboard_layout"] = WriteProfiles(cfg.dashboard_layout, cfg.dashboard_profiles, WriteDashboardLayout);
+                 },
+                 {},
+                 [](const ConfigData& cfg) { return static_cast<size_t>(LayoutPresets::Active(cfg.dashboard_profiles)); }},
                 {"overlay_layout",
                  [](const nlohmann::json& j, ConfigData& cfg, SecretStore&, bool&, bool&) {
-                     if (const auto entry = j.find("overlay_layout"); entry != j.end() && entry->is_object())
+                     if (const auto entry = j.find("overlay_layout"); entry != j.end() && entry->is_object()) {
                          ReadOverlayLayout(*entry, cfg.overlay_layout);
+                         cfg.overlay_profiles = ReadProfiles(*entry, "containers", ReadOverlayLayout);
+                     }
                  },
                  [](nlohmann::json& j, const ConfigData& cfg, SecretStore&) {
-                     j["overlay_layout"] = WriteOverlayLayout(cfg.overlay_layout);
-                 }}};
+                     j["overlay_layout"] = WriteProfiles(cfg.overlay_layout, cfg.overlay_profiles, WriteOverlayLayout);
+                 },
+                 {},
+                 [](const ConfigData& cfg) { return static_cast<size_t>(LayoutPresets::Active(cfg.overlay_profiles)); }}};
             for (const auto& mode : PlaylistMetadata::kRatingModes) {
                 if (!*mode.lobbySetting) continue;
                 fields.push_back({mode.lobbySetting,

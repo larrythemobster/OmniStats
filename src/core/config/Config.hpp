@@ -15,9 +15,11 @@
 #ifdef small
 #undef small
 #endif
+#include <memory>
 #include <shared_mutex>
 #include <vector>
 #include "ui/config/DashboardLayoutConfig.hpp"
+#include "ui/config/LayoutPresets.hpp"
 #include "ui/config/OverlayLayoutConfig.hpp"
 #include "core/config/Themes.hpp"
 
@@ -113,6 +115,8 @@ struct ConfigData {
 
     DashboardLayout::LayoutConfig dashboard_layout = DashboardLayout::DefaultLayout();
     OverlayLayout::LayoutConfig overlay_layout = OverlayLayout::DefaultOverlayLayout();
+    std::shared_ptr<const LayoutPresets::Profiles<DashboardLayout::LayoutConfig>> dashboard_profiles;
+    std::shared_ptr<const LayoutPresets::Profiles<OverlayLayout::LayoutConfig>> overlay_profiles;
 
     void ResetThemeColors() {
         Themes::Apply(*this, Themes::Read(ConfigData{}));
@@ -121,6 +125,8 @@ struct ConfigData {
         const ConfigData defaults;
         dashboard_layout = defaults.dashboard_layout;
         overlay_layout = defaults.overlay_layout;
+        dashboard_profiles.reset();
+        overlay_profiles.reset();
         session_view_x = defaults.session_view_x;
         session_view_y = defaults.session_view_y;
         match_summary_x = defaults.match_summary_x;
@@ -140,7 +146,6 @@ struct ConfigData {
 };
 
 #include <functional>
-#include <memory>
 class SecretStore;
 namespace Config {
     inline constexpr const char* CurrentPrivacyPolicyVersion = "2026-12-16";

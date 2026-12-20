@@ -29,10 +29,17 @@ namespace WidgetSettings {
             }
         }
 
+        bool UsesLegacyFlag(const ConfigData& config, DashboardLayout::WidgetId widget, bool dashboard) {
+            // Only the tournament setting also controls a non-card surface, the dashboard top bar.
+            return widget == DashboardLayout::WidgetId::Tournaments || LayoutPresets::Active(config, dashboard) == LayoutPresets::Mode::Custom;
+        }
+
         bool Allowed(const ConfigData& c, DashboardLayout::WidgetId widget, bool dashboard) {
             using Id = DashboardLayout::WidgetId;
-            if (!dashboard && (widget == Id::LiveRoster || widget == Id::SessionStats)) return true;
+            if (LayoutPresets::HidesWidget(c, widget, dashboard)) return false;
             if (dashboard && widget == Id::Tournaments) return false;
+            if (!UsesLegacyFlag(c, widget, dashboard)) return true;
+            if (!dashboard && (widget == Id::LiveRoster || widget == Id::SessionStats)) return true;
             const auto flag = LegacyFlag(widget);
             return !flag || c.*flag;
         }
@@ -53,7 +60,8 @@ namespace WidgetSettings {
         return false;
     }
     void SetEnabled(ConfigData& config, DashboardLayout::WidgetId widget, bool dashboard, bool enabled, float width, float height) {
-        if (enabled) EnableLegacyFlag(config, widget);
+        if (LayoutPresets::HidesWidget(config, widget, dashboard)) return;
+        if (enabled && UsesLegacyFlag(config, widget, dashboard)) EnableLegacyFlag(config, widget);
         if (dashboard) {
             DashboardLayout::Sanitize(config.dashboard_layout);
             for (auto& placement : config.dashboard_layout.widgets) {
