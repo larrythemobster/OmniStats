@@ -450,11 +450,32 @@ TEST(UiCapture, EmitGuideScreenshots) {
             },
                            false);
             controller.Update(Config::Read(), true);
-            ASSERT_NE(find(".settings-page .layout-map.desk .layout-block"), nullptr);
+            auto* desk = find(".settings-page .layout-map.desk");
+            ASSERT_NE(desk, nullptr);
+            auto* columns = desk->QuerySelector(".layout-columns");
+            ASSERT_NE(columns, nullptr);
+            EXPECT_GE(columns->GetOffsetWidth(), desk->GetClientWidth() * 0.9f);
             ASSERT_NE(find(".settings-page [data-action='dashboard-edit']"), nullptr);
             checkPreview();
             capture("settings-dashboard-home.png");
             identify("settings-dashboard-identify.png", "live-roster", "Roster");
+            auto* streaks = find(".layout-map [data-card='streaks']");
+            ASSERT_NE(streaks, nullptr);
+            streaks->DispatchEvent("click", {});
+            auto* hide = find("[data-action='preview-hide']");
+            ASSERT_NE(hide, nullptr);
+            capture("settings-dashboard-selection.png");
+            hide->DispatchEvent("click", {});
+            auto* hidden = find("[data-action='preview-hidden']");
+            ASSERT_NE(hidden, nullptr);
+            hidden->DispatchEvent("click", {});
+            auto* restore = find("[data-action='preview-restore'][data-card='streaks']");
+            ASSERT_NE(restore, nullptr);
+            EXPECT_LE(restore->GetScrollWidth(), restore->GetClientWidth() + 1);
+            EXPECT_GE(restore->GetOffsetWidth(), find(".layout-caption")->GetClientWidth() * 0.9f);
+            capture("settings-dashboard-restore.png");
+            restore->DispatchEvent("click", {});
+            ASSERT_NE(find(".layout-map [data-card='streaks']"), nullptr);
             Config::Update([](ConfigData& c) { c.second_monitor_mode = false; }, false);
             controller.Update(Config::Read(), true);
             auto* more = find("[data-action='settings-more']");
@@ -580,6 +601,40 @@ enum class ReviewCapture { Off,
                            Active,
                            Preview,
                            Empty };
+
+static void SaveDoublesCatchup(DatabaseManager& db, const LiveMatchSnapshot& live) {
+    using namespace database::repository;
+    constexpr int64_t start = 1'700'105'000'000LL;
+    const auto observed = [](int mmr, int count, int64_t at) {
+        return RatingSide{RatingSideState::Observed, mmr, RatingEvidence{"ServerA", at, count, "11", at, at}};
+    };
+    const RatingSide boundaries[] = {observed(1222, 71, start), {RatingSideState::Estimated, 1213}, observed(1203, 73, start + 600'000), observed(1194, 74, start + 900'000)};
+    std::vector<MatchRatingWrite> span;
+    for (int i = 0; i < 3; ++i) {
+        MatchSaveSnapshot match;
+        match.myPrimaryId = live.myPrimaryId;
+        match.roster = live.roster;
+        match.matchGuid = "doubles-loss-" + std::to_string(i);
+        match.playlistId = 11;
+        match.arenaName = "Mannfield";
+        match.myTeam = 0;
+        match.winnerTeam = 1;
+        match.validResult = true;
+        match.score[0] = i == 0 ? 3 : i == 1 ? 1
+                                             : 0;
+        match.score[1] = i == 0 ? 5 : 2;
+        match.endedAtUnixMs = start + (i + 1) * 300'000;
+        match.ratingCapture = MatchRatingCapture{"doubles", i + 1};
+        auto& player = match.roster.at(match.myPrimaryId);
+        player.rankVerificationSource = "ServerA";
+        player.rankReceivedAtMs = match.endedAtUnixMs - 250'000;
+        player.playlists["2v2"] = i == 2 ? 1203 : 1222;
+        player.playlistMatches["2v2"] = i == 2 ? 73 : 71;
+        db.SaveMatch(match);
+        span.push_back({*match.ratingCapture, match.matchGuid, match.myPrimaryId, {.ratingKey = "2v2", .segment = "doubles:1", .ordinal = i + 1, .coverage = RatingCoverage::Covered, .pre = boundaries[i], .post = boundaries[i + 1]}});
+    }
+    ASSERT_TRUE(db.ApplyRatingSpan(span));
+}
 
 static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false, ReviewCapture review = ReviewCapture::Off) {
     WarpCaptureDevice warp;
@@ -795,6 +850,71 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         EXPECT_TRUE(tooltip->IsVisible());
         EXPECT_NE(tooltip->GetInnerRML().find("1281 MMR (~+10)"), std::string::npos);
         capture("lifetime-graph.png");
+
+        context->ProcessMouseMove(0, 0, 0);
+        ASSERT_NO_FATAL_FAILURE(SaveDoublesCatchup(*db, *live));
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+            match.currentMatch.maxGoalSpeed = 132.0f;
+            match.currentMatch.maxGoalSpeedSelf = 95.0f;
+            match.currentMatch.maxBallSpeed = 145.0f;
+            match.currentMatch.maxBallSpeedSelf = 128.0f;
+            match.currentMatch.goals = 3;
+            match.currentMatch.goalsSelf = 1;
+            match.currentMatch.shots = 10;
+            match.currentMatch.shotsSelf = 4;
+            match.sessionTotals.teamGoals = 20;
+            match.sessionTotals.goalParticipations = 18;
+            match.sessionTotals.totalMmrChange = -28;
+            auto& player = match.roster.at(match.myPrimaryId);
+            player.mmr = player.playlists["2v2"] = 1194;
+            player.playlistMatches["2v2"] = 74;
+        });
+        controller.Resize(1071, 1032, 1.0f);
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            auto* dash = find(".dashboard-content");
+            return dash && dash->QuerySelector("[data-match-guid='doubles-loss-2']") &&
+                   dash->QuerySelector(".graph-plot") && dash->GetInnerRML().find("1194 MMR (-9)") != std::string::npos;
+        }));
+        auto* dash = find(".dashboard-content");
+        ASSERT_NE(dash, nullptr);
+        const auto assertLoss = [&](int index, const char* cell, const char* tooltipText) {
+            auto* value = dash->QuerySelector("[data-match-guid='doubles-loss-" + std::to_string(index) + "'] .match-mmr");
+            ASSERT_NE(value, nullptr);
+            EXPECT_EQ(value->GetInnerRML(), cell);
+            EXPECT_NE(dash->QuerySelector(".graph-plot")->GetInnerRML().find(tooltipText), std::string::npos) << tooltipText;
+        };
+        assertLoss(0, "~1213 (-9)", "1213 MMR (~-9)");
+        assertLoss(1, "1203 (~-10)", "1203 MMR (~-10)");
+        assertLoss(2, "1194 (-9)", "1194 MMR (-9)");
+        const auto checkFit = [&](const char* name) {
+            controller.Update(config, false);
+            controller.Render();
+            capture(name);
+            auto* body = find(".dashboard-content");
+            ASSERT_NE(body, nullptr);
+            EXPECT_LE(body->GetScrollHeight(), body->GetClientHeight() + 1);
+            EXPECT_LE(body->GetScrollWidth(), body->GetClientWidth() + 1);
+            auto* stats = body->QuerySelector(".match-stats");
+            ASSERT_NE(stats, nullptr);
+            EXPECT_LE(stats->GetOffsetHeight(), body->GetClientHeight() * 0.25f);
+            Rml::ElementList rows;
+            body->QuerySelectorAll(rows, ".glance-metrics .metric-row");
+            ASSERT_FALSE(rows.empty());
+            const auto* first = rows.front()->QuerySelector(".metric-value");
+            ASSERT_NE(first, nullptr);
+            for (auto* row : rows) {
+                if (!row->IsVisible(true)) continue;
+                auto* value = row->QuerySelector(".metric-value");
+                ASSERT_NE(value, nullptr);
+                EXPECT_FLOAT_EQ(first->GetComputedValues().font_size(), value->GetComputedValues().font_size());
+                EXPECT_NEAR(rows.front()->GetOffsetWidth(), row->GetOffsetWidth(), 1.0f);
+            }
+        };
+        checkFit("dashboard-doubles.png");
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+            std::erase_if(match.roster, [&](const auto& entry) { return entry.first != match.myPrimaryId; });
+        });
+        checkFit("dashboard-waiting.png");
         return;
     }
     Rml::Element* row = nullptr;
