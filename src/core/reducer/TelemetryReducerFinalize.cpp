@@ -123,7 +123,7 @@ namespace TelemetryReducerDetail {
         RecordTerminalMatchGuid(state, match.matchGuid);
         const auto decision = TelemetryReducer::ClassifyMatchEnd(match, winnerTeam);
         const bool isCurrentMatch =
-            match.matchGeneration == state.activeMatchGeneration &&
+            match.matchGeneration == state.activeMatchGeneration && match.myPrimaryId == state.myPrimaryId &&
             match.matchGuid == state.matchGuid;
         if (isCurrentMatch) {
             state.matchFinalized = true;
@@ -163,11 +163,11 @@ namespace TelemetryReducerDetail {
 
         const int64_t matchEndedUnix = match.endedAtUnixMs > 0 ? match.endedAtUnixMs / 1000 : 0;
 
-        auto& recap = state.lastSessionRecap;
         if (match.sessionGeneration == state.sessionGeneration) {
-            AddMatchToSessionTotals(match, iWon, state.sessionTotals, state.sessionGamemodes);
-            auto outcomes = state.finalizedSessionMatches
-                                ? std::make_shared<std::vector<SessionMatchSummary>>(*state.finalizedSessionMatches)
+            auto& session = state.SessionFor(match.myPrimaryId);
+            AddMatchToSessionTotals(match, iWon, session.sessionTotals, session.sessionGamemodes);
+            auto outcomes = session.finalizedSessionMatches
+                                ? std::make_shared<std::vector<SessionMatchSummary>>(*session.finalizedSessionMatches)
                                 : std::make_shared<std::vector<SessionMatchSummary>>();
             SessionMatchSummary summary;
             summary.account = match.myPrimaryId;
@@ -180,34 +180,38 @@ namespace TelemetryReducerDetail {
             const auto position = std::upper_bound(outcomes->begin(), outcomes->end(), matchEndedUnix,
                                                    [](int64_t time, const auto& entry) { return time < entry.endedAtUnix; });
             outcomes->insert(position, std::move(summary));
-            state.finalizedSessionMatches = std::move(outcomes);
+            session.finalizedSessionMatches = std::move(outcomes);
             if (matchEndedUnix > 0) {
-                if (state.sessionStartedAtUnix <= 0 || matchEndedUnix < state.sessionStartedAtUnix) {
-                    state.sessionStartedAtUnix = matchEndedUnix;
+                if (session.sessionStartedAtUnix <= 0 || matchEndedUnix < session.sessionStartedAtUnix) {
+                    session.sessionStartedAtUnix = matchEndedUnix;
                 }
-                state.lastMatchEndedAtUnix = (std::max)(state.lastMatchEndedAtUnix, matchEndedUnix);
+                session.lastMatchEndedAtUnix = (std::max)(session.lastMatchEndedAtUnix, matchEndedUnix);
             }
-            if (!match.matchGuid.empty() &&
-                std::find(state.sessionMatchGuids.begin(), state.sessionMatchGuids.end(), match.matchGuid) ==
-                    state.sessionMatchGuids.end()) {
-                state.sessionMatchGuids.push_back(match.matchGuid);
+            if (!match.matchGuid.empty()) {
+                session.sessionMatchGuids.push_back(match.matchGuid);
+                if (match.myPrimaryId != state.myPrimaryId) state.RefreshInactiveMatchGuids();
             }
-        } else if (recap.valid && recap.sessionGeneration == match.sessionGeneration) {
+        } else if (auto* previous = state.PreviousSessionFor(match.myPrimaryId);
+                   previous && previous->sessionGeneration == match.sessionGeneration &&
+                   (previous->valid || !previous->ratingMembers.empty())) {
+            auto& recap = *previous;
+            recap.valid = true;
+            if (matchEndedUnix > 0 && (recap.startedAtUnix <= 0 || matchEndedUnix < recap.startedAtUnix))
+                recap.startedAtUnix = matchEndedUnix;
             AddMatchToSessionTotals(match, iWon, recap.totals, recap.gamemodes);
             if (!match.matchGuid.empty() &&
                 std::find(recap.matchGuids.begin(), recap.matchGuids.end(), match.matchGuid) ==
                     recap.matchGuids.end()) {
                 recap.matchGuids.push_back(match.matchGuid);
             }
-            if (recap.account.empty() && !match.myPrimaryId.empty()) {
-                recap.account = match.myPrimaryId;
-            }
             effects.updateSession = recap;
         }
 
-        for (const auto& [primaryId, player] : match.roster) {
-            if (primaryId == match.myPrimaryId || primaryId.rfind("Unknown|", 0) == 0) continue;
-            effects.fetchEncounterQueue.push_back(primaryId);
+        if (match.myPrimaryId == state.myPrimaryId) {
+            for (const auto& [primaryId, player] : match.roster) {
+                if (primaryId == match.myPrimaryId || primaryId.rfind("Unknown|", 0) == 0) continue;
+                effects.fetchEncounterQueue.push_back(primaryId);
+            }
         }
 
         bool hasLocalRefresh = false;

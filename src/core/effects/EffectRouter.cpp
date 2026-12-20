@@ -85,6 +85,10 @@ void EffectRouter::Route(SideEffects&& effects,
             mmrFetcher->Enqueue(pid, name);
     }
     if (dbManager) dbManager->AcceptHistoryEffects(HistoryOverlayInputFromEffects(effects));
+    if (!effects.persistSession && !effects.additionalSessionSaves.empty()) {
+        effects.persistSession = std::move(effects.additionalSessionSaves.back());
+        effects.additionalSessionSaves.pop_back();
+    }
     if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot ||
                       effects.updateSession || !effects.ratingSpans.empty())) {
         const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;
@@ -96,7 +100,8 @@ void EffectRouter::Route(SideEffects&& effects,
         if (effects.persistSession) {
             const EffectTimer timer(timings, SaveSession);
             auto backfill = prepareSession(*effects.persistSession);
-            dbManager->AsyncSaveSession(std::move(*effects.persistSession), std::move(backfill));
+            dbManager->AsyncSaveSession(std::move(*effects.persistSession), std::move(backfill),
+                                        std::move(effects.additionalSessionSaves));
         }
         const auto saveMatch = [&](MatchSaveSnapshot snapshot) {
             const EffectTimer timer(timings, SaveMatch);
@@ -112,6 +117,7 @@ void EffectRouter::Route(SideEffects&& effects,
             };
             const bool inSession = live && (guid.empty() ? live->sessionTotals.wins + live->sessionTotals.losses > 0
                                                          : contains(live->sessionMatchGuids) ||
+                                                               (live->inactiveSessionMatchGuids && contains(*live->inactiveSessionMatchGuids)) ||
                                                                (live->lastSessionRecap.valid && contains(live->lastSessionRecap.matchGuids)));
             std::optional<SessionBackfillContext> backfill;
             if (!inSession) backfill = CaptureSessionBackfill(live.get());

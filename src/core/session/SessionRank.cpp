@@ -10,6 +10,7 @@
 
 namespace {
     void SelectGraphOwnerForResult(MatchState& match, const std::string& account) {
+        if (match.myPrimaryId.empty() && match.PreviousSessionFor(account)) return;
         if (match.myPrimaryId.empty() || match.mmrOwnerPrimaryId.empty())
             match.mmrOwnerPrimaryId = match.myPrimaryId.empty() ? account : match.myPrimaryId;
     }
@@ -177,13 +178,10 @@ SideEffects SessionCore::PrepareEffects(SideEffects effects) {
 
 bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
     bool changed = false;
-    if (effects.selectMmrOwner) {
-        match.SelectLocalIdentity(*effects.selectMmrOwner);
-        changed = true;
-    }
-    if (effects.closeSessionIfInactiveAtUnix && match.CloseIdleSession(*effects.closeSessionIfInactiveAtUnix)) {
-        effects.persistSession = match.lastSessionRecap;
-        changed = true;
+    if (effects.closeSessionIfInactiveAtUnix) {
+        if (match.CloseIdleSession(*effects.closeSessionIfInactiveAtUnix, &effects.additionalSessionSaves))
+            effects.persistSession = match.lastSessionRecap;
+        changed = effects.persistSession.has_value() || !effects.additionalSessionSaves.empty();
     }
     if (const auto& resolved = effects.resolvedDestroyedMatch) {
         const bool finalized = effects.saveMatch && effects.saveSnapshot.validResult;
@@ -201,10 +199,10 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
             return std::erase_if(members, [&](const auto& member) { return member.guid == resolved->matchGuid; }) != 0;
         };
         if (applyResult(match.ratingMembers)) match.SyncSessionMmrChange();
-        auto& recap = match.lastSessionRecap;
-        if (recap.valid && applyResult(recap.ratingMembers)) {
-            recap.totals.SetRating(SessionRating::Fold(recap.ratingMembers, recap.account, true));
-            effects.updateSession = recap;
+        auto* recap = match.PreviousSessionFor(resolved->account);
+        if (recap && applyResult(recap->ratingMembers) && recap->valid) {
+            recap->totals.SetRating(SessionRating::Fold(recap->ratingMembers, recap->account, true));
+            effects.updateSession = *recap;
         }
     }
     std::erase_if(effects.fetchMmrQueue, [&](const auto& player) {
@@ -297,7 +295,7 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
             provisional = m_reconciler.EnsureProvisionalPoint(req, baseline, fetchedMmr, tail,
                                                               match.GraphOpeningMmr(req.primaryId, req.playlist));
         }
-        auto& recap = match.lastSessionRecap;
+        auto* recap = match.PreviousSessionFor(req.primaryId);
         bool changedRecap = false;
         bool changedLive = false;
         const auto updateMember = [&](std::string_view account, const std::string& guid,
@@ -310,8 +308,8 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
                 update(*member);
                 changedLive = true;
             }
-            if (recap.valid) {
-                if (auto* member = RatingMember(recap.ratingMembers, account, guid)) {
+            if (recap) {
+                if (auto* member = RatingMember(recap->ratingMembers, account, guid)) {
                     update(*member);
                     changedRecap = true;
                 }
@@ -368,12 +366,9 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
             if (req.primaryId == match.myPrimaryId) match.SyncSessionMmrChange();
             if (provisional.pendingWrite) effects.ratingSpans.push_back({std::move(*provisional.pendingWrite)});
         }
-        if (effects.updateSession && recap.valid &&
-            effects.updateSession->sessionGeneration == recap.sessionGeneration)
-            changedRecap = true;
-        if (changedRecap) {
-            recap.totals.SetRating(SessionRating::Fold(recap.ratingMembers, recap.account, true));
-            effects.updateSession = recap;
+        if (recap && recap->valid && (changedRecap || (effects.updateSession && effects.updateSession->sessionGeneration == recap->sessionGeneration))) {
+            recap->totals.SetRating(SessionRating::Fold(recap->ratingMembers, recap->account, true));
+            effects.updateSession = *recap;
         }
         if (!result.span.empty()) effects.ratingSpans.push_back(std::move(result.span));
     });
@@ -411,6 +406,7 @@ SideEffects SessionCore::ApplyPostMatchResult(PostMatchResult result, const Redu
 
 void SessionCore::ApplyProfileResult(MMRRequest req, NormalizedProfileResult profile, const ReducerContext& context,
                                      SideEffects& effects) {
+    if (req.sessionGeneration < m_historyFloor) return;
     const auto snapshot = m_state.liveMatch->GetSnapshot();
     const bool isLocal = req.primaryId == snapshot->myPrimaryId;
     if (req.reason == MMRRequestReason::Roster) {
@@ -432,7 +428,7 @@ void SessionCore::ApplyProfileResult(MMRRequest req, NormalizedProfileResult pro
         SeedProfileGraph(match, req, profile, awaiting);
     });
     if (isLocal && req.sessionGeneration == snapshot->sessionGeneration && awaiting.empty()) {
-        if (profile.totalWins < 0) profile.totalWins = m_localProfile.totalWins;
+        if (profile.totalWins < 0 && m_cachedAccount == req.primaryId) profile.totalWins = m_localProfile.totalWins;
         profile.receivedAtMs = context.nowUnixMs;
         m_localProfile = std::move(profile);
         m_cachedAccount = std::move(req.primaryId);

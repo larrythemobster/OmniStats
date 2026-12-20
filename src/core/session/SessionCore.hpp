@@ -36,6 +36,8 @@ class SessionCore {
     std::string m_cachedAccount;
     uint64_t m_cachedSession = 0;
     bool m_cacheValid = false;
+    uint64_t m_historyFloor = 0;
+    bool m_waitForNewMatch = false;
     ReducerSettings m_settings;
     std::optional<uint64_t> m_configRevision;
     unsigned m_disconnectCount = 0;

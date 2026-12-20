@@ -78,6 +78,14 @@ class MmrReconciler {
     MmrReconciler(const MmrReconciler&) = delete;
     MmrReconciler& operator=(const MmrReconciler&) = delete;
 
+    void Clear() {
+        m_postMatchRecordsByGuid.clear();
+        m_pendingPostMatchesByPlaylist.clear();
+        m_completedPostMatchGuids.clear();
+        m_trackerPublicationBaselineByPlaylist.clear();
+        m_publishedPostCounts.clear();
+    }
+
     void EnqueuePostMatch(const std::string& primaryId,
                           const std::string& matchGuid,
                           const std::string& playlist,

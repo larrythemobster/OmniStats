@@ -519,7 +519,7 @@ TEST_F(SessionMmrLifecycleTest, ThreeMatchesThenSimulatedClosePersistsSessionAnd
             ms.sessionMatchGuids.push_back(guid);
         });
         LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
-            snap.ratingCapture = MatchRatingCapture{ms.ratingRun + ":" + std::to_string(ms.sessionGeneration),
+            snap.ratingCapture = MatchRatingCapture{ms.RatingGeneration(kMe),
                                                     static_cast<int64_t>(ms.sessionMatchGuids.size())};
         });
         SideEffects effects;

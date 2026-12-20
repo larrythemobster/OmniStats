@@ -78,13 +78,12 @@ struct SideEffects {
     std::vector<MatchSaveSnapshot> additionalMatchSaves;
     std::optional<MatchSaveSnapshot> provisionalSaveSnapshot;
     std::optional<SessionRecap> persistSession;
+    std::vector<SessionRecap> additionalSessionSaves;
     std::vector<std::vector<MatchRatingWrite>> ratingSpans;
     // Unix time at which a new match lifecycle started; closes the session if it went inactive.
     std::optional<int64_t> closeSessionIfInactiveAtUnix;
     std::optional<SessionRecap> updateSession;
     std::optional<ConfirmedLocalAccount> confirmedLocalAccount;
-    // Identity changes: the saved local id (empty clears it) and the account whose MMR history is shown.
     std::optional<std::string> persistLocalPrimaryId;
     bool clearKnownPrimaryIds = false;
-    std::optional<std::string> selectMmrOwner;
 };

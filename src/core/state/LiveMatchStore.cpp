@@ -10,6 +10,10 @@ SessionBackfillContext CaptureSessionBackfill(const LiveMatchSnapshot* live) {
     if (live && live->sessionTotals.wins + live->sessionTotals.losses > 0) {
         context.activeMatchGuids = live->sessionMatchGuids;
     }
+    if (live && live->inactiveSessionMatchGuids) {
+        const auto& guids = *live->inactiveSessionMatchGuids;
+        context.activeMatchGuids.insert(context.activeMatchGuids.end(), guids.begin(), guids.end());
+    }
     return context;
 }
 

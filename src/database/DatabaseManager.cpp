@@ -327,23 +327,38 @@ void DatabaseManager::InvalidateSessionInsights(const SessionRecap& recap) {
 }
 
 int64_t DatabaseManager::SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill) {
-    int64_t id;
-    bool needsBackfill = false;
-    {
-        auto lock = LockWriter();
-        id = repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration);
-        if (id > 0) {
-            needsBackfill = repository::SessionRepository::HasUnlinkedMatches(m_db);
-            InvalidateSessionInsights(recap);
-        }
-    }
-    if (needsBackfill) BackfillSessions(backfill);
-    return id;
+    return SaveSessions({&recap, 1}, backfill);
 }
 
-void DatabaseManager::AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill) {
-    (void)m_jobQueue.Enqueue([this, r = std::move(recap), context = std::move(backfill)] {
-        SaveSession(r, context);
+int64_t DatabaseManager::SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill) {
+    int64_t savedId = 0;
+    bool needsBackfill;
+    {
+        auto lock = LockWriter();
+        // All accounts must be linked before backfill can claim unlinked matches.
+        for (const auto& recap : recaps) {
+            const auto id = repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration);
+            if (id <= 0) continue;
+            savedId = id;
+            InvalidateSessionInsights(recap);
+        }
+        needsBackfill = savedId > 0 && repository::SessionRepository::HasUnlinkedMatches(m_db);
+    }
+    if (needsBackfill) BackfillSessions(backfill);
+    return savedId;
+}
+
+void DatabaseManager::AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill, std::vector<SessionRecap> others) {
+    if (others.empty()) {
+        (void)m_jobQueue.Enqueue([this, r = std::move(recap), context = std::move(backfill)] {
+            SaveSession(r, context);
+        },
+                                 DbJobPriority::Critical);
+        return;
+    }
+    others.push_back(std::move(recap));
+    (void)m_jobQueue.Enqueue([this, saved = std::move(others), context = std::move(backfill)] {
+        SaveSessions(saved, context);
     },
                              DbJobPriority::Critical);
 }

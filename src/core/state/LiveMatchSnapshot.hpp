@@ -72,6 +72,7 @@ struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     int matchSummaryWinnerTeam = -1;
     float matchSummaryOvertimeSeconds = 0.0f;
     SessionRecap lastSessionRecap;
+    std::shared_ptr<const std::vector<std::string>> inactiveSessionMatchGuids;
     uint64_t sessionGeneration = 0;
     uint64_t recapSequence = 0;
     uint64_t summarySequence = 0;

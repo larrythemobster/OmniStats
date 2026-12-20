@@ -91,18 +91,29 @@ struct MatchState : MatchSnapshotData, MatchLedger {
                                                     std::string_view guid) const;
     void ProjectSessionGraph();
     void SelectLocalIdentity(const std::string& primaryId);
+    void ClearLocalHistory();
+    MatchSessionState& SessionFor(const std::string& account);
+    SessionRecap* PreviousSessionFor(const std::string& account);
+    std::string RatingGeneration(const std::string& account) const;
+    void RefreshInactiveMatchGuids();
     void SyncSessionMmrChange();
     std::vector<PauseInterval> pauseIntervals;
 
     void ResetMatch(const std::string& newArena, const std::string& newArenaAsset = "");
     void ClearActiveMatchOnDisconnect();
-    // Returns whether a recap was captured.
-    bool StartNewSession(int64_t endedAtUnix);
-    bool CloseIdleSession(int64_t nowUnix);
+    // Only the selected account's recap can trigger the automatic popup.
+    bool StartNewSession(int64_t endedAtUnix, std::vector<SessionRecap>* otherRecaps = nullptr);
+    bool CloseIdleSession(int64_t nowUnix, std::vector<SessionRecap>* otherRecaps = nullptr);
     void ResetTiming();
     float PausedSecondsWithin(int64_t windowStartMs, int64_t windowEndMs) const;
 
   private:
+    struct AccountSession {
+        MatchSessionState live;
+        SessionRecap previous;
+    };
+    std::unordered_map<std::string, AccountSession> m_inactiveSessions;
+
     struct GraphSlot {
         std::string guid;
         std::optional<GraphProvisional> provisional;

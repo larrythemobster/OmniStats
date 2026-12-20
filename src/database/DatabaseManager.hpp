@@ -105,7 +105,7 @@ class DatabaseManager {
     std::vector<RestorableRatingMatch> LoadOpenRatingWork();
 
     int64_t SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill = {});
-    void AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill);
+    void AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill, std::vector<SessionRecap> others = {});
     bool UpdateSession(const SessionRecap& recap, const SessionBackfillContext& backfill = {});
     void AsyncUpdateSession(SessionRecap recap, SessionBackfillContext backfill);
     int BackfillSessions(const SessionBackfillContext& context, int chunkSize = 500);
@@ -280,6 +280,8 @@ class DatabaseManager {
 
     using DbJobPriority = database::DatabaseJobQueue::Priority;
 
+    int64_t SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill);
+    bool DeleteHistoryOnWriter(std::string& error);
     void InvalidateHistoryStats();
     void InvalidateSessionInsights(const SessionRecap& recap);
 

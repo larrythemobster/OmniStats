@@ -303,14 +303,8 @@ namespace TelemetryReducerDetail {
             }
             const auto adoptIdentity = [&](const std::string& primaryId) {
                 rosterMetadataChanged = true;
-                state.myPrimaryId = primaryId;
-                effects.selectMmrOwner = primaryId;
-                for (const auto& p : ev.players) {
-                    if (p.primaryId == primaryId) {
-                        if (p.team != -1) state.myTeam = p.team;
-                        break;
-                    }
-                }
+                state.SelectLocalIdentity(primaryId);
+                effects.pushDiscord = true;
                 effects.persistLocalPrimaryId = primaryId;
                 state.identityCandidates.clear();
                 if (const auto selfIt = state.roster.find(primaryId); selfIt != state.roster.end()) {
@@ -362,8 +356,7 @@ namespace TelemetryReducerDetail {
                         std::cout << "[Identity] Missed saved ID " << PrivacyLog::Sensitive(mySavedId, "player ID")
                                   << " for 2 matches. Resetting...\n";
                         rosterMetadataChanged = true;
-                        state.myPrimaryId.clear();
-                        state.myTeam = -1;
+                        state.SelectLocalIdentity({});
                         mySavedId.clear();
                         state.missedMyIdCount = 0;
                         state.identityCandidates.clear();

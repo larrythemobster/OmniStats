@@ -8,6 +8,7 @@
 #include <type_traits>
 #include "database/DatabaseManager.hpp"
 
+#include "core/reducer/TelemetryReducerDetail.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
 #include "network/mmr/MmrService.hpp"
@@ -35,6 +36,15 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     const auto context = MakeReducerContext(m_settings, message.postedAt.steady, message.postedAt.wall);
     auto& live = *m_state.liveMatch;
     if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&message.payload)) {
+        if (m_historyFloor != 0 && !live.m_state.inMatch) {
+            const auto* created = std::get_if<TelemetryEvents::MatchCreatedEvent>(event);
+            const auto* update = std::get_if<TelemetryEvents::UpdateStateEvent>(event);
+            const auto* guid = created ? &created->matchGuid : update ? &update->matchGuid
+                                                                      : nullptr;
+            if (guid && live.m_state.finalizedMatchGuids.contains(*guid)) return {};
+            if (m_waitForNewMatch && !created && (!update || update->matchGuid.empty())) return {};
+            m_waitForNewMatch = false;
+        }
         m_disconnectCount = 0;
         m_resetAfterDisconnect = false;
         auto result = TelemetryReducer::ReduceInPlace(live.m_state, *event, context);
@@ -79,17 +89,34 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         return {};
     }
     if (auto* selection = std::get_if<SelectIdentity>(&message.payload)) {
-        live.Update([&](MatchState& match) { match.SelectLocalIdentity(selection->primaryId); });
-        return {.persistLocalPrimaryId = std::move(selection->primaryId)};
+        SideEffects effects;
+        live.Update([&](MatchState& match) {
+            const bool changed = match.myPrimaryId != selection->primaryId;
+            match.SelectLocalIdentity(selection->primaryId);
+            if (!changed) return;
+            TelemetryReducerDetail::CapturePreMatchMmr(match);
+            TelemetryReducerDetail::RequeueEncounterRecords(match, effects);
+            effects.pushDiscord = true;
+            effects.discordSnapshot = TelemetryReducer::BuildDiscordSnapshot(match);
+        });
+        effects.persistLocalPrimaryId = std::move(selection->primaryId);
+        return effects;
     }
     if (std::holds_alternative<ClearLocalIdentity>(message.payload)) {
-        live.Update([](MatchState& match) {
-            match.myPrimaryId.clear();
-            match.myTeam = -1;
+        live.Update([&](MatchState& match) {
+            m_waitForNewMatch = match.inMatch || !match.matchGuid.empty();
+            match.ClearLocalHistory();
+            m_historyFloor = match.sessionGeneration;
         });
-        return {.persistLocalPrimaryId = std::string{}, .clearKnownPrimaryIds = true};
+        m_reconciler.Clear();
+        m_postMatchRetries.clear();
+        m_localProfile = {};
+        m_cachedAccount.clear();
+        m_cacheValid = false;
+        return {.pushDiscord = true, .persistLocalPrimaryId = std::string{}, .clearKnownPrimaryIds = true};
     }
 
+    m_waitForNewMatch = false;
     const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
     if (m_disconnectCount < 5) ++m_disconnectCount;
     const bool closeIfIdle = !m_settings.reset_session_on_close;
@@ -102,8 +129,8 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     SideEffects effects;
     live.Update([&](MatchState& match) {
         TelemetryReducer::OnTelemetryDisconnected(match);
-        const bool captured = reset ? match.StartNewSession(context.nowUnix)
-                                    : closeIfIdle && !match.inMatch && match.CloseIdleSession(context.nowUnix);
+        const bool captured = reset ? match.StartNewSession(context.nowUnix, &effects.additionalSessionSaves)
+                                    : closeIfIdle && !match.inMatch && match.CloseIdleSession(context.nowUnix, &effects.additionalSessionSaves);
         if (captured) {
             if (reset && m_settings.show_session_recap_on_close) ++match.recapSequence;
             effects.persistSession = match.lastSessionRecap;

@@ -211,6 +211,165 @@ TEST_F(SessionCoreOrdering, AccountSwitchPreservesHistoryCorrectionForOriginalAc
     ExpectSavedRating(1209);
 }
 
+TEST_F(SessionCoreOrdering, AutoAndManualSwitchesRestoreSeparateRecordsGraphsAndArchives) {
+    const auto original = Config::Read();
+    auto restore = std::shared_ptr<void>(nullptr, [&](void*) { Config::Update([&](ConfigData& c) { c = original; }, false); });
+    Config::Update([](ConfigData& c) {
+        c.reset_session_on_close = true;
+        c.enable_mmr_tracking = true;
+    },
+                   false);
+    constexpr auto alt = "Epic|alt";
+    StartMatch();
+    Process(TelemetryEvents::UpdateStateEvent{
+        .arena = "stadium_p", .matchGuid = kGuid, .playlistId = 10, .players = {{.primaryId = kLocalId, .name = "Hero", .team = 0, .goals = 3}}});
+    Route(End());
+
+    Process(TelemetryEvents::MatchCreatedEvent{"alt-match"});
+    auto switched = Process(TelemetryEvents::UpdateStateEvent{
+        .arena = "stadium_p", .matchGuid = "alt-match", .playlistId = 10, .cameraTargetPlayerId = alt, .players = {{.primaryId = alt, .team = 0, .goals = 1}}});
+    EXPECT_EQ(switched.persistLocalPrimaryId, alt);
+    ASSERT_EQ(state->liveMatch->GetSnapshot()->myPrimaryId, alt);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
+    Process(ProfileResult{MMRRequest{.primaryId = alt},
+                          NormalizedProfileResult{.playlistMMRs = {{"1v1", 1500}},
+                                                  .playlistMatches = {{"1v1", 30}},
+                                                  .counterBuckets = {{"1v1", 10}}}});
+    Process(TelemetryEvents::RoundStartedEvent{"alt-match"});
+    auto loss = Process(TelemetryEvents::MatchEndedEvent{.matchGuid = "alt-match", .winnerTeam = 1});
+    ASSERT_TRUE(loss.fetchPostMatch);
+    EXPECT_EQ(loss.fetchPostMatch->previousMmr, 1500);
+    Route(std::move(loss));
+    Route(ranks.Reply("alt-match", 1491, 31));
+    Route(Confirm());
+
+    const auto other = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(other->sessionTotals.wins, 0);
+    EXPECT_EQ(other->sessionTotals.losses, 1);
+    EXPECT_EQ(other->sessionTotals.goals, 1);
+    EXPECT_EQ(other->sessionTotals.totalMmrChange, -9);
+    EXPECT_EQ(other->sessionMatchGuids, std::vector<std::string>{"alt-match"});
+    ASSERT_TRUE(other->finalizedSessionMatches);
+    ASSERT_EQ(other->finalizedSessionMatches->size(), 1u);
+    EXPECT_EQ(other->finalizedSessionMatches->front().account, alt);
+
+    Process(SelectIdentity{kLocalId});
+    const auto first = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(first->sessionTotals.wins, 1);
+    EXPECT_EQ(first->sessionTotals.losses, 0);
+    EXPECT_EQ(first->sessionTotals.goals, 3);
+    EXPECT_EQ(first->sessionTotals.totalMmrChange, 9);
+    EXPECT_EQ(first->sessionMatchGuids, std::vector<std::string>{kGuid});
+    EXPECT_EQ(first->sessionGamemodes.at("1v1").wins, 1);
+    EXPECT_EQ(first->sessionGamemodes.at("1v1").losses, 0);
+
+    Route(Process(TelemetryDisconnected{false}));
+    Process(SelectIdentity{alt});
+    const auto recap = state->liveMatch->GetSnapshot()->lastSessionRecap;
+    ASSERT_TRUE(recap.valid);
+    EXPECT_EQ(recap.account, alt);
+    EXPECT_EQ(recap.totals.goals, 1);
+    db->StopAndDrain();
+    const auto a = db->ListSessions(kLocalId);
+    const auto b = db->ListSessions(alt);
+    ASSERT_EQ(a.size(), 1u);
+    ASSERT_EQ(b.size(), 1u);
+    EXPECT_NE(a.front().ratingGeneration, b.front().ratingGeneration);
+    EXPECT_EQ(a.front().Games(), 1);
+    EXPECT_EQ(a.front().totals.goals, 3);
+    EXPECT_EQ(a.front().NetMmrChange(), 9);
+    EXPECT_EQ(b.front().Games(), 1);
+    EXPECT_EQ(b.front().totals.goals, 1);
+    EXPECT_EQ(b.front().NetMmrChange(), -9);
+}
+
+TEST_F(SessionCoreOrdering, LateDestroyedResultUpdatesOnlyTheInactiveAccountAfterClose) {
+    const auto original = Config::Read();
+    auto restore = std::shared_ptr<void>(nullptr, [&](void*) { Config::Update([&](ConfigData& c) { c = original; }, false); });
+    Config::Update([](ConfigData& c) { c.reset_session_on_close = true; }, false);
+    StartMatch();
+    Route(Destroy());
+    Process(SelectIdentity{"Epic|alt"});
+    Route(Process(TelemetryDisconnected{false}));
+    Route(Confirm());
+    auto active = state->liveMatch->GetSnapshot();
+    EXPECT_FALSE(active->lastSessionRecap.valid);
+    EXPECT_EQ(active->sessionTotals.wins, 0);
+    EXPECT_EQ(active->sessionTotals.losses, 0);
+    Process(SelectIdentity{kLocalId});
+    const auto first = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(first->sessionTotals.wins, 0);
+    ASSERT_TRUE(first->lastSessionRecap.valid);
+    EXPECT_EQ(first->lastSessionRecap.totals.wins, 1);
+    EXPECT_EQ(first->lastSessionRecap.NetMmrChange(), 9);
+    db->StopAndDrain();
+    EXPECT_TRUE(db->ListSessions("Epic|alt").empty());
+    const auto archived = db->ListSessions(kLocalId);
+    ASSERT_EQ(archived.size(), 1u);
+    EXPECT_EQ(archived.front().totals.wins, 1);
+    EXPECT_EQ(archived.front().NetMmrChange(), 9);
+}
+
+TEST_F(SessionCoreOrdering, PendingEndWhileViewingAnotherAccountDoesNotCountAgainstIt) {
+    StartMatch();
+    Route(Destroy());
+    Process(SelectIdentity{"Epic|alt"});
+    Route(End());
+    const auto active = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(active->sessionTotals.wins, 0);
+    EXPECT_FALSE(active->finalizedSessionMatches);
+    EXPECT_TRUE(active->sessionMatchGuids.empty());
+    Process(SelectIdentity{kLocalId});
+    const auto first = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(first->sessionTotals.wins, 1);
+    EXPECT_EQ(first->sessionMatchGuids, std::vector<std::string>{kGuid});
+}
+
+TEST_F(SessionCoreOrdering, DeletionDiscardsRecapsAndRejectsLateResultsEvenAfterReselection) {
+    Process(ProfileResult{MMRRequest{.primaryId = kLocalId},
+                          NormalizedProfileResult{.playlistMMRs = {{"1v1", 1200}},
+                                                  .playlistMatches = {{"1v1", 50}},
+                                                  .counterBuckets = {{"1v1", 10}}}});
+    StartMatch();
+    Route(Destroy());
+    const auto before = state->liveMatch->GetSnapshot();
+    ASSERT_FALSE(before->sessionGraph->accounts.empty());
+    Process(SelectIdentity{"Epic|alt"});
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.lastSessionRecap.valid = true;
+        match.lastSessionRecap.totals.wins = 4;
+        match.sessionTotals.losses = 2;
+    });
+    auto deletion = Process(ClearLocalIdentity{});
+    EXPECT_TRUE(deletion.clearKnownPrimaryIds);
+    EXPECT_FALSE(deletion.persistSession);
+    EXPECT_TRUE(deletion.additionalSessionSaves.empty());
+    const auto cleared = state->liveMatch->GetSnapshot();
+    EXPECT_GT(cleared->sessionGeneration, before->sessionGeneration);
+    EXPECT_TRUE(cleared->myPrimaryId.empty());
+    EXPECT_TRUE(cleared->sessionGraph->mmrOwnerPrimaryId.empty());
+    EXPECT_TRUE(cleared->sessionGraph->accounts.empty());
+    EXPECT_EQ(cleared->sessionTotals.losses, 0);
+    EXPECT_FALSE(cleared->lastSessionRecap.valid);
+
+    Process(SelectIdentity{kLocalId});
+    const auto late = Confirm();
+    EXPECT_FALSE(late.saveMatch);
+    EXPECT_TRUE(late.ratingSpans.empty());
+    EXPECT_FALSE(late.updateSession);
+    EXPECT_FALSE(End().saveMatch);
+    Process(ProfileResult{MMRRequest{.primaryId = kLocalId, .sessionGeneration = before->sessionGeneration},
+                          NormalizedProfileResult{.playlistMMRs = {{"1v1", 1209}}}});
+    const auto after = state->liveMatch->GetSnapshot();
+    EXPECT_TRUE(after->roster.empty());
+    EXPECT_TRUE(after->sessionGraph->accounts.empty());
+    EXPECT_FALSE(after->lastSessionRecap.valid);
+    EXPECT_EQ(after->sessionTotals.wins, 0);
+    auto close = Process(TelemetryDisconnected{false});
+    EXPECT_FALSE(close.persistSession);
+    EXPECT_TRUE(close.additionalSessionSaves.empty());
+}
+
 TEST_F(SessionCoreOrdering, PreviousGenerationRatingFollowsRecapInsertOnWriter) {
     const auto originalConfig = Config::Read();
     auto restore = std::shared_ptr<void>(nullptr, [&](void*) { Config::Update([&](ConfigData& c) { c = originalConfig; }, false); });

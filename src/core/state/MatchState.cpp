@@ -26,49 +26,141 @@ void MatchState::SyncSessionMmrChange() {
     sessionTotals.SetRating(SessionRating::Fold(ratingMembers, mmrOwnerPrimaryId, false));
 }
 
+MatchSessionState& MatchState::SessionFor(const std::string& account) {
+    if (account == myPrimaryId) return *this;
+    return m_inactiveSessions[account].live;
+}
+
+SessionRecap* MatchState::PreviousSessionFor(const std::string& account) {
+    if (account == myPrimaryId) return &lastSessionRecap;
+    const auto it = m_inactiveSessions.find(account);
+    return it == m_inactiveSessions.end() ? nullptr : &it->second.previous;
+}
+
+std::string MatchState::RatingGeneration(const std::string& account) const {
+    return ratingRun.empty() ? std::string{} : ratingRun + ":" + std::to_string(sessionGeneration) + ":" + account;
+}
+
+void MatchState::RefreshInactiveMatchGuids() {
+    // Backfill must not archive a still-open session while its account is hidden.
+    inactiveSessionMatchGuids.reset();
+    std::shared_ptr<std::vector<std::string>> guids;
+    for (const auto& [account, session] : m_inactiveSessions) {
+        const auto& ids = session.live.sessionMatchGuids;
+        if (ids.empty()) continue;
+        if (!guids) guids = std::make_shared<std::vector<std::string>>();
+        guids->insert(guids->end(), ids.begin(), ids.end());
+    }
+    inactiveSessionMatchGuids = std::move(guids);
+}
+
 void MatchState::SelectLocalIdentity(const std::string& primaryId) {
+    const auto local = roster.find(primaryId);
+    const bool known = !primaryId.empty() && local != roster.end();
+    if (myPrimaryId != primaryId) {
+        auto& session = static_cast<MatchSessionState&>(*this);
+        if (!myPrimaryId.empty()) {
+            m_inactiveSessions[myPrimaryId] = {std::move(session), std::move(lastSessionRecap)};
+            session = {};
+            lastSessionRecap = {};
+        }
+        if (auto next = m_inactiveSessions.extract(primaryId); next) {
+            session = std::move(next.mapped().live);
+            lastSessionRecap = std::move(next.mapped().previous);
+        }
+        RefreshInactiveMatchGuids();
+
+        preMatchMmrByGuid.clear();
+        localPlayerWasActive = inMatch && known && !spectating;
+        localPlayerPresenceObserved = false;
+        localPlayerPresentInLatestUpdate = false;
+        explicitLocalForfeit = false;
+        lastConfirmedLocalAccount.clear();
+        summaryMatchGeneration.reset();
+        currentMatch.goalsSelf = known ? local->second.goals : 0;
+        currentMatch.shotsSelf = known ? local->second.shots : 0;
+        currentMatch.assistsSelf = known ? local->second.assists : 0;
+        currentMatch.savesSelf = known ? local->second.saves : 0;
+        currentMatch.demosSelf = known ? local->second.demos : 0;
+        currentMatch.maxGoalSpeedSelf = known ? local->second.maxGoalSpeed : 0;
+        currentMatch.fastestGoalTimeSelf = known ? local->second.fastestGoalTime : 0;
+        currentMatch.maxBallSpeedSelf = currentMatch.maxImpactForceSelf = 0.0f;
+        currentMatch.demoedSelf = currentMatch.crossbarsSelf = currentMatch.ownGoalsSelf = currentMatch.boostPickedUpSelf = 0;
+    }
     mmrOwnerPrimaryId = primaryId;
     myPrimaryId = primaryId;
-    const auto local = roster.find(primaryId);
-    myTeam = primaryId.empty() || local == roster.end() ? -1 : local->second.team;
+    myTeam = known ? local->second.team : -1;
     SyncSessionMmrChange();
 }
 
-bool MatchState::StartNewSession(int64_t endedAtUnix) {
-    const bool captureRecap = sessionTotals.wins + sessionTotals.losses > 0;
-    if (captureRecap) {
-        const auto& account = myPrimaryId.empty() ? mmrOwnerPrimaryId : myPrimaryId;
-        sessionTotals.SetRating(SessionRating::Fold(ratingMembers, account, true));
-        const int64_t startedAt = sessionStartedAtUnix > 0 ? (std::min)(sessionStartedAtUnix, endedAtUnix) : 0;
-        lastSessionRecap = {
-            .valid = true,
-            .endedAtUnix = endedAtUnix,
-            .totals = std::move(sessionTotals),
-            .gamemodes = std::move(sessionGamemodes),
-            .sessionGeneration = sessionGeneration,
-            .mmrOwnerPrimaryId = mmrOwnerPrimaryId.empty() ? account : mmrOwnerPrimaryId,
-            .id = 0,
-            .account = account,
-            .startedAtUnix = startedAt,
-            .source = "live",
-            .matchGuids = std::move(sessionMatchGuids),
-            .ratingGeneration = ratingRun.empty() ? std::string{} : ratingRun + ":" + std::to_string(sessionGeneration),
-            .ratingMembers = std::move(ratingMembers)};
-    }
+void MatchState::ClearLocalHistory() {
+    MatchState fresh;
+    fresh.version = version;
+    fresh.rosterMetadataVersion = rosterMetadataVersion;
+    fresh.recapSequence = recapSequence;
+    fresh.summarySequence = summarySequence;
+    fresh.hideOverlaySequence = hideOverlaySequence;
+    fresh.sessionGeneration = sessionGeneration + 1;
+    fresh.activeMatchGeneration = fresh.nextMatchGeneration = (std::max)(activeMatchGeneration, nextMatchGeneration) + 1;
+    fresh.ratingRun = std::move(ratingRun);
+    // Terminal GUIDs suppress duplicate events from the game after deletion.
+    fresh.finalizedMatchGuids = std::move(finalizedMatchGuids);
+    if (!matchGuid.empty()) fresh.finalizedMatchGuids.insert(std::move(matchGuid));
+    for (const auto& [guid, pending] : pendingDestroyedMatches)
+        fresh.finalizedMatchGuids.insert(guid);
+    fresh.sessionTotals.SetRating({});
+    *this = std::move(fresh);
+}
 
-    static_cast<MatchSessionState&>(*this) = {};
+bool MatchState::StartNewSession(int64_t endedAtUnix, std::vector<SessionRecap>* otherRecaps) {
+    const auto capture = [&](const std::string& account, MatchSessionState& session, SessionRecap& recap) {
+        const bool played = session.sessionTotals.wins + session.sessionTotals.losses > 0;
+        const bool pending = !played && std::ranges::any_of(ratingMembers, [&](const auto& member) {
+            return member.account == account && member.outcomePending;
+        });
+        if (played || pending) {
+            const auto start = session.sessionStartedAtUnix;
+            recap = {
+                .valid = played,
+                .endedAtUnix = endedAtUnix,
+                .totals = std::move(session.sessionTotals),
+                .gamemodes = std::move(session.sessionGamemodes),
+                .sessionGeneration = sessionGeneration,
+                .mmrOwnerPrimaryId = account,
+                .account = account,
+                .startedAtUnix = start > 0 ? (std::min)(start, endedAtUnix) : 0,
+                .matchGuids = std::move(session.sessionMatchGuids),
+                .ratingGeneration = RatingGeneration(account)};
+            for (auto& member : ratingMembers) {
+                if (member.account == account) recap.ratingMembers.push_back(std::move(member));
+            }
+            recap.totals.SetRating(SessionRating::Fold(recap.ratingMembers, account, true));
+        }
+        session = {};
+        return played;
+    };
+
+    const auto& owner = myPrimaryId.empty() ? mmrOwnerPrimaryId : myPrimaryId;
+    const bool captured = capture(owner, *this, lastSessionRecap);
+    for (auto& [account, session] : m_inactiveSessions) {
+        if (capture(account, session.live, session.previous) && otherRecaps)
+            otherRecaps->push_back(session.previous);
+    }
+    inactiveSessionMatchGuids.reset();
     sessionTotals.SetRating({});
-    sessionGeneration++;
+    ++sessionGeneration;
     ratingMembers.clear();
     m_graphInputs.clear();
     m_graphDirty = false;
-    return captureRecap;
+    return captured;
 }
 
-bool MatchState::CloseIdleSession(int64_t nowUnix) {
-    if (sessionTotals.wins + sessionTotals.losses <= 0 || lastMatchEndedAtUnix <= 0) return false;
-    if (!Insights::StartsNewSession(lastMatchEndedAtUnix, nowUnix, true)) return false;
-    return StartNewSession(lastMatchEndedAtUnix);
+bool MatchState::CloseIdleSession(int64_t nowUnix, std::vector<SessionRecap>* otherRecaps) {
+    auto latest = lastMatchEndedAtUnix;
+    for (const auto& [account, session] : m_inactiveSessions)
+        latest = (std::max)(latest, session.live.lastMatchEndedAtUnix);
+    if (latest <= 0 || !Insights::StartsNewSession(latest, nowUnix, true)) return false;
+    return StartNewSession(latest, otherRecaps);
 }
 
 void MatchState::ClearActiveMatchOnDisconnect() {
