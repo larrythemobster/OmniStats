@@ -289,6 +289,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn match_identity_ignores_recording_id_and_unrelated_network_strings() {
+        use boxcars::{ActorId, ObjectId, StreamId, UpdatedAttribute};
+
+        let mut headers = vec![("Id".into(), HeaderProp::Str("recording".into()))];
+        assert_eq!(header_guid(&headers), None);
+        headers.push(("MatchGuid".into(), HeaderProp::Str("header".into())));
+        assert_eq!(header_guid(&headers), Some("header"));
+
+        let update = |index, value: &str| UpdatedAttribute {
+            actor_id: ActorId(1),
+            stream_id: StreamId(0),
+            object_id: ObjectId(index),
+            attribute: Attribute::String(value.into()),
+        };
+        let mut frame = Frame {
+            time: 0.0,
+            delta: 0.0,
+            new_actors: vec![],
+            deleted_actors: vec![],
+            updated_actors: vec![update(0, "display name"), update(1, ""), update(-1, "invalid")],
+        };
+        for name in ["ProjectX.GRI_X:MatchGUID", "ProjectX.GRI_X:MatchGuid"] {
+            let objects = ["Engine.PlayerReplicationInfo:PlayerName".into(), name.into()];
+            assert_eq!(replicated_guid(&objects, std::slice::from_ref(&frame)), None);
+            frame.updated_actors.push(update(1, "match"));
+            assert_eq!(replicated_guid(&objects, std::slice::from_ref(&frame)), Some("match"));
+            frame.updated_actors.pop();
+        }
+    }
+
+    #[test]
+    fn boost_jumps_need_a_nearby_pad_of_the_right_size() {
+        let pads = [Pad { x: 0.0, y: 0.0, big: false }, Pad { x: 1500.0, y: 0.0, big: true }];
+        let mut counts = Totals { pad_taken: vec![0, 0], ..Totals::default() };
+        let mut pickup = json!({"pad_type":"big", "detection":"inferred_only", "is_steal":true, "player_position":[0,0,0]});
+        counts.record(&pads, &pickup);
+        pickup["player_position"] = json!([1530, 20, 0]);
+        counts.record(&pads, &pickup);
+        assert_eq!((counts.big, counts.stolen_big), (1, 1));
+        assert_eq!(counts.pad_taken, [0, 1]);
+
+        pickup["detection"] = json!("reported_only");
+        pickup["player_position"] = Value::Null;
+        counts.record(&pads, &pickup);
+        assert_eq!(counts.big, 2);
+        assert_eq!(counts.pad_taken, [0, 1]);
+    }
+
+    #[test]
     fn spacing_uses_only_time_with_teammates() {
         assert!(positioning(PositioningStats::default(), None).is_none());
         let mut stats = PositioningStats {
