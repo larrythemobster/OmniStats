@@ -81,41 +81,68 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
     return out.str();
 }
 
-std::string SettingsPages::RenderStatistics(const ConfigData& config) {
+std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup group) {
+    using Id = DashboardLayout::WidgetId;
+    const auto enabled = [&](Id id) { return WidgetSettings::Enabled(config, id, config.second_monitor_mode); };
     std::ostringstream out;
-    out << SectionStart("Session card")
-        << ToggleControl("show_session_record", "Record", "", config.show_session_record)
-        << ToggleControl("show_session_goals", "Goals", "", config.show_session_goals)
-        << ToggleControl("show_session_saves", "Saves", "", config.show_session_saves)
-        << ToggleControl("show_session_demos", "Demos", "", config.show_session_demos)
-        << ToggleControl("show_session_boost", "Boost", "", config.show_session_boost)
-        << ToggleControl("show_session_assists", "Assists", "", config.show_session_assists)
-        << ToggleControl("show_session_goal_participation", "Goal participation", "", config.show_session_goal_participation)
-        << ToggleControl("show_session_mmr_change", "MMR change", "", config.show_session_mmr_change)
-        << SectionEnd();
+    out << "<div class='row gap-sm stats-groups'>";
+    const auto tab = [&](StatGroup id, const char* label) {
+        out << "<button class='" << (group == id ? "primary" : "ghost") << "' data-action='stats-group' data-group='"
+            << static_cast<int>(id) << "'>" << label << "</button>";
+    };
+    tab(StatGroup::Session, "Session");
+    tab(StatGroup::Ranks, "Lobby ranks");
+    tab(StatGroup::Details, "Other cards");
+    out << "</div>";
 
-    out << SectionStart("Rank labels")
-        << ToggleControl("use_rank_icons", "Use rank & playlist icons", "", config.use_rank_icons)
-        << ToggleControl("show_account_wins_overlay", "Account wins", "", config.show_account_wins_overlay)
-        << SectionEnd();
-
-    out << SectionStart("Lobby rank playlists");
-    for (const auto& mode : PlaylistMetadata::kRatingModes) {
-        if (!*mode.lobbySetting || (mode.extra && !config.show_extra_playlists)) continue;
-        out << ToggleControl(mode.lobbySetting, mode.label, "", config.LobbyRankColumn(mode.category), !config.show_lobby_ranks_overlay);
+    if (group == StatGroup::Session) {
+        out << SectionStart("Sessions")
+            << ToggleControl("reset_session_on_close", "Reset session when Rocket League closes", "Start a fresh session record each time you close the game.", config.reset_session_on_close)
+            << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session when Rocket League closes.", config.show_session_recap_on_close, !config.reset_session_on_close)
+            << SectionEnd()
+            << SectionStart("Session card")
+            << ToggleControl("show_session_record", "Record", "", config.show_session_record)
+            << ToggleControl("show_session_goals", "Goals", "", config.show_session_goals)
+            << ToggleControl("show_session_saves", "Saves", "", config.show_session_saves)
+            << ToggleControl("show_session_demos", "Demos", "", config.show_session_demos)
+            << ToggleControl("show_session_boost", "Boost", "", config.show_session_boost)
+            << ToggleControl("show_session_assists", "Assists", "", config.show_session_assists)
+            << ToggleControl("show_session_goal_participation", "Goal participation", "", config.show_session_goal_participation)
+            << ToggleControl("show_session_mmr_change", "MMR change", "", config.show_session_mmr_change)
+            << SectionEnd();
+        return out.str();
     }
-    out << SectionEnd();
+    if (group == StatGroup::Ranks) {
+        const bool lobby = enabled(Id::LobbyRanks);
+        out << SectionStart("Rank labels")
+            << ToggleControl("use_rank_icons", "Use rank & playlist icons", "", config.use_rank_icons)
+            << ToggleControl("show_account_wins_overlay", "Account wins", "", config.show_account_wins_overlay)
+            << SectionEnd()
+            << SectionStart("Lobby rank playlists");
+        if (!lobby) out << "<div class='setting-help section-help'>Turn on Lobby ranks in Cards &amp; layout to choose playlists.</div>";
+        for (const auto& mode : PlaylistMetadata::kRatingModes) {
+            if (!*mode.lobbySetting || (mode.extra && !config.show_extra_playlists)) continue;
+            out << ToggleControl(mode.lobbySetting, mode.label, "", config.LobbyRankColumn(mode.category), !lobby);
+        }
+        out << SectionEnd();
+        return out.str();
+    }
 
+    const bool previous = enabled(Id::PreviousGames);
+    const bool streaks = enabled(Id::StreaksStats);
+    const bool breakdown = enabled(Id::GamemodeBreakdown);
     std::vector<SelectOption> gameCounts;
     for (int count : {10, 20, 30, 40, 50})
         gameCounts.push_back({std::to_string(count), std::to_string(count)});
-    out << SectionStart("Card details")
-        << SelectRow("previous_games_limit", "Previous games to show", "", gameCounts, std::to_string(config.previous_games_limit), !config.show_previous_games_summary)
-        << ToggleControl("show_longest_loss_streak", "Show longest loss streak", "", config.show_longest_loss_streak, !config.show_streaks_stats)
-        << ToggleControl("show_gamemode_record_1v1", "1v1 breakdown", "", config.show_gamemode_record_1v1, !config.show_gamemode_breakdown)
-        << ToggleControl("show_gamemode_record_2v2", "2v2 breakdown", "", config.show_gamemode_record_2v2, !config.show_gamemode_breakdown)
-        << ToggleControl("show_gamemode_record_3v3", "3v3 breakdown", "", config.show_gamemode_record_3v3, !config.show_gamemode_breakdown)
-        << SelectRow("gamemode_breakdown_scope", "Gamemode breakdown scope", "", GamemodeScopeOptions(), GamemodeScopeValue(config), !config.show_gamemode_breakdown)
+    out << SectionStart("Card details");
+    if (!previous || !streaks || !breakdown)
+        out << "<div class='setting-help section-help'>Turn on a card in Cards &amp; layout to change its options here.</div>";
+    out << SelectRow("previous_games_limit", "Previous games to show", "", gameCounts, std::to_string(config.previous_games_limit), !previous)
+        << ToggleControl("show_longest_loss_streak", "Show longest loss streak", "", config.show_longest_loss_streak, !streaks)
+        << ToggleControl("show_gamemode_record_1v1", "1v1 breakdown", "", config.show_gamemode_record_1v1, !breakdown)
+        << ToggleControl("show_gamemode_record_2v2", "2v2 breakdown", "", config.show_gamemode_record_2v2, !breakdown)
+        << ToggleControl("show_gamemode_record_3v3", "3v3 breakdown", "", config.show_gamemode_record_3v3, !breakdown)
+        << SelectRow("gamemode_breakdown_scope", "Gamemode breakdown scope", "", GamemodeScopeOptions(), GamemodeScopeValue(config), !breakdown)
         << SectionEnd();
     return out.str();
 }

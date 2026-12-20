@@ -3,7 +3,6 @@
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <shobjidl.h>
 #include <commdlg.h>
-#include <cctype>
 
 #include "core/config/AppVersion.hpp"
 #include "utils/Storage.hpp"
@@ -127,11 +126,7 @@ void RmlUiController::RebuildSettings() {
         content << SettingsPages::RenderCards(m_config, m_showCardDetails, m_accountClient && m_accountClient->IsSignedIn());
         break;
     case SettingsPage::Statistics:
-        content << SectionStart("Sessions")
-                << ToggleControl("reset_session_on_close", "Reset session when Rocket League closes", "Start a fresh session record each time you close the game.", m_config.reset_session_on_close)
-                << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session when Rocket League closes.", m_config.show_session_recap_on_close, !m_config.reset_session_on_close)
-                << SectionEnd()
-                << SettingsPages::RenderStatistics(m_config);
+        content << SettingsPages::RenderStatistics(m_config, m_statGroup);
         break;
     case SettingsPage::Ranks:
         content << SettingsPages::RenderRanks(m_config, m_snap);
@@ -189,7 +184,7 @@ void RmlUiController::RebuildSettings() {
     if (m_settingsPage == SettingsPage::Statistics || m_settingsPage == SettingsPage::Formatting ||
         m_settingsPage == SettingsPage::Reminders) {
         content << SectionStart("Defaults")
-                << ActionRow("Restore defaults", "Resets preferences on this page only. Your accounts, layouts and match history are kept.",
+                << ActionRow("Restore defaults", m_settingsPage == SettingsPage::Statistics ? "Resets all three Statistics tabs. Your layouts and match history are kept." : "Resets preferences on this page only. Your accounts, layouts and match history are kept.",
                              Button("settings-reset-page", "Reset this page", "ghost"))
                 << SectionEnd();
     }
@@ -214,7 +209,9 @@ void RmlUiController::RebuildSettings() {
     std::ostringstream out;
     out << "<div class='settings-window' style='left:" << settingsLeftDp
         << "dp;top:" << settingsTopDp << "dp'><div class='settings-header row' data-action='settings-drag'>"
-        << "<div class='grow'><div class='brand-title'>Settings</div><div class='label'>Theme previews need Apply. Other settings save automatically.</div></div>";
+        << "<div class='grow'><div class='brand-title'>Settings</div><div class='label'>"
+        << (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending() ? "Select Apply to keep theme changes. Other settings save automatically." : "Changes save automatically.")
+        << "</div></div>";
     if (m_state && m_state->status->updateAvailable.load()) {
         std::string ver;
         {
@@ -232,52 +229,62 @@ void RmlUiController::RebuildSettings() {
         << "<div class='settings-search-row'><input class='text settings-search' type='text' data-setting='settings_search' placeholder='Find a setting' value='"
         << Escape(m_settingsSearch) << "'/>" << Button("settings-search-clear", "Clear", "ghost compact", m_settingsSearch.empty()) << "</div>"
         << "<div class='settings-nav'>";
+    using Group = SettingsPages::StatGroup;
     struct NavEntry {
         SettingsPage page;
         const char* group;
         const char* keywords;
+        Group tab = Group::Session;
     };
     static constexpr NavEntry pages[] = {
-        {SettingsPage::Display, "Application", "overlay dashboard monitor display mode focus startup updates match summary running indicator"},
-        {SettingsPage::Cards, "Application", "widgets cards positions layout resize visibility overlay show hide replays"},
-        {SettingsPage::Appearance, "Application", "theme colors colour accent dark light font text size scale typography"},
-        {SettingsPage::Formatting, "Application", "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
-        {SettingsPage::Controls, "Application", "keyboard controller shortcuts hotkeys keybind bindings gamepad"},
-        {SettingsPage::Statistics, "Gameplay", "session stats record goals saves demos assists boost participation previous games streaks gamemode breakdown recap reset"},
-        {SettingsPage::Ranks, "Gameplay", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists"},
-        {SettingsPage::Reminders, "Gameplay", "season tournament reminders reward countdown region schedule sound"},
-        {SettingsPage::Accounts, "Services", "account identity sign in login epic steam tracker live ranks discord devices rocket league camera preset settings import export"},
-        {SettingsPage::Streaming, "Services", "obs browser source streaming broadcast twitch youtube lan dual pc overlay"},
-        {SettingsPage::Replays, "Services", "replay saving ballchasing upload api token visibility ranked wins queue save key local analysis analyze boost pads positioning field maps"},
-        {SettingsPage::DataSupport, "Advanced", "privacy diagnostics crash reports history database local data folder import export merge delete"},
-        {SettingsPage::Troubleshooting, "Advanced", "stats api connection port path ini repair debug logs diagnostics support bundle"},
+        {SettingsPage::Display, "Essentials", "use omnistats as in-game overlay dashboard monitor display mode focus startup updates match summary running indicator setup checklist"},
+        {SettingsPage::Cards, "Essentials", "widgets cards positions layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
+        {SettingsPage::Appearance, "Essentials", "theme colors colour accent dark light font text size scale typography import export advanced hex"},
+        {SettingsPage::Controls, "Essentials", "keyboard controller shortcuts hotkeys keybind bindings gamepad"},
+        {SettingsPage::Ranks, "Essentials", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
+        {SettingsPage::Accounts, "Account and help", "identity sign in login epic steam tracker live ranks discord rich presence devices rocket league camera preset settings import export pro subscription"},
+        {SettingsPage::DataSupport, "Account and help", "privacy diagnostics crash reports summaries history database local data folder import export backup merge delete"},
+        {SettingsPage::Troubleshooting, "Account and help", "stats api connection port path ini repair debug logs diagnostics support bundle"},
+        {SettingsPage::Statistics, "More settings", "session stats record goals saves demos assists boost participation recap reset mmr change"},
+        {SettingsPage::Statistics, "More settings", "stats lobby ranks playlists icons account wins", Group::Ranks},
+        {SettingsPage::Statistics, "More settings", "stats other cards details previous games longest loss streaks gamemode breakdown scope 1v1 2v2 3v3", Group::Details},
+        {SettingsPage::Formatting, "More settings", "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
+        {SettingsPage::Reminders, "More settings", "season tournament reminders reward countdown region schedule sound"},
+        {SettingsPage::Replays, "More settings", "replay saving ballchasing uploads api token visibility ranked wins queue save key local analysis analyze boost pads positioning field maps"},
+        {SettingsPage::Streaming, "More settings", "obs browser source streaming broadcast twitch youtube lan dual pc overlay"},
     };
-    auto lower = [](std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        return text;
-    };
-    const auto query = lower(m_settingsSearch);
-    std::string previousGroup;
-    int matches = 0;
+    std::vector<std::string> terms;
+    std::istringstream query(ToLower(m_settingsSearch));
+    for (std::string word; query >> word;)
+        terms.push_back(std::move(word));
+    const bool searching = !terms.empty();
+    std::string_view previousGroup;
+    SettingsPage previousPage = SettingsPage::Count;
     for (const auto& entry : pages) {
-        const std::string name = SettingsPageName(entry.page);
-        const std::string haystack = lower(name + " " + entry.group + " " + entry.keywords);
-        std::istringstream terms(query);
-        bool match = true;
-        for (std::string word; terms >> word;)
-            if (haystack.find(word) == std::string::npos) {
-                match = false;
-                break;
-            }
-        if (!match) continue;
-        ++matches;
-        if (previousGroup != entry.group) {
-            previousGroup = entry.group;
-            out << "<div class='settings-nav-group'>" << Escape(previousGroup) << "</div>";
+        if (entry.page == previousPage) continue;
+        const std::string_view group = entry.group;
+        const char* name = SettingsPageName(entry.page);
+        if (searching) {
+            const auto haystack = ToLower(std::string(name) + " " + entry.group + " " + entry.keywords);
+            if (!std::all_of(terms.begin(), terms.end(), [&](const auto& word) { return haystack.find(word) != std::string::npos; })) continue;
         }
-        out << "<button class='" << (entry.page == m_settingsPage ? "active" : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'>" << Escape(name) << "</button>";
+        const bool secondary = group == "More settings";
+        if (group != previousGroup) {
+            previousGroup = group;
+            if (secondary && !searching) {
+                out << Button("settings-more", m_moreSettings ? "Show fewer settings" : "More settings", "settings-more");
+                if (!m_moreSettings) out << "<div class='setting-help more-preview'>Statistics, units, reminders, replays and streaming</div>";
+            } else {
+                out << "<div class='settings-nav-group'>" << Escape(group) << "</div>";
+            }
+        }
+        if (secondary && !searching && !m_moreSettings && entry.page != m_settingsPage) continue;
+        previousPage = entry.page;
+        out << "<button class='" << (entry.page == m_settingsPage ? "active" : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'";
+        if (searching && entry.page == SettingsPage::Statistics) out << " data-group='" << static_cast<int>(entry.tab) << "'";
+        out << ">" << Escape(name) << "</button>";
     }
-    if (matches == 0) out << "<div class='setting-help settings-no-results'>No matching sections.</div>";
+    if (previousPage == SettingsPage::Count) out << "<div class='setting-help settings-no-results'>No matches. Try a shorter search or clear the filter.</div>";
     out << "</div></div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
         << "<div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>" << RenderReleaseBanners(m_state, m_remoteConfig.get()) << content.str() << "</div></div><div class='settings-footer'>"
         << Button("history-open", "History", "ghost") << Button("accounts-open", "Accounts", "ghost")
@@ -321,5 +328,5 @@ void RmlUiController::RebuildSettings() {
     m_document->UpdateDocument();
     if (m_settingsPage == SettingsPage::Appearance) m_themeEditor.RefreshStatus();
     if (auto* page = root->QuerySelector(".settings-page")) page->SetScrollTop(scrollTop);
-    if (auto* nav = root->QuerySelector(".settings-nav")) nav->SetScrollTop(navScrollTop);
+    if (auto* nav = root->QuerySelector(".settings-nav")) nav->SetScrollTop(searching ? 0.0f : navScrollTop);
 }

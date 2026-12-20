@@ -145,8 +145,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
         return controller.RenderSessionView();
     }
     std::string RenderCardSettings(RmlUiController& controller) {
-        controller.m_showCardDetails = true;
-        return SettingsPages::RenderStatistics(controller.m_config);
+        return SettingsPages::RenderStatistics(controller.m_config, SettingsPages::StatGroup::Details);
     }
     std::vector<std::string> IdentityValues(RmlUiController& controller) {
         std::vector<std::string> values;

@@ -781,8 +781,8 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     controller.Render();
     auto* root = SettingsRoot(controller);
     Rml::ElementList links;
-    root->QuerySelectorAll(links, "[data-action='settings-page']");
-    EXPECT_EQ(links.size(), 13u);
+    EXPECT_EQ(root->QuerySelector(".settings-nav [data-page='9']"), nullptr);
+    EXPECT_NE(root->QuerySelector(".settings-nav [data-page='10']"), nullptr);
     auto* search = dynamic_cast<Rml::ElementFormControl*>(root->QuerySelector("[data-setting='settings_search']"));
     ASSERT_NE(search, nullptr);
     const auto center = search->GetAbsoluteOffset() + Rml::Vector2f(search->GetOffsetWidth() * .5f, search->GetOffsetHeight() * .5f);
@@ -809,16 +809,19 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     ASSERT_EQ(RmlContext(controller)->GetFocusElement(), search);
     root = SettingsRoot(controller);
     links.clear();
-    root->QuerySelectorAll(links, "[data-action='settings-page']");
+    root->QuerySelectorAll(links, ".settings-nav [data-action='settings-page']");
     ASSERT_EQ(links.size(), 1u);
     EXPECT_EQ(links[0]->GetAttribute<int>("data-page", -1), 8);
     EXPECT_EQ(root->QuerySelector("[data-setting='settings_search']"), search);
     Click(controller, links[0]);
     controller.Update(Config::Read(), true);
     EXPECT_NE(root->QuerySelector("[data-setting='graph_default_lifetime']"), nullptr);
-    links.clear();
-    root->QuerySelectorAll(links, "[data-action='settings-page']");
-    EXPECT_EQ(links.size(), 13u);
+    auto* more = root->QuerySelector("[data-action='settings-more']");
+    ASSERT_NE(more, nullptr);
+    Click(controller, more);
+    controller.Update(Config::Read(), false);
+    EXPECT_NE(root->QuerySelector(".settings-nav [data-page='9']"), nullptr);
+    EXPECT_NE(root->QuerySelector(".settings-nav [data-page='12']"), nullptr);
     EXPECT_EQ(root->QuerySelector("[data-setting='ballchasing_token']"), nullptr);
     if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
         std::filesystem::create_directories(dir);
@@ -836,6 +839,43 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
             << error;
     }
 }
+TEST_F(RmlUiControllerStateTest, SearchOpensCollapsedStatisticsAtMatchingTabWithoutChangingPreferences) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 800));
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    const auto revision = Config::Revision();
+    ASSERT_EQ(root->QuerySelector(".settings-nav [data-page='7']"), nullptr);
+    for (const auto& [query, setting] : std::vector<std::pair<std::string, std::string>>{
+             {"previous games", "previous_games_limit"}, {"rank icons", "use_rank_icons"}, {"session goals", "show_session_goals"}}) {
+        auto* search = root->QuerySelector("[data-setting='settings_search']");
+        ASSERT_NE(search, nullptr);
+        ASSERT_TRUE(search->Focus());
+        for (char ch : query)
+            controller.ProcessWindowMessage(nullptr, WM_CHAR, static_cast<WPARAM>(ch), 0);
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        auto* result = root->QuerySelector(".settings-nav [data-page='7']");
+        ASSERT_NE(result, nullptr) << query;
+        Click(controller, result);
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        EXPECT_NE(root->QuerySelector("[data-setting='" + setting + "']"), nullptr) << query;
+        EXPECT_NE(root->QuerySelector(".settings-nav button.active[data-page='7']"), nullptr);
+    }
+    auto* details = root->QuerySelector("[data-action='stats-group'][data-group='2']");
+    ASSERT_NE(details, nullptr);
+    Click(controller, details);
+    EXPECT_NE(root->QuerySelector("[data-setting='previous_games_limit']"), nullptr);
+    EXPECT_EQ(root->QuerySelector("[data-setting='show_session_goals']"), nullptr);
+    EXPECT_EQ(Config::Revision(), revision);
+}
+
 TEST_F(RmlUiControllerStateTest, PageResetPreservesIdentityAndOtherPreferences) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
@@ -954,6 +994,9 @@ TEST_F(RmlUiControllerStateTest, StreamingSettingsShowBrowserSourceControls) {
     controller.Render();
     auto* root = SettingsRoot(controller);
     ASSERT_NE(root, nullptr);
+    auto* more = root->QuerySelector("[data-action='settings-more']");
+    ASSERT_NE(more, nullptr);
+    Click(controller, more);
     Rml::ElementList links;
     root->QuerySelectorAll(links, ".settings-nav button");
     auto streaming = std::find_if(links.begin(), links.end(), [](auto* link) { return link->GetInnerRML() == "Streaming"; });

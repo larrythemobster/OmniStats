@@ -42,6 +42,7 @@ class AccountClient;
 #include "ui/rml/controller/RmlRenderSnapshot.hpp"
 #include "ui/rml/services/BackgroundTaskService.hpp"
 #include "ui/rml/services/InputCaptureService.hpp"
+#include "ui/rml/settings/SettingsPages.hpp"
 #include "ui/rml/services/FontService.hpp"
 
 class DatabaseManager;
@@ -483,6 +484,8 @@ class RmlUiController final : public Rml::EventListener {
     RmlLiveModel m_liveModel;
 
     SettingsPage m_settingsPage = SettingsPage::Display;
+    bool m_moreSettings = false;
+    SettingsPages::StatGroup m_statGroup = SettingsPages::StatGroup::Session;
     bool m_showBallchasingToken = false;
     bool m_showCardDetails = false;
     bool m_showAdvancedAppearance = false;

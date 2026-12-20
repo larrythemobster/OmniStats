@@ -322,8 +322,14 @@ TEST(UiCapture, EmitGuideScreenshots) {
             capture("setup-wizard.png");
         } else {
             const auto settings = [&](int page, const char* control, const char* file) {
-                const auto selector = "[data-action='settings-page'][data-page='" + std::to_string(page) + "']";
+                const auto selector = ".settings-nav [data-action='settings-page'][data-page='" + std::to_string(page) + "']";
                 auto* button = find(selector.c_str());
+                if (!button) {
+                    auto* expand = find("[data-action='settings-more']");
+                    ASSERT_NE(expand, nullptr);
+                    expand->DispatchEvent("click", {});
+                    button = find(selector.c_str());
+                }
                 ASSERT_NE(button, nullptr);
                 button->DispatchEvent("click", {});
                 ASSERT_NE(find(control), nullptr);

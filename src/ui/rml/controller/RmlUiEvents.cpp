@@ -236,13 +236,36 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
         RebuildSettings();
+    } else if (action == "settings-more") {
+        m_moreSettings = !m_moreSettings;
+        RebuildSettings();
+        if (m_moreSettings) {
+            if (auto* nav = Root("settings-root")->QuerySelector(".settings-nav")) nav->SetScrollTop(nav->GetScrollHeight());
+        }
+    } else if (action == "stats-group") {
+        m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
+        RebuildSettings();
+        if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
     } else if (action == "settings-page") {
         FinishBindCapture();
         m_showBallchasingToken = false;
         const int page = std::clamp(std::atoi(Attribute(target, "data-page").c_str()), 0, static_cast<int>(SettingsPage::Count) - 1);
         m_settingsPage = static_cast<SettingsPage>(page);
+        const bool fromSearch = !m_settingsSearch.empty();
+        if (fromSearch) {
+            if (m_settingsPage == SettingsPage::Statistics)
+                m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
+            const auto query = ToLower(m_settingsSearch);
+            if (m_settingsPage == SettingsPage::Cards && (query.find("replay") != std::string::npos || query.find("visibility") != std::string::npos || query.find("held") != std::string::npos))
+                m_showCardDetails = true;
+            if (m_settingsPage == SettingsPage::Appearance && (query.find("advanced") != std::string::npos || query.find("hex") != std::string::npos))
+                m_showAdvancedAppearance = true;
+        }
         m_settingsSearch.clear();
         RebuildSettings();
+        if (fromSearch) {
+            if (auto* body = Root("settings-root")->QuerySelector(".settings-page")) body->SetScrollTop(0);
+        }
     } else if (action == "close-settings") {
         FinishBindCapture();
         if (m_state) {

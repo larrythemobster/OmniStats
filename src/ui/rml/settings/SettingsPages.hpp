@@ -21,7 +21,10 @@ namespace SettingsPages {
     std::string RenderStreaming(const ConfigData& config, int serverState, const EntitlementSnapshot& pro);
     std::string RenderSeasons(const ConfigData& config);
     std::string RenderFormatting(const ConfigData& config);
-    std::string RenderStatistics(const ConfigData& config);
+    enum class StatGroup { Session,
+                           Ranks,
+                           Details };
+    std::string RenderStatistics(const ConfigData& config, StatGroup group);
     std::string RenderAppearance(const ConfigData& config, const std::string& editColorKey, float editColorHue, bool showAdvanced,
                                  bool pending, const std::string& nameDraft, const std::string& importDraft,
                                  const std::string& message, bool messageError, bool canUndo,
