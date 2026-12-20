@@ -6,7 +6,8 @@ namespace AppShell {
       public:
         static void InitializeEarly();
         static bool HandleCommandLine(int argc, char* argv[]);
-        static bool EnsureSingleInstance();
+        static bool EnsureSingleInstance(bool activateExisting = false);
+        static void NotifyWindowReady();
         static void ReleaseSingleInstance();
 
         ProcessSetup();

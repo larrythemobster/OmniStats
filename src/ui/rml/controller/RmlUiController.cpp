@@ -193,13 +193,18 @@ void RmlUiController::Resize(int width, int height, float dpiScale) {
     m_height = std::max(height, 1);
     m_renderInterface.SetViewport(m_width, m_height);
     if (m_context) m_context->SetDimensions(Rml::Vector2i(m_width, m_height));
+    const float oldDpi = m_dpiScale;
     SetDpiScale(dpiScale);
-    // A window-mode switch changes the client size. Re-center Settings for the
-    // new size instead of leaving it positioned (and clipped) for the old one.
-    if (sizeChanged) {
+    if (sizeChanged && m_dpiScale == oldDpi) {
         m_renderDirty = true;
         m_settingsPositioned = false;
-        if (m_state && m_state->ui.showMenu) RebuildSettings();
+        // Card positions are clamped to the viewport, even across equal-DPI displays.
+        if (!m_config.second_monitor_mode && m_document) {
+            m_dpiRebuildPending = true;
+            RebuildVisibleUi(true);
+        } else if (m_state && m_state->ui.showMenu) {
+            RebuildSettings();
+        }
     }
 }
 
@@ -209,6 +214,7 @@ void RmlUiController::SetDpiScale(float dpiScale) {
     m_appliedUiScale = SanitizedUiScale(m_config.ui_scale);
     if (m_context) m_context->SetDensityIndependentPixelRatio(m_dpiScale * m_appliedUiScale);
     if (m_dpiScale != previous) {
+        m_settingsPositioned = false;
         m_renderDirty = true;
         if (m_document) {
             m_dpiRebuildPending = true;

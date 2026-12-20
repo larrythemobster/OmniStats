@@ -206,6 +206,43 @@ TEST_F(RmlUiControllerStateTest, OverlayContainerResizeHandleVisibleInEditMode) 
     EXPECT_NE(html.find("data-action='overlay-resize'"), std::string::npos);
 }
 
+TEST_F(RmlUiControllerStateTest, MovingOverlayBetweenMonitorsReclampsWithoutOverwritingPlacement) {
+    WarpDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.ui_scale = 1.0f;
+        OverlayLayout::ContainerConfig card;
+        card.id = "edge";
+        card.x = 1300;
+        card.y = 900;
+        card.w = 600;
+        card.h = 160;
+        card.widgets = {DashboardLayout::WidgetId::SessionStats};
+        c.overlay_layout.containers = {card};
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.dashboardLayoutEditMode = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
+    controller.Render();
+    for (const float dpi : {1.0f, 1.5f}) {
+        controller.Resize(1280, 720, dpi);
+        controller.Render();
+        auto* resizedCard = OverlayRoot(controller)->QuerySelector("[data-container='edge']");
+        ASSERT_NE(resizedCard, nullptr);
+        EXPECT_LE(resizedCard->GetAbsoluteLeft() + resizedCard->GetOffsetWidth(), 1280.0f);
+        EXPECT_LT(resizedCard->GetAbsoluteTop(), 720.0f);
+        controller.Resize(1920, 1080, 1.0f);
+        controller.Render();
+        auto* large = OverlayRoot(controller)->QuerySelector("[data-container='edge']");
+        ASSERT_NE(large, nullptr);
+        EXPECT_NEAR(large->GetAbsoluteLeft(), 1300.0f, 1.0f);
+        EXPECT_NEAR(large->GetAbsoluteTop(), 900.0f, 1.0f);
+        EXPECT_FLOAT_EQ(Config::Read().overlay_layout.containers.front().h, 160.0f);
+    }
+}
+
 // A position saved at one text size must not park a card off screen at another.
 TEST_F(RmlUiControllerStateTest, OverlayCardStaysOnScreenAfterScaleIncrease) {
     Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -655,11 +692,19 @@ TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKe
     ASSERT_NE(position, nullptr);
     Click(controller, position);
     EXPECT_TRUE(state->ui.dashboardLayoutEditMode);
+    EXPECT_FALSE(state->ui.showMenu);
+    EXPECT_TRUE(controller.WantsAttention());
+    EXPECT_TRUE(controller.WantsInteraction());
     auto* done = OverlayRoot(controller)->QuerySelector("[data-action='finish-position']");
     ASSERT_NE(done, nullptr);
     Click(controller, done);
     EXPECT_FALSE(state->ui.dashboardLayoutEditMode);
-    state->ui.showMenu = true;
+    EXPECT_FALSE(controller.WantsAttention());
+    EXPECT_FALSE(controller.WantsInteraction());
+    controller.OpenSettings();
+    controller.OpenSettings();
+    EXPECT_TRUE(state->ui.showMenu);
+    EXPECT_TRUE(controller.WantsAttention());
     controller.Update(Config::Read());
     toggle = SettingsRoot(controller)->QuerySelector("[data-setting='widget_enabled:mmr-graph']");
     ASSERT_NE(toggle, nullptr);

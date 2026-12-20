@@ -1,16 +1,19 @@
 #include "ui/window/OverlayWindow.hpp"
 #include "core/config/Config.hpp"
 #include "ui/window/WindowUtils.hpp"
+#include <algorithm>
 #include <dwmapi.h>
+#include <shellscalingapi.h>
 #include <iostream>
 
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "shcore.lib")
 
 OverlayWindow::OverlayWindow() {}
 
 bool OverlayWindow::Create(HICON appIconBig, HICON appIconSmall, WNDPROC wndProc) {
     m_wc = {sizeof(m_wc), CS_CLASSDC, wndProc, 0L, 0L, GetModuleHandle(nullptr),
-            appIconBig, nullptr, nullptr, nullptr, L"OmniStats_Class", appIconSmall};
+            appIconBig, nullptr, nullptr, nullptr, kOverlayWindowClass, appIconSmall};
     if (!RegisterClassExW(&m_wc)) {
         DWORD err = GetLastError();
         if (err != ERROR_CLASS_ALREADY_EXISTS) {
@@ -22,13 +25,10 @@ bool OverlayWindow::Create(HICON appIconBig, HICON appIconSmall, WNDPROC wndProc
         m_classRegistered = true;
     }
 
-    int screenW = GetSystemMetrics(SM_CXSCREEN);
-    int screenH = GetSystemMetrics(SM_CYSCREEN);
-
     m_hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW,
         m_wc.lpszClassName, L"OmniStats",
-        WS_POPUP, 0, 0, screenW, screenH, nullptr, nullptr, m_wc.hInstance, nullptr);
+        WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, m_wc.hInstance, nullptr);
 
     if (!m_hwnd) return false;
 
@@ -145,90 +145,66 @@ void OverlayWindow::ApplySetupFrame(int width, int height, bool compositionEnabl
     SetWindowPos(m_hwnd, HWND_NOTOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
-void OverlayWindow::UpdatePosition(bool resetSecondMonitorPlacement) {
-    if (!m_hwnd) return;
-
-    RECT rect = GetSecondaryMonitorRect();
-    int w = rect.right - rect.left;
-    int h = rect.bottom - rect.top;
-
-    std::cout << "[Overlay] Resizing window to match monitor bounds: "
-              << rect.left << ", " << rect.top << " (" << w << "x" << h << ")\n";
-
-    ConfigData conf = Config::Read();
-    if (conf.second_monitor_mode) {
-        if (conf.second_monitor_has_bounds && conf.second_monitor_w > 0 && conf.second_monitor_h > 0) {
-            RECT savedRect = {
-                conf.second_monitor_x,
-                conf.second_monitor_y,
-                conf.second_monitor_x + conf.second_monitor_w,
-                conf.second_monitor_y + conf.second_monitor_h};
-            if (MonitorFromRect(&savedRect, MONITOR_DEFAULTTONULL)) {
-                int restoredWidth = conf.second_monitor_w;
-                int restoredHeight = conf.second_monitor_h;
-                ClampSecondMonitorSize(restoredWidth, restoredHeight, m_dpiScale);
-
-                SetWindowPos(m_hwnd, nullptr,
-                             conf.second_monitor_x, conf.second_monitor_y,
-                             restoredWidth, restoredHeight,
-                             SWP_NOACTIVATE | SWP_NOZORDER);
-
-                // Persist the corrected size so an older config containing a
-                // too-small dashboard does not have to be repaired every launch.
-                if (restoredWidth != conf.second_monitor_w || restoredHeight != conf.second_monitor_h) {
-                    Config::Update([=](ConfigData& c) {
-                        c.second_monitor_w = restoredWidth;
-                        c.second_monitor_h = restoredHeight;
-                    });
-                }
-                return;
-            }
-        }
-
-        if (!resetSecondMonitorPlacement && MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONULL)) {
-            return;
-        }
-
-        w = static_cast<int>(1024 * m_dpiScale);
-        h = static_cast<int>(768 * m_dpiScale);
-        ClampSecondMonitorSize(w, h, m_dpiScale);
-        int x = rect.left + (rect.right - rect.left - w) / 2;
-        int y = rect.top + (rect.bottom - rect.top - h) / 2;
-
-        SetWindowPos(m_hwnd, nullptr, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
-    } else {
-        SetWindowPos(m_hwnd, HWND_TOPMOST, rect.left, rect.top, w, h, SWP_NOACTIVATE);
+void OverlayWindow::FollowGameWindow(HWND game, bool force) {
+    const HMONITOR target = game ? MonitorFromWindow(game, MONITOR_DEFAULTTOPRIMARY)
+                                 : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (!force && target == m_overlayMonitor) return;
+    MONITORINFO info{sizeof(info)};
+    if (!GetMonitorInfoW(target, &info)) return;
+    const RECT& rect = info.rcMonitor;
+    if (SetWindowPos(m_hwnd, HWND_TOPMOST, rect.left, rect.top,
+                     rect.right - rect.left, rect.bottom - rect.top, SWP_NOACTIVATE)) {
+        m_overlayMonitor = target;
     }
 }
 
-struct MonitorData {
-    RECT rect;
-    bool foundSecondary;
-};
-
-static BOOL CALLBACK MonitorEnumProc(HMONITOR hMonitor, HDC, LPRECT, LPARAM dwData) {
-    MonitorData* data = reinterpret_cast<MonitorData*>(dwData);
-    MONITORINFO mi = {};
-    mi.cbSize = sizeof(mi);
-    if (GetMonitorInfo(hMonitor, &mi)) {
-        if (!(mi.dwFlags & MONITORINFOF_PRIMARY)) {
-            data->rect = mi.rcMonitor;
-            data->foundSecondary = true;
+namespace {
+    BOOL CALLBACK FindSecondary(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+        MONITORINFO info{sizeof(info)};
+        if (GetMonitorInfoW(monitor, &info) && !(info.dwFlags & MONITORINFOF_PRIMARY)) {
+            *reinterpret_cast<HMONITOR*>(data) = monitor;
             return FALSE;
         }
+        return TRUE;
     }
-    return TRUE;
+
+    float MonitorScale(HMONITOR monitor, float fallback) {
+        UINT x = 0, y = 0;
+        if (SUCCEEDED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y)) && x)
+            return static_cast<float>(x) / 96.0f;
+        return fallback;
+    }
 }
 
-RECT OverlayWindow::GetSecondaryMonitorRect() const {
-    MonitorData data = {};
-    data.rect.left = 0;
-    data.rect.top = 0;
-    data.rect.right = GetSystemMetrics(SM_CXSCREEN);
-    data.rect.bottom = GetSystemMetrics(SM_CYSCREEN);
-
-    if (Config::ReadFlag(&ConfigData::second_monitor_mode)) {
-        EnumDisplayMonitors(nullptr, nullptr, MonitorEnumProc, reinterpret_cast<LPARAM>(&data));
+void OverlayWindow::PositionDashboard(const ConfigData& config, bool resetPlacement) {
+    m_overlayMonitor = nullptr;
+    if (config.second_monitor_has_bounds && config.second_monitor_w > 0 && config.second_monitor_h > 0) {
+        const RECT saved{config.second_monitor_x, config.second_monitor_y,
+                         config.second_monitor_x + config.second_monitor_w,
+                         config.second_monitor_y + config.second_monitor_h};
+        if (const auto monitor = MonitorFromRect(&saved, MONITOR_DEFAULTTONULL)) {
+            int width = config.second_monitor_w;
+            int height = config.second_monitor_h;
+            ClampSecondMonitorSize(width, height, MonitorScale(monitor, m_dpiScale));
+            SetWindowPos(m_hwnd, nullptr, saved.left, saved.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+            if (width != config.second_monitor_w || height != config.second_monitor_h) {
+                Config::Update([=](ConfigData& c) {
+                    c.second_monitor_w = width;
+                    c.second_monitor_h = height;
+                });
+            }
+            return;
+        }
     }
-    return data.rect;
+
+    if (!resetPlacement && MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONULL)) return;
+    HMONITOR monitor = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    EnumDisplayMonitors(nullptr, nullptr, FindSecondary, reinterpret_cast<LPARAM>(&monitor));
+    MONITORINFO info{sizeof(info)};
+    if (!GetMonitorInfoW(monitor, &info)) return;
+    const float scale = MonitorScale(monitor, m_dpiScale);
+    const int width = std::min<int>(static_cast<int>(1024 * scale), info.rcWork.right - info.rcWork.left);
+    const int height = std::min<int>(static_cast<int>(768 * scale), info.rcWork.bottom - info.rcWork.top);
+    const RECT rect = ComputeCenteredRect(info.rcWork, width, height);
+    SetWindowPos(m_hwnd, nullptr, rect.left, rect.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
 }

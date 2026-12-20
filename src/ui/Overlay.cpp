@@ -8,7 +8,10 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 
+#include "app/ProcessSetup.hpp"
+#include "core/state/LiveMatchStore.hpp"
 #include "database/RenderThreadGuard.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "platform/InputManager.hpp"
@@ -159,13 +162,11 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
 
     case WM_TOGGLE_MODE:
-        if (overlay) {
-            Config::Update([](ConfigData& c) { c.second_monitor_mode = !c.second_monitor_mode; });
-            overlay->m_frameConfig = Config::Read();
-            overlay->m_lastSecondMonitorMode = overlay->m_frameConfig.second_monitor_mode;
-            overlay->UpdateWindowStyle();
-            overlay->UpdateWindowPosition();
-        }
+        if (overlay) Config::Update([](ConfigData& c) { c.second_monitor_mode = !c.second_monitor_mode; });
+        return 0;
+
+    case WM_OPEN_SETTINGS:
+        if (overlay) overlay->m_openSettingsRequested = true;
         return 0;
 
     case WM_OPEN_INSIGHTS:
@@ -180,7 +181,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_GETMINMAXINFO:
-        if ((overlay && overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow) ||
+        if ((overlay && overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow && !overlay->m_applyingWindowFrame) ||
             (!overlay && Config::ReadFlag(&ConfigData::second_monitor_mode))) {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             float dpiScale = overlay ? overlay->m_dpiScale : 1.0f;
@@ -234,6 +235,9 @@ bool Overlay::Initialize() {
     m_hwnd = m_window->Handle();
     m_dpiScale = m_window->DpiScale();
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    AppShell::ProcessSetup::NotifyWindowReady();
+    m_foreground = std::make_unique<ForegroundDetector>();
+    m_foreground->Initialize(m_hwnd);
 
     m_trayIcon = std::make_unique<TrayIcon>(m_hwnd);
     if (!m_trayIcon->Initialize()) {
@@ -261,12 +265,9 @@ bool Overlay::Initialize() {
         return false;
     }
     SyncSetupWindow();
-    m_foreground = std::make_unique<ForegroundDetector>();
-    m_foreground->Initialize(m_hwnd);
 
     m_timerPeriodSet = timeBeginPeriod(1) == TIMERR_NOERROR;
-    ShowWindow(m_hwnd, SW_SHOWDEFAULT);
-    UpdateWindow(m_hwnd);
+    if (m_setupWindow) ShowWindow(m_hwnd, SW_SHOW);
     return true;
 }
 
@@ -278,7 +279,9 @@ void Overlay::UpdateWindowStyle() {
         return;
     }
     const bool interactiveOverlay = m_rmlUi && m_rmlUi->WantsInteraction();
-    m_window->UpdateStyle(m_frameConfig.second_monitor_mode, m_state->ui.showMenu || interactiveOverlay, compositionEnabled);
+    m_applyingWindowFrame = true;
+    m_window->UpdateStyle(m_frameConfig.second_monitor_mode, interactiveOverlay, compositionEnabled);
+    m_applyingWindowFrame = false;
 }
 
 int Overlay::SetupWindowPixels(float dp) const {
@@ -290,14 +293,14 @@ void Overlay::SyncSetupWindow() {
     if (setup == m_setupWindow) return;
     m_setupWindow = setup;
     UpdateWindowStyle();
-    UpdateWindowPosition();
+    if (!setup) UpdateWindowPosition();
     if (m_rmlUi) m_rmlUi->RequestRender();
 }
 
 void Overlay::RunLoop() {
     database::RenderThreadGuard renderThread;
     bool done = false;
-    bool isClickThrough = (GetWindowLong(m_hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
+    bool hadExplicitUi = false;
     bool wasRLActive = false;
     auto lastFrameTime = std::chrono::steady_clock::now();
     auto lastUiDataUpdate = lastFrameTime - std::chrono::milliseconds(100);
@@ -363,34 +366,44 @@ void Overlay::RunLoop() {
             UpdateWindowPosition();
         }
 
+        const bool isRLActive = m_foreground->IsRocketLeagueActive();
+        const HWND cachedRlHwnd = m_foreground->CachedRocketLeagueWindow();
+        if (!UsesDesktopWindow()) m_window->FollowGameWindow(cachedRlHwnd);
+
         if (m_resizePending.exchange(false, std::memory_order_acq_rel)) {
             const int width = m_pendingWidth.load(std::memory_order_relaxed);
             const int height = m_pendingHeight.load(std::memory_order_relaxed);
             if (width > 0 && height > 0 && !ResizeSwapChain(width, height)) break;
+        } else if (m_dpiPending) {
+            m_rmlUi->SetDpiScale(m_dpiScale);
         }
+        m_dpiPending = false;
 
         if (!m_d3d11 || !m_d3d11->RenderTargetView() || !m_rmlUi) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
 
-        bool isRLActive = false;
-        HWND cachedRlHwnd = nullptr;
-        const bool checkFocus = m_frameConfig.require_rl_focus || m_frameConfig.second_monitor_mode;
-        if (checkFocus && m_foreground) {
-            isRLActive = m_foreground->IsRocketLeagueActive();
-            cachedRlHwnd = m_foreground->CachedRocketLeagueWindow();
-        }
+        const bool requestedSettings = std::exchange(m_openSettingsRequested, false);
+        if (requestedSettings) m_rmlUi->OpenSettings();
+        const bool explicitUi = m_rmlUi->HasExplicitUi();
+        const bool activate = requestedSettings || (explicitUi && !hadExplicitUi);
+        hadExplicitUi = explicitUi;
 
         bool shouldDraw = true;
         if (m_frameConfig.require_rl_focus) {
             shouldDraw = m_frameConfig.second_monitor_mode ? cachedRlHwnd != nullptr : isRLActive;
         }
-        // First-run setup, the post-session recap and Insights must be visible
-        // even when Rocket League is not running or focused.
         if (!shouldDraw && m_rmlUi->WantsAttention()) shouldDraw = true;
         if (!shouldDraw) {
-            if (IsWindowVisible(m_hwnd)) ShowWindow(m_hwnd, SW_HIDE);
+            if (IsWindowVisible(m_hwnd)) {
+                if (lastInputSignature != inputSignature() || m_rmlUi->HasPendingInteractionUpdate()) {
+                    m_rmlUi->Update(m_frameConfig, configChanged, lastConfigRevision);
+                    lastInputSignature = inputSignature();
+                    configDirty = false;
+                }
+                ShowWindow(m_hwnd, SW_HIDE);
+            }
             wasRLActive = false;
             lastFrameTime = std::chrono::steady_clock::now();
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -422,7 +435,6 @@ void Overlay::RunLoop() {
                 SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             UpdateWindow(m_hwnd);
-            isClickThrough = (GetWindowLong(m_hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
         } else if (ShouldRaiseSecondMonitorWindow(m_frameConfig.second_monitor_mode, isRLActive, wasRLActive, true)) {
             SetWindowPos(m_hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
@@ -449,7 +461,7 @@ void Overlay::RunLoop() {
         }
         SyncSetupWindow();
         const bool needsInteract = m_rmlUi->WantsInteraction();
-        isClickThrough = (GetWindowLong(m_hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
+        const bool isClickThrough = (GetWindowLong(m_hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
         if (needsInteract && isClickThrough) {
             LONG exStyle = GetWindowLong(m_hwnd, GWL_EXSTYLE);
             exStyle &= ~WS_EX_TRANSPARENT;
@@ -458,15 +470,17 @@ void Overlay::RunLoop() {
                          UsesDesktopWindow() ? HWND_NOTOPMOST : HWND_TOPMOST,
                          0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            if (!UsesDesktopWindow()) SetForegroundWindow(m_hwnd);
-            isClickThrough = false;
         } else if (!needsInteract && !isClickThrough && !UsesDesktopWindow()) {
             LONG exStyle = GetWindowLong(m_hwnd, GWL_EXSTYLE);
             exStyle |= WS_EX_TRANSPARENT;
             SetWindowLong(m_hwnd, GWL_EXSTYLE, exStyle);
             SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-            isClickThrough = true;
+            if (isRLActive && cachedRlHwnd && GetForegroundWindow() == m_hwnd) SetForegroundWindow(cachedRlHwnd);
+        }
+        if (needsInteract && activate) {
+            if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+            SetForegroundWindow(m_hwnd);
         }
 
         const bool renderFrame = m_rmlUi->ShouldRender();
@@ -541,11 +555,17 @@ void Overlay::UpdateWindowPosition(bool resetSecondMonitorPlacement) {
         UpdateWindowStyle();
         return;
     }
-    m_window->UpdatePosition(resetSecondMonitorPlacement);
+    if (m_frameConfig.second_monitor_mode) {
+        m_applyingWindowFrame = true;
+        m_window->PositionDashboard(m_frameConfig, resetSecondMonitorPlacement);
+        m_applyingWindowFrame = false;
+    } else {
+        m_window->FollowGameWindow(m_foreground->CachedRocketLeagueWindow(), true);
+    }
 }
 
 void Overlay::SaveSecondMonitorWindowBounds() {
-    if (!m_hwnd || IsIconic(m_hwnd) || m_setupWindow) return;
+    if (!m_hwnd || m_applyingWindowFrame || m_setupWindow || IsIconic(m_hwnd) || IsZoomed(m_hwnd)) return;
     if (GetForegroundWindow() != m_hwnd && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) return;
 
     const ConfigData& config = m_frameConfig;
@@ -576,26 +596,19 @@ void Overlay::HandleDpiChanged(UINT dpi, const RECT* suggestedRect) {
     if (m_dpiScale < 0.5f) m_dpiScale = 1.0f;
     if (m_window) m_window->SetDpiScale(m_dpiScale);
 
-    const ConfigData& config = m_frameConfig;
-    const bool keepSecondMonitorBounds = config.second_monitor_mode && m_hwnd &&
-                                         MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONULL) != nullptr;
-    if (suggestedRect && m_hwnd && !m_setupWindow) {
+    // The suggested size preserves logical dimensions, not full monitor coverage.
+    if (m_setupWindow) {
+        UpdateWindowStyle();
+    } else if (m_frameConfig.second_monitor_mode && !m_applyingWindowFrame && suggestedRect) {
         int width = suggestedRect->right - suggestedRect->left;
         int height = suggestedRect->bottom - suggestedRect->top;
-        if (config.second_monitor_mode) {
-            ClampSecondMonitorSize(width, height, m_dpiScale);
-        }
-        SetWindowPos(m_hwnd, nullptr,
-                     suggestedRect->left, suggestedRect->top,
-                     width, height,
+        ClampSecondMonitorSize(width, height, m_dpiScale);
+        SetWindowPos(m_hwnd, nullptr, suggestedRect->left, suggestedRect->top, width, height,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        if (config.second_monitor_mode) {
-            SaveSecondMonitorWindowBounds();
-        }
-    } else {
-        UpdateWindowPosition(!keepSecondMonitorBounds);
+        if (!m_inSizeMove) SaveSecondMonitorWindowBounds();
     }
-    if (m_rmlUi) m_rmlUi->SetDpiScale(m_dpiScale);
+    // WM_SIZE may still be in flight. Reflow once with the final dimensions.
+    m_dpiPending = true;
 }
 
 bool Overlay::ResizeSwapChain(int width, int height) {

@@ -81,6 +81,9 @@ class Overlay {
     bool m_setupWindow = false;
     bool m_timerPeriodSet = false;
     bool m_inSizeMove = false;
+    bool m_applyingWindowFrame = false;
+    bool m_openSettingsRequested = false;
+    bool m_dpiPending = false;
     std::function<void()> m_consentHandler;
 
     std::atomic<bool> m_resizePending{false};

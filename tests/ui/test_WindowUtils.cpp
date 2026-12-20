@@ -1,4 +1,9 @@
 #include <gtest/gtest.h>
+#include <memory>
+#include <type_traits>
+#include <vector>
+#include "core/config/Config.hpp"
+#include "ui/window/OverlayWindow.hpp"
 #include "ui/window/WindowUtils.hpp"
 
 TEST(WindowUtils, ComputeCenteredRect_CentersCorrectly) {
@@ -8,6 +13,35 @@ TEST(WindowUtils, ComputeCenteredRect_CentersCorrectly) {
     EXPECT_EQ(r.bottom - r.top, 768);
     EXPECT_EQ(r.left, (1920 - 1024) / 2);
     EXPECT_EQ(r.top, (1080 - 768) / 2);
+}
+
+TEST(WindowUtils, OverlayFollowsGameMonitorAndReclaimsFullBoundsAfterDashboard) {
+    std::vector<RECT> monitors;
+    ASSERT_TRUE(EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT bounds, LPARAM data) -> BOOL {
+        reinterpret_cast<std::vector<RECT>*>(data)->push_back(*bounds);
+        return TRUE; }, reinterpret_cast<LPARAM>(&monitors)));
+    ASSERT_FALSE(monitors.empty());
+    const std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> game(
+        CreateWindowExW(0, L"STATIC", nullptr, WS_POPUP, 0, 0, 32, 32, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr),
+        DestroyWindow);
+    ASSERT_TRUE(game);
+    OverlayWindow overlay;
+    ASSERT_TRUE(overlay.Create(nullptr, nullptr, DefWindowProcW));
+    ConfigData dashboard;
+    dashboard.second_monitor_mode = true;
+    for (const RECT& bounds : monitors) {
+        ASSERT_TRUE(SetWindowPos(game.get(), nullptr, bounds.left, bounds.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
+        overlay.FollowGameWindow(game.get());
+        RECT actual{};
+        ASSERT_TRUE(GetWindowRect(overlay.Handle(), &actual));
+        EXPECT_TRUE(EqualRect(&bounds, &actual));
+
+        overlay.PositionDashboard(dashboard, true);
+        overlay.FollowGameWindow(game.get());
+        ASSERT_TRUE(GetWindowRect(overlay.Handle(), &actual));
+        EXPECT_TRUE(EqualRect(&bounds, &actual));
+    }
+    EXPECT_FALSE(IsWindowVisible(overlay.Handle()));
 }
 
 TEST(WindowUtils, ComputeWindowStyles_OverlayIsClickThroughUntilMenuOpens) {

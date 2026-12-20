@@ -44,6 +44,7 @@ HICON LoadAppIcon(int width, int height) {
 #define ID_TRAY_INSIGHTS 1003
 #define ID_TRAY_HISTORY 1004
 #define ID_TRAY_ACCOUNTS 1005
+#define ID_TRAY_SETTINGS 1006
 #define WM_TRAY_NOTIFY (WM_APP + 4)
 struct TrayIcon::WorkerState {
     explicit WorkerState(HWND mainHwnd) : m_mainHwnd(mainHwnd) {}
@@ -268,6 +269,7 @@ void TrayIcon::WorkerState::ThreadFunc() {
                 UINT modeFlags = MF_STRING;
                 if (conf.second_monitor_mode) modeFlags |= MF_CHECKED;
                 std::wstring menuText = conf.second_monitor_mode ? L"Second Monitor Dashboard: On" : L"Second Monitor Dashboard: Off";
+                AppendMenuW(hMenu, MF_STRING, ID_TRAY_SETTINGS, L"Settings");
                 AppendMenuW(hMenu, modeFlags, ID_TRAY_TOGGLE_MODE, menuText.c_str());
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_INSIGHTS, L"Insights");
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_HISTORY, L"History");
@@ -289,6 +291,9 @@ void TrayIcon::WorkerState::ThreadFunc() {
                 switch (cmd) {
                 case ID_TRAY_EXIT:
                     self->PostToMainWindow(WM_CLOSE);
+                    break;
+                case ID_TRAY_SETTINGS:
+                    self->PostToMainWindow(WM_OPEN_SETTINGS);
                     break;
                 case ID_TRAY_TOGGLE_MODE:
                     self->PostToMainWindow(WM_TOGGLE_MODE);

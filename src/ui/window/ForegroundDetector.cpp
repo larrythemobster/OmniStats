@@ -1,12 +1,13 @@
 #include "ui/window/ForegroundDetector.hpp"
+#include "platform/KeyPressSimulator.hpp"
 
 namespace {
     HWND FindRocketLeagueWindow() {
-        HWND hwnd = FindWindowA("LaunchUnrealUWindowsClient", nullptr);
-        if (!hwnd) hwnd = FindWindowA(nullptr, "Rocket League (64-bit, DX11)");
-        if (!hwnd) hwnd = FindWindowA(nullptr, "Rocket League (32-bit, DX11)");
-        if (!hwnd) hwnd = FindWindowA(nullptr, "Rocket League");
-        return hwnd;
+        if (HWND hwnd = FindWindowA("LaunchUnrealUWindowsClient", nullptr); IsRocketLeagueWindow(hwnd)) return hwnd;
+        for (const char* title : {"Rocket League (64-bit, DX11)", "Rocket League (32-bit, DX11)", "Rocket League"}) {
+            if (HWND hwnd = FindWindowA(nullptr, title); IsRocketLeagueWindow(hwnd)) return hwnd;
+        }
+        return nullptr;
     }
 }
 
@@ -113,6 +114,8 @@ void ForegroundDetector::UpdateFromHwnd(HWND fg) {
     WideCharToMultiByte(CP_ACP, 0, wideTitle, -1, title, static_cast<int>(sizeof(title)), nullptr, nullptr);
 
     ForegroundKind kind = ClassifyForegroundWindow(className, title, isOverlay, isCachedRL);
+    if (kind == ForegroundKind::RocketLeague && !isCachedRL && !IsRocketLeagueWindow(fg))
+        kind = ForegroundKind::Other;
 
     bool rlUnavailable = !m_cachedRlHwnd || !IsWindow(m_cachedRlHwnd) || IsIconic(m_cachedRlHwnd);
     if (kind == ForegroundKind::RocketLeague) {

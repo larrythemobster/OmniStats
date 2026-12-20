@@ -12,7 +12,7 @@ int main(int argc, char* argv[]) {
     if (!AppShell::ProcessSetup::HandleCommandLine(argc, argv)) {
         return 0;
     }
-    if (!AppShell::ProcessSetup::EnsureSingleInstance()) {
+    if (!AppShell::ProcessSetup::EnsureSingleInstance(true)) {
         return 0;
     }
     AppShell::ProcessSetup processSetup;

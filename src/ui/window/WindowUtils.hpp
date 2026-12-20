@@ -1,6 +1,8 @@
 #pragma once
 #include <windows.h>
 
+inline constexpr wchar_t kOverlayWindowClass[] = L"OmniStats_Class";
+
 // Keep second-monitor mode large enough for the two-column dashboard to remain
 // usable. Values are logical (96-DPI) pixels and are scaled for the monitor.
 inline constexpr int kSecondMonitorMinWidthDp = 800;

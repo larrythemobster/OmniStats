@@ -263,13 +263,10 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     const float dpi = SanitizedScale(m_dpiScale);
     const float rmlScale = dpi * SanitizedUiScale(m_config.ui_scale);
 
-    // The legacy layout manager persisted explicit undersized dimensions after
-    // clamping them. Keep that compatibility so old/corrupt layouts repair
-    // themselves once instead of remaining invalid in Config forever. Stored
-    // geometry is design pixels, so the rendered minimum converts back first.
-    const float uiScale = SanitizedUiScale(m_config.ui_scale);
-    const float minWStored = minW / uiScale;
-    const float minHStored = minH / uiScale;
+    // Repair legacy undersized cards at baseline DPI. Moving to a denser display
+    // must not permanently enlarge the user's saved dimensions.
+    const float minWStored = minW / rmlScale;
+    const float minHStored = minH / rmlScale;
     const bool clampStoredWidth = !scaledLobby && container.w > 1.0f && container.w < minWStored;
     const bool clampStoredHeight = container.h > 1.0f && container.h < minHStored;
     if (clampStoredWidth || clampStoredHeight) {

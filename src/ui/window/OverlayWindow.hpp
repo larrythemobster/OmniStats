@@ -1,6 +1,8 @@
 #pragma once
 #include <windows.h>
 
+struct ConfigData;
+
 class OverlayWindow {
   public:
     OverlayWindow();
@@ -15,10 +17,10 @@ class OverlayWindow {
     void Destroy();
 
     void UpdateStyle(bool secondMonitorMode, bool showMenu, bool compositionEnabled);
-    void UpdatePosition(bool resetSecondMonitorPlacement = true);
+    void FollowGameWindow(HWND game, bool force = false);
+    void PositionDashboard(const ConfigData& config, bool resetPlacement);
     // Compact, centered, rounded app window used while first-run setup is open.
     void ApplySetupFrame(int width, int height, bool compositionEnabled);
-    RECT GetSecondaryMonitorRect() const;
     void SetDpiScale(float dpiScale) {
         m_dpiScale = dpiScale;
     }
@@ -32,6 +34,7 @@ class OverlayWindow {
 
   private:
     HWND m_hwnd = nullptr;
+    HMONITOR m_overlayMonitor = nullptr;
     WNDCLASSEXW m_wc = {};
     bool m_classRegistered = false;
     float m_dpiScale = 1.0f;

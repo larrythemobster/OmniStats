@@ -8,6 +8,8 @@
 #endif
 #include <windows.h>
 #include "network/api/AccountClient.hpp"
+#include "ui/window/TrayIcon.hpp"
+#include "ui/window/WindowUtils.hpp"
 #include "utils/LogRotation.hpp"
 #include "utils/ShutdownJoin.hpp"
 #include "utils/Storage.hpp"
@@ -15,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <curl/curl.h>
 #include <dbghelp.h>
 #include <exception>
@@ -59,6 +62,28 @@ namespace AppShell {
         wchar_t g_crashDumpPath[MAX_PATH] = {0};
         HANDLE g_fatalLogHandle = INVALID_HANDLE_VALUE;
         HANDLE g_singleInstanceMutex = NULL;
+        ScopedWinHandle g_windowReady;
+
+        void ActivateExistingInstance(HANDLE ready) {
+            if (ready && WaitForSingleObject(ready, 5000) != WAIT_OBJECT_0) return;
+            const HWND window = FindWindowW(kOverlayWindowClass, nullptr);
+            if (!window) return;
+
+            DWORD pid = 0;
+            GetWindowThreadProcessId(window, &pid);
+            ScopedWinHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+            if (!process) return;
+            // A window class alone is not proof of identity for a foreground grant.
+            constexpr DWORD capacity = 32768;
+            auto existing = std::make_unique_for_overwrite<wchar_t[]>(capacity);
+            auto current = std::make_unique_for_overwrite<wchar_t[]>(capacity);
+            DWORD existingLength = capacity, currentLength = capacity;
+            if (!QueryFullProcessImageNameW(process.get(), 0, existing.get(), &existingLength) ||
+                !QueryFullProcessImageNameW(GetCurrentProcess(), 0, current.get(), &currentLength) ||
+                _wcsicmp(current.get(), existing.get()) != 0) return;
+            AllowSetForegroundWindow(pid);
+            PostMessageW(window, WM_OPEN_SETTINGS, 0, 0);
+        }
 
         LONG WINAPI GlobalUnhandledExceptionFilter(struct _EXCEPTION_POINTERS* exceptionInfo) {
             if (g_crashDumpPath[0] == L'\0') return EXCEPTION_EXECUTE_HANDLER;
@@ -121,20 +146,25 @@ namespace AppShell {
         }
         return true;
     }
-    bool ProcessSetup::EnsureSingleInstance() {
-        if (g_singleInstanceMutex) {
-            return true;
-        }
-        HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\OmniStats_SingleInstance_Mutex");
-        const DWORD err = GetLastError();
-        if (!hMutex || err == ERROR_ALREADY_EXISTS || err == ERROR_ACCESS_DENIED) {
-            if (hMutex) {
-                CloseHandle(hMutex);
-            }
+    bool ProcessSetup::EnsureSingleInstance(bool activateExisting) {
+        if (g_singleInstanceMutex) return true;
+        // Create the readiness event before the mutex so a rapid second launch can wait for the HWND.
+        ScopedWinHandle ready(CreateEventW(nullptr, TRUE, FALSE, L"Local\\OmniStats_WindowReady"));
+        HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\OmniStats_SingleInstance_Mutex");
+        const DWORD error = GetLastError();
+        if (!mutex) return false;
+        if (error == ERROR_ALREADY_EXISTS) {
+            CloseHandle(mutex);
+            if (activateExisting) ActivateExistingInstance(ready.get());
             return false;
         }
-        g_singleInstanceMutex = hMutex;
+        g_windowReady = std::move(ready);
+        g_singleInstanceMutex = mutex;
         return true;
+    }
+
+    void ProcessSetup::NotifyWindowReady() {
+        if (g_windowReady) SetEvent(g_windowReady.get());
     }
 
     ProcessSetup::ProcessSetup() {
@@ -181,6 +211,7 @@ namespace AppShell {
 
     void ProcessSetup::ReleaseSingleInstance() {
         if (g_singleInstanceMutex) {
+            g_windowReady.reset();
             CloseHandle(g_singleInstanceMutex);
             g_singleInstanceMutex = NULL;
         }
