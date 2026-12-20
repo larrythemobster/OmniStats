@@ -1,12 +1,15 @@
 #include <gtest/gtest.h>
 
 #include "core/config/Config.hpp"
+#include "core/pro/EntitlementService.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
 #include "database/DatabaseManager.hpp"
+#include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/SummaryService.hpp"
 
+#include <ctime>
 #include <filesystem>
 #include <vector>
 
@@ -467,6 +470,129 @@ namespace {
         EXPECT_DOUBLE_EQ(snap.yours.at("kickoff_possession_won_rate"), 1.0 / 3.0);
         service.TickForTesting(kNow + 60);
         EXPECT_EQ(server.Count(OmniNet::Op::Benchmarks), 1u);
+    }
+
+    TEST(SummaryServiceTest, TargetCacheSeparatesPlaystyleRankAndPlaylist) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        SummaryService service(TempStore("targets.json"), nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(Match("playstyle"));
+        service.TickForTesting(kNow);
+        using State = RankBenchmark::State;
+        EXPECT_EQ(service.RequestTarget(11, "grand_champion")->state, State::Loading);
+        EXPECT_EQ(server.Count(OmniNet::Op::Benchmarks), 1u);
+        server.benchmarkBody = R"({"playlist":11,"rank_group":"grand_champion","matches":400,"published":true,
+            "metrics":{"zero_boost_share":{"p25":0.05,"p50":0.08,"p75":0.1},"slow_share":{"p25":0.15,"p75":0.3}}})";
+        service.TickForTesting(kNow);
+        ASSERT_EQ(server.Count(OmniNet::Op::Benchmarks), 2u);
+        EXPECT_EQ(server.requests.back().query.at("rank_group"), "grand_champion");
+        EXPECT_EQ(server.requests.back().query.at("install"), std::string(32, 'a'));
+        const auto gc = service.RequestTarget(11, "grand_champion");
+        ASSERT_EQ(gc->state, State::Ready);
+        EXPECT_EQ(gc->matches, 400);
+        EXPECT_DOUBLE_EQ(gc->metrics.at("zero_boost_share").p50, 0.08);
+        EXPECT_FALSE(gc->metrics.contains("slow_share"));
+        EXPECT_EQ(service.RequestTarget(13, "grand_champion")->state, State::Loading);
+        server.benchmarkBody = R"({"playlist":13,"rank_group":"grand_champion","published":false,"metrics":{}})";
+        service.TickForTesting(kNow + 1);
+        EXPECT_EQ(server.requests.back().query.at("playlist"), "13");
+        EXPECT_EQ(service.RequestTarget(13, "grand_champion")->state, State::Collecting);
+        EXPECT_EQ(service.RequestTarget(11, "ssl")->state, State::Loading);
+        server.benchmarkBody = R"({"playlist":11,"rank_group":"ssl","published":false,"metrics":{}})";
+        service.TickForTesting(kNow + 2);
+        EXPECT_EQ(service.RequestTarget(11, "ssl")->state, State::Collecting);
+        EXPECT_EQ(service.RequestTarget(11, "grand_champion")->state, State::Ready);
+        service.TickForTesting(kNow + 3);
+        EXPECT_EQ(server.Count(OmniNet::Op::Benchmarks), 4u);
+        const auto playstyle = service.Snapshot();
+        EXPECT_EQ(playstyle.rankGroup, "champion");
+        EXPECT_EQ(playstyle.matches, 900);
+        EXPECT_DOUBLE_EQ(playstyle.metrics.at("zero_boost_share").p50, 0.1);
+        EXPECT_DOUBLE_EQ(playstyle.yours.at("zero_boost_share"), 0.1);
+    }
+
+    TEST(SummaryServiceTest, TargetRefreshRespectsTtlAndBackoffWithoutAPlaystyleBucket) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        SummaryService service(TempStore("target-retry.json"), nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        using State = RankBenchmark::State;
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::Loading);
+        service.TickForTesting(kNow);
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::Ready);
+        const auto revision = service.TargetRevision();
+        server.benchmarkStatus = 503;
+        constexpr auto expiry = kNow + SummaryService::kBenchmarkTtlSeconds;
+        service.TickForTesting(expiry - 1);
+        EXPECT_EQ(service.TargetRevision(), revision);
+        service.TickForTesting(expiry);
+        const auto error = service.RequestTarget(11, "champion");
+        EXPECT_EQ(error->state, State::Error);
+        EXPECT_TRUE(error->metrics.empty());
+        EXPECT_GT(service.TargetRevision(), revision);
+        server.benchmarkStatus = 200;
+        service.TickForTesting(expiry + 60);
+        EXPECT_EQ(server.Count(OmniNet::Op::Benchmarks), 2u);
+        service.TickForTesting(expiry + 1800);
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::Ready);
+        EXPECT_EQ(service.Snapshot().state, State::None);
+    }
+
+    TEST(SummaryServiceTest, TargetAccessRequiresProOrRecentSharingAndRejectsWrongBucket) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(false);
+        SummaryService service(TempStore("target-access.json"), nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        using State = RankBenchmark::State;
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::NeedsSharing);
+        service.TickForTesting(kNow);
+        EXPECT_TRUE(server.requests.empty());
+        OptIn(true);
+        server.benchmarkStatus = 403;
+        service.TickForTesting(kNow + 1);
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::NeedsSharing);
+        server.benchmarkStatus = 200;
+        service.TickForTesting(kNow + 2);
+        EXPECT_EQ(server.requests.size(), 1u);
+        service.OnMatchSaved(Match("target-unlock"));
+        service.TickForTesting(kNow + 3);
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::Ready);
+        service.RequestTarget(11, "diamond");
+        service.TickForTesting(kNow + 4);
+        EXPECT_EQ(service.RequestTarget(11, "diamond")->state, State::Error);
+        OptIn(false);
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, State::NeedsSharing);
+        EXPECT_TRUE(service.RequestTarget(11, "champion")->metrics.empty());
+    }
+
+    TEST(SummaryServiceTest, ProTargetUsesBearerWithoutSharingOrSendingInstall) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(false);
+        Config::Update([](ConfigData& c) {
+            c.account_refresh_token = "refresh";
+            c.account_device_public_id = "device";
+        },
+                       false);
+        auto account = std::make_shared<AccountClient>();
+        account->SyncFromConfig();
+        account->SetClockForTests([] { return kNow; });
+        account->SetCachedAccessTokenForTests("access", kNow + 900);
+        auto entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
+        entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::Active, .checkedAtUnix = std::time(nullptr)});
+        SummaryService service(TempStore("target-pro.json"), account, entitlements, nullptr);
+        service.RequestTarget(11, "champion");
+        service.TickForTesting(kNow);
+        ASSERT_EQ(server.requests.size(), 1u);
+        EXPECT_EQ(server.requests.front().accessToken, "access");
+        EXPECT_FALSE(server.requests.front().query.contains("install"));
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, RankBenchmark::State::Ready);
+        entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::Inactive});
+        EXPECT_EQ(service.RequestTarget(11, "champion")->state, RankBenchmark::State::NeedsSharing);
     }
 
     TEST(SummaryServiceTest, SmallBucketsReportCollecting) {

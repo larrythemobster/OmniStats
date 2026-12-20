@@ -163,6 +163,14 @@ namespace {
         r.samples = std::format("{} together, {} without", p.wins + p.losses, p.withoutGames);
         if (p.lastPlayedUnix > 0) r.lastPlayed = "Last played " + Date(p.lastPlayedUnix, "%b %d, %Y");
         r.summary = p.summary;
+        r.playlistId = p.playlistId;
+        for (const auto& mate : p.teammates)
+            r.teammateIds.push_back(mate.primaryId);
+        if (p.together.mmrChange)
+            r.mmr = std::format("{:+.0f} MMR ({} game{})", *p.together.mmrChange, p.togetherSamples.changes,
+                                p.togetherSamples.changes == 1 ? "" : "s");
+        r.opponentNote = p.opponentNote;
+        r.focus = p.focus;
         return r;
     }
 
@@ -170,7 +178,25 @@ namespace {
         using M = ProEngine::Metrics;
         using S = ProEngine::PartySamples;
         std::vector<ProPartyMetric> rows;
-        rows.reserve(8);
+        rows.reserve(15);
+        if (p.together.mmrChange || p.without.mmrChange) {
+            const auto change = [](std::optional<float> value, int games) {
+                return value ? std::format("{:+.0f} ({} game{})", *value, games, games == 1 ? "" : "s") : std::string("-");
+            };
+            const int a = p.togetherSamples.changes, b = p.withoutSamples.changes;
+            rows.push_back({"Measured MMR change", change(p.together.mmrChange, a), p.delta.winRate ? change(p.without.mmrChange, b) : ""});
+            if (p.delta.mmrChange)
+                rows.push_back({"MMR per measured game", std::format("{:+.2f}", *p.together.mmrChange / a),
+                                std::format("{:+.2f}", *p.without.mmrChange / b), std::format("{:+.2f}", *p.delta.mmrChange)});
+        }
+        if (p.opponentMmr && p.withoutOpponentMmr)
+            rows.push_back({"Opponent MMR", std::format("{:.0f} ({} games)", *p.opponentMmr, p.togetherSamples.ratedOpponents),
+                            std::format("{:.0f} ({} games)", *p.withoutOpponentMmr, p.withoutSamples.ratedOpponents),
+                            std::format("{:+.0f}", *p.opponentMmr - *p.withoutOpponentMmr)});
+        if (p.adjustedWinRate && p.adjustedWithoutWinRate)
+            rows.push_back({"Adjusted win rate (100-MMR bands)", std::format("{:.1f}% ({} games)", *p.adjustedWinRate * 100, p.adjustedGames),
+                            std::format("{:.1f}% ({} games)", *p.adjustedWithoutWinRate * 100, p.adjustedWithoutGames),
+                            std::format("{:+.1f} pp", (*p.adjustedWinRate - *p.adjustedWithoutWinRate) * 100)});
         auto add = [&](const char* label, std::optional<float> M::* field, bool share, int S::* count = nullptr, bool kickoffs = false) {
             const auto value = [&](const M& metrics, const S& samples, int games) {
                 const auto v = metrics.*field;
@@ -331,16 +357,41 @@ void ProInsightsView::SetRoadmap(const ProEngine::RoadmapReport& report, int pla
             else if (report.toTarget)
                 m_roadmapStatus += std::format(" · At or above where {} starts ({})", report.targetRank, *report.targetMmr);
         }
-        if (report.targetTier > 0)
-            m_roadmapCommunity = std::format("Comparison with {} players: collecting data. It appears once enough players at that rank share match summaries.",
-                                             report.targetRank);
+        const auto group = RankLabel(report.rankGroup);
+        if (report.targetTier > 0) {
+            using State = RankBenchmark::State;
+            switch (report.community) {
+            case State::Ready:
+                m_roadmapCommunity = std::format("{} games at {} in the last 90 days. Some stats cover fewer games.", report.communityMatches, group);
+                break;
+            case State::Loading:
+                m_roadmapCommunity = "Loading the " + group + " comparison...";
+                break;
+            case State::Collecting:
+                m_roadmapCommunity = "Still collecting data for " + group + ". Comparisons appear once enough players share summaries.";
+                break;
+            case State::NeedsSharing:
+                m_roadmapCommunity = "Refresh your Pro status or share a match summary to see the " + group + " comparison.";
+                break;
+            case State::None:
+            case State::Error:
+                m_roadmapCommunity = "The rank comparison is unavailable. Your personal report still works.";
+                break;
+            }
+        }
         // Group starts from Silver I up to Supersonic Legend.
         for (int tier = 4; tier <= 22; tier += 3)
             if (tier > report.currentTier) m_roadmapTargets.push_back({std::to_string(tier), RankTiers::RankTierName(tier, -1)});
         if (report.savedTarget) m_roadmapTargets.push_back({"0", "Suggested"});
         m_roadmapTarget = std::to_string(report.targetTier);
-        for (const auto& f : report.focus)
-            m_roadmapFocus.push_back({f.metric, f.label, f.where, f.split, f.trend, f.recurring, f.practice});
+        for (const auto& f : report.focus) {
+            std::string comparison;
+            if (!f.comparison.empty())
+                comparison = group + " · " + f.comparison;
+            else if (report.community == RankBenchmark::State::Ready)
+                comparison = "No " + group + " comparison for this stat.";
+            m_roadmapFocus.push_back({f.metric, f.label, f.where, f.split, f.trend, f.recurring, f.practice, std::move(comparison)});
+        }
     }
     Dirty("roadmap_playlist");
     Dirty("roadmap_title");
@@ -453,6 +504,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("trend", &ProRoadmapRow::trend);
         s.RegisterMember("recurring", &ProRoadmapRow::recurring);
         s.RegisterMember("practice", &ProRoadmapRow::practice);
+        s.RegisterMember("comparison", &ProRoadmapRow::comparison);
     }
     c.RegisterArray<std::vector<ProRoadmapRow>>();
     if (auto s = c.RegisterStruct<ProCoachNote>()) {
@@ -475,6 +527,17 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("games", &ProTrendRow::games);
     }
     c.RegisterArray<std::vector<ProTrendRow>>();
+    c.RegisterArray<std::vector<std::string>>();
+    if (auto s = c.RegisterStruct<ProWeeklyRow>()) {
+        s.RegisterMember("playlist", &ProWeeklyRow::playlist);
+        s.RegisterMember("current", &ProWeeklyRow::current);
+        s.RegisterMember("previous", &ProWeeklyRow::previous);
+        s.RegisterMember("change", &ProWeeklyRow::change);
+        s.RegisterMember("tone", &ProWeeklyRow::tone);
+        s.RegisterMember("mmr", &ProWeeklyRow::mmr);
+        s.RegisterMember("previous_mmr", &ProWeeklyRow::previousMmr);
+    }
+    c.RegisterArray<std::vector<ProWeeklyRow>>();
     if (auto s = c.RegisterStruct<ProPartyMetric>()) {
         s.RegisterMember("label", &ProPartyMetric::label);
         s.RegisterMember("together", &ProPartyMetric::together);
@@ -494,6 +557,9 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("expanded", &ProPartyRow::expanded);
         s.RegisterMember("metrics", &ProPartyRow::metrics);
         s.RegisterMember("summary", &ProPartyRow::summary);
+        s.RegisterMember("mmr", &ProPartyRow::mmr);
+        s.RegisterMember("opponent_note", &ProPartyRow::opponentNote);
+        s.RegisterMember("focus", &ProPartyRow::focus);
         s.RegisterMember("tone", &ProPartyRow::tone);
     }
     c.RegisterArray<std::vector<ProPartyRow>>();
@@ -521,6 +587,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("compare_rows", &m_compareRows);
 
     m_overview.Bind(c);
+    m_fieldMaps.Bind(c);
     c.Bind("pro_mode", &m_modeName);
     c.Bind("pro_loading", &m_loading);
     c.Bind("pro_locked_message", &m_lockedMessage);
@@ -557,6 +624,15 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("pro_party_groups", &m_partyGroups);
     c.Bind("pro_party_sort", &m_partySort);
     c.Bind("pro_party_days", &m_partyDays);
+    c.Bind("pro_party_season", &m_partySeason);
+    c.Bind("weekly_rows", &m_weeklyRows);
+    c.Bind("weekly_games", &m_weeklyGames);
+    c.Bind("weekly_improvements", &m_trendsSource.weekly.improvements);
+    c.Bind("weekly_recurring", &m_trendsSource.weekly.recurring);
+    c.Bind("weekly_sessions", &m_trendsSource.weekly.savedSessions);
+    c.Bind("weekly_challenges", &m_trendsSource.weekly.challenges);
+    c.Bind("weekly_focus", &m_trendsSource.weekly.focus);
+    c.Bind("weekly_practice", &m_trendsSource.weekly.practice);
     c.Bind("pro_duo_empty", &m_duoEmpty);
     c.Bind("pro_wrapped_stats", &m_wrappedStats);
     c.Bind("pro_wrapped_findings", &m_wrappedFindings);
@@ -571,12 +647,14 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
 
 void ProInsightsView::Attach(Rml::DataModelHandle handle) {
     m_overview.Attach(handle);
+    m_fieldMaps.Attach(handle);
     m_handle = handle;
     m_bound = true;
 }
 
 void ProInsightsView::Detach() {
     m_overview.Attach({});
+    m_fieldMaps.Attach({});
     m_bound = false;
 }
 
@@ -595,6 +673,7 @@ bool ProInsightsView::SetMode(Mode mode) {
                                                                    : "hidden";
     m_lockedMessage.clear();
     m_loading = false;
+    m_fieldMaps.Reset(mode == Mode::Preview);
     SetChallenges(std::nullopt, {}, {}, "");
     SetRoadmap({}, -1);
     if (mode == Mode::Preview) {
@@ -697,6 +776,35 @@ void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
 void ProInsightsView::SetTrends(const ProEngine::ProTrendsReport& report) {
     m_overview.SetWeek(report.week);
     m_trendsSource = report;
+    const auto record = [](const ProEngine::WeekSummary& w) {
+        if (!w.winRate) return std::string("No games");
+        return std::format("{}W {}L · {:.1f}% of {} game{}", w.wins, w.matches - w.wins, *w.winRate * 100, w.matches, w.matches == 1 ? "" : "s");
+    };
+    const auto rating = [](const ProEngine::WeekSummary& w) {
+        if (!w.mmr) return std::string{};
+        if (!w.mmrChange) return std::format("{} MMR · 1 rating", *w.mmr);
+        return std::format("{} to {} MMR ({:+}) · {} ratings", *w.startMmr, *w.mmr, *w.mmrChange, w.ratings);
+    };
+    m_weeklyRows.clear();
+    m_weeklyGames = 0;
+    for (const auto& p : report.weekly.playlists) {
+        m_weeklyGames += p.current.matches;
+        auto& row = m_weeklyRows.emplace_back();
+        row.playlist = p.playlist;
+        row.current = record(p.current);
+        row.previous = record(p.previous);
+        row.mmr = rating(p.current);
+        row.previousMmr = rating(p.previous);
+        if (p.current.winRate && p.previous.winRate) {
+            const float change = (*p.current.winRate - *p.previous.winRate) * 100;
+            row.change = std::format("{:+.1f} pp", change);
+            row.tone = change > 0 ? 1 : change < 0 ? -1
+                                                   : 0;
+        }
+    }
+    for (const char* name : {"weekly_rows", "weekly_games", "weekly_improvements", "weekly_recurring", "weekly_sessions",
+                             "weekly_challenges", "weekly_focus", "weekly_practice"})
+        Dirty(name);
     m_trendPlaylists.clear();
     for (const auto& p : report.playlists)
         m_trendPlaylists.push_back({std::to_string(p.playlistId), p.playlist});
@@ -782,15 +890,33 @@ void ProInsightsView::ToggleParty(int index) {
     }
 }
 
+const ProPartyRow* ProInsightsView::PartyRow(int index) const {
+    for (const auto& group : m_partyGroups)
+        for (const auto& row : group.rows)
+            if (row.index == index) return &row;
+    return nullptr;
+}
+
+bool ProInsightsView::SelectPartySeason(const std::string& season) {
+    if (season == m_partySeason || (season != "this_season" && season != "last_season")) return false;
+    m_partySeason = season;
+    m_partyDays = 0;
+    Dirty("pro_party_days");
+    Dirty("pro_party_season");
+    return true;
+}
+
 bool ProInsightsView::SelectPartySort(const std::string& sort) {
-    if (sort == m_partySort || (sort != "games" && sort != "rate" && sort != "recent")) return false;
+    if (sort == m_partySort || (sort != "games" && sort != "rate" && sort != "recent" && sort != "mmr")) return false;
     m_partySort = sort;
     Dirty("pro_party_sort");
     return true;
 }
 
 bool ProInsightsView::SelectPartyDays(int days) {
-    if (days == m_partyDays || (days != 0 && days != 30 && days != 90)) return false;
+    if ((days == m_partyDays && m_partySeason.empty()) || (days != 0 && days != 30 && days != 90)) return false;
+    m_partySeason.clear();
+    Dirty("pro_party_season");
     m_partyDays = days;
     Dirty("pro_party_days");
     return true;

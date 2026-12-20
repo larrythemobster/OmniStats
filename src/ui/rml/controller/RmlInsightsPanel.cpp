@@ -15,6 +15,7 @@
 #include "core/pro/EntitlementService.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/api/RemoteConfig.hpp"
+#include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/SummaryService.hpp"
 #include "pro/ProInputs.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
@@ -46,6 +47,7 @@ struct RmlUiController::ProJobResult {
     std::vector<ProOption> coachPlaylists;
     int coachPlaylist = -1;
     ProEngine::ProTrendsReport trends;
+    std::optional<ProEngine::FieldMapsReport> fieldMaps;
     ProEngine::DuoReport duo;
     ProEngine::WrappedFull wrapped;
     std::map<int, std::string> playlistNames;
@@ -54,6 +56,15 @@ struct RmlUiController::ProJobResult {
     std::string challengeMessage;
     ProEngine::RoadmapReport roadmap;
     int roadmapPlaylist = -1;
+    bool targetOnly = false;
+    uint64_t targetRevision = 0;
+
+    void CompareTarget(const EntitlementSnapshot& entitlement, const std::shared_ptr<SummaryService>& summaries) {
+        if (!summaries || roadmap.locked || roadmap.targetTier == 0) return;
+        targetRevision = summaries->TargetRevision();
+        const auto benchmark = summaries->RequestTarget(roadmapPlaylist, MatchSummary::RankGroup(roadmap.targetRank));
+        ProEngine::CompareRoadmap(entitlement, roadmap, *benchmark);
+    }
 };
 
 void RmlUiController::ApplyProResult(ProJobResult& result) {
@@ -65,7 +76,6 @@ void RmlUiController::ApplyProResult(ProJobResult& result) {
     pro.SetDuo(result.duo, result.playlistNames);
     pro.SetWrapped(result.wrapped, result.playlistNames);
     pro.SetChallenges(result.challenge, result.pastChallenges, result.playlistNames, result.challengeMessage);
-    pro.SetRoadmap(result.roadmap, result.roadmapPlaylist);
 }
 
 void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) {
@@ -103,6 +113,7 @@ void RmlUiController::RefreshPro(bool force) {
         m_proChallengeCommand.reset();
         force = true;
         m_proKey.clear();
+        m_proMapsKey.clear();
         m_renderDirty = true;
     }
     if (mode == ProInsightsView::Mode::Hidden && m_insights.model.CurrentTab() == InsightsView::Tab::Coach)
@@ -125,25 +136,70 @@ void RmlUiController::RefreshPro(bool force) {
         return account + "|" + std::to_string(m_lastInsightsRevision) + "|" + std::to_string(entitlement.checkedAtUnix) + "|" +
                std::to_string(session.id) + "|" + std::to_string(session.startedAtUnix) + "|" + std::to_string(session.endedAtUnix) +
                "|" + std::to_string(session.Games()) + "|" + std::to_string(selected) + "|" + std::to_string(season) + "|" +
-               pro.PartySort() + "|" + std::to_string(partyDays) + "|" + std::to_string(m_proChallengeRevision) + "|" +
+               pro.PartySort() + "|" + std::to_string(partyDays) + "|" + pro.PartySeason() + "|" + std::to_string(m_proChallengeRevision) + "|" +
                std::to_string(roadmapSelected);
     };
     const bool active = mode == ProInsightsView::Mode::Pro && m_dbManager && !account.empty();
     if (!active && !m_proJob.valid()) return;
     const std::string key = active ? reportKey(playlist, roadmapPlaylist) : "";
+    auto& maps = pro.FieldMaps();
+    const bool showMaps = active && pro.Overview().Page() == "maps";
+    const std::string mapsKey = showMaps ? account + "|maps|" + std::to_string(m_lastInsightsRevision) + "|" +
+                                               std::to_string(entitlement.checkedAtUnix) + "|" + std::to_string(maps.Playlist()) +
+                                               "|" + std::to_string(maps.Days()) + "|" + std::to_string(std::time(nullptr) / 3600)
+                                         : "";
     if (m_proJob.valid()) {
         if (m_proJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         const auto result = m_proJob.get();
         pro.SetLoading(false);
         m_renderDirty = true;
-        if (active && result && result->key == key && m_proKey == key) {
-            ApplyProResult(*result);
-            m_proKey = reportKey(result->coachPlaylist, result->roadmapPlaylist);
-            return;
+        if (result && result->fieldMaps) {
+            if (showMaps && result->key == mapsKey) {
+                maps.SetReport(*result->fieldMaps);
+                m_proMapsKey = mapsKey;
+                pro.SetLockedMessage(result->fieldMaps->locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
+            }
+        } else if (active && result && result->key == key && m_proKey == key) {
+            if (!result->targetOnly) {
+                ApplyProResult(*result);
+                m_proKey = reportKey(result->coachPlaylist, result->roadmapPlaylist);
+            }
+            m_proTargetRevision = result->targetRevision;
+            m_proRoadmap = std::move(result->roadmap);
+            pro.SetRoadmap(m_proRoadmap, result->roadmapPlaylist);
+            if (!showMaps) return;
+        } else {
+            force = true;
         }
-        force = true;
     }
-    if (!active || (!force && key == m_proKey)) return;
+    if (!active) return;
+    if (showMaps && !m_proChallengeCommand && !m_proRankGoal) {
+        if (mapsKey == m_proMapsKey) return;
+        pro.SetLoading(true);
+        m_renderDirty = true;
+        m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, id = maps.Playlist(), days = maps.Days(), mapsKey] {
+            auto out = std::make_shared<ProJobResult>();
+            out->key = mapsKey;
+            out->fieldMaps = ProEngine::BuildFieldMaps(entitlement, ProInputs::FieldMaps(*db, account, id, days));
+            return out;
+        });
+        return;
+    }
+    if (!force && key == m_proKey) {
+        if (m_proRoadmap.targetTier > 0 && m_state->summaries && m_proTargetRevision != m_state->summaries->TargetRevision()) {
+            m_proJob = std::async(std::launch::async, [key, entitlement, summaries = m_state->summaries, roadmapPlaylist,
+                                                       roadmap = std::move(m_proRoadmap)]() mutable {
+                auto out = std::make_shared<ProJobResult>();
+                out->key = key;
+                out->targetOnly = true;
+                out->roadmapPlaylist = roadmapPlaylist;
+                out->roadmap = std::move(roadmap);
+                out->CompareTarget(entitlement, summaries);
+                return out;
+            });
+        }
+        return;
+    }
     m_proKey = key;
     pro.SetLoading(true);
     pro.SetCoach({.locked = false});
@@ -151,10 +207,12 @@ void RmlUiController::RefreshPro(bool force) {
     ProEngine::DuoOptions partyOptions;
     if (pro.PartySort() == "rate") partyOptions.sort = ProEngine::DuoOptions::Sort::WinRate;
     if (pro.PartySort() == "recent") partyOptions.sort = ProEngine::DuoOptions::Sort::Recent;
+    if (pro.PartySort() == "mmr") partyOptions.sort = ProEngine::DuoOptions::Sort::Mmr;
     if (partyDays) partyOptions.sinceUnix = std::time(nullptr) - partyDays * 86400;
     SessionRecap selection{.endedAtUnix = session.endedAtUnix, .id = session.id, .account = session.account, .startedAtUnix = session.startedAtUnix, .matchGuids = session.matchGuids};
     m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), playlist, season, partyOptions, key,
-                                               command = std::exchange(m_proChallengeCommand, std::nullopt), roadmapPlaylist,
+                                               partySeason = pro.PartySeason(),
+                                               command = std::exchange(m_proChallengeCommand, std::nullopt), roadmapPlaylist, summaries = m_state->summaries,
                                                rankGoal = std::exchange(m_proRankGoal, std::nullopt)] {
         auto out = std::make_shared<ProJobResult>();
         out->key = key;
@@ -173,11 +231,17 @@ void RmlUiController::RefreshPro(bool force) {
         for (const auto& m : history.matches)
             out->playlistNames[m.row.playlistId] = m.row.playlist;
         history.options = partyOptions;
-        out->duo = ProEngine::BuildDuo(entitlement, history);
+        if (!partySeason.empty()) history.options.season = history.currentSeason - (partySeason == "last_season" ? 1 : 0);
+        if (!partySeason.empty() && history.options.season <= 0)
+            out->duo = {.locked = false, .emptyReason = "Season dates unavailable. Choose a date range instead."};
+        else
+            out->duo = ProEngine::BuildDuo(entitlement, history);
         const int mainPlaylist = ProInputs::DefaultRoadmapPlaylist(history.matches);
         out->roadmapPlaylist = roadmapPlaylist >= 0 ? roadmapPlaylist : mainPlaylist;
         out->roadmap = ProEngine::BuildRoadmap(entitlement, ProInputs::Roadmap(*db, account, out->roadmapPlaylist, history.matches));
+        out->CompareTarget(entitlement, summaries);
         ProEngine::TrendsInput trends{account, std::move(history.matches), mainPlaylist, std::time(nullptr)};
+        ProInputs::LoadWeeklyHistory(*db, trends);
         out->trends = ProEngine::BuildTrends(entitlement, trends);
         auto coach = ProInputs::Coach(std::move(trends), session, playlist);
         for (const int id : coach.playlists)
@@ -529,13 +593,36 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
             RefreshPro(true);
             m_renderDirty = true;
         }
+    } else if (action == "field-playlist" || action == "field-days") {
+        auto& pro = m_insights.model.Pro();
+        if (pro.GetMode() != ProInsightsView::Mode::Pro || pro.Overview().Page() != "maps") return true;
+        auto& maps = pro.FieldMaps();
+        const int id = action == "field-playlist" ? std::atoi(Attribute(target, "data-playlist").c_str()) : maps.Playlist();
+        const int days = action == "field-days" ? std::atoi(Attribute(target, "data-days").c_str()) : maps.Days();
+        if (maps.Select(id, days)) RefreshPro(false);
     } else if (action == "pro-party-toggle") {
         m_insights.model.Pro().ToggleParty(std::atoi(Attribute(target, "data-index").c_str()));
         m_renderDirty = true;
-    } else if (action == "pro-party-sort" || action == "pro-party-days") {
+    } else if (action == "pro-party-history") {
+        const auto& pro = m_insights.model.Pro();
+        if (pro.GetMode() != ProInsightsView::Mode::Pro || m_insightsAccount != EffectivePrimaryId()) return true;
+        const auto* row = pro.PartyRow(std::atoi(Attribute(target, "data-index").c_str()));
+        if (!row || row->teammateIds.empty()) return true;
+        auto& view = m_history.model;
+        view.CloseDetail();
+        view.ClearFilters();
+        view.SetAccount(m_insightsAccount);
+        view.SetLineup(row->names, row->teammateIds, row->playlistId);
+        if (!pro.PartySeason().empty()) view.SetDateFilter(pro.PartySeason());
+        if (pro.PartyDays()) view.SetDateFilter(std::to_string(pro.PartyDays()) + "d");
+        if (m_proPanel.IsVisible()) HideProPanel();
+        if (m_insights.IsVisible()) HideInsights();
+        ShowHistory();
+    } else if (action == "pro-party-sort" || action == "pro-party-days" || action == "pro-party-season") {
         auto& pro = m_insights.model.Pro();
-        const bool changed = action == "pro-party-sort" ? pro.SelectPartySort(Attribute(target, "data-sort"))
-                                                        : pro.SelectPartyDays(std::atoi(Attribute(target, "data-days").c_str()));
+        const bool changed = action == "pro-party-sort"     ? pro.SelectPartySort(Attribute(target, "data-sort"))
+                             : action == "pro-party-season" ? pro.SelectPartySeason(Attribute(target, "data-season"))
+                                                            : pro.SelectPartyDays(std::atoi(Attribute(target, "data-days").c_str()));
         if (changed) {
             m_proKey.clear();
             pro.SetDuo({.locked = false}, {});

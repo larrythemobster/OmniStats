@@ -75,10 +75,12 @@
             <button class="tab-button pill" data-for="t : roadmap_targets" data-action="roadmap-target" data-attr-data-tier="t.id" data-class-active="roadmap_target == t.id">{{t.label}}</button>
         </div>
         <div class="label roadmap-status">{{roadmap_status}}</div>
-        <div class="label">These are gaps between your own wins and losses, not a promotion checklist.</div>
+        <div class="label">These gaps come from your wins and losses. They aren't a promotion checklist.</div>
+        <div class="label roadmap-community" data-if="roadmap_community != ''">{{roadmap_community}}</div>
         <div class="coach-finding" data-for="f : roadmap_focus">
             <div class="coach-headline"><span class="coach-kind">Focus</span> {{f.label}}</div>
             <div class="label">{{f.where}} {{f.split}}</div>
+            <div class="label roadmap-comparison" data-if="f.comparison != ''">{{f.comparison}}</div>
             <div class="label" data-if="f.trend != ''">{{f.trend}}</div>
             <div class="coach-recurring" data-if="f.recurring != ''">{{f.recurring}}</div>
             <div class="coach-practice" data-if="f.practice != ''"><span class="coach-practice-label">PRACTICE</span> {{f.practice}}</div>
@@ -88,7 +90,6 @@
             </div>
         </div>
         <div class="label roadmap-empty" data-if="roadmap_focus.size == 0 && roadmap_empty != ''">{{roadmap_empty}}</div>
-        <div class="label roadmap-community" data-if="roadmap_community != ''">{{roadmap_community}}</div>
     </div>
     <div data-if="pro_page == '' || pro_page == 'challenges'">
         <div class="coach-section-title challenge-past" data-if="challenge_past.size > 0">Past challenges</div>

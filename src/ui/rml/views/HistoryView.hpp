@@ -199,6 +199,7 @@ class HistoryView {
     }
 
     void SetWithPlayer(const std::string& player);
+    void SetLineup(const std::string& names, const std::vector<std::string>& teammateIds, int playlistId);
     const Rml::String& WithPlayer() const {
         return m_withPlayer;
     }
@@ -288,6 +289,8 @@ class HistoryView {
     Rml::String m_dateFilter = "all";
     Rml::String m_sortFilter = "newest";
     Rml::String m_withPlayer;
+    std::vector<std::string> m_teammateIds;
+    int m_lineupPlaylistId = -1;
     Rml::String m_againstPlayer;
     Rml::String m_arenaFilter;
     Rml::String m_nameSearch;

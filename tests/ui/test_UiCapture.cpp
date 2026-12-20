@@ -2,6 +2,7 @@
 #include "../LiveMatchStoreTestAccess.hpp"
 #include "../database/TempDirectory.hpp"
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include "database/DatabaseManager.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "database/repository/SessionRepository.hpp"
+#include "database/sqlite/Statement.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "utils/Storage.hpp"
@@ -969,9 +971,18 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             OmniNet::SetTransportForTesting({});
         }
     } clearTransport;
-    OmniNet::SetTransportForTesting([](const OmniNet::Request&) {
+    OmniNet::SetTransportForTesting([](const OmniNet::Request& request) {
         OmniNet::Response res;
         res.status = 200;
+        if (request.op == OmniNet::Op::Benchmarks && request.query.at("rank_group") == "grand_champion") {
+            res.body = R"({"playlist":11,"rank_group":"grand_champion","matches":34,"installs":6,"published":false,"metrics":{}})";
+            return res;
+        }
+        if (request.op == OmniNet::Op::Benchmarks && request.query.at("rank_group") == "ssl") {
+            res.body = R"({"playlist":11,"rank_group":"ssl","matches":645,"installs":59,"published":true,"metrics":{
+                "zero_boost_share":{"p5":0.03,"p10":0.04,"p25":0.06,"p50":0.09,"p75":0.12,"p90":0.15,"p95":0.18}}})";
+            return res;
+        }
         res.body = R"({"playlist":11,"rank_group":"champion","matches":4200,"installs":310,"published":true,"metrics":{
             "zero_boost_share":{"p5":0.04,"p10":0.05,"p25":0.07,"p50":0.1,"p75":0.13,"p90":0.17,"p95":0.2},
             "supersonic_share":{"p5":0.06,"p10":0.08,"p25":0.11,"p50":0.14,"p75":0.18,"p90":0.22,"p95":0.25},
@@ -1061,7 +1072,36 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                 UPDATE MatchAnalytics SET data=replace(data,'"zeroBoostSeconds":42','"zeroBoostSeconds":36') WHERE match_id>200;
                 UPDATE MatchAnalytics SET data=replace(data,'"zeroBoostSeconds":36','"zeroBoostSeconds":54') WHERE match_id%2=0;
                 UPDATE ProChallenges SET started_at=unixepoch('now')-26*3600-1800 WHERE id=2;
+                UPDATE ProChallenges SET started_at=unixepoch('now')-42*3600, ended_at=unixepoch('now')-36*3600 WHERE id=1;
+                INSERT INTO ProCoachingReports(account,playlist_id,first_match_id,last_match_at,session_matches,baseline_matches,saved_at)
+                    SELECT 'Steam|capture_self',11,id,unixepoch(timestamp)+4*3600,5,24,unixepoch(timestamp)+4*3600 FROM Matches WHERE id IN (201,206);
+                INSERT INTO ProCoachingFindings(account,playlist_id,first_match_id,finding_id,kind,severity,value,baseline,sample_matches,baseline_matches)
+                    SELECT account,playlist_id,first_match_id,'own_third',1,2,48,35,5,24 FROM ProCoachingReports;
+                INSERT INTO ProCoachingFindings(account,playlist_id,first_match_id,finding_id,kind,severity,value,baseline,sample_matches,baseline_matches)
+                    VALUES ('Steam|capture_self',11,206,'zero_boost',2,2,12,17,5,24);
+                INSERT INTO MatchPlayers(match_id,primary_id,name,team,mmr,is_opponent)
+                    SELECT id,'Steam|opponent1','Alex',1,CASE WHEN id BETWEEN 201 AND 211 THEN 1270 ELSE 1210 END,1 FROM Matches;
+                INSERT INTO MatchPlayers(match_id,primary_id,name,team,mmr,is_opponent)
+                    SELECT id,'Steam|opponent2','Cam',1,CASE WHEN id BETWEEN 201 AND 211 THEN 1290 ELSE 1230 END,1 FROM Matches;
             )");
+            for (int win : {0, 1}) {
+                auto field = CaptureBoostMapAnalytics(account);
+                for (int i = 0; i < 24; ++i) {
+                    const float x = static_cast<float>(((i * 5) % 7 - 3) * 1000);
+                    const float y = static_cast<float>((i % 11 - 5) * 800 + (win ? 1000 : 0));
+                    field.hits.push_back({static_cast<float>(i * 10), account, 0, {x, y}});
+                }
+                if (win) std::reverse(field.players.front().padsTaken.begin(), field.players.front().padsTaken.end());
+                database::sqlite::Statement addMaps(conn, R"(
+                    UPDATE MatchAnalytics SET data=json_set(data,
+                        '$.hits',json_extract(?1,'$.hits'),'$.hitPlayers',json_extract(?1,'$.hitPlayers'),
+                        '$.boostPads',json_extract(?1,'$.boostPads'),'$.players[0].padsTaken',json_extract(?1,'$.players[0].padsTaken'))
+                    WHERE match_id BETWEEN 201 AND 218 AND match_id%2=?2;
+                )");
+                addMaps.Bind(1, MatchAnalyticsToJson(field).dump());
+                addMaps.Bind(2, win);
+                addMaps.Execute();
+            }
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
                 match.sessionTotals.wins = 2;
                 match.sessionTotals.losses = 3;
@@ -1071,6 +1111,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             });
         }
     }
+    state->summaries->Start();
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
     controller.Update(config, false);
@@ -1140,6 +1181,22 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
         }
         capture("overview");
+        click(".pro-overview [data-page='weekly']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .weekly-row") != nullptr; }));
+        const auto weekly = find("#pro-body .weekly-report")->GetInnerRML();
+        EXPECT_NE(weekly.find(entitlement.IsPro() ? "1211 to 1230" : "1230 to 1262"), std::string::npos);
+        EXPECT_NE(weekly.find("saved sessions"), std::string::npos);
+        EXPECT_NE(weekly.find("Met the target"), std::string::npos);
+        auto* heading = find(".weekly-header .weekly-delta");
+        auto* delta = find(".weekly-row .weekly-delta");
+        ASSERT_NE(heading, nullptr);
+        ASSERT_NE(delta, nullptr);
+        EXPECT_NEAR(heading->GetAbsoluteOffset(Rml::BoxArea::Border).x, delta->GetAbsoluteOffset(Rml::BoxArea::Border).x, 1.0f);
+        if (!entitlement.IsPro()) ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
+        capture("weekly");
+        click(".pro-window [data-page='overview']");
         click(".pro-overview [data-action='pro-open-trends']");
         ASSERT_NE(find("#pro-body [data-action='pro-trend-metric']"), nullptr);
         click(".pro-window [data-page='challenges']");
@@ -1151,11 +1208,61 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         click(".pro-window [data-page='roadmap']");
         ASSERT_NE(find("#pro-body .roadmap"), nullptr);
         EXPECT_EQ(find("#pro-body [data-action='roadmap-target']") != nullptr, entitlement.IsPro());
+        if (entitlement.IsPro()) {
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* community = find("#pro-body .roadmap-community");
+                return community && community->GetInnerRML().find("collecting data for Grand Champion") != std::string::npos;
+            }));
+        } else {
+            ASSERT_NE(find("#pro-body .roadmap-comparison"), nullptr);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
+        capture("roadmap");
         click(".pro-window [data-page='duo']");
         click("#pro-body [data-action='pro-party-toggle']");
         ASSERT_NE(find("#pro-body .party-details"), nullptr);
+        EXPECT_EQ(find("#pro-body [data-action='pro-party-history']") != nullptr, entitlement.IsPro());
+        EXPECT_NE(find("#pro-body .party-details")->GetInnerRML().find("Opponent MMR"), std::string::npos);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
+        capture("duo-expanded");
+        if (entitlement.IsPro()) {
+            click("#pro-body [data-action='pro-party-history']");
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(".history-row[data-match-id='211']") != nullptr; }));
+            EXPECT_EQ(find(".history-row[data-match-id='212']"), nullptr);
+            click("[data-action='history-close']");
+            click("[data-action='pro-open']");
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-overview") != nullptr; }));
+        }
         click(".pro-window [data-page='season']");
         ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .pro-stat") != nullptr; }));
+        click(".pro-window [data-page='maps']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .field-cell") && find("#pro-body .boost-pad"); }));
+        EXPECT_EQ(find("#pro-body [data-action='field-playlist']") != nullptr, entitlement.IsPro());
+        EXPECT_EQ(find("#pro-body [data-action='field-days']") != nullptr, entitlement.IsPro());
+        if (!entitlement.IsPro()) ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
+        capture("field-maps");
+        if (entitlement.IsPro()) {
+            const auto maps = find("#pro-body .field-results")->GetInnerRML();
+            EXPECT_NE(maps.find("9 of 10 with pad data"), std::string::npos);
+            EXPECT_NE(maps.find("216 touches"), std::string::npos);
+            auto* pad = find("#pro-body .boost-pad.big");
+            ASSERT_NE(pad, nullptr);
+            const auto center = pad->GetAbsoluteOffset() + pad->GetBox().GetSize() * 0.5f;
+            EXPECT_TRUE(pad->GetParentNode()->IsPointWithinElement(center));
+            context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+            ASSERT_NE(find("#pro-body .pitch-tooltip"), nullptr);
+            capture("field-maps-pad");
+            context->ProcessMouseMove(0, 0, 0);
+            click("#pro-body [data-action='field-days'][data-days='90']");
+            ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body [data-days='90'].active") && find("#pro-body .field-cell"); }));
+            click("#pro-body [data-action='field-playlist'][data-playlist='10']");
+            ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .field-empty") != nullptr; }));
+            EXPECT_EQ(find("#pro-body .boost-pad"), nullptr);
+        }
         if (!entitlement.IsPro()) {
             click(".pro-window [data-page='overview']");
             state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::SignedOut, .offerEnabled = true});
@@ -1181,6 +1288,13 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             EXPECT_EQ(empty.find("6 of 10 games"), std::string::npos);
             EXPECT_NE(empty.find("No 2v2 games in the last 7 days."), std::string::npos);
             capture("empty");
+            click(".pro-window [data-page='weekly']");
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(".weekly-report .pro-empty") != nullptr; }));
+            EXPECT_EQ(find(".weekly-report .weekly-row"), nullptr);
+            EXPECT_EQ(find(".weekly-report")->GetInnerRML().find("1211"), std::string::npos);
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            controller.Update(config, false);
+            capture("weekly-empty");
             click("[data-action='pro-close']");
             EXPECT_EQ(find(".pro-window"), nullptr);
             click("[data-action='insights-open']");
@@ -1235,6 +1349,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         ASSERT_NE(roadmap, nullptr);
         EXPECT_NE(roadmap->GetInnerRML().find("Road to Grand Champion I"), std::string::npos);
         EXPECT_NE(roadmap->GetInnerRML().find("Preview with sample data"), std::string::npos);
+        EXPECT_NE(roadmap->GetInnerRML().find("Grand Champion · Median: 10%"), std::string::npos);
         for (const char* action : {"[data-action='roadmap-target']", "[data-action='roadmap-playlist']", "[data-action='challenge-start']"}) {
             auto* button = roadmap->QuerySelector(action);
             EXPECT_TRUE(!button || !button->IsVisible(true)) << action;
@@ -1285,9 +1400,12 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* roadmap = find(".roadmap");
             return roadmap && roadmap->GetInnerRML().find("Road to Grand Champion I") != std::string::npos &&
-                   roadmap->GetInnerRML().find("Champion I Div IV · 1190 MMR") != std::string::npos;
+                   roadmap->GetInnerRML().find("Champion I Div IV · 1190 MMR") != std::string::npos &&
+                   roadmap->GetInnerRML().find("collecting data for Grand Champion") != std::string::npos;
         }));
         showSection(".roadmap");
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
         capture("roadmap-collecting");
         conn.Execute(R"(
             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<39)
@@ -1306,14 +1424,21 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             auto* roadmap = find(".roadmap");
             return roadmap && roadmap->GetInnerRML().find("Road to Supersonic Legend") != std::string::npos &&
                    roadmap->GetInnerRML().find("Time on zero boost") != std::string::npos &&
+                   roadmap->GetInnerRML().find("Supersonic Legend · Median: 9%") != std::string::npos &&
+                   roadmap->GetInnerRML().find("645 games at Supersonic Legend") != std::string::npos &&
+                   roadmap->GetInnerRML().find("over 40 games") != std::string::npos &&
                    find("[data-action='roadmap-target'][data-tier='0']") != nullptr;
         }));
         showSection(".roadmap");
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
         capture("roadmap-focus");
         find("[data-action='roadmap-target'][data-tier='0']")->DispatchEvent("click", {});
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* roadmap = find(".roadmap");
             return roadmap && roadmap->GetInnerRML().find("Road to Grand Champion I") != std::string::npos &&
+                   roadmap->GetInnerRML().find("collecting data for Grand Champion") != std::string::npos &&
+                   roadmap->GetInnerRML().find("Median: 9%") == std::string::npos &&
                    find("[data-action='roadmap-target'][data-tier='0']") == nullptr;
         }));
     }

@@ -728,7 +728,9 @@ namespace database::repository {
             sql += analysis ? R"(CASE WHEN me.team IN (0,1) AND p.team IN (0,1) THEN p.team<>me.team
                                       ELSE COALESCE(p.is_opponent,0)<>COALESCE(me.is_opponent,0) END)"
                             : "p.is_opponent";
-            sql += R"(, r.rating_key, r.pre_state, r.pre_mmr, r.pre_evidence_json
+            sql += ", ";
+            sql += analysis ? kJoinedRatingColumns : "r.rating_key, r.pre_state, r.pre_mmr, r.pre_evidence_json";
+            sql += R"(
                 FROM Matches m
                 JOIN MatchPlayers p ON p.match_id = m.id
                 LEFT JOIN MatchRatingAttributions r ON r.player_row_id = p.id AND m.rating_generation IS NOT NULL
@@ -783,10 +785,20 @@ namespace database::repository {
             }
             int mmr = 0;
             if (!native) {
+                if (window && stmt.Get<bool>(9) && !stmt.Get<bool>(7)) continue;
                 mmr = stmt.Get<int>(8);
-            } else if (!key.empty()) {
-                if (stmt.Get<std::string>(11) == key) {
-                    const auto pre = MatchRatingAttributions::ReadPre(stmt, 12);
+            } else if (!key.empty() && stmt.Get<std::string>(11) == key) {
+                if (window && stmt.Get<bool>(7)) {
+                    // Gap trends use the roster lookup; Pro tracks observed account boundaries instead.
+                    const auto row = MatchRatingAttributions::ReadJoined(stmt, 11);
+                    if (!row) continue;
+                    if (row->post.state == RatingSideState::Observed)
+                        mmr = *row->post.mmr;
+                    else if (row->pre.state == RatingSideState::Observed)
+                        mmr = *row->pre.mmr;
+                    if (const auto delta = MatchRatingDelta(*row); delta && !delta->estimated) ctx.measuredChange = delta->value;
+                } else {
+                    const auto pre = MatchRatingAttributions::ReadPre(stmt, window ? 17 : 12);
                     if (pre && pre->evidence) {
                         const auto& evidence = *pre->evidence;
                         if (evidence.rosterReceivedAtMs) {
@@ -1014,7 +1026,9 @@ namespace database::repository {
         (void)addParam(query.account); // ?1
 
         std::string whereSql;
-        if (query.playlistLabel.has_value() && !query.playlistLabel->empty()) {
+        if (query.lineupPlaylistId >= 0) {
+            whereSql += " AND m.playlist_id = ?" + std::to_string(addParam(query.lineupPlaylistId));
+        } else if (query.playlistLabel.has_value() && !query.playlistLabel->empty()) {
             const std::string lower = ToLowerAscii(*query.playlistLabel);
             if (lower != "all") {
                 if (lower == "extra" || lower == "extras") {
@@ -1077,6 +1091,16 @@ namespace database::repository {
             const int pLike = addParam(EscapeLikePattern(query.arena));
             whereSql += " AND (LOWER(m.arena) = LOWER(?" + std::to_string(pExact) +
                         ") OR m.arena LIKE ?" + std::to_string(pLike) + " ESCAPE '\\')";
+        }
+
+        if (!query.teammateIds.empty()) {
+            whereSql += " AND m.win IS NOT NULL";
+            for (const auto& id : query.teammateIds) {
+                whereSql += " AND EXISTS (SELECT 1 FROM MatchPlayers wp WHERE wp.match_id=m.id AND wp.primary_id=?" +
+                            std::to_string(addParam(id)) +
+                            " AND CASE WHEN me.team IN (0,1) AND wp.team IN (0,1) THEN wp.team=me.team"
+                            " ELSE COALESCE(wp.is_opponent,0)=COALESCE(me.is_opponent,0) END)";
+            }
         }
 
         if (!query.withPlayer.empty()) {
@@ -1360,7 +1384,7 @@ namespace database::repository {
         if (primaryId.empty() || !db.IsOpen()) return rows;
         // Player totals retain hit counts. The per-hit coordinates dominate long histories.
         static const std::string sql = std::string(kAnalyticsColumns) +
-                                       "CASE WHEN json_valid(ma.data) THEN json_remove(ma.data, '$.hits') END, me.is_opponent" +
+                                       "CASE WHEN ?5 THEN ma.data WHEN json_valid(ma.data) THEN json_remove(ma.data, '$.hits') END, me.is_opponent" +
                                        kAnalyticsTables + kAnalysisFilter + R"(
             AND me.id = (SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1)
             ORDER BY m.timestamp, m.id;
@@ -1368,6 +1392,7 @@ namespace database::repository {
         sqlite::Statement stmt(db, sql);
         stmt.Bind(1, primaryId);
         BindWindow(stmt, window);
+        stmt.Bind(5, window.includeHits ? 1 : 0);
         while (stmt.Step()) {
             auto row = ReadAnalyticsRow(stmt);
             if (stmt.Get<bool>(28)) {

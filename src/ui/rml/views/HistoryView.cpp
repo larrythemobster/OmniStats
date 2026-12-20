@@ -12,6 +12,7 @@
 
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/MatchStory.hpp"
+#include "core/game/PlaylistMetadata.hpp"
 #include "core/config/Config.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RatingCellFormat.hpp"
@@ -562,6 +563,8 @@ void HistoryView::Reset() {
     m_seasons.clear();
     m_sortFilter = "newest";
     m_withPlayer.clear();
+    m_teammateIds.clear();
+    m_lineupPlaylistId = -1;
     m_againstPlayer.clear();
     m_arenaFilter.clear();
     m_nameSearch.clear();
@@ -603,11 +606,13 @@ void HistoryView::Dirty(const char* name) {
 void HistoryView::SetAccount(const std::string& account) {
     if (m_account == account) return;
     m_account = account;
+    if (!m_teammateIds.empty()) ClearFilters();
     SetPage({}, 0);
     CloseDetail();
 }
 
 void HistoryView::SetPlaylistFilter(const std::string& playlist) {
+    m_lineupPlaylistId = -1;
     m_playlistFilter = playlist;
     Dirty("playlist_filter");
 }
@@ -639,8 +644,18 @@ void HistoryView::SetSortFilter(const std::string& sort) {
 }
 
 void HistoryView::SetWithPlayer(const std::string& player) {
+    if (player != m_withPlayer) m_teammateIds.clear();
     m_withPlayer = player;
     Dirty("with_player");
+}
+
+void HistoryView::SetLineup(const std::string& names, const std::vector<std::string>& teammateIds, int playlistId) {
+    SetWithPlayer(names);
+    m_teammateIds = teammateIds;
+    const auto mode = PlaylistMetadata::StorageMode(playlistId);
+    SetPlaylistFilter(PlaylistMetadata::IsCasual(playlistId) ? "Casual" : mode == "2v2" || mode == "3v3" ? mode
+                                                                                                         : "Extra");
+    m_lineupPlaylistId = playlistId;
 }
 
 void HistoryView::SetAgainstPlayer(const std::string& player) {
@@ -664,6 +679,8 @@ void HistoryView::ClearFilters() {
     m_dateFilter = "all";
     m_sortFilter = "newest";
     m_withPlayer.clear();
+    m_teammateIds.clear();
+    m_lineupPlaylistId = -1;
     m_againstPlayer.clear();
     m_arenaFilter.clear();
     m_nameSearch.clear();
@@ -734,7 +751,11 @@ MatchQuery HistoryView::BuildQuery(int offset, int limit, int64_t nowUnix) const
         q.sort = MatchQuery::Newest;
     }
 
-    q.withPlayer = m_withPlayer;
+    if (m_teammateIds.empty())
+        q.withPlayer = m_withPlayer;
+    else
+        q.teammateIds = m_teammateIds;
+    q.lineupPlaylistId = m_lineupPlaylistId;
     q.againstPlayer = m_againstPlayer;
     q.arena = m_arenaFilter;
     q.nameSearch = m_nameSearch;

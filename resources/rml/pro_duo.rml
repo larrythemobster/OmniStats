@@ -6,10 +6,15 @@
         <button class="tab-button pill" data-action="pro-party-sort" data-sort="games" data-class-active="pro_party_sort == 'games'">Games</button>
         <button class="tab-button pill" data-action="pro-party-sort" data-sort="rate" data-class-active="pro_party_sort == 'rate'">Win rate</button>
         <button class="tab-button pill" data-action="pro-party-sort" data-sort="recent" data-class-active="pro_party_sort == 'recent'">Last played</button>
-        <div class="grow"></div>
+        <button class="tab-button pill" data-action="pro-party-sort" data-sort="mmr" data-class-active="pro_party_sort == 'mmr'">MMR change</button>
+    </div>
+    <div class="row gap-sm party-filters" data-if="pro_mode == 'pro'">
+        <span class="label">Period</span>
         <button class="tab-button pill" data-action="pro-party-days" data-days="30" data-class-active="pro_party_days == 30">30 days</button>
         <button class="tab-button pill" data-action="pro-party-days" data-days="90" data-class-active="pro_party_days == 90">90 days</button>
-        <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0">All time</button>
+        <button class="tab-button pill" data-action="pro-party-season" data-season="this_season" data-class-active="pro_party_season == 'this_season'">This season</button>
+        <button class="tab-button pill" data-action="pro-party-season" data-season="last_season" data-class-active="pro_party_season == 'last_season'">Last season</button>
+        <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0 && pro_party_season == ''">All time</button>
     </div>
     <div class="muted pro-empty" data-if="pro_loading && pro_mode == 'pro'">Analyzing your games...</div>
     <div class="label party-key" data-if="pro_party_groups[0].rows.size > 0 || pro_party_groups[1].rows.size > 0">Difference = win rate together minus win rate without this lineup, in percentage points (pp).</div>
@@ -26,6 +31,7 @@
                 <div class="party-name">
                     <span class="value">You + {{p.names}}</span><span class="label party-playlist">{{p.playlist}}</span>
                     <div class="label party-summary">{{p.samples}}<span class="party-playlist">{{p.last_played}}</span></div>
+                    <div class="label party-summary" data-if="p.mmr != ''">{{p.mmr}}</div>
                 </div>
                 <div class="party-cell mono">{{p.record}}</div>
                 <div class="party-cell value mono">{{p.rate}}</div>
@@ -34,7 +40,12 @@
                 <button class="ghost compact party-action" data-action="pro-party-toggle" data-attr-data-index="p.index">{{p.expanded ? 'Hide stats' : 'Show stats'}}</button>
             </div>
             <div class="party-details" data-if="p.expanded">
-                <div class="party-note">{{p.summary}}</div>
+                <div class="row gap-sm">
+                    <div class="party-note grow">{{p.summary}}</div>
+                    <button class="ghost compact" data-if="pro_mode == 'pro'" data-action="pro-party-history" data-attr-data-index="p.index">Open shared matches</button>
+                </div>
+                <div class="pro-note" data-if="p.opponent_note != ''">{{p.opponent_note}}</div>
+                <div class="pro-note" data-if="p.focus != ''"><span class="value">Practice together</span>{{p.focus}}</div>
                 <div class="party-row header">
                     <div class="party-name">Metric</div>
                     <div class="party-cell">Together</div>

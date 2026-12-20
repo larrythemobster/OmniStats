@@ -38,8 +38,8 @@ namespace {
         std::string nonce;
     };
 
-    SummaryService::Percentiles ParsePercentiles(const nlohmann::json& j) {
-        SummaryService::Percentiles p;
+    RankBenchmark::Percentiles ParsePercentiles(const nlohmann::json& j) {
+        RankBenchmark::Percentiles p;
         p.p5 = j.value("p5", 0.0);
         p.p10 = j.value("p10", 0.0);
         p.p25 = j.value("p25", 0.0);
@@ -48,6 +48,50 @@ namespace {
         p.p90 = j.value("p90", 0.0);
         p.p95 = j.value("p95", 0.0);
         return p;
+    }
+
+    struct TargetAccess {
+        bool pro, sharing;
+        std::string install, device;
+        bool operator==(const TargetAccess&) const = default;
+    };
+
+    using TargetKey = std::pair<int, std::string>;
+    struct TargetEntry {
+        std::shared_ptr<const RankBenchmark> snapshot;
+        int64_t nextFetch = 0;
+    };
+
+    int64_t ReadTarget(const OmniNet::Response& response, RankBenchmark& out) {
+        using State = RankBenchmark::State;
+        out.state = State::Error;
+        if (response.transportError != 0) return kErrorRetry;
+        if (response.status == 403) {
+            out.state = State::NeedsSharing;
+            return kMinBackoff * 10;
+        }
+        if (response.status == 404) return kDisabledRetry;
+        if (response.status != 200) return kErrorRetry;
+        const auto j = nlohmann::json::parse(response.body, nullptr, false);
+        if (!j.is_object() || !j.contains("playlist") || j["playlist"] != out.playlist ||
+            !j.contains("rank_group") || j["rank_group"] != out.rankGroup || !j.contains("published") || !j["published"].is_boolean())
+            return kErrorRetry;
+        if (!j["published"].get<bool>()) {
+            out.state = State::Collecting;
+            return SummaryService::kBenchmarkTtlSeconds;
+        }
+        if (!j.contains("matches") || !j["matches"].is_number_integer() || j["matches"] <= 0 ||
+            !j.contains("metrics") || !j["metrics"].is_object())
+            return kErrorRetry;
+        out.matches = j["matches"].get<int>();
+        for (const auto& [name, value] : j["metrics"].items()) {
+            if (!value.is_object() || !value.contains("p25") || !value.contains("p50") || !value.contains("p75")) continue;
+            if (std::ranges::any_of(value, [](const auto& v) { return !v.is_number(); })) continue;
+            const auto p = ParsePercentiles(value);
+            if (p.p25 <= p.p50 && p.p50 <= p.p75) out.metrics.emplace(name, p);
+        }
+        out.state = out.metrics.empty() ? State::Collecting : State::Ready;
+        return SummaryService::kBenchmarkTtlSeconds;
     }
 }
 
@@ -73,6 +117,10 @@ struct SummaryService::State {
     int64_t nextBenchmark = 0;
     std::string benchmarkKey;
     Benchmarks benchmarks;
+    std::map<TargetKey, TargetEntry> targets;
+    TargetKey target{-1, {}};
+    TargetAccess targetAccess{};
+    std::atomic<uint64_t> targetRevision{0};
 
     void Load() {
         std::ifstream in(file, std::ios::binary);
@@ -184,8 +232,71 @@ struct SummaryService::State {
             sent.insert(match.at("mid").get_ref<const std::string&>());
         std::erase_if(queue, [&](const Queued& q) { return sent.contains(q.summary.at("mid").get_ref<const std::string&>()); });
         backoff = 0;
-        if (response.status == 200 && benchmarks.state == Benchmarks::State::NeedsSharing) nextBenchmark = 0;
+        if (response.status == 200) {
+            if (benchmarks.state == Benchmarks::State::NeedsSharing) nextBenchmark = 0;
+            for (auto& [key, entry] : targets)
+                if (entry.snapshot->state == RankBenchmark::State::NeedsSharing) entry.nextFetch = 0;
+        }
         SaveLocked();
+    }
+
+    OmniNet::Response Download(const ConfigData& config, int playlist, const std::string& rank) {
+        OmniNet::Request request;
+        request.op = OmniNet::Op::Benchmarks;
+        request.query["playlist"] = std::to_string(playlist);
+        request.query["rank_group"] = rank;
+        if (config.optin_summaries && config.optin_install_id.size() == 32) request.query["install"] = config.optin_install_id;
+        request.shouldAbort = [this] { return stop.load(); };
+        if (account && account->IsSignedIn(config)) {
+            auto auth = account->SendAuthenticated(request, AccountClient::AuthenticatedRequestPolicy::Benchmarks);
+            if (!auth.missingCredentials && !auth.signedOut) return std::move(auth.response);
+        }
+        return OmniNet::Send(request);
+    }
+
+    TargetAccess Access(const ConfigData& config) const {
+        return {entitlements && entitlements->Snapshot().IsPro(), config.optin_summaries,
+                config.optin_install_id, config.account_device_public_id};
+    }
+
+    TargetEntry& SelectTargetLocked(const TargetKey& key, const TargetAccess& access) {
+        if (targetAccess != access) {
+            targets.clear();
+            targetAccess = access;
+        }
+        auto& entry = targets[key];
+        if (!entry.snapshot) {
+            auto snapshot = std::make_shared<RankBenchmark>();
+            snapshot->playlist = key.first;
+            snapshot->rankGroup = key.second;
+            snapshot->state = access.pro || access.sharing ? RankBenchmark::State::Loading : RankBenchmark::State::NeedsSharing;
+            entry.snapshot = std::move(snapshot);
+        }
+        return entry;
+    }
+
+    void FetchTarget(const ConfigData& config, int64_t now) {
+        const auto access = Access(config);
+        std::unique_lock lock(mutex);
+        if (target.first < 0 || stop) return;
+        const auto key = target;
+        const bool changed = access != targetAccess;
+        auto& entry = SelectTargetLocked(key, access);
+        if (!access.pro && !access.sharing) {
+            if (changed) ++targetRevision;
+            return;
+        }
+        if (now < entry.nextFetch) return;
+        lock.unlock();
+        auto snapshot = std::make_shared<RankBenchmark>();
+        snapshot->playlist = key.first;
+        snapshot->rankGroup = key.second;
+        const auto response = OmniNet::Available() ? Download(config, key.first, key.second) : OmniNet::Response{};
+        const auto delay = std::max<int64_t>(ReadTarget(response, *snapshot), response.retryAfterSeconds);
+        lock.lock();
+        if (access != targetAccess || stop) return;
+        targets[key] = {std::move(snapshot), now + delay};
+        if (key == target) ++targetRevision;
     }
 
     void FetchBenchmarks(const ConfigData& config, int64_t now) {
@@ -212,19 +323,7 @@ struct SummaryService::State {
             benchmarkKey = key;
             if (benchmarks.state != Benchmarks::State::Ready) benchmarks.state = Benchmarks::State::Loading;
         }
-        OmniNet::Request request;
-        request.op = OmniNet::Op::Benchmarks;
-        request.query["playlist"] = std::to_string(playlist);
-        request.query["rank_group"] = rank;
-        if (config.optin_summaries && config.optin_install_id.size() == 32) request.query["install"] = config.optin_install_id;
-        request.shouldAbort = [this] { return stop.load(); };
-        OmniNet::Response response;
-        if (account && account->IsSignedIn(config)) {
-            const auto auth = account->SendAuthenticated(request, AccountClient::AuthenticatedRequestPolicy::Benchmarks);
-            response = auth.missingCredentials || auth.signedOut ? OmniNet::Send(request) : auth.response;
-        } else {
-            response = OmniNet::Send(request);
-        }
+        const auto response = Download(config, playlist, rank);
         std::lock_guard lock(mutex);
         nextBenchmark = now + kBenchmarkTtlSeconds;
         if (response.transportError == 0 && response.status == 200) {
@@ -273,10 +372,12 @@ struct SummaryService::State {
             });
             config = Config::Read();
         }
-        if (!OmniNet::Available()) return;
-        if (Config::HasCurrentConsent(config)) UploadPrompts(now);
-        if (config.optin_summaries) Upload(config, now);
-        FetchBenchmarks(config, now);
+        if (OmniNet::Available()) {
+            if (Config::HasCurrentConsent(config)) UploadPrompts(now);
+            if (config.optin_summaries) Upload(config, now);
+            FetchBenchmarks(config, now);
+        }
+        FetchTarget(config, now);
     }
 
     void Run() {
@@ -402,6 +503,22 @@ SummaryService::Benchmarks SummaryService::Snapshot() const {
     if (const auto it = m_state->recent.find(m_state->bucketPlaylist); it != m_state->recent.end())
         out.yours = Averages(std::vector<nlohmann::json>(it->second.begin(), it->second.end()), &out.samples);
     return out;
+}
+
+std::shared_ptr<const RankBenchmark> SummaryService::RequestTarget(int playlist, std::string rankGroup) {
+    const auto access = m_state->Access(Config::Read());
+    std::lock_guard lock(m_state->mutex);
+    m_state->target = {playlist, std::move(rankGroup)};
+    const auto& entry = m_state->SelectTargetLocked(m_state->target, access);
+    if ((access.pro || access.sharing) && m_state->clock() >= entry.nextFetch) {
+        m_state->wake = true;
+        m_state->cv.notify_one();
+    }
+    return entry.snapshot;
+}
+
+uint64_t SummaryService::TargetRevision() const {
+    return m_state->targetRevision.load();
 }
 
 size_t SummaryService::PendingForTesting() const {

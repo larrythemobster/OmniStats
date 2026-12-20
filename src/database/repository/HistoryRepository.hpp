@@ -19,6 +19,7 @@ namespace database::repository {
         int64_t startUnix = 0;
         int64_t endExclusive = INT64_MAX;
         int playlistId = -1;
+        bool includeHits = false;
     };
 
     class HistoryRepository {

@@ -29,12 +29,16 @@ namespace {
     constexpr int kSavedReports = 30;
     constexpr int64_t kRoadmapSeconds = 90 * 86400;
 
-    std::vector<ProEngine::Match> History(Connection& db, const std::string& account, const AnalyticsWindow& window) {
+    std::vector<ProEngine::Match> History(Connection& db, const std::string& account, const AnalyticsWindow& window,
+                                          int* currentSeason = nullptr) {
+        const SeasonCalendar calendar(SeasonRepository::GetSeasons(db));
+        if (currentSeason) {
+            if (const auto current = calendar.Current(std::time(nullptr))) *currentSeason = current->season.season;
+        }
         auto rows = HistoryRepository::GetAnalysisHistory(db, account, window);
         if (rows.empty()) return {};
         std::vector<MatchMmrContext> ratings;
         HistoryRepository::GetMatchMmrContext(db, account, ratings, &window);
-        const SeasonCalendar calendar(SeasonRepository::GetSeasons(db));
         Statement roster(db, R"(
             SELECT m.id, m.session_id, p.primary_id, p.name, m.match_guid
             FROM Matches m
@@ -145,6 +149,13 @@ ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const S
             input.earlier.push_back(std::move(m));
     }
     return input;
+}
+
+void ProInputs::LoadWeeklyHistory(DatabaseManager& db, ProEngine::TrendsInput& input) {
+    auto read = db.ReadConnection();
+    const auto since = input.nowUnix - ProEngine::WeekSeconds;
+    input.weekly.saved = ProProgressRepository::ListCoachingReports(read.Get(), input.primaryId, -1, INT_MAX, since);
+    input.weekly.challenges = ProProgressRepository::ListChallenges(read.Get(), input.primaryId, INT_MAX, since);
 }
 
 void ProInputs::LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& input) {
@@ -290,9 +301,17 @@ ProEngine::TrendsInput ProInputs::Trends(DatabaseManager& db, const std::string&
     return {primaryId, History(read.Get(), primaryId, {})};
 }
 
+ProEngine::FieldMapsInput ProInputs::FieldMaps(DatabaseManager& db, const std::string& primaryId, int playlistId, int days) {
+    const int64_t now = std::time(nullptr);
+    auto read = db.ReadConnection();
+    return {primaryId, playlistId, days, now,
+            HistoryRepository::GetAnalysisHistory(read.Get(), primaryId, {now - days * 86400LL, now + 1, playlistId, true})};
+}
+
 ProEngine::DuoInput ProInputs::Duo(DatabaseManager& db, const std::string& primaryId) {
     auto read = db.ReadConnection();
-    ProEngine::DuoInput input{primaryId, History(read.Get(), primaryId, {})};
+    ProEngine::DuoInput input{primaryId};
+    input.matches = History(read.Get(), primaryId, {}, &input.currentSeason);
     HistoryRepository::GetPeopleRecords(read.Get(), primaryId, input.people);
     return input;
 }

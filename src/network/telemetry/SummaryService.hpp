@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/game/RankBenchmark.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
@@ -21,24 +23,9 @@ struct MatchSaveSnapshot;
 // Keeps recent opt-in match summaries, uploads them when the player opted in, and fetches rank benchmarks.
 class SummaryService {
   public:
-    struct Percentiles {
-        double p5 = 0, p10 = 0, p25 = 0, p50 = 0, p75 = 0, p90 = 0, p95 = 0;
-    };
-    struct Benchmarks {
-        enum class State { None,
-                           Loading,
-                           Ready,
-                           Collecting,
-                           NeedsSharing,
-                           Error };
-        State state = State::None;
-        int playlist = -1;
-        std::string rankGroup;
-        std::map<std::string, Percentiles> metrics;
-        // The player's own recent averages for the same metric keys.
+    struct Benchmarks : RankBenchmark {
         std::map<std::string, double> yours;
         std::map<std::string, int> samples;
-        int matches = 0;
     };
 
     static constexpr size_t kMaxQueue = 500;
@@ -63,6 +50,9 @@ class SummaryService {
     // The server currently accepts shared summaries, so asking players to share makes sense.
     bool AcceptingShares() const;
     Benchmarks Snapshot() const;
+    // Selects the target for background refresh and returns its current snapshot.
+    std::shared_ptr<const RankBenchmark> RequestTarget(int playlist, std::string rankGroup);
+    uint64_t TargetRevision() const;
     size_t PendingForTesting() const;
     // Runs one worker pass synchronously.
     void TickForTesting(int64_t nowUnix);

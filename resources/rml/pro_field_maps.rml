@@ -1,0 +1,62 @@
+<template name="pro_field_maps">
+<head></head>
+<body>
+    <div class="row wrap gap-sm field-head">
+        <div class="pro-heading grow">Field maps</div>
+        <div class="label" data-if="pro_mode == 'preview'">2v2 · Last 30 days</div>
+        <div class="row gap-sm" data-if="pro_mode == 'pro'">
+            <button class="tab-button pill" data-action="field-playlist" data-playlist="10" data-class-active="field_playlist == 10">1v1</button>
+            <button class="tab-button pill" data-action="field-playlist" data-playlist="11" data-class-active="field_playlist == 11">2v2</button>
+            <button class="tab-button pill" data-action="field-playlist" data-playlist="13" data-class-active="field_playlist == 13">3v3</button>
+        </div>
+        <div class="row gap-sm field-days" data-if="pro_mode == 'pro'">
+            <button class="tab-button pill" data-action="field-days" data-days="30" data-class-active="field_days == 30">30 days</button>
+            <button class="tab-button pill" data-action="field-days" data-days="90" data-class-active="field_days == 90">90 days</button>
+        </div>
+    </div>
+    <div class="muted pro-empty field-empty" data-if="field_columns.size == 0 && pro_locked_message == ''">No ranked games in this range. Try another playlist or date range.</div>
+    <div data-if="field_columns.size > 0">
+        <div class="field-takeaway">{{field_takeaway}}</div>
+        <div class="row wrap field-results">
+            <div class="field-column" data-for="side : field_columns">
+                <div class="pro-heading" data-class-win="side.won" data-class-loss="!side.won">{{side.title}}</div>
+                <div class="row field-pair">
+                    <div class="field-chart">
+                        <div class="value">Your touches</div>
+                        <div class="pitch-container field-grid" data-if="side.cells.size > 0">
+                            <div class="field-cell mono" data-for="cell : side.cells" data-style-left="cell.left" data-style-top="cell.top" data-style-background-color="cell.color">{{cell.share}}</div>
+                        </div>
+                        <div class="field-missing label" data-if="side.cells.size == 0"><span>No recorded touches</span></div>
+                        <div class="label">{{side.touch_sample}}</div>
+                    </div>
+                    <div class="field-chart">
+                        <div class="value">Boost pickups</div>
+                        <div class="pitch-container" data-if="side.pads.size > 0">
+                            <div class="pitch-halfway-line"></div>
+                            <div class="pitch-center-circle"></div>
+                            <div class="pitch-goal-box top"></div>
+                            <div class="pitch-goal-box bottom"></div>
+                            <div data-for="pad : side.pads" data-style-left="pad.left" data-style-top="pad.top" data-attr-class="pad.style">
+                                <div class="boost-pad-core"></div>
+                                <div data-attr-class="pad.tooltip">
+                                    <div class="pitch-tooltip-title">{{pad.rate}}</div>
+                                    <div class="label">{{pad.sample}}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="field-missing label" data-if="side.pads.size == 0"><span>No pad data from saved replays</span></div>
+                        <div class="label">{{side.pad_sample}}</div>
+                    </div>
+                </div>
+                <div class="field-stats" data-if="side.cells.size > 0">
+                    <div class="row"><span class="label grow">Touches in their half</span><span class="mono">{{side.attack}}</span></div>
+                    <div class="row"><span class="label grow">On the halfway line</span><span class="mono">{{side.middle}}</span></div>
+                    <div class="row"><span class="label grow">Touches in your half</span><span class="mono">{{side.own}}</span></div>
+                </div>
+                <div class="field-stats row"><span class="label grow">Team possession</span><span class="mono">{{side.possession}}</span></div>
+            </div>
+        </div>
+        <div class="field-key label">Your goal is at the bottom. Brighter pads mean more pickups per game. Hover over a pad for its rate.</div>
+    </div>
+</body>
+</template>

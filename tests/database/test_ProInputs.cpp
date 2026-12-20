@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "database/DatabaseManager.hpp"
+#include "database/repository/MatchRatingAttributions.hpp"
 #include "database/repository/ProProgressRepository.hpp"
 #include "pro/ProInputs.hpp"
 
@@ -44,6 +45,27 @@ namespace {
             )");
         }
     };
+
+    TEST_F(ProInputsTest, FieldMapsLoadLocationsOnlyForTheSelectedAccountPlaylistAndWindow) {
+        database::sqlite::Connection(db.GetRawDb(), false).Execute(R"(
+            UPDATE Matches SET timestamp=datetime('now','-1 day');
+            UPDATE Matches SET timestamp=datetime('now','-45 days') WHERE id IN (1,2);
+            UPDATE MatchAnalytics SET data='{"v":1,"hitPlayers":["Steam|hero"],"hits":[[12,0,0,-3000,4100,50,75]],
+                "boostPads":[[0,-4240,0]],"players":[{"id":"Steam|hero","padsTaken":[4]}]}' WHERE match_id=5;
+        )");
+        const auto maps = ProInputs::FieldMaps(db, account, 11, 30);
+        ASSERT_EQ(maps.matches.size(), 2u);
+        EXPECT_EQ(maps.matches[0].matchId, 4);
+        EXPECT_TRUE(maps.matches[0].win);
+        ASSERT_TRUE(maps.matches[1].analytics);
+        const auto& analytics = *maps.matches[1].analytics;
+        ASSERT_EQ(analytics.hits.size(), 1u);
+        EXPECT_EQ(analytics.hits.front().playerId, account);
+        EXPECT_EQ(analytics.hits.front().location.x, -3000);
+        ASSERT_NE(analytics.FindPlayer(account), nullptr);
+        EXPECT_EQ(analytics.FindPlayer(account)->padsTaken, std::vector<int>{4});
+        EXPECT_EQ(ProInputs::FieldMaps(db, account, 11, 90).matches.size(), 4u);
+    }
 
     TEST_F(ProInputsTest, SessionAndBaselineUseConfirmedSamePlaylistMatchesInOrder) {
         const SessionRecap recap{.id = 7, .account = account, .startedAtUnix = 1700000000};
@@ -128,6 +150,48 @@ namespace {
         });
         ASSERT_NE(mate, duo.people.end());
         EXPECT_EQ(mate->GamesWith(), 3);
+    }
+
+    TEST_F(ProInputsTest, UsesOnlyCoveredObservedChangesForTheAccountAndPlaylist) {
+        using namespace database::repository;
+        database::sqlite::Connection connection(db.GetRawDb(), false);
+        connection.Execute(R"(
+            UPDATE Matches SET rating_generation='test',rating_owner='Steam|hero',rating_order=id WHERE id IN (4,5);
+            UPDATE MatchPlayers SET mmr_estimated=1 WHERE match_id=2;
+        )");
+        MatchRatingAttributions ratings(connection);
+        MatchRatingAttribution measured{
+            .ratingKey = "2v2", .segment = "test", .ordinal = 1, .coverage = RatingCoverage::Covered, .pre = {RatingSideState::Observed, 1240, RatingEvidence{"Tracker", 140000, 20, "2v2", 140000, 140000}}, .post = {RatingSideState::Observed, 1250, RatingEvidence{"Tracker", 155000, 21, "2v2", 150000, 150000}}};
+        ratings.Insert(4, measured);
+        measured.ordinal = 2;
+        measured.pre = {RatingSideState::Estimated, 1260};
+        measured.post = {RatingSideState::Estimated, 1270};
+        ratings.Insert(5, measured);
+        const auto history = ProInputs::Duo(db, account);
+        ASSERT_EQ(history.matches.size(), 6u);
+        EXPECT_FALSE(history.matches[0].mmr.measuredChange);
+        EXPECT_TRUE(history.matches[1].mmr.mmrEstimated);
+        EXPECT_EQ(history.matches[3].mmr.myMmr, 1250);
+        EXPECT_EQ(history.matches[3].mmr.measuredChange, 10);
+        EXPECT_FALSE(history.matches[4].mmr.measuredChange);
+        EXPECT_EQ(history.matches[4].mmr.myMmr, 0);
+    }
+
+    TEST_F(ProInputsTest, SharedHistoryRequiresEveryTeammateOnTheAccountsTeam) {
+        std::vector<MatchRow> rows;
+        int total = 0;
+        MatchQuery query{.account = account, .teammateIds = {"Steam|mate"}, .lineupPlaylistId = 11};
+        db.QueryMatches(query, rows, total);
+        ASSERT_EQ(total, 2);
+        EXPECT_EQ(rows.back().matchId, 4);
+        query.teammateIds.push_back("Steam|enemy");
+        db.QueryMatches(query, rows, total);
+        EXPECT_EQ(total, 0);
+        query.lineupPlaylistId = 13;
+        query.teammateIds.back() = "Steam|third";
+        db.QueryMatches(query, rows, total);
+        ASSERT_EQ(total, 1);
+        EXPECT_EQ(rows.front().matchId, 6);
     }
 
     TEST_F(ProInputsTest, TrendsRetainPriorSeasonsAndWrappedUsesOnlyRequestedSeason) {

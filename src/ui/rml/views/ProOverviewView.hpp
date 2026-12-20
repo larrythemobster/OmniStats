@@ -14,6 +14,9 @@ class ProOverviewView {
         m_handle = handle;
     }
     void SetPage(const std::string& page);
+    const Rml::String& Page() const {
+        return m_page;
+    }
     bool SetAccount(const EntitlementSnapshot& entitlement, int64_t now);
     void SetWeek(const ProEngine::WeekSummary& week);
     void SetRoadmap(const ProEngine::RoadmapReport& roadmap, int playlistId);

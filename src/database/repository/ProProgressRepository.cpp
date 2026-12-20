@@ -93,17 +93,19 @@ namespace database::repository {
     }
 
     std::vector<ProProgress::CoachingReport> ProProgressRepository::ListCoachingReports(sqlite::Connection& db, const std::string& account,
-                                                                                        int playlistId, int limit) {
+                                                                                        int playlistId, int limit, int64_t sinceUnix) {
         std::vector<ProProgress::CoachingReport> out;
         if (!db.IsOpen() || limit <= 0) return out;
         try {
             sqlite::Statement reports(db, R"(
-                SELECT first_match_id,last_match_at,session_matches,baseline_matches,saved_at FROM ProCoachingReports
-                WHERE account=?1 AND playlist_id=?2 ORDER BY last_match_at DESC, first_match_id DESC LIMIT ?3;
+                SELECT first_match_id,last_match_at,session_matches,baseline_matches,saved_at,playlist_id FROM ProCoachingReports
+                WHERE account=?1 AND (?2<0 OR playlist_id=?2) AND last_match_at>=?4
+                ORDER BY last_match_at DESC, first_match_id DESC LIMIT ?3;
             )");
             reports.Bind(1, account);
             reports.Bind(2, playlistId);
             reports.Bind(3, limit);
+            reports.Bind(4, sinceUnix);
             sqlite::Statement findings(db, R"(
                 SELECT finding_id,kind,severity,value,baseline,sample_matches,baseline_matches,practice FROM ProCoachingFindings
                 WHERE account=?1 AND playlist_id=?2 AND first_match_id=?3 ORDER BY rowid;
@@ -111,7 +113,7 @@ namespace database::repository {
             while (reports.Step()) {
                 auto& r = out.emplace_back();
                 r.account = account;
-                r.playlistId = playlistId;
+                r.playlistId = reports.Get<int>(5);
                 r.firstMatchId = reports.Get<int64_t>(0);
                 r.lastMatchAtUnix = reports.Get<int64_t>(1);
                 r.sessionMatches = reports.Get<int>(2);
@@ -119,7 +121,7 @@ namespace database::repository {
                 r.savedAtUnix = reports.Get<int64_t>(4);
                 findings.Reset();
                 findings.Bind(1, account);
-                findings.Bind(2, playlistId);
+                findings.Bind(2, r.playlistId);
                 findings.Bind(3, r.firstMatchId);
                 while (findings.Step())
                     r.findings.push_back({findings.Get<std::string>(0), findings.Get<int>(1), findings.Get<int>(2), findings.Get<float>(3),
@@ -170,14 +172,17 @@ namespace database::repository {
         return std::nullopt;
     }
 
-    std::vector<Challenge> ProProgressRepository::ListChallenges(sqlite::Connection& db, const std::string& account, int limit) {
+    std::vector<Challenge> ProProgressRepository::ListChallenges(sqlite::Connection& db, const std::string& account, int limit,
+                                                                 int64_t endedSince) {
         std::vector<Challenge> out;
         if (!db.IsOpen() || limit <= 0) return out;
         try {
             sqlite::Statement stmt(db, std::string("SELECT ") + kChallengeColumns +
-                                           " FROM ProChallenges WHERE account=?1 ORDER BY started_at DESC, id DESC LIMIT ?2;");
+                                           " FROM ProChallenges WHERE account=?1 AND (?3=0 OR ended_at>=?3)"
+                                           " ORDER BY started_at DESC, id DESC LIMIT ?2;");
             stmt.Bind(1, account);
             stmt.Bind(2, limit);
+            stmt.Bind(3, endedSince);
             while (stmt.Step())
                 out.push_back(ReadChallenge(stmt));
         } catch (const std::exception& e) {

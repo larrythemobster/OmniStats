@@ -31,6 +31,12 @@ namespace ProEngine {
     RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&) {
         return {};
     }
+    void CompareRoadmap(const EntitlementSnapshot&, RoadmapReport& report, const RankBenchmark&) {
+        report = {};
+    }
+    FieldMapsReport BuildFieldMaps(const EntitlementSnapshot&, const FieldMapsInput&) {
+        return {};
+    }
     MatchReview BuildMatchReview(const EntitlementSnapshot&, const ReviewInput&) {
         return {};
     }

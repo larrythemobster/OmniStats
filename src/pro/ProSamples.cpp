@@ -2,6 +2,24 @@
 #include "pro/ProInputs.hpp"
 
 namespace ProEngine::Samples {
+    FieldMapsReport FieldMaps() {
+        FieldMapsReport report{.locked = false,
+                               .wins = {41, 32, 39, 0.54f, TouchMap{41, 900, {0.12f, 0.18f, 0.11f, 0.09f, 0.15f, 0.08f, 0.08f, 0.12f, 0.07f}, 0.40f, 0.56f}},
+                               .losses = {31, 24, 30, 0.47f, TouchMap{31, 700, {0.07f, 0.09f, 0.08f, 0.09f, 0.16f, 0.08f, 0.13f, 0.19f, 0.11f}, 0.57f, 0.39f}},
+                               .takeaway = "You made 56% of your touches in their half in 41 wins vs 39% in 31 losses (+17.0 pp)."};
+        constexpr BoostPad half[] = {{0, -4240}, {-1792, -4184}, {1792, -4184}, {-3072, -4096, true}, {3072, -4096, true}, {-940, -3308}, {940, -3308}, {0, -2816}, {-3584, -2484}, {3584, -2484}, {-1788, -2300}, {1788, -2300}, {-2048, -1036}, {0, -1024}, {2048, -1036}, {-3584, 0, true}, {-1024, 0}};
+        for (const float direction : {-1.0f, 1.0f}) {
+            for (const auto& pad : half) {
+                const BoostPad position{pad.x * direction, pad.y * direction, pad.big};
+                const float rate = pad.big ? 2.5f : pad.x == 0 ? 1.25f
+                                                               : 0.5f;
+                report.wins.pads.push_back({position, report.wins.padGames, rate + (position.y > 0 ? 0.25f : 0.5f)});
+                report.losses.pads.push_back({position, report.losses.padGames, rate + (position.y < 0 ? 1.0f : -0.25f)});
+            }
+        }
+        return report;
+    }
+
     MatchReview Review() {
         return {.locked = false,
                 .moments = {
@@ -57,7 +75,16 @@ namespace ProEngine::Samples {
             point(1789516800, 24, 201, 0.557f, 2.9f, 0.54f, 0.50f, 0.52f, 0.13f, 0.16f, 0.15f, 1.6f)};
         ProTrendsReport report{.locked = false};
         report.playlists.push_back(std::move(doubles));
-        report.week = {.playlistId = 11, .matches = 19, .winRate = 11.0f / 19, .mmr = 1262, .mmrChange = 32, .ratings = 19};
+        report.week = {11, 19, 11.0f / 19, 1262, 32, 19, 11, 1230};
+        report.weekly.playlists = {
+            {"Doubles", report.week, {11, 15, 0.6f, 1230, 24, 15, 9, 1206}},
+            {"Standard", {13, 12, 7.0f / 12, 1148, 17, 12, 7, 1131}, {13, 10, 0.5f, 1131, -2, 10, 5, 1133}}};
+        report.weekly.improvements = {"Doubles · Time on zero boost fell from 16% in 15 games to 12% in 19 games (-4.0 pp)."};
+        report.weekly.savedSessions = 4;
+        report.weekly.recurring = {"Doubles · Coach flagged touches in your own third in 3 of 4 saved sessions."};
+        report.weekly.challenges = {"Standard · Team possession · Met the target of at least 52% over 5 games."};
+        report.weekly.focus = "Doubles · Touches in your own third";
+        report.weekly.practice = "Practice ten defensive clears to the side wall instead of the middle.";
         return report;
     }
 
@@ -65,6 +92,21 @@ namespace ProEngine::Samples {
         const Teammate sam{"sample-sam", "Sam"}, pine{"sample-pine", "Pinecone"};
         PartyResult duo{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.59f, .kickoffPossessionRate = 0.54f, .possessionShare = 0.56f, .zeroBoostShare = 0.11f, .demosTaken = 1.2f}, {.winRate = 0.12f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffFirstTouchRate = 0.08f, .kickoffPossessionRate = 0.05f, .possessionShare = 0.04f, .zeroBoostShare = -0.03f, .demosTaken = -0.4f}, "Win rate 65% together vs 53% without.", {.winRate = 0.53f, .goalsFor = 2.8f, .goalsAgainst = 2.7f, .kickoffFirstTouchRate = 0.51f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.52f, .zeroBoostShare = 0.14f, .demosTaken = 1.6f}, 100, 1796083200, 5, 2, 9, 8, {40, 40, 40, 240, 240}, {100, 100, 100, 600, 600}};
         PartyResult trio{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffFirstTouchRate = 0.54f, .kickoffPossessionRate = 0.52f, .possessionShare = 0.53f, .zeroBoostShare = 0.12f, .demosTaken = 1.4f}, {.winRate = 0.071f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffFirstTouchRate = 0.04f, .kickoffPossessionRate = 0.03f, .possessionShare = 0.02f, .zeroBoostShare = -0.01f, .demosTaken = -0.2f}, "Win rate 59% together vs 52% without.", {.winRate = 0.52f, .goalsFor = 2.5f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.50f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.51f, .zeroBoostShare = 0.13f, .demosTaken = 1.6f}, 50, 1795996800, 3, 2, 5, 5, {22, 22, 22, 132, 132}, {50, 50, 50, 300, 300}};
+        duo.together.mmrChange = 81.0f;
+        duo.without.mmrChange = 36.0f;
+        duo.delta.mmrChange = 1.85f;
+        duo.togetherSamples.changes = 36;
+        duo.withoutSamples.changes = 90;
+        duo.opponentMmr = 1255.0f;
+        duo.withoutOpponentMmr = 1198.0f;
+        duo.togetherSamples.ratedOpponents = 38;
+        duo.withoutSamples.ratedOpponents = 96;
+        duo.adjustedWinRate = 0.67f;
+        duo.adjustedWithoutWinRate = 0.51f;
+        duo.adjustedGames = 35;
+        duo.adjustedWithoutGames = 88;
+        duo.opponentNote = "Opponents averaged 57 MMR higher when you played together.";
+        duo.focus = "Touches in your own third: 46% (+12.0 pp). 40 games together vs 100 without. Practice ten defensive clears to the side wall instead of the middle.";
         duo.togetherLeads = {.measured = 40, .trailed = 17, .comebacks = 8, .led = 29, .blownLeads = 4};
         duo.withoutLeads = {.measured = 100, .trailed = 52, .comebacks = 15, .led = 63, .blownLeads = 14};
         duo.bestWinStreak = 6;
@@ -121,15 +163,20 @@ namespace ProEngine::Samples {
                              .suggestedTier = 19,
                              .targetMmr = 1435,
                              .toTarget = 173,
-                             .matches = 72};
+                             .matches = 72,
+                             .community = RankBenchmark::State::Ready,
+                             .rankGroup = "grand_champion",
+                             .communityMatches = 1840};
         report.focus = {
             {"own_third", "Touches in your own third", "Your average: 38% over 72 games.", "Losses: 43% (31 games). Wins: 34% (41 games).",
-             "Last 10 games: 36% (before: 39%).", "Coach flagged this in 4 of your last 8 saved sessions.",
+             "Last 10 games: 36%. Previous 62 games: 39%.", "Coach flagged this in 4 of your last 8 saved sessions.",
              "Practice ten defensive clears to the side wall instead of the middle.", 38, 34, 43, 72, 41, 31, 4},
             {"zero_boost", "Time on zero boost", "Your average: 14% over 72 games.", "Losses: 17% (31 games). Wins: 12% (41 games).",
-             "Last 10 games: 12% (before: 15%).", "", "Play one casual game using only small pads on the way back to net.", 14, 12, 17, 72, 41, 31, 0},
+             "Last 10 games: 12%. Previous 62 games: 15%.", "", "Play one casual game using only small pads on the way back to net.", 14, 12, 17, 72, 41, 31, 0,
+             "Median: 10%. Middle 50%: 7% to 13%. You're 4 percentage points above the median."},
             {"kickoff_possession", "Kickoff possession", "Your average: 48% over 70 games.", "Losses: 42% (30 games). Wins: 52% (40 games).",
-             "Last 10 games: 50% (before: 48%).", "", "Drill one kickoff per spawn in free play. Land facing the ball after the flip.", 48, 52, 42, 70, 40, 30, 0}};
+             "Last 10 games: 50%. Previous 60 games: 48%.", "", "Drill one kickoff per spawn in free play. Land facing the ball after the flip.", 48, 52, 42, 70, 40, 30, 0,
+             "Median: 50%. Middle 50%: 33% to 67%. You're 2 percentage points below the median."}};
         return report;
     }
 }

@@ -29,6 +29,7 @@ std::string RmlFileInterface::ResourceNameForPath(const std::string& rawPath) {
     if (path == "pro.rml") return "RML_PRO";
     if (path == "pro_coach.rml") return "RML_PRO_COACH";
     if (path == "pro_duo.rml") return "RML_PRO_DUO";
+    if (path == "pro_field_maps.rml") return "RML_PRO_FIELD_MAPS";
     if (path == "pro_trends.rml") return "RML_PRO_TRENDS";
     if (path == "pro_wrapped.rml") return "RML_PRO_WRAPPED";
     if (path == "history.rml") return "RML_HISTORY";

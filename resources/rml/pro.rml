@@ -3,6 +3,7 @@
     <title>OmniStats Pro</title>
     <link type="text/rcss" href="res://omnistats.rcss" />
     <link type="text/template" href="res://pro_duo.rml" />
+    <link type="text/template" href="res://pro_field_maps.rml" />
     <link type="text/template" href="res://pro_trends.rml" />
     <link type="text/template" href="res://pro_wrapped.rml" />
     <link type="text/template" href="res://pro_coach.rml" />
@@ -22,22 +23,28 @@
                 <div class="settings-sidebar">
                     <div class="settings-nav">
                         <button data-action="pro-page" data-page="overview" data-class-active="pro_page == 'overview'">Overview</button>
+                        <button data-action="pro-page" data-page="weekly" data-class-active="pro_page == 'weekly'">Weekly report</button>
                         <button data-action="pro-page" data-page="coach" data-class-active="pro_page == 'coach'">Coach</button>
                         <button data-action="pro-page" data-page="roadmap" data-class-active="pro_page == 'roadmap'">Road to GC</button>
                         <button data-action="pro-page" data-page="duo" data-class-active="pro_page == 'duo'">Duo chemistry</button>
                         <button data-action="pro-page" data-page="challenges" data-class-active="pro_page == 'challenges'">Challenges</button>
                         <button data-action="pro-page" data-page="trends" data-class-active="pro_page == 'trends'">Trends</button>
+                        <button data-action="pro-page" data-page="maps" data-class-active="pro_page == 'maps'">Field maps</button>
                         <button data-action="pro-page" data-page="season" data-class-active="pro_page == 'season'">Season Wrapped</button>
                     </div>
                 </div>
                 <div class="view-body" id="pro-body">
                     <div class="callout" data-if="pro_locked_message != ''">{{pro_locked_message}}</div>
                     <div class="muted pro-empty" data-if="pro_loading">Analyzing your games...</div>
-                    <div class="muted pro-empty" data-if="!pro_loading && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
+                    <div data-if="!pro_loading && pro_page == 'maps'">
+                        <template src="pro_field_maps" />
+                    </div>
+                    <div class="muted pro-empty" data-if="!pro_loading && pro_page != 'maps' && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
                     <div data-if="!pro_loading && week_playlist != ''">
                         <div class="pro-overview" data-if="pro_page == 'overview'">
-                            <div class="row">
+                            <div class="row gap-sm">
                                 <div class="pro-heading grow">Last 7 days · {{week_playlist}}</div>
+                                <button class="ghost compact" data-action="pro-page" data-page="weekly">Weekly report</button>
                                 <button class="ghost compact" data-action="pro-open-trends">Long-range trends</button>
                             </div>
                             <div class="pro-week row">
@@ -84,6 +91,45 @@
                                 </div>
                                 <div class="pro-note" data-if="latest_teammate != ''"><span class="value">Teammate</span>{{latest_teammate}}</div>
                                 <div class="label" data-if="latest_improvement == '' && latest_weakness == '' && coach_empty == '' && coach_observation == ''">{{coach_top != '' ? coach_top : 'Play a game to start your Coach report.'}}</div>
+                            </div>
+                        </div>
+                        <div class="weekly-report" data-if="pro_page == 'weekly'">
+                            <div class="settings-page-title">Weekly report</div>
+                            <div class="label pro-empty" data-if="weekly_games == 0">No games in the last 7 days. Play a match to start this week's report.</div>
+                            <div data-if="weekly_rows.size > 0">
+                                <div class="row weekly-header">
+                                    <div class="weekly-playlist">Playlist</div>
+                                    <div class="weekly-period">Last 7 days</div>
+                                    <div class="weekly-period">Previous 7 days</div>
+                                    <div class="weekly-delta">Win rate change</div>
+                                </div>
+                                <div class="row weekly-row" data-for="w : weekly_rows">
+                                    <div class="weekly-playlist value">{{w.playlist}}</div>
+                                    <div class="weekly-period">{{w.current}}<div class="label" data-if="w.mmr != ''">{{w.mmr}}</div></div>
+                                    <div class="weekly-period">{{w.previous}}<div class="label" data-if="w.previous_mmr != ''">{{w.previous_mmr}}</div></div>
+                                    <div class="weekly-delta mono" data-class-win="w.tone > 0" data-class-loss="w.tone < 0">{{w.change}}</div>
+                                </div>
+                            </div>
+                            <div class="pro-summary" data-if="weekly_games > 0">
+                                <div class="pro-heading">Next week's focus</div>
+                                <div class="pro-note" data-if="weekly_focus != ''"><span class="value">{{weekly_focus}}</span>{{weekly_practice}}</div>
+                                <div class="pro-note" data-if="weekly_focus == '' && overview_focus != ''">{{overview_roadmap_playlist}} · {{overview_focus}}</div>
+                                <div class="label" data-if="weekly_focus == '' && overview_focus == ''">Coach hasn't found a clear practice goal yet.</div>
+                            </div>
+                            <div class="pro-summary" data-if="weekly_games > 0">
+                                <div class="pro-heading">Improvements</div>
+                                <div class="pro-note" data-for="note : weekly_improvements">{{note}}</div>
+                                <div class="label" data-if="weekly_improvements.size == 0">No clear improvement yet. Weekly comparisons need 5 measured games per playlist in each week.</div>
+                            </div>
+                            <div class="pro-summary" data-if="weekly_games > 0">
+                                <div class="pro-heading">Recurring weaknesses</div>
+                                <div class="pro-note" data-for="note : weekly_recurring">{{note}}</div>
+                                <div class="label" data-if="weekly_recurring.size == 0">Coach needs the same finding in two sessions in one playlist. Saved sessions this week: {{weekly_sessions}}.</div>
+                            </div>
+                            <div class="pro-summary">
+                                <div class="pro-heading">Challenge results</div>
+                                <div class="pro-note" data-for="note : weekly_challenges">{{note}}</div>
+                                <div class="label" data-if="weekly_challenges.size == 0">No challenges finished in the last 7 days.</div>
                             </div>
                         </div>
                         <div data-if="pro_page == 'coach' || pro_page == 'roadmap' || pro_page == 'challenges'">

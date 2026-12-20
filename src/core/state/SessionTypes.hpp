@@ -176,6 +176,8 @@ struct MatchQuery {
     int offset = 0;
     int limit = 100;
     Sort sort = Sort::Newest;
+    std::vector<std::string> teammateIds;
+    int lineupPlaylistId = -1;
 
     bool operator==(const MatchQuery&) const = default;
 };

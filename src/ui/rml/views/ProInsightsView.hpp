@@ -3,6 +3,7 @@
 #include "core/pro/Entitlement.hpp"
 #include "pro/ProEngine.hpp"
 #include "pro/ProInputs.hpp"
+#include "ui/rml/views/ProFieldMapsView.hpp"
 #include "ui/rml/views/ProOverviewView.hpp"
 
 #include <RmlUi/Core/DataModelHandle.h>
@@ -24,7 +25,7 @@ struct ProFindingRow {
 };
 
 struct ProRoadmapRow {
-    Rml::String metric, label, where, split, trend, recurring, practice;
+    Rml::String metric, label, where, split, trend, recurring, practice, comparison;
 };
 
 struct ProChallengeRow {
@@ -46,12 +47,20 @@ struct ProTrendRow {
     Rml::String label, value, width, games;
 };
 
+struct ProWeeklyRow {
+    Rml::String playlist, current, previous, change, mmr, previousMmr;
+    int tone = 0;
+};
+
 struct ProPartyMetric {
     Rml::String label, together, without, difference;
 };
 
 struct ProPartyRow {
     Rml::String names, playlist, record, rate, delta, summary, samples, lastPlayed;
+    Rml::String mmr, opponentNote, focus;
+    std::vector<std::string> teammateIds;
+    int playlistId = -1;
     int tone = 0, index = 0;
     bool expanded = false;
     std::vector<ProPartyMetric> metrics;
@@ -109,6 +118,9 @@ class ProInsightsView {
     ProOverviewView& Overview() {
         return m_overview;
     }
+    ProFieldMapsView& FieldMaps() {
+        return m_fieldMaps;
+    }
     void SetLoading(bool loading);
     void SetLockedMessage(const std::string& message);
 
@@ -141,6 +153,11 @@ class ProInsightsView {
         return m_partyGroups[0].rows;
     }
     void ToggleParty(int index);
+    const ProPartyRow* PartyRow(int index) const;
+    bool SelectPartySeason(const std::string& season);
+    const std::string& PartySeason() const {
+        return m_partySeason;
+    }
     bool SelectPartySort(const std::string& sort);
     bool SelectPartyDays(int days);
     const std::string& PartySort() const {
@@ -178,6 +195,7 @@ class ProInsightsView {
     void DirtyAll();
 
     ProOverviewView m_overview;
+    ProFieldMapsView m_fieldMaps;
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
     Mode m_mode = Mode::Hidden;
@@ -207,6 +225,8 @@ class ProInsightsView {
     std::vector<ProRoadmapRow> m_roadmapFocus;
 
     ProEngine::ProTrendsReport m_trendsSource;
+    std::vector<ProWeeklyRow> m_weeklyRows;
+    int m_weeklyGames = 0;
     std::vector<ProOption> m_trendMetrics;
     Rml::String m_trendMetric = "win_rate";
     std::vector<ProOption> m_trendPlaylists;
@@ -216,6 +236,7 @@ class ProInsightsView {
 
     std::vector<ProPartyGroup> m_partyGroups{{"Teammates"}, {"Exact trios"}};
     Rml::String m_duoEmpty, m_partySort = "games";
+    Rml::String m_partySeason;
     int m_partyDays = 0;
 
     std::vector<ProStatRow> m_wrappedStats;

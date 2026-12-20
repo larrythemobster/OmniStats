@@ -1,13 +1,16 @@
 #pragma once
 
 #include "core/game/Insights.hpp"
+#include "core/game/RankBenchmark.hpp"
 #include "core/pro/Entitlement.hpp"
 #include "core/pro/ProProgress.hpp"
 #include "core/state/AnalyticsMatchRow.hpp"
 #include "core/state/MatchEvent.hpp"
 #include "database/DatabaseTypes.hpp"
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -40,19 +43,29 @@ namespace ProEngine {
         std::vector<ProProgress::CoachingReport> saved;
     };
 
+    inline constexpr int64_t WeekSeconds = 7 * 86400;
+
+    struct WeeklyHistory {
+        std::vector<ProProgress::CoachingReport> saved;
+        std::vector<ProProgress::Challenge> challenges;
+    };
+
     struct TrendsInput {
         std::string primaryId;
         std::vector<Match> matches;
         int mainPlaylist = -1;
         int64_t nowUnix = 0;
+        WeeklyHistory weekly;
     };
 
     struct DuoOptions {
         enum class Sort { Games,
                           WinRate,
-                          Recent };
+                          Recent,
+                          Mmr };
         Sort sort = Sort::Games;
         int64_t sinceUnix = 0;
+        int season = 0;
     };
 
     struct DuoInput {
@@ -60,6 +73,7 @@ namespace ProEngine {
         std::vector<Match> matches;
         std::vector<PersonRecord> people;
         DuoOptions options;
+        int currentSeason = 0;
     };
 
     struct WrappedInput {
@@ -148,6 +162,20 @@ namespace ProEngine {
         std::optional<float> winRate;
         std::optional<int> mmr, mmrChange;
         int ratings = 0;
+        int wins = 0;
+        std::optional<int> startMmr;
+    };
+
+    struct WeeklyPlaylist {
+        std::string playlist;
+        WeekSummary current, previous;
+    };
+
+    struct WeeklyReport {
+        std::vector<WeeklyPlaylist> playlists;
+        std::vector<std::string> improvements, recurring, challenges;
+        std::string focus, practice;
+        int savedSessions = 0;
     };
 
     struct ProTrendsReport {
@@ -155,10 +183,12 @@ namespace ProEngine {
         std::vector<PlaylistSeries> playlists;
         std::string emptyReason;
         WeekSummary week;
+        WeeklyReport weekly;
     };
 
     struct PartySamples {
         int possession = 0, zeroBoost = 0, demos = 0, kickoffPossessions = 0, firstTouches = 0;
+        int changes = 0, ratedOpponents = 0;
     };
 
     // Games with a full goal timeline where the lineup trailed or led at some point.
@@ -179,6 +209,10 @@ namespace ProEngine {
         LeadRecord togetherLeads, withoutLeads;
         // Games together only. currentStreak is positive for wins, negative for losses.
         int bestWinStreak = 0, currentStreak = 0;
+        std::optional<float> opponentMmr, withoutOpponentMmr;
+        std::optional<float> adjustedWinRate, adjustedWithoutWinRate;
+        int adjustedGames = 0, adjustedWithoutGames = 0;
+        std::string opponentNote, focus;
     };
 
     struct DuoReport {
@@ -243,7 +277,12 @@ namespace ProEngine {
         std::string where, split, trend, recurring, practice;
         float yours = 0, wins = 0, losses = 0;
         int games = 0, winGames = 0, lossGames = 0, recurringSessions = 0;
+        std::string comparison;
     };
+
+    namespace Detail {
+        struct RoadmapCandidates;
+    }
 
     struct RoadmapReport {
         static constexpr int MinSplitGames = 8;
@@ -256,6 +295,45 @@ namespace ProEngine {
         int matches = 0;
         std::vector<RoadmapFocus> focus;
         std::string emptyReason;
+        RankBenchmark::State community = RankBenchmark::State::None;
+        std::string rankGroup;
+        int communityMatches = 0;
+        // Retain all eligible gaps so a late benchmark can change the top three without reading history again.
+        std::shared_ptr<const Detail::RoadmapCandidates> candidates;
+    };
+
+    struct FieldMapsInput {
+        std::string primaryId;
+        int playlistId = -1;
+        int days = 30;
+        int64_t nowUnix = 0;
+        std::vector<AnalyticsMatchRow> matches;
+    };
+
+    struct PadRate {
+        BoostPad position;
+        int games = 0;
+        float pickupsPerGame = 0;
+    };
+
+    struct TouchMap {
+        int games = 0, touches = 0;
+        // Row-major from attacking left to defending right. Shares include halfway-line touches in the denominator.
+        std::array<float, 9> shares{};
+        float ownHalf = 0, attackingHalf = 0;
+    };
+
+    struct FieldSplit {
+        int matches = 0, padGames = 0, possessionGames = 0;
+        std::optional<float> teamPossession;
+        std::optional<TouchMap> touches;
+        std::vector<PadRate> pads;
+    };
+
+    struct FieldMapsReport {
+        bool locked = true;
+        FieldSplit wins, losses;
+        std::string takeaway;
     };
 
     struct ReviewInput {
@@ -304,6 +382,8 @@ namespace ProEngine {
     // Accepts a challenge metric id or a Coach finding id that can start a challenge.
     std::optional<ChallengeMetric> FindChallengeMetric(std::string_view id);
     RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&);
+    void CompareRoadmap(const EntitlementSnapshot&, RoadmapReport&, const RankBenchmark&);
+    FieldMapsReport BuildFieldMaps(const EntitlementSnapshot&, const FieldMapsInput&);
     MatchReview BuildMatchReview(const EntitlementSnapshot&, const ReviewInput&);
 
     namespace Samples {
@@ -312,6 +392,7 @@ namespace ProEngine {
         DuoReport Duo();
         WrappedFull Wrapped();
         RoadmapReport Roadmap();
+        FieldMapsReport FieldMaps();
         MatchReview Review();
     }
 }

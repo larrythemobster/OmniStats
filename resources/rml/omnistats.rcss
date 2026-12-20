@@ -2197,12 +2197,40 @@ body.view-document { pointer-events: none; }
 .pro-week { gap: 20dp; padding: 14dp 0; flex-wrap: wrap; }
 .pro-week-value { margin-top: 3dp; font-size: 17dp; font-weight: 700; }
 .pro-week-empty { display: block; margin: -4dp 0 14dp; }
+.weekly-report, .weekly-period .label { display: block; }
+.weekly-header, .weekly-row { display: flex; gap: 8dp; padding: 8dp 0; }
+.weekly-header { color: #a6b3bf; font-size: 12dp; font-weight: 700; }
+.weekly-row { font-size: 13dp; padding-bottom: 12dp; border-top: 1dp #eef1f50f; }
+.weekly-playlist { width: 96dp; overflow-wrap: break-word; }
+.weekly-period { flex: 1; min-width: 0; }
+.weekly-period .label { margin-top: 4dp; }
+.weekly-delta { width: 112dp; text-align: right; }
 .pro-summary { padding: 14dp 0; border-top: 1dp #eef1f51f; }
 .pro-summary .row { gap: 12dp; }
 .pro-summary .coach-progress { margin-top: 8dp; }
 .pro-summary .label, .pro-note { margin-top: 5dp; line-height: 1.45; }
 .pro-note { font-size: 13dp; overflow-wrap: break-word; }
 .pro-note .value { margin-right: 8dp; }
+
+.field-days { margin-left: 16dp; }
+.field-takeaway { display: block; margin: 12dp 0 14dp; font-size: 14dp; line-height: 1.45; }
+.field-results { gap: 24dp; align-items: flex-start; }
+.field-column { display: block; flex: 1 1 324dp; padding-top: 12dp; border-top: 1dp #eef1f51f; }
+.field-pair { align-items: flex-start; justify-content: space-between; margin: 12dp 0 10dp; }
+.field-chart { display: block; width: 160dp; text-align: center; }
+.field-chart .pitch-container, .field-stats { display: block; }
+.field-stats.row { display: flex; }
+.field-chart .pitch-container, .field-chart .field-missing { width: 160dp; height: 200dp; margin: 8dp 0; }
+.field-chart .pitch-center-circle { width: 40dp; height: 40dp; margin-left: -20dp; margin-top: -20dp; }
+.field-chart .pitch-goal-box { width: 64dp; margin-left: -32dp; height: 28dp; }
+.field-chart .pitch-tooltip { width: 155dp; padding: 8dp; text-align: left; }
+.field-chart .field-grid { border-color: #38bdf84d; background-color: #0b1620; overflow: hidden; }
+.field-cell { position: absolute; display: block; width: 33.3333%; height: 33.3333%; border: 1dp #0b1620; font-size: 12dp; line-height: 64dp; text-align: center; }
+.field-missing { display: flex; align-items: center; justify-content: center; padding: 0 12dp; }
+.field-stats { border-top: 1dp #eef1f51f; padding: 7dp 0; font-size: 13dp; }
+.field-stats .row { min-height: 21dp; }
+.field-stats .label { font-size: 13dp; }
+.field-key { margin-top: 8dp; line-height: 1.45; }
 
 /* OmniStats Pro sections in Insights */
 .pro-badge { display: inline-block; padding: 0 4dp; margin-left: 4dp; border: 1dp #ff002188; border-radius: 4dp; color: #ff3a52; font-size: 9dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 14dp; }
@@ -2231,7 +2259,8 @@ body.view-document { pointer-events: none; }
 .coach-challenge { border-color: #43d92640; }
 .coach-actions { margin-top: 8dp; }
 .roadmap-status { margin: 4dp 0; }
-.roadmap-community { margin-top: 8dp; }
+.roadmap-community { display: block; margin: 4dp 0 10dp; }
+.roadmap-comparison { color: #eef1f5; }
 .roadmap .pro-preview-label { margin-left: 8dp; }
 .coach-section-title { display: block; margin: 16dp 0 8dp; color: #a6b3bf; font-size: 11dp; font-weight: 700; letter-spacing: 0.3dp; }
 .coach-recurring { display: block; margin-top: 4dp; color: #ffb454; font-size: 11dp; font-weight: 700; }
@@ -2242,7 +2271,8 @@ body.view-document { pointer-events: none; }
 .party-row { display: flex; flex-direction: row; align-items: center; gap: 10dp; min-height: 22dp; font-size: 12dp; }
 .party-row.header { color: #a6b3bf; font-weight: 700; }
 .party-name { flex-grow: 1; min-width: 0; overflow-wrap: break-word; }
-.party-filters { flex-wrap: wrap; }
+.party-filters { flex-wrap: wrap; margin-bottom: 6dp; }
+.party-filters .label { width: 44dp; }
 .party-key { margin-top: 10dp; }
 .party-columns { margin: 12dp 0 4dp; }
 .party-columns .party-name { color: #eef1f5; font-size: 13dp; }

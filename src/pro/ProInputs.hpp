@@ -25,8 +25,10 @@ class ProInputs {
     static std::wstring LocalReplay(DatabaseManager& db, const std::string& matchGuid);
     static ProEngine::CoachInput Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId);
     static void LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& input);
+    static void LoadWeeklyHistory(DatabaseManager& db, ProEngine::TrendsInput& input);
     static void SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& input, const ProEngine::CoachReport& report);
     static ProEngine::TrendsInput Trends(DatabaseManager& db, const std::string& primaryId);
+    static ProEngine::FieldMapsInput FieldMaps(DatabaseManager& db, const std::string& primaryId, int playlistId, int days);
     static ProEngine::DuoInput Duo(DatabaseManager& db, const std::string& primaryId);
     static ProEngine::WrappedInput Wrapped(DatabaseManager& db, const std::string& primaryId, int season);
     // Records matches played since the active challenge started and finishes it once all its games are in.

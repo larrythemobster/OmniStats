@@ -419,6 +419,9 @@ class RmlUiController final : public Rml::EventListener {
     int64_t m_proPricingUntil = 0;
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
     std::string m_proKey;
+    std::string m_proMapsKey;
+    ProEngine::RoadmapReport m_proRoadmap;
+    uint64_t m_proTargetRevision = 0;
     // Runs on the next Pro job, off the UI thread.
     struct ProChallengeCommand {
         std::string finding;

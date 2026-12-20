@@ -6,6 +6,7 @@
 // tested without a database or UI.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,7 @@ struct MatchMmrContext {
     int teamCount = 0;
     int oppCount = 0;
     int64_t matchId = 0;
+    std::optional<int> measuredChange;
 };
 
 struct ConfidenceInterval {

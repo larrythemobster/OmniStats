@@ -16,15 +16,15 @@ void RmlUiController::SelectProPage(const std::string& page, bool opening) {
     using Tab = InsightsView::Tab;
     auto& model = m_insights.model;
     model.Pro().Overview().SetPage(page);
-    const bool latest = opening || (page == "overview" && model.SelectedSessionIndex() != 0);
+    const bool latest = opening || ((page == "overview" || page == "weekly") && model.SelectedSessionIndex() != 0);
     if (latest) {
         model.ClearArchivedSelection();
         m_insightsShowsEndedSession = false;
     }
-    model.SetTab(page == "season" ? Tab::Season : page == "trends" ? Tab::Trends
-                                              : page == "duo"      ? Tab::People
-                                                                   : Tab::Coach);
-    RefreshInsights(latest);
+    model.SetTab(page == "season" ? Tab::Season : page == "trends" || page == "maps" ? Tab::Trends
+                                              : page == "duo"                        ? Tab::People
+                                                                                     : Tab::Coach);
+    RefreshInsights(latest || page == "weekly");
     if (auto* body = m_proPanel.Document()->GetElementById("pro-body")) body->SetScrollTop(0);
     m_renderDirty = true;
 }
