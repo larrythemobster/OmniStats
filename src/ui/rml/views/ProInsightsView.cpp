@@ -501,6 +501,8 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
 }
 
 ProInsightsView::Mode ProInsightsView::ModeFor(const EntitlementSnapshot& entitlement, bool engineAvailable) {
+    if (entitlement.state == EntitlementSnapshot::State::Error || entitlement.state == EntitlementSnapshot::State::Unknown)
+        return Mode::Hidden;
     if (entitlement.IsPro() && engineAvailable) return Mode::Pro;
     if (entitlement.IsPro() || entitlement.offerEnabled) return Mode::Preview;
     return Mode::Hidden;

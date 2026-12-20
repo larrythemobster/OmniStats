@@ -32,9 +32,12 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
     if (pro.IsPro()) {
         out << SelectRow("streaming_style", "Widget style", "Pro: no omnistats.org mark on your widgets.",
                          {{"default", "Default"}, {"minimal", "Minimal"}, {"neon", "Neon"}, {"broadcast", "Broadcast"}}, c.streaming_style);
-    } else if (pro.offerEnabled) {
+    } else if (pro.state == EntitlementSnapshot::State::Error) {
+        out << ActionRow("Widget style", "Couldn't verify Pro. OmniStats will retry automatically.",
+                         Button("pro-refresh", "Refresh Pro status", "ghost"));
+    } else if (pro.offerEnabled && pro.state != EntitlementSnapshot::State::Unknown) {
         out << ActionRow("Widget style", "Minimal, Neon and Broadcast styles, without the omnistats.org mark, come with OmniStats Pro.",
-                         Button("pro-open-pricing", "Start 7-day trial", "ghost"));
+                         Button("pro-open-pricing", "See plans", "ghost"));
     }
     out
         << SelectRow("streaming_opacity", "Background opacity", "Text stays visible at every opacity.", {{"0", "Transparent"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}}, std::to_string(c.streaming_opacity));

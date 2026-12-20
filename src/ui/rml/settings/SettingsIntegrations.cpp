@@ -26,6 +26,14 @@
 using namespace RmlUiDetail;
 
 std::string SettingsPages::RenderPro(const EntitlementSnapshot& pro, bool signedIn) {
+    if (signedIn && (pro.state == EntitlementSnapshot::State::Error || pro.state == EntitlementSnapshot::State::Unknown)) {
+        const bool failed = pro.state == EntitlementSnapshot::State::Error;
+        return SectionStart("OmniStats Pro") +
+               ActionRow(failed ? "Couldn't verify Pro" : "Checking Pro status...",
+                         failed ? "OmniStats will retry automatically. You don't need to buy another plan." : "Waiting for your account status.",
+                         Button("pro-refresh", "Refresh Pro status", "ghost")) +
+               SectionEnd();
+    }
     if (!pro.IsPro() && !pro.offerEnabled) return {};
     std::ostringstream out;
     out << SectionStart("OmniStats Pro");
@@ -48,11 +56,11 @@ std::string SettingsPages::RenderPro(const EntitlementSnapshot& pro, bool signed
             << "</div></div><div class='row gap-sm setting-actions'>" << Button("pro-refresh", "Refresh Pro status", "ghost")
             << Button("pro-open-pricing", "Manage", "ghost") << "</div></div>";
     } else if (!signedIn) {
-        out << ActionRow("Not active", "Sign in above to start a free trial or use a Pro plan you bought.",
+        out << ActionRow("Signed out", "Sign in above to check your Pro access.",
                          Button("pro-open-pricing", "See plans", "ghost"));
     } else {
-        out << ActionRow("Not active", "Coach reports after every session, long-range trends, and duo and trio reports. 7-day free trial.",
-                         Button("pro-refresh", "Refresh Pro status", "ghost") + Button("pro-open-pricing", "Start 7-day trial", "primary"));
+        out << ActionRow("Not active", "See available plans and check whether your account qualifies for a free trial.",
+                         Button("pro-refresh", "Refresh Pro status", "ghost") + Button("pro-open-pricing", "See plans", "primary"));
     }
     out << ActionRow("Long-range trends", "Compare weeks and seasons by playlist.",
                      Button("pro-open-trends", pro.IsPro() ? "Open trends" : "Preview trends", "ghost"));

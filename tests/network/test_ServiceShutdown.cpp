@@ -319,6 +319,37 @@ TEST_F(ServiceShutdownTest, EntitlementsFollowSignInRefreshAndSignOut) {
     EXPECT_FALSE(service.Snapshot().IsPro());
 }
 
+TEST_F(ServiceShutdownTest, VerificationOutageSuppressesOffersUntilRefreshSucceeds) {
+    Config::Update([](ConfigData& config) {
+        config.account_refresh_token = "refresh";
+        config.account_device_public_id = "device";
+        config.custom_api_key.clear();
+    },
+                   false);
+    auto config = std::make_shared<RemoteConfig>(false);
+    RemoteConfigData offer;
+    offer.pro = {true, "https://omnistats.org/pro"};
+    config->SetSnapshotForTests(offer);
+    auto account = std::make_shared<AccountClient>();
+    account->SetCachedAccessTokenForTests("access", INT64_MAX);
+    std::atomic<bool> offline{false};
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request&) -> OmniNet::Response {
+        if (offline.load()) return {.status = 503};
+        return {.status = 200, .body = R"({"pro":{"active":true,"status":"active","source":"stripe","plan":"monthly",
+            "expires_at":null,"cancel_at_period_end":false},"offer_enabled":true,"checked_at":"2026-12-09T18:00:00Z"})"};
+    });
+    EntitlementService service(account, config);
+    service.Start();
+    ASSERT_TRUE(WaitForTestCondition([&] { return service.Snapshot().IsPro(); }));
+    offline = true;
+    service.RequestRefresh();
+    ASSERT_TRUE(WaitForTestCondition([&] { return service.Snapshot().state == EntitlementSnapshot::State::Error; }));
+    EXPECT_FALSE(service.Snapshot().offerEnabled);
+    offline = false;
+    service.RequestRefresh();
+    EXPECT_TRUE(WaitForTestCondition([&] { return service.Snapshot().IsPro(); }));
+}
+
 TEST_F(ServiceShutdownTest, CheckoutRefreshHandlesDelayedActivation) {
     Config::Update([](ConfigData& config) {
         config.account_refresh_token = "refresh";

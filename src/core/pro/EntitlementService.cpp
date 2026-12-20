@@ -90,6 +90,7 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
         });
         auto next = Clock::time_point::min();
         bool wasSignedIn = false;
+        auto retryDelay = 15s;
         while (!stop) {
             const auto revision = Config::Revision();
             const auto current = account->Tokens().AuthGeneration();
@@ -97,7 +98,10 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
             const bool approving = !signedIn && Config::HasAccountRefreshToken();
             std::unique_lock lock(mutex);
             if (signedIn != wasSignedIn || current != generation || refresh || Clock::now() >= next) {
-                if (!signedIn || current != generation) checkoutRetries = 0;
+                if (!signedIn || current != generation) {
+                    checkoutRetries = 0;
+                    retryDelay = 15s;
+                }
                 refresh = false;
                 lock.unlock();
                 auto value = signedIn ? Fetch(current) : EntitlementSnapshot{.state = State::SignedOut};
@@ -106,7 +110,13 @@ struct EntitlementService::WorkerState : std::enable_shared_from_this<WorkerStat
                 snapshot = std::move(value);
                 generation = current;
                 wasSignedIn = signedIn;
-                next = signedIn ? Clock::now() + 6h : Clock::time_point::max();
+                if (snapshot.state == State::Error) {
+                    next = Clock::now() + retryDelay;
+                    retryDelay = (std::min)(retryDelay * 2, 900s);
+                } else {
+                    retryDelay = 15s;
+                    next = signedIn ? Clock::now() + 6h : Clock::time_point::max();
+                }
                 // Stripe can redirect before the activation webhook reaches the server.
                 if (snapshot.IsPro() || snapshot.state == State::SignedOut) checkoutRetries = 0;
                 if (checkoutRetries > 0 && !refresh) {
@@ -187,6 +197,7 @@ EntitlementSnapshot EntitlementService::Snapshot() const {
         result.state = State::SignedOut;
     else if (current == m_state->generation && !m_state->stop)
         result = m_state->snapshot;
-    result.offerEnabled = enabled && (result.checkedAtUnix == 0 || result.offerEnabled);
+    result.offerEnabled = enabled && result.state != State::Unknown && result.state != State::Error &&
+                          (result.checkedAtUnix == 0 || result.offerEnabled);
     return result;
 }

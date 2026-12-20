@@ -183,7 +183,7 @@
                     <div class="row pro-section-head">
                         <div class="stat-section-title grow">DUO AND TRIO <span class="pro-badge">PRO</span></div>
                         <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
-                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
+                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">See plans</button>
                     </div>
                     <template src="pro_duo" />
                 </div>
@@ -217,7 +217,7 @@
                     <div class="row pro-section-head">
                         <div class="stat-section-title grow">LONG-RANGE TRENDS <span class="pro-badge">PRO</span></div>
                         <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
-                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
+                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">See plans</button>
                     </div>
                     <template src="pro_trends" />
                 </div>
@@ -305,7 +305,7 @@
                         <div class="row pro-section-head">
                             <div class="stat-section-title grow">FULL WRAPPED <span class="pro-badge">PRO</span></div>
                             <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
-                            <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">Start 7-day trial</button>
+                            <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">See plans</button>
                         </div>
                         <template src="pro_wrapped" />
                     </div>
@@ -324,7 +324,7 @@
                         <div class="coach-headline">This is a sample coach report.</div>
                         <div class="label">See what improved, what slipped and what to practice next.</div>
                     </div>
-                    <button class="primary" data-action="pro-open-pricing">Start 7-day trial</button>
+                    <button class="primary" data-action="pro-open-pricing">See plans</button>
                 </div>
                 <div class="callout" data-if="pro_locked_message != ''">{{pro_locked_message}}</div>
                 <template src="pro_coach" />

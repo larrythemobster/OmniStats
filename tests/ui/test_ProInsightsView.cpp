@@ -13,6 +13,8 @@ namespace {
         EXPECT_EQ(ProInsightsView::ModeFor({.state = State::SignedOut, .offerEnabled = true}, true), Mode::Preview);
         EXPECT_EQ(ProInsightsView::ModeFor({.state = State::Inactive}, true), Mode::Hidden);
         EXPECT_EQ(ProInsightsView::ModeFor({.state = State::Error}, true), Mode::Hidden);
+        EXPECT_EQ(ProInsightsView::ModeFor({.state = State::Error, .offerEnabled = true}, true), Mode::Hidden);
+        EXPECT_EQ(ProInsightsView::ModeFor({.state = State::Unknown, .offerEnabled = true}, true), Mode::Hidden);
     }
 
     TEST(ProInsightsView, PreviewShowsSamplesAndHiddenClearsThem) {

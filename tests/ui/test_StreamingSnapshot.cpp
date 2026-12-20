@@ -210,6 +210,15 @@ TEST(StreamingSnapshotTest, ProRemovesTheMarkAndUnlocksTheChosenStyle) {
     EXPECT_EQ(pro["style"], "broadcast");
 }
 
+TEST(StreamingSnapshotTest, FailedProVerificationOffersRetryWithoutPurchase) {
+    const EntitlementSnapshot error{.state = EntitlementSnapshot::State::Error, .offerEnabled = true};
+    for (const auto& page : {SettingsPages::RenderPro(error, true), SettingsPages::RenderStreaming(ConfigData{}, 1, error)}) {
+        EXPECT_NE(page.find("pro-refresh"), std::string::npos);
+        EXPECT_EQ(page.find("pro-open-pricing"), std::string::npos);
+        EXPECT_EQ(page.find("Not active"), std::string::npos);
+    }
+}
+
 TEST(StreamingSnapshotTest, StylePickerFollowsPlanAndOffer) {
     ConfigData config;
     using State = EntitlementSnapshot::State;

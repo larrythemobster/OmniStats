@@ -16,7 +16,7 @@
                 <span class="label pro-trial" data-if="pro_trial != ''">{{pro_trial}}</span>
                 <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
                 <button class="primary compact" data-if="pro_mode == 'preview' && pro_signed_out" data-action="account-sign-in">Sign in</button>
-                <button class="primary compact" data-if="pro_mode == 'preview' && !pro_signed_out && pro_locked_message == ''" data-action="pro-open-pricing">Start 7-day trial</button>
+                <button class="primary compact" data-if="pro_mode == 'preview' && !pro_signed_out && pro_locked_message == ''" data-action="pro-open-pricing">See plans</button>
                 <button class="ghost compact" data-action="pro-close">Close</button>
             </div>
             <div class="settings-body">
