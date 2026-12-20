@@ -100,11 +100,10 @@ std::string SettingsPages::RenderAccounts(
                 << "<button class='ghost compact' data-action='account-toggle-fallback'>Browser didn't open?</button>";
             if (showFallback) {
                 out << "<div class='account-code-card'>"
-                    << "<div class='setting-help'>Paste the sign-in link into your browser. It already includes this code.</div>"
-                    << "<div class='label'>Verification code</div>"
+                    << "<div class='setting-help'>Open the sign-in link and match this code in your browser. Discord signup uses a separate code.</div>"
+                    << "<div class='label'>PC approval code</div>"
                     << "<div class='account-user-code mono'>" << Escape(accountStatus.userCode) << "</div>"
                     << "<div class='row gap-xs center' style='margin-top:8dp'>"
-                    << "<button class='ghost compact' data-action='account-copy-code'>Copy code</button>"
                     << "<button class='primary compact' data-action='account-copy-link'>Copy sign-in link</button>"
                     << "</div></div>";
             }

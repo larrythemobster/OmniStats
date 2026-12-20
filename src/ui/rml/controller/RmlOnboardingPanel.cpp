@@ -136,12 +136,6 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
             m_systemInterface.SetClipboardText(status.verificationUri);
             ShowToast("Copied sign-in link to clipboard.");
         }
-    } else if (action == "account-copy-code") {
-        const auto status = m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{};
-        if (!status.userCode.empty()) {
-            m_systemInterface.SetClipboardText(status.userCode);
-            ShowToast("Copied verification code to clipboard.");
-        }
     } else if (action == "account-toggle-fallback") {
         m_onboarding.model.ToggleFallback();
         if (m_onboarding.IsVisible()) RefreshOnboarding();
