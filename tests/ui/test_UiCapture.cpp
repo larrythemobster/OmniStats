@@ -659,6 +659,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         if (captureOverlay) {
             c.show_running_indicator = false;
             c.enable_mmr_tracking = true;
+            c.show_account_wins_overlay = true;
         }
         if (captureCards && !captureOverlay) c.graph_default_lifetime = true;
         c.onboarding_completed = true;
@@ -835,6 +836,27 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
             capture("overlay-populated.png");
             state->ui.h2hExpanded = true;
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+                auto& self = match.roster.at(match.myPrimaryId);
+                self.playlistMatches["2v2"] = 74;
+                self.totalWins = 102;
+                auto& mate = match.roster.at("Epic|mate_01");
+                mate.playlistMatches["2v2"] = 159;
+                mate.totalWins = 4260;
+                mate.hasLifetimeData = true;
+                mate.lifetimeWinsWith = 5;
+                mate.lifetimeLossesWith = 3;
+                mate.lifetimeWinsAgainst = 1;
+                mate.lifetimeLossesAgainst = 2;
+                auto& opponent = match.roster.at("Epic|opp_01");
+                opponent.playlistMatches["2v2"] = 83;
+                opponent.totalWins = 952;
+                opponent.hasLifetimeData = true;
+                opponent.lifetimeWinsAgainst = 4;
+                opponent.lifetimeLossesAgainst = 2;
+                auto& first = match.roster.at("Steam|opp_02");
+                first.playlistMatches["2v2"] = 41;
+                first.totalWins = 378;
+                first.hasLifetimeData = true;
                 match.currentMatch.goals = 3;
                 match.currentMatch.goalsSelf = 1;
                 match.currentMatch.shots = 10;
@@ -855,14 +877,28 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                 Rml::ElementList ratings;
                 stats->GetOwnerDocument()->QuerySelectorAll(ratings, ".overlay-card .chip-mmr");
                 int visibleRatings = 0;
+                int visibleRecords = 0;
                 for (auto* rating : ratings) {
                     if (!rating->IsVisible(true)) continue;
                     auto* row = rating->Closest(".player-row");
                     ASSERT_NE(row, nullptr);
+                    auto* platform = row->QuerySelector(".platform");
+                    ASSERT_NE(platform, nullptr);
+                    EXPECT_TRUE(platform->IsVisible(true));
+                    EXPECT_EQ(platform->GetProperty<Rml::Colourb>("background-color").alpha, 0);
+                    Rml::ElementList records;
+                    row->QuerySelectorAll(records, ".encounter");
+                    for (auto* record : records) {
+                        if (!record->IsVisible(true)) continue;
+                        ++visibleRecords;
+                        EXPECT_LE(record->GetAbsoluteLeft() + record->GetOffsetWidth(), rating->GetAbsoluteLeft() + 1);
+                        EXPECT_LE(record->GetAbsoluteTop() + record->GetOffsetHeight(), row->GetAbsoluteTop() + row->GetOffsetHeight() + 1);
+                    }
                     EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() - 4, 1);
                     ++visibleRatings;
                 }
                 EXPECT_EQ(visibleRatings, 4);
+                EXPECT_EQ(visibleRecords, 3);
                 Rml::ElementList cards;
                 stats->GetOwnerDocument()->QuerySelectorAll(cards, ".overlay-card");
                 std::erase_if(cards, [](auto* card) { return !card->IsVisible(true); });
