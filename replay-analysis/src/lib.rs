@@ -77,6 +77,30 @@ fn nearest_pad(pads: &[Pad], x: f32, y: f32, big: bool) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+impl Totals {
+    fn record(&mut self, pads: &[Pad], event: &Value) {
+        let big = event["pad_type"] == "big";
+        let position = &event["player_position"];
+        let pad = position[0].as_f64().zip(position[1].as_f64())
+            .and_then(|(x, y)| nearest_pad(pads, x as f32, y as f32, big));
+        // A boost jump alone can be a delayed state correction far from any pickup.
+        if pad.is_none() && event["detection"] == "inferred_only" {
+            return;
+        }
+        if let Some(index) = pad {
+            self.pad_taken[index] += 1;
+        }
+        let stolen = u32::from(event["is_steal"] == true);
+        if big {
+            self.big += 1;
+            self.stolen_big += stolen;
+        } else {
+            self.small += 1;
+            self.stolen_small += stolen;
+        }
+    }
+}
+
 fn take_player_stats(module: &mut Value, id: &Value) -> Option<Value> {
     let entry = module.get_mut("player_stats")?.as_array_mut()?.iter_mut()
         .find(|entry| entry.get("player_id") == Some(id))?;
@@ -155,20 +179,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         let Some(index) = roster.iter().position(|(_, _, id)| event.get("player_id") == Some(id)) else {
             continue;
         };
-        let big = event.get("pad_type").and_then(Value::as_str) == Some("big");
-        let steal = event.get("is_steal").and_then(Value::as_bool).unwrap_or(false);
-        let t = &mut totals[index];
-        if big { t.big += 1 } else { t.small += 1 }
-        let position = event.get("player_position").and_then(Value::as_array);
-        let coord = |i: usize| position.and_then(|p| p.get(i)).and_then(Value::as_f64).map(|v| v as f32);
-        if let (Some(x), Some(y)) = (coord(0), coord(1)) {
-            if let Some(pad) = nearest_pad(&pads, x, y, big) {
-                t.pad_taken[pad] += 1;
-            }
-        }
-        if steal {
-            if big { t.stolen_big += 1 } else { t.stolen_small += 1 }
-        }
+        totals[index].record(&pads, event);
     }
 
     let modules = &mut value["modules"];
