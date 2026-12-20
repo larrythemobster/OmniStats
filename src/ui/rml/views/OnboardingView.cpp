@@ -9,30 +9,11 @@
 
 namespace {
     const char* StepTitle(int step, bool omninetAvailable) {
-        if (!omninetAvailable) {
-            switch (step) {
-            case 0:
-                return "Connect Rocket League";
-            case 1:
-                return "Choose a layout";
-            case 2:
-                return "Optional services";
-            default:
-                return "Rocket League account";
-            }
-        }
-        switch (step) {
-        case 0:
-            return "Connect Rocket League";
-        case 1:
-            return "Choose a layout";
-        case 2:
-            return "Connect live ranks";
-        case 3:
-            return "Optional services";
-        default:
-            return "Rocket League account";
-        }
+        if (step == 0) return "Connect Rocket League";
+        if (step == OnboardingView::kLayoutStep) return "Choose a layout";
+        if (omninetAvailable && step == OnboardingView::kRanksStep) return "Live ranks (optional)";
+        if (step == (omninetAvailable ? 3 : 2)) return "Optional services";
+        return "Match history";
     }
 }
 
@@ -122,21 +103,32 @@ void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::Che
                            : connection == Connection::WaitingForData ? "Connected. Waiting for the first game event."
                            : statsApi.rlRunning                       ? "Configured, but Rocket League hasn't connected."
                                                                       : "Configured. Start Rocket League to connect.";
-    Set(m_statsStatus, Rml::String(!statsApiChecked ? "Checking the Stats API config..." : ok ? okStatus
-                                                                                              : StatsApiConfig::GetStatusMessage(statsApi.status)),
-        "stats_status");
-    Set(m_statsPath, Rml::String(statsApi.path.empty() ? "Stats API config file not found" : statsApi.path), "stats_path");
-    const char* notFoundHelp = "Couldn't find Rocket League automatically. Start the game and click Check again, or choose DefaultStatsAPI.ini from your Rocket League folder under TAGame\\Config.";
-    Set(m_statsMessage, Rml::String(ok ? "" : statsApi.status == StatsApiConfig::Status::NotFound ? notFoundHelp
-                                                                                                  : statsApi.message),
-        "stats_message");
-    Set(m_statsCanFix, statsApi.CanRepair(), "stats_can_fix");
-    Set(m_showRestartHint, statsApi.rlRunning && connection != Connection::Receiving, "show_restart_hint");
-    std::string shortcuts = "OmniStats stays in the system tray. Open Settings there";
-    if (config.key_menu > 0) shortcuts += " or press " + GetKeyDisplayName(config.key_menu);
-    shortcuts += ". Check your progress in Settings > Display until you save your first match.";
+    const bool canFix = statsApiChecked && statsApi.CanRepair();
+    Rml::String status;
+    Rml::String message;
+    if (!statsApiChecked) {
+        status = "Checking the Stats API config...";
+    } else if (ok) {
+        status = okStatus;
+    } else if (statsApi.status == StatsApiConfig::Status::NotFound) {
+        status = "Stats API file not found";
+        message = "Start Rocket League and select Check again. To find the file yourself, open TAGame\\Config. Choose TAStatsAPI.ini if present, otherwise DefaultStatsAPI.ini.";
+    } else {
+        status = canFix ? "Rocket League needs a config change" : "Can't access the Stats API file";
+        message = statsApi.message.empty() ? StatsApiConfig::GetStatusMessage(statsApi.status) : statsApi.message;
+    }
+    Set(m_statsStatus, std::move(status), "stats_status");
+    Set(m_statsPath, Rml::String(statsApi.path), "stats_path");
+    Set(m_statsMessage, std::move(message), "stats_message");
+    Set(m_statsCanFix, canFix, "stats_can_fix");
+    Set(m_showRestartHint, statsApi.rlRunning && (!ok || connection != Connection::Receiving), "show_restart_hint");
+
+    std::string shortcuts;
     if (!config.second_monitor_mode && config.key_overlay > 0)
-        shortcuts += " Hold " + GetKeyDisplayName(config.key_overlay) + " in a match to see the overlay.";
+        shortcuts = "Hold " + GetKeyDisplayName(config.key_overlay) + " in a match to see the overlay. ";
+    shortcuts += "Open Settings from the system tray";
+    if (config.key_menu > 0) shortcuts += " or press " + GetKeyDisplayName(config.key_menu);
+    shortcuts += " to check your progress before your first match.";
     Set(m_shortcuts, std::move(shortcuts), "shortcuts");
 
     Set(m_consentRequired, !Config::HasCurrentConsent(config), "consent_required");
@@ -149,8 +141,8 @@ void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::Che
     Set(m_omninetAvailable, omninetAvail, "omninet_available");
     Set(m_totalSteps, omninetAvail ? 5 : 4, "total_steps");
     Set(m_identityHint,
-        Rml::String(accountDetected ? "Your account was detected from a match. You can change it later in Settings > Accounts."
-                                    : "Only accounts OmniStats has already seen are listed. Auto-detect works for new installs."),
+        Rml::String(accountDetected ? "OmniStats detected your account in a match. You can change it later in Accounts."
+                                    : "Only accounts seen in a match appear here. If yours is missing, use Auto-detect."),
         "identity_hint");
 
     Set(m_customApiEnabled, config.custom_api_enabled, "custom_api_enabled");
@@ -168,16 +160,5 @@ void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::Che
         Set(m_accountShowFallback, false, "account_show_fallback");
     }
 
-    if (account.state == AccountAuthState::SignedIn) {
-        Set(m_accountStatus,
-            Rml::String("Connected as " + (account.displayName.empty() ? "OmniStats User" : account.displayName) +
-                        " · Ranks: " + (config.custom_api_enabled ? "OmniStats" : "Off")),
-            "account_status");
-    } else if (account.state == AccountAuthState::Migrating) {
-        Set(m_accountStatus, Rml::String("Upgrading account connection..."), "account_status");
-    } else if (account.state == AccountAuthState::Error && !account.errorMessage.empty()) {
-        Set(m_accountStatus, Rml::String(account.errorMessage), "account_status");
-    } else {
-        Set(m_accountStatus, Rml::String(""), "account_status");
-    }
+    Set(m_accountStatus, m_accountHasError ? Rml::String(account.errorMessage) : Rml::String{}, "account_status");
 }

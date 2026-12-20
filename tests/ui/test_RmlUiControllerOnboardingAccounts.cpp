@@ -55,6 +55,7 @@ TEST_F(RmlUiControllerStateTest, FirstMatchChecklistLinksToRepairAndCardLayouts)
     ASSERT_NE(repair, nullptr);
     Click(controller, repair);
     EXPECT_NE(root->QuerySelector("[data-action='statsapi-fix']"), nullptr);
+    state->status->statsApiResult.status = StatsApiConfig::Status::Valid;
     auto* display = root->QuerySelector(".settings-nav [data-page='0']");
     ASSERT_NE(display, nullptr);
     Click(controller, display);

@@ -10,27 +10,26 @@
                 <img class="brand-logo" src="res://images/Logo.png" />
                 <div class="grow">
                     <div class="brand-title">OmniStats <span class="dim">Setup</span></div>
-                    <div class="label" data-if="consent_required">Welcome</div>
                     <div class="label" data-if="!consent_required">Step {{step + 1}} of {{total_steps}} · {{step_title}}</div>
                 </div>
-                <button class="ghost compact" data-if="!consent_required" data-action="onboarding-finish">Skip setup</button>
+                <button class="ghost" data-if="!consent_required && step < total_steps - 1" data-action="onboarding-finish">Skip setup</button>
             </div>
 
             <div class="wizard-main" data-if="consent_required">
                 <div class="view-body">
-                    <div class="wizard-title">Welcome to OmniStats</div>
-                    <div class="wizard-lead">Before you start, here is what OmniStats sends and what stays on this PC.</div>
+                    <div class="wizard-title">Privacy and terms</div>
+                    <div class="wizard-lead">OmniStats saves match history on this PC. You don't need to sign in to record matches.</div>
                     <div class="status-card consent-card">
-                        <div class="setting-name">App diagnostics</div>
-                        <div class="setting-help">At startup we send the app version, a random install ID and feature settings, not names or match data. We count views and answers to the match sharing prompt separately, without IDs.</div>
+                        <div class="setting-name">Required diagnostics</div>
+                        <div class="setting-help">At startup, OmniStats sends the app version, a random install ID and feature settings. This excludes names and match data. We count views and answers to the match sharing prompt separately, without install IDs.</div>
                     </div>
                     <div class="status-card consent-card">
-                        <div class="setting-name">Off until you turn it on</div>
-                        <div class="setting-help">Match sharing, Tracker Network ranks, Discord, Ballchasing, crash reports and automatic updates. Update checks always run.</div>
+                        <div class="setting-name">Off by default</div>
+                        <div class="setting-help">Match sharing, Tracker Network ranks, Discord, Ballchasing, crash reports and automatic updates are optional. OmniStats always checks for updates.</div>
                     </div>
                     <div class="row gap-sm view-actions">
-                        <button class="ghost compact" data-action="open-legal-link" data-url="https://omnistats.org/privacy">Privacy Policy</button>
-                        <button class="ghost compact" data-action="open-legal-link" data-url="https://omnistats.org/terms">Terms of Use</button>
+                        <button class="ghost" data-action="open-legal-link" data-url="https://omnistats.org/privacy">Privacy Policy</button>
+                        <button class="ghost" data-action="open-legal-link" data-url="https://omnistats.org/terms">Terms of Use</button>
                     </div>
                 </div>
                 <div class="wizard-footer row">
@@ -41,103 +40,77 @@
             </div>
 
             <div class="wizard-main" data-if="!consent_required">
-            <div class="wizard-progress row" data-if="omninet_available">
-                <div class="wizard-step" data-class-done="step >= 0"></div>
+            <div class="wizard-progress row">
+                <div class="wizard-step done"></div>
                 <div class="wizard-step" data-class-done="step >= 1"></div>
                 <div class="wizard-step" data-class-done="step >= 2"></div>
                 <div class="wizard-step" data-class-done="step >= 3"></div>
-                <div class="wizard-step" data-class-done="step >= 4"></div>
-            </div>
-            <div class="wizard-progress row" data-if="!omninet_available">
-                <div class="wizard-step" data-class-done="step >= 0"></div>
-                <div class="wizard-step" data-class-done="step >= 1"></div>
-                <div class="wizard-step" data-class-done="step >= 2"></div>
-                <div class="wizard-step" data-class-done="step >= 3"></div>
+                <div class="wizard-step" data-if="omninet_available" data-class-done="step >= 4"></div>
             </div>
 
             <div class="view-body" data-if="step == 0">
-                <div class="wizard-lead">OmniStats reads live match data from Rocket League's local Stats API. It needs to be switched on once.</div>
-                <div class="status-card" data-class-ok="stats_ok" data-class-bad="!stats_ok">
+                <div class="wizard-lead">OmniStats needs Rocket League's local Stats API to read live match data.</div>
+                <div class="status-card" data-class-ok="stats_ok" data-class-bad="stats_message != ''">
                     <div class="row">
                         <div class="status-dot"></div>
                         <div class="grow value">{{stats_status}}</div>
                     </div>
-                    <div class="label mono status-path">{{stats_path}}</div>
-                    <div class="setting-help loss" data-if="stats_message != ''">{{stats_message}}</div>
-                    <div class="setting-help" data-if="show_restart_hint">Rocket League reads this config only when it starts. If it was open when the config changed, restart it.</div>
+                    <div class="setting-help" data-if="stats_message != ''">{{stats_message}}</div>
+                    <div class="label mono status-path" data-if="stats_path != ''">{{stats_path}}</div>
+                    <div class="setting-help" data-if="stats_can_fix">OmniStats can edit this file. Windows may ask for permission.</div>
+                    <div class="setting-help" data-if="show_restart_hint">Restart Rocket League if you change the config while the game is open.</div>
                 </div>
                 <div class="setting-row" data-if="stats_can_fix">
-                    <div class="setting-info"><div class="setting-name">Automatically fix this in the future</div></div>
+                    <div class="setting-info"><div class="setting-name">Fix future config issues automatically at startup</div></div>
                     <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="remember_stats_api_repair" checked="checked" /><span class="toggle-thumb"></span></div>
                 </div>
                 <div class="row gap-sm view-actions">
-                    <button class="primary" data-if="stats_can_fix" data-action="onboarding-statsapi-fix">Fix it for me</button>
-                    <button data-action="onboarding-statsapi-check">Check again</button>
-                    <button data-if="!stats_ok" data-action="onboarding-statsapi-browse">Choose file...</button>
+                    <button class="primary" data-if="stats_can_fix" data-action="onboarding-statsapi-fix">Fix config</button>
+                    <button data-class-primary="!stats_can_fix && !stats_ok" data-action="onboarding-statsapi-check">Check again</button>
+                    <button class="ghost" data-if="!stats_ok" data-action="onboarding-statsapi-browse">Choose file...</button>
                 </div>
             </div>
 
             <div class="view-body" data-if="step == 1">
-                <div class="wizard-lead">Where should OmniStats show your stats? You can switch any time from Settings or the tray icon.</div>
+                <div class="wizard-lead">Where do you want to see your stats? You can switch in Settings or from the tray icon.</div>
                 <div class="row gap-md">
                     <button class="choice-card grow" data-action="onboarding-layout" data-mode="overlay" data-class-selected="!second_monitor">
                         <div class="choice-title">In-game overlay</div>
-                        <div class="setting-help">Show your roster and ranks over Rocket League. Use Borderless or Windowed mode in the game.</div>
+                        <div class="setting-help">See your stats over the game. Set Rocket League to Borderless or Windowed mode.</div>
+                        <div class="label" data-if="!second_monitor">Selected</div>
                     </button>
                     <button class="choice-card grow" data-action="onboarding-layout" data-mode="dashboard" data-class-selected="second_monitor">
                         <div class="choice-title">Second-monitor dashboard</div>
-                        <div class="setting-help">A normal window with every card laid out at once. Best if you have a spare screen.</div>
+                        <div class="setting-help">Keep your stats in a separate window on another screen.</div>
+                        <div class="label" data-if="second_monitor">Selected</div>
                     </button>
                 </div>
             </div>
 
             <div class="view-body" data-if="omninet_available && step == 2">
-                <div class="wizard-lead" data-if="!account_awaiting && !account_signed_in && !account_migrating">Sign in to OmniStats to see player ranks and MMR. Your match history stays on this PC.</div>
-                <div class="wizard-lead" data-if="account_migrating">Connecting to OmniStats...</div>
-                <div class="wizard-lead" data-if="account_awaiting">Finish connecting in your browser</div>
-                <div class="wizard-lead" data-if="account_signed_in">Connected to OmniStats</div>
-
-                <div class="status-card account-onboarding-card" data-if="!account_signed_in && !account_awaiting && !account_migrating">
-                    <div class="row">
-                        <div class="grow">
-                            <div class="row gap-xs">
-                                <div class="setting-name">Connect live ranks</div>
-                                <span class="badge win">Recommended</span>
-                            </div>
-                            <div class="setting-help">Use an OmniStats account, not your Epic Games or Rocket League login.</div>
-                            <div class="setting-help loss" data-if="account_has_error">{{account_status}}</div>
-                        </div>
-                    </div>
+                <div data-if="!account_signed_in && !account_awaiting && !account_migrating">
+                    <div class="wizard-lead">Sign in to see player ranks and MMR. Your match history stays on this PC with or without an account.</div>
+                    <div class="setting-name">Use an OmniStats account, not your Epic Games or Rocket League login.</div>
+                    <div class="setting-help loss" data-if="account_has_error">{{account_status}}</div>
                     <div class="row gap-sm view-actions">
-                        <button class="primary" data-action="account-sign-in">Continue in browser</button>
-                        <button class="ghost" data-action="onboarding-next">Set up later</button>
+                        <button data-action="account-sign-in">Sign in with your browser</button>
                     </div>
                 </div>
 
                 <div class="status-card account-onboarding-card" data-if="account_migrating">
-                    <div class="row">
-                        <div class="grow">
-                            <div class="setting-name">Upgrading account connection...</div>
-                            <div class="setting-help">Linking this PC using your saved account credentials.</div>
-                        </div>
-                    </div>
-                    <div class="row gap-sm view-actions">
-                        <button class="ghost" disabled="disabled">Connecting...</button>
-                    </div>
+                    <div class="setting-name">Upgrading account connection...</div>
+                    <div class="setting-help">Linking this PC using your saved account credentials.</div>
                 </div>
 
                 <div class="status-card account-onboarding-card" data-if="account_awaiting">
-                    <div class="row">
-                        <div class="grow">
-                            <div class="setting-help">Sign in or create an account, then approve this PC. This screen will update automatically.</div>
-                        </div>
-                    </div>
+                    <div class="setting-name">Finish connecting in your browser</div>
+                    <div class="setting-help">Sign in or create an account, then approve this PC. This screen will update automatically.</div>
                     <div class="row gap-sm view-actions">
                         <button class="primary" data-action="account-open-verify">Open browser again</button>
                         <button class="ghost" data-action="account-cancel">Cancel</button>
                     </div>
                     <div class="account-fallback-wrap" style="margin-top: 10dp;">
-                        <button class="ghost compact" data-action="account-toggle-fallback">Browser didn't open?</button>
+                        <button class="ghost compact" data-action="account-toggle-fallback">{{account_show_fallback ? 'Hide approval code' : 'Browser did not open?'}}</button>
                         <div class="account-code-card" data-if="account_show_fallback">
                             <div class="setting-help">Open the sign-in link and match this code in your browser. Discord signup uses a separate code.</div>
                             <div class="label">PC approval code</div>
@@ -158,14 +131,11 @@
                         </div>
                         <button class="ghost compact" data-action="account-sign-out">Sign out</button>
                     </div>
-                    <div class="row gap-sm view-actions">
-                        <button class="primary" data-action="onboarding-next">Continue</button>
-                    </div>
                 </div>
             </div>
 
-            <div class="view-body" data-if="(omninet_available && step == 3) || (!omninet_available && step == 2)">
-                <div class="wizard-lead">These are optional and off by default. Each one sends data somewhere else, so turn on only what you want.</div>
+            <div class="view-body" data-if="step == total_steps - 2">
+                <div class="wizard-lead">All four services are off by default. Each sends data outside this PC. You can turn them on later in Settings.</div>
                 <div class="setting-row">
                     <div class="setting-info">
                         <div class="setting-name">Tracker Network rank lookup</div>
@@ -176,7 +146,7 @@
                 <div class="setting-row">
                     <div class="setting-info">
                         <div class="setting-name">Discord Rich Presence</div>
-                        <div class="setting-help">Shows your current match on your Discord profile. Takes effect after a restart.</div>
+                        <div class="setting-help">Shows your current match on your Discord profile after you restart OmniStats.</div>
                     </div>
                     <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="discord_rpc_enabled" data-checked="discord" /><span class="toggle-thumb"></span></div>
                 </div>
@@ -190,24 +160,29 @@
                 <div class="setting-row">
                     <div class="setting-info">
                         <div class="setting-name">Automatically install updates</div>
-                        <div class="setting-help">Installs updates the next time OmniStats starts.</div>
+                        <div class="setting-help">Installs updates when OmniStats starts. Update checks always run.</div>
                     </div>
                     <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="enable_auto_updates" data-checked="auto_updates" /><span class="toggle-thumb"></span></div>
                 </div>
             </div>
 
-            <div class="view-body" data-if="(omninet_available && step == 4) || (!omninet_available && step == 3)">
-                <div class="wizard-lead">OmniStats tracks match history for your Rocket League account. Leave this on auto-detect and it picks you up in your first match.</div>
+            <div class="view-body" data-if="step == total_steps - 1">
+                <div class="wizard-lead">Leave Auto-detect on to match your first result to your Rocket League account.</div>
                 <div id="onboarding-identity"></div>
                 <div class="setting-help">{{identity_hint}}</div>
-                <div class="setting-help">{{shortcuts}}</div>
+                <div class="setting-notice">{{shortcuts}}</div>
             </div>
 
             <div class="wizard-footer row">
                 <button class="ghost" data-if="step > 0" data-action="onboarding-back">Back</button>
                 <div class="grow"></div>
-                <button class="primary" data-if="step < total_steps - 1 && (!omninet_available || step != 2)" data-action="onboarding-next">Next</button>
-                <button class="primary" data-if="omninet_available && step == 2 && account_signed_in" data-action="onboarding-next">Continue</button>
+                <button data-action="onboarding-next"
+                        data-if="step < total_steps - 1 && (!omninet_available || step != 2 || (!account_awaiting && !account_migrating))"
+                        data-class-primary="step != 0 || stats_ok" data-class-ghost="step == 0 && !stats_ok">
+                    <span data-if="step == 0">{{stats_ok ? 'Next' : 'Set up later'}}</span>
+                    <span data-if="step == 1 || step == total_steps - 2">Next</span>
+                    <span data-if="omninet_available && step == 2">{{account_signed_in ? 'Continue' : 'Skip sign-in'}}</span>
+                </button>
                 <button class="primary" data-if="step == total_steps - 1" data-action="onboarding-finish">Finish</button>
             </div>
             </div>
