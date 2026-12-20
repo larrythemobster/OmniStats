@@ -19,6 +19,65 @@
 
 using namespace RmlUiDetail;
 
+namespace {
+    struct SnapResult {
+        float value;
+        float guide = 0;
+        bool snapped = false;
+    };
+
+    void ConsiderSnap(float source, float candidate, float guide, SnapResult& result, float& bestDistance) {
+        const float distance = std::abs(source - candidate);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            result = {candidate, guide, true};
+        }
+    }
+
+    SnapResult SnapAxis(float start, float size, float extent, float threshold, const auto& neighbours, bool horizontal) {
+        const float limit = std::max(0.0f, extent - size);
+        if (start <= threshold && start <= limit * 0.5f) return {0, 0, true};
+        if (start >= limit - threshold) return {limit, extent, true};
+        SnapResult result{start};
+        for (const auto& other : neighbours) {
+            const float a = horizontal ? other.x : other.y;
+            const float b = a + (horizontal ? other.w : other.h);
+            for (float edge : {a, b}) {
+                ConsiderSnap(start, edge, edge, result, threshold);
+                ConsiderSnap(start, edge - size, edge, result, threshold);
+            }
+        }
+        result.value = std::clamp(result.value, 0.0f, limit);
+        return result;
+    }
+
+    void PlacePanel(OverlayLayout::LayoutConfig& layout, const auto& drag, float width, float height,
+                    const auto* drop, bool before) {
+        auto& panels = layout.containers;
+        auto panel = std::ranges::find(panels, drag.containerId, &OverlayLayout::ContainerConfig::id);
+        if (panel == panels.end()) return;
+        if (!drop) {
+            const auto& bounds = drag.geometry;
+            panel->x = bounds.x;
+            panel->y = bounds.y;
+            panel->alignRight = bounds.x > 0 && bounds.x + drag.startW >= width - 0.5f;
+            panel->alignBottom = bounds.y > 0 && bounds.y + drag.startH >= height - 0.5f;
+            return;
+        }
+
+        auto target = std::ranges::find(panels, Attribute(drop->card, "data-container"), &OverlayLayout::ContainerConfig::id);
+        if (target == panels.end() || target == panel) return;
+        for (auto id : panel->widgets)
+            layout.widgetVisibility.try_emplace(id, panel->visibility);
+        target->widgets.insert(before ? target->widgets.begin() : target->widgets.end(), panel->widgets.begin(), panel->widgets.end());
+        target->x = drop->x;
+        target->y = drop->y;
+        target->w = 0;
+        target->h = 0;
+        panels.erase(panel);
+    }
+}
+
 void RmlUiController::LayoutDrag::BeginPreviewDrag(Rml::Element* block, Rml::Event& event) {
     auto* map = block->Closest(".layout-map");
     if (!map || map->GetClientWidth() <= 0 || map->GetClientHeight() <= 0) return;
@@ -34,10 +93,19 @@ void RmlUiController::LayoutDrag::BeginPreviewDrag(Rml::Element* block, Rml::Eve
         m_drag.startX = stack->GetAttribute("data-x", it->x);
         m_drag.startY = stack->GetAttribute("data-y", it->y);
         m_drag.geometry = {m_drag.startX, m_drag.startY, stack->GetAttribute("data-width", 0.0f), stack->GetAttribute("data-height", 0.0f)};
-        // The map also fits saved stacks beyond the current viewport. Its two
-        // axes scale independently, and the rendered stack size already includes DPI.
-        m_drag.previewCanvas = {map->GetAttribute("data-left", 0.0f), map->GetAttribute("data-top", 0.0f),
-                                map->GetAttribute("data-width", 0.0f), map->GetAttribute("data-height", 0.0f)};
+        m_drag.startW = m_drag.geometry.w;
+        m_drag.startH = m_drag.geometry.h;
+        m_drag.previewCanvas = {0, 0, map->GetAttribute("data-width", 0.0f), map->GetAttribute("data-height", 0.0f)};
+        m_drag.guideX = map->QuerySelector(".vertical");
+        m_drag.guideY = map->QuerySelector(".horizontal");
+        Rml::ElementList stacks;
+        map->QuerySelectorAll(stacks, ".layout-stack");
+        for (auto* other : stacks) {
+            if (other == stack) continue;
+            m_drag.snapRects.push_back({{other->GetAttribute("data-x", 0.0f), other->GetAttribute("data-y", 0.0f),
+                                         other->GetAttribute("data-width", 0.0f), other->GetAttribute("data-height", 0.0f)},
+                                        other});
+        }
     } else {
         m_drag.widget = WidgetFromDom(Attribute(block, "data-card"));
         m_drag.element = block;
@@ -95,20 +163,30 @@ void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
         if (hovered->HasAttribute("data-zone")) stack = hovered;
         hovered = hovered->GetParentNode();
     }
-    const bool inside = hovered && map->IsPointWithinElement({x, y});
+    const bool inside = map->IsPointWithinElement({x, y});
     if (!m_drag.containerId.empty()) {
-        if (!inside || (dx == 0 && dy == 0)) {
-            SetPreviewPosition(m_drag.startX, m_drag.startY);
-            return;
-        }
-        const float maxX = std::max(0.0f, m_owner.m_width - m_drag.geometry.w);
-        const float maxY = std::max(0.0f, m_owner.m_height - m_drag.geometry.h);
-        SetPreviewPosition(std::clamp(m_drag.startX + dx * m_drag.previewCanvas.w / map->GetClientWidth(), 0.0f, maxX),
-                           std::clamp(m_drag.startY + dy * m_drag.previewCanvas.h / map->GetClientHeight(), 0.0f, maxY));
+        const auto& canvas = m_drag.previewCanvas;
+        const float sx = canvas.w / map->GetClientWidth(), sy = canvas.h / map->GetClientHeight();
+        const float px = (x - map->GetAbsoluteLeft() - map->GetClientLeft()) * sx;
+        const float py = (y - map->GetAbsoluteTop() - map->GetClientTop()) * sy;
+        const auto* drop = inside && event.GetParameter<int>("shift_key", 0) ? OverlayTargetAt(px, py) : nullptr;
+        SetPreviewDrop(drop ? drop->card : nullptr, drop && py >= drop->y + drop->h * 0.5f);
+
+        const float snap = 5.0f * SanitizedScale(m_owner.m_dpiScale);
+        const auto horizontal = SnapAxis(m_drag.startX + dx * sx, m_drag.startW, canvas.w, snap * sx, m_drag.snapRects, true);
+        const auto vertical = SnapAxis(m_drag.startY + dy * sy, m_drag.startH, canvas.h, snap * sy, m_drag.snapRects, false);
+        const auto guide = [&](Rml::Element* line, Rml::PropertyId axis, const SnapResult& result, float extent) {
+            const bool visible = !drop && result.snapped && (dx != 0 || dy != 0);
+            line->SetClass("active", visible);
+            if (visible) line->SetProperty(axis, {std::min(99.0f, 100 * result.guide / extent), Rml::Unit::PERCENT});
+        };
+        guide(m_drag.guideX, Rml::PropertyId::Left, horizontal, canvas.w);
+        guide(m_drag.guideY, Rml::PropertyId::Top, vertical, canvas.h);
+        SetPreviewPosition(dx == 0 && dy == 0 ? m_drag.startX : horizontal.value, dx == 0 && dy == 0 ? m_drag.startY : vertical.value);
         return;
     }
 
-    if (!inside || !stack) {
+    if (!inside || !hovered || !stack) {
         SetPreviewDrop(nullptr);
         return;
     }
@@ -139,19 +217,20 @@ void RmlUiController::LayoutDrag::FinishPreviewDrag(bool commit) {
         m_drag.element->SetClass("dragging", false);
         m_owner.m_systemInterface.UnlockCursor();
         if (!m_drag.containerId.empty()) {
+            m_drag.guideX->SetClass("active", false);
+            m_drag.guideY->SetClass("active", false);
             if (!commit) {
                 SetPreviewPosition(m_drag.startX, m_drag.startY);
-            } else if (m_drag.geometry.x != m_drag.startX || m_drag.geometry.y != m_drag.startY) {
+            } else if (m_drag.dropTarget || m_drag.geometry.x != m_drag.startX || m_drag.geometry.y != m_drag.startY) {
+                const auto drop = std::ranges::find(m_drag.snapRects, m_drag.dropTarget, &DragState::OverlayTarget::card);
                 Config::Update([&](ConfigData& c) {
-                    auto& containers = c.overlay_layout.containers;
-                    auto it = std::ranges::find(containers, m_drag.containerId, &OverlayLayout::ContainerConfig::id);
-                    if (it == containers.end()) return;
-                    it->x = m_drag.geometry.x;
-                    it->y = m_drag.geometry.y;
+                    PlacePanel(c.overlay_layout, m_drag, m_drag.previewCanvas.w, m_drag.previewCanvas.h,
+                               drop == m_drag.snapRects.end() ? nullptr : &*drop, !m_drag.dropAfter);
                 });
                 m_owner.m_config = Config::Read();
                 changed = true;
             }
+            SetPreviewDrop(nullptr);
         } else if (auto* target = m_drag.dropTarget) {
             if (commit) {
                 auto* stack = target->HasAttribute("data-zone") ? target : target->GetParentNode();
@@ -400,54 +479,17 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
     }
     const float screenWidth = static_cast<float>(m_owner.m_width);
     const float screenHeight = static_cast<float>(m_owner.m_height);
-    const float moveMargin = 0.0f;
-    const float resizeMargin = 24.0f * dpi;
     const float snap = 12.0f * dpi;
 
     auto it = std::find_if(m_owner.m_config.overlay_layout.containers.begin(), m_owner.m_config.overlay_layout.containers.end(), [&](const auto& c) { return c.id == m_drag.containerId; });
     if (it == m_owner.m_config.overlay_layout.containers.end()) return;
 
-    struct SnapResult {
-        float value;
-        float guide;
-        bool snapped;
-    };
-    const auto considerSnap = [&](float source, float candidate, float guide, SnapResult& result, float& bestDistance) {
-        const float distance = std::abs(source - candidate);
-        if (distance < bestDistance) {
-            bestDistance = distance;
-            result = {candidate, guide, true};
-        }
-    };
-
-    SnapResult xSnap{0.0f, 0.0f, false};
-    SnapResult ySnap{0.0f, 0.0f, false};
+    SnapResult xSnap{}, ySnap{};
     if (m_drag.kind == DragKind::OverlayMove) {
-        const float x = std::max(0.0f, m_drag.startX + dx);
-        const float y = std::max(0.0f, m_drag.startY + dy);
-        xSnap = {x, 0.0f, false};
-        ySnap = {y, 0.0f, false};
-        float bestX = snap;
-        float bestY = snap;
-        considerSnap(x, moveMargin, moveMargin, xSnap, bestX);
-        considerSnap(x, screenWidth - moveMargin - m_drag.startW, screenWidth - moveMargin, xSnap, bestX);
-        considerSnap(y, moveMargin, moveMargin, ySnap, bestY);
-        considerSnap(y, screenHeight - moveMargin - m_drag.startH, screenHeight - moveMargin, ySnap, bestY);
-
-        // Neighbour bounds were resolved once on mouse-down. Check candidates
-        // directly so mouse motion does not allocate temporary vectors.
-        for (const auto& other : m_drag.snapRects) {
-            considerSnap(x, other.x, other.x, xSnap, bestX);
-            considerSnap(x, other.x + other.w, other.x + other.w, xSnap, bestX);
-            considerSnap(x, other.x - m_drag.startW, other.x, xSnap, bestX);
-            considerSnap(x, other.x + other.w - m_drag.startW, other.x + other.w, xSnap, bestX);
-            considerSnap(y, other.y, other.y, ySnap, bestY);
-            considerSnap(y, other.y + other.h, other.y + other.h, ySnap, bestY);
-            considerSnap(y, other.y - m_drag.startH, other.y, ySnap, bestY);
-            considerSnap(y, other.y + other.h - m_drag.startH, other.y + other.h, ySnap, bestY);
-        }
-        m_drag.geometry.x = std::clamp(xSnap.value, 0.0f, std::max(0.0f, screenWidth - m_drag.startW));
-        m_drag.geometry.y = std::clamp(ySnap.value, 0.0f, std::max(0.0f, screenHeight - m_drag.startH));
+        xSnap = SnapAxis(m_drag.startX + dx, m_drag.startW, screenWidth, snap, m_drag.snapRects, true);
+        ySnap = SnapAxis(m_drag.startY + dy, m_drag.startH, screenHeight, snap, m_drag.snapRects, false);
+        m_drag.geometry.x = xSnap.value;
+        m_drag.geometry.y = ySnap.value;
     } else {
         const auto [minWidth, minHeight] = OverlayContainerMinSize(*it, dpi, &m_owner.m_config);
         float newWidth = std::max(minWidth, m_drag.startW + dx);
@@ -469,13 +511,13 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
         SnapResult bottomSnap{bottom, 0.0f, false};
         float bestRight = snap;
         float bestBottom = snap;
-        considerSnap(right, screenWidth - resizeMargin, screenWidth - resizeMargin, rightSnap, bestRight);
-        considerSnap(bottom, screenHeight - resizeMargin, screenHeight - resizeMargin, bottomSnap, bestBottom);
+        ConsiderSnap(right, screenWidth, screenWidth, rightSnap, bestRight);
+        ConsiderSnap(bottom, screenHeight, screenHeight, bottomSnap, bestBottom);
         for (const auto& other : m_drag.snapRects) {
-            considerSnap(right, other.x, other.x, rightSnap, bestRight);
-            considerSnap(right, other.x + other.w, other.x + other.w, rightSnap, bestRight);
-            considerSnap(bottom, other.y, other.y, bottomSnap, bestBottom);
-            considerSnap(bottom, other.y + other.h, other.y + other.h, bottomSnap, bestBottom);
+            ConsiderSnap(right, other.x, other.x, rightSnap, bestRight);
+            ConsiderSnap(right, other.x + other.w, other.x + other.w, rightSnap, bestRight);
+            ConsiderSnap(bottom, other.y, other.y, bottomSnap, bestBottom);
+            ConsiderSnap(bottom, other.y + other.h, other.y + other.h, bottomSnap, bestBottom);
         }
         if (rightSnap.snapped) xSnap = rightSnap;
         if (bottomSnap.snapped) ySnap = bottomSnap;
@@ -484,13 +526,14 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
         // Every value above is in rendered screen pixels; stored geometry is
         // design pixels at 100% text size, so divide the scale back out.
         const float uiScale = SanitizedUiScale(m_owner.m_config.ui_scale);
-        m_drag.geometry.w = std::clamp(snappedRight - m_drag.geometry.x, minWidth, std::max(minWidth, screenWidth - resizeMargin - m_drag.geometry.x)) / uiScale;
-        m_drag.geometry.h = std::clamp(snappedBottom - m_drag.geometry.y, minHeight, std::max(minHeight, screenHeight - resizeMargin - m_drag.geometry.y)) / uiScale;
+        m_drag.geometry.w = std::clamp(snappedRight - m_drag.geometry.x, minWidth, std::max(minWidth, screenWidth - m_drag.geometry.x)) / uiScale;
+        m_drag.geometry.h = std::clamp(snappedBottom - m_drag.geometry.y, minHeight, std::max(minHeight, screenHeight - m_drag.geometry.y)) / uiScale;
     }
 
     const auto toDp = [rmlScale](float pixels) { return pixels / std::max(rmlScale, 0.5f); };
     if (m_drag.element) {
         m_drag.element->SetProperty("left", std::to_string(toDp(m_drag.geometry.x)) + "dp");
+        m_drag.element->SetProperty("bottom", "auto");
         m_drag.element->SetProperty("top", std::to_string(toDp(m_drag.geometry.y)) + "dp");
         if (m_drag.kind == DragKind::OverlayResize) {
             const auto [minWidth, minHeight] = OverlayContainerMinSize(*it, dpi, &m_owner.m_config);
@@ -503,14 +546,16 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
     }
     if (m_drag.guideX) {
         m_drag.guideX->SetProperty("display", xSnap.snapped ? "block" : "none");
-        if (xSnap.snapped) m_drag.guideX->SetProperty("left", std::to_string(toDp(xSnap.guide)) + "dp");
+        if (xSnap.snapped) m_drag.guideX->SetProperty("left", std::to_string(std::min(toDp(xSnap.guide), toDp(screenWidth) - 2)) + "dp");
     }
     if (m_drag.guideY) {
         m_drag.guideY->SetProperty("display", ySnap.snapped ? "block" : "none");
-        if (ySnap.snapped) m_drag.guideY->SetProperty("top", std::to_string(toDp(ySnap.guide)) + "dp");
+        if (ySnap.snapped) m_drag.guideY->SetProperty("top", std::to_string(std::min(toDp(ySnap.guide), toDp(screenHeight) - 2)) + "dp");
     }
-    if (m_drag.kind == DragKind::OverlayMove && m_drag.allowDock)
-        UpdateOverlayDockHover(mouseX, mouseY);
+    if (m_drag.kind == DragKind::OverlayMove && m_drag.allowDock) {
+        const bool docking = event.GetParameter<int>("shift_key", 0) != 0;
+        if (docking || m_drag.dockTarget) UpdateOverlayDockHover(docking ? mouseX : -1, mouseY);
+    }
 }
 
 void RmlUiController::LayoutDrag::CollectOverlayTargets(Rml::Element* source) {
@@ -727,50 +772,27 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
         m_owner.m_config = Config::Read();
         m_owner.RebuildOverlay();
     } else if (m_drag.kind == DragKind::OverlayMove || m_drag.kind == DragKind::OverlayResize) {
-        auto layout = m_owner.m_config.overlay_layout;
-        for (auto& container : layout.containers) {
-            if (container.id != m_drag.containerId) continue;
-            container.x = m_drag.geometry.x;
-            container.y = m_drag.geometry.y;
-            container.w = m_drag.geometry.w;
-            container.h = m_drag.geometry.h;
-            break;
-        }
-        if (m_drag.kind == DragKind::OverlayMove && m_drag.allowDock) {
-            if (const auto* drop = OverlayTargetAt(mouseX, mouseY)) {
-                const auto targetId = Attribute(drop->card, "data-container");
-                const bool dockAtTop = mouseY < drop->y + drop->h * 0.25f;
-                const std::string draggedId = m_drag.containerId;
-                OverlayLayout::ContainerConfig dragged;
-                bool found = false;
-                for (auto it = layout.containers.begin(); it != layout.containers.end(); ++it) {
-                    if (it->id == draggedId) {
-                        dragged = *it;
-                        layout.containers.erase(it);
-                        found = true;
-                        break;
-                    }
-                }
-                if (found) {
-                    for (auto& target : layout.containers) {
-                        if (target.id != targetId) continue;
-                        target.x = drop->x;
-                        target.y = drop->y;
-                        for (const auto id : dragged.widgets)
-                            layout.widgetVisibility.try_emplace(id, dragged.visibility);
-                        if (dockAtTop)
-                            target.widgets.insert(target.widgets.begin(), dragged.widgets.begin(), dragged.widgets.end());
-                        else
-                            target.widgets.insert(target.widgets.end(), dragged.widgets.begin(), dragged.widgets.end());
-                        target.w = 0.0f;
-                        target.h = 0.0f;
-                        break;
-                    }
-                    OverlayLayout::Sanitize(layout);
+        const bool moving = m_drag.kind == DragKind::OverlayMove;
+        const bool docking = moving && m_drag.allowDock && event.GetParameter<int>("shift_key", 0);
+        const auto* drop = docking ? OverlayTargetAt(mouseX, mouseY) : nullptr;
+        Config::Update([&](ConfigData& c) {
+            if (moving) {
+                PlacePanel(c.overlay_layout, m_drag, static_cast<float>(m_owner.m_width), static_cast<float>(m_owner.m_height),
+                           drop, drop && mouseY < drop->y + drop->h * 0.25f);
+            } else {
+                for (auto& container : c.overlay_layout.containers) {
+                    if (container.id != m_drag.containerId) continue;
+                    const float scale = SanitizedUiScale(c.ui_scale);
+                    container.x = m_drag.geometry.x;
+                    container.y = m_drag.geometry.y;
+                    container.w = m_drag.geometry.w;
+                    container.h = m_drag.geometry.h;
+                    container.alignRight = container.x + container.w * scale >= m_owner.m_width - 0.5f;
+                    container.alignBottom = container.y + container.h * scale >= m_owner.m_height - 0.5f;
+                    break;
                 }
             }
-        }
-        Config::Update([&](ConfigData& c) { c.overlay_layout = layout; });
+        });
         m_owner.m_config = Config::Read();
         m_owner.RebuildOverlay();
     }

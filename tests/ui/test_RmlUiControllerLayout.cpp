@@ -283,8 +283,8 @@ TEST_F(RmlUiControllerStateTest, OverlayCardStaysOnScreenAfterScaleIncrease) {
 
     auto* card = OverlayRoot(controller)->QuerySelector("[data-container='edge']");
     ASSERT_NE(card, nullptr);
-    const Rml::Vector2f offset = card->GetAbsoluteOffset();
-    EXPECT_LE(offset.x + card->GetOffsetWidth(), 1920.0f);
+    const Rml::Vector2f offset = card->GetAbsoluteOffset(Rml::BoxArea::Border);
+    EXPECT_NEAR(offset.x + card->GetOffsetWidth(), 1920.0f, 0.5f);
     EXPECT_LT(offset.y, 1080.0f);
 
     DestroyWindow(hwnd);
@@ -876,6 +876,135 @@ TEST_F(RmlUiControllerStateTest, QuickSetupScalesOverlayDragAndKeepsTheStackToge
     EXPECT_NEAR(ui.Point(roster()).x, start.x + delta.x, 1);
     EXPECT_NEAR(ui.Point(roster()).y, start.y + delta.y, 1);
     EXPECT_EQ(root->QuerySelector("[data-action='preview-hide']"), nullptr);
+}
+
+TEST_F(RmlUiControllerStateTest, QuickSetupSnapsPanelsAndOnlyDocksOnShiftDrag) {
+    using Id = DashboardLayout::WidgetId;
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(false));
+    Config::Update([](ConfigData& c) {
+        c.overlay_layout.containers = {
+            {.id = "one", .x = 120, .y = 100, .w = 350, .h = 240, .widgets = {Id::SessionStats}},
+            {.id = "two", .x = 1020, .y = 360, .w = 350, .h = 240, .widgets = {Id::DemoTracker}}};
+        c.show_demo_tracker_overlay = true;
+        c.overlay_layout.containers.front().visibility.mode = OverlayLayout::Visibility::MenusOnly;
+        c.overlay_layout.widgetVisibility.clear();
+    },
+                   false);
+    ui.controller.Update(Config::Read(), true);
+    ui.controller.Render();
+    auto* root = SettingsRoot(ui.controller);
+    const auto source = [&] { return root->QuerySelector(".game [data-card='session']"); };
+    const auto target = [&] { return root->QuerySelector(".game [data-card='demos']"); };
+    ASSERT_NE(source(), nullptr);
+    ASSERT_NE(target(), nullptr);
+    auto* map = root->QuerySelector(".layout-map.game");
+    ASSERT_NE(map, nullptr);
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(source(), ui.Point(map, 0) - Rml::Vector2f(map->GetClientWidth() * 0.5f - 2, -2)));
+    EXPECT_FLOAT_EQ(Config::Read().overlay_layout.containers.front().x, 0);
+    EXPECT_FLOAT_EQ(Config::Read().overlay_layout.containers.front().y, 0);
+
+    map = root->QuerySelector(".layout-map.game");
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(source(), ui.Point(map, 1) + Rml::Vector2f(map->GetClientWidth() * 0.5f - 2, -2)));
+    const auto saved = Config::Read();
+    EXPECT_TRUE(saved.overlay_layout.containers.front().alignRight);
+    EXPECT_TRUE(saved.overlay_layout.containers.front().alignBottom);
+    auto* live = OverlayRoot(ui.controller)->QuerySelector("[data-container='one']");
+    ASSERT_NE(live, nullptr);
+    EXPECT_NEAR(live->GetAbsoluteLeft() + live->GetOffsetWidth(), ui.width, 1);
+    EXPECT_NEAR(live->GetAbsoluteTop() + live->GetOffsetHeight(), ui.height, 1);
+
+    const auto beside = target()->GetAbsoluteOffset() + Rml::Vector2f(3 - source()->GetOffsetWidth() / 2, source()->GetOffsetHeight() / 2 + 2);
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(source(), beside));
+    ASSERT_EQ(Config::Read().overlay_layout.containers.size(), 2u);
+    EXPECT_NEAR(source()->GetAbsoluteLeft() + source()->GetOffsetWidth(), target()->GetAbsoluteLeft(), 1);
+    EXPECT_NEAR(source()->GetAbsoluteTop(), target()->GetAbsoluteTop(), 1);
+
+    auto* context = RmlContext(ui.controller);
+    const auto start = ui.Point(source()), end = ui.Point(target(), 0.75f);
+    context->ProcessMouseMove(static_cast<int>(start.x), static_cast<int>(start.y), Rml::Input::KM_SHIFT);
+    context->ProcessMouseButtonDown(0, Rml::Input::KM_SHIFT);
+    context->ProcessMouseMove(static_cast<int>(end.x), static_cast<int>(end.y), Rml::Input::KM_SHIFT);
+    context->ProcessMouseButtonUp(0, Rml::Input::KM_SHIFT);
+    ui.controller.Update(Config::Read());
+    ui.controller.Render();
+    const auto docked = Config::Read();
+    ASSERT_EQ(docked.overlay_layout.containers.size(), 1u);
+    EXPECT_EQ(docked.overlay_layout.containers.front().widgets, (std::vector{Id::DemoTracker, Id::SessionStats}));
+    EXPECT_EQ(OverlayLayout::GetWidgetVisibility(docked.overlay_layout, Id::SessionStats).mode, OverlayLayout::Visibility::MenusOnly);
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(source()));
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(root->QuerySelector("[data-action='preview-undock']")));
+    const auto split = Config::Read();
+    ASSERT_EQ(split.overlay_layout.containers.size(), 2u);
+    EXPECT_EQ(split.overlay_layout.containers.back().widgets, (std::vector{Id::SessionStats}));
+    EXPECT_EQ(OverlayLayout::GetWidgetVisibility(split.overlay_layout, Id::SessionStats).mode, OverlayLayout::Visibility::MenusOnly);
+}
+
+TEST_F(RmlUiControllerStateTest, OverlayPositioningSnapsToEdgesAndNeighboursWithoutMergingOnOrdinaryDrop) {
+    using Id = DashboardLayout::WidgetId;
+    WarpDevice warp;
+    if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.second_monitor_mode = false;
+        c.ui_scale = 1;
+        c.show_demo_tracker_overlay = true;
+        c.overlay_layout.disabledWidgets.clear();
+        c.overlay_layout.containers = {
+            {.id = "first", .x = 30, .y = 50, .w = 300, .widgets = {Id::SessionStats}},
+            {.id = "second", .x = 680, .y = 235, .w = 320, .widgets = {Id::DemoTracker}}};
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.dashboardLayoutEditMode = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.0f));
+    controller.Update(Config::Read());
+    controller.Render();
+    auto* root = OverlayRoot(controller);
+    const auto source = [&] { return root->QuerySelector("[data-container='first']"); };
+    auto* context = RmlContext(controller);
+    const auto move = [&](int x, int y, int keys = 0, int gripY = 12) {
+        auto* card = source();
+        ASSERT_NE(card, nullptr);
+        context->ProcessMouseMove(static_cast<int>(card->GetAbsoluteLeft()) + 12, static_cast<int>(card->GetAbsoluteTop()) + gripY, keys);
+        context->ProcessMouseButtonDown(0, keys);
+        context->ProcessMouseMove(x + 12, y + gripY, keys);
+        context->ProcessMouseButtonUp(0, keys);
+        controller.Update(Config::Read());
+        controller.Render();
+    };
+    ASSERT_NO_FATAL_FAILURE(move(4, 3));
+    ASSERT_NE(source(), nullptr);
+    EXPECT_FLOAT_EQ(source()->GetAbsoluteLeft(), 0);
+    EXPECT_FLOAT_EQ(source()->GetAbsoluteTop(), 0);
+    ASSERT_NO_FATAL_FAILURE(move(978, 718 - static_cast<int>(source()->GetOffsetHeight())));
+    ASSERT_NE(source(), nullptr);
+    EXPECT_NEAR(source()->GetAbsoluteLeft() + source()->GetOffsetWidth(), 1280, 1);
+    EXPECT_NEAR(source()->GetAbsoluteTop() + source()->GetOffsetHeight(), 720, 1);
+    ASSERT_NO_FATAL_FAILURE(move(383, 230));
+    ASSERT_NE(source(), nullptr);
+    EXPECT_NEAR(source()->GetAbsoluteLeft() + source()->GetOffsetWidth(), 680, 1);
+    EXPECT_NEAR(source()->GetAbsoluteTop(), 235, 1);
+    ASSERT_NO_FATAL_FAILURE(move(701, 240));
+    ASSERT_EQ(Config::Read().overlay_layout.containers.size(), 2u);
+    ASSERT_NO_FATAL_FAILURE(move(300, 400, 0, static_cast<int>(source()->GetOffsetHeight()) - 12));
+    EXPECT_NEAR(source()->GetAbsoluteLeft(), 300, 1);
+    ASSERT_NO_FATAL_FAILURE(move(690, 245, Rml::Input::KM_SHIFT));
+    EXPECT_EQ(Config::Read().overlay_layout.containers.size(), 1u);
+}
+
+TEST_F(RmlUiControllerStateTest, CardsOverviewOpensTheChosenCardForEditing) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(false));
+    SetSettingsPage(ui.controller, 6);
+    ui.controller.Update(Config::Read(), true);
+    ui.controller.Render();
+    auto* root = SettingsRoot(ui.controller);
+    ASSERT_NE(root->QuerySelector(".layout-map.game"), nullptr);
+    ASSERT_NO_FATAL_FAILURE(ui.Gesture(root->QuerySelector(".card-member [data-card='session']")));
+    auto* timing = root->QuerySelector("[data-setting='widget_vis_mode:session']");
+    ASSERT_NE(timing, nullptr);
+    EXPECT_EQ(RmlContext(ui.controller)->GetFocusElement(), timing);
 }
 
 TEST_F(RmlUiControllerStateTest, DisplayCardToggleWorksWithoutLayoutEditingAndKeepsPlacement) {
