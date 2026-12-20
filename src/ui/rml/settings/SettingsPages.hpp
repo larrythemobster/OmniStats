@@ -26,7 +26,8 @@ namespace SettingsPages {
     enum class StatGroup { Session,
                            Ranks,
                            Details };
-    std::string RenderStatistics(const ConfigData& config, StatGroup group);
+    std::string OverlayBindings(const ConfigData& config);
+    std::string RenderStatistics(const ConfigData& config, StatGroup group, bool showSessionFields);
     std::string RenderAppearance(const ConfigData& config, const std::string& editColorKey, float editColorHue, bool showAdvanced,
                                  bool pending, const std::string& nameDraft, const std::string& importDraft,
                                  const std::string& message, bool messageError, bool canUndo,

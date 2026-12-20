@@ -846,14 +846,14 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .settings-search-row button { min-height: 30dp; height: 30dp; line-height: 28dp; font-size: 11dp; padding: 0 7dp; }
 .settings-nav { flex-grow: 1; height: 0; min-height: 0; padding: 0 8dp 8dp; overflow-y: auto; }
 .settings-nav-group { font-size: 10dp; font-weight: 700; color: #8f98a5; padding: 8dp 9dp 3dp; }
-.settings-no-results { padding: 8dp; }
+.settings-no-results, .settings-nav-hint { padding: 4dp 10dp; }
 .settings-nav button.settings-more { margin-top: 8dp; border-color: #303030; color: #eef1f5; font-size: 12dp; }
 .settings-window .settings-nav button { font-size: 13dp; font-weight: 400; min-height: 32dp; line-height: 30dp; }
 .settings-window .settings-nav button.active { font-weight: 700; }
-.settings-window .settings-nav.expanded button { min-height: 26dp; line-height: 24dp; }
-.settings-nav.expanded button.settings-more { margin-top: 0; }
+.settings-window .settings-nav.expanded .settings-nav-group ~ button { min-height: 26dp; line-height: 24dp; }
 .settings-window .setting-name { font-size: 13dp; }
-.settings-window .setting-help { font-size: 11.5dp; }
+.settings-window .setting-help { font-size: 12dp; }
+.settings-window .settings-nav-group { font-size: 11dp; padding: 6dp 9dp 2dp; }
 .settings-window .quick-setup .setting-row { min-height: 56dp; }
 .settings-window .quick-setup .setting-section { margin-top: 16dp; }
 .settings-window .quick-setup .setting-section .setting-row { min-height: 40dp; }
@@ -903,6 +903,7 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 }
 .settings-footer button { min-height: 28dp; height: 28dp; line-height: 26dp; padding: 0 10dp; font-size: 12dp; }
 .settings-footer button.primary { min-width: 64dp; }
+.settings-footer button[disabled] { display: none; }
 .setting-section {
     display: block;
     margin-bottom: 20dp;
@@ -1328,6 +1329,11 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     .settings-window .settings-page { padding: 12dp; }
     .settings-window .quick-setup select { min-width: 160dp; }
     .settings-footer button { padding: 0 6dp; }
+    .settings-window .quick-links { gap: 4dp; margin-top: 8dp; padding-top: 8dp; }
+    .settings-window .quick-links button { padding: 0 7dp; }
+    .settings-window .settings-search-row input.settings-search { font-size: 11dp; }
+    .settings-window .setting-info { padding-right: 8dp; }
+    .settings-window .setting-help { font-size: 11.5dp; }
 }
 @media (max-width: 720dp) {
     .dashboard-columns { flex-direction: column; }
@@ -2212,19 +2218,30 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .tournament-status { margin-top: 2dp; font-size: 12dp; line-height: 1.25; }
 .tournament-remaining { flex-shrink: 0; font-size: 16dp; white-space: nowrap; }
 .tournament-dashboard { width: 320dp; max-width: 100%; box-sizing: border-box; }
+.stat-fields .stat-field { width: 50%; min-width: 184dp; }
+.stat-field { min-height: 40dp; gap: 10dp; cursor: pointer; border-top: 0; }
+.stat-field .setting-name { font-weight: 400; }
+.stat-field .toggle-switch, .card-replay .toggle-switch { margin-left: 0; width: 32dp; min-width: 32dp; height: 18dp; }
+.stat-field input.checkbox, .card-replay input.checkbox { width: 32dp; min-width: 32dp; height: 18dp; border-radius: 9dp; }
+.stat-field .toggle-thumb, .card-replay .toggle-thumb { top: 4dp; width: 10dp; height: 10dp; }
+.stat-field input.checkbox:checked ~ .toggle-thumb, .card-replay input.checkbox:checked ~ .toggle-thumb { left: 18dp; }
 .display-card-setting { border-top: 1dp #25252544; }
-.display-card-setting .card-row { border-top: 0; }
+.display-card-setting .card-row { border-top: 0; min-height: 40dp; }
 .card-rule { flex-shrink: 0; gap: 6dp; }
-.card-rule-label { color: #8f98a5; font-size: 11dp; }
 .settings-page .card-rule select { width: 140dp; min-width: 140dp; }
+.settings-page .card-rule-sub select { width: 174dp; min-width: 174dp; }
 .settings-page .card-rule select.seconds-select { width: 64dp; min-width: 64dp; }
-.card-list-head { margin-top: 6dp; padding: 4dp 0; color: #8f98a5; font-size: 10.5dp; font-weight: 600; border-top: 1dp #25252544; }
+.card-list-head { padding: 4dp 0; font-size: 11.5dp; font-weight: 600; }
 .card-head-rule { width: 140dp; flex-shrink: 0; }
-.card-head-toggle { width: 52dp; flex-shrink: 0; text-align: right; }
-.card-rule-sub { justify-content: flex-end; padding: 0 52dp 6dp 0; }
-.display-card-options { display: block; padding: 0 0 4dp 14dp; }
-.display-card-options .setting-row { border: 0; min-height: 28dp; padding: 2dp 0; }
-.display-card-options .setting-name { font-weight: 400; color: #c8ced6; }
+.card-replay { width: 146dp; flex-shrink: 0; text-align: center; }
+label.card-replay { min-height: 32dp; cursor: pointer; }
+.card-head-toggle { width: 42dp; margin-left: 10dp; flex-shrink: 0; text-align: center; }
+.display-card-options { padding: 0 0 6dp 14dp; }
+.display-card-options .stat-field { min-height: 32dp; }
+@media (max-width: 720dp) {
+    .card-replay { width: 86dp; }
+    .card-rule-sub { flex-wrap: wrap; flex-shrink: 1; }
+}
 .layout-position-toolbar { position: absolute; right: 16dp; bottom: 16dp; gap: 16dp; pointer-events: auto; }
 .toast.tournament-compact { font-size: 12dp; padding: 5dp 10dp; max-width: 300dp; border-radius: 6dp; }
 

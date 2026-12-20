@@ -38,11 +38,11 @@ std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::
     };
 
     std::ostringstream out;
-    out << "<div class='setting-help section-help'>Select a shortcut to change or clear it. The Settings key is required.</div>"
+    out << "<div class='setting-help section-help'>Select a shortcut to change or clear it. Press Esc to cancel. Settings always needs a key.</div>"
         << SectionStart("Keyboard");
     for (const auto& binding : ShortcutBindings::Keyboard)
         out << bindRow(binding.label, binding.target, GetKeyDisplayName(config.*binding.key), "Press a key...", binding.canClear);
-    out << SectionEnd() << SectionStart("Controller");
+    out << SectionEnd() << "<div id='controller-bindings'>" << SectionStart("Controller");
     const bool connected = state && state->ui.controllerConnected;
     if (!connected) {
         const bool editing = bindCaptureTarget >= BindCaptureTarget::GamepadOverlay;
@@ -50,7 +50,7 @@ std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::
             out << ActionRow("No controller connected", "Connect a controller or review your saved bindings.",
                              Button("settings-group:controller", showController ? "Hide bindings" : "Show bindings", "ghost"));
         if (!showController && !editing) {
-            out << SectionEnd();
+            out << SectionEnd() << "</div>";
             return out.str();
         }
     }
@@ -73,6 +73,6 @@ std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::
         out << "</span></div><div class='debug-row'><span class='debug-label'>Last raw</span><span class='debug-value'>" << (lastRaw >= 0 ? std::to_string(lastRaw) : "none") << "</span></div></div>";
         out << "</div>";
     }
-    out << SectionEnd();
+    out << SectionEnd() << "</div>";
     return out.str();
 }

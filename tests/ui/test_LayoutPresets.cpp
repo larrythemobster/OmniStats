@@ -212,6 +212,112 @@ TEST(LayoutPresets, CardsOverviewUsesEditedVisibilityAndActualShortcuts) {
     EXPECT_EQ(unbound.find("Hold "), std::string::npos);
 }
 
+TEST_F(RmlUiControllerStateTest, LayoutPresetSessionFieldsCanChangeWithoutAddingTheCard) {
+    WarpDevice warp;
+    if (!warp.Create(1440, 900)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.ResetLayouts();
+        LayoutPresets::Apply(c, "analyst", 1440, 900);
+        c.show_session_goals = true;
+        c.reset_session_on_close = false;
+        c.show_session_recap_on_close = true;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1440, 900, 1.0f));
+    SetSettingsPage(controller, 7);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    EXPECT_EQ(root->QuerySelector("[data-setting='show_session_recap_on_close']"), nullptr);
+    auto* reset = root->QuerySelector("[data-setting='reset_session_on_close']");
+    ASSERT_NE(reset, nullptr);
+    reset->Click();
+    controller.Update(Config::Read(), true, Config::Revision());
+    auto* recap = root->QuerySelector("[data-setting='show_session_recap_on_close']");
+    ASSERT_NE(recap, nullptr);
+    EXPECT_TRUE(recap->HasAttribute("checked"));
+
+    auto* fields = root->QuerySelector("[data-action='settings-group:session-fields']");
+    ASSERT_NE(fields, nullptr);
+    Click(controller, fields);
+    auto* goals = root->QuerySelector("[data-setting='show_session_goals']");
+    ASSERT_NE(goals, nullptr);
+    goals->Click();
+    EXPECT_FALSE(Config::Read().show_session_goals);
+    EXPECT_FALSE(Enabled(Config::Read(), Id::SessionStats));
+    auto* show = root->QuerySelector("[data-setting='widget_enabled:session']");
+    ASSERT_NE(show, nullptr);
+    show->Click();
+    const auto updated = Config::Read();
+    EXPECT_TRUE(Enabled(updated, Id::SessionStats));
+    EXPECT_FALSE(updated.show_session_goals);
+    EXPECT_EQ(LayoutPresets::Current(updated), "analyst");
+}
+
+TEST(LayoutPresets, PartialPlaylistDataDoesNotClaimMissingRanksAreUnranked) {
+    ConfigData config;
+    RmlRenderSnapshot snapshot;
+    snapshot.myPrimaryId = "Epic|PrivateRankAccount";
+    auto live = std::make_shared<LiveMatchSnapshot>();
+    auto& player = live->roster[snapshot.myPrimaryId];
+    player.playlists["2v2"] = 1217;
+    player.playlistMatches["2v2"] = 43;
+    snapshot.live = live;
+
+    const auto ranks = SettingsPages::RenderRanks(config, snapshot);
+    EXPECT_NE(ranks.find("1217"), std::string::npos);
+    EXPECT_NE(ranks.find(">43<"), std::string::npos);
+    EXPECT_EQ(ranks.find("Unranked"), std::string::npos);
+    EXPECT_EQ(ranks.find(snapshot.myPrimaryId), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, RankFollowSwitchesKeepIndependentManualPlaylists) {
+    WarpDevice warp;
+    if (!warp.Create(1440, 900)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.auto_switch_mmr_category = true;
+        c.rank_progress_follow_current_playlist = true;
+        c.rank_progress_mmr_category = "1v1";
+        c.graph_follow_current_playlist = true;
+        c.graph_mmr_category = "3v3";
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1440, 900, 1.0f));
+    SetSettingsPage(controller, 8);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    const auto picker = [&](const char* key) {
+        return dynamic_cast<Rml::ElementFormControlSelect*>(root->QuerySelector(std::string("[data-setting='") + key + "']"));
+    };
+    ASSERT_NE(picker("mmr_category"), nullptr);
+    EXPECT_EQ(picker("rank_progress_mmr_category"), nullptr);
+    EXPECT_EQ(picker("graph_mmr_category"), nullptr);
+    auto* graph = root->QuerySelector("[data-setting='graph_follow_current_playlist']");
+    ASSERT_NE(graph, nullptr);
+    graph->Click();
+    controller.Update(Config::Read(), true, Config::Revision());
+    ASSERT_NE(picker("graph_mmr_category"), nullptr);
+    EXPECT_EQ(picker("graph_mmr_category")->GetValue(), "3v3");
+    EXPECT_EQ(picker("rank_progress_mmr_category"), nullptr);
+    picker("graph_mmr_category")->SetValue("2v2");
+    controller.Update(Config::Read(), true, Config::Revision());
+    auto* progress = root->QuerySelector("[data-setting='rank_progress_follow_current_playlist']");
+    ASSERT_NE(progress, nullptr);
+    progress->Click();
+    controller.Update(Config::Read(), true, Config::Revision());
+    ASSERT_NE(picker("rank_progress_mmr_category"), nullptr);
+    EXPECT_EQ(picker("rank_progress_mmr_category")->GetValue(), "1v1");
+    ASSERT_NE(picker("graph_mmr_category"), nullptr);
+    EXPECT_EQ(picker("graph_mmr_category")->GetValue(), "2v2");
+}
+
 TEST(LayoutPresets, UnknownChoiceOrCorruptBackupCannotReplaceAnExistingLayout) {
     ConfigData config;
     config.overlay_layout.containers = {{.id = "personal", .x = 64.0f, .widgets = {Id::SessionStats}}};

@@ -129,7 +129,7 @@ void RmlUiController::RebuildSettings() {
         content << SettingsPages::RenderCards(m_config, m_showCardDetails, m_accountClient && m_accountClient->IsSignedIn());
         break;
     case SettingsPage::Statistics:
-        content << SettingsPages::RenderStatistics(m_config, m_statGroup);
+        content << SettingsPages::RenderStatistics(m_config, m_statGroup, m_openSettingsGroups.contains("session-fields"));
         break;
     case SettingsPage::Ranks:
         content << SettingsPages::RenderRanks(m_config, m_snap);
@@ -206,7 +206,9 @@ void RmlUiController::RebuildSettings() {
                                                  : std::min(heightDp * rmlScale, static_cast<float>(m_height) * 0.92f);
     if (!m_settingsPositioned) {
         m_settingsX = std::max(0.0f, (static_cast<float>(m_width) - settingsWidth) * 0.5f);
-        m_settingsY = std::max(0.0f, (static_cast<float>(m_height) - settingsHeight) * 0.5f);
+        // Leave room below Quick setup so the navigation rail stays under the pointer on expansion.
+        const float expandedHeight = compactViewport ? settingsHeight : std::min(650.0f * rmlScale, static_cast<float>(m_height) * 0.92f);
+        m_settingsY = (static_cast<float>(m_height) - expandedHeight) * 0.5f;
     } else {
         m_settingsX = std::clamp(m_settingsX, 0.0f, std::max(0.0f, static_cast<float>(m_width) - settingsWidth));
         m_settingsY = std::clamp(m_settingsY, 0.0f, std::max(0.0f, static_cast<float>(m_height) - settingsHeight));
@@ -215,11 +217,13 @@ void RmlUiController::RebuildSettings() {
     const float settingsTopDp = m_settingsY / std::max(rmlScale, 0.01f);
 
     std::ostringstream out;
+    const bool preview = m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty();
     out << "<div class='settings-window' style='left:" << settingsLeftDp << "dp;top:" << settingsTopDp << "dp";
     if (!compactViewport) out << ";height:" << heightDp << "dp";
     out << "'><div class='settings-header row' data-action='settings-drag'>"
         << "<div class='grow'><div class='brand-title'>Settings</div><div class='label'>"
-        << (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending() ? "Select Apply to keep theme changes. Other settings save automatically." : "Changes save automatically.")
+        << (preview ? "Color preview. Apply to keep it. Other changes save automatically." : m_settingsPage == SettingsPage::Appearance ? "Colors need Apply. Other changes save automatically."
+                                                                                                                                        : "Changes save automatically.")
         << "</div></div>";
     if (m_state && m_state->status->updateAvailable.load()) {
         std::string ver;
@@ -235,7 +239,7 @@ void RmlUiController::RebuildSettings() {
         out << Button("update-app", label, "primary");
     }
     out << "</div><div class='settings-body'><div class='settings-sidebar'>"
-        << "<div class='settings-search-row'><input class='text settings-search' type='text' data-setting='settings_search' placeholder='Find a setting' value='"
+        << "<div class='settings-search-row'><input class='text settings-search' type='text' data-setting='settings_search' placeholder='Find a setting   Ctrl+F' value='"
         << Escape(m_settingsSearch) << "'/>";
     if (!m_settingsSearch.empty()) out << Button("settings-search-clear", "Clear", "ghost compact");
     out << "</div><div class='settings-nav" << (m_moreSettings ? " expanded" : "") << "'>";
@@ -247,9 +251,9 @@ void RmlUiController::RebuildSettings() {
         Group tab = Group::Session;
     };
     static constexpr NavEntry pages[] = {
-        {SettingsPage::Display, "Play", "general quick setup in-game overlay dashboard monitor display mode focus startup windows updates post match summary running indicator behavior checklist"},
-        {SettingsPage::Cards, "Play", "widgets cards positions layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
-        {SettingsPage::Appearance, "Play", "theme colors colour accent dark light font card text size scale typography import export advanced hex"},
+        {SettingsPage::Display, "Play", "general quick setup in-game overlay dashboard monitor display mode focus startup launch windows automatic updates post match summary running indicator behavior checklist"},
+        {SettingsPage::Cards, "Play", "widgets cards move positions drag layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
+        {SettingsPage::Appearance, "Play", "themes presets colors colours accent dark light fonts card text size scale ui typography import export advanced hex saved custom manage load copy code reset delete"},
         {SettingsPage::Controls, "Play", "keyboard controller shortcuts hotkeys keybind bindings gamepad settings menu"},
         {SettingsPage::Ranks, "Play", "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
         {SettingsPage::Statistics, "Match details", "session stats record goals saves demos assists boost participation recap reset mmr change"},
@@ -269,8 +273,7 @@ void RmlUiController::RebuildSettings() {
         terms.push_back(std::move(word));
     const bool searching = !terms.empty();
     const bool showAll = !searching && m_moreSettings;
-    if (showAll) out << Button("settings-more", "Show fewer", "settings-more");
-    std::string_view previousGroup;
+    std::string_view previousGroup = "Play";
     SettingsPage previousPage = SettingsPage::Count;
     for (const auto& entry : pages) {
         if (entry.page == previousPage) continue;
@@ -284,6 +287,7 @@ void RmlUiController::RebuildSettings() {
             continue;
         }
         if (showAll && group != previousGroup) {
+            if (previousGroup == "Play") out << Button("settings-more", "Show fewer", "settings-more");
             previousGroup = group;
             out << "<div class='settings-nav-group'>" << Escape(group) << "</div>";
         }
@@ -292,18 +296,22 @@ void RmlUiController::RebuildSettings() {
         if (searching && entry.page == SettingsPage::Statistics) out << " data-group='" << static_cast<int>(entry.tab) << "'";
         out << ">" << Escape(name) << "</button>";
     }
-    if (!searching && !showAll) out << Button("settings-more", "All settings", "settings-more");
-    if (previousPage == SettingsPage::Count) out << "<div class='setting-help settings-no-results'>No matches. Try a shorter search or clear the filter.</div>";
+    if (!searching && !showAll) {
+        out << Button("settings-more", "All settings", "settings-more")
+            << "<div class='setting-help settings-nav-hint'>Stats, units, reminders, replays and OBS</div>";
+    }
+    if (previousPage == SettingsPage::Count) out << "<div class='setting-help settings-no-results'>No matches. Try font or replay, or press Esc to clear.</div>";
     out << "</div></div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
         << "<div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>" << banners << content.str() << "</div></div><div class='settings-footer'>"
         << Button("history-open", "History", "ghost") << Button("insights-open", "Insights", "ghost")
         << (m_proEntryVisible ? Button("pro-open", "Pro", "ghost") : "");
     if (m_settingsPage == SettingsPage::Troubleshooting) out << Button("help-discord", "Help on Discord", "ghost");
     out << "<div class='grow'></div>";
-    if (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending())
-        out << Button("theme-revert", "Revert", "ghost", !m_themeEditor.Pending())
-            << Button("theme-apply", "Apply", "primary", !m_themeEditor.Pending());
-    out << Button("close-settings", "Done", m_themeEditor.Pending() ? "ghost" : "primary") << "</div></div>";
+    const bool showThemeActions = preview || m_settingsPage == SettingsPage::Appearance;
+    if (showThemeActions) out << Button("theme-revert", "Revert", "ghost", !preview);
+    out << Button("close-settings", preview ? "Discard and close" : "Done", preview ? "ghost" : "primary");
+    if (showThemeActions) out << Button("theme-apply", "Apply", "primary", !preview);
+    out << "</div></div>";
 
     if (m_confirmReplayUploads) {
         out << "<div class='confirm-backdrop'><div class='card privacy-dialog'><div class='card-title'>Before you upload replays</div>"

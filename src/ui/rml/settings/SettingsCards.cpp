@@ -23,6 +23,16 @@
 
 using namespace RmlUiDetail;
 
+std::string SettingsPages::OverlayBindings(const ConfigData& config) {
+    std::string bindings;
+    if (config.key_overlay > 0) bindings = GetKeyDisplayName(config.key_overlay);
+    if ((config.gamepad_overlay_raw ? config.gamepad_overlay_raw_button : config.gamepad_overlay) >= 0) {
+        if (!bindings.empty()) bindings += " or ";
+        bindings += GamepadBindName(config.gamepad_overlay, config.gamepad_overlay_raw, config.gamepad_overlay_raw_button);
+    }
+    return bindings;
+}
+
 namespace {
     using CardId = DashboardLayout::WidgetId;
     using Visibility = OverlayLayout::Visibility;
@@ -53,14 +63,8 @@ namespace {
         return "";
     }
 
-    std::string OverlayBindings(const ConfigData& config) {
-        std::string bindings;
-        if (config.key_overlay > 0) bindings = GetKeyDisplayName(config.key_overlay);
-        if ((config.gamepad_overlay_raw ? config.gamepad_overlay_raw_button : config.gamepad_overlay) >= 0) {
-            if (!bindings.empty()) bindings += " or ";
-            bindings += GamepadBindName(config.gamepad_overlay, config.gamepad_overlay_raw, config.gamepad_overlay_raw_button);
-        }
-        return bindings;
+    bool CanShowDuringReplay(const Visibility& vis) {
+        return vis.mode != Visibility::MenusOnly || vis.alsoWhileKeyHeld;
     }
 
     const auto& EventOptions() {
@@ -91,8 +95,46 @@ namespace {
         }
         if (vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always && vis.alsoWhileKeyHeld && !bindings.empty())
             label += " · Also while holding " + bindings;
-        if (vis.hideDuringReplay) label += " · Hidden during goal replays";
+        if (vis.hideDuringReplay && CanShowDuringReplay(vis)) label += " · Hidden during goal replays";
         return label;
+    }
+
+    void RenderField(std::ostringstream& out, std::string_view key, std::string_view label, bool checked) {
+        out << "<label class='setting-row stat-field'>" << ToggleSwitch(key, checked)
+            << "<span class='setting-name'>" << Escape(label) << "</span></label>";
+    }
+
+    void RenderSessionFields(std::ostringstream& out, const ConfigData& config, bool expanded) {
+        struct Field {
+            const char* key;
+            const char* label;
+            bool selected;
+        };
+        const Field fields[] = {
+            {"show_session_record", "Record", config.show_session_record},
+            {"show_session_mmr_change", "MMR change", config.show_session_mmr_change},
+            {"show_session_goals", "Goals", config.show_session_goals},
+            {"show_session_assists", "Assists", config.show_session_assists},
+            {"show_session_saves", "Saves", config.show_session_saves},
+            {"show_session_goal_participation", "Goal participation", config.show_session_goal_participation},
+            {"show_session_demos", "Demos", config.show_session_demos},
+            {"show_session_boost", "Boost", config.show_session_boost},
+        };
+        std::string summary;
+        if (!expanded) {
+            for (const auto& field : fields) {
+                if (!field.selected) continue;
+                if (!summary.empty()) summary += " · ";
+                summary += field.label;
+            }
+            if (summary.empty()) summary = "No optional stats selected.";
+        }
+        out << ActionRow("Stats to show", summary, Button("settings-group:session-fields", expanded ? "Hide options" : "Choose stats", "ghost"));
+        if (!expanded) return;
+        out << "<div class='row wrap stat-fields'>";
+        for (const auto& field : fields)
+            RenderField(out, field.key, field.label, field.selected);
+        out << "</div>";
     }
 
     void RenderActiveCards(std::ostringstream& out, const ConfigData& config, bool signedIn) {
@@ -127,7 +169,7 @@ namespace {
             column(Zone::Right, "Right column");
             column(Zone::Bottom, "Bottom row");
         } else {
-            const auto bindings = OverlayBindings(config);
+            const auto bindings = SettingsPages::OverlayBindings(config);
             for (auto id : kCards) {
                 if (id == CardId::Tournaments && !signedIn) continue;
                 if (WidgetSettings::Enabled(config, id, false))
@@ -172,8 +214,8 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
     const bool dashboard = config.second_monitor_mode;
     out << RenderLayoutPreset(config)
         << "<div class='settings-disclosure card-options-disclosure gap-sm'>"
-        << Button("toggle-card-details", showDetails ? "Back to overview" : "Add or edit cards", "ghost")
         << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost")
+        << Button("toggle-card-details", showDetails ? "Back to overview" : "Add or edit cards", "ghost")
         << "</div>";
     if (!showDetails) {
         out << SectionStart("Active cards");
@@ -182,9 +224,15 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         return out.str();
     }
     out << SectionStart(dashboard ? "Dashboard cards" : "Cards and visibility");
-    out << "<div class='row card-list-head'><span class='grow'>Card</span>";
-    if (!dashboard) out << "<span class='card-head-rule'>Show when</span>";
-    out << "<span class='card-head-toggle'>On</span></div>";
+    if (!dashboard) {
+        const auto bindings = OverlayBindings(config);
+        out << "<div class='setting-help section-help'>"
+            << (bindings.empty() ? "Set a Show overlay shortcut in Controls to use While key held."
+                                 : "Show overlay shortcut: " + Escape(bindings))
+            << "</div><div class='row card-list-head muted'><span class='grow'>Card</span>"
+            << "<span class='card-head-rule'>Show when</span><span class='card-replay'>Hide in goal replays</span>"
+            << "<span class='card-head-toggle'>On</span></div>";
+    }
     for (auto widget : kCards) {
         const bool tournament = widget == CardId::Tournaments;
         if (dashboard && tournament) continue;
@@ -202,23 +250,26 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
             vis = OverlayLayout::GetWidgetVisibility(config.overlay_layout, widget);
             out << "<div class='row card-rule'>"
                 << SelectControl("widget_vis_mode:" + dom, modes, OverlayLayout::ToConfigString(vis.mode)) << "</div>";
+            if (CanShowDuringReplay(vis)) {
+                out << "<label class='row center card-replay' title='Hide during goal replays'>"
+                    << ToggleSwitch("widget_vis_hide_replay:" + dom, vis.hideDuringReplay) << "</label>";
+            } else {
+                out << "<div class='card-replay'></div>";
+            }
         }
         out << ToggleSwitch("widget_enabled:" + dom, enabled, disabled) << "</div>";
-        if (showRules && vis.mode == Visibility::AfterEvent) {
-            static const auto seconds = OverlayVisibilitySecondsOptions();
-            out << "<div class='row card-rule card-rule-sub'><span class='card-rule-label'>After</span>"
-                << SelectControl("widget_vis_event:" + dom, EventOptions(), OverlayLayout::ToConfigString(vis.event))
-                << "<span class='card-rule-label'>for</span>"
-                << SelectControl("widget_vis_seconds:" + dom, seconds, std::to_string(vis.seconds), "seconds-select")
-                << "</div>";
-        }
-        if (showRules) {
-            const bool keyHeldOption = vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always;
-            out << "<div class='display-card-options'>";
-            if (keyHeldOption)
-                out << ToggleControl("widget_vis_key_held:" + dom, "Also show while key held", "", vis.alsoWhileKeyHeld);
-            out << ToggleControl("widget_vis_hide_replay:" + dom, "Hide during goal replays", "", vis.hideDuringReplay)
-                << "</div>";
+        if (showRules && vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always) {
+            out << "<div class='row wrap gap-lg display-card-options'>";
+            if (vis.mode == Visibility::AfterEvent) {
+                static const auto seconds = OverlayVisibilitySecondsOptions();
+                out << "<div class='row card-rule card-rule-sub'><span class='setting-help'>After</span>"
+                    << SelectControl("widget_vis_event:" + dom, EventOptions(), OverlayLayout::ToConfigString(vis.event))
+                    << "<span class='setting-help'>for</span>"
+                    << SelectControl("widget_vis_seconds:" + dom, seconds, std::to_string(vis.seconds), "seconds-select")
+                    << "</div>";
+            }
+            RenderField(out, "widget_vis_key_held:" + dom, "Also while key held", vis.alsoWhileKeyHeld);
+            out << "</div>";
         }
         out << "</div>";
     }
@@ -226,7 +277,7 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
     return out.str();
 }
 
-std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup group) {
+std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup group, bool showSessionFields) {
     using Id = DashboardLayout::WidgetId;
     const auto enabled = [&](Id id) { return WidgetSettings::Enabled(config, id, config.second_monitor_mode); };
     std::ostringstream out;
@@ -241,20 +292,21 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
     out << "</div>";
 
     if (group == StatGroup::Session) {
-        out << SectionStart("Sessions")
-            << ToggleControl("reset_session_on_close", "Reset session when Rocket League closes", "Start a fresh session record each time you close the game.", config.reset_session_on_close)
-            << ToggleControl("show_session_recap_on_close", "Show a session recap afterwards", "Requires resetting the session when Rocket League closes.", config.show_session_recap_on_close, !config.reset_session_on_close)
-            << SectionEnd()
-            << SectionStart("Session card")
-            << ToggleControl("show_session_record", "Record", "", config.show_session_record)
-            << ToggleControl("show_session_goals", "Goals", "", config.show_session_goals)
-            << ToggleControl("show_session_saves", "Saves", "", config.show_session_saves)
-            << ToggleControl("show_session_demos", "Demos", "", config.show_session_demos)
-            << ToggleControl("show_session_boost", "Boost", "", config.show_session_boost)
-            << ToggleControl("show_session_assists", "Assists", "", config.show_session_assists)
-            << ToggleControl("show_session_goal_participation", "Goal participation", "", config.show_session_goal_participation)
-            << ToggleControl("show_session_mmr_change", "MMR change", "", config.show_session_mmr_change)
-            << SectionEnd();
+        out << SectionStart("When Rocket League closes")
+            << ToggleControl("reset_session_on_close", "Reset session stats",
+                             config.reset_session_on_close ? "" : "Turn this on to get a session recap when you close the game.", config.reset_session_on_close);
+        if (config.reset_session_on_close)
+            out << ToggleControl("show_session_recap_on_close", "Show a session recap", "", config.show_session_recap_on_close);
+        const bool session = enabled(Id::SessionStats);
+        const bool dashboard = config.second_monitor_mode;
+        std::string visibility;
+        if (session && !dashboard)
+            visibility = VisibilitySummary(OverlayLayout::GetWidgetVisibility(config.overlay_layout, Id::SessionStats), OverlayBindings(config));
+        out << SectionEnd()
+            << SectionStart("Session Stats card")
+            << ToggleControl("widget_enabled:session", dashboard ? "Show on the dashboard" : "Show on the overlay", visibility, session);
+        RenderSessionFields(out, config, showSessionFields);
+        out << SectionEnd();
         return out.str();
     }
     if (group == StatGroup::Ranks) {
@@ -264,10 +316,19 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
             << ToggleControl("show_account_wins_overlay", "Account wins", "", config.show_account_wins_overlay)
             << SectionEnd()
             << SectionStart("Lobby rank playlists");
-        if (!lobby) out << "<div class='setting-help section-help'>Turn on Lobby ranks in Cards &amp; layout to choose playlists.</div>";
-        for (const auto& mode : PlaylistMetadata::kRatingModes) {
-            if (!*mode.lobbySetting || (mode.extra && !config.show_extra_playlists)) continue;
-            out << ToggleControl(mode.lobbySetting, mode.label, "", config.LobbyRankColumn(mode.category), !lobby);
+        if (lobby) {
+            out << "<div class='row wrap stat-fields'>";
+            for (const auto& mode : PlaylistMetadata::kRatingModes) {
+                if (!*mode.lobbySetting || (mode.extra && !config.show_extra_playlists)) continue;
+                RenderField(out, mode.lobbySetting, mode.label, config.LobbyRankColumn(mode.category));
+            }
+            out << "</div>";
+        } else {
+            out << "<div class='setting-help section-help'>"
+                << (LayoutPresets::HidesWidget(config, Id::LobbyRanks, config.second_monitor_mode)
+                        ? "The Streamer preset hides Lobby Ranks. Choose another preset in Cards &amp; layout to show player ranks."
+                        : "Turn on Lobby Ranks in Cards &amp; layout to choose playlists.")
+                << "</div>";
         }
         out << SectionEnd();
         return out.str();

@@ -20,48 +20,63 @@
 using namespace RmlUiDetail;
 
 std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRenderSnapshot& snap) {
-    const std::string rosterCategory = MmrCategoryToString(StringToMmrCategory(config.mmr_category));
-    const std::string graphCategory = MmrCategoryToString(StringToMmrCategory(config.graph_mmr_category));
-    const std::string rankCategory = MmrCategoryToString(StringToMmrCategory(config.rank_progress_mmr_category));
     std::ostringstream out;
-    out << SectionStart("Player ranks")
-        << SelectRow("mmr_category", "Player MMR category", "Rank displayed beside live lobby players.", MmrCategoryOptions(true, config.show_extra_playlists), rosterCategory)
-        << ToggleControl("auto_switch_mmr_category", "Automatically follow current playlist", "", config.auto_switch_mmr_category)
-        << ToggleControl("show_extra_playlists", "Show extra playlists", "Hoops, Rumble, Dropshot, Snow Day, and Heatseeker.", config.show_extra_playlists)
-        << SectionEnd();
-
-    out << SectionStart("Rank progress")
-        << ToggleControl("rank_progress_follow_current_playlist", "Follow current playlist", "", config.rank_progress_follow_current_playlist)
-        << SelectRow("rank_progress_mmr_category", "Default rank playlist", "Playlist shown when not following the active match.", MmrCategoryOptions(true, config.show_extra_playlists), rankCategory, config.rank_progress_follow_current_playlist)
-        << SectionEnd();
-
-    out << SectionStart("Personal MMR graph")
-        << ToggleControl("graph_default_lifetime", "Show lifetime graph by default", "Applies to both display modes. Use the Session / lifetime graph shortcut in Controls to switch views temporarily.", config.graph_default_lifetime)
-        << ToggleControl("graph_follow_current_playlist", "Follow current playlist", "Manual playlist choices last until the next match when enabled.", config.graph_follow_current_playlist)
-        << SelectRow("graph_mmr_category", "Default graph category", "", MmrCategoryOptions(false, config.show_extra_playlists), graphCategory, config.graph_follow_current_playlist)
+    const auto ranks = MmrCategoryOptions(true, config.show_extra_playlists);
+    out << SectionStart("Follow the current playlist")
+        << "<div class='setting-help section-help'>Turn off automatic switching for a card to use a fixed playlist.</div>";
+    const auto categoryKey = [](std::string_view value) { return MmrCategoryToString(StringToMmrCategory(value)); };
+    const auto follow = [&](const char* name, const char* key, bool automatic, std::string picker, const char* help = "") {
+        picker += ToggleSwitch(key, automatic);
+        out << ActionRow(name, help, picker);
+    };
+    follow("Live roster", "auto_switch_mmr_category", config.auto_switch_mmr_category,
+           SelectControl("mmr_category", ranks, categoryKey(config.mmr_category)),
+           config.auto_switch_mmr_category ? "A manual choice lasts until the next match." : "");
+    follow("Rank progress", "rank_progress_follow_current_playlist", config.rank_progress_follow_current_playlist,
+           config.rank_progress_follow_current_playlist
+               ? ""
+               : SelectControl("rank_progress_mmr_category", ranks, categoryKey(config.rank_progress_mmr_category)));
+    follow("MMR graph", "graph_follow_current_playlist", config.graph_follow_current_playlist,
+           config.graph_follow_current_playlist
+               ? ""
+               : SelectControl("graph_mmr_category", MmrCategoryOptions(false, config.show_extra_playlists), categoryKey(config.graph_mmr_category)));
+    out << SectionEnd()
+        << SectionStart("Display")
+        << ToggleControl("graph_default_lifetime", "Show lifetime MMR by default", "Turn off for the session graph. Use the graph shortcut in Controls to switch temporarily.", config.graph_default_lifetime)
+        << ToggleControl("show_extra_playlists", "Show extra playlists", "Hoops, Rumble, Dropshot, Snow Day and Heatseeker.", config.show_extra_playlists)
         << SectionEnd();
 
     out << SectionStart("Your ranks");
     const PlayerData* me = nullptr;
-    std::string effectiveId = snap.myPrimaryId.empty() ? config.last_primary_id : snap.myPrimaryId;
+    const auto& effectiveId = snap.myPrimaryId.empty() ? config.last_primary_id : snap.myPrimaryId;
     if (!effectiveId.empty()) {
         if (auto it = snap.live->roster.find(effectiveId); it != snap.live->roster.end()) me = &it->second;
     }
-    if (me) {
+    if (me && (!me->playlistTiers.empty() || !me->playlists.empty() || !me->playlistMatches.empty())) {
         out << "<div class='rank-table'><div class='rank-table-row header'><div>Playlist</div><div>Rank</div><div>MMR</div><div>Matches</div></div>";
         for (auto category : MmrCategories(false, config.show_extra_playlists)) {
             const std::string key = MmrCategoryToString(category);
-            std::string tier = "Unranked";
-            if (auto it = me->playlistTiers.find(key); it != me->playlistTiers.end()) tier = it->second;
+            const auto tier = me->playlistTiers.find(key);
             int mmr = 0;
             if (auto it = me->playlists.find(key); it != me->playlists.end()) mmr = it->second;
             int matches = 0;
             if (auto it = me->playlistMatches.find(key); it != me->playlistMatches.end()) matches = it->second;
-            out << "<div class='rank-table-row'><div>" << Escape(MmrLabel(category)) << "</div><div style='color:" << CssColor(Format::RankColor(tier)) << "'>" << Escape(Format::RankTier(tier, config.use_roman_numerals)) << "</div><div class='mono'>" << (mmr > 0 ? std::to_string(mmr) : "-") << "</div><div class='mono'>" << (matches > 0 ? std::to_string(matches) : "-") << "</div></div>";
+            out << "<div class='rank-table-row'><div>" << Escape(MmrLabel(category)) << "</div>";
+            if (tier != me->playlistTiers.end() && !tier->second.empty()) {
+                out << "<div style='color:" << CssColor(Format::RankColor(tier->second)) << "'>"
+                    << Escape(Format::RankTier(tier->second, config.use_roman_numerals)) << "</div>";
+            } else {
+                out << "<div>-</div>";
+            }
+            out << "<div class='mono'>" << (mmr > 0 ? std::to_string(mmr) : "-") << "</div>"
+                << "<div class='mono'>" << (matches > 0 ? std::to_string(matches) : "-") << "</div></div>";
         }
         out << "</div>";
     } else {
-        out << "<div class='setting-help'>Join a match to see your ranks. If your account isn't detected, choose it in Accounts.</div>";
+        out << "<div class='setting-help'>"
+            << (me ? "No playlist ranks available for this match yet."
+                   : "Join a match to see your ranks. If your account isn't detected, choose it in Accounts.")
+            << "</div>";
         if (!RankSourceAvailable(config, snap.accountSignedIn) && OmniNet::Available()) out << "<div class='row gap-sm' style='margin-top:8dp'>" << Button("open-rank-settings", "Connect live ranks", "primary") << "</div>";
     }
     out << SectionEnd();

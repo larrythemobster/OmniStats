@@ -23,8 +23,14 @@ using namespace RmlUiDetail;
 std::string SettingsPages::RenderGeneral(const ConfigData& config, bool showBehavior) {
     std::ostringstream out;
     const bool dashboard = config.second_monitor_mode;
-    const auto shortcut = !dashboard && config.key_overlay > 0 ? "Show overlay shortcut: " + GetKeyDisplayName(config.key_overlay) : "";
-    out << SelectRow("display_mode", "Display", shortcut, {{"overlay", "In-game overlay"}, {"dashboard", "Second-monitor dashboard"}}, dashboard ? "dashboard" : "overlay")
+    std::string hint;
+    if (dashboard) {
+        hint = "Stats open in a separate window. Move it to your other screen.";
+    } else {
+        const auto bindings = OverlayBindings(config);
+        hint = bindings.empty() ? "No overlay shortcut. Assign one in Controls." : "Hold " + bindings + " to show the overlay in-game.";
+    }
+    out << SelectRow("display_mode", "Display", hint, {{"overlay", "In-game overlay"}, {"dashboard", "Second-monitor dashboard"}}, dashboard ? "dashboard" : "overlay")
         << RenderLayoutPreset(config)
         << ActionRow("App behavior", "Focus, post-match summary, running indicator, startup and updates.",
                      Button("settings-group:behavior", showBehavior ? "Hide options" : "Show options", "ghost"));
