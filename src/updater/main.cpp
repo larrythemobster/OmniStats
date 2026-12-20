@@ -213,16 +213,8 @@ bool PerformUpdateCheck(const std::string& serverUrl, std::string& latestVersion
 
     if (!ok) {
         std::cout << "[Updater] Manifest verification failed from " << serverUrl << "\n";
-        std::string category = "manifest_missing";
-        if (result == ManifestVerifyResult::SignatureInvalid) {
-            category = "signature_invalid";
-        } else if (result == ManifestVerifyResult::DowngradeRefused) {
-            category = "downgrade_refused";
-            latestVersion.clear();
-        } else if (result == ManifestVerifyResult::ParseError) {
-            category = "parse_error";
-        }
-        UpdaterCommon::RecordUpdaterEvent("update_check_failed", "", category, localVersion);
+        latestVersion.clear();
+        UpdaterCommon::RecordUpdaterEvent("update_check_failed", "", ReleaseManifestVerifier::FailureCategory(result), localVersion);
         return false;
     }
 
@@ -293,13 +285,7 @@ namespace {
 
         if (!manifestOk) {
             std::cout << "[Updater] Failed to verify release manifest from " << serverUrl << "\n";
-            std::string cat = "manifest_missing";
-            if (manifestRes == ManifestVerifyResult::SignatureInvalid) {
-                cat = "signature_invalid";
-            } else if (manifestRes == ManifestVerifyResult::DowngradeRefused) {
-                cat = "downgrade_refused";
-            }
-            UpdaterCommon::RecordUpdaterEvent("download_failed", targetVersionParam, cat, localVersion);
+            UpdaterCommon::RecordUpdaterEvent("download_failed", targetVersionParam, ReleaseManifestVerifier::FailureCategory(manifestRes), localVersion);
             return false;
         }
 
@@ -327,7 +313,12 @@ namespace {
         if (!UpdaterCommon::DownloadFile(msiUrl, msiPath, 180, &httpCode, &curlCode)) {
             std::cout << "[Updater] Failed to download OmniStats.msi.\n";
             std::string cat = "network";
-            if (httpCode != 200 && httpCode != 0) cat = "http_" + std::to_string(httpCode);
+            if (curlCode == CURLE_WRITE_ERROR)
+                cat = "local_file";
+            else if (curlCode == CURLE_OPERATION_TIMEDOUT)
+                cat = "request_timeout";
+            else if (httpCode != 200 && httpCode != 0)
+                cat = "http_" + std::to_string(httpCode);
             UpdaterCommon::RecordUpdaterEvent("download_failed", targetVersion, cat, localVersion);
             return false;
         }

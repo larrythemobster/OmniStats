@@ -16,10 +16,20 @@ enum class ManifestVerifyResult {
     ParseError,
     SignatureInvalid,
     DowngradeRefused,
-    ManifestMissing
+    ManifestMissing,
+    SignatureMissing,
+    TimedOut,
+    DnsFailure,
+    ConnectionFailure,
+    TlsFailure,
+    HttpError,
+    NetworkError,
+    MetadataTooLarge
 };
 
 namespace ReleaseManifestVerifier {
+
+    const char* FailureCategory(ManifestVerifyResult result);
 
     bool ParseManifest(const std::string& jsonStr, ReleaseManifest& outManifest);
 

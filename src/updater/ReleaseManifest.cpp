@@ -179,6 +179,39 @@ std::string ReleaseManifestVerifier::ResolveMsiUrl(const std::string& serverUrl,
     return cleanServer + "/" + msiUrl;
 }
 
+const char* ReleaseManifestVerifier::FailureCategory(ManifestVerifyResult result) {
+    using enum ManifestVerifyResult;
+    switch (result) {
+    case Ok:
+        return "";
+    case ParseError:
+        return "parse_error";
+    case SignatureInvalid:
+        return "signature_invalid";
+    case DowngradeRefused:
+        return "downgrade_refused";
+    case ManifestMissing:
+        return "manifest_missing";
+    case SignatureMissing:
+        return "signature_missing";
+    case TimedOut:
+        return "request_timeout";
+    case DnsFailure:
+        return "dns_error";
+    case ConnectionFailure:
+        return "connect_failed";
+    case TlsFailure:
+        return "tls_error";
+    case HttpError:
+        return "http_error";
+    case NetworkError:
+        return "network";
+    case MetadataTooLarge:
+        return "metadata_too_large";
+    }
+    return "unknown";
+}
+
 bool ReleaseManifestVerifier::FetchAndVerify(const std::string& serverUrl,
                                              const std::string& installedVersion,
                                              ReleaseManifest& outManifest,
@@ -188,25 +221,9 @@ bool ReleaseManifestVerifier::FetchAndVerify(const std::string& serverUrl,
     const std::string curKey = currentKeyHex.empty() ? SigningConfig::CURRENT_RELEASE_PUBLIC_KEY_HEX : currentKeyHex;
     const std::string nxtKey = nextKeyHex.empty() ? SigningConfig::NEXT_RELEASE_PUBLIC_KEY_HEX : nextKeyHex;
 
-    const std::string manifestUrl = serverUrl + "/release-manifest.json?t=" + std::to_string(std::time(nullptr));
-    const std::string sigUrl = serverUrl + "/release-manifest.json.sig?t=" + std::to_string(std::time(nullptr));
-
-    long httpCode = 0;
-    CURLcode curlCode = CURLE_OK;
-    std::string manifestJson = UpdaterCommon::DownloadString(manifestUrl, 15, &httpCode, &curlCode);
-    if (manifestJson.empty() || httpCode != 200 || curlCode != CURLE_OK) {
-        outResult = ManifestVerifyResult::ManifestMissing;
-        return false;
-    }
-
-    httpCode = 0;
-    curlCode = CURLE_OK;
-    std::string sigData = UpdaterCommon::DownloadString(sigUrl, 15, &httpCode, &curlCode);
-    if (sigData.empty() || httpCode != 200 || curlCode != CURLE_OK) {
-        outResult = ManifestVerifyResult::SignatureInvalid;
-        return false;
-    }
-
+    std::string manifestJson, sigData;
+    outResult = UpdaterCommon::DownloadReleaseMetadata(serverUrl, manifestJson, sigData);
+    if (outResult != ManifestVerifyResult::Ok) return false;
     outResult = VerifyManifest(manifestJson, sigData, installedVersion, curKey, nxtKey, &outManifest);
     return (outResult == ManifestVerifyResult::Ok);
 }

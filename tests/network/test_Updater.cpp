@@ -310,9 +310,10 @@ namespace {
 
     class ManifestServer {
       public:
-        ManifestServer(std::string manifest, std::string signature)
+        ManifestServer(std::string manifest, std::string signature, int signatureStatus = 200)
             : acceptor_(io_, {asio::ip::address_v4::loopback(), 0}),
-              port_(acceptor_.local_endpoint().port()), manifest_(std::move(manifest)), signature_(std::move(signature)) {
+              port_(acceptor_.local_endpoint().port()), manifest_(std::move(manifest)), signature_(std::move(signature)),
+              signatureStatus_(signatureStatus) {
             Accept();
             thread_ = std::thread([this] { io_.run(); });
         }
@@ -348,12 +349,10 @@ namespace {
                                            const bool isManifest = method == "GET" && path.find("/release-manifest.json?") == 0;
                                            const bool isSignature = method == "GET" && path.find("/release-manifest.json.sig?") == 0;
                                            const std::string& body = isManifest ? manifest_ : signature_;
-                                           if (!isManifest && !isSignature) {
-                                               session->response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                                           } else {
-                                               session->response = "HTTP/1.1 200 OK\r\nContent-Length: " +
-                                                                   std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
-                                           }
+                                           const int status = isManifest ? 200 : isSignature ? signatureStatus_
+                                                                                             : 404;
+                                           session->response = "HTTP/1.1 " + std::to_string(status) + " Response\r\nContent-Length: " +
+                                                               std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
                                            asio::async_write(session->socket, asio::buffer(session->response),
                                                              [session](const asio::error_code&, std::size_t) {});
                                        });
@@ -365,6 +364,7 @@ namespace {
         unsigned short port_;
         std::string manifest_;
         std::string signature_;
+        int signatureStatus_;
         std::thread thread_;
     };
 
@@ -372,8 +372,8 @@ namespace {
         R"({"version":"2.5.0","msi_sha256":"4a7b48325a7d7efb991b5c469b8fe1ad15694c9f13e711be8bb698d28cf8efea","msi_url":"OmniStats.msi"})";
 
     void ExpectFetched(const std::string& json, const std::string& signature,
-                       const std::string& publicKey, ManifestVerifyResult expected) {
-        ManifestServer server(json, signature);
+                       const std::string& publicKey, ManifestVerifyResult expected, int signatureStatus = 200) {
+        ManifestServer server(json, signature, signatureStatus);
         ReleaseManifest manifest;
         ManifestVerifyResult result = ManifestVerifyResult::ManifestMissing;
         const bool ok = ReleaseManifestVerifier::FetchAndVerify(
@@ -465,6 +465,14 @@ TEST(ReleaseManifestTest, FetchAcceptsHexSignature) {
     sodium_bin2hex(hex, sizeof(hex),
                    reinterpret_cast<const unsigned char*>(signature.data()), signature.size());
     ExpectFetched(kFetchManifest, hex, kp.publicKeyHex, ManifestVerifyResult::Ok);
+}
+
+TEST(ReleaseManifestTest, MissingResponsesAreNotInvalidSignatures) {
+    ExpectFetched("", "", "", ManifestVerifyResult::ManifestMissing);
+    ExpectFetched(kFetchManifest, "", "", ManifestVerifyResult::SignatureMissing);
+    ExpectFetched(kFetchManifest, "not found", "", ManifestVerifyResult::SignatureMissing, 404);
+    ExpectFetched(kFetchManifest, "temporarily unavailable", "", ManifestVerifyResult::HttpError, 503);
+    ExpectFetched(std::string(65537, 'x'), "", "", ManifestVerifyResult::MetadataTooLarge);
 }
 
 TEST(ReleaseManifestTest, FetchRejectsTamperedMetadata) {
