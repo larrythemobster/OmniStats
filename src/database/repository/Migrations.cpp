@@ -1,5 +1,7 @@
 #include "Migrations.hpp"
+#include "MatchRatingAttributions.hpp"
 #include "core/game/ArenaNames.hpp"
+#include "core/game/PlaylistMetadata.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
 #include <chrono>
@@ -530,6 +532,60 @@ namespace database::repository {
             {16, kMigrationV16Sql},
         };
 
+        // Older writers kept the roster sample instead of the reconciled opening of a covered match.
+        // Only an adjacent covered estimate in the same stream can supply that missing boundary.
+        void RepairEstimatedOpenings(sqlite::Connection& db) {
+            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            sqlite::Statement candidates(db, R"(
+                SELECT r.player_row_id, prior.player_row_id, m.playlist_id, pm.playlist_id
+                FROM MatchRatingAttributions r
+                JOIN MatchRatingAttributions prior ON prior.segment = r.segment AND prior.ordinal = r.ordinal - 1
+                    AND prior.rating_key = r.rating_key
+                JOIN MatchPlayers p ON p.id = r.player_row_id
+                JOIN Matches m ON m.id = p.match_id AND m.rating_owner = p.primary_id
+                JOIN MatchPlayers pp ON pp.id = prior.player_row_id AND pp.primary_id = p.primary_id
+                JOIN Matches pm ON pm.id = pp.match_id AND pm.rating_owner = pp.primary_id
+                WHERE r.player_row_id > ?1 AND r.segment <> '' AND r.coverage = 1 AND prior.coverage = 1
+                  AND r.pre_state = 1 AND prior.post_state = 1 AND r.pre_mmr <> prior.post_mmr
+                  AND r.pre_evidence_json IS NOT NULL AND r.counter_origin_json IS NULL
+                  AND prior.pre_state <> 0 AND r.post_state <> 0
+                  AND r.pending_outcome_json IS NULL AND prior.pending_outcome_json IS NULL
+                  AND m.result_pending = 0 AND pm.result_pending = 0 AND m.win IN (0,1) AND pm.win IN (0,1)
+                  AND m.rating_owner <> '' AND m.id <> pm.id
+                  AND m.playlist_id IS NOT NULL AND pm.playlist_id IS NOT NULL
+                ORDER BY r.player_row_id;
+            )");
+            sqlite::Statement repair(db, R"(
+                UPDATE MatchRatingAttributions
+                SET pre_mmr = ?2, pre_evidence_json = json_insert(pre_evidence_json,
+                    '$.rosterMmr', ?3, '$.rosterReceivedAtMs', ?4)
+                WHERE player_row_id = ?1;
+            )");
+            candidates.Bind(1, 0);
+            while (candidates.Step()) {
+                const auto id = candidates.Get<int64_t>(0);
+                auto current = MatchRatingAttributions::Read(db, id);
+                if (!current || !current->pre.evidence || current->pre.evidence->rosterMmr) continue;
+                const auto* playlist = PlaylistMetadata::Find(candidates.Get<int>(2));
+                const auto* priorPlaylist = PlaylistMetadata::Find(candidates.Get<int>(3));
+                if (!playlist || !priorPlaylist || current->ratingKey != playlist->mmrKey ||
+                    current->ratingKey != priorPlaylist->mmrKey) continue;
+                const auto prior = MatchRatingAttributions::Read(db, candidates.Get<int64_t>(1));
+                if (!prior) continue;
+
+                // Resume by primary key so we never update a table under an active scan.
+                candidates.Reset();
+                current->pre.SetEstimatedMmr(*prior->post.mmr);
+                repair.Bind(1, id);
+                repair.Bind(2, current->pre.mmr);
+                repair.Bind(3, current->pre.evidence->rosterMmr);
+                repair.Bind(4, current->pre.evidence->rosterReceivedAtMs);
+                repair.Execute();
+                candidates.Bind(1, id);
+            }
+            tx.Commit();
+        }
+
         bool ValidateLatestSchema(sqlite::Connection& db, std::string& error) {
             static constexpr struct {
                 const char* name;
@@ -780,7 +836,14 @@ namespace database::repository {
             }
         }
 
-        return ValidateLatestSchema(db, error);
+        if (!ValidateLatestSchema(db, error)) return false;
+        try {
+            if (currentVersion >= 14) RepairEstimatedOpenings(db);
+            return true;
+        } catch (const std::exception& e) {
+            error = std::string("Could not repair estimated match ratings: ") + e.what();
+            return false;
+        }
     }
 
 } // namespace database::repository
