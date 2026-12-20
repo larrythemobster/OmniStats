@@ -39,10 +39,15 @@ struct HistoryMatchRow {
     Rml::String mmr_tooltip;
     bool upgrade_divider = false;
     int mmr_tone = 0;
-    Rml::String stat_line;
+    bool has_stats = false;
+    Rml::String goals;
+    Rml::String assists;
+    Rml::String saves;
+    Rml::String shots;
     std::vector<HistoryMatchBadge> badges;
     Rml::String arena;
     Rml::String teammates;
+    Rml::String date;
     Rml::String time;
     bool has_replay = false;
     bool has_score = false;

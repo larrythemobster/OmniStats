@@ -27,15 +27,15 @@
             </div>
 
             <div class="history-toolbar">
-                <div class="row gap-sm history-filter-row">
+                <div class="row history-filter-row">
                     <span class="label history-filter-label">Playlist</span>
-                    <button class="tab-button pill" data-for="opt : playlist_options" data-action="history-filter" data-attr-data-playlist="opt.id" data-class-active="lineup_playlist == '' && playlist_filter == opt.id">{{opt.label}}</button>
-                    <button class="tab-button pill active" data-if="lineup_playlist != ''" data-action="history-filter" data-playlist="All">{{lineup_playlist}} &#xD7;</button>
-                    <div class="row gap-sm history-result-options">
+                    <button class="tab-button" data-for="opt : playlist_options" data-action="history-filter" data-attr-data-playlist="opt.id" data-class-active="lineup_playlist == '' && playlist_filter == opt.id">{{opt.label}}</button>
+                    <button class="tab-button active" data-if="lineup_playlist != ''" data-action="history-filter" data-playlist="All">{{lineup_playlist}} &#xD7;</button>
+                    <div class="row history-result-options">
                         <span class="label history-filter-label">Result</span>
-                        <button class="tab-button pill" data-action="history-filter" data-result="all" data-class-active="result_filter == 'all'">All</button>
-                        <button class="tab-button pill" data-action="history-filter" data-result="win" data-class-active="result_filter == 'win'">Wins</button>
-                        <button class="tab-button pill" data-action="history-filter" data-result="loss" data-class-active="result_filter == 'loss'">Losses</button>
+                        <button class="tab-button" data-action="history-filter" data-result="all" data-class-active="result_filter == 'all'">All</button>
+                        <button class="tab-button" data-action="history-filter" data-result="win" data-class-active="result_filter == 'win'">Wins</button>
+                        <button class="tab-button" data-action="history-filter" data-result="loss" data-class-active="result_filter == 'loss'">Losses</button>
                     </div>
                 </div>
                 <div class="row wrap gap-sm history-active-filters" data-if="!filters_open && (date_filter != 'all' || sort_filter != 'newest' || with_player != '' || against_player != '' || arena_filter != '')">
@@ -56,24 +56,24 @@
                     <button class="ghost" data-if="against_player != ''" data-action="history-filter" data-event-click="against_player = ''"><span class="history-cell-text">Against {{against_player}}</span><span>&#xD7;</span></button>
                     <button class="ghost" data-if="arena_filter != ''" data-action="history-filter" data-event-click="arena_filter = ''"><span class="history-cell-text">Arena: {{arena_filter}}</span><span>&#xD7;</span></button>
                 </div>
-                <div id="history-date-filters" class="row gap-sm history-filter-row" data-if="filters_open">
+                <div id="history-date-filters" class="row history-filter-row" data-if="filters_open">
                     <span class="label history-filter-label">Date</span>
-                    <button class="tab-button pill" data-action="history-filter" data-date="all" data-class-active="date_filter == 'all'">All time</button>
-                    <button class="tab-button pill" data-action="history-filter" data-date="7d" data-class-active="date_filter == '7d'">7 days</button>
-                    <button class="tab-button pill" data-action="history-filter" data-date="30d" data-class-active="date_filter == '30d'">30 days</button>
-                    <button class="tab-button pill" data-action="history-filter" data-date="90d" data-class-active="date_filter == '90d'">90 days</button>
-                    <button class="tab-button pill" data-if="show_season_filters" data-action="history-filter" data-date="this_season" data-class-active="date_filter == 'this_season'">This season</button>
-                    <button class="tab-button pill" data-if="show_season_filters" data-action="history-filter" data-date="last_season" data-class-active="date_filter == 'last_season'">Last season</button>
+                    <button class="tab-button" data-action="history-filter" data-date="all" data-class-active="date_filter == 'all'">All time</button>
+                    <button class="tab-button" data-action="history-filter" data-date="7d" data-class-active="date_filter == '7d'">7 days</button>
+                    <button class="tab-button" data-action="history-filter" data-date="30d" data-class-active="date_filter == '30d'">30 days</button>
+                    <button class="tab-button" data-action="history-filter" data-date="90d" data-class-active="date_filter == '90d'">90 days</button>
+                    <button class="tab-button" data-if="show_season_filters" data-action="history-filter" data-date="this_season" data-class-active="date_filter == 'this_season'">This season</button>
+                    <button class="tab-button" data-if="show_season_filters" data-action="history-filter" data-date="last_season" data-class-active="date_filter == 'last_season'">Last season</button>
                 </div>
-                <div class="row gap-sm history-filter-row" data-if="filters_open">
+                <div class="row history-filter-row" data-if="filters_open">
                     <span class="label history-filter-label">Sort</span>
-                    <button class="tab-button pill" data-action="history-filter" data-sort="newest" data-class-active="sort_filter == 'newest'">Newest</button>
-                    <button class="tab-button pill" data-action="history-filter" data-sort="oldest" data-class-active="sort_filter == 'oldest'">Oldest</button>
-                    <button class="tab-button pill" data-action="history-filter" data-sort="biggest_win" data-class-active="sort_filter == 'biggest_win'">MMR gain</button>
-                    <button class="tab-button pill" data-action="history-filter" data-sort="biggest_loss" data-class-active="sort_filter == 'biggest_loss'">MMR loss</button>
-                    <button class="tab-button pill" data-action="history-filter" data-sort="margin" data-class-active="sort_filter == 'margin'">Score margin</button>
+                    <button class="tab-button" data-action="history-filter" data-sort="newest" data-class-active="sort_filter == 'newest'">Newest</button>
+                    <button class="tab-button" data-action="history-filter" data-sort="oldest" data-class-active="sort_filter == 'oldest'">Oldest</button>
+                    <button class="tab-button" data-action="history-filter" data-sort="biggest_win" data-class-active="sort_filter == 'biggest_win'">MMR gain</button>
+                    <button class="tab-button" data-action="history-filter" data-sort="biggest_loss" data-class-active="sort_filter == 'biggest_loss'">MMR loss</button>
+                    <button class="tab-button" data-action="history-filter" data-sort="margin" data-class-active="sort_filter == 'margin'">Score margin</button>
                 </div>
-                <div class="row gap-md history-filter-row" data-if="filters_open">
+                <div class="row wrap gap-md" data-if="filters_open">
                     <div class="history-input-group grow">
                         <label class="label" for="history-with">Teammate</label>
                         <input id="history-with" type="text" class="text history-input grow" data-setting="history_with" data-attr-value="with_player" />
@@ -96,7 +96,15 @@
                         <div class="history-cell-score">Score</div>
                         <div class="history-cell-mmr tooltip-host">MMR +/-<div class="tooltip-bubble">Change in matchmaking rating</div></div>
                         <div class="history-cell-playlist">Playlist</div>
-                        <div class="history-cell-stats tooltip-host">Your stats<div class="tooltip-bubble">Goals, assists, saves and shots</div></div>
+                        <div class="history-cell-stats tooltip-host">
+                            <div class="history-stat-values">
+                                <span><span class="history-stat-full">Goals</span><span class="history-stat-short">G</span></span>
+                                <span><span class="history-stat-full">Assists</span><span class="history-stat-short">A</span></span>
+                                <span><span class="history-stat-full">Saves</span><span class="history-stat-short">Sv</span></span>
+                                <span><span class="history-stat-full">Shots</span><span class="history-stat-short">Sh</span></span>
+                            </div>
+                            <div class="tooltip-bubble">Your goals, assists, saves and shots</div>
+                        </div>
                         <div class="history-cell-badges" data-if="has_highlights"><span>Highlights</span></div>
                         <div class="history-cell-arena">Arena</div>
                         <div class="history-cell-teammates">Teammates</div>
@@ -107,16 +115,21 @@
                         <button class="history-row item ghost" data-action="history-open" data-attr-data-match-id="row.match_id">
                             <div class="history-cell-result" data-class-win="row.win" data-class-loss="!row.win">{{row.result}}</div>
                             <div class="history-cell-score" data-class-mono="row.has_score" data-class-value="row.has_score" data-class-label="!row.has_score">{{row.score}}</div>
-                            <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1" data-class-tooltip-host="row.mmr_tooltip != ''">{{row.mmr_delta}}<div class="tooltip-bubble" data-if="row.mmr_tooltip != ''">{{row.mmr_tooltip}}</div></div>
+                            <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1" data-class-label="row.mmr_delta == '--'" data-class-tooltip-host="row.mmr_tooltip != ''">{{row.mmr_delta}}<div class="tooltip-bubble" data-if="row.mmr_tooltip != ''">{{row.mmr_tooltip}}</div></div>
                             <div class="history-cell-playlist tooltip-host"><span class="history-cell-text">{{row.playlist}}</span><div class="tooltip-bubble">{{row.playlist}}</div></div>
-                            <div class="history-cell-stats mono label">{{row.stat_line}}</div>
+                            <div class="history-cell-stats">
+                                <div class="history-stat-values mono" data-if="row.has_stats">
+                                    <span>{{row.goals}}</span><span>{{row.assists}}</span><span>{{row.saves}}</span><span>{{row.shots}}</span>
+                                </div>
+                                <span class="label" data-if="!row.has_stats">No stats</span>
+                            </div>
                             <div class="history-cell-badges row gap-xs" data-if="has_highlights">
                                 <span class="badge" data-for="b : row.badges" data-attr-class="b.badge_class">{{b.label}}</span>
                                 <span class="badge tooltip-host" data-if="row.has_replay">Replay<span class="tooltip-bubble">Replay on ballchasing</span></span>
                             </div>
                             <div class="history-cell-arena tooltip-host"><span class="history-cell-text">{{row.arena}}</span><div class="tooltip-bubble">{{row.arena}}</div></div>
                             <div class="history-cell-teammates label tooltip-host"><span class="history-cell-text">{{row.teammates}}</span><div class="tooltip-bubble">{{row.teammates}}</div></div>
-                            <div class="history-cell-time label">{{row.time}}</div>
+                            <div class="history-cell-time"><div class="mono">{{row.time}}</div><div class="label">{{row.date}}</div></div>
                         </button>
                     </div>
                 </div>

@@ -1715,6 +1715,59 @@ TEST_F(RmlUiControllerStateTest, OpenHistoryAutomaticallyReloadsWhenAccountChang
     EXPECT_EQ(model.Detail()->mmrAfter, 1300);
 }
 
+TEST_F(RmlUiControllerStateTest, HistoryCompactListAlignsPartialStatsWithoutInventingZerosOrCasualPlaylists) {
+    WarpDevice warp;
+    if (!warp.Create(800, 600)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 800, 600, 1.25f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+
+    const MatchRow rows[] = {
+        {.matchId = 3, .playlist = "Unknown Playlist (999)", .playlistId = 999, .ranked = false, .hasScore = false},
+        {.matchId = 2, .myGoals = 0, .mySaves = 11, .myShots = 2},
+        {.matchId = 1, .myGoals = 0, .myAssists = 0, .mySaves = 0, .myShots = 0},
+    };
+    HistoryModel(controller).SetPage(rows, 3);
+    controller.Render();
+
+    auto* doc = HistoryDocument(controller);
+    auto* unknown = doc->QuerySelector("[data-match-id='3'] .history-cell-playlist .history-cell-text");
+    ASSERT_NE(unknown, nullptr);
+    EXPECT_EQ(unknown->GetInnerRML(), "Unknown Playlist (999)");
+    auto* missing = doc->QuerySelector("[data-match-id='3'] .history-cell-stats .label");
+    ASSERT_NE(missing, nullptr);
+    EXPECT_TRUE(missing->IsVisible());
+    EXPECT_EQ(missing->GetInnerRML(), "No stats");
+
+    Rml::ElementList headers, partial, zeros;
+    doc->QuerySelectorAll(headers, ".history-row.header .history-stat-values > span");
+    doc->QuerySelectorAll(partial, "[data-match-id='2'] .history-stat-values > span");
+    doc->QuerySelectorAll(zeros, "[data-match-id='1'] .history-stat-values > span");
+    ASSERT_EQ(headers.size(), 4u);
+    ASSERT_EQ(partial.size(), headers.size());
+    ASSERT_EQ(zeros.size(), headers.size());
+    const char* expected[] = {"0", "--", "11", "2"};
+    for (size_t i = 0; i < headers.size(); ++i) {
+        EXPECT_EQ(partial[i]->GetInnerRML(), expected[i]);
+        EXPECT_EQ(zeros[i]->GetInnerRML(), "0");
+        EXPECT_GT(partial[i]->GetOffsetWidth(), 0);
+        EXPECT_NEAR(partial[i]->GetAbsoluteOffset().x, headers[i]->GetAbsoluteOffset().x, 1.0f);
+        if (i > 0) {
+            EXPECT_LE(partial[i - 1]->GetAbsoluteOffset().x + partial[i - 1]->GetOffsetWidth(),
+                      partial[i]->GetAbsoluteOffset().x + 1.0f);
+        }
+    }
+    auto* all = doc->QuerySelector("[data-playlist='All']");
+    auto* losses = doc->QuerySelector("[data-result='loss']");
+    ASSERT_NE(all, nullptr);
+    ASSERT_NE(losses, nullptr);
+    EXPECT_NEAR(all->GetAbsoluteOffset().y, losses->GetAbsoluteOffset().y, 1.0f);
+    EXPECT_LT(all->GetAbsoluteOffset().x + all->GetOffsetWidth(), losses->GetAbsoluteOffset().x);
+    EXPECT_LE(losses->GetAbsoluteOffset().x + losses->GetOffsetWidth(), 800.0f);
+}
+
 TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

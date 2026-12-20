@@ -27,13 +27,17 @@ namespace {
                                          : 0;
     }
 
-    std::string FormatDateTime(int64_t unixSeconds, bool compact = false) {
+    std::string FormatDateTime(int64_t unixSeconds, Rml::String* separateDate = nullptr) {
         if (unixSeconds <= 0) return "-";
         const std::time_t time = static_cast<std::time_t>(unixSeconds);
         std::tm local{};
         if (localtime_s(&local, &time) != 0) return "-";
         char buffer[64]{};
-        std::strftime(buffer, sizeof(buffer), compact ? "%d %b %Y\n%H:%M" : "%a %d %b %Y, %H:%M", &local);
+        if (separateDate) {
+            std::strftime(buffer, sizeof(buffer), "%d %b %Y", &local);
+            *separateDate = buffer;
+        }
+        std::strftime(buffer, sizeof(buffer), separateDate ? "%H:%M" : "%a %d %b %Y, %H:%M", &local);
         return buffer;
     }
 
@@ -87,10 +91,8 @@ namespace {
     }
 
     std::string ShortPlaylistBadge(const MatchRow& row) {
-        if (!row.ranked) return "Casual";
-        if (row.gamemode == "1v1") return "1v1";
-        if (row.gamemode == "2v2") return "2v2";
-        if (row.gamemode == "3v3") return "3v3";
+        if (!row.ranked) return row.playlistId != -1 && !row.playlist.empty() ? row.playlist : "Casual";
+        if (row.gamemode == "1v1" || row.gamemode == "2v2" || row.gamemode == "3v3") return row.gamemode;
         if (!row.playlist.empty()) return row.playlist;
         return row.gamemode.empty() ? "Unknown" : row.gamemode;
     }
@@ -309,10 +311,15 @@ bool HistoryView::Create(Rml::Context* context) {
         row.RegisterMember("mmr_tooltip", &HistoryMatchRow::mmr_tooltip);
         row.RegisterMember("upgrade_divider", &HistoryMatchRow::upgrade_divider);
         row.RegisterMember("mmr_tone", &HistoryMatchRow::mmr_tone);
-        row.RegisterMember("stat_line", &HistoryMatchRow::stat_line);
+        row.RegisterMember("has_stats", &HistoryMatchRow::has_stats);
+        row.RegisterMember("goals", &HistoryMatchRow::goals);
+        row.RegisterMember("assists", &HistoryMatchRow::assists);
+        row.RegisterMember("saves", &HistoryMatchRow::saves);
+        row.RegisterMember("shots", &HistoryMatchRow::shots);
         row.RegisterMember("badges", &HistoryMatchRow::badges);
         row.RegisterMember("arena", &HistoryMatchRow::arena);
         row.RegisterMember("teammates", &HistoryMatchRow::teammates);
+        row.RegisterMember("date", &HistoryMatchRow::date);
         row.RegisterMember("time", &HistoryMatchRow::time);
         row.RegisterMember("has_replay", &HistoryMatchRow::has_replay);
     }
@@ -978,12 +985,12 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         row.upgrade_divider = previousBeforeUpgrade != src.beforeRatingUpgrade;
         previousBeforeUpgrade = src.beforeRatingUpgrade;
 
-        if (src.myGoals.has_value() || src.myAssists.has_value() || src.mySaves.has_value() ||
-            src.myShots.has_value()) {
-            row.stat_line = FormatOptInt(src.myGoals) + "G " + FormatOptInt(src.myAssists) + "A " +
-                            FormatOptInt(src.mySaves) + "Sv " + FormatOptInt(src.myShots) + "Sh";
-        } else {
-            row.stat_line = "--";
+        row.has_stats = src.myGoals || src.myAssists || src.mySaves || src.myShots;
+        if (row.has_stats) {
+            row.goals = FormatOptInt(src.myGoals);
+            row.assists = FormatOptInt(src.myAssists);
+            row.saves = FormatOptInt(src.mySaves);
+            row.shots = FormatOptInt(src.myShots);
         }
 
         if (src.mvp) {
@@ -1016,7 +1023,7 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         } else {
             row.teammates = src.gamemode == "1v1" ? "Solo" : "--";
         }
-        row.time = FormatDateTime(src.timestampUnix, true);
+        row.time = FormatDateTime(src.timestampUnix, &row.date);
         row.has_replay = src.hasBallchasing;
         if (!row.badges.empty() || row.has_replay) m_hasHighlights = true;
         m_rows.push_back(std::move(row));
