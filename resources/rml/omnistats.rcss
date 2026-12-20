@@ -37,7 +37,7 @@ body {
 .card-subtitle { display: block; color: #8f99a8; font-size: 11dp; font-weight: 400; line-height: 1.2; }
 .overlay-widget-title { display: block; color: #8f99a8; font-size: 10dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 1.2; margin-top: 7dp; margin-bottom: 4dp; }
 .stat-section-title { display: block; color: #778190; font-size: 10dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 1.2; margin-bottom: 4dp; }
-.session-view-head { align-items: center; gap: 6dp; margin-bottom: 6dp; }
+.session-view-head { align-items: center; flex-wrap: wrap; gap: 8dp; margin-bottom: 6dp; }
 .session-view-head .card-title { margin-bottom: 0; white-space: nowrap; }
 .session-view-head .graph-range { margin-right: 0; }
 .session-view-head .graph-zoom { margin-right: 0; }
@@ -121,7 +121,6 @@ div.value { display: block; }
 .match-stat-value { flex: 0 0 28%; min-width: 4.75em; max-width: 7.5em; color: #eef1f5; font-size: 11dp; font-weight: 700; text-align: right; white-space: nowrap; }
 .match-stat-lobby { color: #9da6b3; font-weight: 400; }
 .match-stat-header .metric-label, .match-stat-header .match-stat-value { color: #9da6b3; font-weight: 700; }
-.match-stat-section { margin: 8dp 2dp 2dp; }
 .metric-pair { display: flex; flex-direction: row; gap: 5dp; }
 .mini-metric {
     display: flex;
@@ -309,7 +308,63 @@ div.value { display: block; }
 .lobby-rank-heading { display: block; width: 100%; text-align: center; }
 .lobby-rank-header .player-name .lobby-rank-heading { text-align: left; }
 .dashboard-widget .lobby-rank-table { overflow-x: auto; }
-.overlay-card { position: absolute; pointer-events: none; min-width: 220dp; }
+.overlay-card { position: absolute; pointer-events: none; min-width: 220dp; border-radius: 8dp; }
+.overlay-card .team-block { margin-top: 4dp; }
+.overlay-card .team-header { margin-bottom: 0; min-height: 20dp; }
+.overlay-card .team-header .value { font-size: 12dp; }
+.overlay-card .team-line { width: 8dp; height: 8dp; margin-right: 6dp; border-radius: 4dp; }
+.overlay-card .team-block .player-row {
+    min-height: 40dp;
+    margin: 0;
+    padding: 3dp 4dp;
+    border: 0;
+    border-bottom: 1dp #292929aa;
+    border-radius: 0;
+}
+.overlay-card .player-crest { width: 54dp; margin-right: 6dp; }
+.overlay-card .player-name-text { font-size: 15dp; }
+.overlay-card .player-flags { min-width: 0; margin-left: 0; }
+.overlay-card .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 17dp; white-space: nowrap; }
+.overlay-card .chip-mmr.named-rank { flex-basis: 47%; font-size: 12dp; white-space: normal; overflow-wrap: break-word; }
+.overlay-card .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7dp; row-gap: 2dp; }
+.overlay-card .player-meta .badge, .overlay-card .player-count { border: 0; padding: 0; background-color: transparent; font-size: 11dp; }
+.overlay-card .player-count { font-weight: 400; }
+.overlay-card .player-meta .label { font-size: 11dp; white-space: nowrap; }
+.overlay-card .lobby-rank-row .player-name, .overlay-card .lobby-rank-row .player-name .label { font-size: 12dp; }
+.overlay-card .lobby-rank-heading { font-size: 11dp; }
+.overlay-card .lobby-rank-value { font-size: 11.5dp; }
+.overlay-card .lobby-rank-matches { font-size: 10dp; }
+.overlay-card .lobby-rank-header { min-height: 23dp; }
+.overlay-card .match-row { min-height: 22dp; padding: 1dp 0; }
+.overlay-card .match-data { font-size: 11.5dp; }
+.overlay-card .match-score { flex-basis: 18%; }
+.overlay-card .match-mmr { flex-basis: 29%; }
+.overlay-card .match-time { flex-basis: 25%; padding-right: 2dp; }
+.overlay-card .match-mode { padding-left: 2dp; }
+.overlay-card .previous-games-footer { min-height: 23dp; margin-top: 4dp; padding: 4dp 2dp 0; }
+.overlay-card .previous-games-header { min-height: 20dp; margin-bottom: 4dp; }
+.overlay-card .previous-games-view-all { display: none; }
+.overlay-card.interactive .previous-games-view-all { display: inline-block; }
+.overlay-card .metric-row, .match-summary .metric-row { min-height: 22dp; padding: 1dp 0; gap: 4dp; }
+.overlay-card .metric-label, .match-summary .metric-label { font-size: 12dp; overflow-wrap: break-word; }
+.overlay-card .metric-value, .match-summary .metric-value { min-width: 0; font-family: "JetBrains Mono"; font-size: 13dp; }
+.overlay-card [data-live-widget="session"] .glance-metrics, .match-summary .glance-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12dp;
+}
+.overlay-card [data-live-widget="session"] .metric-row, .match-summary .glance-metrics .metric-row { flex: 1 1 47%; min-width: 7.9em; }
+.overlay-card .match-stats { display: flex; flex-wrap: wrap; margin-top: 6dp; gap: 12dp; }
+.overlay-card .match-group { flex: 2 1 10em; min-width: 0; }
+.overlay-card .match-group.highlights { flex: 3 1 16.25em; }
+.overlay-card .match-stat-value { flex: 0 0 2.9em; min-width: 0; font-size: 11dp; }
+.overlay-card .highlights .match-stat-value { flex-basis: 5em; }
+.overlay-card .match-stat-header .metric-label { font-weight: 700; }
+.overlay-card .match-group .metric-row { gap: 3dp; }
+.overlay-card .match-group .match-stat-header { border-bottom-color: #444444; }
+.overlay-card .mini-metric { min-height: 32dp; padding: 1dp; border: 0; background-color: transparent; }
+.overlay-card .mini-metric .value { font-size: 13dp; }
+.overlay-card .gamemode-breakdown .value, .overlay-card .gamemode-breakdown .label { font-size: 12dp; }
 .overlay-card.interactive { pointer-events: auto; cursor: move; }
 .overlay-card.interactive * { cursor: move; }
 .overlay-card.interactive button,

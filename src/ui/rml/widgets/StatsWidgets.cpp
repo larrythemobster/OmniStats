@@ -56,13 +56,11 @@ namespace {
 }
 
 std::string RmlUiController::RenderLiveMatchStats() {
-    const bool dashboard = m_config.second_monitor_mode;
     constexpr auto columns = "<div class='match-stat-value'>You</div><div class='match-stat-value'>Lobby</div></div>";
     std::string out = "<div class='metric-list match-stats glance-columns'>"
-                      "<div class='label' data-if='!match_stats.has_stats'>Waiting for match stats...</div>";
-    if (dashboard) out += "<div class='match-group' data-if='match_stats.has_match'>";
-    out += "<div class='metric-row match-stat-header' data-if='match_stats.has_stats'>"
-           "<div class='metric-label'>{{match_stats.has_match ? 'Performance' : 'Match highlights'}}</div>";
+                      "<div class='label' data-if='!match_stats.has_stats'>Waiting for match stats...</div>"
+                      "<div class='match-group' data-if='match_stats.has_match'>"
+                      "<div class='metric-row match-stat-header'><div class='metric-label'>Performance</div>";
     out += columns;
     out += MatchStatRow("Goals", "goals");
     out += MatchStatRow("Shots", "shots");
@@ -71,22 +69,17 @@ std::string RmlUiController::RenderLiveMatchStats() {
     out += MatchStatRow("Demos", "demos");
     out += MatchStatRow("Times demoed", "demoed");
     out += MatchStatRow("Own goals", "own_goals", "match_stats.show_own_goals");
-    if (dashboard) {
-        out += "</div><div class='match-group highlights' data-if='match_stats.has_stats'>"
-               "<div class='metric-row match-stat-header'><div class='metric-label'>Match highlights</div>";
-        out += columns;
-    } else {
-        out += "<div class='stat-section-title match-stat-section' data-if='match_stats.has_match'>Match highlights</div>";
-    }
+    out += "</div><div class='match-group highlights' data-if='match_stats.has_stats'>"
+           "<div class='metric-row match-stat-header'><div class='metric-label'>Match highlights</div>";
+    out += columns;
     out += MatchStatRow("Max goal speed", "max_goal_speed");
-    out += MatchStatRow("Last goal speed (session)", "last_goal_speed");
+    out += MatchStatRow(m_config.second_monitor_mode ? "Last goal speed (session)" : "Last goal speed", "last_goal_speed");
     out += MatchStatRow("Max ball speed", "max_ball_speed");
     out += MatchStatRow("Crossbars", "crossbars");
     out += MatchStatRow(m_config.crossbar_display_mode == "speed" ? "Hardest crossbar" : "Hardest crossbar (UU/s)", "hardest_crossbar");
     out += MatchStatRow("Quickest goal", "fastest_goal");
-    out += MatchStatRow("Quickest kickoff touch", "kickoff_touch");
-    if (dashboard) out += "</div>";
-    out += "</div>";
+    out += MatchStatRow(m_config.second_monitor_mode ? "Quickest kickoff touch" : "Fastest kickoff", "kickoff_touch");
+    out += "</div></div>";
     return out;
 }
 
@@ -119,18 +112,14 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         const bool dashboard = config.second_monitor_mode;
         std::string out = "<div class='metric-list glance-metrics'>";
         if (config.show_session_record) out += BoundMetricRow(dashboard ? "Record (W-L)" : "Record", "session_record");
-        const auto appendResults = [&] {
-            if (config.show_session_mmr_change) out += BoundMetricRow("MMR change", "session_mmr", "session_mmr_tone");
-            if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Net wins", "session_net");
-        };
-        if (dashboard) appendResults();
+        if (config.show_session_mmr_change) out += BoundMetricRow("MMR change", "session_mmr", "session_mmr_tone");
+        if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Net wins", "session_net");
         if (config.show_session_goals) out += BoundMetricRow("Goals", "session_goals");
         if (config.show_session_saves) out += BoundMetricRow("Saves", "session_saves");
         if (config.show_session_assists) out += BoundMetricRow("Assists", "session_assists");
         if (config.show_session_demos) out += BoundMetricRow("Demos", "session_demos");
         if (config.show_session_boost) out += BoundMetricRow(dashboard ? "Boost collected" : "Boost", "session_boost");
         if (config.show_session_goal_participation) out += BoundMetricRow("Goal participation", "session_goal_participation");
-        if (!dashboard) appendResults();
         out += "</div>";
         return out;
     }
