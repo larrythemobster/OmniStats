@@ -4,10 +4,9 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
     auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
-
-    state->ui.showMenu = true;
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     controller.Render();
@@ -15,12 +14,16 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
     ASSERT_NE(troubleshooting, nullptr);
     troubleshooting->DispatchEvent("click", {});
     controller.Render();
-    ASSERT_EQ(SettingsRoot(controller)->GetInnerRML().find("Port does not match OmniStats."), std::string::npos);
+    auto* check = SettingsRoot(controller)->QuerySelector("[data-action='statsapi-check']");
+    ASSERT_NE(check, nullptr);
+    EXPECT_FALSE(check->HasAttribute("disabled"));
+    EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-action='statsapi-fix']"), nullptr);
+    ASSERT_EQ(SettingsRoot(controller)->GetInnerRML().find("file not found"), std::string::npos);
 
     {
         std::lock_guard lock(state->status->statsApiMutex);
         state->status->statsApiResult.status = StatsApiConfig::Status::WrongPort;
-        state->status->statsApiResult.path = "C:/Games/Rocket League/TAGame/Config/DefaultStatsAPI.ini";
+        state->status->statsApiResult.path = "C:/Users/PrivatePlayer/Games/Rocket League/TAGame/Config/DefaultStatsAPI.ini";
         state->status->statsApiResult.message = "Port does not match OmniStats.";
         state->status->statsApiResult.expectedPort = 49123;
         state->status->statsApiResult.actualPort = 7777;
@@ -31,8 +34,25 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
 
     controller.Update(config);
     controller.Render();
-    EXPECT_NE(SettingsRoot(controller)->GetInnerRML().find("Port does not match OmniStats."), std::string::npos);
-    EXPECT_NE(SettingsRoot(controller)->GetInnerRML().find("DefaultStatsAPI.ini"), std::string::npos);
+    const auto rendered = SettingsRoot(controller)->GetInnerRML();
+    EXPECT_NE(rendered.find("49123"), std::string::npos);
+    EXPECT_NE(rendered.find("Restart Rocket League"), std::string::npos);
+    EXPECT_NE(rendered.find("DefaultStatsAPI.ini"), std::string::npos);
+    EXPECT_EQ(rendered.find("PrivatePlayer"), std::string::npos);
+    EXPECT_EQ(rendered.find("Port does not match OmniStats."), std::string::npos);
+    ASSERT_NE(SettingsRoot(controller)->QuerySelector("[data-action='statsapi-fix']"), nullptr);
+
+    {
+        std::lock_guard lock(state->status->statsApiMutex);
+        state->status->statsApiResult.repair = StatsApiConfig::RepairState::InProgress;
+    }
+    controller.Update(config);
+    controller.Render();
+    for (const auto* selector : {"[data-action='statsapi-check']", "[data-action='statsapi-browse']", "[data-action='statsapi-fix']", "[data-setting='statsapi_path']"}) {
+        auto* control = SettingsRoot(controller)->QuerySelector(selector);
+        ASSERT_NE(control, nullptr);
+        EXPECT_TRUE(control->HasAttribute("disabled")) << selector;
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, ManualStatsApiPathAcceptsOnlyStatsApiIniFiles) {
@@ -73,7 +93,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiRepairRunsOffRenderThreadAndPublishesRe
     RunStatsApiCheck(controller, true);
     {
         std::lock_guard lock(state->status->statsApiMutex);
-        EXPECT_EQ(state->status->statsApiResult.message.rfind("Repairing the Stats API config", 0), 0u);
+        EXPECT_EQ(state->status->statsApiResult.repair, StatsApiConfig::RepairState::InProgress);
     }
     for (int i = 0; i < 200 && StatsApiRepairRunning(controller); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -82,6 +102,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiRepairRunsOffRenderThreadAndPublishesRe
     {
         std::lock_guard lock(state->status->statsApiMutex);
         EXPECT_EQ(state->status->statsApiResult.status, StatsApiConfig::Status::Valid);
+        EXPECT_EQ(state->status->statsApiResult.repair, StatsApiConfig::RepairState::Idle);
     }
     EXPECT_TRUE(state->status->statsApiChecked.load());
     std::error_code ec;
@@ -120,7 +141,9 @@ TEST_F(RmlUiControllerStateTest, StartupStatsApiPromptAsksBeforeRepairingAndRepo
 
     auto* remember = PromptRoot(controller)->QuerySelector("[data-setting='remember_stats_api_repair']");
     ASSERT_NE(remember, nullptr);
-    EXPECT_TRUE(remember->HasAttribute("checked"));
+    EXPECT_FALSE(remember->HasAttribute("checked"));
+    remember->Click();
+    ASSERT_TRUE(remember->HasAttribute("checked"));
     EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-never']"), nullptr);
     auto* fix = PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-fix']");
     ASSERT_NE(fix, nullptr);
@@ -154,7 +177,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiStartupModesAndSetupConsent) {
     std::filesystem::create_directories(dir);
     const auto ini = dir / "DefaultStatsAPI.ini";
     using Status = StatsApiConfig::Status;
-    for (const std::string scenario : {"never", "later", "unchecked", "wizard", "failure", "automatic", "missing", "valid"}) {
+    for (const std::string scenario : {"never", "later", "unchecked", "wizard", "wizard-once", "failure", "automatic", "missing", "valid"}) {
         SCOPED_TRACE(scenario);
         const bool automatic = scenario == "automatic" || scenario == "missing" || scenario == "valid";
         const std::string mode = automatic ? "auto_fix" : scenario == "never" ? "never"
@@ -168,7 +191,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiStartupModesAndSetupConsent) {
             c.rocket_league_stats_api_config_path = ini.string();
             c.port = 49123;
             c.stats_api_startup_behavior = mode;
-            c.onboarding_completed = scenario != "wizard";
+            c.onboarding_completed = !scenario.starts_with("wizard");
         });
         auto state = std::make_shared<UiState>();
         state->status->statsApiResult = StatsApiConfig::VerifyConfig(ini.string(), 49123);
@@ -178,15 +201,13 @@ TEST_F(RmlUiControllerStateTest, StatsApiStartupModesAndSetupConsent) {
         controller.Update(Config::Read(), false);
         controller.Render();
         if (mode == "ask") {
-            const bool wizard = scenario == "wizard";
+            const bool wizard = scenario.starts_with("wizard");
             Rml::Element* root = wizard ? OnboardingDocument(controller) : PromptRoot(controller);
             auto* toggle = root->QuerySelector("[data-setting='remember_stats_api_repair']");
             ASSERT_NE(toggle, nullptr);
-            EXPECT_TRUE(toggle->HasAttribute("checked"));
-            if (scenario == "unchecked") {
-                toggle->RemoveAttribute("checked");
-                toggle->DispatchEvent("change", {});
-            }
+            EXPECT_FALSE(toggle->HasAttribute("checked"));
+            if (scenario != "wizard-once") toggle->Click();
+            if (scenario == "unchecked") toggle->Click();
             if (scenario == "failure") std::filesystem::remove(ini);
             auto* button = root->QuerySelector(wizard ? "[data-action='onboarding-statsapi-fix']" : scenario == "later" ? "[data-action='statsapi-prompt-close']"
                                                                                                                         : "[data-action='statsapi-prompt-fix']");
@@ -204,7 +225,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiStartupModesAndSetupConsent) {
             EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-fix']"), nullptr);
             EXPECT_NE(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-troubleshoot']"), nullptr);
         }
-        const bool repaired = scenario == "automatic" || scenario == "wizard" || scenario == "unchecked";
+        const bool repaired = scenario == "automatic" || scenario.starts_with("wizard") || scenario == "unchecked";
         EXPECT_EQ(std::filesystem::exists(ini.string() + ".omnistats.bak"), repaired);
         const auto expected = repaired || scenario == "valid" ? Status::Valid : scenario == "missing" || scenario == "failure" ? Status::NotFound
                                                                                                                                : Status::DisabledPacketSendRate;

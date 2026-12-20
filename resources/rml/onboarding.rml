@@ -26,6 +26,7 @@
                     <div class="status-card consent-card">
                         <div class="setting-name">Off by default</div>
                         <div class="setting-help">Match sharing, Tracker Network ranks, Discord, Ballchasing, crash reports and automatic updates are optional. OmniStats always checks for updates.</div>
+                        <div class="setting-help">If you share match summaries for rank comparisons, they include a random install ID and a hashed match ID. We delete them after 180 days. Turn sharing off in Settings &gt; Data &amp; privacy.</div>
                     </div>
                     <div class="row gap-sm view-actions">
                         <button class="ghost" data-action="open-legal-link" data-url="https://omnistats.org/privacy">Privacy Policy</button>
@@ -49,25 +50,26 @@
             </div>
 
             <div class="view-body" data-if="step == 0">
-                <div class="wizard-lead">OmniStats needs Rocket League's local Stats API to read live match data.</div>
-                <div class="status-card" data-class-ok="stats_ok" data-class-bad="stats_message != ''">
+                <div class="status-card" data-class-ok="stats_ok" data-class-bad="!stats_ok && !stats_can_fix && !stats_repairing">
                     <div class="row">
                         <div class="status-dot"></div>
                         <div class="grow value">{{stats_status}}</div>
                     </div>
-                    <div class="setting-help" data-if="stats_message != ''">{{stats_message}}</div>
+                    <div class="setting-help">{{stats_message}}</div>
                     <div class="label mono status-path" data-if="stats_path != ''">{{stats_path}}</div>
-                    <div class="setting-help" data-if="stats_can_fix">OmniStats can edit this file. Windows may ask for permission.</div>
-                    <div class="setting-help" data-if="show_restart_hint">Restart Rocket League if you change the config while the game is open.</div>
+                    <div class="setting-help" data-if="!stats_ok && !stats_can_fix && !stats_repairing">In TAGame\Config, choose TAStatsAPI.ini if present. Otherwise choose DefaultStatsAPI.ini.</div>
                 </div>
-                <div class="setting-row" data-if="stats_can_fix">
-                    <div class="setting-info"><div class="setting-name">Fix future config issues automatically at startup</div></div>
-                    <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="remember_stats_api_repair" checked="checked" /><span class="toggle-thumb"></span></div>
-                </div>
-                <div class="row gap-sm view-actions">
-                    <button class="primary" data-if="stats_can_fix" data-action="onboarding-statsapi-fix">Fix config</button>
+                <div class="row gap-sm view-actions" data-if="!stats_repairing">
+                    <button class="primary" data-if="stats_can_fix" data-action="onboarding-statsapi-fix">Set up live stats</button>
                     <button data-class-primary="!stats_can_fix && !stats_ok" data-action="onboarding-statsapi-check">Check again</button>
-                    <button class="ghost" data-if="!stats_ok" data-action="onboarding-statsapi-browse">Choose file...</button>
+                    <button class="ghost" data-if="!stats_ok && !stats_can_fix" data-action="onboarding-statsapi-browse">Choose file...</button>
+                </div>
+                <div class="setting-row" data-if="stats_can_fix && !stats_repairing">
+                    <div class="setting-info">
+                        <div class="setting-name">Allow automatic fixes at startup</div>
+                        <div class="setting-help">Leave this off to ask before each repair.</div>
+                    </div>
+                    <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="remember_stats_api_repair" /><span class="toggle-thumb"></span></div>
                 </div>
             </div>
 
@@ -179,7 +181,7 @@
                 <button data-action="onboarding-next"
                         data-if="step < total_steps - 1 && (!omninet_available || step != 2 || (!account_awaiting && !account_migrating))"
                         data-class-primary="step != 0 || stats_ok" data-class-ghost="step == 0 && !stats_ok">
-                    <span data-if="step == 0">{{stats_ok ? 'Next' : 'Set up later'}}</span>
+                    <span data-if="step == 0">Choose layout</span>
                     <span data-if="step == 1 || step == total_steps - 2">Next</span>
                     <span data-if="omninet_available && step == 2">{{account_signed_in ? 'Continue' : 'Skip sign-in'}}</span>
                 </button>

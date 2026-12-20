@@ -17,50 +17,44 @@ std::string OnboardingView::RenderChecklist(const ConfigData& config, const UiSt
     const auto connection = status.statsApiConnection.load(std::memory_order_relaxed);
     const bool receiving = connection == Connection::Receiving;
     const bool verified = receiving || config.onboarding_connection_verified;
-    bool checked, running, repairable;
-    StatsApiConfig::Status apiStatus;
+    bool checked;
+    StatsApiConfig::CheckResult result;
     {
         std::lock_guard lock(status.statsApiMutex);
         checked = status.statsApiChecked.load();
-        apiStatus = status.statsApiResult.status;
-        running = status.statsApiResult.rlRunning;
-        repairable = status.statsApiResult.CanRepair();
+        result = status.statsApiResult;
     }
-    const bool configured = checked && apiStatus == StatsApiConfig::Status::Valid;
+    const bool configured = checked && result.status == StatsApiConfig::Status::Valid;
 
     std::ostringstream out;
     out << "<div class='setting-section first-match-checklist'><div class='row'>"
         << "<div class='setting-title grow'>Your first match</div><div class='label'>"
         << config.onboarding_completed + configured + config.onboarding_layout_chosen + verified << " of 5 complete</div></div>";
-    const auto next = [&](const char* title, const char* help, int page, const char* action = "Troubleshooting") {
-        out << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>" << title
-            << "</div><div class='setting-help'>" << help << "</div></div>";
-        if (page >= 0)
-            out << "<button class='ghost' data-action='settings-page' data-page='" << page << "'>" << action << "</button>";
-        out << "</div>";
+    const auto pageButton = [](int page, const char* label) {
+        return "<button class='ghost' data-action='settings-page' data-page='" + std::to_string(page) + "'>" + label + "</button>";
     };
 
-    if (!configured) {
-        const char* help = "Check the Stats API config so OmniStats can read live match data.";
-        if (checked) {
-            if (repairable)
-                help = "Fix the Stats API config, then restart Rocket League.";
-            else if (apiStatus == StatsApiConfig::Status::NotFound)
-                help = "Choose the Stats API file and check it again.";
-            else
-                help = "Check access to the Stats API file and try again.";
+    if (!configured || (result.rlRunning && connection == Connection::Disconnected)) {
+        const auto advice = DescribeStatsApi(result, checked, connection);
+        std::string actions;
+        if (result.repair != StatsApiConfig::RepairState::InProgress) {
+            if (!checked)
+                actions = Button("statsapi-check", "Check connection", "primary");
+            else if (result.CanRepair())
+                actions = Button("statsapi-fix", result.repair == StatsApiConfig::RepairState::Failed ? "Try again" : "Set up live stats", "primary");
+            else if (result.status == StatsApiConfig::Status::NotFound)
+                actions = Button("statsapi-check", "Check again", "primary") + Button("statsapi-browse", "Choose file...", "ghost");
+            if (checked) actions += pageButton(troubleshootingPage, "Troubleshooting");
         }
-        next("Set up Rocket League", help, troubleshootingPage);
-    } else if (running && connection == Connection::Disconnected) {
-        next("Reconnect Rocket League", "Disconnected. If you changed the config, restart Rocket League.", troubleshootingPage);
+        out << ActionRow(advice.title, advice.help, actions);
     } else if (!config.onboarding_layout_chosen) {
-        next("Pick a layout", "Choose a card preset or change the display mode below.", cardsPage, "Choose layout");
+        out << ActionRow("Pick a layout", "Choose a card preset or change the display mode below.", pageButton(cardsPage, "Choose layout"));
     } else if (receiving) {
-        next("Finish a match", "Receiving Rocket League data. OmniStats saves your result in History on this PC. No sign-in needed.", -1);
+        out << ActionRow("Finish a match", "Receiving Rocket League data. OmniStats saves your result in History on this PC. No sign-in needed.", "");
     } else if (connection == Connection::WaitingForData) {
-        next("Join a match", "Connected. Waiting for the first game event.", troubleshootingPage);
+        out << ActionRow("Join a match", "Connected. Waiting for the first game event.", "");
     } else {
-        next("Start Rocket League", verified ? "Game data verified earlier. Finish a match to save your result in History." : "Join a match to check the live connection.", troubleshootingPage);
+        out << ActionRow("Start Rocket League", verified ? "Game data verified earlier. Finish a match to save your result in History." : "Join a match to check the live connection.", "");
     }
     out << "</div>";
     return out.str();

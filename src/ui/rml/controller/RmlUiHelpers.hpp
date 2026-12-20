@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/config/Config.hpp"
+#include "core/config/StatsApiConfig.hpp"
 #include "core/state/SessionTypes.hpp"
 #include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
@@ -88,6 +89,14 @@ namespace RmlUiDetail {
     int DivisionLevel(const std::string& tier);
     int DivisionColorResourceIndex(const std::string& tier);
     int PlaylistResourceIndex(const std::string& playlist);
+
+    struct StatsApiGuidance {
+        const char* title;
+        std::string help;
+    };
+
+    StatsApiGuidance DescribeStatsApi(const StatsApiConfig::CheckResult& result, bool checked, StatsApiConfig::Connection connection);
+    std::string_view StatsApiFileName(std::string_view path);
 
     struct SelectOption {
         std::string value;

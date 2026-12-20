@@ -116,50 +116,48 @@ void RmlUiController::RebuildPromptRoot() {
     }
     std::string title;
     std::string body;
-    std::string detail;
     std::string actions;
     switch (m_statsApiPrompt) {
     case StatsApiPrompt::Asking:
-        title = "Turn on live match data?";
-        body = "OmniStats can't read live match data. It can fix Rocket League's Stats API settings by editing one config file.";
-        detail = "Windows may ask for permission.";
-        if (result.rlRunning) detail += " Restart Rocket League afterwards.";
-        actions = "<div class='grow'></div>" +
-                  Button("statsapi-prompt-close", "Not now", "ghost") + Button("statsapi-prompt-fix", "Turn it on", "primary");
+    case StatsApiPrompt::Failed: {
+        const auto advice = DescribeStatsApi(result, true, StatsApiConfig::Connection::Disconnected);
+        title = advice.title;
+        body = advice.help;
+        if (m_statsApiPrompt == StatsApiPrompt::Asking)
+            actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Not now", "ghost") + Button("statsapi-prompt-fix", "Set up live stats", "primary");
+        else
+            actions = Button("statsapi-prompt-troubleshoot", "Troubleshooting", "ghost") + "<div class='grow'></div>" +
+                      Button("statsapi-prompt-close", "Close", "ghost") + Button("statsapi-prompt-fix", "Try again", "primary");
         break;
+    }
     case StatsApiPrompt::Repairing:
-        title = "Turning on the Stats API...";
-        body = "Approve the Windows permission prompt to continue. It may be behind other windows.";
+        title = "Fixing the Stats API file...";
+        body = "Approve the Windows permission prompt if it appears. It may be behind another window.";
         break;
     case StatsApiPrompt::Repaired:
         title = "Stats API configured";
         body = result.rlRunning ? "Restart Rocket League so it picks up the change." : "Start Rocket League to connect.";
         actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Done", "primary");
         break;
-    case StatsApiPrompt::Failed:
-        title = "Couldn't turn on the Stats API";
-        body = result.message.empty() ? "The config file wasn't changed." : result.message;
-        actions = Button("statsapi-prompt-troubleshoot", "Troubleshooting", "ghost") + "<div class='grow'></div>" +
-                  Button("statsapi-prompt-close", "Close", "ghost") + Button("statsapi-prompt-fix", "Try again", "primary");
-        break;
-    case StatsApiPrompt::NotFound:
-        title = "Couldn't find Rocket League's Stats API config";
-        body = "Set the file location in Settings > Troubleshooting, then try again.";
+    case StatsApiPrompt::NotFound: {
+        const auto advice = DescribeStatsApi(result, true, StatsApiConfig::Connection::Disconnected);
+        title = advice.title;
+        body = advice.help;
         actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Close", "ghost") +
                   Button("statsapi-prompt-troubleshoot", "Open troubleshooting", "primary");
         break;
+    }
     case StatsApiPrompt::Hidden:
         break;
     }
     std::string html = "<div class='prompt-backdrop'><div class='card prompt-card'>"
                        "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>" +
                        Escape(title) + "</div></div><div class='prompt-body'>" + Escape(body) + "</div>";
-    if (!detail.empty()) html += "<div class='prompt-detail'>" + Escape(detail) + "</div>";
-    if (m_statsApiPrompt == StatsApiPrompt::Asking && !result.path.empty()) {
-        html += "<div class='prompt-path mono'>" + Escape(result.path) + "</div>";
+    if (m_statsApiPrompt == StatsApiPrompt::Asking || m_statsApiPrompt == StatsApiPrompt::Failed) {
+        html += "<div class='prompt-path mono'>" + Escape(StatsApiFileName(result.path)) + "</div>";
+        html += ToggleControl("remember_stats_api_repair", "Allow automatic fixes at startup",
+                              "Leave this off to ask before each repair.", false);
     }
-    if (m_statsApiPrompt == StatsApiPrompt::Asking || m_statsApiPrompt == StatsApiPrompt::Failed)
-        html += ToggleControl("remember_stats_api_repair", "Automatically fix this in the future", "", m_rememberStatsApiRepair);
     if (!actions.empty()) html += "<div class='row gap-sm prompt-actions'>" + actions + "</div>";
     SetRootRml("prompt-root", html + "</div></div>");
 }
@@ -216,16 +214,15 @@ std::string RmlUiController::RenderDejaVuPrompt() const {
         "<div class='prompt-body'>" +
         Escape("OmniStats found BakkesMod DejaVu records for " + GroupThousands(m_dejaVuPlayers) +
                " players on this PC. Importing adds your old wins and losses with and against them to your OmniStats records.") +
-        "</div><div class='prompt-detail'>OmniStats only reads this file. You're asked once: if you skip it, OmniStats won't ask again.</div>"
-        "<div class='prompt-path mono'>" +
-        Escape(m_dejaVuPath) + "</div>";
+        "</div><div class='prompt-detail'>OmniStats reads " + Escape(std::filesystem::path(m_dejaVuPath).filename().string()) +
+        " without changing it. Choose Later to decide next time you start OmniStats.</div>";
     if (m_dejaVuAccounts.size() > 1) {
         html += "<div class='prompt-field'><div class='prompt-field-label'>Add to account</div>"
                 "<div class='prompt-field-help'>DejaVu didn't save which of your accounts played, so pick one.</div>" +
                 SelectControl("dejavu_account", m_dejaVuAccounts, m_dejaVuAccount) + "</div>";
     }
-    html += "<div class='row gap-sm prompt-actions'>" + Button("dejavu-prompt-decline", "Don't import", "ghost") +
-            "<div class='grow'></div>" + Button("dejavu-prompt-import", "Import", "primary") + "</div></div></div>";
+    html += "<div class='row gap-sm prompt-actions'>" + Button("dejavu-prompt-decline", "Don't ask again", "ghost") +
+            "<div class='grow'></div>" + Button("dejavu-prompt-later", "Later", "ghost") + Button("dejavu-prompt-import", "Import", "primary") + "</div></div></div>";
     return html;
 }
 
@@ -398,8 +395,8 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
     } else if (action == "share-prompt-accept" || action == "share-prompt-decline") {
         AnswerSharePrompt(action == "share-prompt-accept");
         return true;
-    } else if (action == "dejavu-prompt-decline") {
-        if (m_dbManager) m_dbManager->AsyncDeclineDejaVuImport();
+    } else if (action == "dejavu-prompt-decline" || action == "dejavu-prompt-later") {
+        if (action == "dejavu-prompt-decline" && m_dbManager) m_dbManager->AsyncDeclineDejaVuImport();
         m_dejaVuPrompt = false;
         RebuildPromptRoot();
         m_renderDirty = true;

@@ -117,6 +117,18 @@ TEST_F(RmlUiControllerStateTest, DeclinedDejaVuPromptIsNotAskedAgain) {
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-setting='dejavu_account']"), nullptr);
+    auto* later = PromptRoot(controller)->QuerySelector("[data-action='dejavu-prompt-later']");
+    ASSERT_NE(later, nullptr);
+    Click(controller, later);
+    controller.Update(Config::Read(), false);
+    EXPECT_FALSE(controller.WantsAttention());
+    EXPECT_EQ(PromptRoot(controller)->QuerySelector(".prompt-card"), nullptr);
+    EXPECT_EQ(db->CountDejaVuOffer(file), 2);
+    EXPECT_EQ(db->GetPlayerEncounterRecord(kMain, kRival)->GamesAgainst(), 0);
+
+    db->AsyncOfferDejaVuImport(file, {kMain, kNeverPlayed});
+    ASSERT_TRUE(WaitFor([&] { return db->HasDejaVuOffer(true); }));
+    controller.Update(Config::Read(), false);
     auto* decline = PromptRoot(controller)->QuerySelector("[data-action='dejavu-prompt-decline']");
     ASSERT_NE(decline, nullptr);
     Click(controller, decline);

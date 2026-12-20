@@ -2,6 +2,7 @@
 
 #include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
+#include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "ui/window/KeyNames.hpp"
 #include <RmlUi/Core/Context.h>
 
@@ -15,6 +16,55 @@ namespace {
         if (step == (omninetAvailable ? 3 : 2)) return "Optional services";
         return "Match history";
     }
+}
+
+std::string_view RmlUiDetail::StatsApiFileName(std::string_view path) {
+    const auto slash = path.find_last_of("/\\");
+    return slash == std::string_view::npos ? path : path.substr(slash + 1);
+}
+
+RmlUiDetail::StatsApiGuidance RmlUiDetail::DescribeStatsApi(const StatsApiConfig::CheckResult& result, bool checked, StatsApiConfig::Connection connection) {
+    using Connection = StatsApiConfig::Connection;
+    using Status = StatsApiConfig::Status;
+    if (result.repair == StatsApiConfig::RepairState::InProgress)
+        return {"Fixing the Stats API file...", "Approve the Windows permission prompt if it appears. It may be behind another window."};
+    if (!checked)
+        return {"Check Rocket League's settings", "OmniStats needs the game's local Stats API to record live matches."};
+    if (result.status == Status::Valid) {
+        if (connection == Connection::Receiving)
+            return {"Receiving Rocket League data", "Live match tracking is working."};
+        if (connection == Connection::WaitingForData)
+            return {"Connected to Rocket League", "Join a match to send the first game event."};
+        if (result.rlRunning)
+            return {"Waiting for Rocket League to connect", "The file is ready. Restart Rocket League if you changed it while the game was open."};
+        return {"Ready to connect", "Start Rocket League and join a match to check live stats."};
+    }
+    if (result.status == Status::ReadError)
+        return {"Can't read the Stats API file", "Check that you have permission to open the file, then check again."};
+    if (result.status == Status::WriteError)
+        return {"Can't save the Stats API file", "Close any editor using the file and check your write permissions."};
+    if (!result.CanRepair())
+        return {"Stats API file not found", result.rlRunning ? "Choose the file in Rocket League's TAGame\\Config folder."
+                                                             : "Start Rocket League and check again, or choose the file yourself."};
+
+    StatsApiGuidance advice;
+    if (result.repair == StatsApiConfig::RepairState::Failed) {
+        advice = {"The Stats API fix didn't finish", "Try again and approve the Windows prompt. If that doesn't work, check file permissions."};
+    } else {
+        if (connection != Connection::Disconnected) {
+            advice = {"Rocket League is connected", "Fix the Stats API file to keep live stats working after the next restart."};
+        } else if (result.status == Status::DisabledPacketSendRate || result.status == Status::MissingPacketSendRate) {
+            advice = {"Live match stats are off", "OmniStats can turn them on by editing Rocket League's Stats API file."};
+        } else if (result.status == Status::WrongPort || result.status == Status::MissingPort) {
+            advice.title = result.status == Status::WrongPort ? "Rocket League uses a different port" : "Rocket League needs a port for live stats";
+            advice.help = "OmniStats can set the game's port to " + std::to_string(result.expectedPort) + ".";
+        } else {
+            advice = {"Rocket League needs a different update rate", "OmniStats can set the game to send 30 updates per second."};
+        }
+        advice.help += " Windows may ask for permission.";
+    }
+    if (result.rlRunning && connection == Connection::Disconnected) advice.help += " Restart Rocket League after the fix.";
+    return advice;
 }
 
 int OnboardingView::StepCount() {
@@ -36,7 +86,7 @@ bool OnboardingView::Create(Rml::Context* context) {
     constructor.Bind("stats_message", &m_statsMessage);
     constructor.Bind("stats_ok", &m_statsOk);
     constructor.Bind("stats_can_fix", &m_statsCanFix);
-    constructor.Bind("show_restart_hint", &m_showRestartHint);
+    constructor.Bind("stats_repairing", &m_statsRepairing);
     constructor.Bind("second_monitor", &m_secondMonitor);
     constructor.Bind("mmr_tracking", &m_mmrTracking);
     constructor.Bind("discord", &m_discord);
@@ -96,32 +146,13 @@ void OnboardingView::SetShowFallback(bool show) {
 
 void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::CheckResult& statsApi, bool statsApiChecked,
                              StatsApiConfig::Connection connection, bool accountDetected, const AccountStatusSnapshot& account) {
-    using Connection = StatsApiConfig::Connection;
-    const bool ok = statsApiChecked && statsApi.status == StatsApiConfig::Status::Valid;
-    Set(m_statsOk, ok, "stats_ok");
-    const char* okStatus = connection == Connection::Receiving        ? "Receiving Rocket League data."
-                           : connection == Connection::WaitingForData ? "Connected. Waiting for the first game event."
-                           : statsApi.rlRunning                       ? "Configured, but Rocket League hasn't connected."
-                                                                      : "Configured. Start Rocket League to connect.";
-    const bool canFix = statsApiChecked && statsApi.CanRepair();
-    Rml::String status;
-    Rml::String message;
-    if (!statsApiChecked) {
-        status = "Checking the Stats API config...";
-    } else if (ok) {
-        status = okStatus;
-    } else if (statsApi.status == StatsApiConfig::Status::NotFound) {
-        status = "Stats API file not found";
-        message = "Start Rocket League and select Check again. To find the file yourself, open TAGame\\Config. Choose TAStatsAPI.ini if present, otherwise DefaultStatsAPI.ini.";
-    } else {
-        status = canFix ? "Rocket League needs a config change" : "Can't access the Stats API file";
-        message = statsApi.message.empty() ? StatsApiConfig::GetStatusMessage(statsApi.status) : statsApi.message;
-    }
-    Set(m_statsStatus, std::move(status), "stats_status");
-    Set(m_statsPath, Rml::String(statsApi.path), "stats_path");
-    Set(m_statsMessage, std::move(message), "stats_message");
-    Set(m_statsCanFix, canFix, "stats_can_fix");
-    Set(m_showRestartHint, statsApi.rlRunning && (!ok || connection != Connection::Receiving), "show_restart_hint");
+    auto advice = RmlUiDetail::DescribeStatsApi(statsApi, statsApiChecked, connection);
+    Set(m_statsOk, statsApiChecked && statsApi.status == StatsApiConfig::Status::Valid, "stats_ok");
+    Set(m_statsStatus, Rml::String(advice.title), "stats_status");
+    Set(m_statsPath, Rml::String(RmlUiDetail::StatsApiFileName(statsApi.path)), "stats_path");
+    Set(m_statsMessage, std::move(advice.help), "stats_message");
+    Set(m_statsCanFix, statsApiChecked && statsApi.CanRepair(), "stats_can_fix");
+    Set(m_statsRepairing, statsApi.repair == StatsApiConfig::RepairState::InProgress, "stats_repairing");
 
     std::string shortcuts;
     if (!config.second_monitor_mode && config.key_overlay > 0)

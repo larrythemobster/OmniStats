@@ -108,7 +108,10 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     if (action == "toggle-card-details" || action == "toggle-advanced-appearance") {
         bool expanded = false;
         if (action == "toggle-card-details") expanded = m_showCardDetails = !m_showCardDetails;
-        if (action == "toggle-advanced-appearance") expanded = m_showAdvancedAppearance = !m_showAdvancedAppearance;
+        if (action == "toggle-advanced-appearance") {
+            expanded = m_showAdvancedAppearance = !m_showAdvancedAppearance;
+            m_themeEditor.m_deleteTheme.reset();
+        }
         RebuildSettings();
         if (expanded && action != "toggle-card-details") {
             if (auto* root = Root("settings-root")) {
@@ -238,6 +241,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
         RebuildSettings();
+        if (auto* search = Root("settings-root")->QuerySelector(".settings-search")) search->Focus();
     } else if (action == "settings-more") {
         m_moreSettings = !m_moreSettings;
         RebuildSettings();
@@ -253,39 +257,73 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
     } else if (action == "settings-page") {
         FinishBindCapture();
-        m_moreSettings = false;
+        m_themeEditor.m_deleteTheme.reset();
         m_showBallchasingToken = false;
         const int page = std::clamp(std::atoi(Attribute(target, "data-page").c_str()), 0, static_cast<int>(SettingsPage::Count) - 1);
         m_settingsPage = static_cast<SettingsPage>(page);
         const bool fromSearch = !m_settingsSearch.empty();
+        const char* destination = nullptr;
         if (fromSearch) {
-            if (m_settingsPage == SettingsPage::Statistics)
+            if (m_settingsPage == SettingsPage::Statistics) {
                 m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
+                if (m_statGroup == SettingsPages::StatGroup::Session) m_openSettingsGroups.insert("session-fields");
+            }
             const auto query = ToLower(m_settingsSearch);
             const auto matches = [&](std::initializer_list<std::string_view> words) {
                 return std::any_of(words.begin(), words.end(), [&](auto word) { return query.find(word) != std::string::npos; });
             };
-            if (m_settingsPage == SettingsPage::Controls && matches({"controller", "gamepad"}))
+            if (m_settingsPage == SettingsPage::Controls && matches({"controller", "gamepad"})) {
                 m_openSettingsGroups.insert("controller");
-            if (m_settingsPage == SettingsPage::Display && matches({"behavior", "focus", "startup", "windows", "update", "summary", "indicator", "running"}))
+                destination = "#controller-bindings";
+            }
+            if (m_settingsPage == SettingsPage::Display && matches({"behavior", "focus", "startup", "launch", "windows", "update", "summary", "indicator", "running"})) {
                 m_openSettingsGroups.insert("behavior");
-            if (m_settingsPage == SettingsPage::Replays && matches({"ballchasing", "upload", "token", "visibility", "public", "private", "unlisted", "filter", "ranked", "wins"}))
+                if (matches({"update"}))
+                    destination = "[data-setting='enable_auto_updates']";
+                else if (matches({"startup", "launch", "windows"}))
+                    destination = "[data-setting='run_on_startup']";
+                else
+                    destination = "[data-setting='require_rl_focus']";
+            }
+            if (m_settingsPage == SettingsPage::Replays && matches({"ballchasing", "upload", "token", "visibility", "public", "private", "unlisted", "filter", "ranked", "wins"})) {
                 m_openSettingsGroups.insert("uploads");
+                destination = matches({"wins", "ranked", "filter"}) ? "[data-setting='ballchasing_filter_ranked_only']" : "[data-setting='ballchasing_token']";
+            }
             if (m_settingsPage == SettingsPage::Streaming) {
                 if (matches({"lan", "dual", "second", "pc", "firewall", "network", "port", "key", "server"}))
                     m_openSettingsGroups.insert("obs-server");
                 if (matches({"font", "text", "size", "opacity", "style", "title", "vertical", "layout", "color", "colour", "theme", "widget", "playlist", "source", "stats"}))
                     m_openSettingsGroups.insert("obs-design");
+                if (matches({"port"}))
+                    destination = "[data-setting='streaming_port']";
+                else if (matches({"font", "text", "size"}))
+                    destination = "[data-setting='streaming_font']";
+                else if (matches({"opacity", "color", "colour", "theme"}))
+                    destination = "[data-setting='streaming_opacity']";
+                else if (matches({"title", "vertical", "layout", "style"}))
+                    destination = "[data-setting='streaming_title']";
+                else if (matches({"widget", "playlist", "source", "stats"}))
+                    destination = "[data-setting='streaming_widget']";
             }
             if (m_settingsPage == SettingsPage::Cards && (query.find("replay") != std::string::npos || query.find("visibility") != std::string::npos || query.find("held") != std::string::npos))
                 m_showCardDetails = true;
-            if (m_settingsPage == SettingsPage::Appearance && (query.find("advanced") != std::string::npos || query.find("hex") != std::string::npos))
+            if (m_settingsPage == SettingsPage::Appearance && matches({"advanced", "hex", "font", "typography", "import", "export", "copy", "code", "save", "custom", "manage", "load", "reset", "delete"})) {
                 m_showAdvancedAppearance = true;
+                destination = matches({"font", "typography"}) ? "#appearance-fonts" : matches({"advanced", "hex"}) ? "#theme-colors"
+                                                                                                                   : "#theme-management";
+            }
+            if (m_settingsPage == SettingsPage::Accounts && matches({"camera", "preset"})) destination = "[data-action='camera-preset-import']";
         }
         m_settingsSearch.clear();
         RebuildSettings();
         if (fromSearch) {
-            if (auto* body = Root("settings-root")->QuerySelector(".settings-page")) body->SetScrollTop(0);
+            if (auto* body = Root("settings-root")->QuerySelector(".settings-page")) {
+                body->SetScrollTop(0);
+                if (auto* match = destination ? body->QuerySelector(destination) : nullptr) {
+                    auto* row = match->Closest(".setting-row");
+                    (row ? row : match)->ScrollIntoView(true);
+                }
+            }
         }
     } else if (action == "close-settings") {
         FinishBindCapture();
@@ -708,10 +746,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         return;
     }
     const bool checked = EventChecked(event, target);
-    if (key == "remember_stats_api_repair") {
-        m_rememberStatsApiRepair = checked;
-        return;
-    }
+    if (key == "remember_stats_api_repair") return;
     if (key == "identity") {
         SelectIdentity(value);
         return;

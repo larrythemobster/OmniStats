@@ -44,13 +44,15 @@ TEST_F(RmlUiControllerStateTest, FirstMatchChecklistLinksToRepairAndCardLayouts)
     state->status->statsApiChecked = true;
     state->status->statsApiResult.status = StatsApiConfig::Status::WrongPort;
     state->status->statsApiResult.path = "C:/Rocket League/TAGame/Config/DefaultStatsAPI.ini";
+    state->status->statsApiResult.expectedPort = 49123;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     auto* root = SettingsRoot(controller);
     ASSERT_NE(root, nullptr);
     auto* checklist = root->QuerySelector(".first-match-checklist");
     ASSERT_NE(checklist, nullptr);
-    EXPECT_NE(checklist->GetInnerRML().find("Fix the Stats API config"), std::string::npos);
+    EXPECT_NE(checklist->GetInnerRML().find("49123"), std::string::npos);
+    EXPECT_NE(checklist->QuerySelector("[data-action='statsapi-fix']"), nullptr);
     auto* repair = checklist->QuerySelector("[data-action='settings-page'][data-page='10']");
     ASSERT_NE(repair, nullptr);
     Click(controller, repair);

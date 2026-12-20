@@ -1,5 +1,6 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "ui/rml/widgets/TournamentWidget.hpp"
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/session/SessionCore.hpp"
@@ -234,6 +235,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         ReloadUiResources();
         return true;
     }
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_inputCaptureService.IsCapturing()) return false;
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_playerNote.IsVisible() && !m_onboarding.IsVisible()) {
         RequestClosePlayerNote();
         return true;
@@ -270,6 +272,45 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         }
         return true;
     }
+    if (message == WM_KEYDOWN && m_state && m_state->ui.showMenu && !m_inputCaptureService.IsCapturing() &&
+        (wParam == VK_ESCAPE || wParam == VK_RETURN || (wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)))) {
+        auto* prompt = Root("prompt-root");
+        const bool blocked = (prompt && prompt->GetFirstChild() && prompt->IsVisible(true)) ||
+                             std::ranges::any_of(ModalDocuments(), &ModalDocument::IsVisible);
+        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory)) {
+            if (wParam == VK_ESCAPE) {
+                m_confirmReplayUploads = m_confirmDeleteHistory = false;
+                RebuildSettings();
+                return true;
+            }
+        } else if (!blocked) {
+            auto* root = Root("settings-root");
+            auto* search = root ? dynamic_cast<Rml::ElementFormControlInput*>(root->QuerySelector(".settings-search")) : nullptr;
+            if (search && wParam == 'F') {
+                search->Focus();
+                search->Select();
+                m_renderDirty = true;
+                return true;
+            }
+            if (search && !m_settingsSearch.empty()) {
+                if (wParam == VK_ESCAPE) {
+                    m_settingsSearch.clear();
+                    RebuildSettings();
+                    search->Focus();
+                    return true;
+                }
+                if (wParam == VK_RETURN && m_context->GetFocusElement() == search) {
+                    // The last character and Enter may arrive before the next render tick.
+                    RebuildSettings();
+                    Rml::ElementList results;
+                    root->QuerySelectorAll(results, ".settings-nav [data-action='settings-page']");
+                    if (results.size() == 1) results.front()->Click();
+                    return true;
+                }
+            }
+        }
+    }
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE) return false;
     // The overlay can be shown without activation. A user click in an
     // interactive window must also establish native keyboard focus before
     // RmlUi focuses a text field; otherwise Windows may send keys elsewhere.
@@ -299,6 +340,11 @@ void RmlUiController::Render() {
     if (std::exchange(m_graphUpgradeLayoutDirty, false)) m_context->Update();
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
         if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);
+    }
+    if (std::exchange(m_scrollToChallengeError, false) && (m_proPanel.IsVisible() || m_insights.IsVisible())) {
+        auto* doc = m_proPanel.IsVisible() ? m_proPanel.Document() : m_insights.Document();
+        if (auto* message = doc->QuerySelector(".challenge-message"); message && message->IsVisible(true))
+            message->ScrollIntoView(true);
     }
     if (std::exchange(m_pointerReplayPending, false) && m_hasPointerPosition) {
         m_rebuildingUi = true;
@@ -776,6 +822,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
         HashAppend(settingsHash, (m_tournamentService && m_tournamentService->Snapshot()) ? m_tournamentService->Snapshot()->version : 0);
         HashAppend(settingsHash, static_cast<uint64_t>(m_confirmDeleteHistory));
         HashAppend(settingsHash, m_themeEditor.m_editColorKey);
+        HashAppend(settingsHash, static_cast<uint64_t>(m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty()));
         HashAppend(settingsHash, m_statsApiPathError);
         if (m_state) {
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->updateChecked.load(std::memory_order_relaxed)));
@@ -811,7 +858,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged) {
                 const auto& result = m_state->status->statsApiResult;
                 HashAppend(settingsHash, static_cast<uint64_t>(result.status));
                 HashAppend(settingsHash, result.path);
-                HashAppend(settingsHash, result.message);
+                HashAppend(settingsHash, static_cast<uint64_t>(result.repair));
                 HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.expectedPort)));
                 HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.actualPort)));
                 HashAppend(settingsHash, static_cast<uint64_t>(std::bit_cast<uint32_t>(result.packetSendRate)));
@@ -1235,19 +1282,26 @@ void RmlUiController::DeleteLocalHistory() {
 bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
     if (!m_state) return false;
     std::string path;
+    {
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        const auto& result = m_state->status->statsApiResult;
+        if (result.repair == StatsApiConfig::RepairState::InProgress) return false;
+        if (action != StatsApiAction::Check) path = result.path.empty() ? m_config.rocket_league_stats_api_config_path : result.path;
+    }
     if (action == StatsApiAction::Check) {
         path = StatsApiConfig::ResolveConfigPath(m_config.rocket_league_stats_api_config_path);
         if (!path.empty() && !m_config.rocket_league_stats_api_config_path.empty() && path != m_config.rocket_league_stats_api_config_path) {
             Config::Update([](ConfigData& c) { c.rocket_league_stats_api_config_path.clear(); });
             m_config = Config::Read();
         }
-    } else {
-        std::lock_guard lock(m_state->status->statsApiMutex);
-        path = m_state->status->statsApiResult.path;
-        if (path.empty()) path = m_config.rocket_league_stats_api_config_path;
     }
     if (action != StatsApiAction::Check && !path.empty()) {
-        const bool remember = action == StatsApiAction::Setup && m_rememberStatsApiRepair;
+        bool remember = false;
+        if (action == StatsApiAction::Setup) {
+            auto* form = m_onboarding.IsVisible() ? m_onboarding.Document() : Root("prompt-root");
+            auto* optIn = form ? form->QuerySelector("[data-setting='remember_stats_api_repair']") : nullptr;
+            remember = optIn && optIn->IsVisible(true) && optIn->HasAttribute("checked");
+        }
         // The elevated updater can wait on a UAC prompt indefinitely, so it never runs on the render thread.
         const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
             using Status = StatsApiConfig::Status;
@@ -1256,8 +1310,7 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
             if (result.CanRepair() && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
                 repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(result.path, port, stop);
                 result = StatsApiConfig::VerifyConfig(path, port);
-                if (result.status != Status::Valid)
-                    result.message = "Repair did not complete. Approve the Windows prompt or set PacketSendRate=30 and Port=" + std::to_string(port) + ".";
+                if (result.status != Status::Valid) result.repair = StatsApiConfig::RepairState::Failed;
             }
             return [this, result = std::move(result), showToast, action, remember, repaired] {
                 const bool valid = result.status == StatsApiConfig::Status::Valid;
@@ -1284,7 +1337,9 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
                     else if (repaired)
                         ShowToast(result.rlRunning ? "Stats API fixed. Restart Rocket League to apply it." : "Stats API fixed.");
                 } else if (showToast) {
-                    ShowToast(StatsApiConfig::GetStatusMessage(result.status), !valid);
+                    ShowToast(valid ? (result.rlRunning ? "Stats API ready. Restart Rocket League to apply changes." : "Stats API ready.")
+                                    : "Couldn't fix the Stats API. Check Troubleshooting.",
+                              !valid);
                 }
                 if (m_state->ui.showMenu) RebuildSettings();
                 if (m_onboarding.IsVisible()) RefreshOnboarding();
@@ -1296,7 +1351,7 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
         });
         if (started) {
             std::lock_guard lock(m_state->status->statsApiMutex);
-            m_state->status->statsApiResult.message = "Repairing the Stats API config. Approve the Windows prompt if it appears.";
+            m_state->status->statsApiResult.repair = StatsApiConfig::RepairState::InProgress;
         }
         return started;
     }
@@ -1308,7 +1363,8 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
     m_state->status->statsApiChecked.store(true);
     if (m_telemetry) m_telemetry->RecordStatsApiCheck(result.status);
     if (showToast) {
-        ShowToast(StatsApiConfig::GetStatusMessage(result.status), result.status != StatsApiConfig::Status::Valid);
+        const auto connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
+        ShowToast(DescribeStatsApi(result, true, connection).title, result.status != StatsApiConfig::Status::Valid);
     }
     return true;
 }

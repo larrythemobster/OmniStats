@@ -1700,8 +1700,11 @@ body.view-document { pointer-events: none; }
     color: #ffffff;
     margin-bottom: 6dp;
 }
-.consent-card { margin-bottom: 10dp; }
-.consent-card .setting-help { margin-top: 4dp; }
+.wizard-window .setting-help { font-size: 12.5dp; line-height: 1.45; }
+.wizard-window .setting-name { font-size: 14dp; }
+.wizard-window .setting-row { margin-top: 12dp; }
+.consent-card { margin-bottom: 10dp; max-width: 676dp; }
+.consent-card .setting-help { margin-top: 6dp; }
 .consent-note {
     font-size: 11dp;
     color: #7f8897;

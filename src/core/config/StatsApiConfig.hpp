@@ -19,6 +19,10 @@ namespace StatsApiConfig {
                             WaitingForData,
                             Receiving };
 
+    enum class RepairState { Idle,
+                             InProgress,
+                             Failed };
+
     struct CheckResult {
         Status status = Status::NotFound;
         std::string path;
@@ -27,6 +31,7 @@ namespace StatsApiConfig {
         int actualPort = 0;
         float packetSendRate = 0.0f;
         bool rlRunning = false;
+        RepairState repair = RepairState::Idle;
 
         bool CanRepair() const {
             return !path.empty() && (status == Status::DisabledPacketSendRate || status == Status::WrongPacketSendRate ||

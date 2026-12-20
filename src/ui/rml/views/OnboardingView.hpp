@@ -60,7 +60,7 @@ class OnboardingView {
     Rml::String m_statsMessage;
     bool m_statsOk = false;
     bool m_statsCanFix = false;
-    bool m_showRestartHint = false;
+    bool m_statsRepairing = false;
     bool m_secondMonitor = false;
     bool m_consentRequired = false;
     bool m_mmrTracking = false;

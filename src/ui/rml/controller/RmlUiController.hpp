@@ -416,6 +416,7 @@ class RmlUiController final : public Rml::EventListener {
     void ApplyProResult(ProJobResult& result);
     void OpenProPricing();
     bool m_scrollToProTrends = false;
+    bool m_scrollToChallengeError = false;
     bool m_proPricingAway = false;
     int64_t m_proPricingUntil = 0;
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
@@ -501,7 +502,6 @@ class RmlUiController final : public Rml::EventListener {
     bool m_promptsDeferred = false;
     bool m_statsApiStartupPending = false;
     StatsApiPrompt m_statsApiPrompt = StatsApiPrompt::Hidden;
-    bool m_rememberStatsApiRepair = true;
     bool m_sessionExpired = false;
     bool m_sessionExpiredPrompt = false;
     bool m_dejaVuPrompt = false;
