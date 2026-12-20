@@ -882,6 +882,11 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                     if (!rating->IsVisible(true)) continue;
                     auto* row = rating->Closest(".player-row");
                     ASSERT_NE(row, nullptr);
+                    auto* division = row->QuerySelector(".division-stack");
+                    auto* name = row->QuerySelector(".player-name-text");
+                    ASSERT_NE(division, nullptr);
+                    ASSERT_NE(name, nullptr);
+                    EXPECT_GE(name->GetAbsoluteLeft() - division->GetAbsoluteLeft() - division->GetOffsetWidth(), 10);
                     auto* platform = row->QuerySelector(".platform");
                     ASSERT_NE(platform, nullptr);
                     EXPECT_TRUE(platform->IsVisible(true));
@@ -891,7 +896,8 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                     for (auto* record : records) {
                         if (!record->IsVisible(true)) continue;
                         ++visibleRecords;
-                        EXPECT_LE(record->GetAbsoluteLeft() + record->GetOffsetWidth(), rating->GetAbsoluteLeft() + 1);
+                        EXPECT_GT(record->GetAbsoluteLeft(), name->GetAbsoluteLeft() + name->GetOffsetWidth());
+                        EXPECT_LT(record->GetAbsoluteLeft() + record->GetOffsetWidth(), rating->GetAbsoluteLeft());
                         EXPECT_LE(record->GetAbsoluteTop() + record->GetOffsetHeight(), row->GetAbsoluteTop() + row->GetOffsetHeight() + 1);
                     }
                     EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() - 4, 1);
