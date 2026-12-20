@@ -200,7 +200,10 @@ TEST_F(RmlUiControllerStateTest, StatsApiStartupModesAndSetupConsent) {
         controller.Render();
         EXPECT_EQ(Config::Read().stats_api_startup_behavior, scenario == "wizard" ? "auto_fix" : mode);
         if (automatic || scenario == "never" || scenario == "later") EXPECT_FALSE(PromptRoot(controller)->HasChildNodes());
-        if (scenario == "failure") EXPECT_NE(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-fix']"), nullptr);
+        if (scenario == "failure") {
+            EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-fix']"), nullptr);
+            EXPECT_NE(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-troubleshoot']"), nullptr);
+        }
         const bool repaired = scenario == "automatic" || scenario == "wizard" || scenario == "unchecked";
         EXPECT_EQ(std::filesystem::exists(ini.string() + ".omnistats.bak"), repaired);
         const auto expected = repaired || scenario == "valid" ? Status::Valid : scenario == "missing" || scenario == "failure" ? Status::NotFound

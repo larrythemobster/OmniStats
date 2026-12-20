@@ -89,10 +89,10 @@ class RmlUiController final : public Rml::EventListener {
     std::optional<int64_t> NextVisibilityWakeMs() const noexcept {
         return m_nextVisibilityWakeMs;
     }
+    bool HasExplicitUi() const;
     bool WantsInteraction() const;
-    // Insights and onboarding are modal documents that must be seen even when
-    // the overlay would otherwise hide (Rocket League not focused or closed).
     bool WantsAttention() const;
+    void OpenSettings();
     bool IsOnboardingVisible() const noexcept {
         return m_onboarding.IsVisible();
     }
@@ -246,7 +246,7 @@ class RmlUiController final : public Rml::EventListener {
 
     std::string RenderDemoTracker();
     void OpenStatsApiFixIfNeeded();
-    // prompt-root shows one card: the Stats API prompt, then session expiry, then the DejaVu import offer.
+    void SyncPromptVisibility();
     void RebuildPromptRoot();
     enum class StatsApiPrompt { Hidden,
                                 Asking,
@@ -493,6 +493,9 @@ class RmlUiController final : public Rml::EventListener {
     bool m_showUpdatePrompt = false;
     std::optional<std::string> m_promptedUpdateVersion;
     bool m_accountPromptPending = false;
+    bool m_accountOfferOpenedMenu = false;
+    bool m_promptsDeferred = false;
+    bool m_statsApiStartupPending = false;
     StatsApiPrompt m_statsApiPrompt = StatsApiPrompt::Hidden;
     bool m_rememberStatsApiRepair = true;
     bool m_sessionExpired = false;

@@ -6,11 +6,30 @@
 #include "database/DatabaseManager.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
+bool RmlUiController::HasExplicitUi() const {
+    return (m_insights.IsVisible() && !m_sessionRecapDismissAtMs) || m_proPanel.IsVisible() ||
+           m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
+           (m_state && (m_state->ui.dashboardLayoutEditMode || (m_state->ui.showMenu && !m_accountOfferOpenedMenu)));
+}
+
 bool RmlUiController::WantsAttention() const {
-    if (m_insights.IsVisible() || m_proPanel.IsVisible() || m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
-        m_accountPromptPending || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt ||
-        DejaVuPromptReady() || (m_state && m_state->ui.showMenu)) return true;
-    return m_state && m_state->liveMatch && m_state->liveMatch->GetSnapshot()->recapSequence > m_lastRecapSequence;
+    if (HasExplicitUi()) return true;
+    // The host stops calling Update while hidden. Consult the live snapshot for both edges.
+    if (!m_state || !m_state->liveMatch) return false;
+    const auto live = m_state->liveMatch->GetSnapshot();
+    if (live->inMatch) return false;
+    return m_insights.IsVisible() || m_accountOfferOpenedMenu || m_accountPromptPending || m_statsApiStartupPending ||
+           m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt ||
+           DejaVuPromptReady() || live->recapSequence > m_lastRecapSequence;
+}
+
+void RmlUiController::OpenSettings() {
+    if (!m_state || m_onboarding.IsVisible()) return;
+    m_accountOfferOpenedMenu = false;
+    if (m_state->ui.dashboardLayoutEditMode) Config::RequestSave();
+    m_state->ui.dashboardLayoutEditMode = false;
+    m_state->ui.showMenu = true;
+    m_interactionUpdatePending = true;
 }
 
 void RmlUiController::LoadViewDocuments() {

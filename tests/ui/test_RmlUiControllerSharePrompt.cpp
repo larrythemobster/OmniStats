@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../LiveMatchStoreTestAccess.hpp"
 
 #include "network/api/RemoteConfig.hpp"
 #include "network/telemetry/SummaryService.hpp"
@@ -78,6 +79,36 @@ TEST_F(RmlUiControllerStateTest, SharePromptAsksOnceAndRecordsTheAnswer) {
         EXPECT_EQ(events, (std::vector<std::string>{"displayed", share ? "accepted" : "declined"}));
         OmniNet::SetTransportForTesting({});
     }
+}
+
+TEST_F(RmlUiControllerStateTest, SharePromptDefersUntilPlayEndsAndYieldsToTheNextMatch) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    ResetPrompt();
+    auto state = std::make_shared<UiState>();
+    state->summaries = Summaries(true);
+    const auto playing = [&](bool inMatch) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [=](MatchState& match) { match.inMatch = inMatch; });
+    };
+    playing(true);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    const auto check = [&](bool visible) {
+        controller.Update(Config::Read(), false);
+        EXPECT_EQ(PromptRoot(controller)->QuerySelector("[data-action='share-prompt-accept']") != nullptr, visible);
+        EXPECT_EQ(controller.WantsAttention(), visible);
+        EXPECT_EQ(controller.WantsInteraction(), visible);
+        EXPECT_FALSE(Config::Read().optin_prompt_shown);
+    };
+    check(false);
+    playing(false);
+    EXPECT_TRUE(controller.WantsAttention());
+    check(true);
+    playing(true);
+    EXPECT_FALSE(controller.WantsInteraction());
+    check(false);
+    playing(false);
+    check(true);
 }
 
 TEST_F(RmlUiControllerStateTest, SharePromptWaitsForTheServerAndForOnboarding) {

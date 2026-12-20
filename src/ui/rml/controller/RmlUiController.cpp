@@ -116,6 +116,7 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
     m_context->AddEventListener("blur", this, true);
     if (m_pendingBallchasingToken.empty()) m_pendingBallchasingToken = m_config.ballchasing_token;
     SnapshotState();
+    SyncPromptVisibility();
     UpdateThemeProperties();
     if (!m_config.second_monitor_mode) {
         SetRootRml("dashboard-root", "");
@@ -217,6 +218,7 @@ void RmlUiController::SetDpiScale(float dpiScale) {
 }
 
 bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_KEYDOWN) m_accountOfferOpenedMenu = false;
     // Losing the button (focus change or capture loss) never delivers `mouseup`,
     // so release the rebuild hold here or live updates would stay frozen.
     if (message == WM_KILLFOCUS || message == WM_CAPTURECHANGED || message == WM_LBUTTONUP) m_pointerPressed = false;
@@ -357,12 +359,11 @@ void RmlUiController::RequestRender() {
 
 bool RmlUiController::WantsInteraction() const {
     if (!m_state) return false;
-    // Preserve the native overlay's click-through contract. In-game UI only
-    // becomes interactive while Settings/layout editing is open; otherwise
-    // mouse input must continue through to Rocket League. Second-monitor mode
-    // is a normal interactive window. RmlUi hover state must not override this.
-    return m_state->ui.showMenu || m_state->ui.dashboardLayoutEditMode ||
-           m_config.second_monitor_mode || m_layoutDrag.m_drag.kind != DragKind::None || WantsAttention();
+    if (m_config.second_monitor_mode || m_layoutDrag.m_drag.kind != DragKind::None || HasExplicitUi()) return true;
+    // A pending offer may wake the host, but must not capture input before it renders.
+    const bool prompt = m_accountOfferOpenedMenu || m_statsApiPrompt != StatsApiPrompt::Hidden ||
+                        m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_insights.IsVisible();
+    return prompt && !m_promptsDeferred && !m_state->liveMatch->GetSnapshot()->inMatch;
 }
 
 void RmlUiController::Update(const ConfigData& config, bool configChanged, uint64_t configRevision) {
@@ -382,12 +383,12 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         // while all geometry was computed for the new one.
         scaleChanged = SanitizedUiScale(config.ui_scale) != m_appliedUiScale;
         themeChanged = !Themes::Equal(Themes::Read(config), Themes::Read(m_config)) || m_fontService.FontsDifferFromApplied(config);
-        if (!m_config.account_link_prompt_shown) CheckAccountLinkPrompt();
-
         m_config = config;
     }
 
     SnapshotState();
+    SyncPromptVisibility();
+    if (configChanged && !m_config.account_link_prompt_shown && !m_onboarding.IsVisible()) CheckAccountLinkPrompt();
 
     const bool settingsOpen = m_state && m_state->ui.showMenu;
     if (m_layoutDrag.m_drag.kind != DragKind::None && m_state &&
@@ -425,11 +426,11 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     const int64_t nowMs = SteadyNowMs();
     RefreshProStatus();
     RebuildVisibleUi(false, (configChanged && !localConfigEcho) || m_deferredSelectRebuild);
-    if (m_snap.live->recapSequence > m_lastRecapSequence && m_insights.Document()) {
+    if (!m_promptsDeferred && m_snap.live->recapSequence > m_lastRecapSequence && m_insights.Document()) {
         m_lastRecapSequence = m_snap.live->recapSequence;
         ShowInsights(InsightsView::Tab::Recap, true);
     }
-    if (m_sessionRecapDismissAtMs && nowMs >= *m_sessionRecapDismissAtMs) HideInsights();
+    if (m_sessionRecapDismissAtMs && (m_snap.live->inMatch || nowMs >= *m_sessionRecapDismissAtMs)) HideInsights();
     RefreshChallengeNote();
     if (m_insights.IsVisible() || m_proPanel.IsVisible()) RefreshInsights(false);
     if (m_history.IsVisible()) RefreshHistory(false);

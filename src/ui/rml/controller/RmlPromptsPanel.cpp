@@ -25,13 +25,18 @@
 using namespace RmlUiDetail;
 
 void RmlUiController::OpenStatsApiFixIfNeeded() {
+    m_statsApiStartupPending = false;
     if (!m_state || m_config.stats_api_startup_behavior == "never") return;
     auto& status = *m_state->status;
     bool hasPath;
     {
         std::lock_guard lock(status.statsApiMutex);
         if (!status.statsApiChecked.load() || status.statsApiResult.status == StatsApiConfig::Status::Valid) return;
-        hasPath = !status.statsApiResult.path.empty();
+        if (m_promptsDeferred) {
+            m_statsApiStartupPending = true;
+            return;
+        }
+        hasPath = status.statsApiResult.CanRepair();
         if (m_config.stats_api_startup_behavior == "auto_fix") {
             if (status.statsApiAutoRepairAttempted) return;
             status.statsApiAutoRepairAttempted = true;
@@ -51,7 +56,28 @@ void RmlUiController::SetStatsApiPrompt(StatsApiPrompt state) {
     m_renderDirty = true;
 }
 
+void RmlUiController::SyncPromptVisibility() {
+    if (!m_state) return;
+    const bool playing = m_snap.live->inMatch;
+    if (m_accountOfferOpenedMenu && (playing || !m_state->ui.showMenu)) {
+        m_state->ui.showMenu = false;
+        m_accountOfferOpenedMenu = false;
+    }
+    const bool defer = playing || m_state->ui.dashboardLayoutEditMode;
+    const bool changed = defer != m_promptsDeferred;
+    m_promptsDeferred = defer;
+    if ((changed && (m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_poll)) ||
+        (m_poll && m_state->ui.showMenu != m_lastShowMenu)) {
+        RebuildPromptRoot();
+    }
+    if (!defer && m_statsApiStartupPending) OpenStatsApiFixIfNeeded();
+}
+
 void RmlUiController::RebuildPromptRoot() {
+    if (m_promptsDeferred) {
+        SetRootRml("prompt-root", "");
+        return;
+    }
     if (m_statsApiPrompt == StatsApiPrompt::Hidden) {
         if (m_sessionExpiredPrompt) {
             SetRootRml("prompt-root",
@@ -64,7 +90,7 @@ void RmlUiController::RebuildPromptRoot() {
                            "</div></div></div>");
         } else if (m_dejaVuPrompt) {
             SetRootRml("prompt-root", RenderDejaVuPrompt());
-        } else if (m_poll) {
+        } else if (m_poll && m_state->ui.showMenu) {
             SetRootRml("prompt-root", PollView::Render(*m_poll, static_cast<int64_t>(std::time(nullptr))));
         } else if (m_sharePrompt) {
             SetRootRml("prompt-root",
@@ -154,7 +180,7 @@ bool RmlUiController::DejaVuPromptReady() const {
 }
 
 void RmlUiController::CheckDejaVuPrompt() {
-    if (!DejaVuPromptReady() || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt) return;
+    if (m_promptsDeferred || !DejaVuPromptReady() || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt) return;
     auto offer = m_dbManager->TakeDejaVuOffer(TrackedAccounts::FromPrimaryId(m_config.last_primary_id).has_value());
     if (!offer) return;
     m_dejaVuPath = std::move(offer->path);
@@ -204,11 +230,13 @@ std::string RmlUiController::RenderDejaVuPrompt() const {
 
 void RmlUiController::CheckSharePrompt() {
     if (m_onboarding.IsVisible()) m_onboardedThisRun = true;
-    if (m_sharePrompt || m_onboardedThisRun || m_config.optin_prompt_shown || m_config.optin_summaries || !m_config.onboarding_completed ||
-        !Config::HasCurrentConsent(m_config) || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt ||
-        !m_state || !m_state->summaries || !m_state->summaries->AcceptingShares())
-        return;
-    m_sharePrompt = true;
+    const bool eligible = !m_onboardedThisRun && !m_config.optin_prompt_shown && !m_config.optin_summaries &&
+                          m_config.onboarding_completed && Config::HasCurrentConsent(m_config) &&
+                          m_state && m_state->summaries && m_state->summaries->AcceptingShares();
+    if (eligible == m_sharePrompt) return;
+    if (eligible && (m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_poll)) return;
+    m_sharePrompt = eligible;
+    if (m_promptsDeferred) return;
     RebuildPromptRoot();
     m_renderDirty = true;
 }
@@ -246,7 +274,7 @@ void RmlUiController::CheckPollPrompt() {
         return;
     }
     // Shown only on the open dashboard between matches, and never over another prompt.
-    if (!m_state->ui.showMenu || live.inMatch || !m_config.onboarding_completed || m_onboarding.IsVisible() ||
+    if (!m_state->ui.showMenu || m_promptsDeferred || !m_config.onboarding_completed || m_onboarding.IsVisible() ||
         m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt)
         return;
     auto next = m_state->polls->Next();
@@ -286,7 +314,7 @@ void RmlUiController::CheckAccountLinkPrompt() {
         return;
     }
     const AccountStatusSnapshot accountStatus = m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{};
-    if (accountStatus.state == AccountAuthState::Migrating) {
+    if (m_promptsDeferred || accountStatus.state == AccountAuthState::Migrating) {
         m_accountPromptPending = true;
         return;
     }
@@ -298,8 +326,8 @@ void RmlUiController::CheckAccountLinkPrompt() {
     m_settingsPage = SettingsPage::Accounts;
     m_settingsSearch.clear();
     if (m_state) {
+        m_accountOfferOpenedMenu = !m_state->ui.showMenu;
         m_state->ui.showMenu = true;
-        m_state->ui.dashboardLayoutEditMode = false;
     }
     RebuildSettings();
     Config::Update([](ConfigData& c) { c.account_link_prompt_shown = true; });

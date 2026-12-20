@@ -61,7 +61,10 @@ void RmlUiController::ProcessEvent(Rml::Event& event) {
     }
     if (type == "click" || type == "change" || type == "input" ||
         type == "mouseup" || type == "blur") m_interactionUpdatePending = true;
-    if (type == "mousedown") m_pointerPressed = true;
+    if (type == "mousedown") {
+        m_pointerPressed = true;
+        m_accountOfferOpenedMenu = false;
+    }
     if (type == "click")
         HandleClick(target);
     else if (type == "change")
