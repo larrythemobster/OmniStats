@@ -285,6 +285,7 @@ class HistoryView {
     std::vector<HistoryFilterOption> m_playlistOptions;
     Rml::String m_resultFilter = "all";
     bool m_showSeasonFilters = false;
+    bool m_filtersOpen = false;
     std::vector<SeasonRecord> m_seasons;
     Rml::String m_dateFilter = "all";
     Rml::String m_sortFilter = "newest";

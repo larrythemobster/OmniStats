@@ -415,6 +415,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("result_filter", &m_resultFilter);
     constructor.Bind("date_filter", &m_dateFilter);
     constructor.Bind("show_season_filters", &m_showSeasonFilters);
+    constructor.Bind("filters_open", &m_filtersOpen);
     constructor.Bind("sort_filter", &m_sortFilter);
     constructor.Bind("with_player", &m_withPlayer);
     constructor.Bind("against_player", &m_againstPlayer);
@@ -560,6 +561,7 @@ void HistoryView::Reset() {
     m_resultFilter = "all";
     m_dateFilter = "all";
     m_showSeasonFilters = false;
+    m_filtersOpen = false;
     m_seasons.clear();
     m_sortFilter = "newest";
     m_withPlayer.clear();
@@ -896,10 +898,8 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
 
         if (src.myGoals.has_value() || src.myAssists.has_value() || src.mySaves.has_value() ||
             src.myShots.has_value()) {
-            row.stat_line = std::to_string(src.myGoals.value_or(0)) + "G " +
-                            std::to_string(src.myAssists.value_or(0)) + "A " +
-                            std::to_string(src.mySaves.value_or(0)) + "Sv " +
-                            std::to_string(src.myShots.value_or(0)) + "Sh";
+            row.stat_line = FormatOptInt(src.myGoals) + "G " + FormatOptInt(src.myAssists) + "A " +
+                            FormatOptInt(src.mySaves) + "Sv " + FormatOptInt(src.myShots) + "Sh";
         } else {
             row.stat_line = "--";
         }
@@ -951,7 +951,10 @@ void HistoryView::UpdatePageBindings() {
     } else if (m_loading) {
         m_emptyMessage = "Loading match history...";
     } else {
-        m_emptyMessage = "No saved matches match the current filters.";
+        m_emptyMessage = m_playlistFilter != "All" || m_resultFilter != "all" || m_dateFilter != "all" ||
+                                 !m_withPlayer.empty() || !m_againstPlayer.empty() || !m_arenaFilter.empty() || !m_nameSearch.empty()
+                             ? "No matches found. Try resetting the filters."
+                             : "No matches saved for this account yet.";
     }
 
     for (const char* name : {"rows", "loading", "has_more", "subtitle", "empty_message"}) {
