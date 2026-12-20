@@ -1102,11 +1102,11 @@ input.checkbox {
     border-radius: 6dp;
     background-color: #9aa4b2;
     pointer-events: none;
-    transition: left 0.14s cubic-in-out, background-color 0.14s linear;
+    transform: translateX(0dp);
 }
 input.checkbox:hover { border-color: #6b6b6b; background-color: #353535; }
 input.checkbox:checked { border-color: #ff2340; background-color: #b5001a; }
-input.checkbox:checked ~ .toggle-thumb { left: 26dp; background-color: #ffffff; }
+input.checkbox:checked ~ .toggle-thumb { transform: translateX(22dp); background-color: #ffffff; }
 input.checkbox:disabled { border-color: #363636; background-color: #1f1f1f; cursor: unavailable; opacity: 0.55; }
 input.checkbox:disabled ~ .toggle-thumb { background-color: #545454; }
 
@@ -1931,7 +1931,6 @@ body.view-document { pointer-events: none; }
     border-radius: 10dp;
     background-color: #131418;
     cursor: pointer;
-    transition: border-color 0.16s cubic-out, background-color 0.16s cubic-out;
 }
 .choice-card:hover { border-color: #484e5c; background-color: #181920; }
 .choice-card.selected { border-color: #ef1734; background-color: #1d1417; }
@@ -2432,7 +2431,13 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .stat-field .toggle-switch, .card-replay .toggle-switch { margin-left: 0; width: 32dp; min-width: 32dp; height: 18dp; }
 .stat-field input.checkbox, .card-replay input.checkbox { width: 32dp; min-width: 32dp; height: 18dp; border-radius: 9dp; }
 .stat-field .toggle-thumb, .card-replay .toggle-thumb { top: 4dp; width: 10dp; height: 10dp; }
-.stat-field input.checkbox:checked ~ .toggle-thumb, .card-replay input.checkbox:checked ~ .toggle-thumb { left: 18dp; }
+.stat-field input.checkbox:checked ~ .toggle-thumb, .card-replay input.checkbox:checked ~ .toggle-thumb { transform: translateX(14dp); }
+@media (theme: motion) {
+    .toggle-thumb { transition: transform 0.12s cubic-out, background-color 0.10s linear-in; }
+    input.checkbox { transition: background-color 0.10s cubic-out; }
+    .settings-nav button, .card-member .card-open { transition: background-color 0.09s cubic-out; }
+    .choice-card { transition: border-color 0.16s cubic-out, background-color 0.16s cubic-out; }
+}
 .display-card-setting { border-top: 1dp #88888829; }
 .display-card-setting .card-row { border-top: 0; min-height: 37dp; padding: 1dp 0; }
 .card-switch { width: 0; min-width: 0; min-height: 35dp; padding-right: 10dp; cursor: pointer; }
