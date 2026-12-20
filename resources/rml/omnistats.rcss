@@ -1754,7 +1754,15 @@ body.view-document { pointer-events: none; }
 .status-card.bad .status-dot { background-color: #ff3030; }
 .status-path { display: block; margin-top: 8dp; font-size: 11dp; color: #7f8897; word-break: break-all; }
 
-.first-match-checklist .setting-row { min-height: 27dp; padding: 3dp 0; }
+.first-match-checklist { width: 100%; padding-bottom: 16dp; }
+.first-match-checklist .setting-title { font-size: 16dp; margin-bottom: 8dp; }
+.first-match-checklist .first-match-instruction { display: block; width: 100%; margin-top: 3dp; line-height: 1.4; font-size: 12dp; white-space: normal; }
+.first-match-actions { margin-top: 10dp; }
+@media (max-width: 850dp) {
+    .first-match-checklist { padding-bottom: 8dp; margin-bottom: 10dp; }
+    .first-match-checklist .setting-title { font-size: 14dp; margin-bottom: 4dp; }
+    .first-match-actions { margin-top: 6dp; }
+}
 .first-match-checklist button:focus, button.choice-card:focus { border-color: #eef1f5; }
 .choice-card {
     display: block;

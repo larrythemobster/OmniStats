@@ -34,6 +34,12 @@ std::string OnboardingView::RenderChecklist(const ConfigData& config, const UiSt
         return "<button class='ghost' data-action='settings-page' data-page='" + std::to_string(page) + "'>" + label + "</button>";
     };
 
+    const auto step = [&](std::string_view title, std::string_view help, std::string_view actions = {}) {
+        out << "<div class='setting-name'>" << Escape(title) << "</div>"
+            << "<div class='label first-match-instruction'>" << Escape(help) << "</div>";
+        if (!actions.empty()) out << "<div class='row wrap gap-sm first-match-actions'>" << actions << "</div>";
+    };
+
     if (!configured || (result.rlRunning && connection == Connection::Disconnected)) {
         const auto advice = DescribeStatsApi(result, checked, connection);
         std::string actions;
@@ -46,15 +52,15 @@ std::string OnboardingView::RenderChecklist(const ConfigData& config, const UiSt
                 actions = Button("statsapi-check", "Check again", "primary") + Button("statsapi-browse", "Choose file...", "ghost");
             if (checked) actions += pageButton(troubleshootingPage, "Troubleshooting");
         }
-        out << ActionRow(advice.title, advice.help, actions);
+        step(advice.title, advice.help, actions);
     } else if (!config.onboarding_layout_chosen) {
-        out << ActionRow("Pick a layout", "Choose a card preset or change the display mode below.", pageButton(cardsPage, "Choose layout"));
+        step("Pick a layout", "Choose a card preset or change the display mode below.", pageButton(cardsPage, "Choose layout"));
     } else if (receiving) {
-        out << ActionRow("Finish a match", "Receiving Rocket League data. OmniStats saves your result in History on this PC. No sign-in needed.", "");
+        step("Finish a match", "Receiving Rocket League data. OmniStats saves your result in History on this PC. No sign-in needed.");
     } else if (connection == Connection::WaitingForData) {
-        out << ActionRow("Join a match", "Connected. Waiting for the first game event.", "");
+        step("Join a match", "Connected. Waiting for the first game event.");
     } else {
-        out << ActionRow("Start Rocket League", verified ? "Game data verified earlier. Finish a match to save your result in History." : "Join a match to check the live connection.", "");
+        step("Start Rocket League", verified ? "Game data verified earlier. Finish a match to save your result in History." : "Join a match to check the live connection.");
     }
     out << "</div>";
     return out.str();
