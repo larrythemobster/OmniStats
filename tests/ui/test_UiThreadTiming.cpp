@@ -460,6 +460,79 @@ TEST_F(RmlUiControllerStateTest, DashboardSettingsInputTiming) {
     std::printf("Dashboard button to render submission (ms): open median %.2f, close median %.2f\n", Median(open), Median(close));
 }
 
+TEST_F(RmlUiControllerStateTest, DashboardPreviewReorderTiming) {
+    if (!TimingRequested()) GTEST_SKIP() << "Set OMNISTATS_UI_TIMING=1 to measure dashboard reorder.";
+    WarpDevice warp;
+    if (!warp.Create(1071, 1032)) GTEST_SKIP() << "WARP not available.";
+    auto config = Config::Read();
+    config.ResetLayouts();
+    config.second_monitor_mode = true;
+    config.onboarding_checklist_pending = false;
+    config.last_primary_id = kSelfId;
+    config.ui_scale = 1;
+    const TimingConfigOverride configOverride(config);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, SeedTimingMatch);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    SeedTimingHistory(*db, *state->liveMatch->GetSnapshot());
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1071, 1032, 1.0f));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(config, false);
+        controller.Render();
+        return DashboardRoot(controller)->QuerySelector("[data-match-guid='ui-timing-5']") != nullptr;
+    }));
+    auto* settings = SettingsRoot(controller);
+    Rml::ElementList blocks;
+    settings->QuerySelectorAll(blocks, ".desk .layout-block");
+    ASSERT_EQ(blocks.size(), 10u);
+    const auto point = [](Rml::Element* card, float y) {
+        return MAKELPARAM(static_cast<int>(card->GetAbsoluteLeft() + card->GetOffsetWidth() * 0.5f),
+                          static_cast<int>(card->GetAbsoluteTop() + card->GetOffsetHeight() * y));
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto ms = [](auto start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); };
+    std::array<double, 9> motion{}, release{}, frame{};
+    std::array<size_t, 9> allocations{};
+    for (size_t i = 0; i < frame.size(); ++i) {
+        const bool after = i % 2 == 0;
+        auto* roster = settings->QuerySelector(".desk [data-card='live-roster']");
+        auto* stats = settings->QuerySelector(".desk [data-card='live-match']");
+        ASSERT_NE(roster, nullptr);
+        ASSERT_NE(stats, nullptr);
+        const auto from = point(roster, 0.5f), to = point(stats, after ? 0.75f : 0.25f);
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, from);
+        controller.Render();
+        controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, from);
+        const auto move = Clock::now();
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, to);
+        controller.Render();
+        motion[i] = ms(move);
+        {
+            CountAllocations count;
+            const auto start = Clock::now();
+            controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, to);
+            release[i] = ms(start);
+            controller.Update(Config::Read(), true, Config::Revision());
+            controller.Render();
+            frame[i] = ms(start);
+            allocations[i] = timingAllocations;
+        }
+        for (auto* root : {settings, DashboardRoot(controller)}) {
+            const bool preview = root == settings;
+            auto* a = root->QuerySelector(preview ? ".desk [data-card='live-roster']" : ".dashboard-widget[data-widget='live-roster']");
+            auto* b = root->QuerySelector(preview ? ".desk [data-card='live-match']" : ".dashboard-widget[data-widget='live-match']");
+            ASSERT_NE(a, nullptr);
+            ASSERT_NE(b, nullptr);
+            ASSERT_EQ(a->GetAbsoluteTop() > b->GetAbsoluteTop(), after);
+        }
+    }
+    std::printf("Dashboard drag to render submission: move %.2f ms, mouseup %.2f ms, release to frame %.2f ms, allocations %zu (medians)\n",
+                Median(motion), Median(release), Median(frame), Median(allocations));
+}
+
 TEST(UiThreadTiming, Dashboard) {
     if (!TimingRequested()) GTEST_SKIP() << "Set OMNISTATS_UI_TIMING=1 to measure UI update timing.";
     MeasureUiThread(true);
