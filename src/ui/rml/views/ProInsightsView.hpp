@@ -47,6 +47,17 @@ struct ProTrendRow {
     Rml::String label, value, width, games;
 };
 
+struct ProTrendWeek {
+    Rml::String date, rate, possession, zeroBoost;
+    int games = 0;
+    bool winning = false;
+};
+
+struct ProTrendOverview {
+    std::vector<ProTrendWeek> weeks;
+    Rml::String period, seasons, winRate, zeroBoost, sample;
+};
+
 struct ProWeeklyRow {
     Rml::String playlist, current, previous, change, mmr, previousMmr;
     int tone = 0;
@@ -142,6 +153,10 @@ class ProInsightsView {
     }
 
     void SetTrends(const ProEngine::ProTrendsReport& report);
+    void OpenWeeklyTrends();
+    const ProTrendOverview& TrendOverview() const {
+        return m_trendOverview;
+    }
     void SetTrendMetric(const std::string& id);
     void SetTrendPlaylist(const std::string& id);
     const std::vector<ProTrendRow>& TrendWeeks() const {
@@ -196,7 +211,9 @@ class ProInsightsView {
     }
 
   private:
-    void RebuildTrendRows();
+    const ProEngine::PlaylistSeries* SelectedTrendSeries() const;
+    void RebuildTrendPlaylist();
+    void RebuildTrendRows(const ProEngine::PlaylistSeries* series);
     void Dirty(const char* name);
     void DirtyAll();
 
@@ -231,6 +248,9 @@ class ProInsightsView {
     std::vector<ProRoadmapRow> m_roadmapFocus;
 
     ProEngine::ProTrendsReport m_trendsSource;
+    ProTrendOverview m_trendOverview;
+    bool m_weeklyTrends = false;
+    bool m_trendDetails = false;
     std::vector<ProWeeklyRow> m_weeklyRows;
     int m_weeklyGames = 0;
     std::vector<ProOption> m_trendMetrics;

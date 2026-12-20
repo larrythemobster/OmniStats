@@ -406,8 +406,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         const int64_t elapsed = std::clamp<int64_t>(now - season.season.startsAt, 0, duration);
         const bool ended = season.season.endsAt > season.season.startsAt && now >= season.season.endsAt;
         const std::string days = std::to_string((duration + 86399) / 86400);
-        m_seasonDates = "Started " + ShortDate(season.season.startsAt) +
-                        (ended ? " · ran " + days + " days" : " · day " + std::to_string(elapsed / 86400 + 1) + " of " + days);
+        m_seasonDates = ended ? "Season ran " + days + " days" : "Day " + std::to_string(elapsed / 86400 + 1) + " of " + days;
         const int64_t left = std::max<int64_t>(0, season.season.endsAt - now);
         m_seasonCountdown = left ? std::to_string(left / 86400) + "d " + std::to_string((left % 86400) / 3600) + "h" : "Season ended";
         m_seasonSource = season.season.source == "rocket_league" ? "Rocket League" : season.season.source == "observed" ? "Observed"
@@ -415,7 +414,8 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         m_seasonProgress = std::to_string(elapsed * 100 / duration) + "%";
         m_seasonWins = std::to_string(season.wins);
         m_seasonLosses = std::to_string(season.losses);
-        m_seasonGames = std::to_string(season.wins + season.losses) + " ranked games this season";
+        const int rankedGames = season.wins + season.losses;
+        m_seasonGames = std::to_string(rankedGames) + (rankedGames == 1 ? " ranked game" : " ranked games");
         m_seasonRate = Percent(static_cast<float>(season.winRate));
         m_seasonMmr = season.totalMmrChange ? SignedNumber(*season.totalMmrChange) : "-";
         m_seasonMmrTooltip = season.totalMmrChange && season.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
@@ -1072,17 +1072,11 @@ void InsightsView::RebuildTrends() {
     m_trendSections = BuildTrendSections(report, gap, analyticsTrends);
     m_tiltMessage = report.tiltWarning;
     m_gapCallout = gap.callout;
-    if (report.games > 0) {
-        m_trendsSummary = std::to_string(report.games) + " games over " + std::to_string(report.sessions) +
-                          (report.sessions == 1 ? " sitting" : " sittings") + ", " + Percent(report.WinRate()) +
-                          " won overall.";
-        if (m_trendPlaylistFilter != "All")
-            m_trendsSummary += " The playlist filter applies from Lobby strength onward.";
-        m_subtitle = m_trendsSummary.substr(0, m_trendsSummary.find(','));
-    } else {
-        m_trendsSummary.clear();
-        m_subtitle = "Sessions, people, and trends";
-    }
+    m_subtitle.clear();
+    if (report.games > 0)
+        m_subtitle = std::format("{} game{} over {} sitting{} · {} won overall", report.games, report.games == 1 ? "" : "s",
+                                 report.sessions, report.sessions == 1 ? "" : "s", Percent(report.WinRate()));
+    m_trendsSummary = report.games > 0 ? "Applies from Lobby strength onward." : "";
     m_trendsEmpty = !m_hasAccount      ? "Play a match so OmniStats can identify your account."
                     : !m_historyLoaded ? "Loading your match history..."
                                        : "No saved matches yet. Trends show up once you have played a few games.";

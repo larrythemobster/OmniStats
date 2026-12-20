@@ -1,31 +1,70 @@
 <template name="pro_trends">
 <head></head>
 <body>
-    <div class="row gap-sm view-filters wrap">
-        <button class="tab-button pill" data-for="m : pro_trend_metrics" data-action="pro-trend-metric" data-attr-data-metric="m.id" data-class-active="pro_trend_metric == m.id">{{m.label}}</button>
-    </div>
-    <div class="row gap-sm view-filters" data-if="pro_trend_playlists.size > 1">
+    <div class="row gap-sm view-filters wrap" data-if="pro_trend_playlists.size > 0">
         <button class="tab-button pill" data-for="pl : pro_trend_playlists" data-action="pro-trend-playlist" data-attr-data-playlist="pl.id" data-class-active="pro_trend_playlist == pl.id">{{pl.label}}</button>
+        <span class="label" data-if="pro_recent_period != ''">{{pro_recent_period}}</span>
     </div>
-    <div class="label trends-summary" data-if="pro_trends_sample != ''">{{pro_trends_sample}}</div>
-    <div class="trend-section" data-if="pro_trend_weeks.size > 0">
-        <div class="card-subtitle trend-section-subtitle">By week, newest first</div>
-        <div class="trend-row" data-for="row : pro_trend_weeks">
-            <div class="trend-label">{{row.label}}</div>
-            <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
-            <div class="trend-rate mono">{{row.value}}</div>
-            <div class="people-cell wide label">{{row.games}}</div>
+    <div class="people-table trend-week-table" data-if="pro_recent_weeks.size > 0">
+        <div class="people-row header">
+            <div class="trend-week-date">Week</div>
+            <div class="trend-week-games">Games</div>
+            <div class="trend-week-rate">Win rate</div>
+            <div class="trend-week-stat">Possession</div>
+            <div class="trend-week-stat">Zero boost</div>
+        </div>
+        <div class="people-row" data-for="week : pro_recent_weeks">
+            <div class="trend-week-date">{{week.date}}</div>
+            <div class="trend-week-games mono">{{week.games}}</div>
+            <div class="trend-week-rate row">
+                <div class="trend-track" data-if="week.rate != ''">
+                    <div class="trend-bar" data-style-width="week.rate" data-class-win="week.winning" data-class-loss="!week.winning"></div>
+                </div>
+                <div class="grow" data-if="week.rate == ''"></div>
+                <div class="trend-week-percent mono">{{week.rate != '' ? week.rate : '--'}}</div>
+            </div>
+            <div class="trend-week-stat mono">{{week.possession}}</div>
+            <div class="trend-week-stat mono">{{week.zero_boost}}</div>
         </div>
     </div>
-    <div class="trend-section" data-if="pro_trend_seasons.size > 0">
-        <div class="card-subtitle trend-section-subtitle">By season</div>
-        <div class="trend-row" data-for="row : pro_trend_seasons">
-            <div class="trend-label">{{row.label}}</div>
-            <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
-            <div class="trend-rate mono">{{row.value}}</div>
-            <div class="people-cell wide label">{{row.games}}</div>
+    <div class="trend-season-change" data-if="pro_recent_seasons != ''">
+        <div class="label">{{pro_recent_seasons}}</div>
+        <div class="row wrap gap-lg">
+            <div><span class="value">{{pro_recent_rate}}</span> win rate</div>
+            <div><span class="value">{{pro_recent_zero}}</span> time on zero boost</div>
         </div>
     </div>
-    <div class="muted pro-empty" data-if="pro_trend_weeks.size == 0 && pro_trend_seasons.size == 0 && !pro_loading">{{pro_trends_empty != '' ? pro_trends_empty : 'No measurements for this stat yet.'}}</div>
+    <div class="row wrap gap-sm view-actions" data-if="pro_trend_playlists.size > 0">
+        <div class="label grow">{{pro_recent_sample}}</div>
+        <button id="trend-details-toggle" class="ghost compact" data-event-click="pro_trend_details = !pro_trend_details">{{pro_trend_details ? 'Hide details' : 'More stats and history'}}</button>
+    </div>
+    <div class="muted pro-empty" data-if="pro_trend_playlists.size == 0 && !pro_loading">{{pro_trends_empty != '' ? pro_trends_empty : 'No measurements for this stat yet.'}}</div>
+    <div class="muted pro-empty" data-if="pro_trend_playlists.size == 0 && pro_loading">Analyzing your games...</div>
+
+    <div class="trend-history" data-if="pro_trend_details && pro_trend_playlists.size > 0">
+        <div class="row gap-sm view-filters wrap">
+            <button class="tab-button pill" data-for="m : pro_trend_metrics" data-action="pro-trend-metric" data-attr-data-metric="m.id" data-class-active="pro_trend_metric == m.id">{{m.label}}</button>
+        </div>
+        <div class="label trends-summary" data-if="pro_trends_sample != ''">{{pro_trends_sample}}</div>
+        <div class="trend-section" data-if="pro_trend_weeks.size > 0">
+            <div class="card-subtitle trend-section-subtitle">By week, newest first</div>
+            <div class="trend-row" data-for="row : pro_trend_weeks">
+                <div class="trend-label">{{row.label}}</div>
+                <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
+                <div class="trend-rate mono">{{row.value}}</div>
+                <div class="people-cell wide label">{{row.games}}</div>
+            </div>
+        </div>
+        <div class="trend-section" data-if="pro_trend_seasons.size > 0">
+            <div class="card-subtitle trend-section-subtitle">By season</div>
+            <div class="trend-row" data-for="row : pro_trend_seasons">
+                <div class="trend-label">{{row.label}}</div>
+                <div class="trend-track"><div class="trend-bar" data-style-width="row.width"></div></div>
+                <div class="trend-rate mono">{{row.value}}</div>
+                <div class="people-cell wide label">{{row.games}}</div>
+            </div>
+        </div>
+        <div class="muted pro-empty" data-if="pro_trend_weeks.size == 0 && pro_trend_seasons.size == 0 && !pro_loading">No measurements for this stat yet.</div>
+    </div>
 </body>
 </template>

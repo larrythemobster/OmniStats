@@ -590,6 +590,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
             ShowInsights(InsightsView::Tab::Trends, false);
         else
             m_insights.model.SetTab(InsightsView::Tab::Trends);
+        m_insights.model.Pro().OpenWeeklyTrends();
         m_scrollToProTrends = true;
         m_renderDirty = true;
     } else if (action == "coach-playlist") {

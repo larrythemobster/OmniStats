@@ -60,6 +60,59 @@ namespace {
         return out;
     }
 
+    void BuildTrendOverview(ProTrendOverview& out, const ProEngine::PlaylistSeries& series) {
+        const auto& weeks = series.weekly;
+        const auto count = std::min<size_t>(4, weeks.size());
+        bool partial = false;
+        auto share = [&](std::optional<float> value, int measured, int games) {
+            if (!value) return std::string("--");
+            auto text = Percent(*value);
+            if (measured > 0 && measured < games) {
+                partial = true;
+                text += std::format(" ({}/{})", measured, games);
+            }
+            return text;
+        };
+
+        // Periods below the game's sample threshold are absent, not weeks with zero wins.
+        if (count > 0) {
+            const size_t first = weeks.size() - count;
+            const bool gaps = weeks.back().startsAtUnix - weeks[first].startsAtUnix > static_cast<int64_t>(count - 1) * ProEngine::WeekSeconds;
+            out.period = count == 1 ? "Latest week" : std::format("Last {} {}weeks", count, gaps ? "qualifying " : "");
+            out.weeks.reserve(count);
+            for (size_t i = first; i < weeks.size(); ++i) {
+                const auto& point = weeks[i];
+                const auto& m = point.metrics;
+                auto& row = out.weeks.emplace_back();
+                row.date = Date(point.startsAtUnix, gaps ? "%b %d, %Y" : "%b %d");
+                row.games = point.matches;
+                if (m.winRate) {
+                    row.rate = Percent(*m.winRate);
+                    row.winning = *m.winRate >= 0.5f;
+                }
+                row.possession = share(m.possessionShare, m.possessionGames, point.matches);
+                row.zeroBoost = share(m.zeroBoostShare, m.zeroBoostGames, point.matches);
+            }
+        }
+
+        const auto& seasons = series.seasons;
+        for (size_t i = seasons.size() - std::min<size_t>(2, seasons.size()); i < seasons.size(); ++i) {
+            const auto& point = seasons[i];
+            const auto& m = point.metrics;
+            if (!out.seasons.empty()) {
+                out.seasons += " → ";
+                out.winRate += " → ";
+                out.zeroBoost += " → ";
+            }
+            out.seasons += std::format("Season {}", point.season);
+            out.winRate += m.winRate ? Percent(*m.winRate) : "--";
+            out.zeroBoost += share(m.zeroBoostShare, m.zeroBoostGames, point.matches);
+        }
+        out.sample = std::format("Weeks and seasons need at least {} games.", ProEngine::ProTrendsReport::MinPeriodGames);
+        if (partial) out.sample += " Counts show measured games out of total games.";
+        if (weeks.empty()) out.sample += " No week qualifies yet.";
+    }
+
     std::string StyleLabel(const std::string& key) {
         static const std::map<std::string, std::string> labels = {
             {"pad_thief", "Pad thief"}, {"air_dog", "Air dog"}, {"boost_hoarder", "Boost hoarder"}, {"speed_demon", "Speed demon"}, {"wall_crawler", "Wall crawler"}, {"demo_machine", "Demo machine"}, {"anchor", "Anchor"}, {"ball_chaser", "Ball chaser"}, {"all_rounder", "All-rounder"}};
@@ -626,6 +679,15 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("games", &ProTrendRow::games);
     }
     c.RegisterArray<std::vector<ProTrendRow>>();
+    if (auto s = c.RegisterStruct<ProTrendWeek>()) {
+        s.RegisterMember("date", &ProTrendWeek::date);
+        s.RegisterMember("games", &ProTrendWeek::games);
+        s.RegisterMember("rate", &ProTrendWeek::rate);
+        s.RegisterMember("winning", &ProTrendWeek::winning);
+        s.RegisterMember("possession", &ProTrendWeek::possession);
+        s.RegisterMember("zero_boost", &ProTrendWeek::zeroBoost);
+    }
+    c.RegisterArray<std::vector<ProTrendWeek>>();
     c.RegisterArray<std::vector<std::string>>();
     if (auto s = c.RegisterStruct<ProWeeklyRow>()) {
         s.RegisterMember("playlist", &ProWeeklyRow::playlist);
@@ -714,6 +776,14 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("roadmap_targets", &m_roadmapTargets);
     c.Bind("roadmap_target", &m_roadmapTarget);
     c.Bind("roadmap_focus", &m_roadmapFocus);
+    c.Bind("pro_weekly_trends", &m_weeklyTrends);
+    c.Bind("pro_trend_details", &m_trendDetails);
+    c.Bind("pro_recent_weeks", &m_trendOverview.weeks);
+    c.Bind("pro_recent_period", &m_trendOverview.period);
+    c.Bind("pro_recent_seasons", &m_trendOverview.seasons);
+    c.Bind("pro_recent_rate", &m_trendOverview.winRate);
+    c.Bind("pro_recent_zero", &m_trendOverview.zeroBoost);
+    c.Bind("pro_recent_sample", &m_trendOverview.sample);
     c.Bind("pro_trend_metrics", &m_trendMetrics);
     c.Bind("pro_trend_metric", &m_trendMetric);
     c.Bind("pro_trend_playlists", &m_trendPlaylists);
@@ -774,6 +844,8 @@ bool ProInsightsView::SetMode(Mode mode) {
                                                                    : "hidden";
     m_lockedMessage.clear();
     m_loading = false;
+    m_weeklyTrends = mode == Mode::Pro;
+    m_trendDetails = false;
     m_fieldMaps.Reset(mode == Mode::Preview);
     SetChallenges(std::nullopt, {}, {}, "");
     SetRoadmap({}, -1);
@@ -918,29 +990,51 @@ void ProInsightsView::SetTrends(const ProEngine::ProTrendsReport& report) {
     Dirty("pro_trend_playlists");
     Dirty("pro_trend_playlist");
     Dirty("pro_trends_empty");
-    RebuildTrendRows();
+    RebuildTrendPlaylist();
+}
+
+void ProInsightsView::OpenWeeklyTrends() {
+    if (m_mode == Mode::Hidden) return;
+    m_weeklyTrends = true;
+    m_trendDetails = false;
+    Dirty("pro_weekly_trends");
+    Dirty("pro_trend_details");
 }
 
 void ProInsightsView::SetTrendMetric(const std::string& id) {
     m_trendMetric = Metric(id).id;
     Dirty("pro_trend_metric");
-    RebuildTrendRows();
+    RebuildTrendRows(SelectedTrendSeries());
 }
 
 void ProInsightsView::SetTrendPlaylist(const std::string& id) {
+    if (id == m_trendPlaylist) return;
     m_trendPlaylist = id;
     Dirty("pro_trend_playlist");
-    RebuildTrendRows();
+    RebuildTrendPlaylist();
 }
 
-void ProInsightsView::RebuildTrendRows() {
+const ProEngine::PlaylistSeries* ProInsightsView::SelectedTrendSeries() const {
+    for (const auto& p : m_trendsSource.playlists)
+        if (std::to_string(p.playlistId) == m_trendPlaylist) return &p;
+    return nullptr;
+}
+
+void ProInsightsView::RebuildTrendPlaylist() {
+    const auto* series = SelectedTrendSeries();
+    m_trendOverview = {};
+    if (series) BuildTrendOverview(m_trendOverview, *series);
+    for (const char* name : {"pro_recent_weeks", "pro_recent_period", "pro_recent_seasons", "pro_recent_rate",
+                             "pro_recent_zero", "pro_recent_sample"})
+        Dirty(name);
+    RebuildTrendRows(series);
+}
+
+void ProInsightsView::RebuildTrendRows(const ProEngine::PlaylistSeries* series) {
     m_trendWeeks.clear();
     m_trendSeasons.clear();
     m_trendsSample.clear();
     const auto& def = Metric(m_trendMetric);
-    const ProEngine::PlaylistSeries* series = nullptr;
-    for (const auto& p : m_trendsSource.playlists)
-        if (std::to_string(p.playlistId) == m_trendPlaylist) series = &p;
     auto build = [&](const std::vector<ProEngine::TrendPoint>& points, bool weekly, std::vector<ProTrendRow>& out) {
         float max = 0;
         for (const auto& p : points)

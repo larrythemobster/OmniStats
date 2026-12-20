@@ -28,6 +28,7 @@ namespace {
         EXPECT_EQ(view.CoachPractice().front().status, "Improving");
         EXPECT_TRUE(view.CoachPractice().front().detail.starts_with("Goal from "));
         EXPECT_FALSE(view.TrendWeeks().empty());
+        EXPECT_FALSE(view.TrendOverview().weeks.empty());
         EXPECT_FALSE(view.Duos().empty());
         EXPECT_FALSE(view.WrappedStats().empty());
         EXPECT_TRUE(view.SetMode(Mode::Hidden));
@@ -35,6 +36,10 @@ namespace {
         EXPECT_TRUE(view.CoachRecurring().empty());
         EXPECT_TRUE(view.CoachPractice().empty());
         EXPECT_TRUE(view.TrendWeeks().empty());
+        EXPECT_TRUE(view.TrendOverview().weeks.empty());
+        EXPECT_TRUE(view.TrendOverview().seasons.empty());
+        EXPECT_TRUE(view.TrendOverview().winRate.empty());
+        EXPECT_TRUE(view.TrendOverview().zeroBoost.empty());
         EXPECT_TRUE(view.Duos().empty());
         EXPECT_TRUE(view.WrappedStats().empty());
     }
@@ -67,6 +72,64 @@ namespace {
         EXPECT_EQ(view.TrendWeeks()[1].width, "50%");
         view.SetTrendMetric("unknown");
         EXPECT_EQ(view.TrendWeeks()[0].value, "25%");
+    }
+
+    TEST(ProInsightsView, RecentTrendsKeepTheLatestFourWeeksInOrderAndCompareOnlyTheLastTwoSeasons) {
+        ProInsightsView view;
+        ProEngine::ProTrendsReport report{.locked = false};
+        auto& series = report.playlists.emplace_back();
+        series.playlistId = 11;
+        series.playlist = "Doubles";
+        constexpr int64_t december = 1764547200;
+        for (int i = 0; i < 5; ++i)
+            series.weekly.push_back({.startsAtUnix = december + i * ProEngine::WeekSeconds, .matches = 10 + i, .metrics = {.winRate = i == 1 ? 0.4545f : 0.5f, .possessionShare = 0.48f, .zeroBoostShare = 0.0f}});
+        series.seasons = {{.season = 21, .matches = 100, .metrics = {.winRate = 0.60f}},
+                          {.season = 23, .matches = 100, .metrics = {.winRate = 0.49f, .zeroBoostShare = 0.17f}},
+                          {.season = 24, .matches = 100, .metrics = {.winRate = 0.56f, .zeroBoostShare = 0.13f}}};
+        view.SetTrends(report);
+        const auto& overview = view.TrendOverview();
+        ASSERT_EQ(overview.weeks.size(), 4u);
+        EXPECT_EQ(overview.period, "Last 4 weeks");
+        EXPECT_EQ(overview.weeks.front().date, "Dec 8");
+        EXPECT_EQ(overview.weeks.front().games, 11);
+        EXPECT_EQ(overview.weeks.front().rate, "45%");
+        EXPECT_FALSE(overview.weeks.front().winning);
+        EXPECT_EQ(overview.weeks.back().date, "Dec 29");
+        EXPECT_EQ(overview.weeks.back().rate, "50%");
+        EXPECT_TRUE(overview.weeks.back().winning);
+        EXPECT_EQ(overview.weeks.back().possession, "48%");
+        EXPECT_EQ(overview.weeks.back().zeroBoost, "0%");
+        EXPECT_EQ(overview.seasons, "Season 23 → Season 24");
+        EXPECT_EQ(overview.winRate, "49% → 56%");
+        EXPECT_EQ(overview.zeroBoost, "17% → 13%");
+        view.SetTrendMetric("possession");
+        ASSERT_EQ(view.TrendWeeks().size(), 5u);
+        EXPECT_EQ(view.TrendWeeks().front().value, "48%");
+        EXPECT_EQ(overview.weeks.back().rate, "50%");
+    }
+
+    TEST(ProInsightsView, SwitchingTrendPlaylistsKeepsPartialSamplesAndClearsMissingPeriods) {
+        ProInsightsView view;
+        ProEngine::ProTrendsReport report{.locked = false};
+        report.playlists.push_back({.playlistId = 11, .playlist = "Doubles", .weekly = {{.startsAtUnix = 1764547200, .matches = 10, .metrics = {.winRate = 0.5f}}, {.startsAtUnix = 1765756800, .matches = 17, .metrics = {.winRate = 0.0f, .zeroBoostShare = 0.12f, .zeroBoostGames = 4}}}});
+        report.playlists.push_back({.playlistId = 13, .playlist = "Standard", .seasons = {{.season = 24, .matches = 20, .metrics = {.winRate = 0.75f}}}});
+        view.SetTrends(report);
+        const auto& overview = view.TrendOverview();
+        ASSERT_EQ(overview.weeks.size(), 2u);
+        EXPECT_EQ(overview.period, "Last 2 qualifying weeks");
+        EXPECT_EQ(overview.weeks.back().rate, "0%");
+        EXPECT_EQ(overview.weeks.back().possession, "--");
+        EXPECT_EQ(overview.weeks.back().zeroBoost, "12% (4/17)");
+        view.SetTrendPlaylist("13");
+        EXPECT_TRUE(overview.weeks.empty());
+        EXPECT_TRUE(overview.period.empty());
+        EXPECT_EQ(overview.seasons, "Season 24");
+        EXPECT_EQ(overview.winRate, "75%");
+        EXPECT_EQ(overview.zeroBoost, "--");
+        view.SetTrendPlaylist("11");
+        EXPECT_TRUE(overview.seasons.empty());
+        EXPECT_TRUE(overview.winRate.empty());
+        EXPECT_TRUE(overview.zeroBoost.empty());
     }
 
     TEST(ProInsightsView, PartyRowsShowBothSamplesAndExpandOnlyTheSelectedReport) {
