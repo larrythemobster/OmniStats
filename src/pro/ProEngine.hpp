@@ -41,6 +41,7 @@ namespace ProEngine {
         std::vector<Match> earlier;
         // Saved reports from earlier sessions in this playlist, newest first.
         std::vector<ProProgress::CoachingReport> saved;
+        bool sessionInProgress = false;
     };
 
     inline constexpr int64_t WeekSeconds = 7 * 86400;
@@ -120,6 +121,7 @@ namespace ProEngine {
         float before = 0;
         std::optional<float> since;
         PracticeTrend trend = PracticeTrend::Pending;
+        int completedSessions = 0, sessionsWithinLimit = 0;
     };
 
     struct CoachReport {

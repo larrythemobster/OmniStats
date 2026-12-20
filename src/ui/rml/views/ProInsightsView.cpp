@@ -127,6 +127,13 @@ namespace {
         using T = ProEngine::PracticeTrend;
         ProCoachNote n{c.headline, c.detail, {}, c.practice};
         if (c.givenAtUnix > 0) n.detail = std::format("Goal from {}. {}", Date(c.givenAtUnix, "%b %d"), c.detail);
+        if (c.completedSessions > 0) {
+            n.tone = c.sessionsWithinLimit == c.completedSessions ? 1 : c.sessionsWithinLimit == 0 ? -1
+                                                                                                   : 0;
+            n.status = n.tone > 0 ? "Goal met" : n.tone < 0 ? "Goal missed"
+                                                            : "Mixed results";
+            return n;
+        }
         switch (c.trend) {
         case T::Pending:
             n.status = "In progress";

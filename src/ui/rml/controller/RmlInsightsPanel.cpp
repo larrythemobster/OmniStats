@@ -127,6 +127,7 @@ void RmlUiController::RefreshPro(bool force) {
         m_insights.model.SetTab(InsightsView::Tab::Coach);
     }
     const auto& session = m_insights.model.DisplayedRecap();
+    const bool sessionInProgress = m_insights.model.DisplayedIsLive();
     const std::string account = EffectivePrimaryId();
     const int playlist = pro.SelectedCoachPlaylist();
     const int roadmapPlaylist = pro.SelectedRoadmapPlaylist();
@@ -135,7 +136,7 @@ void RmlUiController::RefreshPro(bool force) {
     const auto reportKey = [&](int selected, int roadmapSelected) {
         return account + "|" + std::to_string(m_lastInsightsRevision) + "|" + std::to_string(entitlement.checkedAtUnix) + "|" +
                std::to_string(session.id) + "|" + std::to_string(session.startedAtUnix) + "|" + std::to_string(session.endedAtUnix) +
-               "|" + std::to_string(session.Games()) + "|" + std::to_string(selected) + "|" + std::to_string(season) + "|" +
+               (sessionInProgress ? "|live|" : "|ended|") + std::to_string(session.Games()) + "|" + std::to_string(selected) + "|" + std::to_string(season) + "|" +
                pro.PartySort() + "|" + std::to_string(partyDays) + "|" + pro.PartySeason() + "|" + std::to_string(m_proChallengeRevision) + "|" +
                std::to_string(roadmapSelected);
     };
@@ -211,7 +212,7 @@ void RmlUiController::RefreshPro(bool force) {
     if (partyDays) partyOptions.sinceUnix = std::time(nullptr) - partyDays * 86400;
     SessionRecap selection{.endedAtUnix = session.endedAtUnix, .id = session.id, .account = session.account, .startedAtUnix = session.startedAtUnix, .matchGuids = session.matchGuids};
     m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), playlist, season, partyOptions, key,
-                                               partySeason = pro.PartySeason(),
+                                               sessionInProgress, partySeason = pro.PartySeason(),
                                                command = std::exchange(m_proChallengeCommand, std::nullopt), roadmapPlaylist, summaries = m_state->summaries,
                                                rankGoal = std::exchange(m_proRankGoal, std::nullopt)] {
         auto out = std::make_shared<ProJobResult>();
@@ -244,6 +245,7 @@ void RmlUiController::RefreshPro(bool force) {
         ProInputs::LoadWeeklyHistory(*db, trends);
         out->trends = ProEngine::BuildTrends(entitlement, trends);
         auto coach = ProInputs::Coach(std::move(trends), session, playlist);
+        coach.sessionInProgress = sessionInProgress;
         for (const int id : coach.playlists)
             out->coachPlaylists.push_back({std::to_string(id), out->playlistNames.at(id)});
         out->coachPlaylist = coach.playlists.empty() ? -1 : coach.playlistId;
