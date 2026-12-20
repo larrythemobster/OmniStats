@@ -329,6 +329,13 @@ void RmlUiController::Render() {
             m_state->summaries->RecordPrompt(SummaryService::PromptEvent::Displayed);
         }
     }
+    if (m_poll && !m_pollMarkedSeen && m_state && m_state->polls) {
+        auto* root = Root("prompt-root");
+        if (root && root->IsVisible(true) && root->QuerySelector("[data-poll-id]")) {
+            m_pollMarkedSeen = true;
+            m_state->polls->MarkSeen(m_poll->poll.id);
+        }
+    }
     if (m_recapCapturePending) ExportRecapPng();
     m_renderDirty = false;
 }
@@ -402,6 +409,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     PublishBackgroundTaskCompletion();
     CheckDejaVuPrompt();
     CheckSharePrompt();
+    CheckPollPrompt();
     if (themeChanged) {
         UpdateThemeProperties();
         m_themeEditor.RefreshThemeEditorControls();

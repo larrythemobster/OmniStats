@@ -8,6 +8,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "core/pro/EntitlementService.hpp"
 #include "network/telemetry/SummaryService.hpp"
+#include "network/api/PollService.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/repository/DejaVuImporter.hpp"
@@ -115,6 +116,7 @@ int App::Run() {
     m_state->summaries = std::make_shared<SummaryService>(std::filesystem::path(Storage::GetDataDirectory()) / "match-summaries.json",
                                                           m_accountClient, m_state->entitlements, m_remoteConfig);
     m_dbManager->SetSummaryService(m_state->summaries);
+    m_state->polls = std::make_shared<PollService>(m_accountClient);
     m_remoteConfig->SetSnapshotCallback([db = std::weak_ptr<DatabaseManager>(m_dbManager)](const RemoteConfigData& config) {
         if (!config.season) return;
         if (const auto manager = db.lock()) {
@@ -184,6 +186,7 @@ void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
     m_remoteConfig->Start();
     m_state->entitlements->Start();
     m_state->summaries->Start();
+    m_state->polls->Start();
     m_tournamentService->Start();
 }
 
@@ -241,6 +244,7 @@ void App::Stop() {
     }
     if (m_state && m_state->entitlements) m_state->entitlements->Stop();
     if (m_state && m_state->summaries) m_state->summaries->Stop();
+    if (m_state && m_state->polls) m_state->polls->Stop();
     if (m_remoteConfig) {
         m_remoteConfig->Shutdown();
     }

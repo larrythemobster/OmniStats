@@ -107,6 +107,7 @@ class AccountClient {
                                             Schedule,
                                             Entitlements,
                                             Benchmarks,
+                                            Polls,
                                             Heartbeat };
     struct AuthenticatedResponse {
         OmniNet::Response response;

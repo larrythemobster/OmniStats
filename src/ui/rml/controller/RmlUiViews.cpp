@@ -58,6 +58,7 @@ bool RmlUiController::HandleViewAction(const std::string& action, Rml::Element* 
     if (action.starts_with("statsapi-prompt-") || action.starts_with("session-prompt-") || action.starts_with("dejavu-prompt-") ||
         action.starts_with("share-prompt-") ||
         action == "session-sign-in" || action == "open-rank-settings") return HandlePromptsAction(action, target);
+    if (action.starts_with("poll-")) return HandlePollAction(action, target);
     if (action == "pro-open") {
         ShowProPanel();
         return true;

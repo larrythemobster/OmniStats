@@ -37,6 +37,7 @@ class AccountClient;
 #include "ui/rml/views/OnboardingView.hpp"
 #include "ui/rml/views/AccountsView.hpp"
 #include "ui/rml/views/PlayerNoteView.hpp"
+#include "ui/rml/views/PollView.hpp"
 #include "ui/rml/backend/RmlSystemInterfaceWin32.hpp"
 #include "ui/rml/controller/RmlRenderSnapshot.hpp"
 #include "ui/rml/services/BackgroundTaskService.hpp"
@@ -259,6 +260,8 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderDejaVuPrompt() const;
     void CheckSharePrompt();
     void AnswerSharePrompt(bool share);
+    void CheckPollPrompt();
+    bool HandlePollAction(const std::string& action, Rml::Element* target);
     std::string RenderMatchSummary();
     int64_t MatchSummaryEndMs(int64_t nowMs);
     std::string RenderSessionView();
@@ -492,6 +495,9 @@ class RmlUiController final : public Rml::EventListener {
     bool m_dejaVuPrompt = false;
     bool m_sharePrompt = false;
     bool m_sharePromptRendered = false;
+    std::optional<PollPrompt> m_poll;
+    bool m_pollMarkedSeen = false;
+    std::optional<uint64_t> m_pollRefreshSequence;
     // Players who just went through onboarding are asked on a later launch.
     bool m_onboardedThisRun = false;
     int m_dejaVuPlayers = 0;

@@ -7,6 +7,7 @@
 #include "core/config/AppVersion.hpp"
 #include "core/pro/EntitlementService.hpp"
 #include "network/telemetry/SummaryService.hpp"
+#include "network/api/PollService.hpp"
 #include "core/session/SessionCore.hpp"
 #include "database/RenderThreadGuard.hpp"
 #include "network/DiscordManager.hpp"
@@ -41,6 +42,7 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         state->summaries = std::make_shared<SummaryService>(std::filesystem::temp_directory_path() / "omnistats-consent-summaries.json",
                                                             app.m_accountClient, state->entitlements, app.m_remoteConfig);
         db->SetSummaryService(state->summaries);
+        state->polls = std::make_shared<PollService>(app.m_accountClient);
         app.m_tournamentService = std::make_shared<Tournaments::TournamentScheduleService>(false);
     }
 

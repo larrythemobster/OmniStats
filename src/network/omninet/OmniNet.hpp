@@ -26,6 +26,9 @@ namespace OmniNet {
         Summaries,
         Benchmarks,
         SummaryPrompt,
+        PollsPending,
+        PollSeen,
+        PollVote,
     };
 
     struct Request {
@@ -34,7 +37,7 @@ namespace OmniNet {
         std::string payload;
         std::string accessToken;
         std::string devicePublicId;
-        // TournamentSchedule: "region". Benchmarks: "playlist", "rank_group", optional "install".
+        // TournamentSchedule: "region". Benchmarks: "playlist", "rank_group", optional "install". PollsPending: "install".
         std::map<std::string, std::string> query;
         // Crash: "client_uuid", "version".
         std::map<std::string, std::string> fields;

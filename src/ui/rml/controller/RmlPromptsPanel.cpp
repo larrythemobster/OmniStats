@@ -8,6 +8,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <ctime>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -15,6 +16,7 @@
 
 #include "database/DatabaseManager.hpp"
 #include "network/api/AccountClient.hpp"
+#include "network/api/PollService.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "network/telemetry/SummaryService.hpp"
@@ -62,6 +64,8 @@ void RmlUiController::RebuildPromptRoot() {
                            "</div></div></div>");
         } else if (m_dejaVuPrompt) {
             SetRootRml("prompt-root", RenderDejaVuPrompt());
+        } else if (m_poll) {
+            SetRootRml("prompt-root", PollView::Render(*m_poll, static_cast<int64_t>(std::time(nullptr))));
         } else if (m_sharePrompt) {
             SetRootRml("prompt-root",
                        "<div class='prompt-backdrop'><div class='card prompt-card'>"
@@ -221,6 +225,59 @@ void RmlUiController::AnswerSharePrompt(bool share) {
     RebuildPromptRoot();
     m_renderDirty = true;
     if (share) ShowToast("Match summary sharing is on. Comparisons appear in Insights > Playstyle.");
+}
+
+void RmlUiController::CheckPollPrompt() {
+    if (!m_state || !m_state->polls) return;
+    const auto& live = *m_snap.live;
+    if (!m_pollRefreshSequence) m_pollRefreshSequence = live.summarySequence;
+    if (live.summarySequence != *m_pollRefreshSequence) {
+        m_pollRefreshSequence = live.summarySequence;
+        m_state->polls->Refresh();
+    }
+    if (m_poll) {
+        if (m_poll->stage != PollPrompt::Stage::Sending) return;
+        auto outcome = m_state->polls->TakeVoteOutcome();
+        if (!outcome || outcome->pollId != m_poll->poll.id) return;
+        m_poll->stage = outcome->status == PollVoteOutcome::Status::Failed ? PollPrompt::Stage::Failed : PollPrompt::Stage::Done;
+        m_poll->outcome = std::move(outcome);
+        RebuildPromptRoot();
+        m_renderDirty = true;
+        return;
+    }
+    // Shown only on the open dashboard between matches, and never over another prompt.
+    if (!m_state->ui.showMenu || live.inMatch || !m_config.onboarding_completed || m_onboarding.IsVisible() ||
+        m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt)
+        return;
+    auto next = m_state->polls->Next();
+    if (!next) return;
+    m_poll = PollPrompt{std::move(*next)};
+    m_pollMarkedSeen = false;
+    RebuildPromptRoot();
+    m_renderDirty = true;
+}
+
+bool RmlUiController::HandlePollAction(const std::string& action, Rml::Element* target) {
+    if (!m_poll) return true;
+    auto& prompt = *m_poll;
+    const bool editable = prompt.stage == PollPrompt::Stage::Asking || prompt.stage == PollPrompt::Stage::Failed;
+    if (action == "poll-choice" && editable) {
+        PollView::Choose(prompt.poll, prompt.answer, Attribute(target, "data-value"));
+    } else if (action == "poll-scale" && editable) {
+        const int value = std::atoi(Attribute(target, "data-value").c_str());
+        if (value >= 1 && value <= 5) prompt.answer.scale = value;
+    } else if (action == "poll-vote" && editable) {
+        if (!PollView::AnswerReady(prompt.poll, prompt.answer) || !m_state || !m_state->polls) return true;
+        prompt.stage = PollPrompt::Stage::Sending;
+        m_state->polls->Vote(prompt.poll.id, prompt.answer);
+    } else if ((action == "poll-skip" || action == "poll-close") && prompt.stage != PollPrompt::Stage::Sending) {
+        m_poll.reset();
+    } else {
+        return true;
+    }
+    RebuildPromptRoot();
+    m_renderDirty = true;
+    return true;
 }
 
 void RmlUiController::CheckAccountLinkPrompt() {

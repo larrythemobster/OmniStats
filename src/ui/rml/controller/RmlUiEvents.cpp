@@ -599,6 +599,9 @@ void RmlUiController::HandleInput(Rml::Element* target) {
     } else if (key == "player_scout_tag") {
         m_playerNote.model.SetTagDraft(value);
         return;
+    } else if (key == "poll_comment") {
+        if (m_poll) m_poll->answer.comment = value;
+        return;
     } else if (key == "player_note_text") {
         m_playerNote.model.SetDraft(value);
         m_renderDirty = true;
@@ -631,7 +634,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     if (event.GetType() != "blur" &&
         (key == "settings_search" || key == "ballchasing_token" || key == "statsapi_path" ||
          key == "history_with" || key == "history_against" || key == "history_arena" || key == "history_search" ||
-         key == "accounts_add_id" || key == "accounts_add_nickname" || key == "accounts_rename_input" || key == "player_note_text" || key == "player_scout_tag")) {
+         key == "accounts_add_id" || key == "accounts_add_nickname" || key == "accounts_rename_input" || key == "player_note_text" || key == "player_scout_tag" || key == "poll_comment")) {
         HandleInput(target);
         return;
     }
