@@ -95,7 +95,7 @@ std::string RmlUiController::RenderMatchSummary() {
     if (s.maxImpactForce > 0) {
         fun.push_back({"Hardest crossbar hit", config.crossbar_display_mode == "speed"
                                                    ? Format::PairSpeed(s.maxImpactForce * 0.036f, s.maxImpactForceSelf * 0.036f, true, " kph", config.imperial_units)
-                                                   : Format::PairSpeed(s.maxImpactForce, s.maxImpactForceSelf, true, "", false)});
+                                                   : Format::PairSpeed(s.maxImpactForce, s.maxImpactForceSelf, true, " UU/s", false)});
     }
     if (s.fastestGoalTime > 0) fun.push_back({"Fastest goal", Format::PairFastest(s.fastestGoalTime, s.fastestGoalTimeSelf)});
     if (s.ownGoals > 0) fun.push_back({"Own goals", Format::PairCount(s.ownGoals, s.ownGoalsSelf)});

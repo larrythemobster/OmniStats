@@ -54,9 +54,10 @@ RmlLiveModel::LobbyRanksViewModel RmlLiveModel::BuildLobbyRanks(const RmlRenderS
                 tier = RankTiers::GetRankTierForPlaylistMmr(pl.key, mmr);
             cell.color = CssColor(Format::RankColor(tier));
             if (mmr <= 0) {
-                const bool pending = ranksOn && !p->fetched;
-                cell.placeholder = pending ? "..." : "-";
-                if (pending) cell.tooltip = "Fetching rank...";
+                if (ranksOn) {
+                    cell.placeholder = p->fetched ? "–" : "...";
+                    if (!p->fetched) cell.tooltip = "Fetching rank...";
+                }
                 continue;
             }
             cell.rating = std::to_string(mmr);

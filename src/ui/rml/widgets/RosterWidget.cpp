@@ -93,21 +93,21 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             if (category != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0)
                 tier = RankTiers::GetRankTierForPlaylistMmr(rankSource, mmr);
 
+            const bool showRank = ranksOn || p->fetched || mmr > 0;
             const bool showRankName = !config.use_rank_icons && mmr > 0 && rankSource != "casual" &&
                                       !tier.empty() && tier != "Unranked";
             if (showRankName) {
                 row.rank_label = SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals)) + " (" + std::to_string(mmr) + ")";
-            } else {
+            } else if (showRank) {
                 row.rank_label = mmr > 0 ? std::to_string(mmr) : settled ? "-"
                                                                          : "...";
                 row.rank_tip = mmr > 0 || (config.use_rank_icons && p->fetched)
                                    ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
                                : p->fetched ? "Unranked"
-                               : ranksOn    ? "Fetching rank..."
-                                            : "Ranks are off";
+                                            : "Fetching rank...";
             }
             row.rank_color = CssColor(Format::RankColor(tier));
-            if (config.use_rank_icons) {
+            if (showRank && config.use_rank_icons) {
                 const int tierIndex = (settled || mmr > 0) ? TierResourceIndex(tier) : 23;
                 row.rank_icon = "res://images/Tiers/" + std::to_string(tierIndex) + ".png";
                 const int division = (settled || mmr > 0) ? DivisionLevel(tier) : 0;
@@ -197,7 +197,7 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
         return view;
     }
     view.available = true;
-    view.playlist = playlistLabel;
+    view.playlist = playlistLabel + " · " + std::to_string(progress.mmr) + " MMR";
     const auto rankName = [&](const std::string& label) { return Format::RankTier(label, config.use_roman_numerals); };
     view.rank = rankName(progress.rank);
     view.rank_color = CssColor(Format::RankColor(progress.rank));
@@ -238,12 +238,11 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
     }
     if (progress.next) {
         if (progress.toNext <= 0) {
-            view.upper = {"Rank unchanged", "You have reached the " + view.next_rank + " MMR threshold, but your reported division has not changed.", neutral};
-            view.note = progress.toNext == 0
-                            ? "At the " + view.next_rank + " MMR threshold"
-                            : std::to_string(progress.mmr - progress.next->mmr) + " MMR above the " + view.next_rank + " threshold";
+            view.upper = {"Threshold met", "Your rating reached " + std::to_string(progress.next->mmr) + " MMR. The rank source still reports " + view.rank + ".", neutral};
+            view.note = "Reported: " + view.rank + " · " + std::to_string(progress.mmr) + " MMR";
         } else {
             const auto amount = std::to_string(progress.toNext);
+            view.playlist += " · Next at " + std::to_string(progress.next->mmr);
             view.upper = {"+" + amount, "Gain " + amount + " MMR to reach " + view.next_rank + " (starts at " + std::to_string(progress.next->mmr) + " MMR).", win};
         }
     }

@@ -285,15 +285,23 @@ TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEn
     auto* lobby = dashboard->QuerySelector("[data-live-widget='lobby-ranks']");
     ASSERT_NE(roster, nullptr);
     ASSERT_NE(lobby, nullptr);
-    for (auto* widget : {roster, lobby}) {
-        auto* hint = widget->QuerySelector(".rank-source-hint");
-        ASSERT_NE(hint, nullptr);
-        EXPECT_TRUE(hint->IsVisible());
-        EXPECT_NE(hint->QuerySelector("[data-action='open-rank-settings']"), nullptr);
-    }
-    EXPECT_EQ(DirectText(roster->QuerySelector(".chip-mmr")), "-");
-    EXPECT_EQ(DirectText(roster->QuerySelector(".chip-mmr .tooltip-bubble")), "Ranks are off");
+    const auto hints = Elements(dashboard, ".rank-source-hint");
+    ASSERT_EQ(hints.size(), 1u);
+    EXPECT_TRUE(hints.front()->IsVisible(true));
+    EXPECT_NE(hints.front()->QuerySelector("[data-action='open-rank-settings']"), nullptr);
+    auto* chip = roster->QuerySelector(".chip-mmr");
+    ASSERT_NE(chip, nullptr);
+    EXPECT_FALSE(chip->IsVisible(true));
     EXPECT_EQ(DirectText(lobby->QuerySelector(".tooltip-bubble")), "");
+
+    auto lobbyOnly = config;
+    for (auto& placement : lobbyOnly.dashboard_layout.widgets)
+        if (placement.id != DashboardLayout::WidgetId::LobbyRanks) placement.enabled = false;
+    controller.Update(lobbyOnly);
+    RmlContext(controller)->Update();
+    auto* setup = dashboard->QuerySelector("[data-live-widget='lobby-ranks'] [data-action='open-rank-settings']");
+    ASSERT_NE(setup, nullptr);
+    EXPECT_TRUE(setup->IsVisible(true));
 
     config.second_monitor_mode = false;
     config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
@@ -304,13 +312,21 @@ TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEn
     ASSERT_NE(overlayHint, nullptr);
     EXPECT_TRUE(overlayHint->IsVisible());
     EXPECT_EQ(overlayHint->QuerySelector("button"), nullptr);
+    const auto overlayHints = Elements(OverlayRoot(controller), ".rank-source-hint");
+    EXPECT_EQ(std::count_if(overlayHints.begin(), overlayHints.end(), [](auto* hint) { return hint->IsVisible(true); }), 1);
+    config.overlay_layout.disabledWidgets.push_back(DashboardLayout::WidgetId::LiveRoster);
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    auto* lobbyHint = OverlayRoot(controller)->QuerySelector("[data-live-widget='lobby-ranks'] .rank-source-hint");
+    ASSERT_NE(lobbyHint, nullptr);
+    EXPECT_TRUE(lobbyHint->IsVisible(true));
 
     config.second_monitor_mode = true;
     config.enable_mmr_tracking = true;
     state->ui.showMenu = false;
     controller.Update(config);
     RmlContext(controller)->Update();
-    auto* hint = dashboard->QuerySelector("[data-live-widget='live-roster'] .rank-source-hint");
+    auto* hint = dashboard->QuerySelector(".rank-source-hint");
     ASSERT_NE(hint, nullptr);
     EXPECT_FALSE(hint->IsVisible());
     EXPECT_EQ(DirectText(dashboard->QuerySelector(".lobby-rank-cell .tooltip-bubble")), "Fetching rank...");
@@ -942,6 +958,11 @@ TEST_F(RmlUiControllerStateTest, RankProgressUpdatesThePromotionDeltaWithoutRepl
     const auto expected = RankProgress::Compute(RankTiers::RankThresholdsForPlaylist("2v2"), 1114, "Champion I Div II");
     ASSERT_GT(expected.toNext, 1);
     EXPECT_EQ(before, "+" + std::to_string(expected.toNext));
+    ASSERT_TRUE(expected.next.has_value());
+    auto* landmark = widget->QuerySelector(".rank-progress-card-head .value");
+    ASSERT_NE(landmark, nullptr);
+    EXPECT_NE(DirectText(landmark).find("1114 MMR"), std::string::npos);
+    EXPECT_NE(DirectText(landmark).find(std::to_string(expected.next->mmr)), std::string::npos);
 
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
         match.roster.at(kSelfId).playlists["2v2"] = 1115;
@@ -953,4 +974,14 @@ TEST_F(RmlUiControllerStateTest, RankProgressUpdatesThePromotionDeltaWithoutRepl
     ASSERT_EQ(widget->QuerySelector(".rank-progress"), bar);
     ASSERT_EQ(bar->QuerySelector(".rank-progress-delta.win"), delta);
     EXPECT_EQ(DirectText(delta), "+" + std::to_string(expected.toNext - 1));
+    EXPECT_NE(DirectText(landmark).find("1115 MMR"), std::string::npos);
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+        match.roster.at(kSelfId).playlists["2v2"] = expected.next->mmr + 1;
+    });
+    controller.Update(config, false);
+    context->Update();
+    EXPECT_EQ(DirectText(bar->QuerySelector(".rank-progress-delta.neutral")), "Threshold met");
+    EXPECT_NE(DirectText(bar->QuerySelector(".rank-progress-note")).find("Reported:"), std::string::npos);
+    EXPECT_EQ(bar->QuerySelector(".rank-progress-delta.win"), nullptr);
 }

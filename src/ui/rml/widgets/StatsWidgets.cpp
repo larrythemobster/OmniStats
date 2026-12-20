@@ -29,8 +29,9 @@ namespace {
     }
 
     // A metric row whose value is the live-model variable `variable`.
-    std::string BoundMetricRow(std::string_view label, std::string_view variable, std::string_view toneVariable = {}) {
-        std::string out = "<div class='metric-row'><div class='metric-label'>" + Escape(label) + "</div><div class='metric-value mono'";
+    std::string BoundMetricRow(std::string_view label, std::string_view variable, std::string_view toneVariable = {}, bool featured = false) {
+        std::string out = featured ? "<div class='metric-row session-result'>" : "<div class='metric-row'>";
+        out += "<div class='metric-label'>" + Escape(label) + "</div><div class='metric-value mono'";
         if (!toneVariable.empty()) out += ToneClasses(toneVariable, false);
         out += ">{{" + std::string(variable) + "}}</div></div>";
         return out;
@@ -55,11 +56,14 @@ namespace {
 }
 
 std::string RmlUiController::RenderLiveMatchStats() {
-    std::string out = "<div class='metric-list match-stats'>"
-                      "<div class='label' data-if='!match_stats.has_stats'>Waiting for match stats...</div>"
-                      "<div class='metric-row match-stat-header' data-if='match_stats.has_stats'>"
-                      "<div class='metric-label'>{{match_stats.has_match ? 'Performance' : 'Match highlights'}}</div>"
-                      "<div class='match-stat-value'>You</div><div class='match-stat-value'>Lobby</div></div>";
+    const bool dashboard = m_config.second_monitor_mode;
+    constexpr auto columns = "<div class='match-stat-value'>You</div><div class='match-stat-value'>Lobby</div></div>";
+    std::string out = "<div class='metric-list match-stats glance-columns'>"
+                      "<div class='label' data-if='!match_stats.has_stats'>Waiting for match stats...</div>";
+    if (dashboard) out += "<div class='match-group' data-if='match_stats.has_match'>";
+    out += "<div class='metric-row match-stat-header' data-if='match_stats.has_stats'>"
+           "<div class='metric-label'>{{match_stats.has_match ? 'Performance' : 'Match highlights'}}</div>";
+    out += columns;
     out += MatchStatRow("Goals", "goals");
     out += MatchStatRow("Shots", "shots");
     out += MatchStatRow("Saves", "saves");
@@ -67,15 +71,23 @@ std::string RmlUiController::RenderLiveMatchStats() {
     out += MatchStatRow("Demos", "demos");
     out += MatchStatRow("Times demoed", "demoed");
     out += MatchStatRow("Own goals", "own_goals", "match_stats.show_own_goals");
-    out += "<div class='stat-section-title match-stat-section' data-if='match_stats.has_match'>Match highlights</div>";
+    if (dashboard) {
+        out += "</div><div class='match-group' data-if='match_stats.has_stats'>"
+               "<div class='metric-row match-stat-header'><div class='metric-label'>Match highlights</div>";
+        out += columns;
+    } else {
+        out += "<div class='stat-section-title match-stat-section' data-if='match_stats.has_match'>Match highlights</div>";
+    }
     out += MatchStatRow("Max goal speed", "max_goal_speed");
     out += MatchStatRow("Last goal speed (session)", "last_goal_speed");
     out += MatchStatRow("Max ball speed", "max_ball_speed");
     out += MatchStatRow("Crossbars", "crossbars");
-    out += MatchStatRow("Hardest crossbar", "hardest_crossbar");
+    out += MatchStatRow(m_config.crossbar_display_mode == "speed" ? "Hardest crossbar" : "Hardest crossbar (UU/s)", "hardest_crossbar");
     out += MatchStatRow("Quickest goal", "fastest_goal");
     out += MatchStatRow("Quickest kickoff touch", "kickoff_touch");
-    return out + "</div>";
+    if (dashboard) out += "</div>";
+    out += "</div>";
+    return out;
 }
 
 bool RmlLiveModel::RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss) {
@@ -85,14 +97,13 @@ bool RmlLiveModel::RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool s
 
     StreaksStatsViewModel next;
     next.show_longest_loss = showLongestLoss;
-    const auto* stats = snapshot.accountStats.value.get();
-    const int wins = stats ? stats->currentWins : 0;
-    const int losses = stats ? stats->currentLosses : 0;
-    next.current = wins ? "+" + std::to_string(wins) : losses ? "-" + std::to_string(losses)
-                                                              : "0";
-    next.current_tone = wins ? 1 : losses ? -1
-                                          : 0;
-    if (stats) {
+    if (const auto* stats = snapshot.accountStats.value.get()) {
+        const int wins = stats->currentWins;
+        const int losses = stats->currentLosses;
+        next.current = wins ? "+" + std::to_string(wins) : losses ? "-" + std::to_string(losses)
+                                                                  : "0";
+        next.current_tone = wins ? 1 : losses ? -1
+                                              : 0;
         next.longest_win = stats->longestWins;
         if (showLongestLoss) next.longest_loss = stats->longestLosses;
     }
@@ -103,27 +114,32 @@ bool RmlLiveModel::RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool s
 }
 
 std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak) {
-    const auto& snap = m_snap;
     const auto& config = m_config;
-    const auto& stats = snap.live->sessionTotals;
-    const int mmr = static_cast<int>(std::lround(stats.totalMmrChange));
-    const std::string mmrText = stats.rating && !stats.rating->ranked.value ? "--" : (mmr >= 0 ? "+" : "") + std::to_string(mmr) + (stats.rating && stats.rating->ranked.status == SessionRating::Status::Partial ? " (partial)" : "");
-    const float gp = stats.teamGoals > 0 ? 100.0f * static_cast<float>(stats.goalParticipations) / static_cast<float>(stats.teamGoals) : 0.0f;
-
     if (compact) {
-        std::string out = "<div class='metric-list'>";
-        if (config.show_session_record) out += BoundMetricRow("Record", "session_record");
+        const bool dashboard = config.second_monitor_mode;
+        std::string out = "<div class='metric-list glance-metrics'>";
+        if (config.show_session_record) out += BoundMetricRow(dashboard ? "Record (W-L)" : "Record", "session_record", {}, dashboard);
+        const auto appendResults = [&] {
+            if (config.show_session_mmr_change) out += BoundMetricRow(dashboard ? "Ranked MMR change" : "MMR change", "session_mmr", "session_mmr_tone", dashboard);
+            if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Net wins", "session_net");
+        };
+        if (dashboard) appendResults();
         if (config.show_session_goals) out += BoundMetricRow("Goals", "session_goals");
         if (config.show_session_saves) out += BoundMetricRow("Saves", "session_saves");
         if (config.show_session_assists) out += BoundMetricRow("Assists", "session_assists");
         if (config.show_session_demos) out += BoundMetricRow("Demos", "session_demos");
-        if (config.show_session_boost) out += BoundMetricRow("Boost", "session_boost");
+        if (config.show_session_boost) out += BoundMetricRow(dashboard ? "Boost collected" : "Boost", "session_boost");
         if (config.show_session_goal_participation) out += BoundMetricRow("Goal participation", "session_goal_participation");
-        if (config.show_session_mmr_change) out += BoundMetricRow("MMR change", "session_mmr", "session_mmr_tone");
-        if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Net wins", "session_net");
+        if (!dashboard) appendResults();
         out += "</div>";
         return out;
     }
+
+    const auto& snap = m_snap;
+    const auto& stats = snap.live->sessionTotals;
+    const int mmr = static_cast<int>(std::lround(stats.totalMmrChange));
+    const std::string mmrText = stats.rating && !stats.rating->ranked.value ? "--" : (mmr >= 0 ? "+" : "") + std::to_string(mmr) + (stats.rating && stats.rating->ranked.status == SessionRating::Status::Partial ? " (partial)" : "");
+    const float gp = stats.teamGoals > 0 ? 100.0f * static_cast<float>(stats.goalParticipations) / static_cast<float>(stats.teamGoals) : 0.0f;
 
     std::vector<std::pair<std::string, std::string>> summary = {
         {"Record", FormatRecord(stats.wins, stats.losses)},
@@ -145,7 +161,7 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         {"Max ball speed", Format::PairSpeed(stats.maxBallSpeed, stats.maxBallSpeedSelf, true, " kph", config.imperial_units)},
         {"Hardest crossbar hit", config.crossbar_display_mode == "speed"
                                      ? Format::PairSpeed(stats.maxImpactForce * 0.036f, stats.maxImpactForceSelf * 0.036f, true, " kph", config.imperial_units)
-                                     : Format::PairSpeed(stats.maxImpactForce, stats.maxImpactForceSelf, true, "", false)},
+                                     : Format::PairSpeed(stats.maxImpactForce, stats.maxImpactForceSelf, true, " UU/s", false)},
         {"Fastest goal", Format::PairFastest(stats.fastestGoalTime, stats.fastestGoalTimeSelf)}};
     if (stats.ownGoals > 0) fun.push_back({"Own goals", Format::PairCount(stats.ownGoals, stats.ownGoalsSelf)});
 

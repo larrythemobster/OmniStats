@@ -39,7 +39,14 @@ bool RmlLiveModel::RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int c
                 card.playlist += "Unknown";
             else
                 card.playlist += RmlUiDetail::SanitizeRmlText(match.mode);
-            card.score = std::to_string(match.ourScore) + '-' + std::to_string(match.theirScore);
+            // The last observed score can precede a confirmed result, including a forfeit.
+            const bool scoreMatchesResult = match.win ? match.ourScore > match.theirScore : match.ourScore < match.theirScore;
+            if (!match.pendingTrackerConfirmation && !scoreMatchesResult) {
+                card.score = match.win ? "Win" : "Loss";
+            } else {
+                if (!match.pendingTrackerConfirmation) card.score = match.win ? "W " : "L ";
+                card.score += std::to_string(match.ourScore) + '-' + std::to_string(match.theirScore);
+            }
             const auto status = match.mmrStatus == HistoryRatingStatus::Legacy ? HistoryRatingStatus::Legacy : match.mmrEstimated ? HistoryRatingStatus::Estimated
                                                                                                                                   : HistoryRatingStatus::Unknown;
             auto rating = RmlUiDetail::FormatRatingCell(RmlUiDetail::RatingCellStyle::Recent,

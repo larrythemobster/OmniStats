@@ -189,7 +189,7 @@ div.value { display: block; }
     line-height: 1.35;
     white-space: nowrap;
 }
-.chip.chip-mmr { font-family: "JetBrains Mono"; font-weight: 700; }
+.chip.chip-mmr { font-family: "JetBrains Mono"; font-size: 11dp; font-weight: 700; color: #eef1f5; }
 .chip.chip-tag { max-width: 110dp; overflow: hidden; text-overflow: ellipsis; border-color: #5b080e; background-color: #44060b; color: #ffffff; }
 .player-flags {
     display: flex;
@@ -291,7 +291,7 @@ div.value { display: block; }
     white-space: nowrap;
 }
 /* Rank sits directly above the rating, both centred in the column. */
-.lobby-rank-value { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.lobby-rank-value { display: flex; flex-direction: column; align-items: center; width: 100%; font-size: 10.5dp; }
 .lobby-rank-value > div { display: block; width: 100%; text-align: center; white-space: nowrap; }
 /* Season games played trails the rating on the same line. */
 .lobby-rank-matches {
@@ -1260,12 +1260,8 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .match-data.match-even { background-color: #15151599; }
 .match-data.match-odd { background-color: #0c0c0c99; }
 .match-data:hover { background-color: #1f1f1fcc; }
-.match-win { color: #2ecc71; }
-.match-loss { color: #e74c3c; }
-/* The result color owns the entire row, including the playlist and time columns
-   that otherwise carry their own muted colors. */
-.match-win .match-mode, .match-win .match-time { color: #2ecc71; }
-.match-loss .match-mode, .match-loss .match-time { color: #e74c3c; }
+.match-win .match-score, .match-win .match-mmr { color: #2ecc71; }
+.match-loss .match-score, .match-loss .match-mmr { color: #e74c3c; }
 .previous-games-footer .loss { margin-left: 8dp; }
 .previous-games-footer {
     display: flex;
@@ -1285,6 +1281,45 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .toast { position: absolute; right: 14dp; bottom: 14dp; width: 330dp; background-color: #181818f5; border: 1dp #393939; border-radius: 7dp; padding: 9dp 11dp; }
 .toast.error { border-color: #7d3037; }
 .toast.success { border-color: #397d30; }
+
+/* Wrap within each card, including custom-width columns and enlarged card text. */
+.dashboard-widget .glance-columns, .dashboard-widget .glance-metrics {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 20dp;
+}
+.dashboard-widget .glance-columns > .team-block, .dashboard-widget .glance-columns > .match-group {
+    flex: 1 1 22em;
+    min-width: 0;
+    max-width: 34em;
+}
+.dashboard-widget .glance-columns > .match-group { margin-bottom: 5dp; }
+.dashboard-widget .glance-metrics > .metric-row {
+    flex: 1 1 16em;
+    min-width: 0;
+    max-width: 23em;
+    gap: 8dp;
+}
+.dashboard-widget .glance-metrics .metric-value { min-width: 0; }
+.dashboard-widget .glance-metrics .metric-row, .dashboard-widget .match-group .metric-row { min-height: 27dp; }
+.dashboard-widget .glance-metrics .metric-label, .dashboard-widget .match-group .metric-label,
+.dashboard-widget .match-group .match-stat-value, .dashboard-widget .chip-mmr { font-size: 13dp; }
+.dashboard-widget .glance-metrics .metric-value { font-size: 14dp; }
+.dashboard-widget .glance-metrics .session-result .metric-label { font-weight: 700; }
+.dashboard-widget .glance-metrics .session-result .metric-value { font-size: 18dp; font-weight: 700; }
+.dashboard-widget .widget-controls { gap: 10dp; }
+.dashboard-widget .gamemode-breakdown { max-width: 32em; }
+.dashboard-widget .rank-progress-card-head .value { font-size: 13dp; }
+.dashboard-widget .dashboard-widget-title { margin-bottom: 7dp; }
+.dashboard-widget .dashboard-widget-title .name { font-size: 15dp; }
+.dashboard-widget .team-block .player-name-text { font-size: 14dp; }
+.dashboard-widget .team-block .player-row { min-height: 50dp; }
+.dashboard-widget .lobby-rank-row { min-height: 34dp; margin-bottom: 0; border-radius: 0; }
+.dashboard-widget .lobby-rank-header { min-height: 24dp; }
+.dashboard-widget .lobby-rank-heading, .dashboard-widget .lobby-rank-value { font-size: 11dp; }
+.dashboard-widget .lobby-rank-value .mono { font-weight: 700; }
 
 @media (max-width: 850dp) {
     .settings-window { width: 96%; max-width: 96%; height: 94%; max-height: 94%; }
