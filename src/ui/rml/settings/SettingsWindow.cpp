@@ -281,7 +281,8 @@ void RmlUiController::RebuildSettings() {
     out << "</div></div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
         << "<div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>" << RenderReleaseBanners(m_state, m_remoteConfig.get()) << content.str() << "</div></div><div class='settings-footer'>"
         << Button("history-open", "History", "ghost") << Button("accounts-open", "Accounts", "ghost")
-        << Button("insights-open", "Insights", "ghost") << Button("help-discord", "Help on Discord", "ghost") << "<div class='grow'></div>";
+        << Button("insights-open", "Insights", "ghost") << (m_proEntryVisible ? Button("pro-open", "Pro", "ghost") : "")
+        << Button("help-discord", "Help on Discord", "ghost") << "<div class='grow'></div>";
     if (m_settingsPage == SettingsPage::Appearance || m_themeEditor.Pending())
         out << Button("theme-revert", "Revert", "ghost", !m_themeEditor.Pending())
             << Button("theme-apply", "Apply", "primary", !m_themeEditor.Pending());

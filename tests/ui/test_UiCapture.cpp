@@ -1182,6 +1182,10 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         };
         ASSERT_NE(find(".topbar-actions [data-action='pro-open']"), nullptr);
         capture("topbar");
+        click(".topbar-actions [data-action='open-settings']");
+        ASSERT_NE(find(".settings-footer [data-action='pro-open']"), nullptr);
+        click("[data-action='close-settings']");
+        ASSERT_EQ(find(".settings-footer"), nullptr);
         click("[data-action='pro-open']");
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* overview = find(".pro-overview");
