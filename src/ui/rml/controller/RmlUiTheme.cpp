@@ -424,7 +424,8 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".settings-nav button.active", "color", text);
     rule(".choice-card.selected", "border-color", accent);
     rule(".choice-card.selected, .session-row.item.selected", "background-color", accentDark);
-    rule(".session-row.item:hover, .history-row.item:hover, .accounts-row.item:hover, .people-row.item:hover", "background-color", CssColor(config.themeRowHover));
+    rule(".session-row.item:hover, .history-row.item:hover, .accounts-row.item:hover, .people-row.item:hover, .settings-page .setting-row:hover", "background-color", CssColor(config.themeRowHover));
+    rule(".settings-window button:focus, .settings-window input:focus, .settings-window select:focus", "border-color", text);
     rule("select selectbox option:checked", "background-color", accentDark);
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));
     rule(".player-row", "background-color", CssColor(m_config.themeRosterCard));
