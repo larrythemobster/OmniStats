@@ -39,7 +39,6 @@
         <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_observation == '' && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
         <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
     </div>
-    <div class="callout challenge-message" data-if="challenge_message != ''">{{challenge_message}}</div>
     <div class="coach-finding coach-challenge" data-if="pro_page != 'roadmap' && challenge_active">
         <div class="coach-headline"><span class="coach-practice-label">ACTIVE CHALLENGE</span> {{challenge.headline}}</div>
         <div class="label">{{challenge.detail}}</div>
@@ -95,6 +94,7 @@
         <div class="label roadmap-empty" data-if="roadmap_focus.size == 0 && roadmap_empty != ''">{{roadmap_empty}}</div>
     </div>
     <div data-if="pro_page == '' || pro_page == 'challenges'">
+        <div class="callout challenge-message" data-if="challenge_message != ''">{{challenge_message}}</div>
         <div class="coach-section-title challenge-past" data-if="challenge_past.size > 0">Past challenges</div>
         <div class="coach-finding" data-for="c : challenge_past">
             <div class="coach-headline"><span class="coach-status" data-class-win="c.tone > 0" data-class-loss="c.tone < 0">{{c.status}}</span> {{c.headline}}</div>

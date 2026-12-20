@@ -76,6 +76,7 @@ void RmlUiController::ApplyProResult(ProJobResult& result) {
     pro.SetDuo(result.duo, result.playlistNames);
     pro.SetWrapped(result.wrapped, result.playlistNames);
     pro.SetChallenges(result.challenge, result.pastChallenges, result.playlistNames, result.challengeMessage);
+    m_scrollToChallengeError = !result.challengeMessage.empty();
 }
 
 void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) {
@@ -223,8 +224,7 @@ void RmlUiController::RefreshPro(bool force) {
         } else if (command) {
             const auto plan = ProInputs::StartChallenge(*db, entitlement, account, command->finding, command->playlistId, command->games);
             if (!plan.challenge)
-                out->challengeMessage = plan.unavailableReason.empty() ? "Refresh your Pro status in Settings > Accounts to start a challenge."
-                                                                       : plan.unavailableReason;
+                out->challengeMessage = ProInsightsView::ChallengeUnavailable(plan, command->finding, command->playlistId);
         }
         out->challenge = ProInputs::SyncChallenge(*db, account);
         out->pastChallenges = ProInputs::PastChallenges(*db, account, 5);
