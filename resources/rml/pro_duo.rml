@@ -17,7 +17,7 @@
         <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0 && pro_party_season == ''">All time</button>
     </div>
     <div class="muted pro-empty" data-if="pro_loading && pro_mode == 'pro'">Analyzing your games...</div>
-    <div class="label party-key" data-if="pro_party_groups[0].rows.size > 0 || pro_party_groups[1].rows.size > 0">Difference compares win rates with and without this lineup in percentage points (pp). Open stats to see the 95% intervals or how many more games you need.</div>
+    <div class="label party-key" data-if="pro_party_groups[0].rows.size > 0 || pro_party_groups[1].rows.size > 0">Difference is the win rate with this lineup minus the rate without it, in percentage points (pp). Select Show stats for 95% intervals or required games.</div>
     <div data-for="group : pro_party_groups">
         <div class="party-row header party-columns" data-if="group.rows.size > 0">
             <div class="party-name">{{group.label}}</div>

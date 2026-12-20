@@ -2,37 +2,20 @@
 <head></head>
 <body>
     <div data-if="pro_page == '' || pro_page == 'coach'">
-        <div class="row gap-sm recap-stepper">
-            <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-prev-session" data-attrif-disabled="!recap_can_prev">&#x2039;</button>
+        <div class="row gap-sm recap-stepper wrap">
+            <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-next-session" data-attrif-disabled="!recap_can_next">Older</button>
             <div class="label mono" data-if="pro_mode == 'pro' && recap_can_step">{{recap_step_label}}</div>
-            <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-next-session" data-attrif-disabled="!recap_can_next">&#x203A;</button>
+            <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-prev-session" data-attrif-disabled="!recap_can_prev">Newer</button>
             <div class="label grow" data-if="pro_mode == 'pro'">{{recap_title}}</div>
             <div class="label grow" data-if="pro_mode == 'preview'">Sample session</div>
             <button class="ghost compact" data-action="pro-open-trends">Long-range trends</button>
         </div>
-        <div class="row gap-sm view-filters" data-if="coach_playlists.size > 1">
+        <div class="row gap-sm view-filters wrap" data-if="coach_playlists.size > 1">
+            <span class="label">Playlist</span>
             <button class="tab-button pill" data-for="pl : coach_playlists" data-action="coach-playlist" data-attr-data-playlist="pl.id" data-class-active="coach_playlist == pl.id">{{pl.label}}</button>
         </div>
         <div class="label trends-summary" data-if="coach_meta != '' && coach_observation == ''">{{coach_meta}}</div>
         <div class="muted pro-empty" data-if="pro_loading">Analyzing your games...</div>
-    </div>
-    <div class="callout challenge-message" data-if="challenge_message != ''">{{challenge_message}}</div>
-    <div data-if="pro_page != 'roadmap'">
-        <div class="coach-finding coach-challenge" data-if="challenge_active">
-            <div class="coach-headline"><span class="coach-practice-label">CHALLENGE</span> {{challenge.headline}}</div>
-            <div class="label">{{challenge.detail}}</div>
-            <div class="coach-progress row">
-                <div class="trend-track"><div class="trend-bar" data-style-width="challenge.width"></div></div>
-                <div class="coach-count mono">{{challenge.count}}</div>
-            </div>
-            <div class="label" data-if="challenge.progress != ''">{{challenge.progress}}</div>
-            <div class="label mono" data-if="challenge.measurements != ''">{{challenge.measurements}}</div>
-            <div class="row gap-sm coach-actions" data-if="pro_mode == 'pro'">
-                <button class="ghost compact" data-action="challenge-cancel">Cancel challenge</button>
-            </div>
-        </div>
-    </div>
-    <div data-if="pro_page == '' || pro_page == 'coach'">
         <div class="coach-finding coach-observation" data-if="coach_observation != ''">
             <div class="coach-context">{{coach_meta}}</div>
             <div class="coach-result">{{coach_observation}}</div>
@@ -54,6 +37,23 @@
             </div>
         </div>
         <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_observation == '' && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
+        <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
+    </div>
+    <div class="callout challenge-message" data-if="challenge_message != ''">{{challenge_message}}</div>
+    <div class="coach-finding coach-challenge" data-if="pro_page != 'roadmap' && challenge_active">
+        <div class="coach-headline"><span class="coach-practice-label">ACTIVE CHALLENGE</span> {{challenge.headline}}</div>
+        <div class="label">{{challenge.detail}}</div>
+        <div class="coach-progress row">
+            <div class="trend-track"><div class="trend-bar" data-style-width="challenge.width"></div></div>
+            <div class="coach-count mono">{{challenge.count}}</div>
+        </div>
+        <div class="label" data-if="challenge.progress != ''">{{challenge.progress}}</div>
+        <div class="label mono" data-if="challenge.measurements != ''">{{challenge.measurements}}</div>
+        <div class="row gap-sm coach-actions" data-if="pro_mode == 'pro'">
+            <button class="ghost compact" data-action="challenge-cancel">Cancel challenge</button>
+        </div>
+    </div>
+    <div data-if="pro_page == '' || pro_page == 'coach'">
         <div class="coach-section-title" data-if="coach_practice.size > 0">Earlier practice goals</div>
         <div class="label trends-summary" data-if="coach_practice.size > 0">Coach checks your game stats and session limits. It can't tell whether you did a drill. Changes in rates use percentage points (pp).</div>
         <div class="coach-finding" data-for="g : coach_practice">
@@ -66,14 +66,15 @@
             <div class="coach-headline"><span class="coach-status loss">{{p.status}}</span> {{p.headline}}</div>
             <div class="label">{{p.detail}}</div>
         </div>
-        <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
     </div>
     <div class="roadmap" data-if="(pro_page == '' || pro_page == 'roadmap') && pro_mode != 'hidden' && roadmap_title != ''">
         <div class="coach-section-title">{{roadmap_title}} <span class="pro-preview-label" data-if="pro_mode == 'preview' && pro_page == ''">Preview with sample data</span></div>
-        <div class="row gap-sm view-filters" data-if="pro_mode == 'pro'">
+        <div class="row gap-sm view-filters wrap" data-if="pro_mode == 'pro' && roadmap_playlists.size > 0">
+            <span class="label">Playlist</span>
             <button class="tab-button pill" data-for="pl : roadmap_playlists" data-action="roadmap-playlist" data-attr-data-playlist="pl.id" data-class-active="roadmap_playlist == pl.id">{{pl.label}}</button>
         </div>
-        <div class="row gap-sm view-filters" data-if="pro_mode == 'pro' && roadmap_targets.size > 0">
+        <div class="row gap-sm view-filters wrap" data-if="pro_mode == 'pro' && roadmap_targets.size > 0">
+            <span class="label">Target rank</span>
             <button class="tab-button pill" data-for="t : roadmap_targets" data-action="roadmap-target" data-attr-data-tier="t.id" data-class-active="roadmap_target == t.id">{{t.label}}</button>
         </div>
         <div class="label roadmap-status">{{roadmap_status}}</div>

@@ -22,15 +22,18 @@
             <div class="settings-body">
                 <div class="settings-sidebar">
                     <div class="settings-nav">
+                        <div class="settings-nav-group">Reports</div>
                         <button data-action="pro-page" data-page="overview" data-class-active="pro_page == 'overview'">Overview</button>
                         <button data-action="pro-page" data-page="weekly" data-class-active="pro_page == 'weekly'">Weekly report</button>
-                        <button data-action="pro-page" data-page="coach" data-class-active="pro_page == 'coach'">Coach</button>
-                        <button data-action="pro-page" data-page="roadmap" data-class-active="pro_page == 'roadmap'">Road to GC</button>
-                        <button data-action="pro-page" data-page="duo" data-class-active="pro_page == 'duo'">Duo chemistry</button>
-                        <button data-action="pro-page" data-page="challenges" data-class-active="pro_page == 'challenges'">Challenges</button>
-                        <button data-action="pro-page" data-page="trends" data-class-active="pro_page == 'trends'">Trends</button>
-                        <button data-action="pro-page" data-page="maps" data-class-active="pro_page == 'maps'">Field maps</button>
                         <button data-action="pro-page" data-page="season" data-class-active="pro_page == 'season'">Season Wrapped</button>
+                        <div class="settings-nav-group">Practice</div>
+                        <button data-action="pro-page" data-page="coach" data-class-active="pro_page == 'coach'">Coach</button>
+                        <button data-action="pro-page" data-page="roadmap" data-class-active="pro_page == 'roadmap'">Rank roadmap</button>
+                        <button data-action="pro-page" data-page="challenges" data-class-active="pro_page == 'challenges'">Challenges</button>
+                        <div class="settings-nav-group">Analysis</div>
+                        <button data-action="pro-page" data-page="trends" data-class-active="pro_page == 'trends'">Long-range trends</button>
+                        <button data-action="pro-page" data-page="duo" data-class-active="pro_page == 'duo'">Duos and trios</button>
+                        <button data-action="pro-page" data-page="maps" data-class-active="pro_page == 'maps'">Field maps</button>
                     </div>
                 </div>
                 <div class="view-body" id="pro-body">
@@ -107,7 +110,7 @@
                                     <div class="weekly-playlist value">{{w.playlist}}</div>
                                     <div class="weekly-period">{{w.current}}<div class="label" data-if="w.mmr != ''">{{w.mmr}}</div></div>
                                     <div class="weekly-period">{{w.previous}}<div class="label" data-if="w.previous_mmr != ''">{{w.previous_mmr}}</div></div>
-                                    <div class="weekly-delta mono" data-class-win="w.tone > 0" data-class-loss="w.tone < 0">{{w.change}}</div>
+                                    <div class="weekly-delta mono" data-class-win="w.tone > 0" data-class-loss="w.tone < 0">{{w.change != '' ? w.change : '--'}}</div>
                                 </div>
                             </div>
                             <div class="pro-summary" data-if="weekly_games > 0">
@@ -144,7 +147,7 @@
                             <template src="pro_coach" />
                         </div>
                         <div data-if="pro_page == 'duo'">
-                            <div class="settings-page-title">Duo and trio chemistry</div>
+                            <div class="settings-page-title">Duos and trios</div>
                             <template src="pro_duo" />
                         </div>
                         <div data-if="pro_page == 'trends'">
@@ -153,11 +156,11 @@
                         </div>
                         <div data-if="pro_page == 'season'">
                             <div class="settings-page-title">Season Wrapped</div>
-                            <div class="row gap-sm recap-stepper" data-if="pro_mode == 'pro' && season_available">
-                                <button class="ghost compact" data-action="season-select" data-attr-data-season="season_older" data-attrif-disabled="season_older == 0">&#x2039;</button>
-                                <button class="ghost compact" data-action="season-select" data-attr-data-season="season_newer" data-attrif-disabled="season_newer == 0">&#x203A;</button>
-                                <div class="label grow">{{season_title}} · {{season_dates}}</div>
-                                <button class="ghost compact" data-if="season_viewing_past" data-action="season-select" data-season="0">Back to current season</button>
+                            <div class="row gap-sm recap-stepper wrap" data-if="pro_mode == 'pro' && season_available">
+                                <button class="ghost compact" data-action="season-select" data-attr-data-season="season_older" data-attrif-disabled="season_older == 0">Older</button>
+                                <button class="ghost compact" data-action="season-select" data-attr-data-season="season_newer" data-attrif-disabled="season_newer == 0">Newer</button>
+                                <div class="label grow">{{season_title}} · Started {{season_start}} · {{season_dates}}</div>
+                                <button class="ghost compact" data-if="season_viewing_past" data-action="season-select" data-season="0">Current season</button>
                             </div>
                             <div class="label" data-if="pro_mode == 'pro' && !season_available">Season dates unavailable</div>
                             <div class="label" data-if="pro_mode == 'pro' && season_available && !season_has_games">No ranked games this season.</div>
