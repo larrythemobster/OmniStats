@@ -49,7 +49,7 @@ void RmlUiController::ThemeEditor::RefreshStatus() {
     };
     const ConfigData config = PreviewConfig();
     const bool pending = Pending();
-    setText("theme-draft-status", pending ? "Unapplied changes. Apply to keep them; closing Settings discards them." : "No unapplied changes.");
+    setText("theme-draft-status", pending ? "Apply to keep these colors. Closing Settings discards them." : "");
     for (const char* action : {"theme-apply", "theme-revert"}) {
         if (auto* button = m_owner.m_document->QuerySelector(std::string("[data-action='") + action + "']")) {
             if (pending || !m_invalidColors.empty())
@@ -308,6 +308,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
             } else {
                 m_deleteTheme = index;
                 m_message = "Click Delete again to remove " + m_owner.m_config.custom_themes[*index].name + ".";
+                m_owner.ShowToast(m_message);
             }
         }
     }

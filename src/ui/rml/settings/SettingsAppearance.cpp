@@ -116,7 +116,78 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         return options;
     }();
 
-    auto fontOptions = [&](const std::string& current) {
+    std::ostringstream out;
+    out << "<div class='appearance-size'>" << SectionStart("Size")
+        << SelectRow("ui_scale", "App scale", "Resizes the dashboard, overlay and settings.", scales, currentScale)
+        << SelectRow("card_text_widget", "Card to adjust", "", cards, WidgetDomId(cardTextWidget))
+        << SelectRow("widget_text_percent", "Card text size", "100% follows the app scale in both display modes.",
+                     cardTextSizes, std::to_string(config.CardTextPercent(cardTextWidget)))
+        << SectionEnd() << "</div>";
+    out << SectionStart("Theme presets") << "<div class='theme-presets'>";
+    const auto current = Themes::Read(config);
+    for (const auto& preset : Themes::Presets()) {
+        const auto& p = preset.colors;
+        out << "<button class='theme-preset" << (Themes::Equal(current, p) ? " selected" : "")
+            << "' data-action='theme-preset' data-theme-id='" << Escape(preset.id) << "'>"
+            << "<div class='theme-mini' aria-hidden='true' style='background-color:" << CssColor(p[0]) << ";color:" << CssColor(p[10]) << "'>"
+            << "<span>Aa</span><div class='theme-palette'>"
+            << "<span style='background-color:" << CssColor(p[18]) << "'></span>"
+            << "<span style='background-color:" << CssColor(p[11]) << "'></span>"
+            << "<span style='background-color:" << CssColor(p[16]) << "'></span></div></div>"
+            << "<div class='theme-preset-name'>" << Escape(preset.name) << "</div></button>";
+    }
+    out << "</div><div class='setting-row'><div class='setting-info'><div class='setting-name'>Accent color</div>"
+        << "<div class='setting-help'>Changes buttons, selections and scout tags.</div></div>"
+        << "<button class='row gap-sm theme-accent-button' data-action='edit-color' data-color-key='theme_accent' aria-label='Edit accent color'>"
+        << "<span id='theme-accent-swatch' class='color-dot' style='background-color:" << CssColor(config.themeAccent) << "'></span>"
+        << "<span>Edit color</span></button></div>";
+    if (editColorKey == "theme_accent") out << renderColorEditor("theme_accent", config.themeAccent);
+    out << "<div id='theme-draft-status' class='setting-help'>"
+        << (pending ? "Apply to keep these colors. Closing Settings discards them." : "")
+        << "</div>" << SectionEnd()
+        << "<div class='settings-disclosure appearance-options'>"
+        << Button("toggle-advanced-appearance", showAdvanced ? "Hide saved themes, colors and fonts" : "Show saved themes, colors and fonts", "ghost")
+        << "<div id='theme-validation-message' class='theme-message" << (messageError ? " error" : "") << "'>" << Escape(message) << "</div>"
+        << "<div id='theme-warnings' class='theme-warning'>";
+    for (const auto& warning : Themes::Warnings(config))
+        out << Escape(warning) << " ";
+    out << "</div></div>";
+    if (!showAdvanced) return out.str();
+
+    out << "<div id='theme-management'>" << SectionStart("Saved themes")
+        << "<div class='theme-input-row'><input type='text' class='text' data-setting='theme_name' value='" << Escape(nameDraft)
+        << "' placeholder='Theme name' aria-label='Theme name'/>" << Button("theme-save", "Save theme", "ghost")
+        << Button("theme-copy", "Copy code", "ghost") << "</div>"
+        << "<div class='theme-input-row'><input type='text' class='text mono theme-import' data-setting='theme_import' value='" << Escape(importDraft)
+        << "' placeholder='Paste theme code' aria-label='Theme code'/>" << Button("theme-import", "Import", "ghost") << "</div>"
+        << "<div class='setting-help'>Load or import a theme to preview it. Select Apply to keep it.</div>";
+    for (size_t i = 0; i < config.custom_themes.size(); ++i) {
+        out << "<div class='theme-saved-row'><span class='grow'>" << Escape(config.custom_themes[i].name)
+            << "</span><button class='ghost' data-action='theme-load' data-theme-index='" << i << "'>Load</button>"
+            << "<button class='ghost' data-action='theme-delete' data-theme-index='" << i << "'>Delete</button></div>";
+    }
+    out << ActionRow("Default colors", "Keeps your layout and saved themes.",
+                     Button("reset-theme-colors", "Reset colors", "ghost") + (canUndo ? Button("theme-undo-reset", "Undo reset", "ghost") : std::string{}))
+        << SectionEnd() << "</div>";
+
+    out << "<div id='theme-colors'>" << SectionStart("Advanced colors")
+        << "<div class='setting-help section-help'>Click a swatch or edit its hex value.</div>";
+    const std::string_view activeGroup = openGroups.empty() ? std::string_view("Surfaces") : *openGroups.begin();
+    std::set<std::string_view> renderedGroups;
+    out << "<div class='theme-group-tabs'>";
+    for (const auto& field : Themes::Fields()) {
+        if (field.linkedTo != nullptr || !renderedGroups.insert(field.group).second) continue;
+        out << "<button class='theme-group-toggle ghost" << (field.group == activeGroup ? " active" : "")
+            << "' data-action='theme-toggle-group' data-theme-group='" << Escape(field.group) << "'>"
+            << Escape(field.group) << "</button>";
+    }
+    out << "</div><div class='theme-group'>";
+    for (const auto& field : Themes::Fields()) {
+        if (field.linkedTo == nullptr && activeGroup == field.group) out << colorRow(field);
+    }
+    out << "</div>" << SectionEnd() << "</div>";
+
+    auto fontOptions = [](const std::string& current) {
         static constexpr const char* kBundled[] = {"Inter", "JetBrains Mono", "Russo One"};
         std::vector<SelectOption> options;
         options.push_back({"", "Default"});
@@ -131,85 +202,12 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         if (!currentListed) options.push_back({current, current + " (not installed)"});
         return options;
     };
-
-    std::ostringstream out;
-    out << SectionStart("Scale")
-        << SelectRow("ui_scale", "App-wide text size", "Changes text size throughout the dashboard and overlay.", scales, currentScale)
-        << SelectRow("card_text_widget", "Card", "Choose which card to adjust.", cards, WidgetDomId(cardTextWidget))
-        << SelectRow("widget_text_percent", "Card text size", "Relative to the app-wide size. Applies to this card in both display modes.",
-                     cardTextSizes, std::to_string(config.CardTextPercent(cardTextWidget)))
-        << SectionEnd();
-    out << SectionStart("Themes")
-        << "<div class='setting-help section-help'>Choose a starting point, then adjust the accent or individual colors.</div>"
-        << "<div class='theme-presets'>";
-    const auto current = Themes::Read(config);
-    for (const auto& preset : Themes::Presets()) {
-        const auto& p = preset.colors;
-        out << "<button class='theme-preset" << (Themes::Equal(current, p) ? " selected" : "")
-            << "' data-action='theme-preset' data-theme-id='" << Escape(preset.id) << "'>"
-            << "<div class='theme-mini' style='background-color:" << CssColor(p[0]) << ";color:" << CssColor(p[10]) << "'>"
-            << "<div class='theme-mini-roster' style='background-color:" << CssColor(p[4]) << "'>Player <span style='color:" << CssColor(p[11]) << "'>YOU</span></div>"
-            << "<div class='theme-mini-bottom'><span class='theme-mini-button' style='background-color:" << CssColor(p[18])
-            << ";border-color:" << CssColor(p[19]) << ";color:" << CssColor(Themes::Contrast(p[22], p[18]) >= 4.5 ? p[22] : Themes::ReadableText(p[18])) << "'>Play</span>"
-            << "<span class='theme-mini-graph' style='border-color:" << CssColor(p[17]) << ";color:" << CssColor(p[16]) << "'>&#9585;&#9586;&#9585;</span></div></div>"
-            << "<div class='theme-preset-name'>" << Escape(preset.name) << "</div></button>";
-    }
-    out << "</div><div class='setting-row'><div class='setting-info'><div class='setting-name'>Accent</div>"
-        << "<div class='setting-help'>Used for actions, selection and scout tags.</div></div>"
-        << "<button id='theme-accent-swatch' class='color-dot color-dot-button' style='background-color:" << CssColor(config.themeAccent)
-        << "' data-action='edit-color' data-color-key='theme_accent' aria-label='Edit accent color'></button></div>";
-    if (editColorKey == "theme_accent") out << renderColorEditor("theme_accent", config.themeAccent);
-    out << "<div class='theme-apply-row'><span id='theme-draft-status' class='setting-help grow'>"
-        << (pending ? "Unapplied changes. Apply to keep them; closing Settings discards them." : "No unapplied changes.")
-        << "</span></div>"
-        << "<div id='theme-validation-message' class='theme-message" << (messageError ? " error" : "") << "'>" << Escape(message) << "</div><div id='theme-warnings' class='theme-warning'>";
-    for (const auto& warning : Themes::Warnings(config))
-        out << Escape(warning) << " ";
-    out << "</div>";
-    out << ActionRow("Reset colors", "Restore the default colors without changing your layout.",
-                     Button("reset-theme-colors", "Reset colors", "ghost") + (canUndo ? Button("theme-undo-reset", "Undo reset", "ghost") : std::string{}))
-        << "<div class='theme-saved-heading'>Saved themes</div>"
-        << "<div class='theme-input-row'><input type='text' class='text' data-setting='theme_name' value='" << Escape(nameDraft)
-        << "' placeholder='Theme name'/>" << Button("theme-save", "Save", "ghost") << Button("theme-copy", "Copy current theme", "ghost") << "</div>";
-    if (config.custom_themes.empty()) out << "<div class='setting-help'>Save a theme to use it again later.</div>";
-    for (size_t i = 0; i < config.custom_themes.size(); ++i) {
-        out << "<div class='theme-saved-row'><span class='grow'>" << Escape(config.custom_themes[i].name)
-            << "</span><button class='ghost' data-action='theme-load' data-theme-index='" << i << "'>Load</button>"
-            << "<button class='ghost' data-action='theme-delete' data-theme-index='" << i << "'>Delete</button></div>";
-    }
-    out << "<div class='theme-saved-heading'>Import theme</div><div class='setting-help'>Paste a theme code. Imports are previewed until you apply them.</div>"
-        << "<div class='theme-input-row'><input type='text' class='text mono theme-import' data-setting='theme_import' value='" << Escape(importDraft)
-        << "' placeholder='Paste theme code'/>" << Button("theme-import", "Import", "ghost") << "</div>" << SectionEnd();
-    out << "<div class='settings-disclosure'>"
-        << Button("toggle-advanced-appearance", showAdvanced ? "Hide advanced colors" : "Show advanced colors", "ghost")
-        << "</div>";
-    if (showAdvanced) {
-        out << SectionStart("Advanced colors")
-            << "<div class='setting-help section-help'>Click a swatch or edit its hex value.</div>";
-        const std::string activeGroup = openGroups.empty() ? "Surfaces" : *openGroups.begin();
-        std::set<std::string> renderedGroups;
-        out << "<div class='theme-group-tabs'>";
-        for (const auto& field : Themes::Fields()) {
-            if (field.linkedTo != nullptr) continue;
-            const std::string group = field.group;
-            if (!renderedGroups.insert(group).second) continue;
-            out << "<button class='theme-group-toggle ghost" << (group == activeGroup ? " active" : "")
-                << "' data-action='theme-toggle-group' data-theme-group='" << Escape(group) << "'>"
-                << Escape(group) << "</button>";
-        }
-        out << "</div><div class='theme-group'>";
-        for (const auto& field : Themes::Fields()) {
-            if (field.linkedTo == nullptr && activeGroup == field.group) out << colorRow(field);
-        }
-        out << "</div>";
-        out << SectionEnd();
-    }
-    out << SectionStart("Fonts")
-        << ActionRow("Reset fonts", "Restore Inter, JetBrains Mono, and Russo One.", Button("reset-fonts", "Reset", "ghost"))
-        << SelectRow("font_ui", "Text", "Labels, names, and body text. Default: Inter.", fontOptions(config.font_ui), config.font_ui)
-        << SelectRow("font_mono", "Numbers", "MMR, scores, graph labels, and stat values. Default: JetBrains Mono.", fontOptions(config.font_mono), config.font_mono)
-        << SelectRow("font_display", "Titles", "Card titles, the app name, and recap headlines. Default: Russo One.", fontOptions(config.font_display), config.font_display)
-        << SectionEnd();
+    out << "<div id='appearance-fonts'>" << SectionStart("Fonts")
+        << SelectRow("font_ui", "Text", "Labels and names. Default: Inter.", fontOptions(config.font_ui), config.font_ui)
+        << SelectRow("font_mono", "Numbers", "Scores, MMR and stats. Default: JetBrains Mono.", fontOptions(config.font_mono), config.font_mono)
+        << SelectRow("font_display", "Titles", "Card titles and headlines. Default: Russo One.", fontOptions(config.font_display), config.font_display)
+        << ActionRow("Default fonts", "Restores all three fonts.", Button("reset-fonts", "Reset fonts", "ghost"))
+        << SectionEnd() << "</div>";
 
     return out.str();
 }
