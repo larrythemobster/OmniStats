@@ -5,7 +5,10 @@
 TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    Config::Update([](ConfigData& c) { c.onboarding_completed = false; }, true);
+    Config::Update([](ConfigData& c) {
+        c.onboarding_completed = false;
+        c.onboarding_layout_chosen = false;
+    });
 
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
@@ -21,6 +24,102 @@ TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
     Click(controller, buttons.front());
 
     EXPECT_TRUE(Config::Read().onboarding_completed);
+    EXPECT_TRUE(Config::Read().onboarding_checklist_pending);
+    EXPECT_FALSE(Config::Read().onboarding_layout_chosen);
+    EXPECT_FALSE(controller.WantsAttention());
+}
+
+TEST_F(RmlUiControllerStateTest, FirstMatchChecklistLinksToRepairAndCardLayouts) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.onboarding_checklist_pending = true;
+        c.onboarding_layout_chosen = false;
+        c.onboarding_connection_verified = false;
+        c.stats_api_startup_behavior = "never";
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    state->status->statsApiChecked = true;
+    state->status->statsApiResult.status = StatsApiConfig::Status::WrongPort;
+    state->status->statsApiResult.path = "C:/Rocket League/TAGame/Config/DefaultStatsAPI.ini";
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* root = SettingsRoot(controller);
+    ASSERT_NE(root, nullptr);
+    auto* checklist = root->QuerySelector(".first-match-checklist");
+    ASSERT_NE(checklist, nullptr);
+    EXPECT_NE(checklist->GetInnerRML().find("Fix the Stats API config"), std::string::npos);
+    auto* repair = checklist->QuerySelector("[data-action='settings-page'][data-page='10']");
+    ASSERT_NE(repair, nullptr);
+    Click(controller, repair);
+    EXPECT_NE(root->QuerySelector("[data-action='statsapi-fix']"), nullptr);
+    auto* display = root->QuerySelector(".settings-nav [data-page='0']");
+    ASSERT_NE(display, nullptr);
+    Click(controller, display);
+    auto* cards = root->QuerySelector(".first-match-checklist [data-action='settings-page'][data-page='6']");
+    ASSERT_NE(cards, nullptr);
+    Click(controller, cards);
+    EXPECT_NE(root->QuerySelector(".settings-page[data-page='6']"), nullptr);
+    EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_layout_chosen));
+}
+
+TEST_F(RmlUiControllerStateTest, FirstMatchChecklistTracksLiveDataAndOnlyRetiresOnASavedResult) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.onboarding_checklist_pending = true;
+        c.onboarding_layout_chosen = true;
+        c.onboarding_connection_verified = false;
+        c.account_refresh_token.clear();
+        c.optin_summaries = false;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    state->status->statsApiChecked = true;
+    state->status->statsApiResult.status = StatsApiConfig::Status::Valid;
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* root = SettingsRoot(controller);
+    ASSERT_NE(root, nullptr);
+    using Connection = StatsApiConfig::Connection;
+    const auto expectProgress = [&](Connection connection, const char* progress, const char* hint) {
+        state->status->statsApiConnection = connection;
+        controller.Update(Config::Read(), false);
+        auto* checklist = root->QuerySelector(".first-match-checklist");
+        ASSERT_NE(checklist, nullptr);
+        const auto text = checklist->GetInnerRML();
+        EXPECT_NE(text.find(progress), std::string::npos);
+        EXPECT_NE(text.find(hint), std::string::npos);
+    };
+    expectProgress(Connection::Disconnected, "3 of 5 complete", "Start Rocket League");
+    expectProgress(Connection::WaitingForData, "3 of 5 complete", "first game event");
+    expectProgress(Connection::Receiving, "4 of 5 complete", "Receiving Rocket League data");
+
+    MatchSaveSnapshot match;
+    match.arenaName = "DFH Stadium";
+    match.matchGuid = "local-game";
+    match.playlistId = 11;
+    match.myTeam = 0;
+    match.winnerTeam = 0;
+    match.validResult = true;
+    match.myPrimaryId = "Steam|local";
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0};
+    match.resultPending = true;
+    db->SaveMatch(match);
+    expectProgress(Connection::Receiving, "4 of 5 complete", "Finish a match");
+    match.resultPending = false;
+    db->SaveMatch(match);
+    controller.Update(Config::Read(), false);
+    EXPECT_EQ(root->QuerySelector(".first-match-checklist"), nullptr);
+    EXPECT_NE(root->GetInnerRML().find("First match saved"), std::string::npos);
+    EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_checklist_pending));
+    state->ui.showMenu = false;
+    controller.Update(Config::Read(), false);
     EXPECT_FALSE(controller.WantsAttention());
 }
 
@@ -285,6 +384,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_StepsTransitionAndSkip) {
 
     Config::Update([](ConfigData& c) {
         c.onboarding_completed = false;
+        c.onboarding_layout_chosen = false;
         c.account_refresh_token.clear();
         c.account_signed_in_name.clear();
         c.custom_api_key.clear();
@@ -311,6 +411,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_StepsTransitionAndSkip) {
     ASSERT_FALSE(nextButtons.empty());
     Click(controller, nextButtons.front());
     EXPECT_EQ(onboarding.Step(), 2);
+    EXPECT_TRUE(Config::Read().onboarding_layout_chosen);
 
     EXPECT_EQ(account->GetStatus().state, AccountAuthState::SignedOut);
     EXPECT_FALSE(browserOpened);

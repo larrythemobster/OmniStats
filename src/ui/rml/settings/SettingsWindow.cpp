@@ -116,6 +116,7 @@ void RmlUiController::RebuildSettings() {
     std::ostringstream content;
     switch (m_settingsPage) {
     case SettingsPage::Display:
+        if (m_state) content << m_onboarding.model.RenderChecklist(m_config, *m_state->status, static_cast<int>(SettingsPage::Cards), static_cast<int>(SettingsPage::Troubleshooting));
         content << SettingsPages::RenderGeneral(m_config)
                 << SectionStart("Startup and updates")
                 << ToggleControl("run_on_startup", "Run on Windows startup", "", m_config.run_on_startup)

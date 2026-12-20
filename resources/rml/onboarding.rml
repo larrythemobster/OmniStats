@@ -80,14 +80,14 @@
             <div class="view-body" data-if="step == 1">
                 <div class="wizard-lead">Where should OmniStats show your stats? You can switch any time from Settings or the tray icon.</div>
                 <div class="row gap-md">
-                    <div class="choice-card grow" data-action="onboarding-layout" data-mode="overlay" data-class-selected="!second_monitor">
+                    <button class="choice-card grow" data-action="onboarding-layout" data-mode="overlay" data-class-selected="!second_monitor">
                         <div class="choice-title">In-game overlay</div>
                         <div class="setting-help">Show your roster and ranks over Rocket League. Use Borderless or Windowed mode in the game.</div>
-                    </div>
-                    <div class="choice-card grow" data-action="onboarding-layout" data-mode="dashboard" data-class-selected="second_monitor">
+                    </button>
+                    <button class="choice-card grow" data-action="onboarding-layout" data-mode="dashboard" data-class-selected="second_monitor">
                         <div class="choice-title">Second-monitor dashboard</div>
                         <div class="setting-help">A normal window with every card laid out at once. Best if you have a spare screen.</div>
-                    </div>
+                    </button>
                 </div>
             </div>
 

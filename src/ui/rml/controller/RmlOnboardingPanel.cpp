@@ -30,7 +30,9 @@ void RmlUiController::ShowOnboarding() {
 void RmlUiController::FinishOnboarding() {
     if (!Config::HasCurrentConsent(Config::Read())) return;
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::OnboardingCompleted);
-    Config::Update([](ConfigData& c) {
+    const bool recorded = m_dbManager && m_dbManager->HasRecordedMatch();
+    Config::Update([recorded](ConfigData& c) {
+        if (!c.onboarding_completed) c.onboarding_checklist_pending = !recorded;
         c.onboarding_completed = true;
         c.account_link_prompt_shown = true;
     });
@@ -66,6 +68,10 @@ void RmlUiController::RefreshOnboarding() {
 
 bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Element* target) {
     if (action == "onboarding-next") {
+        if (m_onboarding.model.Step() == OnboardingView::kLayoutStep && !m_config.onboarding_layout_chosen) {
+            Config::Update([](ConfigData& c) { c.onboarding_layout_chosen = true; });
+            m_config.onboarding_layout_chosen = true;
+        }
         m_onboarding.model.SetStep(m_onboarding.model.Step() + 1);
         RefreshOnboarding();
     } else if (action == "onboarding-back") {
@@ -101,7 +107,10 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
         }
     } else if (action == "onboarding-layout") {
         const bool dashboard = Attribute(target, "data-mode") == "dashboard";
-        Config::Update([dashboard](ConfigData& c) { c.second_monitor_mode = dashboard; });
+        Config::Update([dashboard](ConfigData& c) {
+            c.second_monitor_mode = dashboard;
+            c.onboarding_layout_chosen = true;
+        });
         m_config = Config::Read();
         RefreshOnboarding();
     } else if (action == "onboarding-statsapi-check" || action == "onboarding-statsapi-fix") {

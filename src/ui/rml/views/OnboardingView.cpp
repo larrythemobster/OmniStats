@@ -85,6 +85,7 @@ bool OnboardingView::Create(Rml::Context* context) {
 void OnboardingView::Reset() {
     m_handle = {};
     m_bound = false;
+    m_showFirstMatchSaved = false;
     m_accountShowFallback = false;
 }
 
@@ -133,7 +134,7 @@ void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::Che
     Set(m_showRestartHint, statsApi.rlRunning && connection != Connection::Receiving, "show_restart_hint");
     std::string shortcuts = "OmniStats stays in the system tray. Open Settings there";
     if (config.key_menu > 0) shortcuts += " or press " + GetKeyDisplayName(config.key_menu);
-    shortcuts += ".";
+    shortcuts += ". Check your progress in Settings > Display until you save your first match.";
     if (!config.second_monitor_mode && config.key_overlay > 0)
         shortcuts += " Hold " + GetKeyDisplayName(config.key_overlay) + " in a match to see the overlay.";
     Set(m_shortcuts, std::move(shortcuts), "shortcuts");

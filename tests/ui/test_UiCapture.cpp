@@ -335,6 +335,18 @@ TEST(UiCapture, EmitGuideScreenshots) {
                 ASSERT_NE(find(control), nullptr);
                 capture(file);
             };
+            Config::Update([](ConfigData& c) {
+                c.onboarding_checklist_pending = true;
+                c.onboarding_layout_chosen = false;
+                c.onboarding_connection_verified = false;
+            },
+                           false);
+            controller.Update(Config::Read(), true);
+            ASSERT_NE(find(".first-match-checklist"), nullptr);
+            capture("first-match-checklist.png");
+            Config::Update([](ConfigData& c) { c.onboarding_checklist_pending = false; }, false);
+            controller.Update(Config::Read(), true);
+            settings(0, "[data-setting='display_mode']", "settings-essentials.png");
             settings(10, "[data-setting='stats_api_startup_behavior']", "stats-api-settings.png");
             settings(5, "[data-setting='optin_summaries']", "privacy-settings.png");
             settings(8, "[data-setting='graph_default_lifetime']", "rank-settings.png");

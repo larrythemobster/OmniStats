@@ -1656,8 +1656,13 @@ body.view-document { pointer-events: none; }
 .status-card.bad .status-dot { background-color: #ff3030; }
 .status-path { display: block; margin-top: 8dp; font-size: 11dp; color: #7f8897; }
 
+.first-match-checklist .setting-row { min-height: 27dp; padding: 3dp 0; }
+.first-match-checklist .step-state { width: 56dp; flex-shrink: 0; font-size: 11dp; font-weight: 600; }
+.first-match-checklist button:focus, button.choice-card:focus { border-color: #eef1f5; }
 .choice-card {
     display: block;
+    white-space: normal;
+    text-align: left;
     flex-basis: 0;
     min-width: 0;
     min-height: 125dp;

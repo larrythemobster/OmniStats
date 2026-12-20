@@ -14,9 +14,12 @@ namespace Rml {
     class Context;
 }
 
+struct UiStatus;
+
 class OnboardingView {
   public:
     static int StepCount();
+    static constexpr int kLayoutStep = 1;
     static constexpr int kRanksStep = 2;
     static constexpr int kAccountStep = 4;
 
@@ -31,6 +34,11 @@ class OnboardingView {
     void Refresh(const ConfigData& config, const StatsApiConfig::CheckResult& statsApi, bool statsApiChecked,
                  StatsApiConfig::Connection connection, bool accountDetected, const AccountStatusSnapshot& account = {});
 
+    std::string RenderChecklist(const ConfigData& config, const UiStatus& status, int cardsPage, int troubleshootingPage) const;
+    void ShowFirstMatchSaved(bool show) {
+        m_showFirstMatchSaved = show;
+    }
+
     void ToggleFallback();
     void SetShowFallback(bool show);
     bool ShowFallback() const {
@@ -43,6 +51,7 @@ class OnboardingView {
 
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
+    bool m_showFirstMatchSaved = false;
 
     int m_step = 0;
     Rml::String m_stepTitle;
