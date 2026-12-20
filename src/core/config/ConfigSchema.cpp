@@ -544,6 +544,12 @@ namespace ConfigSchema {
     void Decode(const nlohmann::json& json, ConfigData& config, SecretStore& secrets, bool& needsSave, bool& needsLegacyMigration) {
         for (const auto& field : GetFieldDescriptors())
             field.load(json, config, secrets, needsSave, needsLegacyMigration);
+        // Older clients analyzed saved replays whenever either automation was enabled.
+        if (!json.contains("analyze_saved_replays") &&
+            (config.auto_save_replays || (config.auto_upload_replays && config.ballchasing_upload_notice_accepted))) {
+            config.analyze_saved_replays = true;
+            needsSave = true;
+        }
     }
 
     nlohmann::json Encode(const ConfigData& config, SecretStore& secrets) {

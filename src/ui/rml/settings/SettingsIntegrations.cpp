@@ -155,17 +155,25 @@ std::string SettingsPages::RenderReplays(
     const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget) {
     const std::string tokenToUse = pendingToken.empty() && !config.ballchasing_token.empty() ? config.ballchasing_token : pendingToken;
     std::ostringstream out;
+    out << SectionStart("Local analysis")
+        << ToggleControl("analyze_saved_replays", "Analyze saved replays",
+                         "Read existing and new Rocket League replays on this PC to add boost pickups and positioning to tracked matches. No uploads or automatic key presses required.",
+                         config.analyze_saved_replays)
+        << SectionEnd();
     out << SectionStart("Ballchasing uploads")
         << "<div class='setting-help section-help'>Upload saved replay files to your Ballchasing account. Get an API token from ballchasing.com.</div>"
         << "<div class='setting-row'><div class='setting-info'><div class='setting-name'>API token</div></div><div class='row gap-sm'><input type='" << (showToken ? "text" : "password") << "' class='text' data-setting='ballchasing_token' value='" << Escape(tokenToUse) << "'/><button class='ghost' data-action='toggle-token'>" << (showToken ? "Hide" : "Show") << "</button></div></div>";
-    if (config.auto_upload_replays && config.ballchasing_token.empty()) {
+    const bool uploading = config.auto_upload_replays && config.ballchasing_upload_notice_accepted;
+    if (config.auto_upload_replays && !config.ballchasing_upload_notice_accepted) {
+        out << "<div class='setting-help loss'>Uploads are paused. Turn on auto-upload to review the replay privacy notice.</div>";
+    } else if (uploading && config.ballchasing_token.empty()) {
         out << "<div class='setting-help loss'>Add an API token to start uploading replays.</div>";
-    } else if (config.auto_upload_replays && state && state->status->ballchasingTokenRejected.load()) {
+    } else if (uploading && state && state->status->ballchasingTokenRejected.load()) {
         out << "<div class='setting-help loss'>Ballchasing rejected this token. Uploads are paused until you enter a valid one.</div>";
     }
 
-    out << ToggleControl("auto_upload_replays", "Auto-upload new replays", "Sends each saved replay to Ballchasing.", config.auto_upload_replays);
-    if (config.auto_upload_replays) {
+    out << ToggleControl("auto_upload_replays", "Auto-upload new replays", "Sends new replays to Ballchasing. Filters wait for a verified match in your history.", uploading);
+    if (uploading) {
         out << SelectRow("ballchasing_visibility", "Upload visibility", "", {{"private", "Private"}, {"unlisted", "Unlisted"}, {"public", "Public"}}, config.ballchasing_visibility)
             << ToggleControl("ballchasing_filter_ranked_only", "Ranked matches only", "", config.ballchasing_filter_ranked_only)
             << ToggleControl("ballchasing_filter_wins_only", "Wins only", "", config.ballchasing_filter_wins_only);

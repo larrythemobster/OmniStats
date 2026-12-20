@@ -673,10 +673,10 @@ int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
     }
 }
 
-std::vector<ReplayAnalysisTarget> DatabaseManager::ListReplaysNeedingAnalysis(int version, int limit) {
+std::vector<ReplayAnalysisTarget> DatabaseManager::ListReplaysNeedingAnalysis(int version, int limit, int64_t beforeId) {
     auto read = ReadConnection();
     try {
-        return repository::ReplayRepository::ListReplaysNeedingAnalysis(read.Get(), version, limit);
+        return repository::ReplayRepository::ListReplaysNeedingAnalysis(read.Get(), version, limit, beforeId);
     } catch (const std::exception& e) {
         std::cerr << "[Database] Failed to list replays for analysis: " << e.what() << "\n";
         return {};
@@ -764,9 +764,16 @@ void DatabaseManager::AsyncRetryFailedReplayUploads() {
     }
 }
 
-bool DatabaseManager::QueryMatchReplayInfo(const std::string& matchGuid, bool& outFound, bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId) {
+std::optional<ReplayMatchInfo> DatabaseManager::QueryMatchReplayInfo(const std::string& matchGuid) {
     auto read = ReadConnection();
-    return repository::ReplayRepository::QueryMatchReplayInfo(read.Get(), matchGuid, outFound, outRanked, outWin, outResultPending, outPlaylistId);
+    return repository::ReplayRepository::QueryMatchReplayInfo(read.Get(), matchGuid);
+}
+
+bool DatabaseManager::SetReplayMatchGuid(int64_t id, const std::string& matchGuid) {
+    auto lock = LockWriter();
+    if (!repository::ReplayRepository::SetReplayMatchGuid(m_db, id, matchGuid)) return false;
+    m_matchDetail.InvalidateAll();
+    return true;
 }
 
 TrackedAccountInsertResult DatabaseManager::RegisterTrackedAccount(const TrackedAccounts::AccountRecord& record) {

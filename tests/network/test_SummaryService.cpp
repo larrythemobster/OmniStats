@@ -9,6 +9,7 @@
 #include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/SummaryService.hpp"
 
+#include <algorithm>
 #include <ctime>
 #include <filesystem>
 #include <vector>
@@ -304,7 +305,7 @@ namespace {
         RestoreConfig restore;
         FakeServer server;
         OptIn(true);
-        Config::Update([](ConfigData& c) { c.auto_save_replays = true; }, false);
+        Config::Update([](ConfigData& c) { c.analyze_saved_replays = c.auto_save_replays = true; }, false);
         const auto store = TempStore("replay-ready.json");
         DatabaseManager db;
         ASSERT_TRUE(db.Initialize(":memory:"));
@@ -353,7 +354,10 @@ namespace {
         RestoreConfig restore;
         FakeServer server;
         OptIn(true);
-        Config::Update([](ConfigData& c) { c.auto_upload_replays = true; }, false);
+        Config::Update([](ConfigData& c) {
+            c.analyze_saved_replays = c.auto_upload_replays = c.ballchasing_upload_notice_accepted = true;
+        },
+                       false);
         SummaryService service(TempStore("replay-timeout.json"), nullptr, nullptr, nullptr);
         service.SetClockForTesting([] { return kNow; });
         service.OnMatchSaved(EstimatedMatch("waiting"));
@@ -380,6 +384,32 @@ namespace {
         EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 2u);
     }
 
+    TEST(SummaryServiceTest, LocalOnlyAnalysisDoesNotAddReplayDataToPendingSummaries) {
+        RestoreConfig restore;
+        FakeServer server;
+        OptIn(true);
+        Config::Update([](ConfigData& c) {
+            c.auto_save_replays = c.auto_upload_replays = false;
+            c.analyze_saved_replays = true;
+        },
+                       false);
+        SummaryService service(TempStore("local-replay.json"), nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(EstimatedMatch("local"));
+        const auto measured = Match("local");
+        service.OnReplayAnalyzed("local", &*measured.analytics->players.front().car);
+        service.TickForTesting(kNow);
+        ASSERT_EQ(server.Count(OmniNet::Op::Summaries), 1u);
+        const auto upload = std::find_if(server.requests.begin(), server.requests.end(),
+                                         [](const auto& r) { return r.op == OmniNet::Op::Summaries; });
+        ASSERT_NE(upload, server.requests.end());
+        const auto batch = nlohmann::json::parse(upload->payload).at("matches");
+        ASSERT_EQ(batch.size(), 1u);
+        EXPECT_EQ(batch[0].at("mid"), MatchSummary::MatchId("local"));
+        EXPECT_FALSE(batch[0].contains("big_pads"));
+        EXPECT_FALSE(batch[0].contains("small_pads"));
+    }
+
     TEST(SummaryServiceTest, NoReplayOrNoTelemetryUploadsImmediatelyWithoutPads) {
         RestoreConfig restore;
         FakeServer server;
@@ -388,7 +418,7 @@ namespace {
         SummaryService service(TempStore("no-replay.json"), nullptr, nullptr, nullptr);
         service.SetClockForTesting([] { return kNow; });
         service.OnMatchSaved(EstimatedMatch("live-only"));
-        Config::Update([](ConfigData& c) { c.auto_save_replays = true; }, false);
+        Config::Update([](ConfigData& c) { c.analyze_saved_replays = c.auto_save_replays = true; }, false);
         service.OnMatchSaved(Match("no-car", 11, false));
         service.OnMatchSaved(EstimatedMatch("unmatched"));
         service.OnReplayAnalyzed("unmatched", nullptr);

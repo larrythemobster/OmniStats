@@ -24,10 +24,10 @@ namespace database::repository {
         static std::optional<ReplayUploadRecord> GetReplayUploadByPath(sqlite::Connection& db, const std::string& filePath);
         static ReplayUploadStatus GetReplayUploadStatus(sqlite::Connection& db);
         static bool RetryFailedReplayUploads(sqlite::Connection& db);
-        static bool QueryMatchReplayInfo(sqlite::Connection& db, const std::string& matchGuid, bool& outFound,
-                                         bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId);
+        static std::optional<ReplayMatchInfo> QueryMatchReplayInfo(sqlite::Connection& db, const std::string& matchGuid);
+        static bool SetReplayMatchGuid(sqlite::Connection& db, int64_t id, const std::string& matchGuid);
         // Newest first.
-        static std::vector<ReplayAnalysisTarget> ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit);
+        static std::vector<ReplayAnalysisTarget> ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit, int64_t beforeId);
         static bool MarkReplayAnalyzed(sqlite::Connection& db, int64_t id, int version, const std::string& matchGuid);
         static bool HasMatchAnalytics(sqlite::Connection& db, const std::string& matchGuid);
     };

@@ -71,6 +71,7 @@ class ReplayUploader {
     void SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey);
     void ProcessPendingUploadsForTests(Http::IHttpClient& client);
     void AnalyzeSavedReplaysForTests();
+    void SetReplayDirectoryForTests(const std::string& directory);
     void SetScanForTests(std::function<bool()> gameRunning, std::function<void(bool)> scan,
                          std::chrono::milliseconds scanInterval);
 

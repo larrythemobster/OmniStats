@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <string_view>
 
 namespace Http::Detail {
@@ -21,7 +22,8 @@ namespace Http::Detail {
         decltype(&curl_mime_init) mimeInit = nullptr;
         decltype(&curl_mime_addpart) mimeAddPart = nullptr;
         decltype(&curl_mime_name) mimeName = nullptr;
-        decltype(&curl_mime_filedata) mimeFileData = nullptr;
+        decltype(&curl_mime_filename) mimeFilename = nullptr;
+        decltype(&curl_mime_data_cb) mimeDataCallback = nullptr;
         decltype(&curl_mime_free) mimeFree = nullptr;
         decltype(&curl_easy_strerror) strerror = nullptr;
     };
@@ -81,15 +83,26 @@ namespace Http::Detail {
         }
         return 0;
     }
+    inline size_t ReadMultipartFile(char* buffer, size_t size, size_t count, void* context) {
+        auto& bytes = *static_cast<std::span<const unsigned char>*>(context);
+        const size_t n = (std::min)(bytes.size(), size * count);
+        if (n) {
+            std::memcpy(buffer, bytes.data(), n);
+            bytes = bytes.subspan(n);
+        }
+        return n;
+    }
+
     inline HttpResponse ExecuteCurl(const HttpRequest& request, const CurlOperations& ops) {
         HttpResponse response;
-        const bool multipart = request.multipartFile;
+        auto file = request.multipartFile;
+        const bool multipart = !file.empty();
         if (multipart && !ops.mimeInit) {
             response.transportError = -1;
             response.errorMessage = "Multipart uploads are unavailable";
             return response;
         }
-        if (!ops.dynamic && !multipart && request.shouldAbort && request.shouldAbort()) {
+        if (!ops.dynamic && request.shouldAbort && request.shouldAbort()) {
             response.cancelled = true;
             return response;
         }
@@ -160,15 +173,15 @@ namespace Http::Detail {
         if (multipart && ops.mimeInit) {
             mime = ops.mimeInit(handle);
             curl_mimepart* part = mime ? ops.mimeAddPart(mime) : nullptr;
-            if (!part || !headers) {
+            if (!part || !headers || ops.mimeName(part, "file") != CURLE_OK ||
+                ops.mimeFilename(part, request.multipartFileName.c_str()) != CURLE_OK ||
+                ops.mimeDataCallback(part, static_cast<curl_off_t>(file.size()), ReadMultipartFile, nullptr, nullptr, &file) != CURLE_OK) {
                 if (mime) ops.mimeFree(mime);
                 if (headers) ops.freeHeaders(headers);
                 ops.cleanup(handle);
                 response.transportError = -1;
                 return response;
             }
-            ops.mimeName(part, "file");
-            ops.mimeFileData(part, request.multipartFilePath.c_str());
             ops.setopt(handle, CURLOPT_MIMEPOST, mime);
         }
         if (headers) ops.setopt(handle, CURLOPT_HTTPHEADER, headers);

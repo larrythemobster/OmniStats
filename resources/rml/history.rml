@@ -433,6 +433,10 @@
                                 </div>
                             </div>
 
+                            <div class="row gap-sm" data-if="!detail_loading && has_car_telemetry && !boost_map_has_data">
+                                <span class="label grow">For a boost map, save this match's replay and turn on Analyze saved replays.</span>
+                                <button class="ghost compact" data-action="open-replay-settings">Replay settings</button>
+                            </div>
                             <div data-if="boost_map_has_data">
                                 <div class="stat-section-title" style="margin-top:16dp;">YOUR BOOST MAP</div>
                                 <div class="pitch-outer">

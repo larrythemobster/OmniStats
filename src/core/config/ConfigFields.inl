@@ -123,6 +123,7 @@ CONFIG_FIELD(std::string, ballchasing_visibility, "unlisted", Control, {}, IsVal
 CONFIG_FIELD(bool, ballchasing_filter_ranked_only, false, Control)
 CONFIG_FIELD(bool, ballchasing_filter_wins_only, false, Control)
 
+CONFIG_FIELD(bool, analyze_saved_replays, false, Control)
 CONFIG_FIELD(bool, auto_save_replays, false, Control)
 CONFIG_FIELD(int, key_save_replay, VK_BACK, Stored)
 

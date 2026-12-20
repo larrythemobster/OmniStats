@@ -173,7 +173,7 @@ class DatabaseManager {
 
     // Stores replay pad counts and the pad map in the saved match. Returns how many players changed.
     int ApplyReplayBoost(const ReplayBoostReport& report);
-    std::vector<ReplayAnalysisTarget> ListReplaysNeedingAnalysis(int version, int limit);
+    std::vector<ReplayAnalysisTarget> ListReplaysNeedingAnalysis(int version, int limit, int64_t beforeId = 0);
     bool MarkReplayAnalyzed(int64_t id, int version, const std::string& matchGuid);
     bool HasMatchAnalytics(const std::string& matchGuid);
     bool RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid = "",
@@ -186,7 +186,8 @@ class DatabaseManager {
     std::optional<ReplayUploadRecord> GetReplayUploadByPath(const std::string& filePath);
     ReplayUploadStatus GetReplayUploadStatus();
     void AsyncRetryFailedReplayUploads();
-    bool QueryMatchReplayInfo(const std::string& matchGuid, bool& outFound, bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId);
+    std::optional<ReplayMatchInfo> QueryMatchReplayInfo(const std::string& matchGuid);
+    bool SetReplayMatchGuid(int64_t id, const std::string& matchGuid);
 
     TrackedAccountInsertResult RegisterTrackedAccount(const TrackedAccounts::AccountRecord& record);
     std::vector<TrackedAccounts::AccountRecord> ListTrackedAccounts();

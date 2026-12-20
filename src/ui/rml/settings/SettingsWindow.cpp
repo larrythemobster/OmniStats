@@ -248,7 +248,7 @@ void RmlUiController::RebuildSettings() {
         {SettingsPage::Reminders, "Gameplay", "season tournament reminders reward countdown region schedule sound"},
         {SettingsPage::Accounts, "Services", "account identity sign in login epic steam tracker live ranks discord devices rocket league camera preset settings import export"},
         {SettingsPage::Streaming, "Services", "obs browser source streaming broadcast twitch youtube lan dual pc overlay"},
-        {SettingsPage::Replays, "Services", "replay saving ballchasing upload api token visibility ranked wins queue save key"},
+        {SettingsPage::Replays, "Services", "replay saving ballchasing upload api token visibility ranked wins queue save key local analysis analyze boost pads positioning field maps"},
         {SettingsPage::DataSupport, "Advanced", "privacy diagnostics crash reports history database local data folder import export merge delete"},
         {SettingsPage::Troubleshooting, "Advanced", "stats api connection port path ini repair debug logs diagnostics support bundle"},
     };

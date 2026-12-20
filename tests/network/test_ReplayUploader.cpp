@@ -4,6 +4,8 @@
 #include "network/api/ReplayUploader.hpp"
 #include "ui/UiState.hpp"
 #include "core/config/Config.hpp"
+#include "core/config/ConfigSchema.hpp"
+#include "core/config/SecretStore.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/http/IHttpClient.hpp"
@@ -13,8 +15,37 @@
 #include <condition_variable>
 #include <fstream>
 #include <memory>
+#include <nlohmann/json.hpp>
 
 namespace {
+    // A Rocket League replay header and ten empty body sections, with no network frames.
+    void WriteReplay(const std::filesystem::path& path, std::string_view guid) {
+        std::string data;
+        const auto word = [&](uint32_t n) { data.append(reinterpret_cast<const char*>(&n), sizeof(n)); };
+        const auto text = [&](std::string_view value) {
+            word(static_cast<uint32_t>(value.size() + 1));
+            data.append(value);
+            data.push_back('\0');
+        };
+        word(865);
+        word(17);
+        text("TAGame.Replay_Soccar_TA");
+        text("MatchGUID");
+        text("StrProperty");
+        word(static_cast<uint32_t>(guid.size() + 5));
+        word(0);
+        text(guid);
+        text("None");
+        const uint32_t headerSize = static_cast<uint32_t>(data.size());
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(&headerSize), sizeof(headerSize));
+        out << std::string(4, '\0') << data;
+        data.clear();
+        word(40);
+        out << data << std::string(44, '\0');
+        ASSERT_TRUE(out);
+    }
+
     struct RestoreConfig {
         ConfigData original = Config::Read();
         ~RestoreConfig() {
@@ -38,11 +69,37 @@ class ReplayUploaderTestAccess {
         uploader.AnalyzeSavedReplaysForTests();
     }
 
+    static void SetDirectory(ReplayUploader& uploader, const TempDirectory& dir) {
+        uploader.SetReplayDirectoryForTests(dir.path.string());
+    }
+
     static void SetScan(ReplayUploader& uploader, std::function<bool()> gameRunning,
                         std::function<void(bool)> scan, std::chrono::milliseconds interval) {
         uploader.SetScanForTests(std::move(gameRunning), std::move(scan), interval);
     }
 };
+
+TEST(ReplayUploaderTest, LocalAnalysisIsIndependentAndPreservesExistingPreferences) {
+    SecretStore secrets;
+    const auto decode = [&](const nlohmann::json& json) {
+        ConfigData config;
+        bool save = false, migrate = false;
+        ConfigSchema::Decode(json, config, secrets, save, migrate);
+        return config;
+    };
+    auto local = decode(nlohmann::json::object());
+    EXPECT_FALSE(local.analyze_saved_replays);
+    ASSERT_TRUE(Config::ApplyControl(local, "analyze_saved_replays", "", true));
+    const auto saved = decode(ConfigSchema::Encode(local, secrets));
+    EXPECT_TRUE(saved.analyze_saved_replays);
+    EXPECT_FALSE(saved.auto_save_replays);
+    EXPECT_FALSE(saved.auto_upload_replays);
+    EXPECT_FALSE(saved.ballchasing_upload_notice_accepted);
+    EXPECT_TRUE(decode({{"auto_save_replays", true}}).analyze_saved_replays);
+    EXPECT_TRUE(decode({{"auto_upload_replays", true}, {"ballchasing_upload_notice_accepted", true}}).analyze_saved_replays);
+    EXPECT_FALSE(decode({{"auto_upload_replays", true}, {"ballchasing_upload_notice_accepted", false}}).analyze_saved_replays);
+    EXPECT_FALSE(decode({{"auto_save_replays", true}, {"analyze_saved_replays", false}}).analyze_saved_replays);
+}
 
 TEST(ReplayUploaderTest, Lifecycle) {
     auto state = std::make_shared<UiState>();
@@ -122,6 +179,9 @@ namespace {
             ASSERT_TRUE(db->Initialize(":memory:"));
             Config::Update([](ConfigData& conf) {
                 conf.auto_upload_replays = true;
+                conf.ballchasing_upload_notice_accepted = true;
+                conf.auto_save_replays = false;
+                conf.analyze_saved_replays = false;
                 conf.ballchasing_token = "test-token";
                 conf.ballchasing_filter_ranked_only = false;
                 conf.ballchasing_filter_wins_only = false;
@@ -133,10 +193,33 @@ namespace {
             Config::Update([this](ConfigData& conf) { conf = original; }, false);
         }
 
-        std::string QueueReplay(const std::filesystem::path& relativePath) {
+        std::string QueueReplay(const std::filesystem::path& relativePath, const std::string& attributed = "") {
             auto path = (dir.path / relativePath).string();
-            EXPECT_TRUE(db->RecordDiscoveredReplay(path, relativePath.filename().string(), "", "pending", ""));
+            EXPECT_TRUE(db->RecordDiscoveredReplay(path, relativePath.filename().string(), attributed, "pending", ""));
             return path;
+        }
+
+        void SaveMatch(const std::string& guid, bool won, int playlist = 11) {
+            MatchSaveSnapshot match;
+            match.arenaName = "Mannfield";
+            match.matchGuid = guid;
+            match.playlistId = playlist;
+            match.myTeam = 0;
+            match.winnerTeam = won ? 0 : 1;
+            match.validResult = true;
+            match.score[match.winnerTeam] = 2;
+            match.myPrimaryId = "Epic|local|0";
+            match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Me", .team = 0};
+            db->SaveMatch(match);
+        }
+
+        void MakeDue(const std::string& path) {
+            const auto rec = db->GetReplayUploadByPath(path);
+            ASSERT_TRUE(rec);
+            ASSERT_EQ(rec->state, "pending");
+            EXPECT_EQ(rec->attempts, 0);
+            EXPECT_GT(rec->nextAttemptAt, 0);
+            ASSERT_TRUE(db->UpdateReplayUploadState(rec->id, "pending", 0, 0, 0, ""));
         }
 
         struct TestClient : Http::IHttpClient {
@@ -144,13 +227,22 @@ namespace {
                 return true;
             }
             Http::HttpResponse Request(const Http::HttpRequest& request) override {
-                uploadedPaths.push_back(request.multipartFilePath);
+                std::string error;
+                const auto guid = ReadReplayMatchGuid(request.multipartFile, error);
+                EXPECT_TRUE(guid) << error;
+                uploadedGuids.push_back(guid.value_or(""));
+                if (onUpload) onUpload(request);
                 Http::HttpResponse response;
+                if (request.shouldAbort()) {
+                    response.cancelled = true;
+                    return response;
+                }
                 response.statusCode = 201;
                 response.body = R"({"id":"uploaded-replay"})";
                 return response;
             }
-            std::vector<std::string> uploadedPaths;
+            std::vector<std::string> uploadedGuids;
+            std::function<void(const Http::HttpRequest&)> onUpload;
         };
 
         TempDirectory dir;
@@ -160,16 +252,162 @@ namespace {
     };
 }
 
+TEST_F(ReplayUploadQueueTest, WinsOnlyUsesFileInsteadOfExpectedSaveAndLinksManualReplay) {
+    Config::Update([](ConfigData& c) { c.ballchasing_filter_wins_only = true; }, false);
+    SaveMatch("WIN", true);
+    SaveMatch("LOSS", false);
+    const auto wrong = QueueReplay("unrelated.replay", "WIN");
+    const auto manual = QueueReplay("manual.replay");
+    WriteReplay(wrong, "loss");
+    WriteReplay(manual, "win");
+    auto status = std::make_shared<UiStatus>();
+    ReplayUploader uploader(nullptr, status, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"win"});
+    EXPECT_EQ(db->GetReplayUploadByPath(wrong)->state, "skipped");
+    EXPECT_EQ(db->GetReplayUploadByPath(wrong)->matchGuid, "LOSS");
+    EXPECT_EQ(db->GetReplayUploadByPath(manual)->state, "done");
+    EXPECT_EQ(db->GetReplayUploadByPath(manual)->matchGuid, "WIN");
+    EXPECT_EQ(status->lastBallchasingMatchGuid, "WIN");
+    EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 2u);
+}
+
+TEST_F(ReplayUploadQueueTest, RankedOnlyRejectsCasualReplayEvenWhenQueuePointsAtRankedMatch) {
+    Config::Update([](ConfigData& c) { c.ballchasing_filter_ranked_only = true; }, false);
+    SaveMatch("ranked", true);
+    SaveMatch("casual", true, 2);
+    const auto casual = QueueReplay("casual.replay", "ranked");
+    WriteReplay(casual, "casual");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_TRUE(client.uploadedGuids.empty());
+    EXPECT_EQ(db->GetReplayUploadByPath(casual)->state, "skipped");
+    EXPECT_EQ(db->GetReplayUploadByPath(casual)->matchGuid, "casual");
+}
+
+TEST_F(ReplayUploadQueueTest, UnresolvedFilesYieldToLaterBatchesAndRetryWithoutSpendingAttempts) {
+    Config::Update([](ConfigData& c) { c.ballchasing_filter_ranked_only = true; }, false);
+    SaveMatch("ranked", true);
+    const auto partial = QueueReplay("partial.replay", "ranked");
+    ASSERT_TRUE(std::ofstream(partial) << "partial header");
+    const auto manual = QueueReplay("no-id.replay", "ranked");
+    WriteReplay(manual, "");
+    std::vector<std::string> waiting;
+    for (int i = 0; i < 3; ++i) {
+        waiting.push_back(QueueReplay(std::to_string(i) + ".replay"));
+        WriteReplay(waiting.back(), "later" + std::to_string(i));
+    }
+    WriteReplay(QueueReplay("ready.replay"), "ranked");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_TRUE(client.uploadedGuids.empty());
+    EXPECT_EQ(db->GetReplayUploadStatus().retrying, 5);
+    EXPECT_TRUE(db->GetReplayUploadByPath(manual)->matchGuid.empty());
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"ranked"});
+    SaveMatch("later1", false);
+    WriteReplay(partial, "ranked");
+    MakeDue(waiting[1]);
+    MakeDue(partial);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, (std::vector<std::string>{"ranked", "ranked", "later1"}));
+}
+
+TEST_F(ReplayUploadQueueTest, UploadConsentAndChangesAreEnforcedForEachRequest) {
+    Config::Update([](ConfigData& c) { c.ballchasing_upload_notice_accepted = false; }, false);
+    const auto first = QueueReplay("one.replay");
+    WriteReplay(first, "one");
+    const auto second = QueueReplay("two.replay");
+    WriteReplay(second, "two");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_TRUE(client.uploadedGuids.empty());
+    Config::Update([](ConfigData& c) { c.ballchasing_upload_notice_accepted = true; }, false);
+    client.onUpload = [](const Http::HttpRequest& request) {
+        EXPECT_FALSE(request.shouldAbort());
+        Config::Update([](ConfigData& c) { c.auto_upload_replays = false; }, false);
+        EXPECT_TRUE(request.shouldAbort());
+    };
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"one"});
+    EXPECT_EQ(db->GetReplayUploadByPath(first)->state, "pending");
+    EXPECT_EQ(db->GetReplayUploadByPath(first)->attempts, 0);
+    EXPECT_EQ(db->GetReplayUploadByPath(second)->state, "pending");
+}
+
+TEST_F(ReplayUploadQueueTest, LocalOnlyFindsExistingReplaysWithoutRunningGameOrQueuingAnUpload) {
+    using namespace std::chrono_literals;
+    Config::Update([](ConfigData& c) {
+        c.auto_upload_replays = false;
+        c.analyze_saved_replays = true;
+    },
+                   false);
+    const auto replay = dir.path / "manual.replay";
+    WriteReplay(replay, "manual");
+    std::filesystem::last_write_time(replay, std::filesystem::file_time_type::clock::now() - 1h);
+    std::mutex mutex;
+    std::condition_variable cv;
+    int checks = 0;
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::SetScan(uploader, [&] {
+        std::lock_guard lock(mutex);
+        ++checks;
+        cv.notify_all();
+        return false; }, {}, 10ms);
+    uploader.Start();
+    {
+        std::unique_lock lock(mutex);
+        ASSERT_TRUE(cv.wait_for(lock, 2s, [&] { return checks >= 2; }));
+    }
+    uploader.Stop();
+    const auto record = db->GetReplayUploadByPath(replay.string());
+    ASSERT_TRUE(record);
+    EXPECT_EQ(record->state, "skipped");
+    EXPECT_EQ(record->matchGuid, "manual");
+    EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
+    Config::Update([](ConfigData& c) { c.auto_upload_replays = true; }, false);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_TRUE(client.uploadedGuids.empty());
+}
+
+TEST_F(ReplayUploadQueueTest, FreshReplaysWaitingForMatchesDoNotBlockOlderAnalysis) {
+    Config::Update([](ConfigData& c) { c.analyze_saved_replays = true; }, false);
+    const auto older = QueueReplay("older.replay");
+    WriteReplay(older, "older");
+    std::filesystem::last_write_time(older, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+    for (int i = 0; i < 10; ++i)
+        WriteReplay(QueueReplay(std::to_string(i) + ".replay"), "waiting");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
+    EXPECT_EQ(db->GetReplayUploadByPath(older)->matchGuid, "older");
+    EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 20).size(), 10u);
+}
+
 TEST_F(ReplayUploadQueueTest, ReplayAnalysisRetiresMissingAndUnreadableReplays) {
     QueueReplay("gone.replay");
     const auto junk = QueueReplay("junk.replay");
     ASSERT_TRUE(std::ofstream(junk) << "not a replay");
+    std::filesystem::last_write_time(junk, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+    Config::Update([](ConfigData& c) { c.analyze_saved_replays = true; }, false);
     ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
     ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
     EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
 }
 
 TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
+    Config::Update([](ConfigData& c) {
+        c.auto_upload_replays = false;
+        c.analyze_saved_replays = true;
+    },
+                   false);
     const auto source = Env::Get("OMNISTATS_TEST_REPLAY");
     if (!source || source->empty()) GTEST_SKIP() << "Set OMNISTATS_TEST_REPLAY to a .replay file.";
     const auto path = (dir.path / "real.replay").string();
@@ -188,6 +426,7 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = true; });
     ReplayUploader uploader(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
     ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
     EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u) << "never parses during a match";
 
@@ -197,6 +436,7 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
     ASSERT_EQ(queue.size(), 1u) << "a fresh replay waits for its match";
     ASSERT_TRUE(db->MarkReplayAnalyzed(queue.front().id, 1, ""));
     ReplayUploader legacy(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::SetDirectory(legacy, dir);
     ReplayUploaderTestAccess::AnalyzeSavedReplays(legacy);
     EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u) << "v1 still needs positioning";
     ASSERT_TRUE(db->MarkReplayAnalyzed(queue.front().id, 2, ""));
@@ -222,6 +462,7 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
     db->SaveMatch(snap);
 
     ReplayUploader retry(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::SetDirectory(retry, dir);
     ReplayUploaderTestAccess::AnalyzeSavedReplays(retry);
     EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
     const auto linked = db->GetReplayUploadByPath(path);
@@ -249,8 +490,9 @@ TEST_F(ReplayUploadQueueTest, RetiresMissingFilesSoNextBatchCanUpload) {
         QueueReplay("missing1.replay"), QueueReplay("missing2.replay"), QueueReplay("missing3.replay"),
         QueueReplay("missing4.replay"), QueueReplay("missing-directory/missing5.replay")};
     const std::string ready = QueueReplay("ready.replay");
-    ASSERT_TRUE(std::ofstream(ready) << "replay");
+    WriteReplay(ready, "ready");
     ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
 
     ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
     for (const auto& path : missing) {
@@ -261,7 +503,7 @@ TEST_F(ReplayUploadQueueTest, RetiresMissingFilesSoNextBatchCanUpload) {
     }
     ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
 
-    EXPECT_EQ(client.uploadedPaths, std::vector<std::string>{ready});
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"ready"});
     const auto record = db->GetReplayUploadByPath(ready);
     ASSERT_TRUE(record);
     EXPECT_EQ(record->state, "done");
@@ -271,6 +513,7 @@ TEST_F(ReplayUploadQueueTest, RetiresMissingFilesSoNextBatchCanUpload) {
 TEST_F(ReplayUploadQueueTest, LeavesLockedFilesPendingUntilTheyCanUpload) {
     const std::string path = QueueReplay("locked.replay");
     ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
     {
         HANDLE handle = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         ASSERT_NE(handle, INVALID_HANDLE_VALUE);
@@ -278,14 +521,16 @@ TEST_F(ReplayUploadQueueTest, LeavesLockedFilesPendingUntilTheyCanUpload) {
 
         ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
 
-        EXPECT_TRUE(client.uploadedPaths.empty());
+        EXPECT_TRUE(client.uploadedGuids.empty());
         const auto record = db->GetReplayUploadByPath(path);
         ASSERT_TRUE(record);
         EXPECT_EQ(record->state, "pending");
     }
+    WriteReplay(path, "unlocked");
+    MakeDue(path);
     ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
 
-    EXPECT_EQ(client.uploadedPaths, std::vector<std::string>{path});
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"unlocked"});
     const auto record = db->GetReplayUploadByPath(path);
     ASSERT_TRUE(record);
     EXPECT_EQ(record->state, "done");
@@ -295,8 +540,10 @@ TEST(ReplayUploaderTest, ScansWhileGameRunsAndOnceAfterExit) {
     using namespace std::chrono_literals;
     RestoreConfig restore;
     Config::Update([](ConfigData& conf) {
-        conf.auto_save_replays = true;
-        conf.auto_upload_replays = false;
+        conf.auto_save_replays = false;
+        conf.analyze_saved_replays = false;
+        conf.auto_upload_replays = true;
+        conf.ballchasing_upload_notice_accepted = true;
     },
                    false);
     std::mutex mutex;
@@ -340,6 +587,7 @@ TEST(ReplayUploaderTest, DisabledReplayFeaturesWaitForConfigWithoutScanning) {
     Config::Update([](ConfigData& conf) {
         conf.auto_save_replays = false;
         conf.auto_upload_replays = false;
+        conf.analyze_saved_replays = false;
     },
                    false);
     std::mutex mutex;
@@ -365,7 +613,7 @@ TEST(ReplayUploaderTest, DisabledReplayFeaturesWaitForConfigWithoutScanning) {
         std::unique_lock lock(mutex);
         EXPECT_FALSE(cv.wait_for(lock, 100ms, [&] { return checks > 0 || scans > 0; }));
     }
-    Config::Update([](ConfigData& conf) { conf.auto_save_replays = true; }, false);
+    Config::Update([](ConfigData& conf) { conf.analyze_saved_replays = true; }, false);
     {
         std::unique_lock lock(mutex);
         EXPECT_TRUE(cv.wait_for(lock, 1s, [&] { return scans > 0; }));
@@ -464,7 +712,7 @@ TEST(ReplayUploaderTest, EvaluateReplayFilterDecisions) {
     ctxRanked.filterRankedOnly = true;
 
     ctxRanked.isAttributed = false;
-    EXPECT_EQ(EvaluateReplayFilter(ctxRanked), ReplayFilterResult::Skip);
+    EXPECT_EQ(EvaluateReplayFilter(ctxRanked), ReplayFilterResult::WaitForMatchResult);
 
     ctxRanked.isAttributed = true;
     ctxRanked.hasMatchRecord = false;
@@ -485,7 +733,7 @@ TEST(ReplayUploaderTest, EvaluateReplayFilterDecisions) {
     ctxWins.filterWinsOnly = true;
 
     ctxWins.isAttributed = false;
-    EXPECT_EQ(EvaluateReplayFilter(ctxWins), ReplayFilterResult::Skip);
+    EXPECT_EQ(EvaluateReplayFilter(ctxWins), ReplayFilterResult::WaitForMatchResult);
 
     ctxWins.isAttributed = true;
     ctxWins.hasMatchRecord = true;

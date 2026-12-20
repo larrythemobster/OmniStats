@@ -11,7 +11,7 @@ namespace Http {
                                          curl_easy_perform, curl_easy_getinfo,
                                          curl_slist_append, curl_slist_free_all, nullptr, false,
                                          curl_mime_init, curl_mime_addpart, curl_mime_name,
-                                         curl_mime_filedata, curl_mime_free, curl_easy_strerror};
+                                         curl_mime_filename, curl_mime_data_cb, curl_mime_free, curl_easy_strerror};
         return Detail::ExecuteCurl(request, ops);
     }
 }

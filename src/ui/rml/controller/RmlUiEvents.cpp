@@ -251,11 +251,17 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         SetRootRml("settings-root", "");
         RebuildOverlay();
         if (m_config.second_monitor_mode) RebuildDashboard();
-    } else if (action == "open-settings") {
-        if (m_state) {
-            m_state->ui.showMenu = true;
-            m_state->ui.dashboardLayoutEditMode = false;
+    } else if (action == "open-settings" || action == "open-replay-settings") {
+        if (action == "open-replay-settings") {
+            if (m_history.IsVisible()) HideHistory();
+            if (m_proPanel.IsVisible()) HideProPanel();
+            if (m_insights.IsVisible()) HideInsights();
+            FinishBindCapture();
+            m_showBallchasingToken = false;
+            m_settingsPage = SettingsPage::Replays;
+            m_settingsSearch.clear();
         }
+        OpenSettings();
         RebuildSettings();
         RebuildOverlay();
         if (m_config.second_monitor_mode) RebuildDashboard();

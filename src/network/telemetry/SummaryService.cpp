@@ -26,6 +26,12 @@ namespace {
     constexpr int64_t kDisabledRetry = 3600;
     constexpr int64_t kErrorRetry = 1800;
 
+    bool ShareReplayStats() {
+        return Config::ReadFlag(&ConfigData::analyze_saved_replays) &&
+               (Config::ReadFlag(&ConfigData::auto_save_replays) ||
+                (Config::ReadFlag(&ConfigData::auto_upload_replays) && Config::ReadFlag(&ConfigData::ballchasing_upload_notice_accepted)));
+    }
+
     struct Queued {
         int64_t at = 0;
         nlohmann::json summary;
@@ -203,7 +209,8 @@ struct SummaryService::State {
             std::lock_guard lock(mutex);
             if (queue.empty() || now < nextUpload) return;
             for (const auto& q : queue) {
-                if (q.waitForReplay && (config.auto_save_replays || config.auto_upload_replays) &&
+                if (q.waitForReplay && config.analyze_saved_replays &&
+                    (config.auto_save_replays || (config.auto_upload_replays && config.ballchasing_upload_notice_accepted)) &&
                     q.at > now - kReplayWaitSeconds)
                     continue;
                 batch.push_back(q.summary);
@@ -440,8 +447,7 @@ void SummaryService::OnMatchSaved(const MatchSaveSnapshot& match) {
         m_state->bucketPlaylist = playlist;
         m_state->bucketRank = (*summary)["rank_group"].get<std::string>();
         if (optedIn) {
-            const bool waitForReplay = summary->contains("avg_boost") && !summary->contains("big_pads") &&
-                                       (Config::ReadFlag(&ConfigData::auto_save_replays) || Config::ReadFlag(&ConfigData::auto_upload_replays));
+            const bool waitForReplay = summary->contains("avg_boost") && !summary->contains("big_pads") && ShareReplayStats();
             m_state->queue.push_back({m_state->clock(), std::move(*summary), waitForReplay});
             while (m_state->queue.size() > kMaxQueue)
                 m_state->queue.pop_front();
@@ -462,10 +468,12 @@ void SummaryService::OnReplayAnalyzed(std::string_view matchGuid, const CarTelem
             return true;
         };
         bool changed = false;
-        for (auto& q : m_state->queue) {
-            if (!update(q.summary)) continue;
-            q.waitForReplay = false;
-            changed = true;
+        if (ShareReplayStats()) {
+            for (auto& q : m_state->queue) {
+                if (!q.waitForReplay || !update(q.summary)) continue;
+                q.waitForReplay = false;
+                changed = true;
+            }
         }
         for (auto& [playlist, list] : m_state->recent)
             for (auto& summary : list)

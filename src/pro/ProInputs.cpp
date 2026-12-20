@@ -108,7 +108,7 @@ std::wstring ProInputs::LocalReplay(DatabaseManager& db, const std::string& matc
     for (const auto& path : paths) {
         // Imported history may contain paths from another machine. Never probe network shares.
         if (path.size() < 3 || path[1] != ':' || path.find('"') != std::string::npos || path.find('\0') != std::string::npos) continue;
-        const std::filesystem::path file(path);
+        const std::filesystem::path file(std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size()));
         if (!file.is_absolute() || _wcsicmp(file.extension().c_str(), L".replay") != 0) continue;
         std::error_code error;
         if (std::filesystem::is_regular_file(file, error)) return file.wstring();

@@ -91,11 +91,11 @@ namespace database::repository {
         if (!db.IsOpen() || id <= 0) return false;
 
         try {
-            sqlite::Statement stmt(db, "UPDATE ReplayUploads SET state = 'uploading', updated_at = ?1 WHERE id = ?2;");
+            sqlite::Statement stmt(db, "UPDATE ReplayUploads SET state = 'uploading', updated_at = ?1 WHERE id = ?2 AND state = 'pending';");
             stmt.Bind(1, NowUnix());
             stmt.Bind(2, id);
             stmt.Execute();
-            return true;
+            return db.Changes() > 0;
         } catch (...) {
             return false;
         }
@@ -126,7 +126,7 @@ namespace database::repository {
             "SELECT id, file_path, file_name, COALESCE(match_guid, ''), state, attempts, next_attempt_at, "
             "last_http_status, COALESCE(last_error, ''), COALESCE(ballchasing_id, ''), COALESCE(ballchasing_url, ''), created_at, updated_at "
             "FROM ReplayUploads WHERE state = 'pending' AND next_attempt_at <= ?1 "
-            "ORDER BY id ASC LIMIT ?2;";
+            "ORDER BY next_attempt_at, id LIMIT ?2;";
 
         try {
             sqlite::Statement stmt(db, sql);
@@ -176,7 +176,7 @@ namespace database::repository {
         const char* sql =
             "SELECT "
             "SUM(CASE WHEN state IN ('done', 'duplicate') AND updated_at >= ?1 THEN 1 ELSE 0 END), "
-            "SUM(CASE WHEN state = 'pending' AND attempts > 0 THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN state = 'pending' AND (attempts > 0 OR next_attempt_at > 0) THEN 1 ELSE 0 END), "
             "SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END), "
             "COUNT(*) "
             "FROM ReplayUploads;";
@@ -207,49 +207,52 @@ namespace database::repository {
         }
     }
 
-    bool ReplayRepository::QueryMatchReplayInfo(sqlite::Connection& db, const std::string& matchGuid, bool& outFound,
-                                                bool& outRanked, bool& outWin, bool& outResultPending, int& outPlaylistId) {
-        outFound = false;
-        outRanked = false;
-        outWin = false;
-        outResultPending = false;
-        outPlaylistId = -1;
-        if (matchGuid.empty() || !db.IsOpen()) return false;
-
-        const char* sql = "SELECT playlist_id, win, COALESCE(result_pending, 0), gamemode FROM Matches WHERE match_guid = ?1 ORDER BY id DESC LIMIT 1;";
+    std::optional<ReplayMatchInfo> ReplayRepository::QueryMatchReplayInfo(sqlite::Connection& db, const std::string& matchGuid) {
+        if (matchGuid.empty() || !db.IsOpen()) return std::nullopt;
         try {
-            sqlite::Statement stmt(db, sql);
+            sqlite::Statement stmt(db, R"(
+                SELECT match_guid, playlist_id, gamemode, win, result_pending
+                FROM Matches WHERE match_guid = ?1 COLLATE NOCASE LIMIT 2;
+            )");
             stmt.Bind(1, matchGuid);
-            if (stmt.Step()) {
-                outFound = true;
-                bool hasPlaylistId = !stmt.IsNull(0);
-                outPlaylistId = hasPlaylistId ? stmt.Get<int>(0) : -1;
-                outWin = stmt.Get<int>(1) != 0;
-                outResultPending = stmt.Get<int>(2) != 0;
-                std::string gamemode = stmt.Get<std::string>(3);
-                if (hasPlaylistId) {
-                    if (const auto* info = PlaylistMetadata::Find(outPlaylistId)) {
-                        outRanked = (info->playlistClass == PlaylistMetadata::PlaylistClass::Ranked ||
-                                     info->playlistClass == PlaylistMetadata::PlaylistClass::Tournament);
-                    } else {
-                        outRanked = false;
-                    }
-                } else {
-                    outRanked = (gamemode != "casual");
-                }
+            if (!stmt.Step()) return std::nullopt;
+            ReplayMatchInfo info;
+            info.matchGuid = stmt.Get<std::string>(0);
+            if (stmt.IsNull(1)) {
+                const auto mode = stmt.Get<std::string>(2);
+                if (PlaylistMetadata::FindRatingMode(mode)) info.ranked = PlaylistMetadata::IsRankedMode(mode);
+            } else if (const auto* playlist = PlaylistMetadata::Find(stmt.Get<int>(1))) {
+                info.ranked = playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked;
             }
+            if (!stmt.Get<bool>(4)) info.win = stmt.Get<std::optional<bool>>(3);
+            // Imported matches for different accounts can disagree on the outcome.
+            if (stmt.Step()) return std::nullopt;
+            return info;
+        } catch (...) {
+            return std::nullopt;
+        }
+    }
+
+    bool ReplayRepository::SetReplayMatchGuid(sqlite::Connection& db, int64_t id, const std::string& matchGuid) {
+        if (!db.IsOpen()) return false;
+        try {
+            sqlite::Statement stmt(db, "UPDATE ReplayUploads SET match_guid = NULLIF(?2, '') WHERE id = ?1 AND state = 'pending';");
+            stmt.Bind(1, id);
+            stmt.Bind(2, matchGuid);
+            stmt.Execute();
+            return db.Changes() > 0;
         } catch (...) {
             return false;
         }
-        return outFound;
     }
 
-    std::vector<ReplayAnalysisTarget> ReplayRepository::ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit) {
+    std::vector<ReplayAnalysisTarget> ReplayRepository::ListReplaysNeedingAnalysis(sqlite::Connection& db, int version, int limit, int64_t beforeId) {
         std::vector<ReplayAnalysisTarget> out;
         if (!db.IsOpen()) return out;
-        sqlite::Statement stmt(db, "SELECT id, file_path, analysis_version FROM ReplayUploads WHERE analysis_version < ?1 ORDER BY id DESC LIMIT ?2;");
+        sqlite::Statement stmt(db, "SELECT id, file_path, analysis_version FROM ReplayUploads WHERE analysis_version < ?1 AND (?3 = 0 OR id < ?3) ORDER BY id DESC LIMIT ?2;");
         stmt.Bind(1, version);
         stmt.Bind(2, limit);
+        stmt.Bind(3, beforeId);
         while (stmt.Step())
             out.push_back({stmt.Get<int64_t>(0), stmt.Get<std::string>(1), stmt.Get<int>(2)});
         return out;

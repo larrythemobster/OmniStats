@@ -90,6 +90,12 @@ struct ReplayUploadRecord {
     int64_t updatedAt = 0;
 };
 
+struct ReplayMatchInfo {
+    std::string matchGuid;
+    std::optional<bool> ranked;
+    std::optional<bool> win;
+};
+
 struct ReplayAnalysisTarget {
     int64_t id = 0;
     std::string filePath;

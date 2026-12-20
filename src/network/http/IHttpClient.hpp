@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -29,8 +30,9 @@ namespace Http {
         bool followLocation = true;
         std::string impersonateTarget;
         std::function<bool()> shouldAbort;
-        bool multipartFile = false;
-        std::string multipartFilePath;
+        // The caller owns the file bytes until Request returns.
+        std::span<const unsigned char> multipartFile;
+        std::string multipartFileName;
         size_t maxResponseBytes = kMaxResponseBodyBytes;
         long lowSpeedLimit = 0;
         long lowSpeedTime = 0;
