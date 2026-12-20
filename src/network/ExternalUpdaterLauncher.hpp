@@ -18,7 +18,7 @@ namespace ExternalUpdaterLauncher {
     };
 
     bool IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason reason, uint64_t now,
-                                    uint64_t lastAttempt, uint64_t lastSuccess);
+                                    uint64_t lastAttempt, uint64_t lastSuccess, unsigned failures);
 
     class PeriodicUpdateCheckPoll {
       public:

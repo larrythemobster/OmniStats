@@ -3,6 +3,8 @@
 #include "core/config/AppVersion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "utils/ShutdownJoin.hpp"
+#include "utils/Storage.hpp"
+#include <algorithm>
 #include <atomic>
 #include <fstream>
 #include <iostream>
@@ -37,6 +39,7 @@ namespace {
         std::atomic<bool> inProgress{false};
         std::atomic<bool> cancelled{false};
         std::atomic<ULONGLONG> lastSuccessfulCheckMs{0};
+        unsigned failures = 0;
     };
     const auto g_backgroundCheck = std::make_shared<BackgroundCheckState>();
     std::atomic<ULONGLONG> g_lastUpdateCheckAttemptMs{0};
@@ -225,7 +228,7 @@ namespace {
         latestVersion = ReadFirstLine(resultPath);
         DeleteFileA(resultPath.c_str());
 
-        if (exitCode == kUpdateAvailableExitCode) {
+        if (exitCode == kUpdateAvailableExitCode && !latestVersion.empty()) {
             return UpdateCheckResult::UpdateAvailable;
         }
         if (exitCode == kNoUpdateExitCode && !latestVersion.empty()) {
@@ -287,8 +290,12 @@ namespace ExternalUpdaterLauncher {
     }
 
     bool IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason reason, uint64_t now,
-                                    uint64_t lastAttempt, uint64_t lastSuccess) {
-        if (lastAttempt > lastSuccess && now - lastAttempt < kFailedUpdateCheckRetryMs) return false;
+                                    uint64_t lastAttempt, uint64_t lastSuccess, unsigned failures) {
+        if (failures) {
+            const auto exponent = reason == BackgroundUpdateCheckReason::SettingsOpened ? 0u : (std::min)(failures - 1, 4u);
+            const auto delay = (std::min)(kFailedUpdateCheckRetryMs << exponent, kPeriodicUpdateCheckIntervalMs);
+            if (now - lastAttempt < delay) return false;
+        }
         const auto minimumInterval = MinimumIntervalFor(reason);
         return minimumInterval == 0 || lastSuccess == 0 || now - lastSuccess >= minimumInterval;
     }
@@ -323,7 +330,8 @@ namespace ExternalUpdaterLauncher {
         const ULONGLONG now = GetTickCount64();
         if (g_backgroundCheck->inProgress.load() ||
             !IsBackgroundUpdateCheckDue(reason, now, g_lastUpdateCheckAttemptMs.load(std::memory_order_relaxed),
-                                        g_backgroundCheck->lastSuccessfulCheckMs.load(std::memory_order_relaxed))) return false;
+                                        g_backgroundCheck->lastSuccessfulCheckMs.load(std::memory_order_relaxed),
+                                        g_backgroundCheck->failures)) return false;
         g_lastUpdateCheckAttemptMs.store(now, std::memory_order_relaxed);
         g_backgroundCheck->cancelled.store(false);
         g_backgroundCheck->inProgress.store(true);
@@ -336,7 +344,10 @@ namespace ExternalUpdaterLauncher {
                 std::string latestVersion;
                 const UpdateCheckResult result = RunInstalledUpdaterCheck(latestVersion, telemetry, state.get());
 
-                if (result != UpdateCheckResult::Failed && !state->cancelled.load()) {
+                if (result == UpdateCheckResult::Failed) {
+                    if (!state->cancelled.load()) state->failures = (std::min)(state->failures + 1, 5u);
+                } else if (!state->cancelled.load()) {
+                    state->failures = 0;
                     state->lastSuccessfulCheckMs.store(GetTickCount64(), std::memory_order_relaxed);
                     const bool updateAvailable = result == UpdateCheckResult::UpdateAvailable;
                     {

@@ -36,14 +36,10 @@ namespace UpdaterCommon {
     }
 
     bool EnsureDirExists(const std::string& path) {
-        try {
-            if (!fs::exists(path)) {
-                return fs::create_directories(path);
-            }
-            return true;
-        } catch (...) {
-            return false;
-        }
+        std::error_code ec;
+        // MSVC can return false after creating a path with a trailing separator.
+        fs::create_directories(path, ec);
+        return !ec && fs::is_directory(path, ec);
     }
 
 } // namespace UpdaterCommon

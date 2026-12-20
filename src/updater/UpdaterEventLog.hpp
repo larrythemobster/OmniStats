@@ -4,12 +4,47 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <windows.h>
 
 // Shared by OmniStatsUpdater.exe (writer) and OmniStats.exe (writer + sender); the main app uploads and clears it.
 namespace UpdaterEventLog {
 
     inline constexpr const char* kFileName = "updater_events.jsonl";
     inline constexpr size_t kMaxLines = 20;
+
+    // Writers run in both the client and the updater. Never hold this lock across a network request.
+    class QueueLock {
+      public:
+        QueueLock() {
+            if (!m_mutex) return;
+            const auto result = WaitForSingleObject(m_mutex, 2000);
+            m_owned = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+        }
+        QueueLock(const QueueLock&) = delete;
+        QueueLock& operator=(const QueueLock&) = delete;
+        ~QueueLock() {
+            if (m_owned) ReleaseMutex(m_mutex);
+            if (m_mutex) CloseHandle(m_mutex);
+        }
+        explicit operator bool() const {
+            return m_owned;
+        }
+
+      private:
+        HANDLE m_mutex = CreateMutexW(nullptr, FALSE, L"Local\\OmniStats.UpdaterEventLog");
+        bool m_owned = false;
+    };
+
+    inline std::string ClaimBatch(const std::string& dir) {
+        const QueueLock lock;
+        if (!lock) return {};
+        const auto pending = dir + kFileName;
+        const auto batch = pending + ".sending";
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(batch, ec)) return batch;
+        if (!MoveFileA(pending.c_str(), batch.c_str())) return {};
+        return batch;
+    }
 
     inline std::vector<std::string> ReadLines(const std::string& path) {
         std::vector<std::string> lines;
@@ -55,6 +90,8 @@ namespace UpdaterEventLog {
         escape(line, version);
         line += "\"}";
 
+        const QueueLock lock;
+        if (!lock) return;
         std::vector<std::string> lines = ReadLines(path);
         lines.push_back(std::move(line));
         WriteLines(path, lines, lines.size() > kMaxLines ? lines.size() - kMaxLines : 0);

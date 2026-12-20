@@ -263,7 +263,8 @@ void TelemetryManager::FlushPendingUpdaterEvents() {
         return;
     }
 
-    const std::string eventsPath = Storage::GetDataDirectory() + UpdaterEventLog::kFileName;
+    const auto eventsPath = UpdaterEventLog::ClaimBatch(Storage::GetDataDirectory());
+    if (eventsPath.empty()) return;
     const std::vector<std::string> lines = UpdaterEventLog::ReadLines(eventsPath);
     if (lines.empty()) {
         std::error_code ec;
@@ -297,9 +298,7 @@ void TelemetryManager::FlushPendingUpdaterEvents() {
             req.shouldAbort = [this]() { return !m_isRunning.load(); };
 
             const auto resp = OmniNet::Send(req);
-            if (resp.transportError != 0) {
-                break;
-            }
+            if (resp.transportError != 0 || resp.status == 429 || resp.status == 408 || resp.status >= 500) break;
             ++sentCount;
         } catch (...) {
             ++sentCount;
@@ -492,6 +491,7 @@ void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db, std::weak
                     }
 
                     SendHeartbeat();
+                    FlushPendingUpdaterEvents();
                     FlushPendingMilestones();
                 }
                 // Milestones otherwise wait for the hourly flush, so an install closed within its first hour and never reopened would not report them.

@@ -13,6 +13,8 @@
 #include <vector>
 #include "core/config/AppVersion.hpp"
 #include "updater/UpdaterCommon.hpp"
+#include "updater/UpdaterEventLog.hpp"
+#include "../database/TempDirectory.hpp"
 #include "updater/UpdaterPaths.hpp"
 #include "utils/FileHash.hpp"
 #include "updater/ReleaseManifest.hpp"
@@ -31,7 +33,7 @@ TEST(ExternalUpdaterLauncherTest, NonRenderingTicksCheckAgainAfterSuccessAndFail
     std::vector<uint64_t> attempts;
     const auto backgroundTick = [&](uint64_t now, bool consented) {
         if (poll.Due(now, consented) &&
-            IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason::Periodic, now, lastAttempt, lastSuccess)) {
+            IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason::Periodic, now, lastAttempt, lastSuccess, lastAttempt > lastSuccess ? 1 : 0)) {
             lastAttempt = now;
             attempts.push_back(now);
         }
@@ -44,6 +46,43 @@ TEST(ExternalUpdaterLauncherTest, NonRenderingTicksCheckAgainAfterSuccessAndFail
     EXPECT_EQ(attempts, std::vector<uint64_t>{startup + 60 * minute});
     backgroundTick(startup + 65 * minute, true);
     EXPECT_EQ(attempts, (std::vector<uint64_t>{startup + 60 * minute, startup + 65 * minute}));
+}
+
+TEST(ExternalUpdaterLauncherTest, PersistentFailuresBackOffButOpeningSettingsCanRetrySooner) {
+    using namespace ExternalUpdaterLauncher;
+    constexpr uint64_t minute = 60'000;
+    constexpr auto periodic = BackgroundUpdateCheckReason::Periodic;
+    EXPECT_FALSE(IsBackgroundUpdateCheckDue(periodic, 10 * minute, minute, 0, 2));
+    EXPECT_TRUE(IsBackgroundUpdateCheckDue(periodic, 11 * minute, minute, 0, 2));
+    EXPECT_FALSE(IsBackgroundUpdateCheckDue(periodic, 60 * minute, minute, 0, 8));
+    EXPECT_TRUE(IsBackgroundUpdateCheckDue(periodic, 61 * minute, minute, 0, 8));
+    EXPECT_TRUE(IsBackgroundUpdateCheckDue(BackgroundUpdateCheckReason::SettingsOpened, 6 * minute, minute, 0, 8));
+}
+
+TEST(UpdaterCommonTest, ChecksArrivingDuringUploadSurviveBatchCompletion) {
+    TempDirectory temp;
+    const auto dir = temp.path.string() + "\\";
+    UpdaterEventLog::Append(dir, "update_check_failed", "", "request_timeout", "2.6.0");
+    const auto first = UpdaterEventLog::ClaimBatch(dir);
+    ASSERT_FALSE(first.empty());
+    UpdaterEventLog::Append(dir, "update_check_failed", "", "dns_error", "2.6.0");
+    auto lines = UpdaterEventLog::ReadLines(UpdaterEventLog::ClaimBatch(dir));
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_NE(lines.front().find("request_timeout"), std::string::npos);
+    ASSERT_TRUE(std::filesystem::remove(first));
+    lines = UpdaterEventLog::ReadLines(UpdaterEventLog::ClaimBatch(dir));
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_NE(lines.front().find("dns_error"), std::string::npos);
+}
+
+TEST(UpdaterCommonTest, FirstUpdateCreatesDirectoryWithTrailingSeparator) {
+    TempDirectory temp;
+    const auto path = (temp.path / "updates").string() + "\\";
+    EXPECT_TRUE(UpdaterCommon::EnsureDirExists(path));
+    EXPECT_TRUE(std::filesystem::is_directory(path));
+    EXPECT_TRUE(UpdaterCommon::EnsureDirExists(path));
+    std::ofstream(temp.path / "file").close();
+    EXPECT_FALSE(UpdaterCommon::EnsureDirExists((temp.path / "file").string()));
 }
 
 TEST(UpdaterCommonTest, VersionComparison) {
