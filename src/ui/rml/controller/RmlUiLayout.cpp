@@ -135,13 +135,10 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
              << R"(<div class='player-flags' data-if='player.self || player.first_encounter'><span class='badge accent' data-if='player.self'>YOU</span>)"
                 R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div>)"
                 R"(<div class='player-meta'><span class='label roster-tier' data-if="player.rank_icon == '' && player.rank_tip != '' && roster.category != 'casual'" data-attr-data-rank-color='player.rank_color'>{{player.rank_tip}}</span>)"
-             << kPlatformAndScoutRml << kPlayerStatsRml;
-        if (dashboard) html << kEncountersRml;
-        html << "</div></div>";
-        if (!dashboard)
-            html << R"(<div class='player-records' data-if="player.with_record != '' || player.against_record != ''">)"
-                 << kEncountersRml << "</div>";
-        html << R"(<div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)"
+             << kPlatformAndScoutRml << kPlayerStatsRml
+             << R"(</div></div><div class='player-records' data-if="player.with_record != '' || player.against_record != ''">)"
+             << kEncountersRml << "</div>"
+             << R"(<div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)"
              << "</div></div></div>";
         return html.str();
     }
@@ -326,9 +323,9 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     // cards auto-size their height during play, so clamping against the (taller)
     // edit-mode height would shove them up for no reason.
     auto [x, y] = OverlayPosition(container, static_cast<float>(m_width), static_cast<float>(m_height), w, dpi, m_config);
-    if (x + w > static_cast<float>(m_width)) x = std::max(12.0f * dpi, static_cast<float>(m_width) - w - 18.0f * dpi);
-    const float visibleHeight = std::min(h, minH);
-    if (y + visibleHeight > static_cast<float>(m_height)) y = std::max(0.0f, static_cast<float>(m_height) - visibleHeight);
+    const float right = std::max(0.0f, m_width - w);
+    x = container.alignRight ? right : std::clamp(x, 0.0f, right);
+    y = std::clamp(y, 0.0f, std::max(0.0f, m_height - std::min(h, minH)));
     const auto toDp = [rmlScale](float pixels) {
         std::ostringstream css;
         css << pixels / std::max(rmlScale, 0.5f) << "dp";
@@ -372,9 +369,10 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     if (editMode) out << " overlay-edit";
     out << "' data-container='" << Escape(container.id) << "'";
     if (settingsOpen || editMode) out << " data-action='overlay-drag'";
-    out << " style='left:" << card.left << ";top:" << card.top << ";width:" << card.width << ";'"
-        << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'"
-        << " data-style-top='" << binding << ".top' data-style-width='" << binding << ".width'>";
+    out << " style='left:" << card.left << (container.alignBottom ? ";bottom:0dp" : ";top:" + card.top) << ";width:" << card.width << ";'"
+        << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'";
+    if (!container.alignBottom) out << " data-style-top='" << binding << ".top'";
+    out << " data-style-width='" << binding << ".width'>";
     for (size_t i = 0; i < container.widgets.size(); ++i) {
         const Id widget = container.widgets[i];
         if (!enabled(widget)) continue;
@@ -488,7 +486,7 @@ void RmlUiController::RebuildOverlay() {
         out << "<div id='overlay-snap-x' class='overlay-snap-guide vertical'></div>"
             << "<div id='overlay-snap-y' class='overlay-snap-guide horizontal'></div>"
             << "<div id='overlay-dock-indicator' class='overlay-dock-guide'></div>"
-            << "<div class='layout-position-toolbar card row'><span class='label'>Drag to move or stack</span>"
+            << "<div class='layout-position-toolbar card row'><span class='label'>Drag to snap. Shift + drag onto a panel to dock.</span>"
             << Button("overlay-toggle-toolbox", "Cards", "ghost compact")
             << Button("finish-position", "Done", "primary compact") << "</div>";
     }

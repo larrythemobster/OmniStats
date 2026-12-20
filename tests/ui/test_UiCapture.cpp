@@ -61,6 +61,30 @@ namespace {
         }
     };
 
+    void SeedEncounters(MatchState& match) {
+        auto& self = match.roster.at(match.myPrimaryId);
+        self.playlistMatches["2v2"] = 74;
+        self.totalWins = 102;
+        auto& mate = match.roster.at("Epic|mate_01");
+        mate.playlistMatches["2v2"] = 159;
+        mate.totalWins = 4260;
+        mate.hasLifetimeData = true;
+        mate.lifetimeWinsWith = 5;
+        mate.lifetimeLossesWith = 3;
+        mate.lifetimeWinsAgainst = 1;
+        mate.lifetimeLossesAgainst = 2;
+        auto& opponent = match.roster.at("Epic|opp_01");
+        opponent.playlistMatches["2v2"] = 83;
+        opponent.totalWins = 952;
+        opponent.hasLifetimeData = true;
+        opponent.lifetimeWinsAgainst = 4;
+        opponent.lifetimeLossesAgainst = 2;
+        auto& first = match.roster.at("Steam|opp_02");
+        first.playlistMatches["2v2"] = 41;
+        first.totalWins = 378;
+        first.hasLifetimeData = true;
+    }
+
     void SeedMatch(MatchState& game) {
         game.myPrimaryId = "Steam|capture_self";
         game.myTeam = 0;
@@ -231,6 +255,8 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
     // 2. Capture Dashboard view
     {
         ConfigData config = Config::Read();
+        config.show_account_wins_overlay = true;
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, SeedEncounters);
         config.second_monitor_mode = true;
         config.show_running_indicator = false;
         config.second_monitor_show_roster = true;
@@ -836,27 +862,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
             capture("overlay-populated.png");
             state->ui.h2hExpanded = true;
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
-                auto& self = match.roster.at(match.myPrimaryId);
-                self.playlistMatches["2v2"] = 74;
-                self.totalWins = 102;
-                auto& mate = match.roster.at("Epic|mate_01");
-                mate.playlistMatches["2v2"] = 159;
-                mate.totalWins = 4260;
-                mate.hasLifetimeData = true;
-                mate.lifetimeWinsWith = 5;
-                mate.lifetimeLossesWith = 3;
-                mate.lifetimeWinsAgainst = 1;
-                mate.lifetimeLossesAgainst = 2;
-                auto& opponent = match.roster.at("Epic|opp_01");
-                opponent.playlistMatches["2v2"] = 83;
-                opponent.totalWins = 952;
-                opponent.hasLifetimeData = true;
-                opponent.lifetimeWinsAgainst = 4;
-                opponent.lifetimeLossesAgainst = 2;
-                auto& first = match.roster.at("Steam|opp_02");
-                first.playlistMatches["2v2"] = 41;
-                first.totalWins = 378;
-                first.hasLifetimeData = true;
+                SeedEncounters(match);
                 match.currentMatch.goals = 3;
                 match.currentMatch.goalsSelf = 1;
                 match.currentMatch.shots = 10;

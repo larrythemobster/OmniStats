@@ -133,8 +133,7 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
                 const auto platform = p->primaryId.substr(0, pos);
                 const auto kind = PlatformKindFor(platform);
                 row.platform = SanitizeRmlText(PlatformBadgeLabel(kind, platform));
-                if (config.second_monitor_mode) row.platform_class = "badge ";
-                row.platform_class += PlatformClass(kind);
+                row.platform_class = PlatformClass(kind);
             }
 
             if (!row.self) {

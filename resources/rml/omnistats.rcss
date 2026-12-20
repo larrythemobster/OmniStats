@@ -161,7 +161,7 @@ div.value { display: block; }
     background-color: #141414b0;
 }
 .player-row.self { border-color: #3a2731; background-color: #191019c0; }
-.player-crest { flex-shrink: 0; display: flex; align-items: center; margin-right: 8dp; }
+.player-crest { display: flex; flex-shrink: 0; align-items: center; width: 56dp; margin-right: 12dp; }
 .player-crest .rank-badge { margin-right: 0; }
 .player-identity { display: flex; flex-direction: column; flex-grow: 1; min-width: 0; width: 0; }
 .player-headline { display: flex; flex-direction: row; align-items: center; gap: 6dp; min-width: 0; }
@@ -197,8 +197,10 @@ div.value { display: block; }
     margin-left: 8dp;
     gap: 2dp;
 }
-.player-flags .label { display: block; font-size: 11dp; line-height: 1.2; text-align: right; }
-.player-flags .encounter { cursor: default; }
+.player-records { flex-shrink: 0; margin: 0 12dp 0 8dp; text-align: right; }
+.player-records .encounter { font-size: 12dp; font-weight: 700; white-space: nowrap; }
+#app .player-records .encounter-with { color: #38bdf8; }
+#app .player-records .encounter-against { color: #fbbf24; }
 
 /* Player notes: a solid SCOUT pill when a note or tag exists ("Scout badge & tags" theme color);
    "Scout" appears on row hover only, so cards without notes stay unchanged. */
@@ -318,17 +320,12 @@ div.value { display: block; }
     border-bottom: 1dp #292929aa;
     border-radius: 0;
 }
-.overlay-card .player-crest { width: 56dp; margin-right: 12dp; }
 .overlay-card .player-name-text { font-size: 15dp; }
 .overlay-card .player-flags { min-width: 0; margin-left: 0; }
-.overlay-card .player-records { flex-shrink: 0; margin: 0 12dp 0 8dp; text-align: right; }
-.overlay-card .player-records .encounter { font-size: 12dp; font-weight: 700; white-space: nowrap; }
-#app .overlay-card .encounter-with { color: #38bdf8; }
-#app .overlay-card .encounter-against { color: #fbbf24; }
 .overlay-card .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 17dp; white-space: nowrap; }
 .overlay-card .chip-mmr.named-rank { flex-basis: 47%; font-size: 12dp; white-space: normal; overflow-wrap: break-word; }
 .overlay-card .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7dp; row-gap: 2dp; }
-.overlay-card .player-meta .platform { font-size: 11dp; white-space: nowrap; }
+.player-meta .platform { font-size: 11dp; white-space: nowrap; }
 .overlay-card .player-count { padding: 0; border: 0; background-color: transparent; font-size: 11dp; font-weight: 400; }
 .overlay-card .player-meta .label { font-size: 11dp; white-space: nowrap; }
 .overlay-card .lobby-rank-row .player-name, .overlay-card .lobby-rank-row .player-name .label { font-size: 12dp; }
@@ -1422,17 +1419,12 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .team-line { width: 9dp; height: 9dp; border-radius: 5dp; }
 .dashboard-widget .team-header .label { font-weight: 700; }
 .dashboard-widget .team-block .player-row { min-height: 56dp; border: 0; border-bottom: 1dp #292929aa; padding: 6dp 8dp; }
-.dashboard-widget .team-block .player-crest { width: 56dp; margin-right: 6dp; }
 .dashboard-widget .team-block .player-name-text { font-size: 16dp; white-space: normal; overflow-wrap: break-word; }
 .dashboard-widget .team-block .player-flags { min-width: 0; margin-left: 0; }
 .dashboard-widget .team-block .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 20dp; white-space: nowrap; }
 .dashboard-widget .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8dp; row-gap: 2dp; }
 .dashboard-widget .player-meta .label { font-size: 12dp; }
-.dashboard-widget .player-meta .platform { font-size: 11dp; font-weight: 700; }
-.dashboard-widget .player-meta .badge, .dashboard-widget .player-meta .player-count { padding: 0; border: 0; background-color: transparent; }
-.dashboard-widget .player-meta .player-count { font-size: 12dp; font-weight: 400; }
-.dashboard-widget .player-meta .encounter { white-space: nowrap; }
-.dashboard-widget .player-meta .encounter .tooltip-bubble { left: 0; right: auto; }
+.dashboard-widget .player-meta .player-count { padding: 0; border: 0; background-color: transparent; font-size: 12dp; font-weight: 400; }
 .dashboard-widget .player-meta .roster-tier { font-weight: 600; }
 .dashboard-widget .player-meta .note-badge, .dashboard-widget .player-meta .note-add { font-size: 11dp; }
 .dashboard-widget .lobby-rank-row { min-height: 34dp; padding: 1dp 4dp; }
@@ -1444,6 +1436,17 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .lobby-rank-value .mono { font-weight: 700; }
 .dashboard-widget .lobby-rank-value span.mono { font-size: 14dp; }
 .dashboard-widget .lobby-rank-value .lobby-rating { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; }
+
+@media (max-width: 1500dp) {
+    .dashboard-widget .team-block .player-row { padding: 4dp; min-height: 48dp; }
+    .dashboard-widget .team-block .player-crest { width: 46dp; margin-right: 10dp; }
+    .dashboard-widget .player-crest .rank-icon { width: 30dp; height: 20dp; margin-right: 2dp; }
+    .dashboard-widget .team-block .player-name-text { font-size: 14dp; }
+    .dashboard-widget .team-block .chip-mmr { font-size: 17dp; flex-basis: 2.6em; }
+    .dashboard-widget .player-records { margin: 0 4dp; }
+    .dashboard-widget .player-records .encounter { font-size: 11dp; }
+    .dashboard-widget .player-meta .player-count { font-size: 11dp; }
+}
 
 @media (max-width: 850dp) {
     .settings-window { width: 96%; max-width: 96%; height: 94%; max-height: 94%; }

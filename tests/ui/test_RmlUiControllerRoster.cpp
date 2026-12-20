@@ -141,7 +141,7 @@ TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClicka
     RmlContext(controller)->Update();
     auto* row = RosterRow(DashboardRoot(controller), "Merlin");
     ASSERT_NE(row, nullptr);
-    EXPECT_EQ(DirectText(row->QuerySelector(".player-meta .badge")), "BOT");
+    EXPECT_EQ(DirectText(row->QuerySelector(".player-meta .platform")), "BOT");
     EXPECT_EQ(row->QuerySelector("[data-action='open-player-tracker']"), nullptr);
 }
 
@@ -241,6 +241,18 @@ TEST_F(RmlUiControllerStateTest, DashboardKeepsRatingsAlignedBesidePlayerHistory
     ASSERT_NE(myRating, nullptr);
     ASSERT_NE(rating, nullptr);
     EXPECT_EQ(DirectText(rating), "987");
+    auto* platform = mate->QuerySelector(".player-meta .platform");
+    ASSERT_NE(platform, nullptr);
+    EXPECT_EQ(platform->GetProperty<Rml::Colourb>("background-color").alpha, 0);
+    auto* crest = mate->QuerySelector(".player-crest");
+    auto* name = mate->QuerySelector(".player-name-text");
+    auto* records = mate->QuerySelector(".player-records");
+    ASSERT_NE(crest, nullptr);
+    ASSERT_NE(name, nullptr);
+    ASSERT_NE(records, nullptr);
+    EXPECT_GE(name->GetAbsoluteLeft() - crest->GetAbsoluteLeft() - crest->GetOffsetWidth(), 10);
+    EXPECT_LE(name->GetAbsoluteLeft() + name->GetOffsetWidth(), records->GetAbsoluteLeft());
+    EXPECT_LT(records->GetAbsoluteLeft() + records->GetOffsetWidth(), rating->GetAbsoluteLeft());
     EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), myRating->GetAbsoluteLeft() + myRating->GetOffsetWidth(), 1.0f);
     const auto counts = Elements(mate, ".player-count");
     ASSERT_EQ(counts.size(), 2u);
