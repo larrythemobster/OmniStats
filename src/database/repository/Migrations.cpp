@@ -15,34 +15,34 @@ namespace fs = std::filesystem;
 
 namespace database::repository {
 
-    namespace {
-
-        void WriteBackup(sqlite::Connection& source, const fs::path& path) {
-            uint64_t suffix;
-            sqlite3_randomness(sizeof(suffix), &suffix);
-            fs::path temporary = path;
-            temporary += ".tmp-" + std::to_string(suffix);
-            try {
-                const auto utf8 = temporary.u8string();
-                auto target = sqlite::Connection::Open(std::string(utf8.begin(), utf8.end()));
-                auto* backup = sqlite3_backup_init(target.Handle(), "main", source.Handle(), "main");
-                if (!backup) {
-                    throw sqlite::SqliteError::FromDb(target.Handle(), sqlite3_errcode(target.Handle()));
-                }
-                const int copied = sqlite3_backup_step(backup, -1);
-                const int finished = sqlite3_backup_finish(backup);
-                if (copied != SQLITE_DONE || finished != SQLITE_OK) {
-                    const int error = finished != SQLITE_OK ? finished : copied;
-                    throw sqlite::SqliteError(error, sqlite3_errstr(error));
-                }
-                target.Close();
-                fs::rename(temporary, path);
-            } catch (...) {
-                std::error_code ignored;
-                fs::remove(temporary, ignored);
-                throw;
+    void Migrations::WriteBackup(sqlite::Connection& source, const fs::path& path) {
+        uint64_t suffix;
+        sqlite3_randomness(sizeof(suffix), &suffix);
+        fs::path temporary = path;
+        temporary += ".tmp-" + std::to_string(suffix);
+        try {
+            const auto utf8 = temporary.u8string();
+            auto target = sqlite::Connection::Open(std::string(utf8.begin(), utf8.end()));
+            auto* backup = sqlite3_backup_init(target.Handle(), "main", source.Handle(), "main");
+            if (!backup) {
+                throw sqlite::SqliteError::FromDb(target.Handle(), sqlite3_errcode(target.Handle()));
             }
+            const int copied = sqlite3_backup_step(backup, -1);
+            const int finished = sqlite3_backup_finish(backup);
+            if (copied != SQLITE_DONE || finished != SQLITE_OK) {
+                const int error = finished != SQLITE_OK ? finished : copied;
+                throw sqlite::SqliteError(error, sqlite3_errstr(error));
+            }
+            target.Close();
+            fs::rename(temporary, path);
+        } catch (...) {
+            std::error_code ignored;
+            fs::remove(temporary, ignored);
+            throw;
         }
+    }
+
+    namespace {
 
         fs::path DatabaseFile(sqlite::Connection& db) {
             const char* filename = sqlite3_db_filename(db.Handle(), "main");

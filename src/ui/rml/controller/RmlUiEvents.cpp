@@ -407,20 +407,24 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "open-data-folder") {
         const auto path = Storage::GetDataDirectory();
         ShellExecuteA(nullptr, "open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    } else if (action == "export-data") {
+    } else if (action == "export-data" || action == "export-matches" || action == "backup-database") {
         if (!m_dbManager) {
             ShowToast("Export failed: database is unavailable.", true);
         } else {
-            StartBackgroundTask("Exporting local history...", [this, db = m_dbManager](std::stop_token) -> std::function<void()> {
+            const auto scope = action == "backup-database"  ? LocalDataExport::Backup
+                               : action == "export-matches" ? LocalDataExport::Matches
+                                                            : LocalDataExport::Full;
+            StartBackgroundTask("Saving local data...", [this, db = m_dbManager, scope](std::stop_token) -> std::function<void()> {
                 std::string exportPath, error;
-                const bool ok = db->ExportLocalData(exportPath, error);
-                return [this, ok, exportPath = std::move(exportPath), error = std::move(error)] {
+                const bool ok = db->ExportLocalData(scope, exportPath, error);
+                return [this, ok, scope, exportPath = std::move(exportPath), error = std::move(error)] {
                     if (!ok) {
                         ShowToast("Export failed: " + error, true);
                         return;
                     }
-                    ShowToast("Exported local history.");
-                    const std::string arg = "/select,\"" + exportPath + "matches.json\"";
+                    const bool backup = scope == LocalDataExport::Backup;
+                    ShowToast(backup ? "Saved database backup." : "Exported local history.");
+                    const std::string arg = "/select,\"" + exportPath + (backup ? "omnistats.db\"" : "matches.json\"");
                     ShellExecuteA(nullptr, "open", "explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
                 };
             });

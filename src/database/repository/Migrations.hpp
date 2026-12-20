@@ -1,6 +1,7 @@
 #pragma once
 
 #include "database/sqlite/Connection.hpp"
+#include <filesystem>
 #include <string>
 
 namespace database::repository {
@@ -8,6 +9,7 @@ namespace database::repository {
     class Migrations {
       public:
         static int LatestVersion();
+        static void WriteBackup(sqlite::Connection& source, const std::filesystem::path& path);
         static void BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion);
         static bool Migrate(sqlite::Connection& db, int currentVersion, std::string& error);
         // Backs up the file, then clears or deletes rows whose referenced parent no longer exists.

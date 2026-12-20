@@ -439,13 +439,13 @@ void DatabaseManager::InvalidateHistoryStats() {
     m_seasonSummaries.InvalidateAll();
 }
 
-bool DatabaseManager::ExportLocalData(std::string& exportPath, std::string& error) {
+bool DatabaseManager::ExportLocalData(LocalDataExport scope, std::string& exportPath, std::string& error) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) {
         error = "Database is not open.";
         return false;
     }
-    return repository::TransferService::ExportLocalData(m_db, exportPath, error);
+    return repository::TransferService::ExportLocalData(m_db, scope, exportPath, error);
 }
 
 bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {

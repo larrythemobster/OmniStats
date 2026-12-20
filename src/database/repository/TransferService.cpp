@@ -153,18 +153,33 @@ namespace database::repository {
         return escaped;
     }
 
-    bool TransferService::ExportLocalData(sqlite::Connection& db, std::string& exportPath, std::string& error) {
+    bool TransferService::ExportLocalData(sqlite::Connection& db, LocalDataExport scope, std::string& exportPath, std::string& error) {
         if (!db.IsOpen()) {
             error = "Database is not open.";
             return false;
         }
 
-        exportPath = Storage::GetDataDirectory() + "exports\\omnistats_export_" + TimestampForFilename() + "\\";
+        const auto prefix = Storage::GetDataDirectory() + "exports\\omnistats_export_" + TimestampForFilename();
         std::error_code ec;
-        fs::create_directories(exportPath, ec);
-        if (ec) {
-            error = "Failed to create export folder.";
-            return false;
+        exportPath = prefix;
+        for (unsigned suffix = 1; !fs::create_directories(exportPath, ec); ++suffix) {
+            if (ec) {
+                error = "Failed to create export folder.";
+                return false;
+            }
+            exportPath = prefix + "_" + std::to_string(suffix);
+        }
+        exportPath += "\\";
+
+        error.clear();
+        if (scope == LocalDataExport::Backup) {
+            try {
+                Migrations::WriteBackup(db, exportPath + "omnistats.db");
+                return true;
+            } catch (const std::exception& e) {
+                error = e.what();
+                return false;
+            }
         }
 
         const auto finishFile = [&error](std::ofstream& file, const char* filename) {
@@ -403,6 +418,11 @@ namespace database::repository {
             return false;
         }
         jsonFile << nlohmann::json({{"format_version", kExportFormatVersion}, {"matches", std::move(matches)}}).dump(2);
+        if (!finishFile(matchesCsv, "matches.csv") ||
+            !finishFile(playersCsv, "match_players.csv") ||
+            !finishFile(eventsCsv, "match_events.csv") ||
+            !finishFile(jsonFile, "matches.json")) return false;
+        if (scope == LocalDataExport::Matches) return true;
 
         {
             nlohmann::json sessionsJson = nlohmann::json::array();
@@ -714,12 +734,6 @@ namespace database::repository {
             if (!finishFile(tagsCsv, "player_tags.csv")) return false;
         }
 
-        if (!finishFile(matchesCsv, "matches.csv") ||
-            !finishFile(playersCsv, "match_players.csv") ||
-            !finishFile(eventsCsv, "match_events.csv") ||
-            !finishFile(jsonFile, "matches.json")) return false;
-
-        error.clear();
         return true;
     }
 

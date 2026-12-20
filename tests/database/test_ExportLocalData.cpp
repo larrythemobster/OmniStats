@@ -68,7 +68,7 @@ namespace {
                       &context),
                   SQLITE_OK);
 
-        const bool result = db->ExportLocalData(exportPath, error);
+        const bool result = db->ExportLocalData(LocalDataExport::Full, exportPath, error);
 
         ASSERT_TRUE(context.attempted);
         ASSERT_FALSE(context.creationError) << context.creationError.message();
@@ -104,7 +104,7 @@ namespace {
 
         std::string exportPath;
         std::string error;
-        const bool result = db->ExportLocalData(exportPath, error);
+        const bool result = db->ExportLocalData(LocalDataExport::Full, exportPath, error);
 
         ASSERT_TRUE(context.denied);
         EXPECT_FALSE(result);
@@ -147,12 +147,36 @@ namespace {
                       &context),
                   SQLITE_OK);
 
-        const bool result = db->ExportLocalData(exportPath, error);
+        const bool result = db->ExportLocalData(LocalDataExport::Full, exportPath, error);
 
         ASSERT_TRUE(context.attempted);
         ASSERT_EQ(context.lockError, ERROR_SUCCESS);
         EXPECT_FALSE(result);
         EXPECT_FALSE(error.empty());
+    }
+
+    TEST_F(ExportFailureTest, MatchesOnlyNeverReusesPrivateExportFiles) {
+        std::string first, second, error;
+        ASSERT_TRUE(db->ExportLocalData(LocalDataExport::Full, first, error)) << error;
+        ASSERT_TRUE(db->ExportLocalData(LocalDataExport::Matches, second, error)) << error;
+        EXPECT_NE(first, second);
+        EXPECT_TRUE(std::filesystem::exists(second + "matches.json"));
+        for (const char* file : {"replay_uploads.json", "replay_uploads.csv", "player_notes.json", "player_tags.csv", "tracked_accounts.json"}) {
+            EXPECT_TRUE(std::filesystem::exists(first + file));
+            EXPECT_FALSE(std::filesystem::exists(second + file));
+        }
+    }
+
+    TEST_F(ExportFailureTest, DatabaseBackupOpensWithOriginalMatchAndWithoutLaterWrites) {
+        std::string path, error;
+        ASSERT_TRUE(db->ExportLocalData(LocalDataExport::Backup, path, error)) << error;
+        ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "DELETE FROM Matches;", nullptr, nullptr, nullptr), SQLITE_OK);
+        auto restored = database::sqlite::Connection::OpenReadOnly(path + "omnistats.db");
+        sqlite3_stmt* stmt = nullptr;
+        ASSERT_EQ(sqlite3_prepare_v2(restored.Handle(), "SELECT match_guid FROM Matches;", -1, &stmt, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+        EXPECT_STREQ(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)), "export-failure");
+        sqlite3_finalize(stmt);
     }
 
     TEST_F(ExportFailureTest, TypedRatingsRoundTripFromJsonAndCsv) {
@@ -176,7 +200,7 @@ namespace {
         ratings.Insert(3, {.ratingKey = "2v2", .segment = "covered", .ordinal = 1, .coverage = RatingCoverage::Covered, .post = {RatingSideState::Observed, 1120, RatingEvidence{"Tracker", 3000, 42, "2v2", 2000, 2500}}});
 
         std::string exportPath, error;
-        ASSERT_TRUE(db->ExportLocalData(exportPath, error)) << error;
+        ASSERT_TRUE(db->ExportLocalData(LocalDataExport::Full, exportPath, error)) << error;
         std::ifstream json(exportPath + "matches.json");
         const auto bundle = nlohmann::json::parse(json);
         ASSERT_EQ(bundle.at("format_version"), 2);

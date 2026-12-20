@@ -702,7 +702,7 @@ TEST_F(DatabaseManagerTest, CsvExportTreatsPlayerFormulasAsTextWithoutChangingJs
     dbManager->SaveMatch(snap);
     std::string exportPath;
     std::string error;
-    ASSERT_TRUE(dbManager->ExportLocalData(exportPath, error)) << error;
+    ASSERT_TRUE(dbManager->ExportLocalData(LocalDataExport::Matches, exportPath, error)) << error;
     {
         std::ifstream csv(exportPath + "match_players.csv", std::ios::binary);
         const std::string content{
@@ -2408,7 +2408,7 @@ TEST_F(DatabaseManagerTest, MergeDatabaseV1ToV2AndV2ToV2WithoutDuplicatesAndExpo
     Storage::InitializeEnvironment();
     std::string exportPath;
     std::string exportError;
-    ASSERT_TRUE(dbManager->ExportLocalData(exportPath, exportError)) << exportError;
+    ASSERT_TRUE(dbManager->ExportLocalData(LocalDataExport::Full, exportPath, exportError)) << exportError;
     {
         std::ifstream jsonIn(exportPath + "matches.json");
         ASSERT_TRUE(jsonIn.is_open());

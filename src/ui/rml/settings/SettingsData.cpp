@@ -36,8 +36,14 @@ std::string SettingsPages::RenderData(const ConfigData& config, const DetailedSt
                          config.optin_summaries)
         << SectionEnd();
     out << SectionStart("Local data")
-        << ActionRow("Match history", detailedSummary, Button("open-data-folder", "Open folder", "ghost") + Button("export-data", "Export", "ghost", busy))
+        << ActionRow("Match history", detailedSummary, Button("open-data-folder", "Open folder", "ghost"))
         << "<div class='setting-path mono'>" << Escape(Storage::GetDataDirectory()) << "</div>"
+        << ActionRow("Export matches", "CSV and JSON with events, player names and IDs. These files cannot be merged.",
+                     Button("export-matches", "Export matches", "ghost", busy))
+        << ActionRow("Full export", "Also includes sessions, tracked accounts, private notes, tags and replay paths.",
+                     Button("export-data", "Export all", "ghost", busy))
+        << ActionRow("Database backup", "Saves a private copy of omnistats.db. To restore on a new PC, close OmniStats and place the copy in its empty data folder.",
+                     Button("backup-database", "Back up", "ghost", busy))
         << ActionRow("Merge another database", "Import matches from an older omnistats.db, such as a backup or another PC. Duplicates are skipped.",
                      Button("merge-database", "Merge", "ghost", busy))
         << ActionRow("Delete history and identity", "Removes local match history and the saved account identity. Settings, service tokens, and tracked accounts are kept.",

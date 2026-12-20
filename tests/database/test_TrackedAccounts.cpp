@@ -434,7 +434,7 @@ TEST_F(TrackedAccountsDbTest, ExportLocalDataWritesTrackedAccountsJson) {
 
     std::string exportPath;
     std::string exportError;
-    ASSERT_TRUE(dbManager->ExportLocalData(exportPath, exportError)) << exportError;
+    ASSERT_TRUE(dbManager->ExportLocalData(LocalDataExport::Full, exportPath, exportError)) << exportError;
 
     const std::filesystem::path jsonPath = std::filesystem::path(exportPath) / "tracked_accounts.json";
     ASSERT_TRUE(std::filesystem::exists(jsonPath));

@@ -8,6 +8,10 @@
 #include <string_view>
 #include <vector>
 
+enum class LocalDataExport { Matches,
+                             Full,
+                             Backup };
+
 struct DbMergeResult {
     int matchesImported = 0;
     int matchesSkipped = 0;

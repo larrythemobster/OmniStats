@@ -143,7 +143,7 @@ class DatabaseManager {
         return m_detailedStatsSummary;
     }
 
-    bool ExportLocalData(std::string& exportPath, std::string& error);
+    bool ExportLocalData(LocalDataExport scope, std::string& exportPath, std::string& error);
     bool DeleteLocalMatchHistory(std::string& error);
     DbMergeResult MergeDatabase(const std::string& sourceDbPath);
     // BakkesMod DejaVu history is offered once per install and attributed to one local account.
