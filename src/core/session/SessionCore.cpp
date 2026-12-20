@@ -225,6 +225,13 @@ bool SessionMailbox::Post(SessionMessage::Payload payload, SessionTimestamp post
     return true;
 }
 
+std::string SessionMailbox::DeleteLocalHistory() {
+    auto completion = std::make_shared<std::promise<std::string>>();
+    auto result = completion->get_future();
+    if (!Post(ClearLocalIdentity{std::move(completion)})) return "The session is shutting down.";
+    return result.get();
+}
+
 void SessionMailbox::Close() {
     {
         std::lock_guard lock(m_mutex);
@@ -338,9 +345,21 @@ void SessionCoreThread::Run() {
     while (auto entry = m_mailbox->Take()) {
         const auto started = Clock::now();
         const auto type = MessageType(entry->message.payload);
+        std::shared_ptr<std::promise<std::string>> deletion;
+        if (auto* clear = std::get_if<ClearLocalIdentity>(&entry->message.payload)) {
+            // Drain earlier saves before clearing live state or accepting another result.
+            deletion = std::move(clear->completion);
+            std::string error;
+            if (!m_db || !m_db->DeleteLocalMatchHistory(error)) {
+                if (deletion) deletion->set_value(error.empty() ? "Database is unavailable." : std::move(error));
+                continue;
+            }
+            if (m_mmr) m_mmr->Queue().CancelMatchRequests();
+        }
         auto effects = core.Process(std::move(entry->message), m_mailbox->IsClosed());
         EffectRouter::Route(std::move(effects), m_db, m_discord, m_mmr, m_accounts, m_state,
                             m_mailbox->IsClosed(), &m_mailbox->m_effectTimes);
+        if (deletion) deletion->set_value({});
         m_mailbox->m_messageTimes[type].Add(Clock::now() - started);
     }
 }

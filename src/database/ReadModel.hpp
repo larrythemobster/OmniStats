@@ -42,10 +42,7 @@ namespace database {
             std::lock_guard lock(m_mutex);
             if (!m_key || !(*m_key == key)) {
                 m_key.emplace(key);
-                ++m_requestToken;
-                m_failures = 0;
-                m_snapshot.value.reset();
-                QueueLoad();
+                ResetAndLoad();
             } else if (m_snapshot.state == ReadState::Failed && m_now() >= m_retryAt) {
                 QueueLoad();
             }
@@ -59,6 +56,11 @@ namespace database {
             m_pending = false;
             m_failures = 0;
             m_snapshot = {};
+        }
+
+        void DiscardAndRefresh() {
+            std::lock_guard lock(m_mutex);
+            if (m_key) ResetAndLoad();
         }
 
         Snapshot Read() const {
@@ -85,6 +87,13 @@ namespace database {
         }
 
       private:
+        void ResetAndLoad() {
+            ++m_requestToken;
+            m_failures = 0;
+            m_snapshot.value.reset();
+            QueueLoad();
+        }
+
         void InvalidateObserved() {
             ++m_requestToken;
             if (m_snapshot.state == ReadState::Loading)

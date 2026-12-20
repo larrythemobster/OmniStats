@@ -118,6 +118,78 @@ TEST(SessionCoreShutdown, DrainsAcceptedMessagesAndSkipsOptionalEffects) {
     EXPECT_EQ(mailbox->GetMetrics().rejectedPosts, 1u);
 }
 
+TEST(SessionHistoryDeletion, WaitsForEarlierWritesAndDoesNotResaveOnDisconnect) {
+    TrackerConfig config;
+    Config::Update([](ConfigData& c) {
+        c.last_primary_id = kMe;
+        c.known_primary_ids = {kMe};
+        c.reset_session_on_close = true;
+    },
+                   false);
+    auto state = std::make_shared<SessionState>();
+    SeedBaseline(*state);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    SessionCoreThread core(state, db);
+    const auto& mailbox = core.Mailbox();
+    core.Start();
+    const auto postMatch = [&] {
+        ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchCreatedEvent{kGuid}));
+        ASSERT_TRUE(mailbox->Post(StateSample(3)));
+        ASSERT_TRUE(mailbox->Post(TelemetryEvents::RoundStartedEvent{kGuid}));
+        ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 0}));
+    };
+    postMatch();
+    ASSERT_TRUE(mailbox->Post(TelemetryDisconnected{false}));
+    const auto error = mailbox->DeleteLocalHistory();
+    ASSERT_TRUE(error.empty()) << error;
+    const auto cleared = state->liveMatch->GetSnapshot();
+    EXPECT_FALSE(cleared->lastSessionRecap.valid);
+    EXPECT_TRUE(cleared->myPrimaryId.empty());
+    EXPECT_TRUE(Config::Read().known_primary_ids.empty());
+    EXPECT_TRUE(Config::Read().last_primary_id.empty());
+
+    postMatch();
+    ASSERT_TRUE(mailbox->Post(TelemetryDisconnected{false}));
+    core.Stop();
+    db->StopAndDrain();
+    EXPECT_FALSE(state->liveMatch->GetSnapshot()->lastSessionRecap.valid);
+    EXPECT_TRUE(db->ListSessions(kMe).empty());
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(db->GetRawDb(), "SELECT COUNT(*) FROM Matches", -1, &stmt, nullptr), SQLITE_OK);
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> rows(stmt, sqlite3_finalize);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+    EXPECT_EQ(sqlite3_column_int(stmt, 0), 0);
+}
+
+TEST(SessionHistoryDeletion, TransactionFailurePreservesIdentityAndLiveMatches) {
+    TrackerConfig config;
+    Config::Update([](ConfigData& c) { c.last_primary_id = kMe; }, false);
+    auto state = std::make_shared<SessionState>();
+    SeedBaseline(*state);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+        CREATE TRIGGER reject_deletion BEFORE DELETE ON Matches
+        BEGIN SELECT RAISE(ABORT, 'deletion refused'); END;
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    SessionCoreThread core(state, db);
+    const auto& mailbox = core.Mailbox();
+    core.Start();
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchCreatedEvent{kGuid}));
+    ASSERT_TRUE(mailbox->Post(StateSample(3)));
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::RoundStartedEvent{kGuid}));
+    ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 0}));
+    EXPECT_FALSE(mailbox->DeleteLocalHistory().empty());
+    const auto live = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(live->myPrimaryId, kMe);
+    EXPECT_EQ(live->sessionTotals.wins, 1);
+    EXPECT_EQ(live->sessionMatchGuids, std::vector<std::string>{kGuid});
+    EXPECT_EQ(Config::Read().last_primary_id, kMe);
+}
+
 TEST(SessionCoreShutdown, StopsBeforeStartAndCannotReopen) {
     auto state = std::make_shared<SessionState>();
     SessionCoreThread core(state);

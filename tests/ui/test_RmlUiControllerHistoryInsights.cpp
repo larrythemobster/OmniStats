@@ -1030,6 +1030,8 @@ TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused
         db->SaveMatch(match);
     };
     save("deleted-guid");
+    SessionCoreThread core(state, db);
+    core.Start();
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);

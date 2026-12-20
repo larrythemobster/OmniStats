@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <future>
+#include <memory>
 #include <variant>
 
 #include "core/effects/SideEffects.hpp"
@@ -51,7 +53,9 @@ struct SelectIdentity {
     std::string primaryId;
 };
 
-struct ClearLocalIdentity {};
+struct ClearLocalIdentity {
+    std::shared_ptr<std::promise<std::string>> completion;
+};
 
 struct SessionMessage {
     using Payload = std::variant<TelemetryEvents::TelemetryEvent, TelemetryDisconnected,

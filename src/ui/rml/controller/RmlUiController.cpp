@@ -1162,8 +1162,8 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
 
 void RmlUiController::DeleteLocalHistory() {
     const bool started = StartBackgroundTask("Deleting match history...", [this](std::stop_token /*stop*/) -> std::function<void()> {
-        std::string error;
-        bool ok = m_dbManager && m_dbManager->DeleteLocalMatchHistory(error);
+        std::string error = m_state && m_dbManager ? m_state->mailbox->DeleteLocalHistory() : "Database is unavailable.";
+        const bool ok = error.empty();
         if (ok) {
             DeleteFileA((Storage::GetDataDirectory() + "matches.jsonl").c_str());
             DeleteFileA((Storage::GetDataDirectory() + "mmr_history.jsonl").c_str());
@@ -1176,9 +1176,15 @@ void RmlUiController::DeleteLocalHistory() {
                 RebuildSettings();
                 return;
             }
-            if (m_state) m_state->mailbox->Post(ClearLocalIdentity{});
-            if (m_state) m_state->ui.graphAccount.clear();
+            m_state->ui.graphAccount.clear();
+            m_config = Config::Read();
+            m_insights.model.ClearArchivedSelection();
+            m_insightsShowsEndedSession = false;
+            m_sessionRecapDismissAtMs.reset();
+            m_recapCapturePending = false;
             SnapshotState();
+            m_lastRecapSequence = m_snap.live->recapSequence;
+            RefreshInsights(true);
             RebuildSettings();
             RebuildVisibleUi(true);
             ShowToast("Deleted local history and identity.", false);

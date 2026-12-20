@@ -35,6 +35,7 @@ struct MMRRequest {
     uint64_t dispatchSessionGeneration = 0;
     uint64_t matchGeneration = 0;
     std::string localAccount;
+    uint64_t historyEpoch = 0;
 };
 
 struct MMRProfileTotals {

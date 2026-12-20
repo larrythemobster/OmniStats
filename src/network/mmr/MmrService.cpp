@@ -328,6 +328,7 @@ void MmrService::WorkerState::StampDispatch(MMRRequest& req) const {
 }
 
 void MmrService::WorkerState::PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile) {
+    if (!m_queue.IsCurrent(req)) return;
     if (req.reason == MMRRequestReason::TrackedAccount) {
         const bool hasPlaylist = std::any_of(profile.playlistMMRs.begin(), profile.playlistMMRs.end(),
                                              [](const auto& entry) { return entry.first != "best" && entry.second > 0; });

@@ -14,6 +14,7 @@ bool MmrRequestQueue::EnqueueRoster(const std::string& primaryId, const std::str
     req.primaryId = primaryId;
     req.name = name;
     req.reason = MMRRequestReason::Roster;
+    req.historyEpoch = m_historyEpoch;
     req.sessionGeneration = sessionGen;
     req.notBefore = std::chrono::steady_clock::now();
     m_queue.push_back(std::move(req));
@@ -28,6 +29,7 @@ bool MmrRequestQueue::EnqueuePostMatch(MMRRequest req) {
     }
     m_pendingPostMatchGuids.insert(req.matchGuid);
     req.reason = MMRRequestReason::PostMatch;
+    req.historyEpoch = m_historyEpoch;
     m_queue.push_back(std::move(req));
     return true;
 }
@@ -65,8 +67,23 @@ bool MmrRequestQueue::IsTrackedCurrent(const std::string& primaryId, uint64_t ge
     return it != m_trackedQueuedOrInFlight.end() && it->second == generation;
 }
 
+void MmrRequestQueue::CancelMatchRequests() {
+    std::lock_guard lock(m_mutex);
+    ++m_historyEpoch;
+    std::erase_if(m_queue, [](const MMRRequest& req) { return req.reason != MMRRequestReason::TrackedAccount; });
+    m_pendingPostMatchGuids.clear();
+    m_rosterQueuedOrInFlight.clear();
+}
+
+bool MmrRequestQueue::IsCurrentLocked(const MMRRequest& req) const {
+    if (req.reason != MMRRequestReason::TrackedAccount) return req.historyEpoch == m_historyEpoch;
+    const auto it = m_trackedQueuedOrInFlight.find(req.primaryId);
+    return it != m_trackedQueuedOrInFlight.end() && it->second == req.trackedGeneration;
+}
+
 bool MmrRequestQueue::IsCurrent(const MMRRequest& req) const {
-    return req.reason != MMRRequestReason::TrackedAccount || IsTrackedCurrent(req.primaryId, req.trackedGeneration);
+    std::lock_guard lock(m_mutex);
+    return IsCurrentLocked(req);
 }
 
 std::optional<MMRRequest> MmrRequestQueue::TakeTrackedAccount(const std::string& primaryId, uint64_t generation) {
@@ -236,10 +253,7 @@ bool MmrRequestQueue::ScheduleRetry(MMRRequest req, std::chrono::milliseconds de
     bool rateLimited = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (req.reason == MMRRequestReason::TrackedAccount) {
-            const auto it = m_trackedQueuedOrInFlight.find(req.primaryId);
-            if (it == m_trackedQueuedOrInFlight.end() || it->second != req.trackedGeneration) return false;
-        }
+        if (!IsCurrentLocked(req)) return false;
         rateLimited = m_rateLimitedUntil > now;
     }
     if (m_trackedRetryCallback && req.reason == MMRRequestReason::TrackedAccount) {
@@ -247,10 +261,7 @@ bool MmrRequestQueue::ScheduleRetry(MMRRequest req, std::chrono::milliseconds de
     }
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (req.reason == MMRRequestReason::TrackedAccount) {
-            const auto it = m_trackedQueuedOrInFlight.find(req.primaryId);
-            if (it == m_trackedQueuedOrInFlight.end() || it->second != req.trackedGeneration) return false;
-        }
+        if (!IsCurrentLocked(req)) return false;
         m_queue.push_back(std::move(req));
     }
     if (reason && reason[0] != '\0') {
@@ -270,10 +281,7 @@ std::optional<std::pair<size_t, std::chrono::steady_clock::duration>> MmrRequest
         strike = ++m_forbiddenStrikeCount;
         lockout = MmrServiceDetail::ForbiddenLockoutForStrike(strike, m_timings);
         m_rateLimitedUntil = std::chrono::steady_clock::now() + lockout;
-        if (req.reason == MMRRequestReason::TrackedAccount) {
-            const auto it = m_trackedQueuedOrInFlight.find(req.primaryId);
-            if (it == m_trackedQueuedOrInFlight.end() || it->second != req.trackedGeneration) return std::nullopt;
-        }
+        if (!IsCurrentLocked(req)) return std::nullopt;
         req.notBefore = m_rateLimitedUntil;
         if (req.reason == MMRRequestReason::TrackedAccount) trackedReq = req;
         m_queue.push_front(std::move(req));
@@ -294,13 +302,11 @@ bool MmrRequestQueue::ResetForbidden() {
 
 void MmrRequestQueue::Finish(const MMRRequest& req) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (!IsCurrentLocked(req)) return;
     if (req.reason == MMRRequestReason::PostMatch) {
         m_pendingPostMatchGuids.erase(req.matchGuid);
     } else if (req.reason == MMRRequestReason::TrackedAccount) {
-        const auto it = m_trackedQueuedOrInFlight.find(req.primaryId);
-        if (it != m_trackedQueuedOrInFlight.end() && it->second == req.trackedGeneration) {
-            m_trackedQueuedOrInFlight.erase(it);
-        }
+        m_trackedQueuedOrInFlight.erase(req.primaryId);
     } else {
         m_rosterQueuedOrInFlight.erase(req.primaryId);
     }

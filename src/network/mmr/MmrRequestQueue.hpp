@@ -33,6 +33,7 @@ class MmrRequestQueue {
     bool EnqueuePostMatch(MMRRequest req);
     TrackedEnqueueResult EnqueueTrackedAccount(const std::string& primaryId, const std::string& name, uint64_t* generation = nullptr);
     void CancelTrackedAccount(const std::string& primaryId);
+    void CancelMatchRequests();
     bool IsCurrent(const MMRRequest& req) const;
     bool IsTrackedCurrent(const std::string& primaryId, uint64_t generation) const;
     std::optional<MMRRequest> TakeTrackedAccount(const std::string& primaryId, uint64_t generation);
@@ -70,6 +71,7 @@ class MmrRequestQueue {
     void Clear();
 
   private:
+    bool IsCurrentLocked(const MMRRequest& req) const;
     MmrServiceDetail::AssembledBatch DrainBatchLocked(MMRRequestReason reason,
                                                       const std::string& playlist,
                                                       std::chrono::steady_clock::time_point now,
@@ -81,6 +83,7 @@ class MmrRequestQueue {
     std::unordered_set<std::string> m_rosterQueuedOrInFlight;
     std::unordered_map<std::string, uint64_t> m_trackedQueuedOrInFlight;
     uint64_t m_nextTrackedGeneration = 0;
+    uint64_t m_historyEpoch = 0;
     std::unordered_set<std::string> m_pendingPostMatchGuids;
     size_t m_forbiddenStrikeCount = 0;
     std::chrono::steady_clock::time_point m_rateLimitedUntil{};

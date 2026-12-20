@@ -106,6 +106,34 @@ TEST(MmrRequestQueueTest, CancelledCompletionAndRetriesCannotAffectReplacement) 
     EXPECT_EQ(queue.EnqueueTrackedAccount("Steam|1", "next"), TrackedEnqueueResult::Queued);
 }
 
+TEST(MmrRequestQueueTest, DeletingHistoryRetiresOnlyMatchWorkAndProtectsNewRequests) {
+    MmrRequestQueue queue;
+    ASSERT_TRUE(queue.EnqueueRoster("Steam|1", "old", 0));
+    const auto old = queue.PopNext(std::chrono::steady_clock::now());
+    ASSERT_TRUE(old);
+    ASSERT_TRUE(queue.EnqueueRoster("Steam|2", "teammate", 0));
+    ASSERT_TRUE(queue.EnqueuePostMatch({.primaryId = "Steam|1", .matchGuid = "old-match"}));
+    ASSERT_EQ(queue.EnqueueTrackedAccount("Steam|1", "tracked"), TrackedEnqueueResult::Queued);
+
+    queue.CancelMatchRequests();
+    EXPECT_FALSE(queue.IsCurrent(*old));
+    EXPECT_FALSE(queue.ScheduleRetry(*old, std::chrono::milliseconds(0), "stale"));
+    EXPECT_FALSE(queue.HasPendingPostMatch("old-match"));
+    auto tracked = queue.PopNext(std::chrono::steady_clock::now());
+    ASSERT_TRUE(tracked);
+    EXPECT_EQ(tracked->reason, MMRRequestReason::TrackedAccount);
+    EXPECT_TRUE(queue.IsCurrent(*tracked));
+    EXPECT_TRUE(queue.Empty());
+
+    EXPECT_TRUE(queue.EnqueueRoster("Steam|1", "new", 1));
+    queue.Finish(*old);
+    EXPECT_FALSE(queue.EnqueueRoster("Steam|1", "duplicate", 1));
+    const auto fresh = queue.PopNext(std::chrono::steady_clock::now());
+    ASSERT_TRUE(fresh);
+    EXPECT_TRUE(queue.IsCurrent(*fresh));
+    EXPECT_EQ(fresh->name, "new");
+}
+
 TEST(MmrRequestQueueTest, CancellationDuringRetryCallbackDoesNotRequeueOldRequest) {
     MmrRequestQueue queue(FastMmrTimings());
     ASSERT_EQ(queue.EnqueueTrackedAccount("Steam|1", "old"), TrackedEnqueueResult::Queued);

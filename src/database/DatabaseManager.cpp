@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -464,6 +465,17 @@ bool DatabaseManager::ExportLocalData(LocalDataExport scope, std::string& export
 }
 
 bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
+    database::RenderThreadGuard::Check();
+    auto deletion = std::make_shared<std::packaged_task<bool()>>([this, &error] { return DeleteHistoryOnWriter(error); });
+    auto result = deletion->get_future();
+    if (!m_jobQueue.Enqueue([deletion] { (*deletion)(); }, DbJobPriority::Critical)) {
+        error = "The database is shutting down.";
+        return false;
+    }
+    return result.get();
+}
+
+bool DatabaseManager::DeleteHistoryOnWriter(std::string& error) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) {
         error = "Database is not open.";
@@ -473,13 +485,17 @@ bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
     if (ok) {
         m_historyOverlay.Clear();
         m_sessionIdByGeneration.clear();
-        InvalidateHistoryStats();
-        m_insights.InvalidateAll();
-        m_matchPage.InvalidateAll();
-        m_matchDetail.InvalidateAll();
-        m_recentMatches.InvalidateAll();
-        m_streamingRecentMatches.InvalidateAll();
-        m_lifetimeMmr.InvalidateAll();
+        m_accountStats.DiscardAndRefresh();
+        m_detailedStatsSummary.DiscardAndRefresh();
+        m_tournamentBracket.DiscardAndRefresh();
+        m_seasonSummaries.DiscardAndRefresh();
+        m_insights.DiscardAndRefresh();
+        m_matchPage.DiscardAndRefresh();
+        m_matchDetail.DiscardAndRefresh();
+        m_recentMatches.DiscardAndRefresh();
+        m_streamingRecentMatches.DiscardAndRefresh();
+        m_lifetimeMmr.DiscardAndRefresh();
+        m_playerScout.DiscardAndRefresh();
     }
     return ok;
 }
