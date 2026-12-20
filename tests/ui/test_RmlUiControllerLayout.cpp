@@ -1,4 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "core/pro/EntitlementService.hpp"
+#include <RmlUi/Core/Animation.h>
 #include "../LiveMatchStoreTestAccess.hpp"
 
 TEST_F(RmlUiControllerStateTest, OverlayRenderSelfRepairsPersistedUndersizedContainer) {
@@ -798,6 +800,93 @@ TEST_F(RmlUiControllerStateTest, QuickSetupReordersDashboardCardsAndMovesBetween
     EXPECT_EQ(root->QuerySelector("[data-action='preview-hide']"), nullptr);
 }
 
+TEST_F(RmlUiControllerStateTest, QuickSetupReorderKeepsLiveRowsAndSurvivesEntitlementRefresh) {
+    QuickSetupPreview ui;
+    ui.state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
+    EntitlementSnapshot entitlement;
+    entitlement.state = EntitlementSnapshot::State::SignedOut;
+    entitlement.checkedAtUnix = 1;
+    ui.state->entitlements->SetSnapshotForTesting(entitlement);
+    ASSERT_NO_FATAL_FAILURE(ui.Open(true));
+    auto* root = SettingsRoot(ui.controller);
+    auto* dashboard = DashboardRoot(ui.controller);
+    auto* stats = dashboard->QuerySelector("[data-live-widget='live-match']");
+    auto* mode = root->QuerySelector("[data-setting='display_mode']");
+    ASSERT_NE(stats, nullptr);
+    ASSERT_NE(mode, nullptr);
+    auto* roster = root->QuerySelector(".desk [data-card='live-roster']");
+    auto* session = root->QuerySelector(".desk [data-card='session']");
+    ASSERT_NE(roster, nullptr);
+    ASSERT_NE(session, nullptr);
+    auto* context = RmlContext(ui.controller);
+    const auto from = ui.Point(roster), to = ui.Point(session, 0.75f);
+    context->ProcessMouseMove(static_cast<int>(from.x), static_cast<int>(from.y), 0);
+    context->ProcessMouseButtonDown(0, 0);
+    context->ProcessMouseMove(static_cast<int>(to.x), static_cast<int>(to.y), 0);
+    entitlement.checkedAtUnix = 2;
+    ui.state->entitlements->SetSnapshotForTesting(entitlement);
+    ui.controller.Update(Config::Read(), false);
+    ui.controller.Render();
+    auto* label = Document(ui.controller)->GetElementById("drag-label");
+    auto* line = Document(ui.controller)->GetElementById("drag-insertion");
+    ASSERT_TRUE(label && label->IsVisible(true));
+    ASSERT_TRUE(line && line->IsVisible(true));
+    context->ProcessMouseButtonUp(0, 0);
+    ui.controller.Update(Config::Read(), true, Config::Revision());
+    ui.controller.Render();
+    EXPECT_FALSE(label->IsVisible(true));
+    EXPECT_FALSE(line->IsVisible(true));
+    EXPECT_EQ(stats, dashboard->QuerySelector("[data-live-widget='live-match']"));
+    EXPECT_EQ(mode, root->QuerySelector("[data-setting='display_mode']"));
+    ASSERT_NE(dashboard->QuerySelector(".dashboard-zone-right [data-live-widget='live-roster']"), nullptr);
+    LiveMatchStoreTestAccess::Update(*ui.state->liveMatch, [](MatchState& match) {
+        match.roster["Epic|a"] = PlayerData{.primaryId = "Epic|a", .name = "NewArrival", .team = 1};
+    });
+    ui.controller.Update(Config::Read(), false);
+    ui.controller.Render();
+    Rml::ElementList rows;
+    dashboard->QuerySelectorAll(rows, ".dashboard-zone-right .player-name-text");
+    std::erase_if(rows, [](auto* row) { return !row->IsVisible(true); });
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows.front()->GetInnerRML(), "NewArrival");
+}
+
+TEST_F(RmlUiControllerStateTest, DashboardDragLostCaptureAndTitleClicksLeaveLayoutUsable) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(true));
+    ui.state->ui.showMenu = false;
+    ui.controller.Update(Config::Read());
+    ui.controller.Render();
+    auto* dashboard = DashboardRoot(ui.controller);
+    const auto title = [&] { return dashboard->QuerySelector("[data-action='dashboard-drag'][data-widget='live-roster']"); };
+    ASSERT_NE(title(), nullptr);
+    auto* original = title();
+    const auto at = [](Rml::Vector2f p) { return MAKELPARAM(static_cast<int>(p.x), static_cast<int>(p.y)); };
+    const auto start = at(ui.Point(original));
+    const auto revision = Config::Revision();
+    for (const auto message : {WM_LBUTTONUP, WM_CAPTURECHANGED, WM_KILLFOCUS, WM_CANCELMODE}) {
+        SCOPED_TRACE(message);
+        ui.controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, start);
+        ui.controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, start);
+        if (message != WM_LBUTTONUP) {
+            ui.controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(900, 190));
+            ui.controller.Render();
+            EXPECT_TRUE(Document(ui.controller)->GetElementById("drag-label")->IsVisible(true));
+        }
+        ui.controller.ProcessWindowMessage(nullptr, message, 0, start);
+        ui.controller.Update(Config::Read(), false);
+        ui.controller.Render();
+        EXPECT_EQ(Config::Revision(), revision);
+        EXPECT_EQ(title(), original);
+        EXPECT_FALSE(Document(ui.controller)->GetElementById("drag-label")->IsVisible(true));
+        EXPECT_EQ(dashboard->QuerySelector(".dragging"), nullptr);
+    }
+    ui.state->ui.dashboardLayoutEditMode = true;
+    ui.controller.Update(Config::Read(), false);
+    ui.controller.Render();
+    EXPECT_NE(dashboard->QuerySelector(".dashboard-drop-slot"), nullptr);
+}
+
 TEST_F(RmlUiControllerStateTest, QuickSetupDroppingOnSelfOrOutsideDoesNotMoveOrSelect) {
     QuickSetupPreview ui;
     ASSERT_NO_FATAL_FAILURE(ui.Open(true));
@@ -991,6 +1080,35 @@ TEST_F(RmlUiControllerStateTest, OverlayPositioningSnapsToEdgesAndNeighboursWith
     EXPECT_NEAR(source()->GetAbsoluteLeft(), 300, 1);
     ASSERT_NO_FATAL_FAILURE(move(690, 245, Rml::Input::KM_SHIFT));
     EXPECT_EQ(Config::Read().overlay_layout.containers.size(), 1u);
+}
+
+TEST_F(RmlUiControllerStateTest, SettingsMotionRespectsReducedMotionWhileControlsStayInteractive) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(false));
+    SetSettingsPage(ui.controller, 6);
+    ui.controller.Update(Config::Read(), true);
+    ui.controller.Render();
+    auto* settings = SettingsRoot(ui.controller);
+    Click(ui.controller, settings->QuerySelector("[data-action='toggle-card-details']"));
+    auto* context = RmlContext(ui.controller);
+    for (bool animate : {true, false}) {
+        context->ActivateTheme("motion", animate);
+        ui.controller.Render();
+        auto* toggle = settings->QuerySelector("[data-setting='widget_vis_hide_replay:live-roster']");
+        ASSERT_NE(toggle, nullptr);
+        auto* thumb = toggle->GetParentNode()->QuerySelector(".toggle-thumb");
+        ASSERT_NE(thumb, nullptr);
+        const auto* transitions = thumb->GetComputedValues().transition();
+        const bool slides = transitions && std::ranges::any_of(transitions->transitions, [](const auto& t) {
+                                return t.id == Rml::PropertyId::Transform && t.duration > 0;
+                            });
+        EXPECT_EQ(slides, animate);
+        const bool before = toggle->HasAttribute("checked");
+        toggle->Click();
+        EXPECT_NE(OverlayLayout::GetWidgetVisibility(Config::Read().overlay_layout, DashboardLayout::WidgetId::LiveRoster).hideDuringReplay, before);
+        ui.controller.Update(Config::Read(), true, Config::Revision());
+        ui.controller.Render();
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, CardsOverviewOpensTheChosenCardForEditing) {

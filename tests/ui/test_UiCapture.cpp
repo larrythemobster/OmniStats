@@ -485,9 +485,27 @@ TEST(UiCapture, EmitGuideScreenshots) {
             checkPreview();
             capture("settings-dashboard-home.png");
             identify("settings-dashboard-identify.png", "live-roster", "Roster");
+            auto* dragFrom = find(".desk [data-card='live-roster']");
+            auto* dragTo = find(".desk [data-card='session']");
+            ASSERT_NE(dragFrom, nullptr);
+            ASSERT_NE(dragTo, nullptr);
+            const auto pointAt = [&](Rml::Element* element) {
+                const auto p = element->GetAbsoluteOffset() + element->GetBox().GetSize() * 0.5f;
+                context->ProcessMouseMove(static_cast<int>(p.x), static_cast<int>(p.y), 0);
+            };
+            pointAt(dragFrom);
+            context->ProcessMouseButtonDown(0, 0);
+            pointAt(dragTo);
+            capture("settings-dashboard-drag.png");
+            ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+            context->ProcessMouseButtonUp(0, 0);
+            controller.Render();
+            EXPECT_EQ(find("[data-action='preview-hide']"), nullptr);
             auto* streaks = find(".layout-map [data-card='streaks']");
             ASSERT_NE(streaks, nullptr);
-            streaks->DispatchEvent("click", {});
+            pointAt(streaks);
+            context->ProcessMouseButtonDown(0, 0);
+            context->ProcessMouseButtonUp(0, 0);
             auto* hide = find("[data-action='preview-hide']");
             ASSERT_NE(hide, nullptr);
             capture("settings-dashboard-selection.png");
