@@ -143,6 +143,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     auto* pendingCard = widget()->QuerySelector(".match-pending");
     ASSERT_NE(pendingCard, nullptr);
     EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-mmr")), "Pending");
+    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-score")), "1-1");
     EXPECT_EQ(pendingCard->GetAttribute<Rml::String>("data-match-guid", ""), "pending-card");
     EXPECT_TRUE(pendingCard->GetAttribute<Rml::String>("data-action", "").empty());
     EXPECT_TRUE(pendingCard->GetAttribute<Rml::String>("data-match-id", "").empty());
@@ -170,6 +171,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     auto* winCard = widget()->QuerySelector(".match-win");
     ASSERT_NE(winCard, nullptr);
     EXPECT_EQ(DirectText(winCard->QuerySelector(".match-mmr")), "1209 (+9)");
+    EXPECT_EQ(DirectText(winCard->QuerySelector(".match-score")), "Win");
     EXPECT_EQ(winCard->GetAttribute<Rml::String>("data-action", ""), "history-open");
     EXPECT_FALSE(winCard->GetAttribute<Rml::String>("data-match-id", "").empty());
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
@@ -272,7 +274,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     EXPECT_TRUE(limit->IsVisible());
     auto* card = before->QuerySelector(".match-data[data-match-guid='saved-widget-match']");
     ASSERT_NE(card, nullptr);
-    EXPECT_EQ(DirectText(card->QuerySelector(".match-score")), "3-1");
+    EXPECT_EQ(DirectText(card->QuerySelector(".match-score")), "W 3-1");
     EXPECT_TRUE(card->IsClassSet("match-win"));
 
     config.previous_games_limit = 20;
@@ -731,6 +733,10 @@ TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMis
     ASSERT_NE(header, nullptr);
     EXPECT_TRUE(header->IsVisible());
     EXPECT_EQ(values(header), (std::vector<std::string>{"You", "Lobby"}));
+    auto* highlights = row("Match highlights");
+    ASSERT_NE(highlights, nullptr);
+    EXPECT_TRUE(highlights->IsVisible(true));
+    EXPECT_EQ(values(highlights), (std::vector<std::string>{"You", "Lobby"}));
     goals = row("Goals");
     ASSERT_NE(goals, nullptr);
     EXPECT_TRUE(goals->IsVisible());
@@ -1020,18 +1026,23 @@ TEST_F(RmlUiControllerStateTest, CompactTournamentCountdownFitsBothSurfaces) {
     for (const char* id : {"compact-overlay", "compact-dashboard"}) {
         auto* card = Document(controller)->GetElementById(id);
         ASSERT_NE(card, nullptr);
-        Rml::ElementList rows;
-        card->QuerySelectorAll(rows, ".row");
-        ASSERT_EQ(rows.size(), 1u);
         const bool secondChance = std::string_view(id) == "compact-dashboard";
-        EXPECT_EQ(card->GetInnerRML().find("Second Chance") != std::string::npos, secondChance);
         auto* name = card->QuerySelector(".tournament-name");
+        auto* status = card->QuerySelector(".tournament-status");
         auto* time = card->QuerySelector(".tournament-remaining");
         ASSERT_NE(name, nullptr);
+        ASSERT_NE(status, nullptr);
         ASSERT_NE(time, nullptr);
-        EXPECT_EQ(time->GetInnerRML(), secondChance ? "15m" : "6h 21m");
-        EXPECT_LE(name->GetAbsoluteOffset().x + name->GetOffsetWidth(), time->GetAbsoluteOffset().x);
-        EXPECT_LE(time->GetAbsoluteOffset().x + time->GetOffsetWidth(), card->GetAbsoluteOffset().x + card->GetOffsetWidth());
+        EXPECT_EQ(DirectText(name), "2v2 Pentathlon");
+        EXPECT_EQ(DirectText(status), secondChance ? "US · Second Chance" : "US · Main event");
+        EXPECT_EQ(DirectText(time), secondChance ? "15m" : "6h 21m");
+        for (auto* line : {name, status}) {
+            EXPECT_LE(line->GetScrollWidth(), line->GetClientWidth() + 1.0f);
+            EXPECT_LE(line->GetAbsoluteLeft() + line->GetOffsetWidth(), time->GetAbsoluteLeft());
+        }
+        EXPECT_GE(status->GetAbsoluteTop(), name->GetAbsoluteTop() + name->GetOffsetHeight() - 1.0f);
+        EXPECT_LE(status->GetAbsoluteTop() + status->GetOffsetHeight(), card->GetAbsoluteTop() + card->GetOffsetHeight());
+        EXPECT_LE(time->GetAbsoluteLeft() + time->GetOffsetWidth(), card->GetAbsoluteLeft() + card->GetOffsetWidth());
     }
 }
 

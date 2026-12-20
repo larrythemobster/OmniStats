@@ -315,7 +315,7 @@ void RmlUiController::UpdateThemeProperties() {
     const std::string loss = CssColor(m_config.themeLoss);
     const std::string dim = CssColor(m_config.themeDim);
     const std::string muted = CssColor(m_config.themeMuted);
-    const std::string graph = CssColor(m_config.themeGraphLine);
+    const std::string graph = CssColor(AccentOn(m_config.themeGraphLine, m_config.themeGraphPanel));
     const std::string baseline = CssColor(m_config.themeGraphBaseline);
     const std::string topbar = CssColor(m_config.themeTopbar);
     const std::string graphPanel = CssColor(m_config.themeGraphPanel);
@@ -408,7 +408,10 @@ void RmlUiController::UpdateThemeProperties() {
     for (const char* selector : {".dim", ".lobby-rank-matches", ".dashboard-edit-zone", ".match-time"})
         rule(selector, "color", dim);
     rule(".lobby-rank-header", "background-color", scaledColor(m_config.themeBg, 0.70f, 0.80f));
-    rule(".accent", "color", accent);
+    const auto accentLabel = AccentOn(config.themeAccent, config.themeSettingsPanel);
+    rule(".accent", "color", CssColor(accentLabel));
+    rule(".tournament-countdown .tournament-remaining, .tournament-topbar .tournament-remaining, .tournament-topbar.starting-soon .tournament-remaining", "color",
+         CssColor(MixThemeColor(accentLabel, Themes::ReadableText(config.themeSettingsPanel), 0.17f)));
     for (const char* selector : {".badge.accent", ".accounts-active-label"}) {
         rule(selector, "color", accentInk);
         rule(selector, "background-color", accentMid);
@@ -425,7 +428,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".choice-card.selected", "border-color", accent);
     rule(".choice-card.selected, .session-row.item.selected", "background-color", accentDark);
     rule(".session-row.item:hover, .history-row.item:hover, .accounts-row.item:hover, .people-row.item:hover, .settings-page .setting-row:hover", "background-color", CssColor(config.themeRowHover));
-    rule(".settings-window button:focus, .settings-window input:focus, .settings-window select:focus", "border-color", text);
+    rule(".settings-window button:focus, .settings-window input:focus, .settings-window select:focus", "border-color", labelOn(config.themeText, config.themeSettingsPanel));
     rule("select selectbox option:checked", "background-color", accentDark);
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));
     rule(".player-row", "background-color", CssColor(m_config.themeRosterCard));
@@ -461,7 +464,10 @@ void RmlUiController::UpdateThemeProperties() {
     rule("input.checkbox:checked ~ .toggle-thumb", "background-color", accentInk);
     rule("input.range sliderprogress", "background-color", accentMid);
     rule("input.range sliderbar", "border-color", accent);
-    rule("scrollbarvertical sliderbar:active, scrollbarhorizontal sliderbar:active", "background-color", accent);
+    rule("scrollbarvertical, scrollbarhorizontal", "background-color", panel);
+    rule("scrollbarvertical sliderbar, scrollbarhorizontal sliderbar", "background-color", CssColor(AccentOn(config.themeMuted, config.themeSettingsPanel)));
+    rule("scrollbarvertical sliderbar:hover, scrollbarhorizontal sliderbar:hover", "background-color", labelOn(config.themeText, config.themeSettingsPanel));
+    rule("scrollbarvertical sliderbar:active, scrollbarhorizontal sliderbar:active", "background-color", CssColor(AccentOn(config.themeAccent, config.themeSettingsPanel)));
 
     const std::string line = CssColor(config.themeBorder);
     ColorRGBA softBorder = config.themeBorder;
@@ -517,10 +523,10 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".trend-bar.win", "background-color", win);
     rule(".trend-bar.loss", "background-color", loss);
 
-    for (const char* selector : {".win", ".badge.win", ".match-win", ".match-win .match-mode", ".match-win .match-time"})
-        rule(selector, "color", win);
-    for (const char* selector : {".loss", ".badge.loss", ".match-loss", ".match-loss .match-mode", ".match-loss .match-time"})
-        rule(selector, "color", loss);
+    rule(".win, .badge.win", "color", win);
+    rule(".loss, .badge.loss", "color", loss);
+    rule(".match-win .match-score, .match-win .match-mmr, .history-row .win", "color", CssColor(AccentOn(config.themeWin, config.themeSettingsPanel)));
+    rule(".match-loss .match-score, .match-loss .match-mmr, .history-row .loss", "color", CssColor(AccentOn(config.themeLoss, config.themeSettingsPanel)));
 
     for (const auto& swatch : kPlatformPalette) {
         const std::string selector = std::string(".") + swatch.className;
@@ -550,11 +556,16 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".theme-group-toggle.active", "color", text);
     rule(".theme-field-error, .theme-message.error, .theme-invalid", "color", loss);
     rule(".theme-invalid", "border-color", loss);
+    const auto scaledChipBackground = MixThemeColor(config.themeSettingsPanel, Themes::ReadableText(config.themeSettingsPanel), 0.08f);
     for (const char* tier : {"Unranked", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champion", "Grand Champion", "Supersonic Legend"}) {
         const ColorRGBA rank = Format::RankColor(tier);
-        rule("[data-rank-color='" + CssColor(rank) + "']", "color",
-             CssColor(light ? AccentOn(rank, config.themeSettingsPanel) : rank));
+        rule("[data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, config.themeSettingsPanel)));
+        rule(".chip[data-rank-color='" + CssColor(rank) + "']", "color",
+             CssColor(AccentOn(rank, scaledChipBackground)));
+        const auto band = Themes::Composite(ColorRGBA{rank.r, rank.g, rank.b, 0.17f}, config.themeGraphPanel);
+        rule(".graph-band [data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, band)));
     }
+    rule(".graph-label", "color", labelOn(config.themeText, config.themeGraphPanel));
     rule(".settings-footer button.ghost", "color", labelOn(config.themeButtonText, config.themeSettingsPanel));
     rule(".settings-footer button:disabled", "opacity", "0.55");
 

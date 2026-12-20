@@ -43,11 +43,14 @@ namespace TournamentUi {
         const auto next = Tournaments::NextEvent(snapshot.slots, now, false);
         if (!next) return "<span class='label'>No upcoming tournaments.</span>";
         if (telemetry) telemetry->RecordMilestone(TelemetryManager::Milestone::TournamentsView);
-        std::string out = "<div class='row tournament-countdown'><span class='tournament-name grow'>";
-        if (next.secondChance) out += "Second Chance · ";
+        std::string out = "<div class='row tournament-countdown'><div class='col tournament-event'><div class='tournament-name'>";
         out += Escape(next.slot->title);
-        out += "</span><span class='tournament-region label'>" + Escape(snapshot.group) +
-               "</span><span class='mono accent tournament-remaining'>" + Countdown(next.Start() - now) + "</span></div>";
+        out += "</div><div class='label tournament-status'>";
+        if (!snapshot.group.empty()) out += Escape(snapshot.group) + " · ";
+        out += next.secondChance ? "Second Chance" : "Main event";
+        out += "</div></div><span class='mono accent tournament-remaining'>";
+        out += Countdown(next.Start() - now);
+        out += "</span></div>";
         return out;
     }
 
