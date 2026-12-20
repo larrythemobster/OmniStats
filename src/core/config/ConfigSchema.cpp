@@ -213,6 +213,8 @@ namespace {
                 ReadLayoutField(entry, "y", container.y);
                 ReadLayoutField(entry, "w", container.w);
                 ReadLayoutField(entry, "h", container.h);
+                ReadLayoutField(entry, "align_right", container.alignRight);
+                ReadLayoutField(entry, "align_bottom", container.alignBottom);
                 container.widgets = ReadWidgetIds(entry, "widgets");
                 if (const auto visibility = entry.find("visibility"); visibility != entry.end() && visibility->is_object())
                     ReadContainerVisibility(*visibility, container.visibility);
@@ -243,6 +245,8 @@ namespace {
                                   {"y", container.y},
                                   {"w", container.w},
                                   {"h", container.h},
+                                  {"align_right", container.alignRight},
+                                  {"align_bottom", container.alignBottom},
                                   {"widgets", WriteWidgetIds(container.widgets)},
                                   {"visibility", ContainerVisibilityToJson(container.visibility)}});
         }

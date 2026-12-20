@@ -50,6 +50,8 @@ namespace OverlayLayout {
         float h = 0.0f;
         std::vector<DashboardLayout::WidgetId> widgets;
         Visibility visibility{};
+        bool alignRight = false;
+        bool alignBottom = false;
     };
 
     using Visibility = ContainerConfig::Visibility;
