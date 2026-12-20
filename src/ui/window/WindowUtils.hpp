@@ -3,6 +3,10 @@
 
 inline constexpr wchar_t kOverlayWindowClass[] = L"OmniStats_Class";
 
+inline DWORD WaitForWindowInput(DWORD timeoutMs) {
+    return MsgWaitForMultipleObjectsEx(0, nullptr, timeoutMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+}
+
 // Keep second-monitor mode large enough for the two-column dashboard to remain
 // usable. Values are logical (96-DPI) pixels and are scaled for the monitor.
 inline constexpr int kSecondMonitorMinWidthDp = 800;

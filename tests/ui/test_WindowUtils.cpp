@@ -6,6 +6,17 @@
 #include "ui/window/OverlayWindow.hpp"
 #include "ui/window/WindowUtils.hpp"
 
+TEST(WindowUtils, IdleWaitWakesForAnAlreadyInspectedHotkeyWithoutConsumingIt) {
+    MSG msg{};
+    constexpr UINT hotkey = WM_APP + 123;
+    PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+    ASSERT_TRUE(PostThreadMessageW(GetCurrentThreadId(), hotkey, VK_F5, 0));
+    ASSERT_TRUE(PeekMessageW(&msg, nullptr, hotkey, hotkey, PM_NOREMOVE));
+    EXPECT_EQ(WaitForWindowInput(0), WAIT_OBJECT_0);
+    ASSERT_TRUE(PeekMessageW(&msg, nullptr, hotkey, hotkey, PM_REMOVE));
+    EXPECT_EQ(msg.wParam, VK_F5);
+}
+
 TEST(WindowUtils, ComputeCenteredRect_CentersCorrectly) {
     RECT monitor{0, 0, 1920, 1080};
     RECT r = ComputeCenteredRect(monitor, 1024, 768);

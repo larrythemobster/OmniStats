@@ -8,6 +8,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "app/ProcessSetup.hpp"
@@ -38,6 +39,7 @@ namespace {
         case WM_MBUTTONDBLCLK:
         case WM_MOUSEMOVE:
         case WM_MOUSELEAVE:
+        case WM_CAPTURECHANGED:
         case WM_MOUSEWHEEL:
         case WM_MOUSEHWHEEL:
         case WM_SETFOCUS:
@@ -154,12 +156,7 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     if (pt.y <= borderSize) return HTTOP;
                     if (pt.y >= height - borderSize) return HTBOTTOM;
                 }
-                const int titleBarHeight = static_cast<int>(34.0f * overlay->m_dpiScale);
-                const int controlsWidth = static_cast<int>(420.0f * overlay->m_dpiScale);
-                if (pt.y >= 0 && pt.y <= titleBarHeight) {
-                    if (pt.x >= width - controlsWidth) return HTCLIENT;
-                    return HTCAPTION;
-                }
+                if (overlay->m_rmlUi && overlay->m_rmlUi->IsDashboardCaption(pt.x, pt.y)) return HTCAPTION;
             }
             return hit;
         }
@@ -317,14 +314,10 @@ void Overlay::RunLoop() {
     bool configDirty = false;
     const auto inputSignature = [this] {
         const auto& ui = m_state->ui;
-        return static_cast<unsigned>(ui.showOverlay) |
-               static_cast<unsigned>(ui.showMenu) << 1 |
-               static_cast<unsigned>(ui.showSessionView) << 2 |
-               static_cast<unsigned>(ui.showGraphView) << 3 |
-               static_cast<unsigned>(ui.h2hExpanded) << 4 |
-               static_cast<unsigned>(ui.dashboardLayoutEditMode) << 5;
+        return std::tuple{ui.showOverlay, ui.showMenu, ui.showSessionView, ui.showGraphView, ui.h2hExpanded,
+                          ui.dashboardLayoutEditMode, ui.showLifetimeGraph, ui.graphOffset};
     };
-    unsigned lastInputSignature = inputSignature();
+    auto lastInputSignature = inputSignature();
     ExternalUpdaterLauncher::PeriodicUpdateCheckPoll updateCheckPoll;
 
     while (!done) {
@@ -335,10 +328,14 @@ void Overlay::RunLoop() {
         }
 
         MSG msg{};
-        while (PeekMessageW(&msg, nullptr, 0U, 0U, PM_REMOVE)) {
+        // Bound each batch so continuous input cannot starve presentation.
+        for (int i = 0; i < 64 && PeekMessageW(&msg, nullptr, 0U, 0U, PM_REMOVE); ++i) {
+            if (msg.message == WM_QUIT) {
+                done = true;
+                break;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-            if (msg.message == WM_QUIT) done = true;
         }
         if (done) break;
 
@@ -389,7 +386,7 @@ void Overlay::RunLoop() {
         m_dpiPending = false;
 
         if (!m_d3d11 || !m_d3d11->RenderTargetView() || !m_rmlUi) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            WaitForWindowInput(10);
             continue;
         }
 
@@ -415,7 +412,7 @@ void Overlay::RunLoop() {
             }
             wasRLActive = false;
             lastFrameTime = std::chrono::steady_clock::now();
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            WaitForWindowInput(50);
             continue;
         }
 
@@ -459,7 +456,7 @@ void Overlay::RunLoop() {
         const auto nextVisibilityWakeMs = m_rmlUi->NextVisibilityWakeMs();
         const bool visibilityWakeDue = nextVisibilityWakeMs.has_value() && uiNowMs >= *nextVisibilityWakeMs;
         constexpr auto kUiDataInterval = std::chrono::milliseconds(100);
-        const unsigned currentInputSignature = inputSignature();
+        const auto currentInputSignature = inputSignature();
         const bool inputChanged = currentInputSignature != lastInputSignature;
         if (configChanged || inputChanged || visibilityWakeDue || m_rmlUi->HasPendingInteractionUpdate() ||
             uiNow - lastUiDataUpdate >= kUiDataInterval) {
@@ -517,7 +514,13 @@ void Overlay::RunLoop() {
             const auto now = std::chrono::steady_clock::now();
             const auto targetDuration = std::chrono::duration<double, std::milli>(1000.0 / static_cast<double>(frameCap));
             const auto elapsed = std::chrono::duration<double, std::milli>(now - lastFrameTime);
-            if (elapsed < targetDuration) std::this_thread::sleep_for(targetDuration - elapsed);
+            if (elapsed < targetDuration) {
+                const auto remaining = targetDuration - elapsed;
+                if (renderFrame)
+                    std::this_thread::sleep_for(remaining);
+                else
+                    WaitForWindowInput(static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(remaining).count()));
+            }
         }
         lastFrameTime = std::chrono::steady_clock::now();
     }
