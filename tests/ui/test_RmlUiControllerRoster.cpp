@@ -87,6 +87,41 @@ TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
     EXPECT_NO_THROW(controller.Update(config));
 }
 
+TEST_F(RmlUiControllerStateTest, RosterWaitsOnceUntilBothTeamsHavePlayers) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    const auto config = RankWidgetsConfig();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    auto* context = RmlContext(controller);
+    context->Update();
+    auto* roster = DashboardRoot(controller)->QuerySelector("[data-live-widget='live-roster']");
+    ASSERT_NE(roster, nullptr);
+    const auto visibleCount = [&](const char* selector) {
+        const auto items = Elements(roster, selector);
+        return std::count_if(items.begin(), items.end(), [](auto* element) { return element->IsVisible(true); });
+    };
+    EXPECT_EQ(visibleCount(".muted"), 1);
+    EXPECT_EQ(visibleCount(".team-header"), 0);
+
+    SeedRankPlayer(*state);
+    controller.Update(config, false);
+    context->Update();
+    EXPECT_EQ(visibleCount(".team-header"), 2);
+    EXPECT_EQ(visibleCount(".team-block .muted"), 1);
+    EXPECT_EQ(visibleCount(".muted"), 1);
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.roster["Epic|other"] = PlayerData{.primaryId = "Epic|other", .name = "Opponent", .team = 1};
+    });
+    controller.Update(config, false);
+    context->Update();
+    EXPECT_EQ(visibleCount(".muted"), 0);
+    EXPECT_EQ(visibleCount(".player-name-text"), 2);
+}
+
 TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClickable) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";

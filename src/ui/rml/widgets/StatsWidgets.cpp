@@ -37,9 +37,13 @@ namespace {
     }
 
     std::string MatchStatRow(std::string_view label, std::string_view field, std::string_view condition = {}) {
-        std::string row = "<div class='metric-row'";
-        if (!condition.empty()) row.append(" data-if='").append(condition).append("'");
-        row += "><div class='metric-label'>";
+        std::string row = "<div class='metric-row' data-if='";
+        // Keep rows fixed during play. Between matches, a single measurement can still be available.
+        if (condition.empty())
+            row.append("match_stats.has_match || match_stats.").append(field).append(".measured");
+        else
+            row.append(condition);
+        row += "'><div class='metric-label'>";
         row.append(label).append("</div><div class='match-stat-value mono'>{{match_stats.").append(field).append(".you}}</div><div class='match-stat-value match-stat-lobby mono'>{{match_stats.").append(field).append(".lobby}}</div></div>");
         return row;
     }
@@ -51,9 +55,11 @@ namespace {
 }
 
 std::string RmlUiController::RenderLiveMatchStats() {
-    std::string out = "<div class='metric-list match-stats'><div class='metric-row match-stat-header'>"
-                      "<div class='metric-label'>Performance</div><div class='match-stat-value'>You</div>"
-                      "<div class='match-stat-value'>Lobby</div></div>";
+    std::string out = "<div class='metric-list match-stats'>"
+                      "<div class='label' data-if='!match_stats.has_stats'>Waiting for match stats...</div>"
+                      "<div class='metric-row match-stat-header' data-if='match_stats.has_stats'>"
+                      "<div class='metric-label'>{{match_stats.has_match ? 'Performance' : 'Match highlights'}}</div>"
+                      "<div class='match-stat-value'>You</div><div class='match-stat-value'>Lobby</div></div>";
     out += MatchStatRow("Goals", "goals");
     out += MatchStatRow("Shots", "shots");
     out += MatchStatRow("Saves", "saves");
@@ -61,7 +67,7 @@ std::string RmlUiController::RenderLiveMatchStats() {
     out += MatchStatRow("Demos", "demos");
     out += MatchStatRow("Times demoed", "demoed");
     out += MatchStatRow("Own goals", "own_goals", "match_stats.show_own_goals");
-    out += "<div class='stat-section-title match-stat-section'>Match highlights</div>";
+    out += "<div class='stat-section-title match-stat-section' data-if='match_stats.has_match'>Match highlights</div>";
     out += MatchStatRow("Max goal speed", "max_goal_speed");
     out += MatchStatRow("Last goal speed (session)", "last_goal_speed");
     out += MatchStatRow("Max ball speed", "max_ball_speed");
@@ -113,8 +119,8 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         if (config.show_session_demos) out += BoundMetricRow("Demos", "session_demos");
         if (config.show_session_boost) out += BoundMetricRow("Boost", "session_boost");
         if (config.show_session_goal_participation) out += BoundMetricRow("Goal participation", "session_goal_participation");
-        if (config.show_session_mmr_change) out += BoundMetricRow("MMR", "session_mmr", "session_mmr_tone");
-        if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Session", "session_net");
+        if (config.show_session_mmr_change) out += BoundMetricRow("MMR change", "session_mmr", "session_mmr_tone");
+        if (includeStreak && config.show_streaks_stats) out += BoundMetricRow("Net wins", "session_net");
         out += "</div>";
         return out;
     }
@@ -124,13 +130,12 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         {"Goals", std::to_string(stats.goals)},
         {"Goal participation", stats.teamGoals > 0 ? std::to_string(stats.goalParticipations) + " / " + std::to_string(stats.teamGoals) + " (" + FormatNumber(gp, 0) + "%)" : "--"},
         {"MMR change", mmrText}};
-    if (includeStreak) summary.push_back({"Session", std::to_string(stats.wins - stats.losses)});
+    if (includeStreak) summary.push_back({"Net wins", std::to_string(stats.wins - stats.losses)});
 
     std::vector<std::pair<std::string, std::string>> play = {
         {"Saves", Format::PairCount(stats.savesTotal, stats.saves)},
         {"Shots", Format::PairCount(stats.shotsTotal, stats.shots)},
         {"Assists", Format::PairCount(stats.assistsTotal, stats.assists)},
-        {"Goal participation", stats.teamGoals > 0 ? std::to_string(stats.goalParticipations) + " / " + std::to_string(stats.teamGoals) + " (" + FormatNumber(gp, 0) + "%)" : "--"},
         {"Demos", Format::PairCount(stats.demosTotal, stats.demos)},
         {"Crossbars", Format::PairCount(stats.crossbarsTotal, stats.crossbars)}};
 

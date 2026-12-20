@@ -28,6 +28,7 @@ namespace Rml {
 
 struct LiveMatchStat {
     Rml::String you, lobby;
+    bool Measured();
     bool operator==(const LiveMatchStat&) const = default;
 };
 
@@ -35,7 +36,9 @@ struct LiveMatchStats {
     LiveMatchStat goals, shots, saves, assists, demos, demoed;
     LiveMatchStat max_goal_speed, last_goal_speed, max_ball_speed;
     LiveMatchStat crossbars, hardest_crossbar, fastest_goal, kickoff_touch, own_goals;
+    bool has_match = false;
     bool show_own_goals = false;
+    bool HasStats();
     bool operator==(const LiveMatchStats&) const = default;
 };
 
@@ -247,6 +250,9 @@ class RmlLiveModel {
     struct RosterViewModel {
         std::string category, category_label, playlist_icon;
         std::array<RosterTeam, 2> teams;
+        bool HasPlayers() {
+            return !teams[0].players.empty() || !teams[1].players.empty();
+        }
         bool operator==(const RosterViewModel&) const = default;
     };
 

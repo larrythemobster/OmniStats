@@ -107,6 +107,7 @@ namespace {
         };
 
         LiveMatchStats stats;
+        stats.has_match = hasMatch;
         stats.goals = count(match.goalsSelf, match.goals);
         stats.shots = count(match.shotsSelf, match.shots);
         stats.saves = count(match.savesSelf, match.saves);
@@ -124,6 +125,17 @@ namespace {
         if (stats.show_own_goals) stats.own_goals = count(match.ownGoalsSelf, match.ownGoals);
         return stats;
     }
+}
+
+bool LiveMatchStat::Measured() {
+    return (!you.empty() && you != kNotMeasured) || (!lobby.empty() && lobby != kNotMeasured);
+}
+
+bool LiveMatchStats::HasStats() {
+    if (has_match) return true;
+    for (const auto& field : kMatchStatFields)
+        if ((this->*field.member).Measured()) return true;
+    return false;
 }
 
 LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData& config, StatsApiConfig::Connection connection) {
@@ -188,10 +200,13 @@ bool RmlLiveModel::Create(Rml::Context* context) {
     auto stat = constructor.RegisterStruct<LiveMatchStat>();
     auto stats = constructor.RegisterStruct<LiveMatchStats>();
     if (!stat || !stats || !stat.RegisterMember("you", &LiveMatchStat::you) ||
-        !stat.RegisterMember("lobby", &LiveMatchStat::lobby)) return false;
+        !stat.RegisterMember("lobby", &LiveMatchStat::lobby) ||
+        !stat.RegisterMember("measured", &LiveMatchStat::Measured)) return false;
     for (const auto& field : kMatchStatFields)
         if (!stats.RegisterMember(field.name, field.member)) return false;
-    if (!stats.RegisterMember("show_own_goals", &LiveMatchStats::show_own_goals) ||
+    if (!stats.RegisterMember("has_match", &LiveMatchStats::has_match) ||
+        !stats.RegisterMember("has_stats", &LiveMatchStats::HasStats) ||
+        !stats.RegisterMember("show_own_goals", &LiveMatchStats::show_own_goals) ||
         !constructor.Bind("match_stats", &m_values.match_stats)) return false;
 
     auto row = constructor.RegisterStruct<GamemodeBreakdownViewModel::Row>();
@@ -479,6 +494,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
         !roster.RegisterMember("category", &RosterViewModel::category) ||
         !roster.RegisterMember("category_label", &RosterViewModel::category_label) ||
         !roster.RegisterMember("playlist_icon", &RosterViewModel::playlist_icon) ||
+        !roster.RegisterMember("has_players", &RosterViewModel::HasPlayers) ||
         !roster.RegisterMember("teams", &RosterViewModel::teams)) return false;
 
     auto hint = constructor.RegisterStruct<RankSourceHint>();

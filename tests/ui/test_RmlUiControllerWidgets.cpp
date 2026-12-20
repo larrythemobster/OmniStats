@@ -253,6 +253,9 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     auto* header = before->QuerySelector(".previous-games-header");
     ASSERT_NE(header, nullptr);
     EXPECT_EQ(header->QuerySelector(".card-title"), nullptr);
+    auto* limit = header->QuerySelector(".label");
+    ASSERT_NE(limit, nullptr);
+    EXPECT_FALSE(limit->IsVisible());
     EXPECT_EQ(before->QuerySelector(".match-data"), nullptr);
     EXPECT_EQ(DirectText(before->QuerySelector(".muted")), "No saved games in local history.");
 
@@ -266,6 +269,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     context->Update();
     ASSERT_EQ(widget(), before);
     EXPECT_EQ(before->QuerySelector(".previous-games-header"), header);
+    EXPECT_TRUE(limit->IsVisible());
     auto* card = before->QuerySelector(".match-data[data-match-guid='saved-widget-match']");
     ASSERT_NE(card, nullptr);
     EXPECT_EQ(DirectText(card->QuerySelector(".match-score")), "3-1");
@@ -649,12 +653,20 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
     };
     auto* value = valueElement();
     ASSERT_NE(value, nullptr);
+    EXPECT_FALSE(value->IsVisible(true));
     EXPECT_EQ(value->GetInnerRML(), "–");
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.95f; });
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(valueElement(), value);
+    EXPECT_TRUE(value->IsVisible(true));
     EXPECT_EQ(value->GetInnerRML(), "1.95 s");
+    Rml::ElementList rows;
+    Document(controller)->QuerySelectorAll(rows, "[data-widget='live-match'] .metric-row");
+    std::vector<std::string> visible;
+    for (auto* row : rows)
+        if (row->IsVisible(true)) visible.push_back(DirectText(row->QuerySelector(".metric-label")));
+    EXPECT_EQ(visible, (std::vector<std::string>{"Match highlights", "Quickest kickoff touch"}));
     CaptureKickoffView(warp, controller, "kickoff-live.png");
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.2f; });
     controller.Update(Config::Read(), false);
@@ -691,11 +703,14 @@ TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMis
             text.push_back(DirectText(cell));
         return text;
     };
-    auto* header = row("Performance");
-    ASSERT_NE(header, nullptr);
-    EXPECT_EQ(values(header), (std::vector<std::string>{"You", "Lobby"}));
+    auto* stats = Document(controller)->QuerySelector("[data-widget='live-match'] .match-stats");
+    ASSERT_NE(stats, nullptr);
+    auto* waiting = stats->QuerySelector(".label");
+    ASSERT_NE(waiting, nullptr);
+    EXPECT_TRUE(waiting->IsVisible());
     auto* goals = row("Goals");
     ASSERT_NE(goals, nullptr);
+    EXPECT_FALSE(goals->IsVisible());
     EXPECT_EQ(values(goals), (std::vector<std::string>{"–", "–"}));
     auto* ownGoals = row("Own goals");
     ASSERT_NE(ownGoals, nullptr);
@@ -711,8 +726,14 @@ TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMis
     });
     controller.Update(config, false);
     controller.Render();
+    EXPECT_FALSE(waiting->IsVisible());
+    auto* header = row("Performance");
+    ASSERT_NE(header, nullptr);
+    EXPECT_TRUE(header->IsVisible());
+    EXPECT_EQ(values(header), (std::vector<std::string>{"You", "Lobby"}));
     goals = row("Goals");
     ASSERT_NE(goals, nullptr);
+    EXPECT_TRUE(goals->IsVisible());
     EXPECT_EQ(values(goals), (std::vector<std::string>{"0", "3"}));
     auto* saves = row("Saves");
     ASSERT_NE(saves, nullptr);
@@ -721,9 +742,15 @@ TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMis
     ASSERT_NE(ownGoals, nullptr);
     EXPECT_TRUE(ownGoals->IsVisible());
 
-    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.spectating = true; });
+    const float height = stats->GetOffsetHeight();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
+        ms.spectating = true;
+        ms.currentMatch.kickoffFirstTouchSeconds = 1.95f;
+        ms.currentMatch.maxGoalSpeed = 120.0f;
+    });
     controller.Update(config, false);
     controller.Render();
+    EXPECT_FLOAT_EQ(stats->GetOffsetHeight(), height);
     goals = row("Goals");
     ASSERT_NE(goals, nullptr);
     EXPECT_EQ(values(goals), (std::vector<std::string>{"–", "3"}));

@@ -37,8 +37,9 @@ namespace {
 
     // RmlUi keeps hidden data-for templates in the DOM, so selectors must match the generated elements only.
     constexpr auto kRosterRml =
-        R"(<div class='team-block' data-for='team : roster.teams'><div class='team-header'><div data-attr-class='team.line_class'></div><div class='grow value'>{{team.label}}</div></div>)"
-        R"(<div class='muted' data-if='team.players.size == 0'>Waiting for players...</div>)"
+        R"(<div class='muted label' data-if='!roster.has_players'>Waiting for players...</div>)"
+        R"(<div data-if='roster.has_players'><div class='team-block' data-for='team : roster.teams'><div class='team-header'><div data-attr-class='team.line_class'></div><div class='grow value'>{{team.label}}</div></div>)"
+        R"(<div class='muted label' data-if='team.players.size == 0'>Waiting for players...</div>)"
         R"(<div class='player-row' data-for='player : team.players' data-class-self='player.self'>)"
         R"(<div class='player-crest' data-if="player.rank_icon != ''"><span class='rank-badge tooltip-host'><img class='rank-icon' data-attr-src='player.rank_icon'/>)"
         R"(<span class='division-stack' data-if="player.divisions[0] != ''"><img class='division-pill' data-for='pill : player.divisions' data-attr-src='pill'/></span>)"
@@ -54,7 +55,7 @@ namespace {
         R"(<div class='player-flags'><span class='badge accent' data-if='player.self'>YOU</span>)"
         R"(<div class='label encounter tooltip-host' data-if="player.with_record != ''">{{player.with_record}}<span class='tooltip-bubble align-right'>{{player.with_tip}}</span></div>)"
         R"(<div class='label encounter tooltip-host' data-if="player.against_record != ''">{{player.against_record}}<span class='tooltip-bubble align-right'>{{player.against_tip}}</span></div>)"
-        R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div></div>)";
+        R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div></div></div>)";
 
     constexpr auto kLobbyRanksRml =
         R"(<div class='lobby-rank-table'><div class='player-row lobby-rank-row lobby-rank-header'><div class='player-name'><div class='lobby-rank-heading'>Name</div></div>)"
@@ -82,8 +83,8 @@ namespace {
         R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";
 
     constexpr auto kPreviousGamesBodyRml =
-        R"(<div class='label'>last {{previous_games.limit}} games</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button></div>)"
-        R"(<div class='muted' data-if="previous_games.empty_text != ''">{{previous_games.empty_text}}</div>)"
+        R"(<div class='label' data-if='previous_games.cards.size != 0'>last {{previous_games.limit}} games</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button></div>)"
+        R"(<div class='muted label' data-if="previous_games.empty_text != ''">{{previous_games.empty_text}}</div>)"
         R"(<div class='match-row match-header' data-if='previous_games.cards.size != 0'><div class='match-mode'>PLAYLIST</div><div class='match-score'>SCORE</div>)"
         R"(<div class='match-mmr'>MMR</div><div class='match-time'>TIME</div></div>)"
         R"(<div class='previous-games-list' data-if='previous_games.cards.size != 0'>)"
@@ -116,9 +117,9 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
             html << controlRow("Rank view", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists),
                                                           MmrCategoryToString(rosterCategory), "compact-select", false, "roster.category"));
         } else {
-            html << R"(<div class='roster-header'><div class='row'><div class='brand-mini grow'>OMNISTATS</div><div class='row gap-xs'>)"
+            html << R"(<div class='roster-header'><div class='row gap-xs'><div class='label grow'>{{roster_arena}}</div>)"
                     R"(<img class='playlist-icon' data-if="roster.playlist_icon != ''" data-attr-src='roster.playlist_icon'/>)"
-                    R"(<span class='badge'>{{roster.category_label}}</span></div></div><div class='label'>{{roster_arena}}</div></div>)";
+                    R"(<span class='badge'>{{roster.category_label}}</span></div></div>)";
         }
         html << RankSourceHintRml(dashboard) << kRosterRml;
         return html.str();
