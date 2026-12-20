@@ -266,6 +266,13 @@ namespace {
         return n;
     }
 
+    std::string SignedPartyValue(float value, int decimals) {
+        auto text = std::format("{:+.{}f}", value, decimals);
+        // Check the displayed digits so a tiny difference never renders as +0.0 or -0.0.
+        if (text.find_first_not_of("0.", 1) == std::string::npos) text.erase(0, 1);
+        return text;
+    }
+
     ProPartyRow Party(const ProEngine::PartyResult& p, const std::map<int, std::string>& playlists) {
         ProPartyRow r;
         for (size_t i = 0; i < p.teammates.size(); ++i)
@@ -276,8 +283,10 @@ namespace {
         if (p.together.winRate) r.rate = std::format("{:.0f}%", *p.together.winRate * 100);
         if (p.delta.winRate) {
             const float delta = *p.delta.winRate * 100;
-            r.delta = delta == 0.0f ? "0.0 pp" : std::format("{:+.1f} pp", delta);
-            if (p.without.winRate && p.withoutGames > 0) {
+            r.delta = SignedPartyValue(delta, 1) + " pp";
+            if (p.together.winRate && p.without.winRate && p.withoutGames > 0) {
+                r.togetherRate = std::format("{:.1f}%", *p.together.winRate * 100);
+                r.withoutRate = std::format("{:.1f}%", *p.without.winRate * 100);
                 const auto together = Insights::WilsonInterval(p.wins, p.wins + p.losses);
                 const auto wins = static_cast<int>(std::lround(*p.without.winRate * p.withoutGames));
                 const auto without = Insights::WilsonInterval(wins, p.withoutGames);
@@ -285,11 +294,13 @@ namespace {
                 if (!overlap)
                     r.tone = delta >= 5 ? 1 : delta <= -5 ? -1
                                                           : 0;
-                const char* comparison = delta == 0.0f ? "Both groups had the same win rate."
-                                         : overlap     ? "The ranges overlap, so treat the gap with caution."
-                                                       : "The ranges are separate, but the lineup may not explain the gap.";
-                r.summary = std::format("{} 95% intervals: {:.0f}% to {:.0f}% together, {:.0f}% to {:.0f}% without. {}",
-                                        p.summary, together.low * 100, together.high * 100, without.low * 100, without.high * 100, comparison);
+                r.summary = delta == 0.0f             ? "Both groups had the same win rate."
+                            : std::abs(delta) < 0.05f ? "The win rates were nearly identical."
+                            : overlap                 ? "The win-rate gap could be down to chance."
+                                                      : "The lineup alone may not explain the gap.";
+                r.intervals = std::format("95% intervals: {:.0f}% to {:.0f}% together, {:.0f}% to {:.0f}% without. {}",
+                                          together.low * 100, together.high * 100, without.low * 100, without.high * 100,
+                                          overlap ? "The ranges overlap." : "The ranges are separate.");
             }
         }
         r.samples = std::format("{} together, {} without", p.wins + p.losses, p.withoutGames);
@@ -299,7 +310,7 @@ namespace {
         for (const auto& mate : p.teammates)
             r.teammateIds.push_back(mate.primaryId);
         if (p.together.mmrChange)
-            r.mmr = std::format("{:+.0f} MMR ({} game{})", *p.together.mmrChange, p.togetherSamples.changes,
+            r.mmr = std::format("{} MMR ({} game{})", SignedPartyValue(*p.together.mmrChange, 0), p.togetherSamples.changes,
                                 p.togetherSamples.changes == 1 ? "" : "s");
         r.opponentNote = p.opponentNote;
         r.focus = p.focus;
@@ -334,7 +345,7 @@ namespace {
                 auto& row = party.replayMetrics.emplace_back(ProPartyMetric{label, value(together), value(without)});
                 if (together.*field && without.*field) {
                     const float gap = *(together.*field) - *(without.*field);
-                    row.difference = meters ? std::format("{:+.1f} m", gap) : std::format("{:+.1f} pp", gap * 100);
+                    row.difference = meters ? SignedPartyValue(gap, 1) + " m" : SignedPartyValue(gap * 100, 1) + " pp";
                 } else {
                     row.difference = std::format("Need {} each", ProEngine::PartyResult::MinComparisonGames);
                 }
@@ -350,24 +361,24 @@ namespace {
         rows.reserve(15);
         if (p.together.mmrChange || p.without.mmrChange) {
             const auto change = [](std::optional<float> value, int games) {
-                return value ? std::format("{:+.0f} ({} game{})", *value, games, games == 1 ? "" : "s") : std::string("-");
+                return value ? std::format("{} ({} game{})", SignedPartyValue(*value, 0), games, games == 1 ? "" : "s") : std::string("-");
             };
             const int a = p.togetherSamples.changes, b = p.withoutSamples.changes;
             rows.push_back({"Measured MMR change", change(p.together.mmrChange, a), p.delta.winRate ? change(p.without.mmrChange, b) : ""});
             if (p.delta.winRate && !p.delta.mmrChange)
                 rows.back().difference = std::format("Need {} each for per-game MMR", ProEngine::PartyResult::MinComparisonGames);
             if (p.delta.mmrChange)
-                rows.push_back({"MMR per measured game", std::format("{:+.2f}", *p.together.mmrChange / a),
-                                std::format("{:+.2f}", *p.without.mmrChange / b), std::format("{:+.2f}", *p.delta.mmrChange)});
+                rows.push_back({"MMR per measured game", SignedPartyValue(*p.together.mmrChange / a, 2),
+                                SignedPartyValue(*p.without.mmrChange / b, 2), SignedPartyValue(*p.delta.mmrChange, 2)});
         }
         if (p.opponentMmr && p.withoutOpponentMmr)
             rows.push_back({"Opponent MMR", std::format("{:.0f} ({} games)", *p.opponentMmr, p.togetherSamples.ratedOpponents),
                             std::format("{:.0f} ({} games)", *p.withoutOpponentMmr, p.withoutSamples.ratedOpponents),
-                            std::format("{:+.0f}", *p.opponentMmr - *p.withoutOpponentMmr)});
+                            SignedPartyValue(*p.opponentMmr - *p.withoutOpponentMmr, 0)});
         if (p.adjustedWinRate && p.adjustedWithoutWinRate)
             rows.push_back({"Adjusted win rate", std::format("{:.1f}% ({} games)", *p.adjustedWinRate * 100, p.adjustedGames),
                             std::format("{:.1f}% ({} games)", *p.adjustedWithoutWinRate * 100, p.adjustedWithoutGames),
-                            std::format("{:+.1f} pp", (*p.adjustedWinRate - *p.adjustedWithoutWinRate) * 100)});
+                            SignedPartyValue((*p.adjustedWinRate - *p.adjustedWithoutWinRate) * 100, 1) + " pp"});
         auto add = [&](const char* label, std::optional<float> M::* field, bool share, int S::* count = nullptr, bool kickoffs = false) {
             const auto value = [&](const M& metrics, const S& samples, int games) {
                 const auto v = metrics.*field;
@@ -384,7 +395,7 @@ namespace {
             if (!p.delta.winRate) return;
             row.without = value(p.without, p.withoutSamples, p.withoutGames);
             if (const auto delta = p.delta.*field)
-                row.difference = share ? std::format("{:+.1f} pp", *delta * 100) : std::format("{:+.2f}", *delta);
+                row.difference = share ? SignedPartyValue(*delta * 100, 1) + " pp" : SignedPartyValue(*delta, 2);
         };
         add("Goals scored per game", &M::goalsFor, false);
         add("Goals conceded per game", &M::goalsAgainst, false);
@@ -784,6 +795,10 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("last_played", &ProPartyRow::lastPlayed);
         s.RegisterMember("index", &ProPartyRow::index);
         s.RegisterMember("expanded", &ProPartyRow::expanded);
+        s.RegisterMember("method_open", &ProPartyRow::methodOpen);
+        s.RegisterMember("together_rate", &ProPartyRow::togetherRate);
+        s.RegisterMember("without_rate", &ProPartyRow::withoutRate);
+        s.RegisterMember("intervals", &ProPartyRow::intervals);
         s.RegisterMember("metrics", &ProPartyRow::metrics);
         s.RegisterMember("replay_metrics", &ProPartyRow::replayMetrics);
         s.RegisterMember("summary", &ProPartyRow::summary);
@@ -1172,11 +1187,16 @@ void ProInsightsView::SetDuo(const ProEngine::DuoReport& report, const std::map<
     Dirty("pro_duo_empty");
 }
 
-void ProInsightsView::ToggleParty(int index) {
+void ProInsightsView::ToggleParty(int index, bool method) {
     for (auto& group : m_partyGroups) {
         for (auto& row : group.rows) {
             if (row.index != index) continue;
-            row.expanded = !row.expanded;
+            if (method) {
+                row.methodOpen = !row.methodOpen;
+            } else {
+                row.expanded = !row.expanded;
+                row.methodOpen = false;
+            }
             Dirty("pro_party_groups");
             return;
         }

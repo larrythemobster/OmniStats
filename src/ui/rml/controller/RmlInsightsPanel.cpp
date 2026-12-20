@@ -606,7 +606,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         const int days = action == "field-days" ? std::atoi(Attribute(target, "data-days").c_str()) : maps.Days();
         if (maps.Select(id, days)) RefreshPro(false);
     } else if (action == "pro-party-toggle") {
-        m_insights.model.Pro().ToggleParty(std::atoi(Attribute(target, "data-index").c_str()));
+        m_insights.model.Pro().ToggleParty(std::atoi(Attribute(target, "data-index").c_str()), Attribute(target, "data-section") == "party-method");
         m_renderDirty = true;
     } else if (action == "pro-party-history") {
         const auto& pro = m_insights.model.Pro();

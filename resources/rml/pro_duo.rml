@@ -17,7 +17,6 @@
         <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0 && pro_party_season == ''">All time</button>
     </div>
     <div class="muted pro-empty" data-if="pro_loading && pro_mode == 'pro'">Analyzing your games...</div>
-    <div class="label party-key" data-if="pro_party_groups[0].rows.size > 0 || pro_party_groups[1].rows.size > 0">Difference is your win rate together minus your win rate without this lineup, in percentage points (pp).</div>
     <div data-for="group : pro_party_groups">
         <div class="party-row header party-columns" data-if="group.rows.size > 0">
             <div class="party-name">{{group.label}}</div>
@@ -40,13 +39,35 @@
                 <button class="ghost compact party-action" data-action="pro-party-toggle" data-attr-data-index="p.index">{{p.expanded ? 'Hide stats' : 'Show stats'}}</button>
             </div>
             <div class="party-details" data-if="p.expanded">
-                <div class="row gap-sm">
-                    <div class="party-note grow">{{p.summary}}</div>
+                <div class="party-compare row gap-lg" data-if="p.without_rate != ''">
+                    <div class="party-rates">
+                        <div class="row gap-sm">
+                            <div class="party-rate-label">Together</div>
+                            <div class="trend-track"><div class="trend-bar" data-style-width="p.together_rate" data-class-win="p.tone == 1" data-class-loss="p.tone == -1"></div></div>
+                            <div class="party-percent mono value">{{p.together_rate}}</div>
+                        </div>
+                        <div class="row gap-sm">
+                            <div class="party-rate-label">Without</div>
+                            <div class="trend-track"><div class="trend-bar" data-style-width="p.without_rate"></div></div>
+                            <div class="party-percent mono">{{p.without_rate}}</div>
+                        </div>
+                    </div>
+                    <div class="party-gap">
+                        <div class="label">Win rate gap</div>
+                        <div class="value mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
+                    </div>
+                </div>
+                <div class="row gap-sm wrap party-tools">
+                    <div class="party-note">{{p.summary}}</div>
+                    <button class="ghost compact" data-if="p.delta != ''" data-action="pro-party-toggle" data-section="party-method" data-attr-data-index="p.index">{{p.method_open ? 'Hide explanation' : 'How to read this'}}</button>
                     <button class="ghost compact" data-if="pro_mode == 'pro'" data-action="pro-party-history" data-attr-data-index="p.index">Open shared matches</button>
                 </div>
-                <div class="label" data-if="p.delta != ''">For example, a rise from 50% to 55% is +5 percentage points (pp).</div>
-                <div class="pro-note" data-if="p.opponent_note != ''">{{p.opponent_note}}</div>
-                <div class="pro-note" data-if="p.focus != ''"><span class="value">{{pro_mode == 'preview' ? 'Example drill' : 'Practice together'}}</span>{{p.focus}}</div>
+                <div class="party-method" data-if="p.method_open">
+                    <div class="pro-note">Difference is the result together minus the result without this lineup in the same playlist. A rise from 50% to 55% is +5 percentage points (pp).</div>
+                    <div class="pro-note" data-if="p.intervals != ''">{{p.intervals}} Wider ranges mean less certainty.</div>
+                    <div class="pro-note" data-if="p.opponent_note != ''">{{p.opponent_note}}</div>
+                </div>
+                <div class="pro-note party-practice" data-if="p.focus != ''"><span class="value">{{pro_mode == 'preview' ? 'Example drill' : 'Practice together'}}</span>{{p.focus}} <span class="label">Only games with this stat count toward the tip.</span></div>
                 <div class="party-row header">
                     <div class="party-name">Match stats</div>
                     <div class="party-cell">Together</div>

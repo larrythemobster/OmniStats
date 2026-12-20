@@ -70,10 +70,11 @@ struct ProPartyMetric {
 struct ProPartyRow {
     Rml::String names, playlist, record, rate, delta, summary, samples, lastPlayed;
     Rml::String mmr, opponentNote, focus, replaySample;
+    Rml::String togetherRate, withoutRate, intervals;
     std::vector<std::string> teammateIds;
     int playlistId = -1;
     int tone = 0, index = 0;
-    bool expanded = false;
+    bool expanded = false, methodOpen = false;
     std::vector<ProPartyMetric> metrics, replayMetrics;
 };
 
@@ -167,7 +168,7 @@ class ProInsightsView {
     const std::vector<ProPartyRow>& Duos() const {
         return m_partyGroups[0].rows;
     }
-    void ToggleParty(int index);
+    void ToggleParty(int index, bool method = false);
     const ProPartyRow* PartyRow(int index) const;
     bool SelectPartySeason(const std::string& season);
     const std::string& PartySeason() const {

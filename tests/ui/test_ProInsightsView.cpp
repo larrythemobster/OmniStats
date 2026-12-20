@@ -194,15 +194,24 @@ namespace {
         EXPECT_EQ(row.record, "8W 2L");
         EXPECT_EQ(row.delta, "+15.0 pp");
         EXPECT_EQ(row.tone, 0);
-        EXPECT_NE(row.summary.find("95% intervals"), std::string::npos);
-        EXPECT_NE(row.summary.find("ranges overlap"), std::string::npos);
+        EXPECT_EQ(row.togetherRate, "80.0%");
+        EXPECT_EQ(row.withoutRate, "65.0%");
+        EXPECT_NE(row.summary.find("chance"), std::string::npos);
+        EXPECT_NE(row.intervals.find("95% intervals"), std::string::npos);
+        EXPECT_NE(row.intervals.find("ranges overlap"), std::string::npos);
         EXPECT_TRUE(row.replayMetrics.empty());
         EXPECT_NE(row.replaySample.find("Save replays"), std::string::npos);
         EXPECT_EQ(row.samples, "10 together, 20 without");
         EXPECT_EQ(row.playlist, "Doubles");
         view.ToggleParty(row.index);
         EXPECT_TRUE(row.expanded);
+        EXPECT_FALSE(row.methodOpen);
+        view.ToggleParty(row.index, true);
+        EXPECT_TRUE(row.methodOpen);
+        EXPECT_TRUE(row.expanded);
+        EXPECT_FALSE(view.Duos()[1].methodOpen);
         EXPECT_FALSE(view.Duos()[1].expanded);
+        EXPECT_TRUE(view.Duos()[1].withoutRate.empty());
         EXPECT_TRUE(view.Duos()[1].delta.empty());
         for (const auto& metric : view.Duos()[1].metrics) {
             EXPECT_TRUE(metric.without.empty());
@@ -226,6 +235,61 @@ namespace {
             if (metric.label == "Comebacks") EXPECT_EQ(metric.together, "-");
         view.ToggleParty(row.index);
         EXPECT_FALSE(row.expanded);
+        EXPECT_FALSE(row.methodOpen);
+    }
+
+    TEST(ProInsightsView, PartyDifferencesNeverPutSignsOnDisplayedZeroes) {
+        ProInsightsView view;
+        ProEngine::DuoReport report{.locked = false};
+        auto& party = report.duos.emplace_back();
+        party.wins = party.losses = 5;
+        party.withoutGames = 12;
+        party.together.winRate = party.without.winRate = 0.5f;
+        party.together.mmrChange = party.without.mmrChange = 0.0f;
+        party.togetherSamples.changes = 10;
+        party.withoutSamples.changes = 12;
+        party.delta.winRate = party.delta.mmrChange = 0.0f;
+        party.together.goalsFor = party.without.goalsAgainst = 2.004f;
+        party.without.goalsFor = party.together.goalsAgainst = 2.0f;
+        party.together.possessionShare = 0.4996f;
+        party.without.possessionShare = 0.5f;
+        party.together.zeroBoostShare = 0.1006f;
+        party.without.zeroBoostShare = 0.1f;
+        party.delta.goalsFor = 0.004f;
+        party.delta.goalsAgainst = -0.004f;
+        party.delta.possessionShare = -0.0004f;
+        party.delta.zeroBoostShare = 0.0006f;
+        party.opponentMmr = 1200.0f;
+        party.withoutOpponentMmr = 1200.25f;
+        party.adjustedWinRate = party.adjustedWithoutWinRate = 0.5f;
+        party.togetherPositioning = {.games = 10, .spacingGames = 10, .spacingMeters = 25.01f, .offensiveThirdShare = 0.3f};
+        party.withoutPositioning = {.games = 12, .spacingGames = 12, .spacingMeters = 25.02f, .offensiveThirdShare = 0.3f};
+        view.SetDuo(report, {});
+        const auto& row = view.Duos().front();
+        EXPECT_EQ(row.delta, "0.0 pp");
+        EXPECT_EQ(row.mmr, "0 MMR (10 games)");
+        EXPECT_NE(row.summary.find("same win rate"), std::string::npos);
+        std::map<std::string, std::string> differences;
+        for (const auto& stat : row.metrics)
+            differences[stat.label] = stat.difference;
+        for (const auto& stat : row.replayMetrics)
+            differences[stat.label] = stat.difference;
+        EXPECT_EQ(differences.at("MMR per measured game"), "0.00");
+        EXPECT_EQ(differences.at("Opponent MMR"), "0");
+        EXPECT_EQ(differences.at("Adjusted win rate"), "0.0 pp");
+        EXPECT_EQ(differences.at("Goals scored per game"), "0.00");
+        EXPECT_EQ(differences.at("Goals conceded per game"), "0.00");
+        EXPECT_EQ(differences.at("Team possession"), "0.0 pp");
+        EXPECT_EQ(differences.at("Time on zero boost"), "+0.1 pp");
+        EXPECT_EQ(differences.at("Avg. distance to teammates"), "0.0 m");
+        EXPECT_EQ(differences.at("Time in offensive third"), "0.0 pp");
+
+        party.withoutGames = 2501;
+        party.without.winRate = 1251.0f / party.withoutGames;
+        party.delta.winRate = *party.together.winRate - *party.without.winRate;
+        view.SetDuo(report, {});
+        EXPECT_EQ(view.Duos().front().delta, "0.0 pp");
+        EXPECT_NE(view.Duos().front().summary.find("nearly identical"), std::string::npos);
     }
 
     TEST(ProInsightsView, ReplayStatsHaveTheirOwnSampleAndDoNotReplaceMatchStats) {
@@ -247,7 +311,7 @@ namespace {
         view.SetDuo(report, {});
         ASSERT_EQ(view.Duos().size(), 1u);
         const auto& row = view.Duos().front();
-        EXPECT_NE(row.summary.find("ranges are separate"), std::string::npos);
+        EXPECT_NE(row.intervals.find("ranges are separate"), std::string::npos);
         EXPECT_NE(row.opponentNote.find("opponent ratings"), std::string::npos);
         EXPECT_EQ(row.replaySample, "Analyzed replays: 12 together, 15 without.");
         std::map<std::string, std::string> match, replay;
