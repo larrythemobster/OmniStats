@@ -805,6 +805,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
             append(container.h);
             append(container.alignRight);
             append(container.alignBottom);
+            append(container.userPositioned);
             const auto& visibility = container.visibility;
             append(visibility.mode);
             append(visibility.event);

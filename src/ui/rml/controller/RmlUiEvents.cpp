@@ -146,14 +146,13 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             if (source == layout.containers.end() || source->widgets.size() < 2) return;
             layout.widgetVisibility.try_emplace(widget, source->visibility);
             std::erase(source->widgets, widget);
-            source->x = x;
-            source->y = y;
+            source->SetPosition(x, y);
             OverlayLayout::ContainerConfig panel;
             panel.id = "container_" + std::to_string(GetTickCount64()) + "_" + std::to_string(static_cast<int>(widget));
             panel.widgets = {widget};
             const auto [width, height] = OverlayContainerSize(panel, m_dpiScale, &c);
-            panel.x = x + w + width <= m_width ? x + w : std::max(0.0f, x - width);
-            panel.y = std::min(y, std::max(0.0f, m_height - height));
+            panel.SetPosition(x + w + width <= m_width ? x + w : std::max(0.0f, x - width),
+                              std::min(y, std::max(0.0f, m_height - height)));
             panel.alignBottom = source->alignBottom;
             layout.containers.push_back(std::move(panel));
         });

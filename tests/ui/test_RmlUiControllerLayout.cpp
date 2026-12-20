@@ -1029,6 +1029,59 @@ TEST_F(RmlUiControllerStateTest, QuickSetupSnapsPanelsAndOnlyDocksOnShiftDrag) {
     EXPECT_EQ(OverlayLayout::GetWidgetVisibility(split.overlay_layout, Id::SessionStats).mode, OverlayLayout::Visibility::MenusOnly);
 }
 
+TEST_F(RmlUiControllerStateTest, OverlayStockPanelsStayFlushWhenDroppedAtLegacy1080pCoordinates) {
+    WarpDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.ResetLayouts();
+        c.ui_scale = 1;
+        c.second_monitor_mode = false;
+        c.onboarding_checklist_pending = false;
+        c.show_demo_tracker_overlay = true;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
+    controller.Update(Config::Read());
+    controller.Render();
+    const auto roster = [&] { return OverlayRoot(controller)->QuerySelector(".overlay-card[data-container='main_stack']"); };
+    const auto demos = [&] { return OverlayRoot(controller)->QuerySelector(".overlay-card[data-container='demo_tracker']"); };
+    const auto drag = [&](int x, int y, int dx, int dy) {
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
+        controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x + dx, y + dy));
+        controller.Render();
+        controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, MAKELPARAM(x + dx, y + dy));
+        controller.Update(Config::Read(), true, Config::Revision());
+        controller.Render();
+    };
+    ASSERT_NE(roster(), nullptr);
+    ASSERT_GT(roster()->GetAbsoluteTop(), 0);
+    auto* block = SettingsRoot(controller)->QuerySelector(".game [data-card='live-roster']");
+    ASSERT_NE(block, nullptr);
+    const auto center = QuickSetupPreview::Point(block);
+    drag(static_cast<int>(center.x), static_cast<int>(center.y), 8, -8);
+    ASSERT_NE(roster(), nullptr);
+    EXPECT_NEAR(roster()->GetAbsoluteLeft() + roster()->GetOffsetWidth(), 1920, 1);
+    EXPECT_FLOAT_EQ(roster()->GetAbsoluteTop(), 0);
+    auto* stack = SettingsRoot(controller)->QuerySelector(".game [data-container='main_stack']");
+    ASSERT_NE(stack, nullptr);
+    EXPECT_FLOAT_EQ(stack->GetAttribute("data-y", -1.0f), 0);
+
+    ASSERT_NE(demos(), nullptr);
+    const int x = static_cast<int>(demos()->GetAbsoluteLeft());
+    const int y = static_cast<int>(demos()->GetAbsoluteTop());
+    drag(x + 30, y + 10, 1260 - x, -y);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    ASSERT_NE(demos(), nullptr);
+    EXPECT_FLOAT_EQ(demos()->GetAbsoluteTop(), 0);
+    EXPECT_NEAR(demos()->GetAbsoluteLeft() + demos()->GetOffsetWidth(), roster()->GetAbsoluteLeft(), 1);
+    EXPECT_FLOAT_EQ(roster()->GetAbsoluteTop(), 0);
+}
+
 TEST_F(RmlUiControllerStateTest, OverlayPositioningSnapsToEdgesAndNeighboursWithoutMergingOnOrdinaryDrop) {
     using Id = DashboardLayout::WidgetId;
     WarpDevice warp;

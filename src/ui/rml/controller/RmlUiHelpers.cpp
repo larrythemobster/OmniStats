@@ -913,6 +913,8 @@ namespace RmlUiDetail {
 
     std::pair<float, float> OverlayPosition(const OverlayLayout::ContainerConfig& container, float width, float height,
                                             float cardWidth, float dpiScale, const ConfigData& config) {
+        if (container.userPositioned || container.alignRight || container.alignBottom) return {container.x, container.y};
+
         // Installed layouts store the original 1080p pixel coordinates, not anchors.
         static const auto defaults = OverlayLayout::DefaultOverlayLayout();
         const auto original = std::ranges::find(defaults.containers, container.id, &OverlayLayout::ContainerConfig::id);

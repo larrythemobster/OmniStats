@@ -1069,7 +1069,7 @@ TEST(ConfigSchemaTest, NestedLayoutFieldsKeepCanonicalKeysAndLegacyVisibility) {
     EXPECT_EQ(saved["toolbox_open"], true);
     ASSERT_EQ(saved["containers"].size(), 1u);
     const json expectedContainer = {
-        {"id", "lobby_ranks"}, {"x", 636.25}, {"y", 779.5}, {"w", 0.0}, {"h", 0.0}, {"widgets", {"lobby_ranks"}}, {"visibility", {{"mode", "after_event"}, {"event", "goal"}, {"seconds", 12}, {"also_while_key_held", false}, {"hide_during_replay", true}}}};
+        {"id", "lobby_ranks"}, {"x", 636.25}, {"y", 779.5}, {"w", 0.0}, {"h", 0.0}, {"align_right", false}, {"align_bottom", false}, {"user_positioned", false}, {"widgets", {"lobby_ranks"}}, {"visibility", {{"mode", "after_event"}, {"event", "goal"}, {"seconds", 12}, {"also_while_key_held", false}, {"hide_during_replay", true}}}};
     EXPECT_EQ(saved["containers"][0], expectedContainer);
     const json expectedVisibility = {{"mode", "always_visible"}, {"event", "first_countdown"}, {"seconds", 8}, {"also_while_key_held", true}, {"hide_during_replay", true}};
     EXPECT_EQ(saved["widget_visibility"]["lobby_ranks"], expectedVisibility);

@@ -52,6 +52,13 @@ namespace OverlayLayout {
         Visibility visibility{};
         bool alignRight = false;
         bool alignBottom = false;
+        bool userPositioned = false;
+
+        void SetPosition(float left, float top) {
+            x = left;
+            y = top;
+            userPositioned = true;
+        }
     };
 
     using Visibility = ContainerConfig::Visibility;

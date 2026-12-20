@@ -67,8 +67,7 @@ namespace {
         if (panel == panels.end()) return;
         if (!drop) {
             const auto& bounds = drag.geometry;
-            panel->x = bounds.x;
-            panel->y = bounds.y;
+            panel->SetPosition(bounds.x, bounds.y);
             panel->alignRight = bounds.x > 0 && bounds.x + drag.startW >= width - 0.5f;
             panel->alignBottom = bounds.y > 0 && bounds.y + drag.startH >= height - 0.5f;
             return;
@@ -79,8 +78,7 @@ namespace {
         for (auto id : panel->widgets)
             layout.widgetVisibility.try_emplace(id, panel->visibility);
         target->widgets.insert(before ? target->widgets.begin() : target->widgets.end(), panel->widgets.begin(), panel->widgets.end());
-        target->x = drop->x;
-        target->y = drop->y;
+        target->SetPosition(drop->x, drop->y);
         target->w = 0;
         target->h = 0;
         panels.erase(panel);
@@ -773,8 +771,7 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
                     const auto widgetIt = std::find(it->widgets.begin(), it->widgets.end(), widget);
                     if (widgetIt != it->widgets.end()) {
                         c.overlay_layout.widgetVisibility.try_emplace(widget, it->visibility);
-                        it->x = m_drag.element->GetAbsoluteLeft();
-                        it->y = m_drag.element->GetAbsoluteTop();
+                        it->SetPosition(m_drag.element->GetAbsoluteLeft(), m_drag.element->GetAbsoluteTop());
                         it->widgets.erase(widgetIt);
                         removed = true;
                     }
@@ -787,8 +784,7 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             if (drop) {
                 for (auto& target : containers) {
                     if (target.id != targetId) continue;
-                    target.x = drop->x;
-                    target.y = drop->y;
+                    target.SetPosition(drop->x, drop->y);
                     if (insertAtTop)
                         target.widgets.insert(target.widgets.begin(), widget);
                     else
@@ -802,8 +798,8 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             }
             OverlayLayout::ContainerConfig detached;
             detached.id = "container_" + std::to_string(GetTickCount64()) + "_" + std::to_string(static_cast<int>(widget));
-            detached.x = std::max(0.0f, mouseX - 24.0f * SanitizedScale(m_owner.m_dpiScale));
-            detached.y = std::max(0.0f, mouseY - 24.0f * SanitizedScale(m_owner.m_dpiScale));
+            const float inset = 24.0f * SanitizedScale(m_owner.m_dpiScale);
+            detached.SetPosition(std::max(0.0f, mouseX - inset), std::max(0.0f, mouseY - inset));
             const auto [width, height] = OverlayWidgetDefaultSize(widget, m_owner.m_dpiScale);
             detached.w = width;
             detached.h = height;
@@ -826,8 +822,7 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
                 for (auto& container : c.overlay_layout.containers) {
                     if (container.id != m_drag.containerId) continue;
                     const float scale = SanitizedUiScale(c.ui_scale);
-                    container.x = m_drag.geometry.x;
-                    container.y = m_drag.geometry.y;
+                    container.SetPosition(m_drag.geometry.x, m_drag.geometry.y);
                     container.w = m_drag.geometry.w;
                     container.h = m_drag.geometry.h;
                     container.alignRight = container.x + container.w * scale >= m_owner.m_width - 0.5f;

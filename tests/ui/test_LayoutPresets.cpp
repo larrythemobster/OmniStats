@@ -22,7 +22,8 @@ TEST(LayoutPresets, RestoresCustomAndEditedPresetsIndependentlyAfterReload) {
     config.show_rank_progress = false;
     config.dashboard_layout.leftColumnWeight = 0.66f;
     config.dashboard_layout.widgets.front().collapsed = true;
-    config.overlay_layout.containers = {{.id = "mine", .x = 71.5f, .y = 230.0f, .w = 512.0f, .widgets = {Id::RankProgress, Id::LiveRoster}}};
+    config.overlay_layout.containers = {{.id = "mine", .w = 512.0f, .widgets = {Id::RankProgress, Id::LiveRoster}}};
+    config.overlay_layout.containers.front().SetPosition(71.5f, 230.0f);
     config.overlay_layout.containers.front().alignRight = true;
     config.overlay_layout.containers.front().alignBottom = true;
     config.overlay_layout.disabledWidgets = {Id::LiveRoster};
@@ -81,6 +82,7 @@ TEST(LayoutPresets, RestoresCustomAndEditedPresetsIndependentlyAfterReload) {
     const auto& mine = restored.overlay_layout.containers.front();
     EXPECT_TRUE(mine.alignRight);
     EXPECT_TRUE(mine.alignBottom);
+    EXPECT_TRUE(mine.userPositioned);
     EXPECT_EQ(mine.id, "mine");
     EXPECT_FLOAT_EQ(mine.x, 71.5f);
     EXPECT_FLOAT_EQ(mine.y, 230.0f);
