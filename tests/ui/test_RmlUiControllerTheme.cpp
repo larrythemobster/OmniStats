@@ -4,7 +4,15 @@
 TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersistsColors) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
-    Config::Update([](ConfigData& c) { c.ResetThemeColors(); c.custom_themes.clear(); c.second_monitor_mode = true; }, false);
+    Config::Update([](ConfigData& c) {
+        c.ResetThemeColors();
+        c.custom_themes.clear();
+        c.second_monitor_mode = true;
+        c.ui_scale = 1;
+        c.card_text_percent.fill(100);
+        c.card_text_percent[static_cast<size_t>(DashboardLayout::WidgetId::LobbyRanks)] = 150;
+    },
+                   false);
     const auto saved = Themes::Read(Config::Read());
     auto state = std::make_shared<UiState>();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
@@ -42,6 +50,29 @@ TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersi
     ConfigData lightConfig;
     Themes::Apply(lightConfig, light);
     EXPECT_GE(Themes::Contrast({ink.red / 255.0f, ink.green / 255.0f, ink.blue / 255.0f, 1}, lightConfig.themeSettingsPanel), 4.5);
+    auto* sample = SettingsRoot(controller)->QuerySelector(".appearance-preview");
+    ASSERT_NE(sample, nullptr);
+    for (const char* selector : {".sample-caption", ".sample-stat .label", ".sample-record .win", ".sample-record .loss"}) {
+        auto* label = sample->QuerySelector(selector);
+        ASSERT_NE(label, nullptr) << selector;
+        const auto color = label->GetProperty<Rml::Colourb>("color");
+        EXPECT_GE(Themes::Contrast({color.red / 255.0f, color.green / 255.0f, color.blue / 255.0f, color.alpha / 255.0f}, lightConfig.themeBg), 4.5) << selector;
+    }
+    auto* value = sample->QuerySelector(".sample-stat .mono");
+    ASSERT_NE(value, nullptr);
+    const float initialSize = value->GetComputedValues().font_size();
+    auto* card = dynamic_cast<Rml::ElementFormControl*>(SettingsRoot(controller)->QuerySelector("[data-setting='card_text_widget']"));
+    ASSERT_NE(card, nullptr);
+    card->SetValue("lobby-ranks");
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    auto* title = SettingsRoot(controller)->QuerySelector(".sample-card .card-title");
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(title->GetInnerRML(), DashboardLayout::GetWidgetDisplayName(DashboardLayout::WidgetId::LobbyRanks));
+    value = SettingsRoot(controller)->QuerySelector(".sample-stat .mono");
+    ASSERT_NE(value, nullptr);
+    EXPECT_NEAR(value->GetComputedValues().font_size(), initialSize * 1.5f, 0.01f);
+    EXPECT_TRUE(Themes::Equal(PreviewTheme(controller), light));
     Config::Update([](ConfigData& c) { c.use_roman_numerals = !c.use_roman_numerals; }, false);
     controller.Update(Config::Read(), true);
     EXPECT_TRUE(Themes::Equal(PreviewTheme(controller), light));
@@ -290,6 +321,9 @@ TEST_F(RmlUiControllerStateTest, SharedSurfacesFollowHexSlidersAndPickerWithoutC
     ASSERT_NE(panel, nullptr);
     ASSERT_NE(player, nullptr);
     EXPECT_EQ(panel->GetProperty<Rml::Colourb>("background-color"), Rml::Colourb(21, 41, 61, 255));
+    auto* preview = panel->QuerySelector(".appearance-preview");
+    ASSERT_NE(preview, nullptr);
+    EXPECT_EQ(preview->GetProperty<Rml::Colourb>("background-color"), Rml::Colourb(21, 41, 61, 255));
     EXPECT_EQ(player->GetProperty<Rml::Colourb>("background-color"), Rml::Colourb(37, 55, 73, 153));
     Click(controller, SettingsRoot(controller)->QuerySelector("#theme-swatch-theme_roster_card"));
     controller.Render();

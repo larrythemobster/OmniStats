@@ -20,6 +20,90 @@
 
 using namespace RmlUiDetail;
 
+namespace {
+    void RenderCardSample(std::ostringstream& out, DashboardLayout::WidgetId widget) {
+        const auto stat = [&](const char* label, const char* value) {
+            out << "<div class='sample-stat'><span class='label'>" << label
+                << "</span><span class='mono'>" << value << "</span></div>";
+        };
+        using Id = DashboardLayout::WidgetId;
+        switch (widget) {
+        case Id::LiveRoster:
+            stat("You", "1248 MMR");
+            stat("Teammate", "1217 MMR");
+            break;
+        case Id::LiveMatchStats:
+            stat("Goals", "2");
+            stat("Saves", "3");
+            break;
+        case Id::SessionStats:
+            stat("Record", "6W 2L");
+            stat("Goals", "12");
+            break;
+        case Id::MmrGraph:
+            stat("Start", "1212 MMR");
+            stat("Latest", "1248 MMR");
+            break;
+        case Id::StreaksStats:
+            stat("Current streak", "+3");
+            stat("Longest win streak", "3");
+            break;
+        case Id::GamemodeBreakdown:
+            stat("2v2 record", "6W 2L");
+            stat("Win rate", "75%");
+            break;
+        case Id::LobbyRanks:
+            stat("You", "1248");
+            stat("Teammate", "1217");
+            break;
+        case Id::DemoTracker:
+            stat("Demos", "4");
+            stat("Times demoed", "2");
+            break;
+        case Id::PreviousGames:
+            stat("2v2", "W 3-1");
+            stat("2v2", "W 2-1");
+            break;
+        case Id::RankProgress:
+            stat("2v2 MMR", "1248");
+            stat("To next division", "34");
+            break;
+        case Id::Tournaments:
+            stat("Next event", "2v2");
+            stat("Starts in", "20 min");
+            break;
+        }
+    }
+
+    void RenderAppearancePreview(std::ostringstream& out, const ConfigData& config, DashboardLayout::WidgetId widget) {
+        // Fictional ratings only. Use the same curve, result markers and text scaling as the live cards.
+        static const auto graph = [] {
+            constexpr int ratings[] = {1212, 1222, 1230, 1222, 1231, 1221, 1229, 1240, 1248};
+            std::ostringstream points, markers;
+            for (size_t i = 0; i < std::size(ratings); ++i) {
+                const float x = static_cast<float>(i) / (std::size(ratings) - 1);
+                const float y = (1255 - ratings[i]) / 50.0f;
+                if (i) points << ';';
+                points << x << ',' << y;
+                const char* result = i == 0 ? "start" : ratings[i] > ratings[i - 1] ? "win"
+                                                                                    : "loss";
+                markers << "<div class='graph-point " << result << "' style='left:" << x * 100 << "%;top:" << y * 100 << "%'></div>";
+            }
+            return "<mmrgraphlines class='graph-polyline' fill-to='1' points='" + points.str() + "'></mmrgraphlines>" + markers.str();
+        }();
+
+        out << "<div class='card appearance-preview'>"
+            << "<div class='sample-card'><div class='sample-caption accent'>Sample session</div>"
+            << "<div class='card-text-" << config.CardTextPercent(widget) << "'>"
+            << "<div class='card-title'>" << Escape(DashboardLayout::GetWidgetDisplayName(widget)) << "</div>";
+        RenderCardSample(out, widget);
+        out << "</div></div><div class='sample-rating card-text-" << config.CardTextPercent(DashboardLayout::WidgetId::MmrGraph) << "'>"
+            << "<div class='sample-record'><span class='label'>2v2</span><span class='win'>6W</span><span class='loss'>2L</span>"
+            << "<span class='mono'>+36 MMR</span></div>"
+            << "<div class='graph-wrap'><div class='sample-plot'>" << graph << "</div></div></div></div>";
+    }
+}
+
 std::string SettingsPages::RenderAppearance(const ConfigData& config, const std::string& editColorKey, float editColorHue, bool showAdvanced,
                                             bool pending, const std::string& nameDraft, const std::string& importDraft,
                                             const std::string& message, bool messageError, bool canUndo,
@@ -117,34 +201,33 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
     }();
 
     std::ostringstream out;
-    out << "<div class='appearance-size'>" << SectionStart("Size")
-        << SelectRow("ui_scale", "App scale", "Resizes the dashboard, overlay and settings.", scales, currentScale)
-        << SelectRow("card_text_widget", "Card to adjust", "", cards, WidgetDomId(cardTextWidget))
-        << SelectRow("widget_text_percent", "Card text size", "100% follows the app scale in both display modes.",
-                     cardTextSizes, std::to_string(config.CardTextPercent(cardTextWidget)))
-        << SectionEnd() << "</div>";
-    out << SectionStart("Theme presets") << "<div class='theme-presets'>";
+    RenderAppearancePreview(out, config, cardTextWidget);
+    out << "<div class='row theme-picker-head'><div class='setting-title grow'>Theme presets</div>"
+        << "<button class='row gap-sm theme-accent-button' data-action='edit-color' data-color-key='theme_accent' aria-label='Edit accent color'>"
+        << "<span id='theme-accent-swatch' class='color-dot' style='background-color:" << CssColor(config.themeAccent) << "'></span>"
+        << "<span>Accent color</span></button></div><div class='theme-presets'>";
     const auto current = Themes::Read(config);
     for (const auto& preset : Themes::Presets()) {
         const auto& p = preset.colors;
         out << "<button class='theme-preset" << (Themes::Equal(current, p) ? " selected" : "")
             << "' data-action='theme-preset' data-theme-id='" << Escape(preset.id) << "'>"
-            << "<div class='theme-mini' aria-hidden='true' style='background-color:" << CssColor(p[0]) << ";color:" << CssColor(p[10]) << "'>"
-            << "<span>Aa</span><div class='theme-palette'>"
-            << "<span style='background-color:" << CssColor(p[18]) << "'></span>"
-            << "<span style='background-color:" << CssColor(p[11]) << "'></span>"
-            << "<span style='background-color:" << CssColor(p[16]) << "'></span></div></div>"
+            << "<div class='preset-sample' aria-hidden='true' style='background-color:" << CssColor(p[0]) << ";color:" << CssColor(p[10]) << "'>"
+            << "<span>Aa</span><div class='preset-swatch' style='background-color:" << CssColor(p[11]) << "'>"
+            << "<span class='preset-mark' style='background-color:" << CssColor(Themes::ReadableText(p[11])) << "'></span></div></div>"
             << "<div class='theme-preset-name'>" << Escape(preset.name) << "</div></button>";
     }
-    out << "</div><div class='setting-row'><div class='setting-info'><div class='setting-name'>Accent color</div>"
-        << "<div class='setting-help'>Changes buttons, selections and scout tags.</div></div>"
-        << "<button class='row gap-sm theme-accent-button' data-action='edit-color' data-color-key='theme_accent' aria-label='Edit accent color'>"
-        << "<span id='theme-accent-swatch' class='color-dot' style='background-color:" << CssColor(config.themeAccent) << "'></span>"
-        << "<span>Edit color</span></button></div>";
+    out << "</div>";
     if (editColorKey == "theme_accent") out << renderColorEditor("theme_accent", config.themeAccent);
     out << "<div id='theme-draft-status' class='setting-help'>"
         << (pending ? "Apply to keep these colors. Closing Settings discards them." : "")
-        << "</div>" << SectionEnd()
+        << "</div><div class='appearance-size'>"
+        << "<div class='size-field'><div class='setting-name'>App scale</div>"
+        << SelectControl("ui_scale", scales, currentScale) << "</div>"
+        << "<div class='size-field size-card'><div class='setting-name'>Card to adjust</div>"
+        << SelectControl("card_text_widget", cards, WidgetDomId(cardTextWidget)) << "</div>"
+        << "<div class='size-field'><div class='setting-name'>Card text size</div>"
+        << SelectControl("widget_text_percent", cardTextSizes, std::to_string(config.CardTextPercent(cardTextWidget)))
+        << "</div></div><div class='setting-help'>At 100%, card text follows the app scale in both display modes.</div>"
         << "<div class='settings-disclosure appearance-options'>"
         << Button("toggle-advanced-appearance", showAdvanced ? "Hide saved themes, colors and fonts" : "Show saved themes, colors and fonts", "ghost")
         << "<div id='theme-validation-message' class='theme-message" << (messageError ? " error" : "") << "'>" << Escape(message) << "</div>"
