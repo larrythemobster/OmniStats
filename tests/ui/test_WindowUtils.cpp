@@ -29,17 +29,23 @@ TEST(WindowUtils, OverlayFollowsGameMonitorAndReclaimsFullBoundsAfterDashboard) 
     ASSERT_TRUE(overlay.Create(nullptr, nullptr, DefWindowProcW));
     ConfigData dashboard;
     dashboard.second_monitor_mode = true;
+    size_t display = 0;
     for (const RECT& bounds : monitors) {
         ASSERT_TRUE(SetWindowPos(game.get(), nullptr, bounds.left, bounds.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE));
         overlay.FollowGameWindow(game.get());
         RECT actual{};
         ASSERT_TRUE(GetWindowRect(overlay.Handle(), &actual));
         EXPECT_TRUE(EqualRect(&bounds, &actual));
+        const auto dpi = GetDpiForWindow(game.get());
+        ASSERT_GT(dpi, 0u);
+        testing::Test::RecordProperty("display_dpi_" + std::to_string(++display), static_cast<int>(dpi));
+        EXPECT_EQ(GetDpiForWindow(overlay.Handle()), dpi);
 
         overlay.PositionDashboard(dashboard, true);
         overlay.FollowGameWindow(game.get());
         ASSERT_TRUE(GetWindowRect(overlay.Handle(), &actual));
         EXPECT_TRUE(EqualRect(&bounds, &actual));
+        EXPECT_EQ(GetDpiForWindow(overlay.Handle()), dpi);
     }
     EXPECT_FALSE(IsWindowVisible(overlay.Handle()));
 }
