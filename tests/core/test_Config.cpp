@@ -61,6 +61,26 @@ TEST_F(ConfigTest, SaveAndLoad) {
     EXPECT_EQ(loadedData.host, "test_host");
 }
 
+TEST_F(ConfigTest, FirstMatchProgressSurvivesRestartWithoutAnAccount) {
+    Config::Update([](ConfigData& c) {
+        c = ConfigData{};
+        c.onboarding_completed = true;
+        c.onboarding_checklist_pending = true;
+        c.onboarding_connection_verified = true;
+    },
+                   false);
+    Config::Update([](ConfigData& c) { c.second_monitor_mode = true; }, false);
+    Config::Save();
+
+    Config::Update([](ConfigData& c) { c = ConfigData{}; }, false);
+    Config::Load();
+    const auto loaded = Config::Read();
+    EXPECT_TRUE(loaded.onboarding_checklist_pending);
+    EXPECT_TRUE(loaded.onboarding_layout_chosen);
+    EXPECT_TRUE(loaded.onboarding_connection_verified);
+    EXPECT_TRUE(loaded.second_monitor_mode);
+}
+
 TEST_F(ConfigTest, CardVisibilityPersistsWithoutLosingPlacement) {
     Config::Update([](ConfigData& c) {
         c.overlay_layout.containers.clear();
@@ -601,6 +621,7 @@ TEST_F(ConfigTest, ExistingInstallInvalidFieldsUseLegacyDefaults) {
 
     Config::Load();
     EXPECT_TRUE(Config::Read().onboarding_completed);
+    EXPECT_FALSE(Config::Read().onboarding_checklist_pending);
     EXPECT_EQ(Config::Read().match_summary_seconds, 30);
 }
 

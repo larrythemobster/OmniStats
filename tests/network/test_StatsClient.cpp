@@ -128,6 +128,10 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     Config::Update([&](ConfigData& c) {
         c.host = "127.0.0.1";
         c.port = acceptor.local_endpoint().port();
+        c.onboarding_completed = true;
+        c.onboarding_checklist_pending = true;
+        c.onboarding_connection_verified = false;
+        c.optin_summaries = false;
     },
                    false);
     std::promise<void> pushed;
@@ -137,11 +141,13 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     client.Start();
     using Connection = StatsApiConfig::Connection;
     EXPECT_TRUE(WaitForTestCondition([&] { return state->status->statsApiConnection == Connection::WaitingForData; }));
+    EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_connection_verified));
     sendMatch.set_value();
     EXPECT_EQ(completed.wait_for(2s), std::future_status::ready);
     EXPECT_EQ(state->status->statsApiConnection.load(), Connection::Receiving);
     client.Stop();
     EXPECT_EQ(state->status->statsApiConnection.load(), Connection::Disconnected);
+    EXPECT_TRUE(Config::ReadFlag(&ConfigData::onboarding_connection_verified));
     core.Stop();
     io.stop();
     Config::Update([&](ConfigData& c) { c = backup; }, false);

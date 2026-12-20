@@ -166,7 +166,10 @@ namespace Config {
 
     void Update(std::function<void(ConfigData&)> fn, bool saveToDisk) {
         std::unique_lock<std::shared_mutex> lock(Mutex);
+        const bool dashboard = Current.second_monitor_mode;
         if (fn) fn(Current);
+        if (Current.onboarding_checklist_pending && dashboard != Current.second_monitor_mode)
+            Current.onboarding_layout_chosen = true;
 
         ConfigSchema::NormalizeLobbyRanks(Current);
 

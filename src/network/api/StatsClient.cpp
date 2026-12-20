@@ -3,6 +3,7 @@
 #include <chrono>
 #include <iostream>
 
+#include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "core/session/SessionCore.hpp"
 #include "ui/UiStatus.hpp"
@@ -43,6 +44,10 @@ void StatsClient::RunLoop() {
                         if (!received) {
                             m_status->statsApiConnection.store(Connection::Receiving, std::memory_order_relaxed);
                             received = true;
+                            if (!Config::ReadFlag(&ConfigData::onboarding_connection_verified) &&
+                                (!Config::ReadFlag(&ConfigData::onboarding_completed) || Config::ReadFlag(&ConfigData::onboarding_checklist_pending))) {
+                                Config::Update([](ConfigData& c) { c.onboarding_connection_verified = true; });
+                            }
                         }
                         m_mailbox->Post(std::move(*event));
                     }
