@@ -177,7 +177,11 @@ class RmlUiController final : public Rml::EventListener {
         DragSnapRect previewCanvas;
         Rml::Element* dockGuide = nullptr;
         Rml::Element* dockTarget = nullptr;
-        std::vector<DragSnapRect> snapRects;
+        struct OverlayTarget : DragSnapRect {
+            Rml::Element* card;
+        };
+        std::vector<OverlayTarget> snapRects;
+        bool moved = false;
     };
 
     class LayoutDrag {
@@ -196,7 +200,9 @@ class RmlUiController final : public Rml::EventListener {
         void SetPreviewPosition(float x, float y);
         void SetPreviewDrop(Rml::Element* target, bool after = false);
         void FinishPreviewDrag(bool commit);
-        void UpdateOverlayDockHover(float mouseX, float mouseY, const std::string& excludeId);
+        void CollectOverlayTargets(Rml::Element* source);
+        const DragState::OverlayTarget* OverlayTargetAt(float x, float y) const;
+        void UpdateOverlayDockHover(float mouseX, float mouseY);
         RmlUiController& m_owner;
     };
 
@@ -280,7 +286,7 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderMatchSummary();
     int64_t MatchSummaryEndMs(int64_t nowMs);
     std::string RenderSessionView();
-    bool OverlayWidgetEnabled(DashboardLayout::WidgetId widget, bool editMode) const;
+    bool OverlayWidgetEnabled(DashboardLayout::WidgetId widget) const;
     bool UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
                            const OverlayLayout::VisibilityState& visibility, int64_t nowMs, bool force);
     void RefreshOverlayCards(const OverlayLayout::VisibilityState& visibility, int64_t nowMs, bool force);

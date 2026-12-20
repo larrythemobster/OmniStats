@@ -212,6 +212,7 @@ TEST_F(RmlUiControllerStateTest, MovingOverlayBetweenMonitorsReclampsWithoutOver
     Config::Update([](ConfigData& c) {
         c.ui_scale = 1.0f;
         OverlayLayout::ContainerConfig card;
+        c.overlay_layout.disabledWidgets.clear();
         card.id = "edge";
         card.x = 1300;
         card.y = 900;
@@ -435,6 +436,10 @@ TEST_F(RmlUiControllerStateTest, DockedOverlayWidgetCanBeDraggedOutInEditMode) {
         stack.id = "stack";
         stack.x = 40.0f;
         stack.y = 60.0f;
+        stack.visibility.mode = OverlayLayout::Visibility::AfterEvent;
+        stack.visibility.seconds = 27;
+        c.overlay_layout.widgetVisibility.clear();
+        c.overlay_layout.disabledWidgets.clear();
         stack.widgets = {DashboardLayout::WidgetId::LiveRoster, DashboardLayout::WidgetId::SessionStats};
         c.overlay_layout.containers.push_back(stack);
     },
@@ -468,8 +473,12 @@ TEST_F(RmlUiControllerStateTest, DockedOverlayWidgetCanBeDraggedOutInEditMode) {
     ASSERT_EQ(Config::Read().overlay_layout.containers.size(), 1u) << "a click on the handle must not undock";
 
     press(handleFor(), 1400, 700);
-    const auto& containers = Config::Read().overlay_layout.containers;
+    const auto config = Config::Read();
+    const auto& containers = config.overlay_layout.containers;
     ASSERT_EQ(containers.size(), 2u);
+    const auto timing = OverlayLayout::GetWidgetVisibility(config.overlay_layout, DashboardLayout::WidgetId::SessionStats);
+    EXPECT_EQ(timing.mode, OverlayLayout::Visibility::AfterEvent);
+    EXPECT_EQ(timing.seconds, 27);
     const auto source = std::find_if(containers.begin(), containers.end(), [](const auto& c) { return c.id == "stack"; });
     ASSERT_NE(source, containers.end());
     EXPECT_EQ(source->widgets, (std::vector<DashboardLayout::WidgetId>{DashboardLayout::WidgetId::LiveRoster}));
@@ -479,6 +488,41 @@ TEST_F(RmlUiControllerStateTest, DockedOverlayWidgetCanBeDraggedOutInEditMode) {
     EXPECT_GT(detached->x, 1300.0f);
 
     DestroyWindow(hwnd);
+}
+
+TEST_F(RmlUiControllerStateTest, OverlayEditorHidesAndRestoresCardsWithoutLosingPosition) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.second_monitor_mode = false;
+        c.overlay_layout = OverlayLayout::DefaultOverlayLayout();
+        c.overlay_layout.toolboxOpen = true;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.dashboardLayoutEditMode = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.0f));
+    const auto find = [&](const char* selector) {
+        controller.Update(Config::Read());
+        controller.Render();
+        return OverlayRoot(controller)->QuerySelector(selector);
+    };
+    auto* roster = find(".overlay-card[data-container='main_stack']");
+    ASSERT_NE(roster, nullptr);
+    const float start = roster->GetAbsoluteLeft();
+    EXPECT_LT(start + roster->GetOffsetWidth(), 1280);
+    auto* hide = find(".overlay-toolbox [data-card='live-roster'][data-action='preview-hide']");
+    ASSERT_NE(hide, nullptr);
+    Click(controller, hide);
+    EXPECT_EQ(find(".roster-header"), nullptr);
+    auto* show = find(".overlay-toolbox [data-card='live-roster'][data-action='preview-restore']");
+    ASSERT_NE(show, nullptr);
+    Click(controller, show);
+    ASSERT_NE(find(".roster-header"), nullptr);
+    roster = find(".overlay-card[data-container='main_stack']");
+    ASSERT_NE(roster, nullptr);
+    EXPECT_NEAR(roster->GetAbsoluteLeft(), start, 1.0f);
 }
 
 TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHiddenCardFromHitTesting) {

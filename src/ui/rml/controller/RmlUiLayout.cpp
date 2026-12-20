@@ -124,29 +124,20 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
             html << controlRow("Show MMR for", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists),
                                                              MmrCategoryToString(rosterCategory), "compact-select", false, "roster.category"));
         } else {
-            html << R"(<div class='roster-header'><div class='row gap-xs'><div class='label grow'>{{roster_arena}}</div>)"
+            html << R"(<div class='roster-header row gap-xs'><div class='card-title grow'>{{roster_arena}}</div>)"
                     R"(<img class='playlist-icon' data-if="roster.playlist_icon != ''" data-attr-src='roster.playlist_icon'/>)"
-                    R"(<span class='badge'>{{roster.category_label}}</span></div></div>)";
+                    R"(<span class='label'>{{roster.category_label}}</span></div>)";
         }
         if (!dashboard) html << RankSourceHintRml(false);
         html << kRosterTeamsRml;
         if (dashboard) html << "<div class='label' data-if='team.players.size != 0'>MMR</div>";
-        html << kRosterPlayerRml;
-        if (dashboard) {
-            html << R"(<div class='player-flags' data-if='player.self || player.first_encounter'><span class='badge accent' data-if='player.self'>YOU</span>)"
-                    R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div>)"
-                    R"(<div class='player-meta'><span class='label roster-tier' data-if="player.rank_icon == '' && player.rank_tip != '' && roster.category != 'casual'" data-attr-data-rank-color='player.rank_color'>{{player.rank_tip}}</span>)"
-                 << kPlatformAndScoutRml << kPlayerStatsRml << kEncountersRml
-                 << R"(</div></div><div class='mono value chip-mmr' data-if="player.rank_label != ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)";
-        } else {
-            html << kPlatformAndScoutRml
-                 << R"(</div><div class='player-chips'><span class='chip chip-mmr' data-if="player.rank_label != ''" data-class-tooltip-host="player.rank_icon == '' && player.rank_tip != ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}})"
-                    R"(<span class='tooltip-bubble' data-if="player.rank_icon == '' && player.rank_tip != ''">{{player.rank_tip}}</span></span>)"
-                 << kPlayerStatsRml
-                 << R"(</div></div><div class='player-flags'><span class='badge accent' data-if='player.self'>YOU</span>)"
-                 << kEncountersRml << R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div>)";
-        }
-        html << "</div></div></div>";
+        html << kRosterPlayerRml
+             << R"(<div class='player-flags' data-if='player.self || player.first_encounter'><span class='badge accent' data-if='player.self'>YOU</span>)"
+                R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div>)"
+                R"(<div class='player-meta'><span class='label roster-tier' data-if="player.rank_icon == '' && player.rank_tip != '' && roster.category != 'casual'" data-attr-data-rank-color='player.rank_color'>{{player.rank_tip}}</span>)"
+             << kPlatformAndScoutRml << kPlayerStatsRml << kEncountersRml
+             << R"(</div></div><div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)"
+             << "</div></div></div>";
         return html.str();
     }
     case DashboardLayout::WidgetId::LiveMatchStats:
@@ -223,8 +214,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
     return {};
 }
 
-bool RmlUiController::OverlayWidgetEnabled(DashboardLayout::WidgetId widget, bool editMode) const {
-    if (editMode) return !LayoutPresets::HidesWidget(m_config, widget, false);
+bool RmlUiController::OverlayWidgetEnabled(DashboardLayout::WidgetId widget) const {
     return WidgetSettings::Enabled(m_config, widget, false) &&
            (widget != DashboardLayout::WidgetId::Tournaments || (m_accountClient && m_accountClient->IsSignedIn()));
 }
@@ -235,7 +225,7 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     const bool settingsOpen = m_state && m_state->ui.showMenu;
     const bool expanded = m_state && m_state->ui.h2hExpanded;
     const auto isVisible = [&](Id widget) {
-        if (!OverlayWidgetEnabled(widget, state.editMode)) return false;
+        if (!OverlayWidgetEnabled(widget)) return false;
         if (state.editMode || settingsOpen) return true;
 
         const auto vis = OverlayLayout::GetWidgetVisibility(m_config.overlay_layout, widget);
@@ -330,9 +320,8 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     // card on screen horizontally, and at least its minimum height vertically -
     // cards auto-size their height during play, so clamping against the (taller)
     // edit-mode height would shove them up for no reason.
-    float x = container.x;
+    auto [x, y] = OverlayPosition(container, static_cast<float>(m_width), static_cast<float>(m_height), w, dpi, m_config);
     if (x + w > static_cast<float>(m_width)) x = std::max(12.0f * dpi, static_cast<float>(m_width) - w - 18.0f * dpi);
-    float y = container.y;
     const float visibleHeight = std::min(h, minH);
     if (y + visibleHeight > static_cast<float>(m_height)) y = std::max(0.0f, static_cast<float>(m_height) - visibleHeight);
     const auto toDp = [rmlScale](float pixels) {
@@ -364,7 +353,7 @@ void RmlUiController::RefreshOverlayCards(const OverlayLayout::VisibilityState& 
 std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode,
                                                     size_t index, const OverlayCardView& card) {
     using Id = DashboardLayout::WidgetId;
-    const auto enabled = [&](Id widget) { return OverlayWidgetEnabled(widget, editMode); };
+    const auto enabled = [&](Id widget) { return OverlayWidgetEnabled(widget); };
     const auto enabledCount = std::count_if(container.widgets.begin(), container.widgets.end(), enabled);
     if (enabledCount == 0) return {};
 
@@ -386,18 +375,18 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
         if (!enabled(widget)) continue;
         const std::string widgetBinding = binding + ".widgets[" + std::to_string(i) + "]";
         out << "<div class='card-text-" << m_config.CardTextPercent(widget) << "' data-if='" << widgetBinding << ".visible'>";
-        if (enabledCount > 1 &&
-            (editMode || (widget != Id::PreviousGames && widget != Id::RankProgress && widget != Id::Tournaments))) {
+        const bool standaloneTitle = widget == Id::SessionStats || widget == Id::StreaksStats || widget == Id::GamemodeBreakdown;
+        if (editMode ? enabledCount > 1 : standaloneTitle || (widget == Id::DemoTracker && enabledCount > 1)) {
             out << "<div class='" << (editMode ? "row overlay-widget-title overlay-widget-handle" : "overlay-widget-title") << "'";
             if (editMode) {
                 out << " data-action='overlay-widget-drag' data-container='" << Escape(container.id)
                     << "' data-widget='" << WidgetDomId(widget) << "'";
             }
-            out << " data-if='" << binding << ".multiple' data-style-margin-top=\"" << widgetBinding
-                << ".first ? '2dp' : '8dp'\">";
+            if (editMode || !standaloneTitle) out << " data-if='" << binding << ".multiple'";
+            out << " data-style-margin-top=\"" << widgetBinding << ".first ? '0dp' : '8dp'\">";
             if (editMode) out << "<span class='grow'>";
             out << Escape(DashboardLayout::GetWidgetDisplayName(widget));
-            if (editMode) out << "</span><span class='undock-hint'>Drag to undock</span>";
+            if (editMode) out << "</span><span class='undock-hint'>Undock</span>";
             out << "</div>";
         }
         out << "<div class='live-widget' data-live-widget='" << WidgetDomId(widget)
@@ -413,27 +402,30 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
 }
 
 std::string RmlUiController::RenderRosterFooter() const {
-    const std::string cycle = m_config.key_cycle > 0 ? GetKeyDisplayName(m_config.key_cycle) : "Unbound";
-    const std::string expand = m_config.key_expand > 0 ? GetKeyDisplayName(m_config.key_expand) : "Unbound";
-    const std::string session = m_config.key_session > 0 ? GetKeyDisplayName(m_config.key_session) : "Unbound";
-    return "<div class='roster-footer'><span><b>" + Escape(cycle) + "</b> cycle MMR</span><span><b>" + Escape(expand) + "</b> " +
-           "{{overlay_expanded ? 'shrink' : 'expand'}}</span><span><b>" + Escape(session) + "</b> session</span></div>";
+    std::string hints;
+    const auto hint = [&](int key, std::string_view label) {
+        if (key <= 0) return;
+        hints += "<span><b>" + Escape(GetKeyDisplayName(key)) + "</b> ";
+        hints.append(label).append("</span>");
+    };
+    hint(m_config.key_cycle, "Cycle MMR");
+    if (WidgetSettings::Enabled(m_config, DashboardLayout::WidgetId::LiveMatchStats, false))
+        hint(m_config.key_expand, "{{overlay_expanded ? 'Hide stats' : 'Match stats'}}");
+    hint(m_config.key_session, "Session");
+    return hints.empty() ? "" : "<div class='roster-footer'>" + hints + "</div>";
 }
 
 std::string RmlUiController::RenderOverlayToolbox(bool editMode) {
-    if (!editMode) return {};
-
+    if (!editMode || !m_config.overlay_layout.toolboxOpen) return {};
     std::ostringstream out;
-    out << "<button class='overlay-toolbox-toggle' data-action='overlay-toggle-toolbox' title='Toggle overlay toolbox'>Widgets</button>";
-    if (!m_config.overlay_layout.toolboxOpen) return out.str();
 
     std::set<DashboardLayout::WidgetId> present;
     for (const auto& c : m_config.overlay_layout.containers)
         for (auto w : c.widgets)
             present.insert(w);
-    out << "<div class='card overlay-toolbox'><div class='row'><div class='card-title grow'>Add cards</div>"
-        << "<button class='window-control' data-action='overlay-close-toolbox'>×</button></div>"
-        << "<div class='label'>Click Add to place a card in the center, or drag it onto the overlay.</div>"
+    out << "<div class='card overlay-toolbox'><div class='row'><div class='card-title grow'>Overlay cards</div>"
+        << "<button class='ghost compact' data-action='overlay-close-toolbox'>Close</button></div>"
+        << "<div class='label'>Drag a new card into place or click Add to center it.</div>"
         << "<div class='row gap-sm' style='margin-top:8dp'>" << Button("reset-overlay", "Reset layout", "ghost") << "</div>"
         << "<div class='col gap-xs' style='margin-top:8dp'>";
     const std::array<DashboardLayout::WidgetId, 11> all = {DashboardLayout::WidgetId::LiveRoster, DashboardLayout::WidgetId::LiveMatchStats, DashboardLayout::WidgetId::SessionStats, DashboardLayout::WidgetId::RankProgress, DashboardLayout::WidgetId::MmrGraph, DashboardLayout::WidgetId::StreaksStats, DashboardLayout::WidgetId::GamemodeBreakdown, DashboardLayout::WidgetId::LobbyRanks, DashboardLayout::WidgetId::DemoTracker, DashboardLayout::WidgetId::PreviousGames, DashboardLayout::WidgetId::Tournaments};
@@ -441,16 +433,18 @@ std::string RmlUiController::RenderOverlayToolbox(bool editMode) {
     for (auto w : all) {
         if (LayoutPresets::HidesWidget(m_config, w, false)) continue;
         const bool active = present.count(w) != 0;
-        const bool locked = !active && w == DashboardLayout::WidgetId::Tournaments && !signedIn;
+        const bool locked = w == DashboardLayout::WidgetId::Tournaments && !signedIn;
         const bool addable = !active && !locked;
         out << "<div class='row" << (addable ? " toolbox-draggable" : "") << "'";
         if (addable) out << " data-action='overlay-toolbox-drag' data-widget='" << WidgetDomId(w) << "'";
         out << "><div class='grow'>" << Escape(DashboardLayout::GetWidgetDisplayName(w)) << "</div>";
-        if (active)
-            out << "<span class='badge'>On overlay</span>";
-        else if (locked)
-            out << "<span class='badge'>Sign in first</span>";
-        else
+        if (locked)
+            out << "<span class='label'>Sign in first</span>";
+        else if (active) {
+            const bool shown = WidgetSettings::Enabled(m_config, w, false);
+            out << "<button class='compact ghost' data-action='" << (shown ? "preview-hide" : "preview-restore")
+                << "' data-card='" << WidgetDomId(w) << "'>" << (shown ? "Hide" : "Show") << "</button>";
+        } else
             out << "<button class='compact ghost' data-action='overlay-add-widget' data-widget='" << WidgetDomId(w) << "'>Add</button>";
         out << "</div>";
     }
@@ -489,8 +483,9 @@ void RmlUiController::RebuildOverlay() {
         out << "<div id='overlay-snap-x' class='overlay-snap-guide vertical'></div>"
             << "<div id='overlay-snap-y' class='overlay-snap-guide horizontal'></div>"
             << "<div id='overlay-dock-indicator' class='overlay-dock-guide'></div>"
-            << "<div class='layout-position-toolbar card row'><span class='label'>Move or resize cards. Visibility stays in Display settings.</span>"
-            << Button("finish-position", "Done positioning", "primary compact") << "</div>";
+            << "<div class='layout-position-toolbar card row'><span class='label'>Drag to move or stack</span>"
+            << Button("overlay-toggle-toolbox", "Cards", "ghost compact")
+            << Button("finish-position", "Done", "primary compact") << "</div>";
     }
     SetRootRml("overlay-root", out.str());
 }

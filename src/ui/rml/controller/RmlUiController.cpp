@@ -237,8 +237,16 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         return true;
     }
     // Normal mouse-up clears the pressed flag before ReleaseCapture sends WM_CAPTURECHANGED.
-    if (message == WM_KILLFOCUS || (message == WM_CAPTURECHANGED && m_pointerPressed))
+    if (message == WM_KILLFOCUS || (message == WM_CAPTURECHANGED && m_pointerPressed)) {
         m_layoutDrag.CancelPreviewDrag();
+        auto& drag = m_layoutDrag.m_drag;
+        if (drag.kind == DragKind::OverlayMove || drag.kind == DragKind::OverlayResize ||
+            drag.kind == DragKind::OverlayWidget || drag.kind == DragKind::OverlayToolboxWidget) {
+            drag = {};
+            m_systemInterface.UnlockCursor();
+            RebuildOverlay();
+        }
+    }
     // Losing the button (focus change or capture loss) never delivers `mouseup`,
     // so release the rebuild hold here or live updates would stay frozen.
     if (message == WM_KILLFOCUS || message == WM_CAPTURECHANGED || message == WM_LBUTTONUP) m_pointerPressed = false;

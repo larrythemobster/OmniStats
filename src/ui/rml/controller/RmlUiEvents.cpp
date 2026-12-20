@@ -178,6 +178,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             container.h = defaultHeight;
             container.widgets = {widget};
             c.overlay_layout.containers.push_back(std::move(container));
+            WidgetSettings::SetEnabled(c, widget, false, true, screenWidth, screenHeight);
             OverlayLayout::Sanitize(c.overlay_layout);
         });
         m_config = Config::Read();

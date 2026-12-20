@@ -58,9 +58,12 @@ namespace {
         void Overlay(const ConfigData& config, float width, float height, float dpi, const SettingsPages::CardLegend& legend) {
             struct Stack {
                 const OverlayLayout::ContainerConfig& source;
-                float w, h;
+                float x, y, w, h;
             };
-            // Play clamps off-screen stacks independently. Fit their saved positions here so a small window doesn't hide whole stacks.
+            // Fit the full play area even when the settings window is smaller than the game.
+            const float scale = dpi * OverlayUiScale(&config);
+            const float playWidth = std::max(width, 1280.0f * scale);
+            const float playHeight = std::max(height, 720.0f * scale);
             float left = 0, top = 0, right = width, bottom = height;
             std::vector<Stack> stacks;
             stacks.reserve(config.overlay_layout.containers.size());
@@ -73,22 +76,26 @@ namespace {
                 if (enabled.widgets.empty()) continue;
                 enabled.w = stack.w;
                 enabled.h = stack.h;
-                const auto [w, h] = OverlayContainerSize(enabled, dpi, &config);
-                left = std::min(left, stack.x);
-                top = std::min(top, stack.y);
-                right = std::max(right, stack.x + w);
-                bottom = std::max(bottom, stack.y + h);
-                stacks.push_back({stack, w, h});
+                auto [w, h] = OverlayContainerSize(enabled, dpi, &config);
+                const auto [x, y] = OverlayPosition(stack, playWidth, playHeight, w, dpi, config);
+                if (stack.id == "demo_tracker") h = std::min(h, 154.0f * scale);
+                if (stack.id == "previous_games") h = std::min(h, 310.0f * scale);
+                left = std::min(left, x);
+                top = std::min(top, y);
+                right = std::max(right, x + w);
+                bottom = std::max(bottom, y + h);
+                stacks.push_back({stack, x, y, w, h});
             }
             map << "<div class='layout-map game' data-left='" << left << "' data-top='" << top
                 << "' data-width='" << right - left << "' data-height='" << bottom - top << "'>"
                 << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
                    "<div class='box home'></div><div class='box away'></div></div>";
             const float sx = 100 / (right - left), sy = 100 / (bottom - top);
-            for (const auto& [stack, w, h] : stacks) {
-                map << "<div class='layout-stack" << (stack.y + h > (top + bottom) * 0.5f ? " lower" : "")
+            for (const auto& [stack, x, y, w, h] : stacks) {
+                map << "<div class='layout-stack" << (y + h > (top + bottom) * 0.5f ? " lower" : "")
                     << "' data-container='" << Escape(stack.id) << "' data-width='" << w << "' data-height='" << h
-                    << "' style='left:" << (stack.x - left) * sx << "%;top:" << (stack.y - top) * sy
+                    << "' data-x='" << x << "' data-y='" << y
+                    << "' style='left:" << (x - left) * sx << "%;top:" << (y - top) * sy
                     << "%;width:" << w * sx << "%;height:" << h * sy << "%;'>";
                 for (auto id : stack.widgets)
                     if (const char key = groupKey(id)) Block(id, key);

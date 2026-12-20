@@ -911,6 +911,31 @@ namespace RmlUiDetail {
         return config ? SanitizedUiScale(config->ui_scale) : 1.0f;
     }
 
+    std::pair<float, float> OverlayPosition(const OverlayLayout::ContainerConfig& container, float width, float height,
+                                            float cardWidth, float dpiScale, const ConfigData& config) {
+        // Installed layouts store the original 1080p pixel coordinates, not anchors.
+        static const auto defaults = OverlayLayout::DefaultOverlayLayout();
+        const auto original = std::ranges::find(defaults.containers, container.id, &OverlayLayout::ContainerConfig::id);
+        if (original == defaults.containers.end() || container.x != original->x || container.y != original->y ||
+            container.w != original->w || container.h != original->h || container.widgets != original->widgets)
+            return {container.x, container.y};
+
+        const float scale = SanitizedScale(dpiScale) * OverlayUiScale(&config);
+        const float inset = std::min(16.0f * scale, height / 60);
+        const float gap = inset * 0.75f;
+        const float rosterWidth = OverlayWidgetDefaultSize(DashboardLayout::WidgetId::LiveRoster, dpiScale).first * OverlayUiScale(&config);
+        const float rosterX = width - inset - rosterWidth;
+        const bool narrow = rosterX - gap - 220.0f * scale < width * 0.60f;
+        if (container.id == "main_stack") return {std::max(inset, width - inset - cardWidth), inset};
+        if (container.id == "demo_tracker") return {narrow ? inset : rosterX - gap - cardWidth, inset};
+        if (container.id == "previous_games") return {inset, narrow ? inset + 164.0f * scale : height * 0.24f};
+        if (container.id == "lobby_ranks") {
+            const float x = std::min((width - cardWidth) * 0.5f, rosterX - gap - cardWidth);
+            return {std::max(inset, x), std::max(inset, height - inset - 222.0f * scale)};
+        }
+        return {narrow ? inset + 232.0f * scale : inset, inset};
+    }
+
     std::pair<float, float> OverlayContainerSize(const OverlayLayout::ContainerConfig& container, float dpiScale, const ConfigData* config) {
         const float ui = OverlayUiScale(config);
         float width = container.w * ui;

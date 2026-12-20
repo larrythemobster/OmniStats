@@ -176,6 +176,8 @@ namespace RmlUiDetail {
     std::pair<float, float> OverlayWidgetDefaultSize(DashboardLayout::WidgetId widget, float dpiScale);
     std::pair<float, float> OverlayWidgetMinSize(DashboardLayout::WidgetId widget, float dpiScale);
     float OverlayUiScale(const ConfigData* config);
+    std::pair<float, float> OverlayPosition(const OverlayLayout::ContainerConfig& container, float width, float height,
+                                            float cardWidth, float dpiScale, const ConfigData& config);
     std::pair<float, float> OverlayContainerSize(const OverlayLayout::ContainerConfig& container, float dpiScale, const ConfigData* config = nullptr);
     std::pair<float, float> OverlayContainerMinSize(const OverlayLayout::ContainerConfig& container, float dpiScale, const ConfigData* config = nullptr);
 }

@@ -35,7 +35,7 @@ body {
 .card.compact { padding: 6dp 8dp; }
 .card-title { display: block; font-family: "Russo One"; font-size: 13dp; letter-spacing: 0.5dp; color: #eef1f5; margin-bottom: 5dp; }
 .card-subtitle { display: block; color: #8f99a8; font-size: 11dp; font-weight: 400; line-height: 1.2; }
-.overlay-widget-title { display: block; color: #8f99a8; font-size: 10dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 1.2; margin-top: 7dp; margin-bottom: 4dp; }
+.overlay-widget-title { font-family: "Russo One"; font-size: 13dp; line-height: 1.25; margin-bottom: 4dp; }
 .stat-section-title { display: block; color: #778190; font-size: 10dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 1.2; margin-bottom: 4dp; }
 .session-view-head { align-items: center; flex-wrap: wrap; gap: 8dp; margin-bottom: 6dp; }
 .session-view-head .card-title { margin-bottom: 0; white-space: nowrap; }
@@ -149,7 +149,6 @@ div.value { display: block; }
 .team-line.blue { background-color: #4a96ff; }
 .team-line.orange { background-color: #ff963e; }
 
-/* Roster player card: rank crest, identity with stat chips, status column. */
 .player-row {
     display: flex;
     flex-direction: row;
@@ -175,7 +174,6 @@ div.value { display: block; }
     white-space: nowrap;
 }
 .player-link { cursor: pointer; }
-.player-chips { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4dp; margin-top: 4dp; }
 .chip {
     display: inline-block;
     padding: 1dp 6dp;
@@ -188,7 +186,6 @@ div.value { display: block; }
     line-height: 1.35;
     white-space: nowrap;
 }
-.chip.chip-mmr { font-family: "JetBrains Mono"; font-size: 11dp; font-weight: 700; color: #eef1f5; }
 .chip.chip-tag { max-width: 110dp; overflow: hidden; text-overflow: ellipsis; border-color: #5b080e; background-color: #44060b; color: #ffffff; }
 .player-flags {
     display: flex;
@@ -378,7 +375,7 @@ div.value { display: block; }
     background-color: #101010f8;
 }
 .overlay-drag { cursor: move; }
-.overlay-widget-handle { cursor: move; min-height: 0; padding: 2dp 5dp; margin-left: -5dp; margin-right: -5dp; border: 1dp #ffffff1f; border-radius: 4dp; background-color: #ffffff0a; align-items: center; }
+.overlay-widget-handle { cursor: move; min-height: 0; padding: 0 5dp; margin-left: -5dp; margin-right: -5dp; border: 1dp #ffffff1f; border-radius: 4dp; background-color: #ffffff0a; align-items: center; }
 .overlay-widget-handle:hover { border-color: #ffffff47; background-color: #ffffff14; }
 .undock-hint { color: #8f99a8; font-size: 9dp; font-weight: 400; letter-spacing: 0; white-space: nowrap; margin-left: 8dp; }
 .widget-close { min-width: 24dp; width: 24dp; min-height: 22dp; height: 22dp; padding: 0; margin-left: 6dp; background-color: #35171a; border-color: #743238; color: #ffb2b7; }
@@ -397,43 +394,23 @@ div.value { display: block; }
 }
 .overlay-resize {
     position: absolute;
-    width: 14dp;
-    height: 14dp;
-    right: 2dp;
-    bottom: 2dp;
+    width: 22dp;
+    height: 22dp;
+    right: 3dp;
+    bottom: 3dp;
     cursor: resize;
-    background-color: #ffffff22;
-    border-right: 2dp #94949488;
-    border-bottom: 2dp #94949488;
-    border-bottom-right-radius: 6dp;
+    border-right: 2dp #949494aa;
+    border-bottom: 2dp #949494aa;
+    border-bottom-right-radius: 5dp;
 }
-.overlay-edit .overlay-resize {
-    background-color: #ff002166;
-    border-right: 0;
-    border-bottom: 0;
-    border-radius: 0;
-}
+.overlay-resize:hover { border-color: #ff0021; }
 .overlay-snap-guide { position: absolute; display: none; pointer-events: none; background-color: #eb8c24cc; }
 .overlay-snap-guide.vertical { top: 0; width: 2dp; height: 100%; }
 .overlay-snap-guide.horizontal { left: 0; width: 100%; height: 2dp; }
-.overlay-toolbox-toggle {
-    position: absolute;
-    left: 12dp;
-    top: 12dp;
-    min-width: 86dp;
-    min-height: 32dp;
-    padding: 4dp 12dp;
-    pointer-events: auto;
-    font-size: 13dp;
-    font-weight: 600;
-    text-align: center;
-    background-color: #343434e6;
-    border-color: #454545;
-}
 .overlay-toolbox {
     position: absolute;
-    left: 12dp;
-    top: 54dp;
+    right: 16dp;
+    bottom: 72dp;
     width: 280dp;
     max-height: 80%;
     overflow-y: auto;
@@ -538,8 +515,11 @@ button.version-update .tooltip-bubble {
 }
 .dashboard-topbar .match-status { font-size: 11dp; font-weight: 400; color: #9aa4b2; margin-left: 12dp; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180dp; }
 .playlist-icon { width: 20dp; height: 20dp; }
-.roster-header { display: block; padding-bottom: 4dp; border-bottom: 1dp #2a2a2a55; }
-.roster-footer { display: flex; flex-direction: row; justify-content: space-between; gap: 7dp; margin-top: 4dp; padding-top: 4dp; border-top: 1dp #2a2a2a55; color: #9aa4b2; font-size: 11dp; }
+.roster-header { padding-bottom: 5dp; border-bottom: 1dp #2a2a2a88; }
+.roster-header .card-title { min-width: 0; margin-bottom: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roster-header .label { flex-shrink: 0; white-space: nowrap; }
+.roster-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7dp; margin-top: 4dp; padding-top: 5dp; border-top: 1dp #2a2a2a88; color: #9aa4b2; font-size: 11dp; }
+.roster-footer span { white-space: nowrap; }
 .dashboard-widget-title { display: flex; flex-direction: row; align-items: center; margin-bottom: 4dp; }
 .dashboard-widget-title .name { font-family: "Russo One"; font-size: 15dp; letter-spacing: 0.4dp; }
 .dashboard-content { display: block; width: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; padding: 6dp 8dp; box-sizing: border-box; overflow-y: auto; }
@@ -2455,6 +2435,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
     .display-card-options { padding-left: 0; }
 }
 .layout-position-toolbar { position: absolute; right: 16dp; bottom: 16dp; gap: 16dp; pointer-events: auto; }
+.layout-position-toolbar button.compact, .overlay-toolbox button.compact { height: 28dp; line-height: 26dp; padding: 0 10dp; font-size: 12dp; }
 .toast.tournament-compact { font-size: 12dp; padding: 5dp 10dp; max-width: 300dp; border-radius: 6dp; }
 
 #tournament-topbar-root { flex-shrink: 0; margin-left: 8dp; margin-right: 8dp; }

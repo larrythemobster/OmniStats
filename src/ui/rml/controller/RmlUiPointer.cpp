@@ -15,6 +15,7 @@
 #include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/config/WidgetSettings.hpp"
 
 using namespace RmlUiDetail;
 
@@ -30,9 +31,9 @@ void RmlUiController::LayoutDrag::BeginPreviewDrag(Rml::Element* block, Rml::Eve
         if (it == containers.end()) return;
         m_drag.containerId = it->id;
         m_drag.element = stack;
-        m_drag.startX = it->x;
-        m_drag.startY = it->y;
-        m_drag.geometry = {it->x, it->y, stack->GetAttribute("data-width", 0.0f), stack->GetAttribute("data-height", 0.0f)};
+        m_drag.startX = stack->GetAttribute("data-x", it->x);
+        m_drag.startY = stack->GetAttribute("data-y", it->y);
+        m_drag.geometry = {m_drag.startX, m_drag.startY, stack->GetAttribute("data-width", 0.0f), stack->GetAttribute("data-height", 0.0f)};
         // The map also fits saved stacks beyond the current viewport. Its two
         // axes scale independently, and the rendered stack size already includes DPI.
         m_drag.previewCanvas = {map->GetAttribute("data-left", 0.0f), map->GetAttribute("data-top", 0.0f),
@@ -170,10 +171,8 @@ void RmlUiController::LayoutDrag::FinishPreviewDrag(bool commit) {
 
 void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Event& event) {
     const bool left = event.GetParameter<int>("button", 0) == 0;
-    if (left)
-        m_suppressPreviewClick = false;
-    else if (m_drag.kind == DragKind::LayoutPreview)
-        return;
+    if (!left) return;
+    m_suppressPreviewClick = false;
     for (Rml::Element* cur = target; cur; cur = cur->GetParentNode()) {
         const std::string tag = cur->GetTagName();
         if (tag == "button" || tag == "select" || tag == "option" || tag == "selectvalue" ||
@@ -202,7 +201,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         action = Attribute(actionElement, "data-action");
     }
     if (action == "preview-select") {
-        if (left) BeginPreviewDrag(actionElement, event);
+        BeginPreviewDrag(actionElement, event);
     } else if (action == "graph-resize") {
         if (!m_owner.m_config.second_monitor_mode || !actionElement->GetParentNode()) return;
         auto* graph = actionElement->GetParentNode()->QuerySelector(".graph-wrap");
@@ -228,21 +227,15 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
             if (m_drag.element) m_drag.element->SetClass("dragging", true);
         }
         m_owner.m_systemInterface.LockCursor("move");
-    } else if (action == "overlay-toolbox-drag") {
+    } else if (action == "overlay-toolbox-drag" || action == "overlay-widget-drag") {
         m_drag = {};
-        m_drag.kind = DragKind::OverlayToolboxWidget;
-        m_drag.widget = WidgetFromDom(Attribute(actionElement, "data-widget"));
-        m_drag.startMouseX = event.GetParameter<float>("mouse_x", 0.0f);
-        m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
-        m_owner.m_systemInterface.LockCursor("move");
-    } else if (action == "overlay-widget-drag") {
-        m_drag = {};
-        m_drag.kind = DragKind::OverlayWidget;
+        m_drag.kind = action == "overlay-toolbox-drag" ? DragKind::OverlayToolboxWidget : DragKind::OverlayWidget;
         m_drag.widget = WidgetFromDom(Attribute(actionElement, "data-widget"));
         m_drag.sourceContainerId = Attribute(actionElement, "data-container");
         m_drag.startMouseX = event.GetParameter<float>("mouse_x", 0.0f);
         m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
-        m_drag.dockGuide = m_owner.m_document ? m_owner.m_document->GetElementById("overlay-dock-indicator") : nullptr;
+        m_drag.element = actionElement->Closest(".overlay-card");
+        CollectOverlayTargets(m_drag.element);
         m_owner.m_systemInterface.LockCursor("move");
     } else if (action == "settings-drag") {
         auto* window = actionElement->GetParentNode();
@@ -266,42 +259,17 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         m_drag.containerId = id;
         m_drag.startMouseX = event.GetParameter<float>("mouse_x", 0.0f);
         m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
-        m_drag.startX = it->x;
-        m_drag.startY = it->y;
-        m_drag.geometry = {it->x, it->y, it->w, it->h};
         m_drag.allowDock = m_owner.m_state && m_owner.m_state->ui.dashboardLayoutEditMode;
-        const auto [resolvedWidth, resolvedHeight] = OverlayContainerSize(*it, m_owner.m_dpiScale, &m_owner.m_config);
-        m_drag.startW = resolvedWidth;
-        m_drag.startH = resolvedHeight;
-        if (auto* root = m_owner.Root("overlay-root")) {
-            // The overlay DOM is deliberately held stable for the duration of a
-            // drag, so these pointers remain valid until mouse-up. Resolve them
-            // once instead of running selectors for every WM_MOUSEMOVE.
-            m_drag.element = root->QuerySelector(("[data-container='" + id + "']").c_str());
-            m_drag.guideX = m_owner.m_document ? m_owner.m_document->GetElementById("overlay-snap-x") : nullptr;
-            m_drag.guideY = m_owner.m_document ? m_owner.m_document->GetElementById("overlay-snap-y") : nullptr;
-            m_drag.dockGuide = m_owner.m_document ? m_owner.m_document->GetElementById("overlay-dock-indicator") : nullptr;
-            m_drag.dockTarget = nullptr;
-            if (m_drag.element) {
-                // Outside edit mode a container auto-fits its visible widgets, so
-                // use its actual rendered bounds instead of the saved/default size.
-                const float renderedWidth = m_drag.element->GetOffsetWidth();
-                const float renderedHeight = m_drag.element->GetOffsetHeight();
-                if (renderedWidth > 1.0f) m_drag.startW = renderedWidth;
-                if (renderedHeight > 1.0f) m_drag.startH = renderedHeight;
-            }
-
-            m_drag.snapRects.reserve(m_owner.m_config.overlay_layout.containers.size());
-            for (const auto& other : m_owner.m_config.overlay_layout.containers) {
-                if (other.id == id) continue;
-                auto [ow, oh] = OverlayContainerSize(other, m_owner.m_dpiScale, &m_owner.m_config);
-                if (auto* element = root->QuerySelector(("[data-container='" + other.id + "']").c_str()); element && element->IsVisible()) {
-                    if (element->GetOffsetWidth() > 1.0f) ow = element->GetOffsetWidth();
-                    if (element->GetOffsetHeight() > 1.0f) oh = element->GetOffsetHeight();
-                }
-                m_drag.snapRects.push_back({other.x, other.y, ow, oh});
-            }
-        }
+        auto* card = action == "overlay-drag" ? actionElement : actionElement->Closest(".overlay-card");
+        m_drag.element = card;
+        m_drag.startX = card->GetAbsoluteLeft();
+        m_drag.startY = card->GetAbsoluteTop();
+        m_drag.startW = card->GetOffsetWidth();
+        m_drag.startH = card->GetOffsetHeight();
+        m_drag.geometry = {m_drag.startX, m_drag.startY, it->w, it->h};
+        m_drag.guideX = m_owner.m_document->GetElementById("overlay-snap-x");
+        m_drag.guideY = m_owner.m_document->GetElementById("overlay-snap-y");
+        CollectOverlayTargets(card);
         m_owner.m_systemInterface.LockCursor(action == "overlay-resize" ? "resize" : "move");
     } else if (action == "floating-card-drag") {
         const std::string card = Attribute(actionElement, "data-card");
@@ -416,17 +384,20 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
         }
         return;
     }
-    if (m_drag.kind == DragKind::OverlayWidget) {
-        UpdateOverlayDockHover(event.GetParameter<float>("mouse_x", 0.0f), event.GetParameter<float>("mouse_y", 0.0f), m_drag.sourceContainerId);
-        return;
-    }
-    if (m_drag.kind != DragKind::OverlayMove && m_drag.kind != DragKind::OverlayResize) return;
+    const bool widget = m_drag.kind == DragKind::OverlayWidget || m_drag.kind == DragKind::OverlayToolboxWidget;
+    if (!widget && m_drag.kind != DragKind::OverlayMove && m_drag.kind != DragKind::OverlayResize) return;
     const float dpi = SanitizedScale(m_owner.m_dpiScale);
     const float rmlScale = dpi * SanitizedUiScale(m_owner.m_config.ui_scale);
     const float mouseX = event.GetParameter<float>("mouse_x", 0.0f);
     const float mouseY = event.GetParameter<float>("mouse_y", 0.0f);
     const float dx = mouseX - m_drag.startMouseX;
     const float dy = mouseY - m_drag.startMouseY;
+    if (!m_drag.moved && dx * dx + dy * dy < 9.0f) return;
+    m_drag.moved = true;
+    if (widget) {
+        UpdateOverlayDockHover(mouseX, mouseY);
+        return;
+    }
     const float screenWidth = static_cast<float>(m_owner.m_width);
     const float screenHeight = static_cast<float>(m_owner.m_height);
     const float moveMargin = 0.0f;
@@ -539,32 +510,32 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
         if (ySnap.snapped) m_drag.guideY->SetProperty("top", std::to_string(toDp(ySnap.guide)) + "dp");
     }
     if (m_drag.kind == DragKind::OverlayMove && m_drag.allowDock)
-        UpdateOverlayDockHover(mouseX, mouseY, m_drag.containerId);
+        UpdateOverlayDockHover(mouseX, mouseY);
 }
 
-void RmlUiController::LayoutDrag::UpdateOverlayDockHover(float mouseX, float mouseY, const std::string& excludeId) {
+void RmlUiController::LayoutDrag::CollectOverlayTargets(Rml::Element* source) {
+    m_drag.dockGuide = m_owner.m_document->GetElementById("overlay-dock-indicator");
+    Rml::ElementList cards;
+    m_owner.Root("overlay-root")->QuerySelectorAll(cards, ".overlay-card");
+    m_drag.snapRects.reserve(cards.size());
+    for (auto* card : cards) {
+        if (card == source || !card->IsVisible(true)) continue;
+        m_drag.snapRects.push_back({{card->GetAbsoluteLeft(), card->GetAbsoluteTop(), card->GetOffsetWidth(), card->GetOffsetHeight()}, card});
+    }
+}
+
+const RmlUiController::DragState::OverlayTarget* RmlUiController::LayoutDrag::OverlayTargetAt(float x, float y) const {
+    for (auto it = m_drag.snapRects.rbegin(); it != m_drag.snapRects.rend(); ++it)
+        if (x >= it->x && x < it->x + it->w && y >= it->y && y < it->y + it->h) return &*it;
+    return nullptr;
+}
+
+void RmlUiController::LayoutDrag::UpdateOverlayDockHover(float mouseX, float mouseY) {
     const float dpi = SanitizedScale(m_owner.m_dpiScale);
     const float rmlScale = dpi * SanitizedUiScale(m_owner.m_config.ui_scale);
     const auto toDp = [rmlScale](float pixels) { return pixels / std::max(rmlScale, 0.5f); };
-    std::string hoverTargetId;
-    bool dockAtTop = false;
-    float dockX = 0.0f, dockY = 0.0f, dockW = 0.0f, dockH = 0.0f;
-    for (const auto& other : m_owner.m_config.overlay_layout.containers) {
-        if (other.id == excludeId) continue;
-        const auto [width, height] = OverlayContainerSize(other, m_owner.m_dpiScale, &m_owner.m_config);
-        if (mouseX >= other.x && mouseX <= other.x + width && mouseY >= other.y && mouseY <= other.y + height) {
-            hoverTargetId = other.id;
-            dockAtTop = mouseY < other.y + height * 0.25f;
-            dockX = other.x;
-            dockY = other.y;
-            dockW = width;
-            dockH = height;
-            break;
-        }
-    }
-    auto* overlayRoot = m_owner.Root("overlay-root");
-    auto* hoverElem = (!hoverTargetId.empty() && overlayRoot) ? overlayRoot->QuerySelector(("[data-container='" + hoverTargetId + "']").c_str()) : nullptr;
-    if (hoverElem && !hoverElem->IsVisible()) hoverElem = nullptr;
+    const auto* target = OverlayTargetAt(mouseX, mouseY);
+    auto* hoverElem = target ? target->card : nullptr;
     if (m_drag.dockTarget && m_drag.dockTarget != hoverElem) {
         m_drag.dockTarget->SetClass("dock-hover-target", false);
     }
@@ -575,9 +546,10 @@ void RmlUiController::LayoutDrag::UpdateOverlayDockHover(float mouseX, float mou
     if (m_drag.dockGuide) {
         if (hoverElem) {
             m_drag.dockGuide->SetProperty("display", "block");
-            m_drag.dockGuide->SetProperty("left", std::to_string(toDp(dockX)) + "dp");
-            m_drag.dockGuide->SetProperty("top", std::to_string(toDp(dockAtTop ? dockY : dockY + dockH - 4.0f * dpi)) + "dp");
-            m_drag.dockGuide->SetProperty("width", std::to_string(toDp(dockW)) + "dp");
+            const bool above = mouseY < target->y + target->h * 0.25f;
+            m_drag.dockGuide->SetProperty("left", std::to_string(toDp(target->x)) + "dp");
+            m_drag.dockGuide->SetProperty("top", std::to_string(toDp(above ? target->y : target->y + target->h - 4.0f * rmlScale)) + "dp");
+            m_drag.dockGuide->SetProperty("width", std::to_string(toDp(target->w)) + "dp");
         } else {
             m_drag.dockGuide->SetProperty("display", "none");
         }
@@ -585,8 +557,8 @@ void RmlUiController::LayoutDrag::UpdateOverlayDockHover(float mouseX, float mou
 }
 
 void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
+    if (event.GetParameter<int>("button", 0) != 0) return;
     if (m_drag.kind == DragKind::LayoutPreview) {
-        if (event.GetParameter<int>("button", 0) != 0) return;
         UpdatePreviewDrag(event);
         FinishPreviewDrag(true);
         return;
@@ -603,6 +575,13 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
     if (m_drag.dockGuide) {
         m_drag.dockGuide->SetProperty("display", "none");
         m_drag.dockGuide = nullptr;
+    }
+
+    if (!m_drag.moved && (m_drag.kind == DragKind::OverlayMove || m_drag.kind == DragKind::OverlayResize ||
+                          m_drag.kind == DragKind::OverlayToolboxWidget || m_drag.kind == DragKind::OverlayWidget)) {
+        m_drag = {};
+        m_owner.m_pointerPressed = false;
+        return;
     }
 
     // Component sliders do not use our DragState, but they share the same
@@ -683,29 +662,17 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
     } else if (m_drag.kind == DragKind::OverlayToolboxWidget || m_drag.kind == DragKind::OverlayWidget) {
         const bool fromToolbox = m_drag.kind == DragKind::OverlayToolboxWidget;
         const std::string sourceId = m_drag.sourceContainerId;
-        std::string targetId;
-        bool insertAtTop = false;
-        bool overSource = false;
-        for (const auto& container : m_owner.m_config.overlay_layout.containers) {
-            const auto [width, height] = OverlayContainerSize(container, m_owner.m_dpiScale, &m_owner.m_config);
-            const bool inside = mouseX >= container.x && mouseX <= container.x + width && mouseY >= container.y && mouseY <= container.y + height;
-            if (!inside) continue;
-            if (!fromToolbox && container.id == sourceId) {
-                overSource = true;
-                continue;
-            }
-            targetId = container.id;
-            insertAtTop = mouseY < container.y + height * (fromToolbox ? 0.5f : 0.25f);
-            break;
-        }
-        if (targetId.empty() && overSource) {
+        const auto* drop = OverlayTargetAt(mouseX, mouseY);
+        const std::string targetId = drop ? Attribute(drop->card, "data-container") : "";
+        const bool insertAtTop = drop && mouseY < drop->y + drop->h * 0.25f;
+        if (!drop && m_drag.element && m_drag.element->IsPointWithinElement({mouseX, mouseY})) {
             m_drag = {};
             m_owner.m_pointerPressed = false;
             return;
         }
 
         const auto widget = m_drag.widget;
-        Config::Update([=](ConfigData& c) {
+        Config::Update([&](ConfigData& c) {
             auto& containers = c.overlay_layout.containers;
             if (fromToolbox) {
                 for (const auto& container : containers) {
@@ -717,6 +684,9 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
                     if (it->id != sourceId) continue;
                     const auto widgetIt = std::find(it->widgets.begin(), it->widgets.end(), widget);
                     if (widgetIt != it->widgets.end()) {
+                        c.overlay_layout.widgetVisibility.try_emplace(widget, it->visibility);
+                        it->x = m_drag.element->GetAbsoluteLeft();
+                        it->y = m_drag.element->GetAbsoluteTop();
                         it->widgets.erase(widgetIt);
                         removed = true;
                     }
@@ -726,15 +696,18 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
                 if (!removed) return;
             }
 
-            if (!targetId.empty()) {
+            if (drop) {
                 for (auto& target : containers) {
                     if (target.id != targetId) continue;
+                    target.x = drop->x;
+                    target.y = drop->y;
                     if (insertAtTop)
                         target.widgets.insert(target.widgets.begin(), widget);
                     else
                         target.widgets.push_back(widget);
                     target.w = 0.0f;
                     target.h = 0.0f;
+                    if (fromToolbox) WidgetSettings::SetEnabled(c, widget, false, true, 0, 0);
                     OverlayLayout::Sanitize(c.overlay_layout);
                     return;
                 }
@@ -748,6 +721,7 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             detached.h = height;
             detached.widgets = {widget};
             containers.push_back(std::move(detached));
+            if (fromToolbox) WidgetSettings::SetEnabled(c, widget, false, true, 0, 0);
             OverlayLayout::Sanitize(c.overlay_layout);
         });
         m_owner.m_config = Config::Read();
@@ -763,21 +737,9 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
             break;
         }
         if (m_drag.kind == DragKind::OverlayMove && m_drag.allowDock) {
-            std::string targetId;
-            bool dockAtTop = false;
-            for (const auto& container : m_owner.m_config.overlay_layout.containers) {
-                if (container.id == m_drag.containerId) continue;
-                const auto [width, height] = OverlayContainerSize(container, m_owner.m_dpiScale, &m_owner.m_config);
-                if (mouseX >= container.x && mouseX <= container.x + width && mouseY >= container.y && mouseY <= container.y + height) {
-                    targetId = container.id;
-                    // Match the legacy container docking preview: only the top
-                    // quarter inserts above; the center and lower region stack
-                    // the dragged container below the target.
-                    dockAtTop = mouseY < container.y + height * 0.25f;
-                    break;
-                }
-            }
-            if (!targetId.empty()) {
+            if (const auto* drop = OverlayTargetAt(mouseX, mouseY)) {
+                const auto targetId = Attribute(drop->card, "data-container");
+                const bool dockAtTop = mouseY < drop->y + drop->h * 0.25f;
                 const std::string draggedId = m_drag.containerId;
                 OverlayLayout::ContainerConfig dragged;
                 bool found = false;
@@ -792,6 +754,10 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
                 if (found) {
                     for (auto& target : layout.containers) {
                         if (target.id != targetId) continue;
+                        target.x = drop->x;
+                        target.y = drop->y;
+                        for (const auto id : dragged.widgets)
+                            layout.widgetVisibility.try_emplace(id, dragged.visibility);
                         if (dockAtTop)
                             target.widgets.insert(target.widgets.begin(), dragged.widgets.begin(), dragged.widgets.end());
                         else

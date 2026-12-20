@@ -152,6 +152,7 @@ TEST_F(RmlUiControllerStateTest, OverlayCardGeometryFollowsUiScale) {
     Config::Update([](ConfigData& c) {
         c.overlay_layout.containers.clear();
         OverlayLayout::ContainerConfig container;
+        c.overlay_layout.disabledWidgets.clear();
         container.id = "scaled";
         container.x = 0.0f;
         container.y = 0.0f;
@@ -209,6 +210,7 @@ TEST_F(RmlUiControllerStateTest, DpiChangeRebuildsOverlayGeometry) {
         c.ui_scale = 1.0f;
         c.overlay_layout.containers.clear();
         OverlayLayout::ContainerConfig container;
+        c.overlay_layout.disabledWidgets.clear();
         container.id = "dpi-test";
         container.x = 120.0f;
         container.y = 80.0f;
