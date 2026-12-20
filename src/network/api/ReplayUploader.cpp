@@ -376,6 +376,7 @@ bool ReplayUploader::WorkerState::AnalyzeSavedReplays() {
     m_analysisBeforeId = 0;
     for (const auto& target : targets) {
         if (!m_running.load() || !Config::ReadFlag(&ConfigData::analyze_saved_replays)) return false;
+        if (m_live && m_live->GetSnapshot()->inMatch) return true;
         if (const auto retry = m_analysisRetryAt.find(target.id); retry != m_analysisRetryAt.end() && now < retry->second) continue;
         const auto finish = [&](const std::string& matchGuid = {}) {
             m_analysisRetryAt.erase(target.id);

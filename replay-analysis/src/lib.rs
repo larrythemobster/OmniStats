@@ -1,7 +1,7 @@
 use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use boxcars::{HeaderProp, ParserBuilder, RemoteId};
+use boxcars::{Attribute, Frame, HeaderProp, ParserBuilder, RemoteId, Replay};
 use serde_json::{json, Value};
 use subtr_actor::boost_pad_locations::boost_pad_layout_for_arena;
 use subtr_actor::{ArenaGeometry, BoostPadSize, PositioningStats, RotationPlayerStats, StatsCollector};
@@ -20,11 +20,30 @@ fn platform_id(id: &RemoteId) -> Option<(&'static str, String)> {
     }
 }
 
-fn header_str(headers: &[(String, HeaderProp)], key: &str) -> Option<String> {
-    headers.iter().find(|(k, _)| k == key).and_then(|(_, v)| match v {
-        HeaderProp::Str(s) | HeaderProp::Name(s) => Some(s.clone()),
+fn header_guid(headers: &[(String, HeaderProp)]) -> Option<&str> {
+    headers.iter().find_map(|(key, value)| match value {
+        HeaderProp::Str(s) | HeaderProp::Name(s) if key.eq_ignore_ascii_case("MatchGUID") && !s.is_empty() => Some(s.as_str()),
         _ => None,
     })
+}
+
+fn is_guid_property(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ProjectX.GRI_X:MatchGuid")
+}
+
+// The header's Id identifies the recording, not the match shared by both teams.
+fn replicated_guid<'a>(objects: &[String], frames: &'a [Frame]) -> Option<&'a str> {
+    frames.iter().flat_map(|f| &f.updated_actors).find_map(|update| {
+        let Attribute::String(value) = &update.attribute else { return None };
+        let name = objects.get(usize::from(update.object_id))?;
+        (is_guid_property(name) && !value.is_empty()).then_some(value.as_str())
+    })
+}
+
+fn replay_guid(replay: &Replay) -> &str {
+    header_guid(&replay.properties)
+        .or_else(|| replicated_guid(&replay.objects, &replay.network_frames.as_ref()?.frames))
+        .unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -179,7 +198,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .map(|p| json!([p.x.round() as i32, p.y.round() as i32, u8::from(p.big)]))
         .collect();
     Ok(json!({
-        "match_guid": header_str(&meta.all_headers, "MatchGUID").unwrap_or_default(),
+        "match_guid": replay_guid(&replay),
         "pads": pad_layout,
         "players": players,
     }))
@@ -191,7 +210,19 @@ pub fn match_guid(bytes: &[u8]) -> Result<String, String> {
         .never_check_crc()
         .parse()
         .map_err(|e| format!("parse: {e}"))?;
-    Ok(header_str(&replay.properties, "MatchGUID").unwrap_or_default())
+    if let Some(guid) = header_guid(&replay.properties) {
+        return Ok(guid.to_owned());
+    }
+    if !replay.objects.iter().any(|name| is_guid_property(name)) {
+        return Ok(String::new());
+    }
+    drop(replay);
+    let replay = ParserBuilder::new(bytes)
+        .must_parse_network_data()
+        .on_error_check_crc()
+        .parse()
+        .map_err(|e| format!("parse: {e}"))?;
+    Ok(replay_guid(&replay).to_owned())
 }
 
 fn into_c_json(result: std::thread::Result<Result<Value, String>>) -> *mut c_char {
@@ -218,7 +249,7 @@ pub unsafe extern "C" fn omni_replay_analyze_boost(data: *const u8, len: usize) 
     })))
 }
 
-/// Reads only the replay header. Returns `{"match_guid": "..."}` or `{"error": "..."}`.
+/// Returns `{"match_guid": "..."}` or `{"error": "..."}` without computing player stats.
 /// Free it with `omni_replay_free`.
 ///
 /// # Safety
