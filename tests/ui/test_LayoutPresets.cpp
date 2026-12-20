@@ -23,6 +23,8 @@ TEST(LayoutPresets, RestoresCustomAndEditedPresetsIndependentlyAfterReload) {
     config.dashboard_layout.leftColumnWeight = 0.66f;
     config.dashboard_layout.widgets.front().collapsed = true;
     config.overlay_layout.containers = {{.id = "mine", .x = 71.5f, .y = 230.0f, .w = 512.0f, .widgets = {Id::RankProgress, Id::LiveRoster}}};
+    config.overlay_layout.containers.front().alignRight = true;
+    config.overlay_layout.containers.front().alignBottom = true;
     config.overlay_layout.disabledWidgets = {Id::LiveRoster};
     config.overlay_layout.widgetVisibility[Id::LiveRoster] = {.mode = Visibility::MenusOnly, .alsoWhileKeyHeld = false};
     config.overlay_layout.toolboxOpen = true;
@@ -77,6 +79,8 @@ TEST(LayoutPresets, RestoresCustomAndEditedPresetsIndependentlyAfterReload) {
     ASSERT_TRUE(LayoutPresets::Apply(restored, "custom", 1920, 1080));
     ASSERT_EQ(restored.overlay_layout.containers.size(), 1u);
     const auto& mine = restored.overlay_layout.containers.front();
+    EXPECT_TRUE(mine.alignRight);
+    EXPECT_TRUE(mine.alignBottom);
     EXPECT_EQ(mine.id, "mine");
     EXPECT_FLOAT_EQ(mine.x, 71.5f);
     EXPECT_FLOAT_EQ(mine.y, 230.0f);
@@ -197,16 +201,16 @@ TEST(LayoutPresets, CardsOverviewUsesEditedVisibilityAndActualShortcuts) {
     ASSERT_TRUE(LayoutPresets::Apply(config, "competitive", 1280, 800));
     config.overlay_layout.widgetVisibility[Id::SessionStats] = {
         .mode = Visibility::AfterEvent, .event = Visibility::Goal, .seconds = 12, .alsoWhileKeyHeld = false};
-    const auto overview = SettingsPages::RenderCards(config, false, false);
+    const auto overview = SettingsPages::RenderCards(config, false, false, 1280, 800, 1.0f);
     EXPECT_NE(overview.find("F4 or Raw Button 13"), std::string::npos);
     EXPECT_NE(overview.find("Goal for 12s"), std::string::npos);
     EXPECT_EQ(overview.find("Match end"), std::string::npos);
-    EXPECT_EQ(overview.find("MMR Graph"), std::string::npos);
+    EXPECT_EQ(overview.find("data-action='edit-card' data-card='mmr-graph'"), std::string::npos);
 
     config.key_overlay = 0;
     config.gamepad_overlay_raw_button = -1;
     ASSERT_TRUE(LayoutPresets::Apply(config, "minimal", 1280, 800));
-    const auto unbound = SettingsPages::RenderCards(config, false, false);
+    const auto unbound = SettingsPages::RenderCards(config, false, false, 1280, 800, 1.0f);
     EXPECT_NE(unbound.find("Show overlay"), std::string::npos);
     EXPECT_NE(unbound.find("Session Stats"), std::string::npos);
     EXPECT_EQ(unbound.find("Hold "), std::string::npos);

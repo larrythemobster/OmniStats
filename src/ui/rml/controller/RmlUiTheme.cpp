@@ -405,6 +405,10 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".layout-block.first, .layout-key.first", "background-color", CssColor(firstGroup));
     rule(".layout-block.first, .layout-key.first", "border-color", CssColor(diagram));
     rule(".layout-block.first, .layout-key.first", "color", labelOn(config.themeText, firstGroup));
+    rule(".card-member button.card-open", "background-color", "transparent");
+    rule(".card-member button.card-open:hover, .card-member button.card-open:focus", "background-color", CssColor(config.themeRowHover));
+    rule(".layout-stack.drop-before .layout-block, .layout-stack.drop-after .layout-block, .layout-block.selected", "background-color", CssColor(diagram));
+    rule(".layout-stack.drop-before .layout-block, .layout-stack.drop-after .layout-block, .layout-block.selected", "color", CssColor(Themes::ReadableText(diagram)));
     rule(".settings-page .setting-row.matched-card", "background-color", accentDark);
     rule(".pro-window .settings-nav-group", "color", muted);
     rule(".settings-page", "background-color", panel);

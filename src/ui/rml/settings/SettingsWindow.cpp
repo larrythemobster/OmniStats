@@ -140,7 +140,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         break;
     }
     case SettingsPage::Cards:
-        content << SettingsPages::RenderCards(m_config, m_showCardDetails, m_accountClient && m_accountClient->IsSignedIn());
+        content << SettingsPages::RenderCards(m_config, m_showCardDetails, m_snap.accountSignedIn, m_width, m_height, m_dpiScale);
         break;
     case SettingsPage::Statistics:
         content << SettingsPages::RenderStatistics(m_config, m_statGroup, m_openSettingsGroups.contains("session-fields"));

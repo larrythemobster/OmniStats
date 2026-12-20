@@ -29,7 +29,8 @@ namespace SettingsPages {
         std::string bindings;
         bool keyHeld = false;
     };
-    CardLegend RenderCardLegend(std::ostringstream& out, const ConfigData& config, bool signedIn);
+    CardLegend RenderCardLegend(std::ostringstream& out, const ConfigData& config, bool signedIn, bool editable);
+    std::string RenderLayoutMap(const ConfigData& config, const CardLegend& legend, int width, int height, float dpiScale, bool signedIn);
     std::string RenderStreaming(const ConfigData& config, int serverState, const EntitlementSnapshot& pro,
                                 const std::set<std::string>& openGroups);
     std::string RenderSeasons(const ConfigData& config);
@@ -44,7 +45,7 @@ namespace SettingsPages {
                                  bool pending, const std::string& nameDraft, const std::string& importDraft,
                                  const std::string& message, bool messageError, bool canUndo,
                                  const std::set<std::string>& openGroups, DashboardLayout::WidgetId cardTextWidget);
-    std::string RenderCards(const ConfigData& config, bool showDetails, bool signedIn);
+    std::string RenderCards(const ConfigData& config, bool showDetails, bool signedIn, int width, int height, float dpiScale);
     std::string RenderReminders(const ConfigData& config, bool signedIn, const Tournaments::ScheduleSnapshot& tournaments);
     std::string RenderAccounts(const ConfigData& config, const AccountStatusSnapshot& accountStatus, bool showFallback, bool pro);
     std::string RenderPro(const EntitlementSnapshot& pro, bool signedIn);

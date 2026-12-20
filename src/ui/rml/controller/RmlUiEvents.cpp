@@ -120,12 +120,45 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (select) {
             target->SetClass("selected", true);
             const auto widget = WidgetFromDom(Attribute(target, "data-card"));
-            SetElementRml(selection, "<button data-action='preview-hide' data-card='" + WidgetDomId(widget) + "'>Hide " +
-                                         Escape(DashboardLayout::GetWidgetDisplayName(widget)) + "</button>");
+            const std::string dom = WidgetDomId(widget);
+            auto* stack = target->GetParentNode();
+            std::string actions = "<div class='setting-name'>" + Escape(DashboardLayout::GetWidgetDisplayName(widget)) +
+                                  "</div><div class='row wrap gap-xs'><button data-action='edit-card' data-card='" + dom + "'>Edit</button>";
+            if (!m_config.second_monitor_mode && stack->GetNumChildren() > 1)
+                actions += "<button data-action='preview-undock' data-card='" + dom + "'>Undock</button>";
+            actions += "<button data-action='preview-hide' data-card='" + dom + "'>Hide</button></div>";
+            SetElementRml(selection, actions);
         } else if (selected) {
             SetElementRml(selection, "");
         }
         m_renderDirty = true;
+    } else if (action == "preview-undock") {
+        const auto widget = WidgetFromDom(Attribute(target, "data-card"));
+        auto* selected = target->Closest(".layout-preview")->QuerySelector(".layout-block.selected");
+        auto* stack = selected->GetParentNode();
+        const auto id = Attribute(stack, "data-container");
+        const float x = stack->GetAttribute("data-x", 0.0f);
+        const float y = stack->GetAttribute("data-y", 0.0f);
+        const float w = stack->GetAttribute("data-width", 0.0f);
+        Config::Update([&](ConfigData& c) {
+            auto& layout = c.overlay_layout;
+            auto source = std::ranges::find(layout.containers, id, &OverlayLayout::ContainerConfig::id);
+            if (source == layout.containers.end() || source->widgets.size() < 2) return;
+            layout.widgetVisibility.try_emplace(widget, source->visibility);
+            std::erase(source->widgets, widget);
+            source->x = x;
+            source->y = y;
+            OverlayLayout::ContainerConfig panel;
+            panel.id = "container_" + std::to_string(GetTickCount64()) + "_" + std::to_string(static_cast<int>(widget));
+            panel.widgets = {widget};
+            const auto [width, height] = OverlayContainerSize(panel, m_dpiScale, &c);
+            panel.x = x + w + width <= m_width ? x + w : std::max(0.0f, x - width);
+            panel.y = std::min(y, std::max(0.0f, m_height - height));
+            panel.alignBottom = source->alignBottom;
+            layout.containers.push_back(std::move(panel));
+        });
+        m_config = Config::Read();
+        RebuildVisibleUi(false, true);
     } else if (action == "preview-hide" || action == "preview-restore") {
         SetCardEnabled(WidgetFromDom(Attribute(target, "data-card")), action == "preview-restore");
     } else if (action == "toggle-card-details" || action == "toggle-advanced-appearance") {
@@ -275,11 +308,13 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
         RebuildSettings();
         if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
-    } else if (action == "settings-page" || action == "settings-more") {
+    } else if (action == "settings-page" || action == "settings-more" || action == "edit-card") {
         FinishBindCapture();
         m_themeEditor.m_deleteTheme.reset();
         m_showBallchasingToken = false;
-        m_settingsPage = action == "settings-more" ? SettingsPage::More : static_cast<SettingsPage>(std::clamp(target->GetAttribute<int>("data-page", 0), 0, static_cast<int>(SettingsPage::Count) - 1));
+        m_settingsPage = action == "edit-card" ? SettingsPage::Cards : action == "settings-more" ? SettingsPage::More
+                                                                                                 : static_cast<SettingsPage>(std::clamp(target->GetAttribute<int>("data-page", 0), 0, static_cast<int>(SettingsPage::Count) - 1));
+        if (action == "edit-card") m_showCardDetails = true;
         const bool fromSearch = !m_settingsSearch.empty();
         const char* destination = nullptr;
         const auto card = Attribute(target, "data-card");
@@ -340,7 +375,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_settingsSearch.clear();
         m_searchSelection = -1;
         RebuildSettings();
-        if (fromSearch || action == "settings-more") {
+        if (fromSearch || action == "settings-more" || action == "edit-card") {
             if (auto* body = Root("settings-root")->QuerySelector(".settings-page")) {
                 body->SetScrollTop(0);
                 if (!card.empty()) {

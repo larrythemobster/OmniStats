@@ -150,7 +150,7 @@ namespace {
         out << "</div>";
     }
 
-    void RenderActiveCards(std::ostringstream& out, const ConfigData& config, bool signedIn, SettingsPages::CardLegend* legend = nullptr) {
+    void RenderActiveCards(std::ostringstream& out, const ConfigData& config, bool signedIn, SettingsPages::CardLegend& legend, bool editable) {
         struct Group {
             CardTrigger trigger;
             std::string items;
@@ -164,17 +164,18 @@ namespace {
                 group->trigger = std::move(trigger);
                 ++count;
             }
-            if (legend) {
-                legend->keys[static_cast<size_t>(id)] = static_cast<char>('A' + (group - groups.begin()));
-                legend->keyHeld |= group->trigger.held;
+            legend.keys[static_cast<size_t>(id)] = static_cast<char>('A' + (group - groups.begin()));
+            legend.keyHeld |= group->trigger.held;
+            if (!editable) {
                 if (!group->items.empty()) group->items += ", ";
                 group->items += Escape(CardName(id));
                 if (collapsed) group->items += " (collapsed)";
                 return;
             }
-            group->items += "<div class='row gap-sm card-member'><span class='setting-name'>" + Escape(CardName(id)) + "</span>";
-            if (collapsed) group->items += "<span class='setting-help'>Collapsed</span>";
-            group->items += "</div>";
+            const auto dom = WidgetDomId(id);
+            group->items += "<div class='row card-member'><button class='ghost card-open' data-action='edit-card' data-card='" +
+                            dom + "'><span class='grow'>" + Escape(CardName(id)) + (collapsed ? " (collapsed)" : "") +
+                            "</span><span class='destination-arrow'>&#x203A;</span></button></div>";
         };
         if (config.second_monitor_mode) {
             using Zone = DashboardLayout::Zone;
@@ -190,7 +191,7 @@ namespace {
             column(Zone::Bottom, "Bottom row");
         } else {
             const auto bindings = SettingsPages::OverlayBindings(config);
-            if (legend) legend->bindings = bindings;
+            legend.bindings = bindings;
             for (auto id : kCards) {
                 if (id == CardId::Tournaments && !signedIn) continue;
                 if (WidgetSettings::Enabled(config, id, false))
@@ -201,18 +202,18 @@ namespace {
             out << "<div class='setting-help'>No active cards. Add a card or choose another preset.</div>";
         for (size_t i = 0; i < count; ++i) {
             const auto& [trigger, items] = groups[i];
-            if (legend) {
-                out << "<div class='row legend-row'><div class='layout-key" << (i == 0 ? " first" : "") << "'>" << static_cast<char>('A' + i) << "</div>"
-                    << "<div class='legend-trigger setting-name'>" << (trigger.held && !legend->bindings.empty() ? "While held" : Escape(trigger.label)) << "</div>"
+            if (!editable) {
+                out << "<div class='row legend-row'><div class='layout-key" << (i == 0 ? " first" : "") << "'></div>"
+                    << "<div class='legend-trigger setting-name'>" << (trigger.held && !legend.bindings.empty() ? "While held" : Escape(trigger.label)) << "</div>"
                     << "<div class='grow'><div class='setting-help'>" << items << "</div>";
                 if (!trigger.detail.empty()) out << "<div class='setting-help legend-detail'>" << Escape(trigger.detail) << "</div>";
                 out << "</div></div>";
                 continue;
             }
-            out << "<div class='row card-group'><div class='card-trigger'><div class='setting-name'>"
-                << Escape(trigger.label) << "</div>";
+            out << "<div class='card-group'><div class='row gap-sm card-trigger'><div class='layout-key" << (i == 0 ? " first" : "")
+                << "'></div><div class='setting-name grow'>" << Escape(trigger.label) << "</div></div>";
             if (!trigger.detail.empty()) out << "<div class='setting-help'>" << Escape(trigger.detail) << "</div>";
-            out << "</div><div class='grow card-members'>" << items << "</div></div>";
+            out << items << "</div>";
         }
     }
 
@@ -245,9 +246,9 @@ std::optional<DashboardLayout::WidgetId> SettingsPages::FindCardByName(std::stri
     return match;
 }
 
-SettingsPages::CardLegend SettingsPages::RenderCardLegend(std::ostringstream& out, const ConfigData& config, bool signedIn) {
+SettingsPages::CardLegend SettingsPages::RenderCardLegend(std::ostringstream& out, const ConfigData& config, bool signedIn, bool editable) {
     CardLegend legend;
-    RenderActiveCards(out, config, signedIn, &legend);
+    RenderActiveCards(out, config, signedIn, legend, editable);
     return legend;
 }
 
@@ -275,20 +276,23 @@ std::string SettingsPages::RenderLayoutPreset(const ConfigData& config) {
     return out.str();
 }
 
-std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetails, bool signedIn) {
+std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetails, bool signedIn, int width, int height, float dpiScale) {
     std::ostringstream out;
     const bool dashboard = config.second_monitor_mode;
     out << RenderLayoutPreset(config)
         << "<div class='row wrap gap-sm card-options-disclosure'><div class='setting-title grow'>"
         << (!showDetails ? "Active cards" : dashboard ? "Dashboard cards"
                                                       : "Cards and visibility")
-        << "</div>"
-        << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost")
-        << Button("toggle-card-details", showDetails ? "Back to overview" : "Add or edit cards")
+        << "</div>";
+    if (showDetails) out << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost");
+    out << Button("toggle-card-details", showDetails ? "Back to layout" : dashboard ? "Manage cards"
+                                                                                    : "Cards and visibility")
         << "</div>";
     if (!showDetails) {
-        out << "<div class='setting-help card-search-help'>Press Ctrl+F and type a card name to edit it.</div>";
-        RenderActiveCards(out, config, signedIn);
+        std::ostringstream list;
+        const auto legend = RenderCardLegend(list, config, signedIn, true);
+        out << "<div class='card-workspace'><div class='card-list'>" << list.view() << "</div>"
+            << RenderLayoutMap(config, legend, width, height, dpiScale, signedIn) << "</div>";
         return out.str();
     }
 

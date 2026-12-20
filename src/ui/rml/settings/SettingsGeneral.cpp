@@ -15,6 +15,34 @@ namespace {
     using Id = DashboardLayout::WidgetId;
     using Zone = DashboardLayout::Zone;
 
+    const char* MapLabel(Id id) {
+        switch (id) {
+        case Id::LiveRoster:
+            return "Roster";
+        case Id::LiveMatchStats:
+            return "Match";
+        case Id::RankProgress:
+            return "Rank";
+        case Id::LobbyRanks:
+            return "Lobby";
+        case Id::PreviousGames:
+            return "Games";
+        case Id::DemoTracker:
+            return "K/D";
+        case Id::StreaksStats:
+            return "Streak";
+        case Id::SessionStats:
+            return "Session";
+        case Id::GamemodeBreakdown:
+            return "Modes";
+        case Id::MmrGraph:
+            return "MMR";
+        case Id::Tournaments:
+            return "Cup";
+        }
+        return "";
+    }
+
     struct LayoutPreview {
         std::ostringstream map;
         int count = 0;
@@ -23,7 +51,7 @@ namespace {
             map << "<div class='layout-block tooltip-host" << (groupKey == 'A' ? " first" : "")
                 << "' data-action='preview-select' data-card='" << WidgetDomId(id) << "'";
             if (order >= 0) map << " data-order='" << order << "'";
-            map << "><span>" << groupKey << "</span><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
+            map << "><span>" << MapLabel(id) << "</span><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
         }
 
         void Dashboard(const ConfigData& config, const SettingsPages::CardLegend& legend) {
@@ -56,17 +84,16 @@ namespace {
         }
 
         void Overlay(const ConfigData& config, float width, float height, float dpi, const SettingsPages::CardLegend& legend) {
-            struct Stack {
-                const OverlayLayout::ContainerConfig& source;
-                float x, y, w, h;
-            };
-            // Fit the full play area even when the settings window is smaller than the game.
             const float scale = dpi * OverlayUiScale(&config);
-            const float playWidth = std::max(width, 1280.0f * scale);
-            const float playHeight = std::max(height, 720.0f * scale);
-            float left = 0, top = 0, right = width, bottom = height;
-            std::vector<Stack> stacks;
-            stacks.reserve(config.overlay_layout.containers.size());
+            // Keep the pitch usable on compact settings windows, without changing the stored screen coordinates.
+            const float zoom = std::min({1.0f, width / (1280.0f * scale), height / (720.0f * scale)});
+            const float playWidth = width / zoom;
+            const float playHeight = height / zoom;
+            map << "<div class='layout-map game' data-width='" << width << "' data-height='" << height << "'>"
+                << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
+                   "<div class='box home'></div><div class='box away'></div></div>"
+                   "<div class='overlay-snap-guide vertical'></div><div class='overlay-snap-guide horizontal'></div>";
+            const float sx = 100 / width, sy = 100 / height;
             OverlayLayout::ContainerConfig enabled;
             const auto groupKey = [&](Id id) { return legend.keys[static_cast<size_t>(id)]; };
             for (const auto& stack : config.overlay_layout.containers) {
@@ -77,25 +104,22 @@ namespace {
                 enabled.w = stack.w;
                 enabled.h = stack.h;
                 auto [w, h] = OverlayContainerSize(enabled, dpi, &config);
-                const auto [x, y] = OverlayPosition(stack, playWidth, playHeight, w, dpi, config);
-                if (stack.id == "demo_tracker") h = std::min(h, 154.0f * scale);
-                if (stack.id == "previous_games") h = std::min(h, 310.0f * scale);
-                left = std::min(left, x);
-                top = std::min(top, y);
-                right = std::max(right, x + w);
-                bottom = std::max(bottom, y + h);
-                stacks.push_back({stack, x, y, w, h});
-            }
-            map << "<div class='layout-map game' data-left='" << left << "' data-top='" << top
-                << "' data-width='" << right - left << "' data-height='" << bottom - top << "'>"
-                << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
-                   "<div class='box home'></div><div class='box away'></div></div>";
-            const float sx = 100 / (right - left), sy = 100 / (bottom - top);
-            for (const auto& [stack, x, y, w, h] : stacks) {
-                map << "<div class='layout-stack" << (y + h > (top + bottom) * 0.5f ? " lower" : "")
+                if (enabled.widgets.front() == Id::DemoTracker && enabled.widgets.size() <= 2)
+                    h = std::min(h, (enabled.widgets.size() == 1 ? 84.0f : 154.0f) * scale);
+                if (enabled.widgets.size() == 1 && enabled.widgets.front() == Id::PreviousGames) h = std::min(h, 310.0f * scale);
+                auto [x, y] = OverlayPosition(stack, playWidth, playHeight, w, dpi, config);
+                w = std::min(width, w * zoom);
+                h = std::min(height, h * zoom);
+                if (x != stack.x || y != stack.y) {
+                    x *= zoom;
+                    y *= zoom;
+                }
+                x = stack.alignRight ? width - w : std::clamp(x, 0.0f, width - w);
+                y = stack.alignBottom ? height - h : std::clamp(y, 0.0f, height - h);
+                map << "<div class='layout-stack" << (y + h > height * 0.5f ? " lower" : "")
                     << "' data-container='" << Escape(stack.id) << "' data-width='" << w << "' data-height='" << h
                     << "' data-x='" << x << "' data-y='" << y
-                    << "' style='left:" << (x - left) * sx << "%;top:" << (y - top) * sy
+                    << "' style='left:" << x * sx << "%;top:" << y * sy
                     << "%;width:" << w * sx << "%;height:" << h * sy << "%;'>";
                 for (auto id : stack.widgets)
                     if (const char key = groupKey(id)) Block(id, key);
@@ -116,7 +140,8 @@ namespace {
                         << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</button>";
             }
             out << "<div class='layout-caption'><div class='layout-hint setting-help'>"
-                << (count ? "Drag to move. Click to select." : "Open Hidden to show a card.")
+                << (!count ? "Open Hidden to show a card." : dashboard ? "Drag to reorder. Click for options."
+                                                                       : "Drag to snap. Shift + drag to dock.")
                 << "</div><div class='layout-selection'></div>"
                 << "<div class='row wrap gap-sm layout-tools'><div class='setting-name grow layout-count'>" << count << (count == 1 ? " card" : " cards") << "</div>"
                 << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost");
@@ -128,29 +153,32 @@ namespace {
     };
 }
 
-std::string SettingsPages::RenderGeneral(const ConfigData& config, int width, int height, float dpiScale, bool signedIn) {
-    const bool dashboard = config.second_monitor_mode;
+std::string SettingsPages::RenderLayoutMap(const ConfigData& config, const CardLegend& legend, int width, int height, float dpiScale, bool signedIn) {
     LayoutPreview preview;
-    std::ostringstream summary;
-    const auto legend = RenderCardLegend(summary, config, signedIn);
-    std::string hint;
-    if (dashboard) {
+    if (config.second_monitor_mode)
         preview.Dashboard(config, legend);
-        hint = "Move the dashboard to your other screen.";
-    } else {
+    else
         preview.Overlay(config, static_cast<float>(std::max(width, 1)), static_cast<float>(std::max(height, 1)), SanitizedScale(dpiScale), legend);
-        hint = !legend.keyHeld ? "Show cards over Rocket League." : legend.bindings.empty() ? "Set an overlay shortcut in Controls."
-                                                                                            : "Hold " + legend.bindings + " in game.";
-    }
-    static const std::vector<SelectOption> modes{{"overlay", "In-game overlay"}, {"dashboard", "Second monitor"}};
     preview.Caption(preview.map, config, legend, signedIn);
     const auto key = std::hash<std::string_view>{}(preview.map.view());
+    return "<div class='layout-preview' data-preview-key='" + std::to_string(key) + "'>" + std::move(preview.map).str() + "</div>";
+}
+
+std::string SettingsPages::RenderGeneral(const ConfigData& config, int width, int height, float dpiScale, bool signedIn) {
+    const bool dashboard = config.second_monitor_mode;
+    std::ostringstream summary;
+    const auto legend = RenderCardLegend(summary, config, signedIn, false);
+    const std::string hint = dashboard                 ? "Move the dashboard to your other screen."
+                             : !legend.keyHeld         ? "Show cards over Rocket League."
+                             : legend.bindings.empty() ? "Set an overlay shortcut in Controls."
+                                                       : "Hold " + legend.bindings + " in game.";
+    static const std::vector<SelectOption> modes{{"overlay", "In-game overlay"}, {"dashboard", "Second monitor"}};
     std::ostringstream out;
     out << "<div class='quick-setup'><div class='layout-options'>"
         << SelectRow("display_mode", "Display", hint, modes, dashboard ? "dashboard" : "overlay")
         << RenderLayoutPreset(config) << "</div>"
-        << "<div class='layout-preview' data-preview-key='" << key << "'>" << preview.map.view()
-        << "</div></div><div class='layout-summary'>" << summary.view() << "</div>";
+        << RenderLayoutMap(config, legend, width, height, dpiScale, signedIn)
+        << "</div><div class='layout-summary'>" << summary.view() << "</div>";
     return out.str();
 }
 

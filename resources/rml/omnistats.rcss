@@ -875,7 +875,6 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .settings-sidebar .settings-nav-hint { padding: 0 10dp; margin-top: 1dp; line-height: 1.3; }
 .settings-window .settings-nav button.search-result { border-radius: 4dp; }
 .settings-window .settings-nav button.card-result { white-space: normal; line-height: 1.35; padding: 7dp; }
-.settings-window .card-search-help { margin-bottom: 10dp; }
 .settings-window .setting-name { font-size: 13dp; }
 .settings-window .setting-help { font-size: 12dp; }
 .settings-sidebar button {
@@ -905,15 +904,15 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .settings-destination .setting-name { width: 165dp; flex-shrink: 0; }
 .settings-destination .setting-help { margin: 0; min-width: 0; }
 .settings-destination .destination-arrow { font-size: 21dp; line-height: 1; margin-left: 10dp; }
-.quick-setup { display: flex; align-items: flex-start; gap: 26dp; margin: 12dp 0 26dp; }
+.quick-setup { display: flex; align-items: flex-start; gap: 20dp; margin: 8dp 0 16dp; }
 .layout-options { flex: 1; min-width: 0; }
 .layout-options .setting-row { flex-direction: column; align-items: stretch; border-width: 0; padding: 0; }
-.layout-options .setting-row + .setting-row { margin-top: 22dp; }
+.layout-options .setting-row + .setting-row { margin-top: 16dp; }
 .layout-options .setting-info { display: block; padding: 0; }
 .layout-options .setting-name { margin-bottom: 3dp; }
-.settings-window .layout-options select { width: 100%; min-width: 0; max-width: none; height: 36dp; font-size: 13dp; margin-top: 9dp; }
-.layout-preview { width: 45%; }
-.layout-map { position: relative; width: 100%; height: 164dp; overflow: hidden; border: 1dp #303030; border-radius: 7dp; }
+.settings-window .layout-options select { width: 100%; min-width: 0; max-width: none; height: 36dp; font-size: 13dp; margin-top: 8dp; }
+.layout-preview { width: 49%; }
+.layout-map { position: relative; width: 100%; height: 184dp; overflow: hidden; border: 1dp #303030; border-radius: 4dp; }
 .layout-map .pitch { position: absolute; left: 5%; right: 5%; top: 8%; bottom: 8%; border: 1dp #303030; border-radius: 22dp; }
 .layout-map .halfway { position: absolute; left: 50%; top: 0; bottom: 0; width: 1dp; }
 .layout-map .circle { position: absolute; left: 50%; top: 50%; width: 44dp; height: 44dp; margin: -22dp 0 0 -22dp; border: 1dp #303030; border-radius: 22dp; }
@@ -923,9 +922,15 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .layout-map.desk { padding: 2dp 4dp; }
 .layout-columns { display: flex; width: 100%; }
 .layout-stack { display: flex; flex-direction: column; padding: 2dp; min-height: 0; }
-.game .layout-stack { position: absolute; }
+.game .layout-stack { position: absolute; padding: 0; }
+.game .layout-stack .layout-block { margin: 0; border-radius: 2dp; }
+.layout-map .overlay-snap-guide.active { display: block; z-index: 8; }
+.game .layout-stack.drop-before, .game .layout-stack.drop-after { z-index: 7; }
+.game .layout-stack.drop-before .layout-block:first-child { border-top-width: 3dp; }
+.game .layout-stack.drop-after .layout-block:last-child { border-bottom-width: 3dp; }
+.game.dragging .layout-stack.dragging { opacity: 0.6; }
 .layout-block { display: flex; align-items: center; justify-content: center; flex: 1; margin: 1dp; min-height: 0; border: 1dp #9da6b3; border-radius: 3dp; font-size: 11dp; font-weight: 700; line-height: 1; cursor: move; }
-.layout-block > span { max-height: 100%; overflow: hidden; pointer-events: none; }
+.layout-block > span { display: block; width: 100%; max-height: 100%; overflow: hidden; text-align: center; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 .layout-block:hover { z-index: 5; }
 .layout-block.selected { border-width: 2dp; margin: 0; }
 .layout-map.dragging { cursor: move; }
@@ -958,10 +963,12 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .layout-selection, .layout-caption.show-hidden .layout-restore { display: flex; flex-direction: column; width: 100%; gap: 4dp; }
 .layout-caption.show-hidden .layout-restore { margin-top: 6dp; }
 .settings-page .layout-caption button { min-height: 32dp; line-height: 30dp; padding: 0 10dp; font-size: 12dp; }
-.settings-page .layout-selection button, .settings-page .layout-restore button { width: 100%; min-height: 26dp; line-height: 24dp; padding: 0 6dp; white-space: normal; }
-.layout-summary { padding-top: 10dp; border-top: 1dp #303030; }
+.settings-page .layout-restore button { width: 100%; min-height: 26dp; line-height: 24dp; padding: 0 6dp; white-space: normal; }
+.layout-selection .row button { flex: 1; min-width: 52dp; padding: 0 4dp; }
+.layout-summary { padding-top: 6dp; border-top: 1dp #303030; }
 .layout-summary .legend-row { align-items: flex-start; padding: 8dp 0; gap: 10dp; }
-.layout-key { flex-shrink: 0; width: 20dp; height: 20dp; line-height: 18dp; text-align: center; font-size: 12dp; font-weight: 700; border: 1dp #999999; border-radius: 4dp; }
+.layout-key { flex-shrink: 0; width: 10dp; height: 10dp; border: 1dp #999999; border-radius: 3dp; }
+.layout-summary .layout-key { margin-top: 5dp; }
 .legend-trigger { width: 33%; flex-shrink: 0; }
 .settings-window .legend-trigger { line-height: 1.5; }
 .settings-window .layout-summary .legend-detail.setting-help { margin-top: 2dp; font-size: 12dp; }
@@ -1027,14 +1034,29 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .card-options-disclosure { margin: 12dp 0 6dp; }
 .card-options-disclosure .setting-title { margin-bottom: 0; }
 .settings-page .card-options-disclosure button { min-height: 32dp; height: 32dp; line-height: 30dp; font-size: 12dp; }
-.card-group { align-items: flex-start; padding: 11dp 0; border-top: 1dp #88888844; }
-.card-trigger { width: 37%; flex-shrink: 0; padding: 8dp 20dp 8dp 0; }
-.card-trigger .setting-help { margin-top: 5dp; }
-.card-members { width: 0; min-width: 0; }
-.card-member { min-height: 33dp; padding: 6dp 0; }
+.card-workspace { display: flex; align-items: flex-start; gap: 20dp; margin-top: 12dp; }
+.card-workspace .card-list { flex: 1; min-width: 0; }
+.card-workspace .layout-preview { width: 54%; }
+.card-workspace .layout-map { height: 212dp; }
+.card-group + .card-group { margin-top: 16dp; }
+.card-trigger { margin-bottom: 4dp; min-height: 22dp; }
+.card-group .setting-help { margin-bottom: 4dp; }
 .card-member + .card-member { border-top: 1dp #88888822; }
-.card-member .setting-name { font-weight: 400; }
-.card-member .setting-help { margin-top: 0; }
+.settings-page .card-member button.card-open {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 32dp;
+    padding: 4dp 8dp;
+    border-width: 0;
+    font-size: 13dp;
+    line-height: 1.25;
+    font-weight: 400;
+    text-align: left;
+    white-space: normal;
+}
+.card-member .grow { min-width: 0; }
+.card-member .destination-arrow { font-size: 16dp; margin-left: 8dp; }
 .settings-page select { min-width: 180dp; max-width: 270dp; font-size: 11.5dp; height: 26dp; }
 .settings-page input.text, .settings-page input.password { min-width: 190dp; max-width: 320dp; font-size: 11.5dp; height: 26dp; }
 .settings-page button, .settings-page .button { font-size: 11.5dp; }
@@ -1467,7 +1489,10 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     .quick-setup { margin: 2dp 0 14dp; gap: 14dp; }
     .settings-window .layout-options select { height: 32dp; font-size: 12dp; margin-top: 5dp; }
     .layout-options .setting-row + .setting-row { margin-top: 12dp; }
-    .layout-map { height: 105dp; }
+    .layout-map { height: 124dp; }
+    .card-workspace { gap: 12dp; }
+    .card-workspace .layout-map { height: 156dp; }
+    .settings-page .card-member button.card-open { padding: 4dp; font-size: 12dp; }
     .layout-caption { margin-top: 4dp; }
     .settings-page .layout-caption button { padding: 0 6dp; }
     .layout-caption .layout-count { display: none; }
@@ -1479,7 +1504,6 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     .settings-window .settings-nav { padding-bottom: 2dp; }
     .layout-summary .legend-row { gap: 6dp; padding: 4dp 0; }
     .settings-window .legend-trigger { width: 31%; font-size: 12dp; line-height: 1.35; }
-    .layout-key { width: 17dp; height: 17dp; line-height: 15dp; font-size: 11dp; }
     .layout-block { font-size: 9dp; }
     .layout-stack { padding: 1dp; }
     .settings-window .settings-search-row input.settings-search { font-size: 11dp; }
