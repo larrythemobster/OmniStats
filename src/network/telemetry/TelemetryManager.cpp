@@ -285,7 +285,10 @@ void TelemetryManager::FlushPendingUpdaterEvents() {
             const auto jLine = nlohmann::json::parse(lines[i]);
             nlohmann::json j;
             j["client_uuid"] = conf.client_uuid;
-            j["version"] = jLine.value("version", AppVersion::Current);
+            // The sender may already be on the new release when it drains a legacy queue.
+            std::string source = jLine.value("version", "");
+            if (source.empty()) source = "unknown";
+            j["version"] = std::move(source);
             j["event"] = jLine.value("event", "");
             j["target_version"] = jLine.value("target_version", "");
             j["error_category"] = jLine.value("error_category", "");

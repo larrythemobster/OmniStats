@@ -284,14 +284,16 @@ namespace {
         return prepared;
     }
 
-    void RecoverFromFailedInstall() {
+    void RecoverFromFailedInstall(const std::string& targetVersion, const std::string& localVersion) {
         const auto app = UpdaterCommon::GetLocalAppDataDir() + "OmniStats.exe";
         STARTUPINFOA si{sizeof(si)};
         PROCESS_INFORMATION pi{};
         if (CreateProcessA(app.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
+            UpdaterCommon::RecordUpdaterEvent("recovery_launched", targetVersion, "", localVersion);
         } else {
+            UpdaterCommon::RecordUpdaterEvent("recovery_failed", targetVersion, "create_process_failed", localVersion);
             MessageBoxW(nullptr, L"Windows Installer couldn't update OmniStats. Reinstall it from omnistats.org.",
                         L"OmniStats update failed", MB_OK | MB_ICONERROR);
         }
@@ -332,9 +334,12 @@ namespace {
         DWORD result = ERROR_INSTALL_FAILURE;
         if (WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &result);
         CloseHandle(pi.hProcess);
-        if (result == ERROR_SUCCESS || result == ERROR_SUCCESS_REBOOT_REQUIRED || result == ERROR_SUCCESS_REBOOT_INITIATED) return true;
+        if (result == ERROR_SUCCESS || result == ERROR_SUCCESS_REBOOT_REQUIRED || result == ERROR_SUCCESS_REBOOT_INITIATED) {
+            UpdaterCommon::RecordUpdaterEvent("msi_completed", targetVersion, "", localVersion);
+            return true;
+        }
         std::cout << "[Updater] Windows Installer failed: " << result << "\n";
-        UpdaterCommon::RecordUpdaterEvent("msi_launch_failed", targetVersion, "installer_failed", localVersion);
+        UpdaterCommon::RecordUpdaterEvent("msi_install_failed", targetVersion, "installer_failed", localVersion);
         return false;
     }
 
@@ -350,7 +355,7 @@ namespace {
 
         if (!manifestOk) {
             std::cout << "[Updater] Failed to verify release manifest from " << serverUrl << "\n";
-            UpdaterCommon::RecordUpdaterEvent("download_failed", targetVersionParam, ReleaseManifestVerifier::FailureCategory(manifestRes), localVersion);
+            UpdaterCommon::RecordUpdaterEvent("manifest_failed", targetVersionParam, ReleaseManifestVerifier::FailureCategory(manifestRes), localVersion);
             return false;
         }
 
@@ -395,6 +400,7 @@ namespace {
             UpdaterCommon::RecordUpdaterEvent("download_failed", targetVersion, "local_file", localVersion);
             return false;
         }
+        UpdaterCommon::RecordUpdaterEvent("download_completed", targetVersion, "", localVersion);
         const auto verifyRes = UpdaterCommon::VerifyMsiPackage(msiPath, manifest.msi_sha256);
         if (verifyRes != UpdaterCommon::MsiVerifyResult::Ok) {
             CloseHandle(package);
@@ -407,19 +413,25 @@ namespace {
             return false;
         }
 
+        UpdaterCommon::RecordUpdaterEvent("verification_passed", targetVersion, "", localVersion);
         if (ready) {
             HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
-            const bool exited = parent && WaitForSingleObject(parent, 0) == WAIT_TIMEOUT && SetEvent(ready) &&
-                                WaitForSingleObject(parent, 60000) == WAIT_OBJECT_0;
+            const bool signaled = parent && WaitForSingleObject(parent, 0) == WAIT_TIMEOUT && SetEvent(ready);
+            const DWORD wait = signaled ? WaitForSingleObject(parent, 60000) : WAIT_FAILED;
             if (parent) CloseHandle(parent);
-            if (!exited) {
+            if (wait != WAIT_OBJECT_0) {
                 CloseHandle(package);
+                // The app can defer shutdown if a match begins during the download.
+                if (wait == WAIT_TIMEOUT)
+                    UpdaterCommon::RecordUpdaterEvent("update_deferred", targetVersion, "", localVersion);
+                else
+                    UpdaterCommon::RecordUpdaterEvent("handoff_failed", targetVersion, "parent_wait_failed", localVersion);
                 return false;
             }
         }
         const bool installed = LaunchSilentMsiUpgrade(msiPath, targetVersion, localVersion, ready != nullptr);
         CloseHandle(package);
-        if (!installed && ready) RecoverFromFailedInstall();
+        if (!installed && ready) RecoverFromFailedInstall(targetVersion, localVersion);
         return installed;
     }
 
