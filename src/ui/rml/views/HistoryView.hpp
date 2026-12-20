@@ -45,6 +45,7 @@ struct HistoryMatchRow {
     Rml::String teammates;
     Rml::String time;
     bool has_replay = false;
+    bool has_score = false;
 };
 
 struct HistoryDetailPlayerRow {
@@ -266,6 +267,7 @@ class HistoryView {
 
   private:
     void UpdatePageBindings();
+    void UpdateDetailNavigation();
     void RebuildDetail();
     void ResetReview();
     void Dirty(const char* name);
@@ -292,6 +294,7 @@ class HistoryView {
     Rml::String m_withPlayer;
     std::vector<std::string> m_teammateIds;
     int m_lineupPlaylistId = -1;
+    Rml::String m_lineupPlaylist;
     Rml::String m_againstPlayer;
     Rml::String m_arenaFilter;
     Rml::String m_nameSearch;
@@ -299,6 +302,8 @@ class HistoryView {
     std::vector<HistoryMatchRow> m_rows;
     bool m_loading = false;
     bool m_hasMore = false;
+    bool m_hasHighlights = false;
+    bool m_hasEstimates = false;
     Rml::String m_emptyMessage;
 
     bool m_detailOpen = false;
@@ -307,6 +312,10 @@ class HistoryView {
     Rml::String m_detailResult;
     bool m_detailWin = false;
     Rml::String m_detailScore;
+    bool m_detailHasScore = false;
+    int m_detailPosition = 0;
+    Rml::String m_previousMatchId;
+    Rml::String m_nextMatchId;
     Rml::String m_detailPlaylist;
     Rml::String m_detailArena;
     Rml::String m_detailTime;
@@ -321,6 +330,7 @@ class HistoryView {
     bool m_reviewVisible = false;
     bool m_reviewPreview = false;
     bool m_reviewReady = false;
+    bool m_reviewNoAnalytics = false;
     int64_t m_reviewCheckedAt = 0;
     Rml::String m_reviewMessage;
     std::vector<HistoryReviewRow> m_reviewRows;

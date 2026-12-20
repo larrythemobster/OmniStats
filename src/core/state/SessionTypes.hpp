@@ -213,6 +213,7 @@ struct MatchRow {
     bool overtime = false;
     bool endedEarly = false;
     std::optional<ScorelineSummary> scoreline;
+    bool hasScore = true;
 };
 
 struct MatchDetailPlayer {
@@ -270,6 +271,7 @@ struct MatchDetail {
     std::vector<MatchDetailPlayer> theirTeam;
     std::vector<MatchJournalEvent> events;
     std::optional<MatchAnalytics> analytics;
+    bool hasScore = true;
 };
 
 struct ReplayUploadStatus {

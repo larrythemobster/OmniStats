@@ -76,6 +76,8 @@ namespace OmniStats::MatchCard {
     }
 
     nlohmann::json BuildMatchCardJson(const MatchDetail& detail) {
+        // Version 1 requires both scores. A missing score is not a recorded 0-0.
+        if (!detail.hasScore) return nullptr;
         nlohmann::json j = nlohmann::json::object();
         j["v"] = 1;
 
@@ -117,9 +119,6 @@ namespace OmniStats::MatchCard {
                     break;
                 }
             }
-        }
-        if (!mePlayer && !detail.ourTeam.empty()) {
-            mePlayer = &detail.ourTeam.front();
         }
 
         if (mePlayer && !mePlayer->name.empty()) {
@@ -173,6 +172,7 @@ namespace OmniStats::MatchCard {
     }
 
     std::string BuildMatchCardUrl(const nlohmann::json& cardJson) {
+        if (cardJson.is_null()) return {};
         const std::string payload = cardJson.dump();
         return "https://omnistats.org/card#1." + Base64UrlEncode(payload);
     }

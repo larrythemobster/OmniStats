@@ -1211,6 +1211,7 @@ namespace database::repository {
                 row.matchId = stmt.Get<int64_t>(0);
                 row.timestampUnix = stmt.Get<int64_t>(1);
                 row.arena = stmt.Get<std::string>(2);
+                row.hasScore = !stmt.IsNull(3) && !stmt.IsNull(4);
                 row.ourScore = stmt.Get<int>(3);
                 row.theirScore = stmt.Get<int>(4);
                 row.win = stmt.Get<int>(5) != 0;
@@ -1429,6 +1430,7 @@ namespace database::repository {
             outDetail.matchId = matchStmt.Get<int64_t>(0);
             outDetail.timestampUnix = matchStmt.Get<int64_t>(1);
             outDetail.arena = matchStmt.Get<std::string>(2);
+            outDetail.hasScore = !matchStmt.IsNull(3) && !matchStmt.IsNull(4);
             outDetail.ourScore = matchStmt.Get<int>(3);
             outDetail.theirScore = matchStmt.Get<int>(4);
             outDetail.win = matchStmt.Get<int>(5) != 0;

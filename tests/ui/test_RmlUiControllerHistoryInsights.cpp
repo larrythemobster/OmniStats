@@ -907,7 +907,8 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     expectProfile("Zylo", "https://rocketleague.tracker.network/rocket-league/profile/epic/Zylo/overview");
     expectProfile("Opp Two+X", "https://rocketleague.tracker.network/rocket-league/profile/xbl/Opp%20Two%2BX/overview");
     expectProfile("Bot", "");
-    expectProfile("Epic|nameless", "");
+    expectProfile("Opponent 1", "");
+    EXPECT_EQ(summaryText.find("Epic|nameless"), std::string::npos);
 
     // 4. First Escape closes detail modal; a later filter query must not reopen it; second Escape closes History view
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
@@ -966,6 +967,146 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     controller.OpenHistory();
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
     EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryStepsThroughMissingAndRecordedScoresInFilteredOrder) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+        INSERT INTO Matches(id,timestamp,match_guid,gamemode,win,our_score,their_score)
+        VALUES(1,'2024-01-01 12:00:00','unknown','2v2',1,NULL,NULL),
+              (2,'2024-01-01 12:10:00','home','2v2',0,0,0),
+              (3,'2024-01-01 12:20:00','partial-home','2v2',0,NULL,2),
+              (4,'2024-01-01 12:30:00','partial-visitor','2v2',1,3,NULL),
+              (5,'2024-01-01 12:40:00','visitor','2v2',1,0,0);
+        INSERT INTO MatchPlayers(match_id,primary_id,name,team,mmr,is_opponent)
+        SELECT id,'Steam|scores','Me',CASE WHEN id IN (4,5) THEN 1 ELSE 0 END,1200,0 FROM Matches;
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|scores");
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto* doc = HistoryDocument(controller);
+    auto& view = HistoryModel(controller);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.Rows().size() == 5; }));
+    auto* filters = doc->GetElementById("history-more-filters");
+    ASSERT_NE(filters, nullptr);
+    filters->Click();
+    controller.Render();
+    auto* oldest = doc->QuerySelector("[data-sort='oldest']");
+    ASSERT_NE(oldest, nullptr);
+    oldest->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] {
+        return !view.IsLoading() && !view.Rows().empty() && view.Rows().front().match_id == "1";
+    }));
+    ASSERT_EQ(view.Rows().size(), 5u);
+    auto* first = doc->QuerySelector(".history-row.item");
+    ASSERT_NE(first, nullptr);
+    first->Click();
+    for (int id = 1; id <= 5; ++id) {
+        SCOPED_TRACE(id);
+        ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return view.Detail() && view.Detail()->matchId == id; }));
+        const bool hasScore = id == 2 || id == 5;
+        const bool win = id == 1 || id == 4 || id == 5;
+        const auto& row = view.Rows()[id - 1];
+        EXPECT_EQ(row.result, win ? "Win" : "Loss");
+        EXPECT_EQ(row.score, hasScore ? "0-0" : "No score");
+        EXPECT_TRUE(row.badges.empty());
+        EXPECT_EQ(view.Detail()->hasScore, hasScore);
+        EXPECT_EQ(doc->QuerySelector(".history-detail-result")->GetInnerRML(), win ? "WIN" : "LOSS");
+        EXPECT_EQ(doc->QuerySelector(".history-detail-score")->GetInnerRML(), hasScore ? "0 - 0" : "No score");
+        EXPECT_EQ(doc->QuerySelector("[data-action='history-share-card']")->IsVisible(), hasScore);
+        EXPECT_TRUE(view.FormatScoreboardText().starts_with(std::string(win ? "WIN " : "LOSS ") + (hasScore ? "0-0" : "No score")));
+        auto* goals = doc->QuerySelector(".history-compare-row .history-cmp-our.mono");
+        ASSERT_NE(goals, nullptr);
+        EXPECT_EQ(goals->GetInnerRML(), hasScore ? "0" : "--");
+        auto* next = doc->GetElementById("history-next");
+        ASSERT_NE(next, nullptr);
+        EXPECT_EQ(next->HasAttribute("disabled"), id == 5);
+        if (id != 5) next->Click();
+    }
+    doc->QuerySelector("[data-tab='scoreboard']")->Click();
+    controller.Render();
+    doc->GetElementById("history-previous")->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return view.Detail() && view.Detail()->matchId == 4; }));
+    EXPECT_EQ(view.DetailTab(), "scoreboard");
+    doc->QuerySelector("[data-action='history-close-detail']")->Click();
+    EXPECT_FALSE(view.IsDetailOpen());
+    EXPECT_EQ(view.SortFilter(), "oldest");
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryCollapsedFiltersClearOneConstraintAndReload) {
+    WarpDevice warp;
+    if (!warp.Create(800, 600)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
+        INSERT INTO Matches(id,timestamp,match_guid,gamemode,arena,win,playlist_id)
+        VALUES(1,'2024-01-01 12:00:00','one','2v2','Mannfield',1,11),
+              (2,'2024-01-01 12:10:00','two','2v2','DFH Stadium',1,11);
+        INSERT INTO MatchPlayers(match_id,primary_id,name,team,mmr,is_opponent)
+        VALUES(1,'Steam|filters','Me',0,1200,0),(1,'Epic|mate','Mate',0,1200,0),
+              (2,'Steam|filters','Me',0,1200,0),(2,'Epic|other','Other',0,1200,0);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|filters");
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 800, 600, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto* doc = HistoryDocument(controller);
+    auto& view = HistoryModel(controller);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.TotalCount() == 2; }));
+    view.SetLineup("Mate", {"Epic|mate"}, 11);
+    view.SetArenaFilter("Mannfield");
+    view.SetAgainstPlayer("Other");
+    view.SetDateFilter("7d");
+    view.SetSortFilter("oldest");
+    controller.Render();
+    auto* wins = doc->QuerySelector("[data-result='win']");
+    ASSERT_NE(wins, nullptr);
+    wins->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.TotalCount() == 0; }));
+    auto* active = doc->QuerySelector(".history-active-filters");
+    ASSERT_NE(active, nullptr);
+    Rml::ElementList filters;
+    active->QuerySelectorAll(filters, "button");
+    ASSERT_EQ(filters.size(), 5u);
+    for (auto* filter : filters) {
+        ASSERT_TRUE(filter->IsVisible());
+        EXPECT_LE(filter->GetAbsoluteOffset().x + filter->GetOffsetWidth(), 800.0f);
+    }
+    filters[0]->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.DateFilter() == "all"; }));
+    EXPECT_EQ(view.SortFilter(), "oldest");
+    filters[3]->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.TotalCount() == 1; }));
+    EXPECT_TRUE(view.AgainstPlayer().empty());
+    EXPECT_EQ(view.ArenaFilter(), "Mannfield");
+    EXPECT_EQ(view.BuildQuery().lineupPlaylistId, 11);
+    filters[4]->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.ArenaFilter().empty(); }));
+    EXPECT_EQ(view.TotalCount(), 1);
+    filters[2]->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.TotalCount() == 2; }));
+    EXPECT_TRUE(view.WithPlayer().empty());
+    EXPECT_TRUE(view.BuildQuery().teammateIds.empty());
+    EXPECT_EQ(view.BuildQuery().lineupPlaylistId, -1);
+    EXPECT_EQ(view.PlaylistFilter(), "2v2");
+    EXPECT_EQ(view.ResultFilter(), "win");
+    EXPECT_EQ(view.Rows().front().match_id, "1");
+    filters[1]->Click();
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !view.IsLoading() && view.SortFilter() == "newest"; }));
+    EXPECT_EQ(view.Rows().front().match_id, "2");
+    EXPECT_FALSE(active->IsVisible());
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrite) {
@@ -1140,6 +1281,96 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
             return rejectDetail ? static_cast<bool>(history.Detail()) : !history.IsLoading() && !history.Rows().empty();
         }));
     }
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryReviewOffersConnectionSettingsOnlyForMissingLiveAnalytics) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|review");
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto& view = HistoryModel(controller);
+    view.SetReviewMode(ProInsightsView::Mode::Pro, 1);
+    view.OpenDetail();
+    view.SetDetailTab("review");
+    MatchDetail match;
+    match.found = true;
+    match.accountPrimaryId = view.Account();
+    ASSERT_FALSE(match.accountPrimaryId.empty());
+    match.analytics.emplace().playSeconds = 300;
+    view.SetDetail(std::make_shared<MatchDetail>(match));
+    view.SetReview({.locked = false, .emptyReason = "No moments with a recorded game clock to review."}, {});
+    controller.Render();
+    auto* doc = HistoryDocument(controller);
+    auto* settings = doc->QuerySelector("[data-action='history-connection-settings']");
+    ASSERT_NE(settings, nullptr);
+    EXPECT_FALSE(settings->IsVisible(true));
+
+    match.analytics.reset();
+    view.SetDetail(std::make_shared<MatchDetail>(match));
+    view.SetReview({.locked = true}, {});
+    controller.Render();
+    EXPECT_FALSE(settings->IsVisible(true));
+    view.SetReview({.locked = false, .emptyReason = "No analytics were recorded for this match."}, L"local.replay");
+    controller.Render();
+    ASSERT_TRUE(settings->IsVisible(true));
+    auto* replay = doc->QuerySelector("[data-action='history-open-replay']");
+    ASSERT_NE(replay, nullptr);
+    EXPECT_TRUE(replay->IsVisible(true));
+
+    settings->Click();
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    EXPECT_FALSE(IsHistoryVisible(controller));
+    ASSERT_TRUE(state->ui.showMenu);
+    auto* check = SettingsRoot(controller)->QuerySelector("[data-action='statsapi-check']");
+    ASSERT_NE(check, nullptr);
+    EXPECT_TRUE(check->IsVisible(true));
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryAnonymousNamesStayConsistentAcrossTheRosterEventsAndCopy) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto& view = HistoryModel(controller);
+    auto match = std::make_shared<MatchDetail>();
+    match->found = true;
+    match->accountPrimaryId = "Steam|self";
+    match->ourTeam = {{.primaryId = "Steam|self", .isMe = true}, {.primaryId = "Steam|one"}, {.primaryId = "Steam|two"}};
+    match->theirTeam = {{.primaryId = "Epic|opp1"}, {.primaryId = "Epic|opp2", .name = "Epic|opp2"}};
+    match->events = {{.type = "goal", .actorId = "Epic|opp2", .secondaryId = "Epic|opp1"},
+                     {.type = "goal", .actorId = "Steam|two", .secondaryId = "Steam|one"}};
+    view.OpenDetail();
+    view.SetDetail(match);
+    view.SetDetailTab("scoreboard");
+    controller.Render();
+    Rml::ElementList names;
+    HistoryDocument(controller)->QuerySelectorAll(names, ".history-sb-name");
+    ASSERT_EQ(names.size(), 5u);
+    const auto summary = view.FormatScoreboardText();
+    EXPECT_EQ(summary.find("Steam|"), std::string::npos);
+    EXPECT_EQ(summary.find("Epic|"), std::string::npos);
+    size_t index = 0;
+    for (const char* name : {"You", "Teammate 1", "Teammate 2", "Opponent 1", "Opponent 2"}) {
+        EXPECT_EQ(names[index]->GetInnerRML(), name);
+        EXPECT_FALSE(names[index]->IsClassSet("player-link"));
+        EXPECT_NE(summary.find(name), std::string::npos);
+        ++index;
+    }
+    view.SetDetailTab("events");
+    controller.Render();
+    Rml::ElementList events;
+    HistoryDocument(controller)->QuerySelectorAll(events, ".history-event-player");
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0]->GetInnerRML(), "Opponent 2 (assist Opponent 1)");
+    EXPECT_EQ(events[1]->GetInnerRML(), "Teammate 2 (assist Teammate 1)");
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryBoostDistinguishesLiveEstimatesFromReplayPickupsPerPlayer) {
@@ -1544,6 +1775,29 @@ TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownS
     text = HistoryView::BuildScoreboardSummary(detail);
     EXPECT_NE(text.find("MMR: Pre: ~1200\n"), std::string::npos);
     EXPECT_EQ(text.find("1210"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryClipboardDoesNotSubstituteAnotherPlayersTelemetryOrIdentity) {
+    MatchDetail detail;
+    detail.found = true;
+    detail.accountPrimaryId = "Steam|local";
+    detail.ourTeam.push_back(MatchDetailPlayer{.primaryId = "Steam|missing-name"});
+    auto& analytics = detail.analytics.emplace();
+    analytics.playSeconds = 300.0f;
+    auto& teammate = analytics.players.emplace_back();
+    teammate.primaryId = "Steam|mate";
+    teammate.car.emplace().sampledSeconds = 60.0f;
+    teammate.car->boostUsed = 200;
+    auto text = HistoryView::BuildScoreboardSummary(detail);
+    EXPECT_EQ(text.find("Your Telemetry"), std::string::npos);
+    EXPECT_EQ(text.find("Steam|"), std::string::npos);
+    EXPECT_EQ(text.find("Possession:"), std::string::npos);
+    auto& local = analytics.players.emplace_back();
+    local.primaryId = detail.accountPrimaryId;
+    local.car.emplace().sampledSeconds = 60.0f;
+    local.car->boostUsed = 350;
+    text = HistoryView::BuildScoreboardSummary(detail);
+    EXPECT_NE(text.find("Your Telemetry: 350 BPM"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryClipboardKeepsLegacyScoreboardText) {

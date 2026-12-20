@@ -259,6 +259,17 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
             m_systemInterface.SetClipboardText(text);
             ShowToast("Copied match summary to clipboard.");
         }
+    } else if (action == "history-connection-settings") {
+        HideHistory();
+        FinishBindCapture();
+        m_showBallchasingToken = false;
+        m_settingsSearch.clear();
+        m_settingsPage = SettingsPage::Troubleshooting;
+        OpenSettings();
+        RebuildSettings();
+        if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
+        RebuildOverlay();
+        if (m_config.second_monitor_mode) RebuildDashboard();
     } else if (action == "history-open-replay") {
         const auto& view = m_history.model;
         const auto& replay = view.ReviewReplay();
@@ -271,6 +282,10 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         const auto& detailOpt = m_history.model.Detail();
         if (detailOpt) {
             const std::string url = OmniStats::MatchCard::BuildMatchCardUrl(*detailOpt);
+            if (url.empty()) {
+                ShowToast("This match has no recorded score. Use Copy summary instead.", true);
+                return true;
+            }
             m_systemInterface.SetClipboardText(url);
             ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             ShowToast("Opened the match card in your browser. Link copied.");

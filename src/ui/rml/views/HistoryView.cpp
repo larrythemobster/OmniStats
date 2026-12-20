@@ -27,13 +27,13 @@ namespace {
                                          : 0;
     }
 
-    std::string FormatDateTime(int64_t unixSeconds) {
+    std::string FormatDateTime(int64_t unixSeconds, bool compact = false) {
         if (unixSeconds <= 0) return "-";
         const std::time_t time = static_cast<std::time_t>(unixSeconds);
         std::tm local{};
         if (localtime_s(&local, &time) != 0) return "-";
         char buffer[64]{};
-        std::strftime(buffer, sizeof(buffer), "%a %d %b %Y, %H:%M", &local);
+        std::strftime(buffer, sizeof(buffer), compact ? "%d %b %Y\n%H:%M" : "%a %d %b %Y, %H:%M", &local);
         return buffer;
     }
 
@@ -178,13 +178,44 @@ namespace {
             .text;
     }
 
-    HistoryDetailPlayerRow FormatDetailPlayer(const MatchDetailPlayer& p,
-                                              const MatchAnalytics* analytics = nullptr,
+    const PlayerAnalytics* LocalPlayer(const MatchDetail& detail) {
+        if (!detail.analytics) return nullptr;
+        if (!detail.accountPrimaryId.empty())
+            return detail.analytics->FindPlayer(detail.accountPrimaryId);
+        for (const auto& p : detail.ourTeam) {
+            if (p.isMe && !p.primaryId.empty()) return detail.analytics->FindPlayer(p.primaryId);
+        }
+        return nullptr;
+    }
+
+    int LocalTeam(const MatchDetail& detail, const PlayerAnalytics* me) {
+        if (!detail.ourTeam.empty()) return detail.ourTeam.front().team == 1 ? 1 : 0;
+        return me && me->team == 1 ? 1 : 0;
+    }
+
+    std::string RosterName(const MatchDetail& detail, const MatchDetailPlayer& player) {
+        if (!player.name.empty() && player.name != player.primaryId) return player.name;
+        if (player.isMe) return "You";
+
+        // Use the saved roster order, not a fragment of the account ID or the order of events.
+        for (const auto* team : {&detail.ourTeam, &detail.theirTeam}) {
+            int number = 0;
+            for (const auto& p : *team) {
+                if (p.isMe || (!p.name.empty() && p.name != p.primaryId)) continue;
+                ++number;
+                if (&p == &player)
+                    return (team == &detail.ourTeam ? "Teammate " : "Opponent ") + std::to_string(number);
+            }
+        }
+        return "Unknown player";
+    }
+
+    HistoryDetailPlayerRow FormatDetailPlayer(const MatchDetail& detail, const MatchDetailPlayer& p,
                                               const std::unordered_set<std::string>* notedKeys = nullptr,
                                               bool notesLoaded = false,
                                               bool imperial = false) {
         HistoryDetailPlayerRow row;
-        row.name = p.name.empty() ? p.primaryId : p.name;
+        row.name = RosterName(detail, p);
         row.primary_id = p.primaryId;
         if (!p.platform.empty()) {
             const PlatformKind kind = PlatformKindFor(p.platform);
@@ -218,7 +249,7 @@ namespace {
         row.shots = p.hasStats ? FormatOptInt(p.shots) : "--";
         row.demos = p.hasStats ? FormatOptInt(p.demos) : "--";
 
-        const PlayerAnalytics* pa = analytics ? analytics->FindPlayer(p.primaryId) : nullptr;
+        const PlayerAnalytics* pa = detail.analytics ? detail.analytics->FindPlayer(p.primaryId) : nullptr;
         if (p.touches.has_value()) {
             row.touches = std::to_string(*p.touches);
         } else if (pa) {
@@ -273,6 +304,7 @@ bool HistoryView::Create(Rml::Context* context) {
         row.RegisterMember("win", &HistoryMatchRow::win);
         row.RegisterMember("playlist", &HistoryMatchRow::playlist);
         row.RegisterMember("score", &HistoryMatchRow::score);
+        row.RegisterMember("has_score", &HistoryMatchRow::has_score);
         row.RegisterMember("mmr_delta", &HistoryMatchRow::mmr_delta);
         row.RegisterMember("mmr_tooltip", &HistoryMatchRow::mmr_tooltip);
         row.RegisterMember("upgrade_divider", &HistoryMatchRow::upgrade_divider);
@@ -418,12 +450,19 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("filters_open", &m_filtersOpen);
     constructor.Bind("sort_filter", &m_sortFilter);
     constructor.Bind("with_player", &m_withPlayer);
+    constructor.Bind("lineup_playlist", &m_lineupPlaylist);
+    constructor.BindEventCallback("clear_teammate", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) {
+        SetWithPlayer({});
+    });
     constructor.Bind("against_player", &m_againstPlayer);
     constructor.Bind("arena_filter", &m_arenaFilter);
     constructor.Bind("name_search", &m_nameSearch);
     constructor.Bind("rows", &m_rows);
     constructor.Bind("loading", &m_loading);
     constructor.Bind("has_more", &m_hasMore);
+    constructor.Bind("has_highlights", &m_hasHighlights);
+    constructor.Bind("has_estimates", &m_hasEstimates);
+    constructor.Bind("total_count", &m_totalCount);
     constructor.Bind("empty_message", &m_emptyMessage);
     constructor.Bind("detail_open", &m_detailOpen);
     constructor.Bind("detail_loading", &m_detailLoading);
@@ -431,6 +470,10 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("detail_result", &m_detailResult);
     constructor.Bind("detail_win", &m_detailWin);
     constructor.Bind("detail_score", &m_detailScore);
+    constructor.Bind("detail_has_score", &m_detailHasScore);
+    constructor.Bind("detail_position", &m_detailPosition);
+    constructor.Bind("previous_match_id", &m_previousMatchId);
+    constructor.Bind("next_match_id", &m_nextMatchId);
     constructor.Bind("detail_playlist", &m_detailPlaylist);
     constructor.Bind("detail_arena", &m_detailArena);
     constructor.Bind("detail_time", &m_detailTime);
@@ -453,6 +496,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("review_visible", &m_reviewVisible);
     constructor.Bind("review_preview", &m_reviewPreview);
     constructor.Bind("review_message", &m_reviewMessage);
+    constructor.Bind("review_no_analytics", &m_reviewNoAnalytics);
     constructor.Bind("review_rows", &m_reviewRows);
     constructor.Bind("review_replay", &m_hasReviewReplay);
 
@@ -567,12 +611,19 @@ void HistoryView::Reset() {
     m_withPlayer.clear();
     m_teammateIds.clear();
     m_lineupPlaylistId = -1;
+    m_lineupPlaylist.clear();
     m_againstPlayer.clear();
     m_arenaFilter.clear();
     m_nameSearch.clear();
     m_rows.clear();
     m_loading = false;
     m_hasMore = false;
+    m_hasHighlights = false;
+    m_hasEstimates = false;
+    m_detailHasScore = false;
+    m_detailPosition = 0;
+    m_previousMatchId.clear();
+    m_nextMatchId.clear();
     m_emptyMessage = "Play a match so OmniStats can identify your account.";
     m_detailOpen = false;
     m_detailLoading = false;
@@ -608,13 +659,16 @@ void HistoryView::Dirty(const char* name) {
 void HistoryView::SetAccount(const std::string& account) {
     if (m_account == account) return;
     m_account = account;
-    if (!m_teammateIds.empty()) ClearFilters();
+    if (!m_teammateIds.empty() || !m_withPlayer.empty() || !m_againstPlayer.empty() || !m_nameSearch.empty())
+        ClearFilters();
     SetPage({}, 0);
     CloseDetail();
 }
 
 void HistoryView::SetPlaylistFilter(const std::string& playlist) {
     m_lineupPlaylistId = -1;
+    m_lineupPlaylist.clear();
+    Dirty("lineup_playlist");
     m_playlistFilter = playlist;
     Dirty("playlist_filter");
 }
@@ -646,18 +700,23 @@ void HistoryView::SetSortFilter(const std::string& sort) {
 }
 
 void HistoryView::SetWithPlayer(const std::string& player) {
-    if (player != m_withPlayer) m_teammateIds.clear();
+    if (player != m_withPlayer && !m_teammateIds.empty()) {
+        m_teammateIds.clear();
+        if (m_lineupPlaylistId >= 0) SetPlaylistFilter(m_playlistFilter);
+    }
     m_withPlayer = player;
     Dirty("with_player");
 }
 
 void HistoryView::SetLineup(const std::string& names, const std::vector<std::string>& teammateIds, int playlistId) {
-    SetWithPlayer(names);
+    SetWithPlayer(names.empty() && !teammateIds.empty() ? "Lineup" : names);
     m_teammateIds = teammateIds;
     const auto mode = PlaylistMetadata::StorageMode(playlistId);
     SetPlaylistFilter(PlaylistMetadata::IsCasual(playlistId) ? "Casual" : mode == "2v2" || mode == "3v3" ? mode
                                                                                                          : "Extra");
     m_lineupPlaylistId = playlistId;
+    if (playlistId >= 0) m_lineupPlaylist = PlaylistMetadata::DisplayName(playlistId);
+    Dirty("lineup_playlist");
 }
 
 void HistoryView::SetAgainstPlayer(const std::string& player) {
@@ -683,12 +742,13 @@ void HistoryView::ClearFilters() {
     m_withPlayer.clear();
     m_teammateIds.clear();
     m_lineupPlaylistId = -1;
+    m_lineupPlaylist.clear();
     m_againstPlayer.clear();
     m_arenaFilter.clear();
     m_nameSearch.clear();
 
     for (const char* name : {"playlist_filter", "result_filter", "date_filter", "sort_filter",
-                             "with_player", "against_player", "arena_filter", "name_search"}) {
+                             "with_player", "lineup_playlist", "against_player", "arena_filter", "name_search"}) {
         Dirty(name);
     }
 }
@@ -774,14 +834,19 @@ void HistoryView::SetPageLoading(bool clear) {
 }
 
 void HistoryView::OpenDetail() {
+    if (!m_detailOpen) m_detailTab = "overview";
     m_detailOpen = true;
-    m_detailTab = "overview";
+    m_eventFilter = "all";
+    m_eventTeamFilter = "all";
+    Dirty("event_filter");
+    Dirty("event_team_filter");
     SetDetail({}, true);
 }
 
 void HistoryView::SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading) {
     m_detailLoading = loading;
     m_detailSource = detail && detail->found ? std::move(detail) : nullptr;
+    UpdateDetailNavigation();
     ResetReview();
     RebuildDetail();
 }
@@ -790,6 +855,7 @@ void HistoryView::CloseDetail() {
     m_detailOpen = false;
     m_detailLoading = false;
     m_detailSource.reset();
+    UpdateDetailNavigation();
     ResetReview();
     m_detailEvents.clear();
     m_eventTeamAvailable = false;
@@ -827,6 +893,8 @@ void HistoryView::ResetReview() {
         return;
     }
     m_reviewReady = false;
+    m_reviewNoAnalytics = false;
+    Dirty("review_no_analytics");
     m_reviewRows.clear();
     m_reviewReplay.clear();
     m_hasReviewReplay = false;
@@ -845,7 +913,17 @@ void HistoryView::SetReview(ProEngine::MatchReview report, std::wstring replay) 
         const bool negative = moment.kind == MomentKind::GoalAgainst || moment.kind == MomentKind::DemoTaken;
         m_reviewRows.push_back({std::move(moment.clock), std::move(moment.text), negative});
     }
-    m_reviewMessage = report.locked ? "Refresh your Pro status in Settings to see this review." : std::move(report.emptyReason);
+    m_reviewNoAnalytics = false;
+    if (report.locked) {
+        m_reviewMessage = "Refresh your Pro status in Settings to see this review.";
+    } else if (!m_reviewPreview && m_detailSource && (m_account.empty() || m_account != m_detailSource->accountPrimaryId)) {
+        m_reviewMessage = "Match review needs the account that played this match.";
+    } else {
+        m_reviewMessage = std::move(report.emptyReason);
+        m_reviewNoAnalytics = !m_reviewPreview && m_reviewRows.empty() && m_detailSource &&
+                              (!m_detailSource->analytics || m_detailSource->analytics->Empty());
+    }
+    Dirty("review_no_analytics");
     m_reviewReplay = std::move(replay);
     m_hasReviewReplay = !m_reviewReplay.empty();
     Dirty("review_rows");
@@ -878,15 +956,19 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
     m_totalCount = totalCount;
     m_rows.clear();
     m_rows.reserve(rows.size());
+    m_hasHighlights = false;
+    m_hasEstimates = false;
     bool previousBeforeUpgrade = !rows.empty() && rows.front().beforeRatingUpgrade;
     for (const auto& src : rows) {
         HistoryMatchRow row;
         row.match_id = std::to_string(src.matchId);
-        row.result = src.win ? "W" : "L";
+        row.result = src.win ? "Win" : "Loss";
         row.win = src.win;
         row.playlist = ShortPlaylistBadge(src);
-        row.score = std::to_string(src.ourScore) + "-" + std::to_string(src.theirScore);
+        row.has_score = src.hasScore;
+        row.score = src.hasScore ? std::to_string(src.ourScore) + "-" + std::to_string(src.theirScore) : "No score";
         row.mmr_delta = FormatRatingDelta(src);
+        if (src.mmrDelta && src.mmrDeltaStatus == HistoryRatingStatus::Estimated) m_hasEstimates = true;
         if (src.mmrDelta) row.mmr_tone = DeltaTone(*src.mmrDelta);
         const bool legacy = src.mmrAfterStatus == HistoryRatingStatus::Legacy;
         if (legacy && src.mmrAfter) row.mmr_tooltip = kLegacyRatingTooltip;
@@ -920,7 +1002,7 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
             row.badges.push_back({"Late win", "badge badge-late"});
         }
         if (src.endedEarly) {
-            row.badges.push_back({"FF", "badge badge-early"});
+            row.badges.push_back({"Early end", "badge badge-early"});
         }
 
         row.arena = src.arena.empty() ? "Unknown Arena" : src.arena;
@@ -932,16 +1014,18 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
             }
             row.teammates = std::move(joined);
         } else {
-            row.teammates = "Solo";
+            row.teammates = src.gamemode == "1v1" ? "Solo" : "--";
         }
-        row.time = FormatClock(src.timestampUnix);
+        row.time = FormatDateTime(src.timestampUnix, true);
         row.has_replay = src.hasBallchasing;
+        if (!row.badges.empty() || row.has_replay) m_hasHighlights = true;
         m_rows.push_back(std::move(row));
     }
     UpdatePageBindings();
 }
 
 void HistoryView::UpdatePageBindings() {
+    UpdateDetailNavigation();
     m_hasMore = static_cast<int>(m_rows.size()) < m_totalCount;
     m_subtitle = m_totalCount > 0 ? Rml::String(std::to_string(m_totalCount) + (m_totalCount == 1 ? " match" : " matches"))
                                   : Rml::String("Your saved match history");
@@ -953,13 +1037,33 @@ void HistoryView::UpdatePageBindings() {
     } else {
         m_emptyMessage = m_playlistFilter != "All" || m_resultFilter != "all" || m_dateFilter != "all" ||
                                  !m_withPlayer.empty() || !m_againstPlayer.empty() || !m_arenaFilter.empty() || !m_nameSearch.empty()
-                             ? "No matches found. Try resetting the filters."
+                             ? "No matches fit these filters."
                              : "No matches saved for this account yet.";
     }
 
-    for (const char* name : {"rows", "loading", "has_more", "subtitle", "empty_message"}) {
+    for (const char* name : {"rows", "loading", "has_more", "has_highlights", "has_estimates",
+                             "total_count", "subtitle", "empty_message"}) {
         Dirty(name);
     }
+}
+
+void HistoryView::UpdateDetailNavigation() {
+    // A detail opened from the dashboard may not be in the current filtered page.
+    m_detailPosition = 0;
+    m_previousMatchId.clear();
+    m_nextMatchId.clear();
+    if (m_detailSource) {
+        const auto id = std::to_string(m_detailSource->matchId);
+        const auto it = std::find_if(m_rows.begin(), m_rows.end(), [&](const auto& row) { return row.match_id == id; });
+        if (it != m_rows.end()) {
+            m_detailPosition = static_cast<int>(it - m_rows.begin()) + 1;
+            if (it != m_rows.begin()) m_previousMatchId = (it - 1)->match_id;
+            if (it + 1 != m_rows.end()) m_nextMatchId = (it + 1)->match_id;
+        }
+    }
+    Dirty("detail_position");
+    Dirty("previous_match_id");
+    Dirty("next_match_id");
 }
 
 void HistoryView::RebuildDetail() {
@@ -992,6 +1096,7 @@ void HistoryView::RebuildDetail() {
         m_detailResult.clear();
         m_detailWin = false;
         m_detailScore.clear();
+        m_detailHasScore = false;
         m_detailPlaylist.clear();
         m_detailArena.clear();
         m_detailTime.clear();
@@ -1006,7 +1111,8 @@ void HistoryView::RebuildDetail() {
         const MatchDetail& d = *m_detailSource;
         m_detailResult = d.win ? "WIN" : "LOSS";
         m_detailWin = d.win;
-        m_detailScore = std::to_string(d.ourScore) + " - " + std::to_string(d.theirScore);
+        m_detailHasScore = d.hasScore;
+        m_detailScore = d.hasScore ? std::to_string(d.ourScore) + " - " + std::to_string(d.theirScore) : "No score";
         m_detailPlaylist = (d.ranked ? "Ranked " : "") + (d.playlist.empty() ? std::string("Match") : d.playlist);
         if (!d.ranked && d.playlist == "Casual") m_detailPlaylist = "Casual";
         m_detailArena = d.arena.empty() ? "Unknown Arena" : d.arena;
@@ -1029,29 +1135,36 @@ void HistoryView::RebuildDetail() {
         }
 
         const bool imperial = Config::ReadFlag(&ConfigData::imperial_units);
-        int ourTeam = 0;
-        if (!d.ourTeam.empty()) {
-            ourTeam = d.ourTeam.front().team == 1 ? 1 : 0;
-        } else if (d.analytics.has_value()) {
-            if (!d.accountPrimaryId.empty()) {
-                if (const auto* mePa = d.analytics->FindPlayer(d.accountPrimaryId)) {
-                    if (mePa->team == 0 || mePa->team == 1) ourTeam = mePa->team;
-                }
-            }
-        }
+        const auto* me = LocalPlayer(d);
+        const int ourTeam = LocalTeam(d, me);
         const int theirTeam = (ourTeam == 0) ? 1 : 0;
 
         // 2. Scoreboard players
         const auto addTeam = [&](const std::vector<MatchDetailPlayer>& players, std::vector<HistoryDetailPlayerRow>& rows) {
             rows.reserve(players.size());
             for (const auto& p : players) {
-                auto row = FormatDetailPlayer(p, d.analytics ? &*d.analytics : nullptr, &m_notedKeys, m_notesLoaded, imperial);
-                row.tracker_url = TrackerUrlForPlayer(p.primaryId, p.name);
+                auto row = FormatDetailPlayer(d, p, &m_notedKeys, m_notesLoaded, imperial);
+                if (!p.name.empty() && p.name != p.primaryId) row.tracker_url = TrackerUrlForPlayer(p.primaryId, p.name);
                 rows.push_back(std::move(row));
             }
         };
         addTeam(d.ourTeam, m_detailOurTeam);
         addTeam(d.theirTeam, m_detailTheirTeam);
+        const auto participantName = [&](const std::string& id, const std::string& name) -> std::string {
+            if (!id.empty()) {
+                for (const auto* team : {&m_detailOurTeam, &m_detailTheirTeam})
+                    for (const auto& row : *team)
+                        if (row.primary_id == id) return row.name;
+                if (id == d.accountPrimaryId) return "You";
+            }
+            if (!name.empty() && name != id) return name;
+            if (d.analytics && !id.empty()) {
+                const auto& players = d.analytics->players;
+                for (size_t i = 0; i < players.size(); ++i)
+                    if (players[i].primaryId == id) return "Player " + std::to_string(i + 1);
+            }
+            return "Unknown player";
+        };
 
         // 3. Team comparison table
 
@@ -1067,7 +1180,10 @@ void HistoryView::RebuildDetail() {
 
         const auto ourShots = TeamCount(d.ourTeam, &MatchDetailPlayer::shots);
         const auto theirShots = TeamCount(d.theirTeam, &MatchDetailPlayer::shots);
-        addCount("Goals", d.ourScore, d.theirScore);
+        if (d.hasScore)
+            addCount("Goals", d.ourScore, d.theirScore);
+        else
+            addCount("Goals", std::nullopt, std::nullopt);
         addCount("Shots", ourShots, theirShots);
         addCount("Shooting %", ShootingPercent(d.ourTeam, ourShots), ShootingPercent(d.theirTeam, theirShots), "%");
         addCount("Assists", TeamCount(d.ourTeam, &MatchDetailPlayer::assists), TeamCount(d.theirTeam, &MatchDetailPlayer::assists));
@@ -1075,12 +1191,14 @@ void HistoryView::RebuildDetail() {
 
         if (d.analytics.has_value() && !d.analytics->Empty()) {
             const auto& a = *d.analytics;
-            const int ourPoss = std::clamp(static_cast<int>(std::lround(a.PossessionShare(ourTeam) * 100.0f)), 0, 100);
-            const int theirPoss = std::clamp(static_cast<int>(std::lround(a.PossessionShare(theirTeam) * 100.0f)), 0, 100);
-            addCompare("Possession %", std::to_string(ourPoss) + "%", std::to_string(theirPoss) + "%",
-                       ourPoss > theirPoss ? 1 : ourPoss < theirPoss ? -1
-                                                                     : 0);
+            if (a.possessionSeconds[0] + a.possessionSeconds[1] > 0.0f) {
+                const auto possession = [&](int team) {
+                    return std::clamp(static_cast<int>(std::lround(a.PossessionShare(team) * 100.0f)), 0, 100);
+                };
+                addCount("Possession %", possession(ourTeam), possession(theirTeam), "%");
+            }
 
+            bool hasOurPlayers = false, hasTheirPlayers = false;
             int ourHits = 0, theirHits = 0;
             int ourAerials = 0, theirAerials = 0;
             int ourDemos = 0, theirDemos = 0;
@@ -1089,12 +1207,14 @@ void HistoryView::RebuildDetail() {
 
             for (const auto& p : a.players) {
                 if (p.team == ourTeam) {
+                    hasOurPlayers = true;
                     ourHits += p.hits;
                     ourAerials += p.aerialHits;
                     ourDemos += p.demosInflicted;
                     ourSpeedSum += p.hitSpeedSum;
                     ourFirstTouches += p.firstTouches;
                 } else if (p.team == theirTeam) {
+                    hasTheirPlayers = true;
                     theirHits += p.hits;
                     theirAerials += p.aerialHits;
                     theirDemos += p.demosInflicted;
@@ -1103,36 +1223,24 @@ void HistoryView::RebuildDetail() {
                 }
             }
 
-            const auto touchTotal = [](const std::vector<MatchDetailPlayer>& team) {
-                std::optional<int> total;
-                for (const auto& p : team)
-                    if (p.touches) total = total.value_or(0) + *p.touches;
-                return total;
+            const auto ourTouches = TeamCount(d.ourTeam, &MatchDetailPlayer::touches);
+            const auto theirTouches = TeamCount(d.theirTeam, &MatchDetailPlayer::touches);
+            if (ourTouches || theirTouches) addCount("Touches", ourTouches, theirTouches);
+            const auto playerCount = [&](const char* label, int ours, int theirs) {
+                addCount(label, hasOurPlayers ? std::optional{ours} : std::nullopt,
+                         hasTheirPlayers ? std::optional{theirs} : std::nullopt);
             };
-            const auto ourTouches = touchTotal(d.ourTeam);
-            const auto theirTouches = touchTotal(d.theirTeam);
-            if (ourTouches && theirTouches)
-                addCompare("Touches", std::to_string(*ourTouches), std::to_string(*theirTouches),
-                           *ourTouches > *theirTouches ? 1 : *ourTouches < *theirTouches ? -1
-                                                                                         : 0);
-            addCompare("Aerial Hits", std::to_string(ourAerials), std::to_string(theirAerials),
-                       ourAerials > theirAerials ? 1 : ourAerials < theirAerials ? -1
-                                                                                 : 0);
-            addCompare("Demos Inflicted", std::to_string(ourDemos), std::to_string(theirDemos),
-                       ourDemos > theirDemos ? 1 : ourDemos < theirDemos ? -1
-                                                                         : 0);
+            playerCount("Aerial Hits", ourAerials, theirAerials);
+            playerCount("Demos Inflicted", ourDemos, theirDemos);
 
             const float ourAvgSpd = ourHits > 0 ? (ourSpeedSum / static_cast<float>(ourHits)) : 0.0f;
             const float theirAvgSpd = theirHits > 0 ? (theirSpeedSum / static_cast<float>(theirHits)) : 0.0f;
             addCompare("Avg Hit Speed",
                        ourHits > 0 ? FormatSpeed(ourAvgSpd, imperial) : "--",
                        theirHits > 0 ? FormatSpeed(theirAvgSpd, imperial) : "--",
-                       ourAvgSpd > theirAvgSpd ? 1 : ourAvgSpd < theirAvgSpd ? -1
-                                                                             : 0);
+                       !ourHits || !theirHits ? 0 : (ourAvgSpd > theirAvgSpd) - (ourAvgSpd < theirAvgSpd));
 
-            addCompare("Kickoff First Touches", std::to_string(ourFirstTouches), std::to_string(theirFirstTouches),
-                       ourFirstTouches > theirFirstTouches ? 1 : ourFirstTouches < theirFirstTouches ? -1
-                                                                                                     : 0);
+            playerCount("Kickoff First Touches", ourFirstTouches, theirFirstTouches);
 
             float ourFirstHitSum = 0.0f, theirFirstHitSum = 0.0f;
             int ourFirstHitCount = 0, theirFirstHitCount = 0;
@@ -1160,9 +1268,7 @@ void HistoryView::RebuildDetail() {
                 if (k.goalTeam == ourTeam) ourKoGoals++;
                 if (k.goalTeam == theirTeam) theirKoGoals++;
             }
-            addCompare("Kickoff Goals", std::to_string(ourKoGoals), std::to_string(theirKoGoals),
-                       ourKoGoals > theirKoGoals ? 1 : ourKoGoals < theirKoGoals ? -1
-                                                                                 : 0);
+            if (!a.kickoffs.empty()) addCount("Kickoff Goals", ourKoGoals, theirKoGoals);
         }
 
         // 4. Timeline
@@ -1173,8 +1279,8 @@ void HistoryView::RebuildDetail() {
             for (const auto& w : a.possessionTimeline) {
                 const float totalSec = w.seconds[0] + w.seconds[1];
                 const float ourSec = (ourTeam == 0) ? w.seconds[0] : w.seconds[1];
-                const int ourPct = totalSec > 0.0f ? std::clamp(static_cast<int>(std::lround(ourSec / totalSec * 100.0f)), 0, 100) : 50;
-                const int theirPct = 100 - ourPct;
+                const int ourPct = totalSec > 0.0f ? std::clamp(static_cast<int>(std::lround(ourSec / totalSec * 100.0f)), 0, 100) : 0;
+                const int theirPct = totalSec > 0.0f ? 100 - ourPct : 0;
                 m_timelineWindows.push_back({std::to_string(ourPct) + "%", std::to_string(theirPct) + "%"});
             }
 
@@ -1194,21 +1300,6 @@ void HistoryView::RebuildDetail() {
         }
 
         // 5. Boost & movement
-        const PlayerAnalytics* me = nullptr;
-        if (d.analytics.has_value()) {
-            if (!d.accountPrimaryId.empty()) {
-                me = d.analytics->FindPlayer(d.accountPrimaryId);
-            }
-            if (!me && !d.ourTeam.empty()) {
-                for (const auto& p : d.ourTeam) {
-                    if (p.isMe) {
-                        me = d.analytics->FindPlayer(p.primaryId);
-                        break;
-                    }
-                }
-            }
-        }
-
         const auto project = [ourTeam](float px, float py) {
             const float direction = ourTeam == 1 ? -1.0f : 1.0f;
             return std::pair{std::clamp((px * direction + 4096.0f) / 8192.0f, 0.02f, 0.98f),
@@ -1317,7 +1408,7 @@ void HistoryView::RebuildDetail() {
                     return std::to_string(std::clamp(static_cast<int>(std::lround(t.Share(seconds) * 100.0f)), 0, 100)) + "%";
                 };
                 HistoryCarRow row;
-                row.name = p.name;
+                row.name = participantName(p.primaryId, p.name);
                 row.is_me = &p == me;
                 row.bpm = std::to_string(static_cast<int>(std::lround(t.BoostPerMinute())));
                 row.avg_boost = std::to_string(static_cast<int>(std::lround(t.AverageBoost())));
@@ -1385,7 +1476,7 @@ void HistoryView::RebuildDetail() {
                 for (const auto& p : a.players) {
                     if (p.team != teamNum) continue;
                     HistoryMechanicsRow row;
-                    row.player_name = p.name.empty() ? p.primaryId : p.name;
+                    row.player_name = participantName(p.primaryId, p.name);
                     row.is_me = (me && p.primaryId == me->primaryId);
                     row.is_total = false;
                     for (size_t i = 0; i < orderedEvents.size(); ++i) {
@@ -1427,7 +1518,7 @@ void HistoryView::RebuildDetail() {
                                 : h.speed >= 70.0f ? "pitch-dot pitch-dot-medium"
                                                    : "pitch-dot pitch-dot-soft";
                 dot.tooltip_class = tooltipClass(x, y);
-                dot.player = me && !me->name.empty() ? me->name : myPid;
+                dot.player = me && !me->name.empty() ? me->name : "You";
                 dot.timing = FormatMinutesSeconds(h.playSeconds) + " elapsed";
                 dot.speed = FormatSpeed(h.speed, imperial) + " after touch";
                 const float relativeY = ourTeam == 1 ? -h.location.y : h.location.y;
@@ -1449,9 +1540,7 @@ void HistoryView::RebuildDetail() {
                 goal.x_pct = percent(x);
                 goal.y_pct = percent(y);
                 goal.marker_class = g.team == ourTeam ? "pitch-goal-event our" : "pitch-goal-event their";
-                goal.scorer = !g.scorerName.empty() ? g.scorerName
-                              : !g.scorerId.empty() ? g.scorerId
-                                                    : "Unknown scorer";
+                goal.scorer = participantName(g.scorerId, g.scorerName);
                 goal.timing = g.clockSeconds ? (g.overtime ? "+" : "") + FormatMinutesSeconds(*g.clockSeconds) +
                                                    (g.overtime ? " OT" : " remaining")
                                              : FormatMinutesSeconds(g.playSeconds) + " elapsed";
@@ -1461,8 +1550,8 @@ void HistoryView::RebuildDetail() {
                 goal.score = std::to_string(g.scoreAfter[ourTeam]) + " - " +
                              std::to_string(g.scoreAfter[theirTeam]) + " / " +
                              (g.team == ourTeam ? "Our team" : "Opponents");
-                const auto& assister = g.assisterName.empty() ? g.assisterId : g.assisterName;
-                if (!assister.empty()) goal.assist = "Assist: " + assister;
+                if (!g.assisterName.empty() || !g.assisterId.empty())
+                    goal.assist = "Assist: " + participantName(g.assisterId, g.assisterName);
 
                 const HitRecord* scoringTouch = nullptr;
                 for (const auto& h : a.hits) {
@@ -1529,7 +1618,7 @@ void HistoryView::RebuildDetail() {
 
             if (m_eventFilter != "all" && m_eventFilter != category) continue;
             if (m_eventTeamFilter != "all") {
-                if (!teamFilterValue || !e.team) continue;
+                if (!teamFilterValue || !e.team || (*e.team != 0 && *e.team != 1)) continue;
                 const bool ours = *teamFilterValue == *e.team;
                 if ((m_eventTeamFilter == "ours") != ours) continue;
             }
@@ -1537,18 +1626,15 @@ void HistoryView::RebuildDetail() {
             HistoryEventRow row;
             row.category = category;
             row.type = labelForType(e.type);
-            std::string playerName = e.actorName.empty() ? (e.actorId.empty() ? "Unknown player" : e.actorId) : e.actorName;
-            if (e.type == "goal") {
-                const std::string assist = !e.secondaryName.empty() ? e.secondaryName : e.secondaryId;
-                if (!assist.empty()) {
-                    playerName += " (assist " + assist + ")";
-                }
+            std::string playerName = participantName(e.actorId, e.actorName);
+            if (e.type == "goal" && (!e.secondaryName.empty() || !e.secondaryId.empty())) {
+                playerName += " (assist " + participantName(e.secondaryId, e.secondaryName) + ")";
             }
             row.player = std::move(playerName);
             row.clock = e.matchClockSeconds ? FormatMinutesSeconds(static_cast<float>(*e.matchClockSeconds)) : "--:--";
 
             if (e.type == "demolition" && (!e.secondaryName.empty() || !e.secondaryId.empty())) {
-                row.detail = "-> " + (!e.secondaryName.empty() ? e.secondaryName : e.secondaryId);
+                row.detail = "-> " + participantName(e.secondaryId, e.secondaryName);
             } else if (e.type == "crossbar" && e.value.has_value()) {
                 row.detail = std::to_string(static_cast<int>(std::lround(*e.value))) + " force";
             }
@@ -1568,7 +1654,7 @@ void HistoryView::RebuildDetail() {
 
     for (const char* name : {
              "boost_map_has_data", "boost_map_pads", "boost_map_taken", "boost_map_top_pad",
-             "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_score",
+             "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_score", "detail_has_score",
              "detail_playlist", "detail_arena", "detail_time", "detail_mmr_change", "detail_mmr_tone", "detail_legacy_mmr",
              "detail_duration", "detail_v1_note", "detail_our_team", "detail_their_team",
              "has_v1_note",
@@ -1593,8 +1679,12 @@ void HistoryView::RebuildDetail() {
 std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
     if (!detail.found) return {};
     std::ostringstream out;
-    out << (detail.win ? "WIN" : "LOSS") << " " << detail.ourScore << "-" << detail.theirScore
-        << " | " << (detail.playlist.empty() ? "Match" : detail.playlist)
+    out << (detail.win ? "WIN " : "LOSS ");
+    if (detail.hasScore)
+        out << detail.ourScore << "-" << detail.theirScore;
+    else
+        out << "No score";
+    out << " | " << (detail.playlist.empty() ? "Match" : detail.playlist)
         << " | " << (detail.arena.empty() ? "Unknown Arena" : detail.arena)
         << " | " << FormatDateTime(detail.timestampUnix) << "\n";
 
@@ -1620,22 +1710,21 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
     if (detail.analytics.has_value() && !detail.analytics->Empty()) {
         const bool imperial = Config::ReadFlag(&ConfigData::imperial_units);
         const auto& a = *detail.analytics;
-        const int ourTeam = detail.ourTeam.empty() ? 0 : detail.ourTeam.front().team;
-        const int theirTeam = (ourTeam == 0) ? 1 : 0;
-        out << "\nPossession: " << std::clamp(static_cast<int>(std::lround(a.PossessionShare(ourTeam) * 100.0f)), 0, 100) << "% - "
-            << std::clamp(static_cast<int>(std::lround(a.PossessionShare(theirTeam) * 100.0f)), 0, 100) << "%\n";
+        const auto* me = LocalPlayer(detail);
+        const int ourTeam = LocalTeam(detail, me);
+        if (a.possessionSeconds[0] + a.possessionSeconds[1] > 0.0f) {
+            out << "\nPossession: " << std::clamp(static_cast<int>(std::lround(a.PossessionShare(ourTeam) * 100.0f)), 0, 100) << "% - "
+                << std::clamp(static_cast<int>(std::lround(a.PossessionShare(1 - ourTeam) * 100.0f)), 0, 100) << "%\n";
+        }
         out << "Ball Speed: Avg " << FormatSpeed(a.AverageBallSpeed(), imperial) << " | Max "
             << FormatSpeed(a.maxBallSpeed, imperial) << "\n";
 
-        for (const auto& p : a.players) {
-            if (p.car.has_value()) {
-                const auto& c = *p.car;
-                out << "\nYour Telemetry: " << static_cast<int>(std::lround(c.BoostPerMinute())) << " BPM | Avg Boost "
-                    << static_cast<int>(std::lround(c.AverageBoost())) << " | Zero Boost "
-                    << std::clamp(static_cast<int>(std::lround(c.Share(c.zeroBoostSeconds) * 100.0f)), 0, 100) << "% | Supersonic "
-                    << std::clamp(static_cast<int>(std::lround(c.Share(c.supersonicSeconds) * 100.0f)), 0, 100) << "%\n";
-                break;
-            }
+        if (me && me->car && me->car->sampledSeconds > 0.0f) {
+            const auto& c = *me->car;
+            out << "\nYour Telemetry: " << static_cast<int>(std::lround(c.BoostPerMinute())) << " BPM | Avg Boost "
+                << static_cast<int>(std::lround(c.AverageBoost())) << " | Zero Boost "
+                << std::clamp(static_cast<int>(std::lround(c.Share(c.zeroBoostSeconds) * 100.0f)), 0, 100) << "% | Supersonic "
+                << std::clamp(static_cast<int>(std::lround(c.Share(c.supersonicSeconds) * 100.0f)), 0, 100) << "%\n";
         }
     } else if (detail.localStats.has_value()) {
         const auto& ls = *detail.localStats;
@@ -1648,7 +1737,7 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
         out << "\n"
             << heading << " (Name | Tier | MMR | Score | G | A | Sv | Sh | Dem | Touches | Met)\n";
         for (const auto& p : team) {
-            const HistoryDetailPlayerRow r = FormatDetailPlayer(p, detail.analytics ? &*detail.analytics : nullptr, nullptr, false, summaryImperial);
+            const HistoryDetailPlayerRow r = FormatDetailPlayer(detail, p, nullptr, false, summaryImperial);
             out << "- " << r.name;
             if (!r.platform.empty()) out << " (" << r.platform << ")";
             out << " | ";

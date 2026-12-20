@@ -149,6 +149,26 @@ namespace {
         }
     }
 
+    TEST(MatchCardUrlTest, MissingScoresCannotBecomeCardsAndRecordedZerosKeepTheirResult) {
+        MatchDetail detail;
+        detail.found = true;
+        detail.hasScore = false;
+        EXPECT_TRUE(BuildMatchCardJson(detail).is_null());
+        EXPECT_TRUE(BuildMatchCardUrl(detail).empty());
+
+        detail.hasScore = true;
+        detail.ourTeam.push_back(MatchDetailPlayer{.name = "Other player", .hasStats = true, .goals = 1});
+        for (bool win : {false, true}) {
+            detail.win = win;
+            const auto card = ParseMatchCardUrl(BuildMatchCardUrl(detail));
+            ASSERT_TRUE(card);
+            EXPECT_EQ(card->at("sc"), nlohmann::json::array({0, 0}));
+            EXPECT_EQ(card->at("res"), win ? "W" : "L");
+            EXPECT_FALSE(card->contains("name"));
+            EXPECT_FALSE(card->contains("st"));
+        }
+    }
+
     TEST(MatchCardUrlTest, ParseInvalidUrl) {
         EXPECT_FALSE(ParseMatchCardUrl("").has_value());
         EXPECT_FALSE(ParseMatchCardUrl("https://omnistats.org/card").has_value());
