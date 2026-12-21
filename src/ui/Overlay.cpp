@@ -7,7 +7,6 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
-#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -305,8 +304,8 @@ void Overlay::RunLoop() {
     bool done = false;
     bool hadExplicitUi = false;
     bool wasRLActive = false;
-    auto lastFrameTime = std::chrono::steady_clock::now();
-    auto lastUiDataUpdate = lastFrameTime - std::chrono::milliseconds(100);
+    auto nextFrame = std::chrono::steady_clock::now();
+    auto lastUiDataUpdate = nextFrame - std::chrono::milliseconds(100);
     uint64_t lastConfigRevision = Config::Revision();
     bool updateChecksConsented = Config::HasCurrentConsent(m_frameConfig);
     // The revision edge must survive iterations that never reach the UI update
@@ -340,6 +339,13 @@ void Overlay::RunLoop() {
             DispatchMessageW(&msg);
         }
         if (done) break;
+
+        // Service input during the frame cap without letting mouse traffic reset the deadline.
+        const auto frameStart = std::chrono::steady_clock::now();
+        if (frameStart < nextFrame) {
+            WaitForWindowInput(static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(nextFrame - frameStart).count()));
+            continue;
+        }
 
         if (SDL_WasInit(SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
             SDL_Event event;
@@ -413,7 +419,6 @@ void Overlay::RunLoop() {
                 ShowWindow(m_hwnd, SW_HIDE);
             }
             wasRLActive = false;
-            lastFrameTime = std::chrono::steady_clock::now();
             WaitForWindowInput(50);
             continue;
         }
@@ -425,7 +430,6 @@ void Overlay::RunLoop() {
                 std::cout << "[D3D11] Device unhealthy after Rocket League focus transition: 0x"
                           << std::hex << deviceReason << std::dec << "\n";
                 if (!HandleDeviceLost("Rocket League focus transition", deviceReason)) done = true;
-                lastFrameTime = std::chrono::steady_clock::now();
                 continue;
             }
         }
@@ -509,22 +513,14 @@ void Overlay::RunLoop() {
             }
         }
 
-        // Present(1) supplies the wait for rendered vsync frames. Skipped
-        // frames and Present(0) still need the configured frame limiter.
         if (!m_frameConfig.vsync || !renderFrame) {
             const int frameCap = m_frameConfig.overlay_fps_cap > 0 ? m_frameConfig.overlay_fps_cap : 60;
-            const auto now = std::chrono::steady_clock::now();
-            const auto targetDuration = std::chrono::duration<double, std::milli>(1000.0 / static_cast<double>(frameCap));
-            const auto elapsed = std::chrono::duration<double, std::milli>(now - lastFrameTime);
-            if (elapsed < targetDuration) {
-                const auto remaining = targetDuration - elapsed;
-                if (renderFrame)
-                    std::this_thread::sleep_for(remaining);
-                else
-                    WaitForWindowInput(static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(remaining).count()));
-            }
+            const auto interval = std::chrono::duration<double>(1.0 / frameCap);
+            if (renderFrame)
+                nextFrame = frameStart + std::chrono::duration_cast<std::chrono::steady_clock::duration>(interval);
+            else
+                WaitForWindowInput(static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(interval).count()));
         }
-        lastFrameTime = std::chrono::steady_clock::now();
     }
 }
 
