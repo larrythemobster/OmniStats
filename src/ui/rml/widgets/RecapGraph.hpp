@@ -17,6 +17,8 @@ namespace RecapGraph {
     struct Boundary {
         std::string y, label, shortLabel;
         int mmr = 0;
+        std::optional<float> promotionX;
+        bool newTier = false;
     };
 
     struct Plot {

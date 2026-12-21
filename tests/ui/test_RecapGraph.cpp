@@ -142,6 +142,8 @@ TEST(RecapGraphTest, PlaylistPromotionAtAnEndpointGetsRoomButAGapIsNotAPromotion
     EXPECT_EQ(boundary.label, "Diamond II Div I");
     EXPECT_EQ(boundary.shortLabel, "D2");
     EXPECT_EQ(boundary.mmr, mmr);
+    EXPECT_TRUE(boundary.newTier);
+    EXPECT_EQ(boundary.promotionX, 1.f);
     EXPECT_EQ(boundary.y, promoted.points.front().y);
     EXPECT_GT(promoted.high, mmr);
     const auto numeric = RecapGraph::Build(games, "hoops", false);
@@ -151,6 +153,52 @@ TEST(RecapGraphTest, PlaylistPromotionAtAnEndpointGetsRoomButAGapIsNotAPromotion
     const std::array gap{Game(mmr - 2, mmr - 1, "hoops"), Game(mmr, mmr + 1, "hoops")};
     const auto broken = RecapGraph::Build(gap, "hoops", true);
     EXPECT_TRUE(std::ranges::none_of(broken.boundaries, [mmr](const auto& b) { return b.mmr == mmr; }));
+}
+
+TEST(RecapGraphTest, PromotionUsesTheLastHeldAscentInTheSelectedPlaylist) {
+    constexpr int floor = 1195;
+    std::array games{Game(floor - 5, floor + 5, "2v2"), Game(floor + 5, floor - 5, "2v2"),
+                     Game(740, 750, "hoops"), Game(floor - 5, floor + 5, "2v2")};
+    const int doubles[] = {0, 1, 3};
+    const auto plot = RecapGraph::Build(games, "2v2", true, 600.f, doubles);
+    ASSERT_EQ(plot.boundaries.size(), 1u);
+    const auto& line = plot.boundaries.front();
+    EXPECT_EQ(line.mmr, floor);
+    EXPECT_TRUE(line.newTier);
+    ASSERT_TRUE(line.promotionX);
+    EXPECT_FLOAT_EQ(*line.promotionX, 2.5f / 3.f);
+
+    games.back().playlistId = 27;
+    const auto mismatch = RecapGraph::Build(games, "2v2", true, 600.f, doubles);
+    ASSERT_FALSE(mismatch.boundaries.empty());
+    EXPECT_FALSE(mismatch.boundaries.front().promotionX);
+}
+
+TEST(RecapGraphTest, ReferenceLinesDoNotCelebrateDemotionsGapsOrUnconfirmedRatings) {
+    constexpr int floor = 1195;
+    const auto check = [](std::span<const MatchRow> games) {
+        const auto plot = RecapGraph::Build(games, "2v2", true);
+        ASSERT_FALSE(plot.boundaries.empty());
+        EXPECT_FALSE(plot.boundaries.front().promotionX);
+    };
+    check(std::array{Game(floor + 4, floor - 4, "2v2")});
+    check(std::array{Game(floor - 4, floor + 4, "2v2"), Game(floor + 4, floor - 2, "2v2")});
+    check(std::array{Game(floor - 4, floor + 4, "2v2"), Game(floor + 9, floor + 10, "2v2")});
+    for (auto status : {Status::Estimated, Status::Legacy}) {
+        std::array games{Game(floor - 4, floor + 4, "2v2")};
+        games[0].mmrAfterStatus = status;
+        check(games);
+        games[0].mmrAfterStatus = Status::Observed;
+        games[0].mmrDeltaStatus = status;
+        check(games);
+        games[0].mmrDeltaStatus = Status::Observed;
+        games[0].mmrBeforeStatus = status;
+        check(games);
+    }
+    std::array missing{Game(floor - 4, floor + 4, "2v2")};
+    missing[0].mmrBefore.reset();
+    missing[0].mmrBeforeStatus = Status::Unknown;
+    check(missing);
 }
 
 TEST(RecapGraphTest, CrowdedAxesThinLabelsWithoutDroppingSelectableGames) {

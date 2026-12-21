@@ -71,7 +71,9 @@ namespace RecapGraph {
         void AddBoundaries(Plot& plot, std::span<const Run> runs, std::string_view playlist, int latest, bool roman) {
             if (runs.empty()) return;
             std::vector<const Threshold*> crossed;
+            const Threshold* finalTier = nullptr;
             for (const auto& entry : RankTiers::RankThresholdsForPlaylist(playlist)) {
+                if (TierStart(entry) && entry.minMmr <= latest) finalTier = &entry;
                 if (entry.minMmr <= plot.low || entry.minMmr > plot.high) continue;
                 if (std::ranges::any_of(runs, [&](const Run& run) { return run.low < entry.minMmr && entry.minMmr <= run.high; }))
                     crossed.push_back(&entry);
@@ -97,6 +99,7 @@ namespace RecapGraph {
                     continue;
                 auto& boundary = plot.boundaries.emplace_back();
                 boundary.mmr = mmr;
+                boundary.newTier = entry == finalTier;
                 boundary.y = Percent(y);
                 boundary.label = Format::RankTier(entry->tier, roman);
                 boundary.shortLabel = Format::AbbreviateRank(entry->tier);
@@ -155,6 +158,23 @@ namespace RecapGraph {
         const size_t offset = plot.start ? 0 : 1;
         const size_t intervals = matches.size() - offset;
         const auto x = [&](size_t game) { return intervals ? static_cast<double>(game - offset) / static_cast<double>(intervals) : 0.5; };
+        // A visible reference line can also be a demotion, an estimate, or part of an older disconnected run.
+        for (auto& boundary : plot.boundaries) {
+            const auto& run = runs.back();
+            if (run.last != matches.size() || latest < boundary.mmr || matches.back().mmrAfterStatus != Status::Observed) continue;
+            for (size_t game = run.last; game > run.first; --game) {
+                const auto& match = matches[game - 1];
+                if (*match.mmrAfter < boundary.mmr) break;
+                if (!match.mmrBefore || *match.mmrBefore >= boundary.mmr) continue;
+                if (match.mmrBeforeStatus == Status::Observed && match.mmrAfterStatus == Status::Observed &&
+                    match.mmrDeltaStatus == Status::Observed && (game == 1 || matches[game - 2].mmrAfterStatus == Status::Observed) &&
+                    (PlaylistMetadata::HasAuthoritativeId(match.playlistId) || match.gamemode == playlist || match.playlist == playlist)) {
+                    const double fraction = static_cast<double>(boundary.mmr - *match.mmrBefore) / *match.mmrDelta;
+                    boundary.promotionX = static_cast<float>(std::lerp(x(game - 1), x(game), fraction));
+                }
+                break;
+            }
+        }
         const auto capacity = static_cast<size_t>(std::max(1.f, widthDp / 34.f));
         const size_t stride = std::max<size_t>(1, (intervals + capacity - 1) / capacity);
         if (plot.start) plot.startY = Percent(Y(plot, *plot.start));

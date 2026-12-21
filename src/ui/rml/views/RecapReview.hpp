@@ -1,7 +1,9 @@
 #pragma once
 
 #include "database/InsightsReadTypes.hpp"
+#include "ui/rml/widgets/RecapGraph.hpp"
 #include <RmlUi/Core/DataModelHandle.h>
+#include <RmlUi/Core/ObserverPtr.h>
 #include <memory>
 #include <optional>
 #include <span>
@@ -22,6 +24,14 @@ class RecapReview {
     bool Hover(int index);
     bool Step(int direction);
     bool SelectPlaylist(int index);
+    void StartPlotMotion(Rml::Element& card);
+    void ResetPlotMotion();
+    bool Loading() const {
+        return m_loading;
+    }
+    bool Previewing() const {
+        return m_active != m_selected;
+    }
     int Selected() const {
         return m_selected;
     }
@@ -34,9 +44,6 @@ class RecapReview {
         int index = 0;
         Rml::String x, y, left, width;
         bool rated = false, tick = true, win = false, estimated = false;
-    };
-    struct Rule {
-        Rml::String y, label, mmr;
     };
     struct Playlist {
         Rml::String key, name;
@@ -62,7 +69,8 @@ class RecapReview {
     std::vector<Playlist> m_playlists;
     std::vector<int> m_playlistByGame;
     std::vector<Point> m_points;
-    std::vector<Rule> m_rules;
+    std::vector<RecapGraph::Boundary> m_rules;
+    Rml::ObserverPtr<Rml::Element> m_motionCard;
     std::vector<Rml::String> m_curves;
     std::vector<Stat> m_stats;
     Game m_game;

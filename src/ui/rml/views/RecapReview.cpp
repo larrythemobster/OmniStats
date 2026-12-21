@@ -6,7 +6,8 @@
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RatingCellFormat.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
-#include "ui/rml/widgets/RecapGraph.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
+#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -49,10 +50,10 @@ void RecapReview::Bind(Rml::DataModelConstructor& c) {
         p.RegisterMember("estimated", &Point::estimated);
     }
     c.RegisterArray<decltype(m_points)>();
-    if (auto b = c.RegisterStruct<Rule>()) {
-        b.RegisterMember("y", &Rule::y);
-        b.RegisterMember("label", &Rule::label);
-        b.RegisterMember("mmr", &Rule::mmr);
+    if (auto b = c.RegisterStruct<RecapGraph::Boundary>()) {
+        b.RegisterMember("y", &RecapGraph::Boundary::y);
+        b.RegisterMember("label", &RecapGraph::Boundary::shortLabel);
+        b.RegisterMember("mmr", &RecapGraph::Boundary::mmr);
     }
     c.RegisterArray<decltype(m_rules)>();
     if (auto p = c.RegisterStruct<Playlist>()) {
@@ -111,7 +112,20 @@ void RecapReview::Dirty(const char* name) {
     if (m_handle) m_handle->DirtyVariable(name);
 }
 
+void RecapReview::StartPlotMotion(Rml::Element& card) {
+    ResetPlotMotion();
+    if (!m_hasRatings || !UiMotion::Full(card.GetContext())) return;
+    m_motionCard = card.GetObserverPtr();
+    StartRecapPlotMotion(card, m_rules, m_active == m_points.back().index && !m_game.icon.empty());
+}
+
+void RecapReview::ResetPlotMotion() {
+    if (m_motionCard) ResetRecapPlotMotion(*m_motionCard.get());
+    m_motionCard.reset();
+}
+
 void RecapReview::ResetSelection() {
+    ResetPlotMotion();
     m_selected = m_active = m_playlist = -1;
     m_pinned = false;
     Dirty("review_pin");
@@ -236,12 +250,9 @@ void RecapReview::BuildPlot() {
     m_first = Rating(plot.start, plot.startEstimated);
     m_last = Rating(plot.finish, plot.finishEstimated);
     m_curves = std::move(plot.curves);
-    m_rules.clear();
+    m_rules = std::move(plot.boundaries);
     m_threshold.clear();
-    for (const auto& b : plot.boundaries) {
-        m_rules.push_back({b.y, b.shortLabel, std::to_string(b.mmr)});
-        if (m_threshold.empty()) m_threshold = b.label + " at " + std::to_string(b.mmr);
-    }
+    if (!m_rules.empty()) m_threshold = m_rules.front().label + " at " + std::to_string(m_rules.front().mmr);
     m_playlistLabel = mode.name;
     if (mixed) m_playlistLabel += std::format(" · {} game{}", m_points.size(), m_points.size() == 1 ? "" : "s");
     const auto count = m_points.size();
@@ -276,6 +287,7 @@ void RecapReview::BuildPlot() {
 
 void RecapReview::ShowGame(int index) {
     if (index < 0 || index >= Count()) return;
+    ResetPlotMotion();
     if (m_playlist != m_playlistByGame[index]) {
         m_playlist = m_playlistByGame[index];
         BuildPlot();

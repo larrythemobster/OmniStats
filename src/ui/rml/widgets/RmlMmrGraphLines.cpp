@@ -1,19 +1,23 @@
 #include "ui/rml/widgets/RmlMmrGraphLines.hpp"
+#include "ui/Formatting.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
+#include "ui/rml/widgets/RecapGraph.hpp"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ID.h>
 #include <RmlUi/Core/Mesh.h>
+#include <RmlUi/Core/PropertyIdSet.h>
 #include <RmlUi/Core/RenderManager.h>
 #include <RmlUi/Core/SystemInterface.h>
+#include <RmlUi/Core/Transform.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <span>
 #include <string>
-
-#include "ui/Formatting.hpp"
 
 namespace {
     void AddLineQuad(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float thickness, Rml::ColourbPremultiplied colour) {
@@ -41,7 +45,7 @@ namespace {
         mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     }
 
-    void AddRatingCurve(Rml::Mesh& mesh, std::span<const Rml::Vector2f> points, Rml::Vector2f size, float bottom,
+    void AddRatingCurve(Rml::Mesh& mesh, Rml::Mesh& area, std::span<const Rml::Vector2f> points, Rml::Vector2f size, float bottom,
                         float thickness, Rml::ColourbPremultiplied colour, Rml::ColourbPremultiplied fill) {
         const auto at = [&](size_t i) { return points[i] * size; };
         // Games are equally spaced. Limit the tangent so the curve cannot invent a rating extremum.
@@ -53,16 +57,19 @@ namespace {
             return left * right > 0.0f ? 2.0f * left * right / (left + right) : 0.0f;
         };
 
-        constexpr int stride = 6;
+        const bool split = &area != &mesh;
+        const int stride = split ? 4 : 6;
         const int subdivisions = points.size() == 2 ? 1 : std::clamp(static_cast<int>(std::ceil(std::sqrt(2.0f * size.y))), 8, 48);
-        mesh.vertices.reserve(((points.size() - 1) * subdivisions + 1) * stride);
+        const size_t capacity = (points.size() - 1) * subdivisions + 1;
+        mesh.vertices.reserve(capacity * stride);
+        if (split) area.vertices.reserve(capacity * 2);
         const Rml::ColourbPremultiplied clear(0, 0, 0, 0);
         const float inner = thickness * 0.5f - 0.5f;
         const float outer = thickness * 0.5f + 0.5f;
         const auto sample = [&](Rml::Vector2f p, float dx, float dy) {
             const auto normal = Rml::Vector2f{-dy, dx}.Normalise();
-            mesh.vertices.push_back({p, fill, {}});
-            mesh.vertices.push_back({{p.x, bottom}, clear, {}});
+            area.vertices.push_back({p, fill, {}});
+            area.vertices.push_back({{p.x, bottom}, clear, {}});
             mesh.vertices.push_back({p - normal * outer, clear, {}});
             mesh.vertices.push_back({p - normal * inner, colour, {}});
             mesh.vertices.push_back({p + normal * inner, colour, {}});
@@ -90,19 +97,221 @@ namespace {
         }
 
         // Draw the entire fill before the stroke and its one-pixel antialiasing fringes.
-        const int end = static_cast<int>(mesh.vertices.size());
-        mesh.indices.reserve((end / stride - 1) * 24);
-        const auto strip = [&](int offset) {
-            for (int i = offset; i < end - stride; i += stride) {
-                const int next = i + stride;
-                mesh.indices.insert(mesh.indices.end(), {i, next, next + 1, i, next + 1, i + 1});
+        const auto steps = mesh.vertices.size() / stride - 1;
+        mesh.indices.reserve(steps * (split ? 18 : 24));
+        if (split) area.indices.reserve(steps * 6);
+        const auto strip = [](Rml::Mesh& target, int step, int offset) {
+            const int end = static_cast<int>(target.vertices.size());
+            for (int i = offset; i < end - step; i += step) {
+                const int next = i + step;
+                target.indices.insert(target.indices.end(), {i, next, next + 1, i, next + 1, i + 1});
             }
         };
-        strip(0);
-        strip(2);
-        strip(3);
-        strip(4);
+        strip(area, split ? 2 : stride, 0);
+        for (int i = stride - 4; i < stride - 1; ++i)
+            strip(mesh, stride, i);
     }
+
+    void DrawTo(Rml::RenderManager& manager, const Rml::Geometry& geometry, Rml::Vector2f offset, float width, float x) {
+        if (x <= 0.f) return;
+        if (x >= 1.f) {
+            geometry.Render(offset);
+            return;
+        }
+        const auto edge = manager.GetState().transform * Rml::Vector4f(offset.x + x * width, offset.y, 0.f, 1.f);
+        const auto previous = manager.GetScissorRegion();
+        auto clip = previous.Valid() ? previous : Rml::Rectanglei::FromSize(manager.GetViewport());
+        clip.p1.x = std::clamp(static_cast<int>(std::ceil(edge.x)), clip.Left(), clip.Right());
+        if (clip.Right() <= clip.Left()) return;
+        manager.SetScissorRegion(clip);
+        geometry.Render(offset);
+        if (previous.Valid())
+            manager.SetScissorRegion(previous);
+        else
+            manager.DisableScissorRegion();
+    }
+
+    constexpr float TraceSeconds = 0.60f;
+    constexpr float FillSeconds = 0.22f;
+    constexpr float LightSeconds = 0.26f;
+    constexpr float RankDelay = 0.08f;
+    constexpr float RankSeconds = 0.24f;
+
+    float EaseOut(float t) {
+        const float left = 1.f - std::clamp(t, 0.f, 1.f);
+        return 1.f - left * left * left;
+    }
+
+    class RecapLine final : public RmlMmrGraphLines {
+      public:
+        using RmlMmrGraphLines::RmlMmrGraphLines;
+        float elapsed = -1.f;
+        float lightAt = -1.f;
+
+      protected:
+        Rml::Geometry* SeparateFill() override {
+            return &m_fill;
+        }
+
+        void OnPropertyChange(const Rml::PropertyIdSet& changed) override {
+            // The window crossfade must not retessellate the series every frame.
+            if (elapsed >= 0.f && m_geometry && changed.Contains(Rml::PropertyId::Opacity) && !changed.Contains(Rml::PropertyId::Color) &&
+                GetParentNode()->GetComputedValues().opacity() < 1.f) {
+                Element::OnPropertyChange(changed);
+                return;
+            }
+            RmlMmrGraphLines::OnPropertyChange(changed);
+        }
+
+        void OnRender() override {
+            if (!m_geometry) return;
+            const auto offset = GetAbsoluteOffset(Rml::BoxArea::Content);
+            if (elapsed < 0.f) {
+                if (m_fill) m_fill.Render(offset);
+                m_geometry.Render(offset);
+                return;
+            }
+            auto& manager = *GetRenderManager();
+            const float width = GetBox().GetSize().x;
+            if (m_fill) {
+                DrawTo(manager, m_fill, offset, width, EaseOut((elapsed - TraceSeconds) / FillSeconds));
+                DrawTo(manager, m_geometry, offset, width, elapsed / TraceSeconds);
+                return;
+            }
+            const float edge = EaseOut(elapsed / 0.32f);
+            DrawTo(manager, m_geometry, offset, width, edge);
+            if (lightAt < 0.f || elapsed < lightAt || elapsed >= lightAt + LightSeconds) return;
+            const float pulse = 1.f - (elapsed - lightAt) / LightSeconds;
+            const Rml::Vector2f halo{0.f, pulse * GetBox().GetSize().y};
+            DrawTo(manager, m_geometry, offset - halo, width, edge);
+            DrawTo(manager, m_geometry, offset + halo, width, edge);
+        }
+
+      private:
+        Rml::Geometry m_fill;
+    };
+
+    class RecapPlot final : public Rml::Element {
+      public:
+        using Element::Element;
+
+        void Start(Rml::Element& card, std::span<const RecapGraph::Boundary> boundaries, bool showPromotion) {
+            Reset();
+            if (!UiMotion::Full(GetContext()) || !IsVisible(true) || GetOffsetWidth() <= 0.f || GetOwnerDocument()->IsClassSet("recap-export")) return;
+            m_start = Rml::GetSystemInterface()->GetElapsedTime();
+            const float secondsPerPixel = TraceSeconds / GetOffsetWidth();
+            size_t rule = 0;
+            Rml::Element* cursor = nullptr;
+            for (auto* child = GetFirstChild(); child; child = child->GetNextSibling()) {
+                if (!child->IsVisible()) continue;
+                if (child->IsClassSet("review-mark")) {
+                    Queue(*child, secondsPerPixel * child->GetOffsetLeft());
+                } else if (child->IsClassSet("review-cursor")) {
+                    cursor = child;
+                } else if (child->IsClassSet("review-curve")) {
+                    Track(child, -1.f);
+                } else if (child->IsClassSet("review-threshold") && rule < boundaries.size()) {
+                    const auto& boundary = boundaries[rule++];
+                    const float at = boundary.promotionX ? *boundary.promotionX * TraceSeconds : -1.f;
+                    Track(child->QuerySelector(".review-dash"), at);
+                    if (showPromotion && boundary.newTier && at >= 0.f) m_rankAt = std::max(m_rankAt, at + RankDelay);
+                }
+            }
+            if (cursor) Queue(*cursor, TraceSeconds);
+            if (m_rankAt >= 0.f) {
+                if (auto* icon = card.QuerySelector(".review-rank-icon")) {
+                    m_icon = icon->GetObserverPtr();
+                    SetOpacity(*icon, 0.f);
+                }
+            }
+            GetContext()->RequestNextUpdate(0.0);
+        }
+
+        void Reset() {
+            if (m_start < 0.0) return;
+            for (auto& line : m_lines)
+                if (line) static_cast<RecapLine*>(line.get())->elapsed = -1.f;
+            for (auto& mark : m_marks)
+                if (mark.element) mark.element->RemoveProperty(Rml::PropertyId::Opacity);
+            if (m_icon) {
+                m_icon->RemoveProperty(Rml::PropertyId::Opacity);
+                m_icon->RemoveProperty(Rml::PropertyId::Transform);
+            }
+            m_lines.clear();
+            m_marks.clear();
+            m_icon.reset();
+            m_rankAt = -1.f;
+            m_start = -1.0;
+            m_next = 0;
+            // This hook runs after child styles, so flush their restored values on the next update.
+            if (auto* context = GetContext()) context->RequestNextUpdate(0.0);
+        }
+
+      protected:
+        void OnUpdate() override {
+            if (m_start < 0.0) return;
+            const float elapsed = static_cast<float>(Rml::GetSystemInterface()->GetElapsedTime() - m_start);
+            if (elapsed >= std::max(TraceSeconds + LightSeconds, m_rankAt + RankSeconds) ||
+                !UiMotion::Full(GetContext()) || !IsVisible(true) || GetOwnerDocument()->IsClassSet("recap-export")) {
+                Reset();
+                return;
+            }
+            for (auto& line : m_lines)
+                if (line) static_cast<RecapLine*>(line.get())->elapsed = elapsed;
+            for (size_t i = m_next; i < m_marks.size() && m_marks[i].at <= elapsed; ++i) {
+                auto& mark = m_marks[i];
+                const float t = (elapsed - mark.at) / 0.13f;
+                if (t >= 1.f) {
+                    if (mark.element) mark.element->RemoveProperty(Rml::PropertyId::Opacity);
+                    mark.element.reset();
+                    m_next = i + 1;
+                } else if (mark.element) {
+                    SetOpacity(*mark.element.get(), EaseOut(t));
+                }
+            }
+            if (m_icon && elapsed >= m_rankAt + RankSeconds) {
+                m_icon->RemoveProperty(Rml::PropertyId::Opacity);
+                m_icon->RemoveProperty(Rml::PropertyId::Transform);
+                m_icon.reset();
+            } else if (m_icon && elapsed >= m_rankAt) {
+                const float t = EaseOut((elapsed - m_rankAt) / RankSeconds);
+                SetOpacity(*m_icon.get(), t);
+                m_icon->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Scale2D(std::lerp(0.25f, 1.f, t))}));
+            }
+            GetContext()->RequestNextUpdate(1.0 / 60.0);
+        }
+
+      private:
+        using Observer = Rml::ObserverPtr<Rml::Element>;
+        struct Mark {
+            Observer element;
+            float at;
+        };
+
+        static void SetOpacity(Rml::Element& element, float opacity) {
+            element.SetProperty(Rml::PropertyId::Opacity, Rml::Property(opacity, Rml::Unit::NUMBER));
+        }
+
+        void Queue(Rml::Element& element, float at) {
+            SetOpacity(element, 0.f);
+            m_marks.push_back({element.GetObserverPtr(), at});
+        }
+
+        void Track(Rml::Element* element, float lightAt) {
+            if (auto* line = dynamic_cast<RecapLine*>(element)) {
+                line->elapsed = 0.f;
+                line->lightAt = lightAt;
+                m_lines.push_back(line->GetObserverPtr());
+            }
+        }
+
+        double m_start = -1.0;
+        float m_rankAt = -1.f;
+        size_t m_next = 0;
+        Observer m_icon;
+        std::vector<Observer> m_lines;
+        std::vector<Mark> m_marks;
+    };
 
     class ShortRank final : public Rml::Element {
       public:
@@ -228,10 +437,22 @@ namespace {
     };
 } // namespace
 
+void StartRecapPlotMotion(Rml::Element& card, std::span<const RecapGraph::Boundary> boundaries, bool showPromotion) {
+    if (auto* plot = dynamic_cast<RecapPlot*>(card.GetElementById("recap-plot")))
+        plot->Start(card, boundaries, showPromotion);
+}
+
+void ResetRecapPlotMotion(Rml::Element& card) {
+    if (auto* plot = dynamic_cast<RecapPlot*>(card.GetElementById("recap-plot")))
+        plot->Reset();
+}
+
 Rml::ElementPtr RmlMmrGraphLineInstancer::InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) {
     if (tag == "mmrgraphupgradelabel") return Rml::ElementPtr(new UpgradeLabel(tag, m_upgradeLayoutDirty));
     if (attributes.find("plot") != attributes.end()) return Rml::ElementPtr(new GraphPlot(tag, m_upgradeLayoutDirty));
     if (attributes.find("short-rank") != attributes.end()) return Rml::ElementPtr(new ShortRank(tag));
+    if (attributes.find("recap-plot") != attributes.end()) return Rml::ElementPtr(new RecapPlot(tag));
+    if (attributes.find("recap-line") != attributes.end()) return Rml::ElementPtr(new RecapLine(tag));
     return Rml::ElementInstancerGeneric<RmlMmrGraphLines>::InstanceElement(parent, tag, attributes);
 }
 
@@ -245,17 +466,7 @@ void RmlMmrGraphLines::OnRender() {
         const auto* plot = dynamic_cast<GraphPlot*>(GetParentNode()->GetParentNode());
         if (plot && plot->TailProgress() < 1.0f) {
             const float x = std::lerp(m_points[m_points.size() - 2].x, 1.0f, plot->TailProgress());
-            auto* manager = GetRenderManager();
-            const auto edge = manager->GetState().transform * Rml::Vector4f(offset.x + x * GetBox().GetSize().x, offset.y, 0.0f, 1.0f);
-            const auto previous = manager->GetScissorRegion();
-            auto clip = previous.Valid() ? previous : Rml::Rectanglei::FromSize(manager->GetViewport());
-            clip.p1.x = std::clamp(static_cast<int>(std::ceil(edge.x)), clip.Left(), clip.Right());
-            manager->SetScissorRegion(clip);
-            m_geometry.Render(offset);
-            if (previous.Valid())
-                manager->SetScissorRegion(previous);
-            else
-                manager->DisableScissorRegion();
+            DrawTo(*GetRenderManager(), m_geometry, offset, GetBox().GetSize().x, x);
             return;
         }
     }
@@ -310,6 +521,8 @@ void RmlMmrGraphLines::ParsePoints() {
 
 void RmlMmrGraphLines::RebuildGeometry() {
     m_geometry = {};
+    auto* fill = SeparateFill();
+    if (fill) *fill = {};
     if (!GetRenderManager()) return;
 
     const Rml::Vector2f size = GetBox().GetSize();
@@ -341,7 +554,13 @@ void RmlMmrGraphLines::RebuildGeometry() {
 
     Rml::Mesh mesh;
     if (fillTo > 0.0f && std::isfinite(fillTo)) {
-        AddRatingCurve(mesh, m_points, size, fillTo * size.y, thickness, colour, fillColour);
+        if (fill) {
+            Rml::Mesh area;
+            AddRatingCurve(mesh, area, m_points, size, fillTo * size.y, thickness, colour, fillColour);
+            *fill = GetRenderManager()->MakeGeometry(std::move(area));
+        } else {
+            AddRatingCurve(mesh, mesh, m_points, size, fillTo * size.y, thickness, colour, fillColour);
+        }
     } else {
         mesh.vertices.reserve((m_points.size() - 1) * 4);
         mesh.indices.reserve((m_points.size() - 1) * 6);
