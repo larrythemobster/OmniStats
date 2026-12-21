@@ -271,6 +271,17 @@ namespace {
         ASSERT_NE(card, nullptr);
         EXPECT_NE(card->GetInnerRML().find("DFH Stadium"), std::string::npos);
         EXPECT_NE(card->GetInnerRML().find("Kestrel"), std::string::npos);
+        if (std::getenv("OMNISTATS_CAPTURE_DIR")) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int frame = 0; frame < 20 && controller->ShouldRender(); ++frame) {
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+                Capture(("recap-enter-" + std::to_string(ms.count()) + ".png").c_str());
+            }
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                controller->Render();
+                return !controller->ShouldRender();
+            }));
+        }
         Capture("recap-wide.png");
 
         ASSERT_NO_FATAL_FAILURE(Press(".recap-point-hit[data-game='4'][data-action='recap-select-game']"));

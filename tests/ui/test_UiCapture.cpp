@@ -1276,7 +1276,7 @@ TEST(UiCapture, EmitInsightsSessionsScreenshot) {
     auto* tab = find("[data-tab='sessions'][data-action='insights-tab']");
     ASSERT_NE(tab, nullptr);
     tab->DispatchEvent("click", {});
-    ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-session-index='2'] .session-mmr-value") != nullptr; }));
+    ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-session-index='2'] .session-mmr-value") && !controller.ShouldRender(); }));
     auto* native = find("[data-session-index='0'] .session-mmr-value");
     auto* mixed = find("[data-session-index='1'] .session-mmr-value");
     auto* legacy = find("[data-session-index='2'] .session-mmr-value");

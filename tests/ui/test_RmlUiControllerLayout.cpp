@@ -842,7 +842,9 @@ TEST_F(RmlUiControllerStateTest, QuickSetupLandingKeepsCardsGrabbableAndReturnsT
         ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster(), ui.Point(lobby(), 0.75f)));
         ASSERT_NE(roster(), nullptr);
         EXPECT_GT(roster()->GetAbsoluteTop(), lobby()->GetAbsoluteTop());
-        const auto* animation = roster()->GetComputedValues().animation();
+        auto* face = roster()->QuerySelector(".layout-face");
+        ASSERT_NE(face, nullptr);
+        const auto* animation = face->GetComputedValues().animation();
         EXPECT_EQ(animation && !animation->empty(), motion);
         ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster(), ui.Point(lobby(), 0.25f)));
         ASSERT_NE(roster(), nullptr);
@@ -852,7 +854,9 @@ TEST_F(RmlUiControllerStateTest, QuickSetupLandingKeepsCardsGrabbableAndReturnsT
             return !ui.controller.ShouldRender();
         }));
         EXPECT_TRUE(roster()->IsVisible(true));
-        EXPECT_FLOAT_EQ(roster()->GetFirstChild()->GetComputedValues().opacity(), 1.0f);
+        auto* label = roster()->QuerySelector(".layout-face > span");
+        ASSERT_NE(label, nullptr);
+        EXPECT_FLOAT_EQ(label->GetComputedValues().opacity(), 1.0f);
     }
 }
 
