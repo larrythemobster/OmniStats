@@ -276,8 +276,12 @@ namespace OverlayLayout {
         }
         for (const auto& c : layout.containers) {
             if (std::find(c.widgets.begin(), c.widgets.end(), widget) != c.widgets.end()) {
-                auto vis = c.visibility;
-                Sanitize(vis);
+                auto vis = SanitizedCopy(c.visibility);
+                // Before per-card rules, the tracker stayed on during matches without Tab.
+                if (widget == DashboardLayout::WidgetId::DemoTracker && vis.mode == Visibility::KeyHeld) {
+                    vis.mode = Visibility::AlwaysInMatch;
+                    vis.alsoWhileKeyHeld = false;
+                }
                 return vis;
             }
         }

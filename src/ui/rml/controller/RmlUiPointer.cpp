@@ -76,7 +76,7 @@ namespace {
         auto target = std::ranges::find(panels, Attribute(drop->card, "data-container"), &OverlayLayout::ContainerConfig::id);
         if (target == panels.end() || target == panel) return;
         for (auto id : panel->widgets)
-            layout.widgetVisibility.try_emplace(id, panel->visibility);
+            layout.widgetVisibility.try_emplace(id, OverlayLayout::GetWidgetVisibility(layout, id));
         target->widgets.insert(before ? target->widgets.begin() : target->widgets.end(), panel->widgets.begin(), panel->widgets.end());
         target->SetPosition(drop->x, drop->y);
         target->w = 0;
@@ -770,7 +770,7 @@ void RmlUiController::LayoutDrag::HandleMouseUp(Rml::Event& event) {
                     if (it->id != sourceId) continue;
                     const auto widgetIt = std::find(it->widgets.begin(), it->widgets.end(), widget);
                     if (widgetIt != it->widgets.end()) {
-                        c.overlay_layout.widgetVisibility.try_emplace(widget, it->visibility);
+                        c.overlay_layout.widgetVisibility.try_emplace(widget, OverlayLayout::GetWidgetVisibility(c.overlay_layout, widget));
                         it->SetPosition(m_drag.element->GetAbsoluteLeft(), m_drag.element->GetAbsoluteTop());
                         it->widgets.erase(widgetIt);
                         removed = true;

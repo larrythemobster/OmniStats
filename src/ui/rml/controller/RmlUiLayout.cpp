@@ -236,11 +236,6 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
         if (state.editMode || settingsOpen) return true;
 
         const auto vis = OverlayLayout::GetWidgetVisibility(m_config.overlay_layout, widget);
-        if (widget == Id::DemoTracker) {
-            if (state.inReplay && (vis.hideDuringReplay || container.visibility.hideDuringReplay)) return false;
-            if (vis.mode == OverlayLayout::Visibility::KeyHeld || container.visibility.mode == OverlayLayout::Visibility::KeyHeld)
-                return state.inMatch;
-        }
         return (widget != Id::LiveMatchStats || expanded) && OverlayLayout::IsVisibilityActive(vis, state, nowMs);
     };
 

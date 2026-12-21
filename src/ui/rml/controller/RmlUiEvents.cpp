@@ -144,7 +144,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             auto& layout = c.overlay_layout;
             auto source = std::ranges::find(layout.containers, id, &OverlayLayout::ContainerConfig::id);
             if (source == layout.containers.end() || source->widgets.size() < 2) return;
-            layout.widgetVisibility.try_emplace(widget, source->visibility);
+            layout.widgetVisibility.try_emplace(widget, OverlayLayout::GetWidgetVisibility(layout, widget));
             std::erase(source->widgets, widget);
             source->SetPosition(x, y);
             OverlayLayout::ContainerConfig panel;

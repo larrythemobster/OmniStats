@@ -860,6 +860,58 @@ TEST_F(RmlUiControllerStateTest, HistoryTeamStatsDoNotTreatMissingShotsAsZero) {
     expectRow("Shooting %", "50%", "--");
 }
 
+TEST_F(RmlUiControllerStateTest, DemoTrackerHonorsItsOwnRuleInMainMenuAndMatches) {
+    using Id = DashboardLayout::WidgetId;
+    using Visibility = OverlayLayout::Visibility;
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    ConfigData config = Config::Read();
+    config.overlay_layout = OverlayLayout::DefaultOverlayLayout();
+    config.second_monitor_mode = false;
+    config.show_demo_tracker_overlay = true;
+    config.show_streaks_stats = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    const auto check = [&](bool tab, bool visible) {
+        state->SetOverlayVisible(tab);
+        controller.Update(config, true);
+        controller.Render();
+        auto* tracker = OverlayRoot(controller)->QuerySelector("[data-live-widget='demos']");
+        auto* streaks = OverlayRoot(controller)->QuerySelector("[data-live-widget='streaks']");
+        ASSERT_NE(tracker, nullptr);
+        ASSERT_NE(streaks, nullptr);
+        EXPECT_EQ(tracker->IsVisible(true), visible);
+        EXPECT_EQ(streaks->IsVisible(true), tab);
+    };
+    check(false, true);
+    if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
+        std::filesystem::create_directories(dir);
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1280, 800, 0.0f,
+                                                            (std::filesystem::path(dir) / "demo-tracker-menu.png").wstring(), error))
+            << error;
+    }
+    check(true, true);
+    check(false, true);
+
+    auto& rule = config.overlay_layout.widgetVisibility[Id::DemoTracker];
+    rule.mode = Visibility::KeyHeld;
+    check(false, false);
+    check(true, true);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = true; });
+    check(false, false);
+    check(true, true);
+    rule.mode = Visibility::Always;
+    rule.hideDuringReplay = true;
+    check(false, true);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inGoalReplay = true; });
+    check(false, false);
+    check(true, false);
+    rule.hideDuringReplay = false;
+    check(true, true);
+}
+
 TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabAndHonorsReplayHide) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
