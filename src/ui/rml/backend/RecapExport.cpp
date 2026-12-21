@@ -2,6 +2,8 @@
 
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/backend/RmlRenderInterfaceD3D11.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
+#include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -119,6 +121,8 @@ namespace {
         const D3D_FEATURE_LEVEL feature = device->GetFeatureLevel();
         const int maxHeight = feature >= D3D_FEATURE_LEVEL_11_0 ? D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION : 8192;
         ExportLayout layout{context, insights};
+        UiMotion::Finish(insights);
+        ResetRecapPlotMotion(*card);
         layout.Apply(maxHeight);
         const auto origin = card->GetAbsoluteOffset(Rml::BoxArea::Border);
         const auto size = card->GetBox().GetSize(Rml::BoxArea::Border);

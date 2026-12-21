@@ -62,6 +62,15 @@ namespace {
         return label;
     }
 
+    void ComparisonBars(RecapCompareRow& row, int current, int previous, bool percentage = false) {
+        const double scale = percentage ? 100.0 : std::max({1.0, std::abs(double(current)), std::abs(double(previous))});
+        const double factor = (row.diverging ? 50.0 : 100.0) / scale;
+        row.current_width = std::format("{:.2f}%", std::abs(double(current)) * factor);
+        row.previous_width = std::format("{:.2f}%", std::abs(double(previous)) * factor);
+        row.current_negative = current < 0;
+        row.previous_negative = previous < 0;
+    }
+
     int Tone(int value) {
         return value > 0 ? 1 : value < 0 ? -1
                                          : 0;
@@ -238,6 +247,11 @@ bool InsightsView::Create(Rml::Context* context) {
         crow.RegisterMember("previous_unknown", &RecapCompareRow::previous_unknown);
         crow.RegisterMember("current_coverage", &RecapCompareRow::current_coverage);
         crow.RegisterMember("previous_coverage", &RecapCompareRow::previous_coverage);
+        crow.RegisterMember("current_width", &RecapCompareRow::current_width);
+        crow.RegisterMember("previous_width", &RecapCompareRow::previous_width);
+        crow.RegisterMember("diverging", &RecapCompareRow::diverging);
+        crow.RegisterMember("current_negative", &RecapCompareRow::current_negative);
+        crow.RegisterMember("previous_negative", &RecapCompareRow::previous_negative);
     }
     constructor.RegisterArray<std::vector<RecapCompareRow>>();
     if (auto prow = constructor.RegisterStruct<PlaystyleRecentRow>()) {
@@ -317,6 +331,11 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("recap_losses", &m_recapLosses);
     constructor.Bind("recap_rate", &m_recapRate);
     constructor.Bind("recap_mmr", &m_recapMmr);
+    constructor.Bind("recap_counting", &m_recapCounting);
+    constructor.Bind("recap_count_wins", &m_countWins);
+    constructor.Bind("recap_count_losses", &m_countLosses);
+    constructor.Bind("recap_count_rate", &m_countRate);
+    constructor.Bind("recap_count_mmr", &m_countMmr);
     constructor.Bind("recap_mmr_label", &m_recapMmrLabel);
     constructor.Bind("recap_mmr_tooltip", &m_recapMmrTooltip);
     constructor.Bind("recap_mmr_tone", &m_recapMmrTone);
@@ -471,6 +490,7 @@ void InsightsView::Reset() {
     m_selectedSessionIndex = 0;
     m_sessionsVisibleLimit = kSessionsPageSize;
     m_recapComparing = false;
+    m_recapCounting = false;
     m_trendPlaylistFilter = "All";
     m_trendPlaylists = {
         {"All", "All"},
@@ -589,13 +609,14 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
         const auto change = totals.mmrChangeByPlaylist.find("casual");
         const bool known = change != totals.mmrChangeByPlaylist.end();
         m_recapMmr = known ? PlaylistChange(totals, "casual", change->second) : "--";
-        m_recapMmrTone = known ? Tone(change->second) : 0;
+        m_recapNet = known ? change->second : 0;
     } else {
         m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
         m_recapMmrLabel = recap.gamemodes.size() > 1 ? "Ranked MMR change" : "MMR change";
         if (const auto coverage = MmrCoverage(recap); !coverage.empty()) m_recapMmrLabel += " · " + coverage;
-        m_recapMmrTone = unknownMmr ? 0 : Tone(mmr);
+        m_recapNet = unknownMmr ? 0 : mmr;
     }
+    m_recapMmrTone = Tone(m_recapNet);
     m_recapMmrTooltip = m_recapMmr != "--" && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
     m_recapHasGames = games > 0;
     const auto stat = [&](const char* label, const char* field, int value) {
@@ -662,6 +683,35 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
                              "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games",
                              "recap_has_telemetry", "recap_telemetry_sample", "recap_bpm", "recap_supersonic", "recap_hits"})
         Dirty(name);
+}
+
+void InsightsView::SetRecapProgress(double progress) {
+    const bool counting = progress < 1.0 && m_recapHasGames;
+    if (m_recapCounting != counting) {
+        m_recapCounting = counting;
+        Dirty("recap_counting");
+    }
+    if (!counting) return;
+
+    const auto& totals = m_displayedRecap.totals;
+    const auto update = [this](int& value, int next, const char* name) {
+        if (value == next) return;
+        value = next;
+        Dirty(name);
+    };
+    const auto count = [progress](double target) { return static_cast<int>(std::lround(target * progress)); };
+    update(m_countWins, count(totals.wins), "recap_count_wins");
+    update(m_countLosses, count(totals.losses), "recap_count_losses");
+    update(m_countRate, count(100.0 * totals.wins / m_displayedRecap.Games()), "recap_count_rate");
+
+    auto mmr = m_recapNet ? SignedNumber(count(m_recapNet)) : m_recapMmr;
+    // A partial casual rating includes its confirmation count in the value.
+    if (const auto suffix = m_recapMmr.find(' '); m_recapNet && suffix != Rml::String::npos)
+        mmr.append(m_recapMmr, suffix);
+    if (m_countMmr != mmr) {
+        m_countMmr = std::move(mmr);
+        Dirty("recap_count_mmr");
+    }
 }
 
 void InsightsView::SetLiveAndEndedSession(const SessionRecap& liveRecap, const SessionRecap& endedRecap, bool preferEnded) {
@@ -1050,6 +1100,7 @@ void InsightsView::RebuildComparison() {
                 !aKnown,
                 !bKnown,
             });
+            if (known) ComparisonBars(m_recapCompareRows.back(), a, b, *suffix == '%');
         };
         compare("Games", curGames, prevGames, true, true);
         compare("Wins", cur.totals.wins, prev.totals.wins, true, true);
@@ -1064,7 +1115,9 @@ void InsightsView::RebuildComparison() {
             .tone = Tone(mmrDelta),
             .current_coverage = MmrCoverage(cur),
             .previous_coverage = MmrCoverage(prev),
+            .diverging = comparable,
         });
+        if (comparable) ComparisonBars(m_recapCompareRows.back(), cur.NetMmrChange(), prev.NetMmrChange());
         compare("Goals", cur.totals.goals, prev.totals.goals, cur.HasKnownOrdinary("goals"), prev.HasKnownOrdinary("goals"));
         compare("Saves", cur.totals.saves, prev.totals.saves, cur.HasKnownOrdinary("saves"), prev.HasKnownOrdinary("saves"));
     }

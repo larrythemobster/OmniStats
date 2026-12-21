@@ -109,6 +109,8 @@ struct RecapCompareRow {
     bool previous_unknown = false;
     Rml::String current_coverage;
     Rml::String previous_coverage;
+    Rml::String current_width, previous_width;
+    bool diverging = false, current_negative = false, previous_negative = false;
 };
 
 struct PlaystyleRecentRow {
@@ -174,6 +176,7 @@ class InsightsView {
 
     // `currentSession` is false for a recap captured when a session ended.
     void SetRecap(const SessionRecap& recap, bool currentSession);
+    void SetRecapProgress(double progress);
     void SetLiveAndEndedSession(const SessionRecap& liveRecap, const SessionRecap& endedRecap, bool preferEnded);
     // Full match history for `primaryId`. An empty id means the local account
     // is not known yet.
@@ -286,6 +289,10 @@ class InsightsView {
     Rml::String m_recapGames;
     RecapReview m_review;
     int m_recapMmrTone = 0;
+    int m_recapNet = 0;
+    bool m_recapCounting = false;
+    int m_countWins = 0, m_countLosses = 0, m_countRate = 0;
+    Rml::String m_countMmr;
     bool m_recapHasGames = false;
     std::vector<RecapStatRow> m_recapStats;
     std::vector<RecapModeRow> m_recapModes;
