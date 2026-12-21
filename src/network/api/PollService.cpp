@@ -124,13 +124,7 @@ struct PollService::State {
             job = *vote;
         }
         nlohmann::json body{{"install", install}, {"poll_id", job.first}};
-        const auto poll = [&]() -> std::optional<Poll> {
-            std::lock_guard lock(mutex);
-            for (const auto& p : pending)
-                if (p.id == job.first) return p;
-            return std::nullopt;
-        }();
-        if (poll && poll->kind == Poll::Kind::Scale)
+        if (job.second.scale != 0)
             body["scale"] = job.second.scale;
         else
             body["choices"] = job.second.choices;

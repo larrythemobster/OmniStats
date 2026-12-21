@@ -155,6 +155,32 @@ TEST(PollService, ShowsEachPollOnceEvenWhenTheServerStillReturnsIt) {
     EXPECT_FALSE(restarted.Next());
 }
 
+TEST(PollService, ScaleVoteSurvivesRefreshAfterBeingMarkedSeen) {
+    RestoreConfig restore;
+    FakeServer server;
+    auto scale = SinglePoll("rating");
+    scale["kind"] = "scale";
+    scale["options"] = nlohmann::json::array();
+    scale["scale"] = {{"min_label", "Bad"}, {"max_label", "Great"}};
+    server.pending["polls"] = nlohmann::json::array({scale});
+    PollService polls(nullptr);
+    polls.SetClockForTesting([] { return kNow; });
+    polls.TickForTesting(kNow);
+    const auto displayed = polls.Next();
+    ASSERT_TRUE(displayed);
+    polls.MarkSeen(displayed->id);
+    server.pending["polls"].clear();
+    polls.Refresh();
+    polls.TickForTesting(kNow + 1);
+    polls.Vote(displayed->id, {.scale = 4, .comment = "Helpful"});
+    polls.TickForTesting(kNow + 2);
+    ASSERT_EQ(server.requests.back().op, OmniNet::Op::PollVote);
+    const auto body = nlohmann::json::parse(server.requests.back().payload);
+    EXPECT_EQ(body.at("scale"), 4);
+    EXPECT_EQ(body.at("poll_id"), "rating");
+    EXPECT_FALSE(body.contains("choices"));
+}
+
 TEST(PollService, VoteOutcomesCoverResultsConflictsClosedPollsAndNetworkErrors) {
     RestoreConfig restore;
     FakeServer server;

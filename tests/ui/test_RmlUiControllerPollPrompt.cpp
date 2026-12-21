@@ -124,6 +124,7 @@ TEST_F(RmlUiControllerStateTest, PollPromptShowsOnceVotesAndShowsResults) {
         ASSERT_NE(find(h, "[data-poll-id='next-pro']"), nullptr);
         EXPECT_EQ(Config::Read().seen_poll_ids, "next-pro") << "a displayed poll counts as seen right away";
         EXPECT_TRUE(find(h, "[data-action='poll-vote']")->HasAttribute("disabled"));
+        if (std::getenv("OMNISTATS_CAPTURE_DIR")) h.Capture("poll-open.png");
 
         Click(*h.controller, find(h, "[data-action='poll-choice'][data-value='weekly']"));
         EXPECT_FALSE(find(h, "[data-action='poll-vote']")->HasAttribute("disabled"));
