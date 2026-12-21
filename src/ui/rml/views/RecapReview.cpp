@@ -99,6 +99,7 @@ void RecapReview::Bind(Rml::DataModelConstructor& c) {
     c.Bind("review_start_y", &m_startY);
     c.Bind("review_threshold", &m_threshold);
     c.Bind("review_active", &m_active);
+    c.BindFunc("review_pin", [this](Rml::Variant& value) { value = m_pinned ? m_selected : -1; });
     c.Bind("review_prev", &m_prev);
     c.Bind("review_next", &m_next);
     c.Bind("review_game", &m_game);
@@ -113,6 +114,7 @@ void RecapReview::Dirty(const char* name) {
 void RecapReview::ResetSelection() {
     m_selected = m_active = m_playlist = -1;
     m_pinned = false;
+    Dirty("review_pin");
     m_rows.reset();
     m_points.clear();
     m_playlists.clear();
@@ -202,6 +204,7 @@ bool RecapReview::Refresh(std::shared_ptr<const Rows> rows, bool loading, bool f
         m_playlistByGame.push_back(it->index);
     }
     m_selected = selected;
+    Dirty("review_pin");
     m_active = -1;
     m_playlist = m_playlistByGame[selected];
     Dirty("review_available");
@@ -340,6 +343,7 @@ bool RecapReview::Select(int index) {
     if (index < 0 || index >= Count()) return false;
     m_pinned = true;
     m_selected = index;
+    Dirty("review_pin");
     ShowGame(index);
     return true;
 }

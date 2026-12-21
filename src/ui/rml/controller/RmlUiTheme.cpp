@@ -517,6 +517,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".tab-button", "color", muted);
     rule(".tab-button:hover, .tab-button.active", "color", text);
     rule(".tab-button.active", "border-bottom-color", accentBright);
+    rule(".tab-ink", "background-color", accentBright);
     rule(".tab-button.pill", "border-color", line);
     rule(".tab-button.pill.active", "border-color", accentBright);
     rule(".tab-button.pill.active", "background-color", accentDark);
@@ -540,7 +541,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".review-dot", "border-color", CssColor(plotBg));
     rule(".review-dot.won", "background-color", chartWin);
     rule(".review-dot.lost", "background-color", chartLoss);
-    rule(".review-mark.current .review-dot, .review-mark.current .review-missing", "border-color", text);
+    rule(".review-mark.current .review-dot, .review-mark.pinned .review-dot, .review-mark.current .review-missing, .review-halo", "border-color", text);
     rule(".review-mark.current .review-tick", "color", text);
     rule(".review-origin", "background-color", CssColor(plotBg));
     rule(".review-origin", "border-color", chartLine);

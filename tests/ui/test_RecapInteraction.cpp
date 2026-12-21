@@ -2,6 +2,7 @@
 #include "../database/TempDirectory.hpp"
 #include "core/state/SessionAggregate.hpp"
 #include "ui/rml/backend/RecapExport.hpp"
+#include <RmlUi/Core/Animation.h>
 
 #include <span>
 #include <string_view>
@@ -194,6 +195,64 @@ namespace {
                 << error;
         }
     };
+
+    TEST_F(RecapInteractionTest, RapidNavigationKeepsThePinThroughHoverAndSettles) {
+        ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f));
+        auto* context = RmlContext(*controller);
+        const auto settle = [&] {
+            return WaitForTestCondition([&] {
+                controller->Render();
+                return !controller->ShouldRender();
+            });
+        };
+        for (bool motion : {true, false}) {
+            SCOPED_TRACE(motion);
+            context->ActivateTheme("motion", motion);
+            ASSERT_TRUE(settle());
+            ASSERT_NO_FATAL_FAILURE(Press(".view-tabs [data-tab='sessions']"));
+            EXPECT_EQ(InsightsModel(*controller).CurrentTab(), InsightsView::Tab::Sessions);
+            ASSERT_NO_FATAL_FAILURE(Press(".view-tabs [data-tab='recap']"));
+            ASSERT_EQ(InsightsModel(*controller).CurrentTab(), InsightsView::Tab::Recap);
+            ASSERT_TRUE(settle());
+            auto* ink = doc->QuerySelector(".view-tabs .active .tab-ink");
+            ASSERT_NE(ink, nullptr);
+            EXPECT_EQ(ink->IsVisible(true), motion);
+            if (motion) EXPECT_FLOAT_EQ(ink->GetComputedValues().opacity(), 1.f);
+
+            Arrow(VK_HOME);
+            controller->Render();
+            Arrow(VK_RIGHT);
+            controller->Render();
+            ASSERT_NO_FATAL_FAILURE(Press(".recap-point-hit[data-game='4']"));
+            auto* pin = doc->QuerySelector(".review-mark.pinned");
+            ASSERT_NE(pin, nullptr);
+            EXPECT_EQ(pin->QuerySelector(".review-tick")->GetInnerRML(), "5");
+            auto* halo = pin->QuerySelector(".review-halo");
+            ASSERT_NE(halo, nullptr);
+            const auto* animation = halo->GetComputedValues().animation();
+            EXPECT_EQ(animation && !animation->empty(), motion);
+            ASSERT_NO_FATAL_FAILURE(MoveTo(".recap-point-hit[data-game='6']"));
+            EXPECT_EQ(doc->GetElementById("recap-game-title")->GetInnerRML(), "Game 7");
+            EXPECT_EQ(doc->QuerySelector(".review-mark.pinned"), pin);
+            context->ProcessMouseMove(1, 1, 0);
+            ASSERT_TRUE(settle());
+            EXPECT_EQ(doc->GetElementById("recap-game-title")->GetInnerRML(), "Game 5");
+            EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), 0.f);
+            if (motion) Capture("recap-pin-settled.png");
+            Arrow(VK_RIGHT);
+            controller->Render();
+            EXPECT_EQ(doc->GetElementById("recap-game-title")->GetInnerRML(), "Game 6");
+            if (motion && std::getenv("OMNISTATS_CAPTURE_DIR")) {
+                const auto start = std::chrono::steady_clock::now();
+                for (int frame = 0; frame < 20; ++frame) {
+                    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+                    Capture(("recap-pin-frame-" + std::to_string(ms.count()) + ".png").c_str());
+                    if (!controller->ShouldRender()) break;
+                }
+            }
+            ASSERT_TRUE(settle());
+        }
+    }
 
     TEST_F(RecapInteractionTest, LiveRecapLoadsUnarchivedMatchesFromDisk) {
         ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f, true));

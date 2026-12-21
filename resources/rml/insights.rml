@@ -27,13 +27,13 @@
                 <button class="ghost compact" data-action="insights-close">Close</button>
             </div>
             <div class="view-tabs row">
-                <button class="tab-button" data-action="insights-tab" data-tab="recap" data-class-active="tab == 'recap'">Recap</button>
-                <button class="tab-button" data-action="insights-tab" data-tab="sessions" data-class-active="tab == 'sessions'">Sessions</button>
-                <button class="tab-button" data-action="insights-tab" data-tab="people" data-class-active="tab == 'people'">People</button>
-                <button class="tab-button" data-action="insights-tab" data-tab="trends" data-class-active="tab == 'trends'">Trends</button>
-                <button class="tab-button" data-action="insights-tab" data-tab="playstyle" data-class-active="tab == 'playstyle'">Playstyle</button>
-                <button class="tab-button" data-action="insights-tab" data-tab="season" data-class-active="tab == 'season'">Season</button>
-                <button class="tab-button" data-if="pro_mode != 'hidden'" data-action="insights-tab" data-tab="coach" data-class-active="tab == 'coach'">Coach <span class="pro-badge">PRO</span></button>
+                <button class="tab-button" data-action="insights-tab" data-tab="recap" data-class-active="tab == 'recap'">Recap<span class="tab-ink"/></button>
+                <button class="tab-button" data-action="insights-tab" data-tab="sessions" data-class-active="tab == 'sessions'">Sessions<span class="tab-ink"/></button>
+                <button class="tab-button" data-action="insights-tab" data-tab="people" data-class-active="tab == 'people'">People<span class="tab-ink"/></button>
+                <button class="tab-button" data-action="insights-tab" data-tab="trends" data-class-active="tab == 'trends'">Trends<span class="tab-ink"/></button>
+                <button class="tab-button" data-action="insights-tab" data-tab="playstyle" data-class-active="tab == 'playstyle'">Playstyle<span class="tab-ink"/></button>
+                <button class="tab-button" data-action="insights-tab" data-tab="season" data-class-active="tab == 'season'">Season<span class="tab-ink"/></button>
+                <button class="tab-button" data-if="pro_mode != 'hidden'" data-action="insights-tab" data-tab="coach" data-class-active="tab == 'coach'">Coach <span class="pro-badge">PRO</span><span class="tab-ink"/></button>
             </div>
 
             <div class="view-body review-body" data-if="tab == 'recap'">
@@ -85,7 +85,8 @@
                                         <div class="review-cursor" data-if="review_game.callout != ''" data-style-left="review_game.cursor_x">
                                             <div class="review-callout" data-if="review_game.callout != ''" data-class-last="review_game.right" data-style-top="review_game.cursor_y">{{review_game.callout}}</div>
                                         </div>
-                                        <div data-for="point : review_points" data-attr-class="'review-mark'" data-style-left="point.x" data-class-current="point.index == review_active">
+                                        <div data-for="point : review_points" data-attr-class="'review-mark'" data-style-left="point.x" data-class-current="point.index == review_active" data-class-pinned="point.index == review_pin">
+                                            <div class="review-halo" data-if="point.rated" data-style-top="point.y"></div>
                                             <div class="review-dot" data-if="point.rated" data-style-top="point.y" data-class-won="point.win" data-class-lost="!point.win" data-class-estimated="point.estimated"></div>
                                             <div class="review-missing" data-if="!point.rated" data-class-win="point.win" data-class-loss="!point.win">{{point.win ? 'W' : 'L'}}</div>
                                             <div class="review-tick" data-if="point.tick || point.index == review_active">{{point.index + 1}}</div>

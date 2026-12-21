@@ -1641,6 +1641,8 @@ body.view-document { pointer-events: none; }
 }
 .tab-button:hover { color: #eef1f5; background-color: transparent; }
 .tab-button.active { color: #eef1f5; border-bottom-color: #eef1f5; }
+.view-tabs .tab-button { position: relative; }
+.tab-ink { display: none; position: absolute; left: 0; bottom: -2dp; width: 100%; height: 2dp; pointer-events: none; }
 .tab-button.pill { border: 1dp #eef1f51f; border-radius: 14dp; min-height: 28dp; line-height: 26dp; padding: 0 12dp; }
 .tab-button.pill.active { border-color: #eef1f5; background-color: #eef1f50f; }
 @media (max-width: 720dp) {
@@ -1778,6 +1780,8 @@ body.view-document { pointer-events: none; }
 .review-missing { margin-top: -21dp; font-weight: 700; }
 .review-mark.current .review-missing { width: 23dp; height: 23dp; line-height: 21dp; margin: -27dp 0 0 -12dp; border: 1dp #eef1f5; border-radius: 5dp; }
 .review-mark.current .review-tick { font-weight: 700; color: #eef1f5; }
+.review-halo { position: absolute; left: 0; width: 24dp; height: 24dp; margin: -12dp 0 0 -12dp; border: 1dp #eef1f5; border-radius: 12dp; opacity: 0; pointer-events: none; }
+body.recap-export .review-halo { display: none; }
 .review-no-ratings { position: absolute; width: 100%; top: 42%; text-align: center; color: #a6b3bf; }
 .recap-point-hit { position: absolute; top: -16dp; bottom: -32dp; cursor: pointer; pointer-events: auto; z-index: 4; }
 .review-caption { min-height: 18dp; gap: 6dp; }
@@ -2575,7 +2579,25 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     from { opacity: 0.55; transform: translateY(-3dp); }
     to { opacity: 1; transform: translateY(0dp); }
 }
+@keyframes pin-match {
+    from { opacity: 0.85; transform: scale(0.8); }
+    to { opacity: 0; transform: scale(1.55); }
+}
+@keyframes toast-arrive {
+    from { opacity: 0.65; transform: translateY(7dp); }
+    to { opacity: 1; transform: translateY(0dp); }
+}
 @media (theme: motion) {
+    #app .view-tabs .tab-button.active { border-bottom-color: transparent; }
+    .tab-ink { display: block; opacity: 0; transform: scaleX(0.18); transition: opacity 0.09s cubic-out, transform 0.16s cubic-out; }
+    .tab-button.active .tab-ink { opacity: 1; transform: scaleX(1); }
+    .view-tabs .tab-button { transition: color 0.10s cubic-out; }
+    .history-toolbar .tab-button, .tab-button.pill { transition: color 0.10s cubic-out, border-color 0.12s cubic-out, background-color 0.10s cubic-out; }
+    .review-mark.pinned .review-halo { animation: 0.21s cubic-out pin-match; }
+    .review-step, .recap-stepper button { transition: background-color 0.09s cubic-out, opacity 0.10s cubic-out; }
+    .settings-destination .destination-arrow { transform: translateX(0dp); transition: transform 0.13s cubic-out; pointer-events: none; }
+    .settings-destination:hover .destination-arrow, .settings-destination:focus .destination-arrow { transform: translateX(3dp); }
+    .toast { animation: 0.16s cubic-out toast-arrive; }
     .layout-block.landed { animation: 0.22s cubic-out card-land; }
     .layout-block.landed > span { animation: 0.14s cubic-out label-settle; }
     .layout-caption.has-selection .layout-selection, .layout-caption.show-hidden .layout-restore { animation: 0.12s cubic-out label-settle; }
