@@ -1,6 +1,7 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Transform.h>
 #include <shobjidl.h>
 #include <commdlg.h>
 
@@ -130,11 +131,12 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     m_lastSettingsHash = settingsHash ? *settingsHash : SettingsHash(false);
     float scrollTop = 0.0f;
     float navScrollTop = 0.0f;
+    bool pageChanged = false;
     if (auto* root = Root("settings-root")) {
         if (auto* nav = root->QuerySelector(".settings-nav")) navScrollTop = nav->GetScrollTop();
-        if (auto* page = root->QuerySelector(".settings-page");
-            page && page->GetAttribute<int>("data-page", -1) == static_cast<int>(m_settingsPage)) {
-            scrollTop = page->GetScrollTop();
+        if (auto* page = root->QuerySelector(".settings-page")) {
+            pageChanged = page->GetAttribute<int>("data-page", -1) != static_cast<int>(m_settingsPage);
+            if (!pageChanged) scrollTop = page->GetScrollTop();
         }
     }
     std::ostringstream content;
@@ -391,6 +393,13 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         m_systemInterface.EndCursorUpdate();
         m_rebuildingUi = wasRebuilding;
         m_renderDirty = true;
+    }
+    if (pageChanged && m_context->IsThemeActive("motion")) {
+        if (auto* title = root->QuerySelector(".settings-header .settings-page-title")) {
+            const auto start = Rml::Transform::MakeProperty({Rml::Transforms::TranslateX(6.f * rmlScale)});
+            const auto end = Rml::Transform::MakeProperty({Rml::Transforms::TranslateX(0.f)});
+            title->Animate(Rml::PropertyId::Transform, end, 0.15f, Rml::Tween::Quartic, 1, false, 0.f, &start);
+        }
     }
     m_document->UpdateDocument();
     if (m_settingsPage == SettingsPage::Appearance) m_themeEditor.RefreshStatus();

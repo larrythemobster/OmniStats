@@ -1165,6 +1165,33 @@ TEST_F(RmlUiControllerStateTest, OverlayPositioningSnapsToEdgesAndNeighboursWith
     EXPECT_EQ(Config::Read().overlay_layout.containers.size(), 1u);
 }
 
+TEST_F(RmlUiControllerStateTest, SettingsPageMotionNeverDelaysNavigationOrReplaysOnRefresh) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(false));
+    auto* settings = SettingsRoot(ui.controller);
+    auto* context = RmlContext(ui.controller);
+    for (bool motion : {true, false}) {
+        SCOPED_TRACE(motion);
+        context->ActivateTheme("motion", motion);
+        ui.controller.Render();
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(settings->QuerySelector("[data-action='settings-more']")));
+        auto* destination = settings->QuerySelector(".settings-destination[data-page='12']");
+        ASSERT_NE(destination, nullptr);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(destination));
+        ASSERT_NE(settings->QuerySelector("[data-setting='streaming_enabled']"), nullptr);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(settings->QuerySelector(".settings-nav [data-page='6']")));
+        ASSERT_NE(settings->QuerySelector(".layout-map.game"), nullptr);
+        context->ProcessMouseMove(0, 0, 0);
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            ui.controller.Render();
+            return !ui.controller.ShouldRender();
+        }));
+        RefreshSettings(ui.controller);
+        EXPECT_FALSE(ui.controller.ShouldRender());
+        EXPECT_NE(settings->QuerySelector(".settings-nav .active[data-page='6']"), nullptr);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, SettingsMotionRespectsReducedMotionWhileControlsStayInteractive) {
     QuickSetupPreview ui;
     ASSERT_NO_FATAL_FAILURE(ui.Open(false));
