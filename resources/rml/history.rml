@@ -10,7 +10,7 @@
                 <div class="grow">
                     <div class="brand-title">Match history</div>
                     <div class="row wrap gap-md">
-                        <span class="label">{{subtitle}}</span>
+                        <span class="label">{{loading && rows.size > 0 ? 'Updating matches...' : subtitle}}</span>
                         <span class="label" data-if="has_more">{{rows.size}} shown</span>
                         <span class="label" data-if="rows.size > 0 && has_estimates">~ estimated MMR</span>
                     </div>
@@ -21,7 +21,7 @@
                         <label class="label" for="history-name">Player name</label>
                         <input id="history-name" type="text" class="text history-input" data-setting="history_search" data-attr-value="name_search" />
                     </div>
-                    <button id="history-more-filters" data-event-click="filters_open = !filters_open">{{filters_open ? 'Hide filters' : 'Filters and sort'}}</button>
+                    <button id="history-more-filters" data-action="history-toggle-filters" data-event-click="filters_open = !filters_open">{{filters_open ? 'Hide filters' : 'Filters and sort'}}</button>
                     <button class="ghost" data-action="history-close">Close</button>
                 </div>
             </div>
@@ -65,7 +65,7 @@
                     <button class="tab-button" data-if="show_season_filters" data-action="history-filter" data-date="this_season" data-class-active="date_filter == 'this_season'">This season</button>
                     <button class="tab-button" data-if="show_season_filters" data-action="history-filter" data-date="last_season" data-class-active="date_filter == 'last_season'">Last season</button>
                 </div>
-                <div class="row history-filter-row" data-if="filters_open">
+                <div id="history-sort-filters" class="row history-filter-row" data-if="filters_open">
                     <span class="label history-filter-label">Sort</span>
                     <button class="tab-button" data-action="history-filter" data-sort="newest" data-class-active="sort_filter == 'newest'">Newest</button>
                     <button class="tab-button" data-action="history-filter" data-sort="oldest" data-class-active="sort_filter == 'oldest'">Oldest</button>
@@ -73,7 +73,7 @@
                     <button class="tab-button" data-action="history-filter" data-sort="biggest_loss" data-class-active="sort_filter == 'biggest_loss'">MMR loss</button>
                     <button class="tab-button" data-action="history-filter" data-sort="margin" data-class-active="sort_filter == 'margin'">Score margin</button>
                 </div>
-                <div class="row wrap gap-md" data-if="filters_open">
+                <div id="history-text-filters" class="row wrap gap-md" data-if="filters_open">
                     <div class="history-input-group grow">
                         <label class="label" for="history-with">Teammate</label>
                         <input id="history-with" type="text" class="text history-input grow" data-setting="history_with" data-attr-value="with_player" />
@@ -89,8 +89,8 @@
                 </div>
             </div>
 
-            <div class="view-body">
-                <div class="history-table" data-if="rows.size > 0">
+            <div id="history-list" class="view-body">
+                <div id="history-table" class="history-table" data-if="rows.size > 0">
                     <div class="history-row header muted">
                         <div class="history-cell-result">Result</div>
                         <div class="history-cell-score">Score</div>
@@ -110,7 +110,7 @@
                         <div class="history-cell-teammates">Teammates</div>
                         <div class="history-cell-time">Played</div>
                     </div>
-                    <div data-for="row : rows">
+                    <div class="history-match" data-for="row : rows">
                         <div class="label history-upgrade-divider" data-if="row.upgrade_divider">{{sort_filter == 'oldest' ? 'New rating history starts here' : 'Older rating history'}}</div>
                         <button class="history-row item ghost" data-action="history-open" data-attr-data-match-id="row.match_id">
                             <div class="history-cell-result" data-class-win="row.win" data-class-loss="!row.win">{{row.result}}</div>
@@ -174,7 +174,7 @@
                         </div>
                     </div>
 
-                    <div class="view-tabs row wrap history-detail-nav" data-if="detail_result != ''">
+                    <div id="history-detail-nav" class="view-tabs row wrap history-detail-nav travel-tabs" data-if="detail_result != ''">
                         <button class="tab-button" data-action="history-detail-tab" data-tab="overview" data-class-active="detail_tab == 'overview'">Overview<span class="tab-ink"/></button>
                         <button class="tab-button" data-action="history-detail-tab" data-tab="scoreboard" data-class-active="detail_tab == 'scoreboard'">Scoreboard<span class="tab-ink"/></button>
                         <button class="tab-button" data-action="history-detail-tab" data-tab="boost" data-class-active="detail_tab == 'boost'">Boost &amp; Movement<span class="tab-ink"/></button>
@@ -185,7 +185,7 @@
                     </div>
 
                     <div class="muted view-empty" data-if="detail_result == ''">{{detail_loading ? 'Loading match details...' : 'Match details are unavailable.'}}</div>
-                    <div class="history-detail-body" data-if="detail_result != ''">
+                    <div id="history-detail-body" class="history-detail-body" data-if="detail_result != ''">
                         <div class="callout" data-if="has_v1_note && (detail_tab == 'overview' || detail_tab == 'scoreboard')">{{detail_v1_note}}</div>
 
                         <div data-if="review_visible && detail_tab == 'review'">
@@ -675,6 +675,9 @@
                         </div>
                     </div>
                 </div>
+            </div>
+            <div id="history-return" class="history-detail-backdrop" style="display:none;pointer-events:none;">
+                <div class="history-detail-card" style="pointer-events:none;"></div>
             </div>
         </div>
     </div>

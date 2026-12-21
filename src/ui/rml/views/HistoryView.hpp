@@ -13,6 +13,7 @@
 
 #include "core/game/SeasonCalendar.hpp"
 #include "core/state/SessionTypes.hpp"
+#include "ui/rml/controller/HistoryMotion.hpp"
 #include "ui/rml/views/ProInsightsView.hpp"
 
 namespace Rml {
@@ -174,6 +175,7 @@ struct HistoryFieldGoal {
 class HistoryView {
   public:
     static constexpr int kPageSize = 100;
+    HistoryMotion motion;
 
     bool Create(Rml::Context* context);
     void Reset();
@@ -233,7 +235,7 @@ class HistoryView {
 
     void OpenDetail();
     void SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading = false);
-    void CloseDetail();
+    void CloseDetail(Rml::ElementDocument* document = nullptr);
     void SetDetailTab(const std::string& tab);
     const Rml::String& DetailTab() const {
         return m_detailTab;

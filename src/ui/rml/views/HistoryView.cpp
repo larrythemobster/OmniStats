@@ -589,6 +589,7 @@ bool HistoryView::Create(Rml::Context* context) {
 }
 
 void HistoryView::Reset() {
+    motion = {};
     m_handle = {};
     m_bound = false;
     m_account.clear();
@@ -833,6 +834,10 @@ MatchQuery HistoryView::BuildQuery(int offset, int limit, int64_t nowUnix) const
 
 void HistoryView::SetPageLoading(bool clear) {
     m_loading = true;
+    if (!clear && !m_rows.empty()) {
+        Dirty("loading");
+        return;
+    }
     if (clear) {
         m_rows.clear();
         m_totalCount = 0;
@@ -858,7 +863,8 @@ void HistoryView::SetDetail(std::shared_ptr<const MatchDetail> detail, bool load
     RebuildDetail();
 }
 
-void HistoryView::CloseDetail() {
+void HistoryView::CloseDetail(Rml::ElementDocument* document) {
+    motion.Close(document);
     m_detailOpen = false;
     m_detailLoading = false;
     m_detailSource.reset();
