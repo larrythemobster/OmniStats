@@ -2579,6 +2579,10 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     from { opacity: 0.55; transform: translateY(-3dp); }
     to { opacity: 1; transform: translateY(0dp); }
 }
+@keyframes graph-arrival {
+    from { opacity: 0.56; transform: scale(1.55); }
+    to { opacity: 0.22; transform: scale(1); }
+}
 @keyframes pin-match {
     from { opacity: 0.85; transform: scale(0.8); }
     to { opacity: 0; transform: scale(1.55); }
@@ -2588,6 +2592,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     to { opacity: 1; transform: translateY(0dp); }
 }
 @media (theme: motion) {
+    .graph-plot.graph-arrival .graph-point-halo { animation: 0.34s cubic-out graph-arrival; }
     #app .view-tabs .tab-button.active { border-bottom-color: transparent; }
     .tab-ink { display: block; opacity: 0; transform: scaleX(0.18); transition: opacity 0.09s cubic-out, transform 0.16s cubic-out; }
     .tab-button.active .tab-ink { opacity: 1; transform: scaleX(1); }

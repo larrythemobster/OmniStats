@@ -2,9 +2,11 @@
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/ID.h>
 #include <RmlUi/Core/Mesh.h>
 #include <RmlUi/Core/RenderManager.h>
+#include <RmlUi/Core/SystemInterface.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -120,7 +122,38 @@ namespace {
       public:
         GraphPlot(const Rml::String& tag, bool& layoutDirty) : Element(tag), m_layoutDirty(layoutDirty) {}
 
+        float TailProgress() const {
+            return m_tailProgress;
+        }
+
       protected:
+        void OnAttributeChange(const Rml::ElementAttributes& changed) override {
+            Element::OnAttributeChange(changed);
+            if (changed.find("arrival") == changed.end()) return;
+            const int arrival = GetAttribute<int>("arrival", 0);
+            if (arrival == m_arrival) return;
+            // A newly mounted plot binds the current value, not a new result.
+            const bool animate = m_arrival >= 0 && arrival > 0 && GetContext()->IsThemeActive("motion");
+            m_arrival = arrival;
+            m_arrivalStart = animate ? Rml::GetSystemInterface()->GetElapsedTime() : -1.0;
+            m_tailProgress = animate ? 0.0f : 1.0f;
+            SetClass("graph-arrival", animate);
+        }
+
+        void OnUpdate() override {
+            if (m_arrivalStart < 0.0) return;
+            const double elapsed = Rml::GetSystemInterface()->GetElapsedTime() - m_arrivalStart;
+            if (elapsed >= 0.34 || !GetContext()->IsThemeActive("motion") || !IsVisible(true)) {
+                m_arrivalStart = -1.0;
+                m_tailProgress = 1.0f;
+                SetClass("graph-arrival", false);
+                return;
+            }
+            const float remaining = std::max(0.0f, 1.0f - static_cast<float>(elapsed / 0.20));
+            m_tailProgress = 1.0f - remaining * remaining * remaining;
+            GetContext()->RequestNextUpdate(0.0);
+        }
+
         void OnLayout() override {
             if (!IsVisible(true)) return;
             auto* track = GetLastChild();
@@ -168,6 +201,9 @@ namespace {
         bool& m_layoutDirty;
         float m_left = 0.0f;
         float m_right = 0.0f;
+        int m_arrival = -1;
+        double m_arrivalStart = -1.0;
+        float m_tailProgress = 1.0f;
     };
 
     class UpgradeLabel final : public Rml::Element {
@@ -202,7 +238,28 @@ Rml::ElementPtr RmlMmrGraphLineInstancer::InstanceElement(Rml::Element* parent, 
 RmlMmrGraphLines::RmlMmrGraphLines(const Rml::String& tag) : Rml::Element(tag) {}
 
 void RmlMmrGraphLines::OnRender() {
-    if (m_geometry) m_geometry.Render(GetAbsoluteOffset(Rml::BoxArea::Content));
+    if (!m_geometry) return;
+    const auto offset = GetAbsoluteOffset(Rml::BoxArea::Content);
+    // Only the unbroken segment ending at the right edge can contain the new match.
+    if (m_points.size() >= 2 && m_points.back().x == 1.0f) {
+        const auto* plot = dynamic_cast<GraphPlot*>(GetParentNode()->GetParentNode());
+        if (plot && plot->TailProgress() < 1.0f) {
+            const float x = std::lerp(m_points[m_points.size() - 2].x, 1.0f, plot->TailProgress());
+            auto* manager = GetRenderManager();
+            const auto edge = manager->GetState().transform * Rml::Vector4f(offset.x + x * GetBox().GetSize().x, offset.y, 0.0f, 1.0f);
+            const auto previous = manager->GetScissorRegion();
+            auto clip = previous.Valid() ? previous : Rml::Rectanglei::FromSize(manager->GetViewport());
+            clip.p1.x = std::clamp(static_cast<int>(std::ceil(edge.x)), clip.Left(), clip.Right());
+            manager->SetScissorRegion(clip);
+            m_geometry.Render(offset);
+            if (previous.Valid())
+                manager->SetScissorRegion(previous);
+            else
+                manager->DisableScissorRegion();
+            return;
+        }
+    }
+    m_geometry.Render(offset);
 }
 
 void RmlMmrGraphLines::OnResize() {

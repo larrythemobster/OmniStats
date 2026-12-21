@@ -26,7 +26,7 @@ namespace {
         });
     }
 
-    void SeedLifetimeGraph(DatabaseManager& db, std::span<const int> ratings, const std::vector<bool>& estimated = {}) {
+    void SeedLifetimeGraph(DatabaseManager& db, std::span<const int> ratings, const std::vector<bool>& estimated = {}, size_t first = 0) {
         MatchSaveSnapshot match;
         match.arenaName = "DFH Stadium";
         match.playlistId = 11;
@@ -39,8 +39,8 @@ namespace {
         player.primaryId = match.myPrimaryId;
         player.team = 0;
         for (size_t i = 0; i < ratings.size(); ++i) {
-            match.matchGuid = "lifetime-ui-" + std::to_string(i);
-            match.endedAtUnixMs = 1'700'000'000'000LL + static_cast<int64_t>(i) * 60'000;
+            match.matchGuid = "lifetime-ui-" + std::to_string(first + i);
+            match.endedAtUnixMs = 1'700'000'000'000LL + static_cast<int64_t>(first + i) * 60'000;
             player.mmr = ratings[i];
             match.localMmrNeedsReconciliation = !estimated.empty() && estimated[i];
             db.SaveMatch(match);
@@ -451,6 +451,7 @@ TEST_F(RmlUiControllerStateTest, FloatingSessionGraphBindsNewPointAndReplaysHove
     appendGame("first", 1, 9);
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    RmlContext(controller)->ActivateTheme("motion", true);
     controller.Render();
 
     const auto sessionCard = [&] { return OverlayRoot(controller)->QuerySelector("[data-card='session-view']"); };
@@ -458,6 +459,9 @@ TEST_F(RmlUiControllerStateTest, FloatingSessionGraphBindsNewPointAndReplaysHove
     auto* plot = sessionCard()->QuerySelector(".graph-wrap");
     ASSERT_NE(plot, nullptr);
     plot->SetAttribute("data-retained-graph", true);
+    auto* halo = plot->QuerySelector(".graph-point-halo");
+    ASSERT_NE(halo, nullptr);
+    const float restingOpacity = halo->GetComputedValues().opacity();
     Rml::ElementList hits;
     plot->QuerySelectorAll(hits, ".graph-hit");
     ASSERT_EQ(hits.size(), 2u);
@@ -483,6 +487,106 @@ TEST_F(RmlUiControllerStateTest, FloatingSessionGraphBindsNewPointAndReplaysHove
     EXPECT_TRUE(newTooltip->IsVisible(true));
     EXPECT_EQ(TextOf(newTooltip), "Game 2 \xC2\xB7 1009 MMR (+0)");
     EXPECT_EQ(TextOf(sessionCard()->QuerySelector(".graph-neutral-label")), "No change");
+    EXPECT_GT(halo->GetComputedValues().opacity(), restingOpacity);
+    EXPECT_TRUE(controller.ShouldRender());
+    CaptureKickoffView(warp, controller, "graph-session-arrival.png");
+
+    RmlContext(controller)->ActivateTheme("motion", false);
+    controller.Render();
+    appendGame("third", 3, 0);
+    controller.Update(Config::Read());
+    controller.Render();
+    EXPECT_TRUE(HasDomGraphTooltip(plot, "Game 3"));
+    EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), restingOpacity);
+    RmlContext(controller)->ActivateTheme("motion", true);
+    controller.Render();
+    EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), restingOpacity);
+
+    auto config = Config::Read();
+    config.show_running_indicator = true;
+    appendGame("fourth", 4, 0);
+    controller.Update(config);
+    controller.Render();
+    ASSERT_NE(sessionCard(), nullptr);
+    auto* remountedHalo = sessionCard()->QuerySelector(".graph-point-halo");
+    ASSERT_NE(remountedHalo, nullptr);
+    EXPECT_GT(remountedHalo->GetComputedValues().opacity(), restingOpacity);
+    config.show_running_indicator = false;
+    controller.Update(config);
+    controller.Render();
+    ASSERT_NE(sessionCard(), nullptr);
+    remountedHalo = sessionCard()->QuerySelector(".graph-point-halo");
+    ASSERT_NE(remountedHalo, nullptr);
+    EXPECT_FLOAT_EQ(remountedHalo->GetComputedValues().opacity(), restingOpacity);
+}
+
+TEST_F(RmlUiControllerStateTest, DashboardLifetimeGraphHighlightsAnAppendButNotReloadOrPan) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    Config::Update([](ConfigData& config) {
+        config.second_monitor_mode = true;
+        config.graph_default_lifetime = true;
+        config.dashboard_layout = DashboardLayout::DefaultLayout();
+        config.ui_scale = 1.0f;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showLifetimeGraph = true;
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|graph");
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    std::vector<int> ratings;
+    for (int i = 0; i < kVisibleLifetimeGraphMatches; ++i)
+        ratings.push_back(1200 + i);
+    SeedLifetimeGraph(*db, ratings);
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    RmlContext(controller)->ActivateTheme("motion", true);
+    const auto refresh = [&] {
+        controller.Update(Config::Read(), false);
+        controller.Render();
+    };
+    ASSERT_TRUE(WaitForLifetimeGraph(*db));
+    refresh();
+    auto* graph = DashboardRoot(controller)->QuerySelector(".graph-wrap");
+    ASSERT_NE(graph, nullptr);
+    graph->ScrollIntoView();
+    controller.Render();
+    auto* halo = graph->QuerySelector(".graph-point-halo");
+    ASSERT_NE(halo, nullptr);
+    const float restingOpacity = halo->GetComputedValues().opacity();
+    const int latest[] = {1213};
+    SeedLifetimeGraph(*db, latest, {}, ratings.size());
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto history = db->LifetimeMmrModel().Read();
+        return history.value && history.value->ratings.size() == ratings.size() + 1;
+    }));
+    refresh();
+    EXPECT_EQ(GraphView(controller).points.size(), ratings.size());
+    EXPECT_TRUE(HasDomGraphTooltip(graph, "Point 26"));
+    EXPECT_GT(halo->GetComputedValues().opacity(), restingOpacity);
+    CaptureKickoffView(warp, controller, "graph-lifetime-arrival.png");
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Render();
+        return !controller.ShouldRender();
+    }));
+    EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), restingOpacity);
+    EXPECT_FALSE(halo->GetComputedValues().has_local_transform());
+    CaptureKickoffView(warp, controller, "graph-lifetime-settled.png");
+
+    state->ui.graphOffset = 1;
+    refresh();
+    EXPECT_FALSE(HasDomGraphTooltip(graph, "Point 26"));
+    EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), restingOpacity);
+    state->ui.graphOffset = 0;
+    refresh();
+    EXPECT_TRUE(HasDomGraphTooltip(graph, "Point 26"));
+    EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), restingOpacity);
+    db->LifetimeMmrModel().InvalidateAll();
+    ASSERT_TRUE(WaitForLifetimeGraph(*db));
+    refresh();
+    EXPECT_FLOAT_EQ(halo->GetComputedValues().opacity(), restingOpacity);
+    EXPECT_FALSE(controller.ShouldRender());
 }
 
 TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundaryActions) {

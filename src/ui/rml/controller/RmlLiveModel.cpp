@@ -300,6 +300,7 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
            graph.RegisterMember("last_label", &Graph::last_label) &&
            graph.RegisterMember("neutral_label", &Graph::neutral_label) &&
            graph.RegisterMember("upgrade_x", &Graph::upgrade_x) &&
+           graph.RegisterMember("arrival", &Graph::arrival) &&
            graph.RegisterMember("halo_class", &Graph::halo_class) &&
            graph.RegisterMember("halo_x", &Graph::halo_x) &&
            graph.RegisterMember("halo_y", &Graph::halo_y) &&

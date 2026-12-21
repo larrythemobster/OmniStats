@@ -21,6 +21,7 @@
 struct LiveMatchSnapshot;
 struct RmlRenderSnapshot;
 struct SessionGraph;
+struct LifetimeMmrSeries;
 
 namespace Rml {
     class Context;
@@ -141,6 +142,7 @@ struct MmrGraphView {
     Rml::String baseline, upgrade_x;
     Rml::String first_label, last_label, neutral_label;
     Rml::String halo_class, halo_x, halo_y;
+    int arrival = 0;
     Rml::String grid_mid, grid_mid_label;
     int grid_upper = 0, grid_center = 0, grid_lower = 0;
     bool has_points = false;
@@ -363,7 +365,7 @@ class RmlLiveModel {
     bool BindHistoryWidgets(Rml::DataModelConstructor& constructor);
     struct MmrGraphInput {
         std::shared_ptr<const SessionGraph> projection;
-        uint64_t lifetime_revision;
+        std::shared_ptr<const LifetimeMmrSeries> history;
         MmrCategory category;
         int offset, lifetime_key;
         float height;

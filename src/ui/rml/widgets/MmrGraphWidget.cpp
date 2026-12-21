@@ -31,6 +31,29 @@ namespace {
         }
     };
 
+    const GraphSeries* SessionSeries(const SessionGraph& graph, std::string_view account, std::string_view playlist) {
+        const auto* selected = graph.SelectAccount(account);
+        return selected ? selected->FindPlaylist(playlist) : nullptr;
+    }
+
+    bool AppendedMatch(const SessionGraph& before, const SessionGraph& after, std::string_view account, std::string_view playlist) {
+        const auto* current = SessionSeries(after, account, playlist);
+        if (!current || !current->HasVisibleMatchSamples()) return false;
+        const auto* previous = SessionSeries(before, account, playlist);
+        // The opening rating can appear or be reclassified without a new match.
+        const size_t count = current->visible.size() - current->OpeningInRawSamples();
+        if (!previous || !previous->HasVisibleMatchSamples()) return count == 1;
+        return count == previous->visible.size() - previous->OpeningInRawSamples() + 1 &&
+               current->VisibleAt(current->visible.size() - 2).matchGuid == previous->VisibleAt(previous->visible.size() - 1).matchGuid;
+    }
+
+    bool AppendedMatch(const LifetimeMmrSeries& before, const LifetimeMmrSeries& after) {
+        const auto& times = after.timestamps;
+        if (times.size() != before.timestamps.size() + 1) return false;
+        return before.timestamps.empty() ||
+               (times[times.size() - 2] == before.timestamps.back() && times.back() > before.timestamps.back());
+    }
+
     GraphSeriesData ResolveGraphSeries(const RmlRenderSnapshot& snap, MmrCategory category) {
         GraphSeriesData data;
         data.playlist = MmrCategoryToString(category);
@@ -40,8 +63,8 @@ namespace {
                 data.ratings = data.lifetime->ratings;
                 data.times = data.lifetime->timestamps;
             }
-        } else if (const auto* account = snap.live->sessionGraph->SelectAccount(snap.graphAccount)) {
-            data.session = account->FindPlaylist(data.playlist);
+        } else {
+            data.session = SessionSeries(*snap.live->sessionGraph, snap.graphAccount, data.playlist);
             if (data.session) data.baseline = static_cast<float>(data.session->OpeningMmr());
         }
         return data;
@@ -69,10 +92,12 @@ namespace {
         R"(<span class='graph-point neutral'></span><span class='graph-neutral-label'>{{mmr_graph.neutral_label}}</span></div>)"
         R"(<span class='label graph-interaction' data-if="mmr_graph.last_label != ''">Hover a point for details</span>)";
 
-    constexpr auto kGraphPlotRml =
+    constexpr auto kGraphWrapRml =
         R"(<div data-if='!mmr_graph.has_points' data-class-graph-empty='!mmr_graph.has_points' data-style-height='mmr_graph.height'>)"
         R"(<div class='muted'>{{mmr_graph.empty_text}}</div><div class='label'>{{mmr_graph.empty_hint}}</div></div>)"
-        R"(<div data-if='mmr_graph.has_points' data-class-graph-wrap='mmr_graph.has_points' data-class-numbered='mmr_graph.ticks.size > 0' data-style-height='mmr_graph.height'><mmrgraphlines class='graph-plot' plot='1'>)"
+        R"(<div data-if='mmr_graph.has_points' data-class-graph-wrap='mmr_graph.has_points' data-class-numbered='mmr_graph.ticks.size > 0' data-style-height='mmr_graph.height'>)";
+
+    constexpr auto kGraphPlotRml =
         R"(<div data-for='band : mmr_graph.bands' data-attr-class="'graph-band'" style='left:0;width:100%' data-style-top='band.top' data-style-height='band.height' data-style-background-color='band.tint'>)"
         R"(<div data-if="band.name != ''" data-class-graph-band-label="band.name != ''" data-attr-data-rank-color='band.color'>{{band.name}}</div>)"
         R"(<mmrgraphlines short-rank='1' data-if="band.name != ''" data-class-graph-band-short="band.name != ''" data-attr-rank='band.name' data-attr-data-rank-color='band.color'></mmrgraphlines>)"
@@ -386,14 +411,23 @@ bool RmlLiveModel::RefreshMmrGraph(const RmlRenderSnapshot& snap, const ConfigDa
         if (placement != widgets.end()) height = DashboardLayout::GraphHeight(placement->height);
     }
     MmrGraphInput input{snap.showLifetimeGraph ? nullptr : snap.live->sessionGraph,
-                        snap.showLifetimeGraph ? snap.lifetimeMmr.revision : 0, category, offset,
+                        snap.showLifetimeGraph ? snap.lifetimeMmr.value : nullptr, category, offset,
                         config.key_lifetime_graph, height, snap.showLifetimeGraph, config.use_roman_numerals};
-    if (m_lastMmrGraphInput == input && m_mmrGraphAccount == snap.graphAccount &&
-        m_mmrGraphAccountLabel == snap.graphAccountLabel) return false;
+    const auto& defaultOwner = input.lifetime ? snap.myPrimaryId : input.projection->mmrOwnerPrimaryId;
+    const auto& owner = snap.graphAccount.empty() ? defaultOwner : snap.graphAccount;
+    if (m_lastMmrGraphInput == input && m_mmrGraphAccount == owner && m_mmrGraphAccountLabel == snap.graphAccountLabel) return false;
 
     auto next = BuildMmrGraph(snap, input);
+    const auto& previous = m_lastMmrGraphInput;
+    if (previous && next.has_points && offset == 0 && previous->offset == 0 && previous->category == category &&
+        previous->lifetime == input.lifetime && m_mmrGraphAccount == owner) {
+        if (input.lifetime && previous->history)
+            next.arrival = m_mmrGraph.arrival + AppendedMatch(*previous->history, *input.history);
+        else if (!input.lifetime && previous->projection->sessionGeneration == input.projection->sessionGeneration)
+            next.arrival = m_mmrGraph.arrival + AppendedMatch(*previous->projection, *input.projection, snap.graphAccount, next.category);
+    }
     m_lastMmrGraphInput = std::move(input);
-    m_mmrGraphAccount = snap.graphAccount;
+    m_mmrGraphAccount = owner;
     m_mmrGraphAccountLabel = snap.graphAccountLabel;
     if (next == m_mmrGraph) return false;
     m_mmrGraph = std::move(next);
@@ -418,6 +452,11 @@ std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPan
         rml += "</div>";
     }
     rml += "</div>";
+    rml += kGraphWrapRml;
+    // The match summary can remount the floating plot before the same frame publishes the result.
+    rml += "<mmrgraphlines class='graph-plot' plot='1' arrival='";
+    rml += std::to_string(m_liveModel.MmrGraph().arrival);
+    rml += "' data-attr-arrival='mmr_graph.arrival'>";
     rml += kGraphPlotRml;
     return rml;
 }
