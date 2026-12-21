@@ -9,6 +9,7 @@
 #include "network/streaming/StreamingServer.hpp"
 #include "network/telemetry/MatchSummary.hpp"
 #include "utils/ShutdownJoin.hpp"
+#include "utils/Storage.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -111,6 +112,7 @@ struct SummaryService::State {
     std::atomic<bool> stop{false};
     bool wake = false;
 
+    std::atomic<uint64_t> historyRevision{0};
     std::deque<Queued> queue;
     std::vector<PromptReport> prompts;
     bool promptDisplayed = false;
@@ -155,32 +157,26 @@ struct SummaryService::State {
         bucketRank = j.value("bucket_rank", std::string{});
     }
 
-    void SaveLocked() {
+    bool SaveLocked(bool clearHistory = false) {
         nlohmann::json j;
         j["prompt_displayed"] = promptDisplayed;
         for (const auto& report : prompts)
             j["prompt_events"].push_back({{"at", report.at}, {"event", report.event}, {"nonce", report.nonce}});
-        j["queue"] = nlohmann::json::array();
-        for (const auto& q : queue)
-            j["queue"].push_back({{"at", q.at}, {"m", q.summary}, {"wait_for_replay", q.waitForReplay}});
-        j["recent"] = nlohmann::json::object();
-        for (const auto& [playlist, list] : recent)
-            j["recent"][std::to_string(playlist)] = nlohmann::json(std::vector<nlohmann::json>(list.begin(), list.end()));
-        j["bucket_playlist"] = bucketPlaylist;
-        j["bucket_rank"] = bucketRank;
+        if (!clearHistory) {
+            j["queue"] = nlohmann::json::array();
+            for (const auto& q : queue)
+                j["queue"].push_back({{"at", q.at}, {"m", q.summary}, {"wait_for_replay", q.waitForReplay}});
+            j["recent"] = nlohmann::json::object();
+            for (const auto& [playlist, list] : recent)
+                j["recent"][std::to_string(playlist)] = list;
+            j["bucket_playlist"] = bucketPlaylist;
+            j["bucket_rank"] = bucketRank;
+        }
         std::error_code ec;
         std::filesystem::create_directories(file.parent_path(), ec);
-        const auto tmp = file.string() + ".tmp";
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out) return;
-            out << j.dump();
-        }
-        std::filesystem::rename(tmp, file, ec);
-        if (ec)
-            std::cerr << "[Summaries] Could not save the summary queue: " << ec.message() << "\n";
-        else
-            storeDirty = false;
+        if (ec || !Storage::WriteFileAtomically(file, j.dump())) return false;
+        storeDirty = false;
+        return true;
     }
 
     void UploadPrompts(int64_t now) {
@@ -205,9 +201,11 @@ struct SummaryService::State {
 
     void Upload(const ConfigData& config, int64_t now) {
         std::vector<nlohmann::json> batch;
+        uint64_t revision;
         {
             std::lock_guard lock(mutex);
             if (queue.empty() || now < nextUpload) return;
+            revision = historyRevision.load();
             for (const auto& q : queue) {
                 if (q.waitForReplay && config.analyze_saved_replays &&
                     (config.auto_save_replays || (config.auto_upload_replays && config.ballchasing_upload_notice_accepted)) &&
@@ -221,9 +219,11 @@ struct SummaryService::State {
         OmniNet::Request request;
         request.op = OmniNet::Op::Summaries;
         request.payload = nlohmann::json{{"v", 1}, {"install", config.optin_install_id}, {"matches", batch}}.dump();
-        request.shouldAbort = [this] { return stop.load(); };
+        request.shouldAbort = [this, revision] { return stop.load() || historyRevision.load() != revision; };
+        if (request.shouldAbort()) return;
         const auto response = OmniNet::Send(request);
         std::lock_guard lock(mutex);
+        if (historyRevision.load() != revision) return;
         if (response.transportError != 0 || response.status == 429 || response.status >= 500) {
             backoff = std::clamp(backoff * 2, kMinBackoff, kMaxBackoff);
             nextUpload = now + std::max<int64_t>(backoff, response.retryAfterSeconds);
@@ -332,6 +332,7 @@ struct SummaryService::State {
         }
         const auto response = Download(config, playlist, rank);
         std::lock_guard lock(mutex);
+        if (playlist != bucketPlaylist || rank != bucketRank) return;
         nextBenchmark = now + kBenchmarkTtlSeconds;
         if (response.transportError == 0 && response.status == 200) {
             const auto j = nlohmann::json::parse(response.body, nullptr, false);
@@ -431,6 +432,20 @@ void SummaryService::Stop() {
     }
     m_state->cv.notify_all();
     if (!ShutdownJoin::JoinUntil(m_thread, ShutdownJoin::Deadline(), "Summaries")) m_detached = true;
+}
+
+bool SummaryService::ClearMatchHistory() {
+    std::lock_guard lock(m_state->mutex);
+    if (!m_state->SaveLocked(true)) return false;
+    ++m_state->historyRevision;
+    m_state->queue.clear();
+    m_state->recent.clear();
+    m_state->bucketPlaylist = -1;
+    m_state->bucketRank.clear();
+    m_state->benchmarks = {};
+    m_state->benchmarkKey.clear();
+    m_state->nextBenchmark = m_state->nextUpload = m_state->backoff = 0;
+    return true;
 }
 
 void SummaryService::OnMatchSaved(const MatchSaveSnapshot& match) {

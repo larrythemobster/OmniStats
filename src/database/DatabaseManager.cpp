@@ -12,6 +12,7 @@
 #include "database/repository/TrackedAccountsRepository.hpp"
 #include "database/repository/TransferService.hpp"
 #include "database/sqlite/Statement.hpp"
+#include "database/sqlite/Transaction.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include <nlohmann/json.hpp>
 #include "network/telemetry/TelemetryManager.hpp"
@@ -155,7 +156,10 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
         m_db.Close();
         return false;
     }
-    repository::Migrations::BackupBeforeUpgrade(m_db, version);
+    if (!repository::Migrations::BackupBeforeUpgrade(m_db, version, m_initializationError)) {
+        m_db.Close();
+        return false;
+    }
 
     std::string foreignKeyFailure;
     if (repository::Migrations::RepairForeignKeyViolations(m_db, foreignKeyFailure)) {
@@ -514,24 +518,34 @@ bool DatabaseManager::DeleteHistoryOnWriter(std::string& error) {
         error = "Database is not open.";
         return false;
     }
-    bool ok = repository::TransferService::DeleteLocalMatchHistory(m_db, error);
-    if (ok) {
-        m_historyOverlay.Clear();
-        m_sessionIdByGeneration.clear();
-        m_accountStats.DiscardAndRefresh();
-        m_detailedStatsSummary.DiscardAndRefresh();
-        m_tournamentBracket.DiscardAndRefresh();
-        m_seasonSummaries.DiscardAndRefresh();
-        m_insights.DiscardAndRefresh();
-        m_recapMatches.DiscardAndRefresh();
-        m_matchPage.DiscardAndRefresh();
-        m_matchDetail.DiscardAndRefresh();
-        m_recentMatches.DiscardAndRefresh();
-        m_streamingRecentMatches.DiscardAndRefresh();
-        m_lifetimeMmr.DiscardAndRefresh();
-        m_playerScout.DiscardAndRefresh();
+    try {
+        sqlite::Transaction tx(m_db, sqlite::TransactionType::Immediate);
+        repository::TransferService::DeleteLocalMatchHistory(m_db);
+        if (m_summaries && !m_summaries->ClearMatchHistory()) {
+            error = "Could not clear match-summaries.json. Check free space and write access, then retry.";
+            return false;
+        }
+        tx.Commit();
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
     }
-    return ok;
+    error.clear();
+    m_historyOverlay.Clear();
+    m_sessionIdByGeneration.clear();
+    m_accountStats.DiscardAndRefresh();
+    m_detailedStatsSummary.DiscardAndRefresh();
+    m_tournamentBracket.DiscardAndRefresh();
+    m_seasonSummaries.DiscardAndRefresh();
+    m_insights.DiscardAndRefresh();
+    m_recapMatches.DiscardAndRefresh();
+    m_matchPage.DiscardAndRefresh();
+    m_matchDetail.DiscardAndRefresh();
+    m_recentMatches.DiscardAndRefresh();
+    m_streamingRecentMatches.DiscardAndRefresh();
+    m_lifetimeMmr.DiscardAndRefresh();
+    m_playerScout.DiscardAndRefresh();
+    return true;
 }
 
 DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
@@ -663,10 +677,10 @@ bool DatabaseManager::GetMatchDetailByGuid(const std::string& matchGuid, MatchDe
     return repository::HistoryRepository::GetMatchDetailByGuid(read.Get(), matchGuid, outDetail, accountPrimaryId);
 }
 
-int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
+std::optional<int> DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
     if (report.matchGuid.empty()) return 0;
     auto lock = LockWriter();
-    if (!m_db.IsOpen()) return 0;
+    if (!m_db.IsOpen()) return std::nullopt;
     try {
         sqlite::Statement select(m_db, R"(
             SELECT a.match_id, a.data, m.match_guid, COALESCE(m.rating_owner,
@@ -704,7 +718,7 @@ int DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& report) {
         return applied;
     } catch (const std::exception& e) {
         std::cerr << "[Database] Failed to apply replay boost pickups: " << e.what() << "\n";
-        return 0;
+        return std::nullopt;
     }
 }
 
@@ -734,12 +748,7 @@ bool DatabaseManager::MarkReplayAnalyzed(int64_t id, int version, const std::str
 
 bool DatabaseManager::HasMatchAnalytics(const std::string& matchGuid) {
     auto read = ReadConnection();
-    try {
-        return repository::ReplayRepository::HasMatchAnalytics(read.Get(), matchGuid);
-    } catch (const std::exception& e) {
-        std::cerr << "[Database] Failed to look up match analytics: " << e.what() << "\n";
-        return false;
-    }
+    return repository::ReplayRepository::HasMatchAnalytics(read.Get(), matchGuid);
 }
 
 bool DatabaseManager::RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid,

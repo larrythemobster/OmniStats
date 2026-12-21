@@ -157,6 +157,8 @@ TEST(ReplayBoost, ReportsParserErrorsAndRejectsGarbage) {
     std::string error;
     EXPECT_FALSE(ParseReplayBoostJson(R"({"error":"parse: bad crc"})", error));
     EXPECT_EQ(error, "parse: bad crc");
+    EXPECT_FALSE(ParseReplayBoostJson(R"({"match_guid":"incomplete","players":[]})", error));
+    EXPECT_NE(error.find("player"), std::string::npos);
     const unsigned char junk[] = {1, 2, 3, 4};
     EXPECT_FALSE(AnalyzeReplayBoost(junk, error));
     EXPECT_FALSE(error.empty());

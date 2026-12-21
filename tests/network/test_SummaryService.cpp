@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "../database/TempDirectory.hpp"
 #include "core/config/Config.hpp"
 #include "core/pro/EntitlementService.hpp"
 #include "core/state/MatchSaveSnapshot.hpp"
@@ -447,6 +448,78 @@ namespace {
         service.TickForTesting(kNow + 61);
         EXPECT_EQ(server.Count(OmniNet::Op::Summaries), 2u);
         EXPECT_EQ(service.PendingForTesting(), 0u);
+    }
+
+    TEST(SummaryServiceTest, HistoryDeletionClearsLocalAveragesAndPendingUploadsAcrossRestart) {
+        RestoreConfig restore;
+        TempDirectory temp;
+        const auto store = temp.path / "summaries.json";
+        FakeServer server;
+        OptIn(true);
+        {
+            DatabaseManager db;
+            ASSERT_TRUE(db.Initialize(":memory:"));
+            auto service = std::make_shared<SummaryService>(store, nullptr, nullptr, nullptr);
+            db.SetSummaryService(service);
+            service->SetClockForTesting([] { return kNow; });
+            db.SaveMatch(EstimatedMatch("erase-me"));
+            server.summaryStatus = 503;
+            service->TickForTesting(kNow);
+            ASSERT_EQ(service->PendingForTesting(), 1u);
+            ASSERT_FALSE(service->Snapshot().yours.empty());
+            std::string error;
+            ASSERT_TRUE(db.DeleteLocalMatchHistory(error)) << error;
+            EXPECT_TRUE(service->Snapshot().yours.empty());
+            EXPECT_EQ(service->PendingForTesting(), 0u);
+        }
+        const auto sent = server.Count(OmniNet::Op::Summaries);
+        server.summaryStatus = 200;
+        SummaryService restarted(store, nullptr, nullptr, nullptr);
+        restarted.TickForTesting(kNow + 3600);
+        EXPECT_TRUE(restarted.Snapshot().yours.empty());
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), sent);
+        restarted.OnMatchSaved(Match("new-game"));
+        restarted.TickForTesting(kNow + 3601);
+        EXPECT_EQ(server.Count(OmniNet::Op::Summaries), sent + 1);
+    }
+
+    TEST(SummaryServiceTest, HistoryDeletionCancelsAnUploadAndIgnoresItsLateResponse) {
+        RestoreConfig restore;
+        FakeServer server;
+        TempDirectory temp;
+        OptIn(true);
+        SummaryService service(temp.path / "summaries.json", nullptr, nullptr, nullptr);
+        service.SetClockForTesting([] { return kNow; });
+        service.OnMatchSaved(Match("same-id"));
+        bool cancelled = false;
+        OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) {
+            if (request.op == OmniNet::Op::Summaries) {
+                EXPECT_TRUE(service.ClearMatchHistory());
+                cancelled = request.shouldAbort();
+                service.OnMatchSaved(Match("same-id"));
+            }
+            return OmniNet::Response{.status = 200};
+        });
+        service.TickForTesting(kNow);
+        EXPECT_TRUE(cancelled);
+        EXPECT_EQ(service.PendingForTesting(), 1u);
+    }
+
+    TEST(SummaryServiceTest, HistoryDeletionRollsBackWhenSummaryCacheCannotBeCleared) {
+        RestoreConfig restore;
+        TempDirectory temp;
+        OptIn(true);
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(":memory:"));
+        auto service = std::make_shared<SummaryService>(temp.path / "summaries.json", nullptr, nullptr, nullptr);
+        db.SetSummaryService(service);
+        db.SaveMatch(EstimatedMatch("keep-me"));
+        ASSERT_TRUE(std::filesystem::create_directory(temp.path / "summaries.json.tmp"));
+        std::string error;
+        EXPECT_FALSE(db.DeleteLocalMatchHistory(error));
+        EXPECT_FALSE(error.empty());
+        EXPECT_TRUE(db.HasMatchAnalytics("keep-me"));
+        EXPECT_EQ(service->PendingForTesting(), 1u);
     }
 
     TEST(SummaryServiceTest, OptingOutClearsTheQueueAndOldItemsExpire) {

@@ -10,7 +10,7 @@ namespace database::repository {
       public:
         static int LatestVersion();
         static void WriteBackup(sqlite::Connection& source, const std::filesystem::path& path);
-        static void BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion);
+        [[nodiscard]] static bool BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion, std::string& error);
         static bool Migrate(sqlite::Connection& db, int currentVersion, std::string& error);
         // Backs up the file, then clears or deletes rows whose referenced parent no longer exists.
         static bool RepairForeignKeyViolations(sqlite::Connection& db, std::string& error);

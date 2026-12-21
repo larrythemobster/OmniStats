@@ -61,6 +61,10 @@ std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& text, s
                                   p.value("big", 0), p.value("small", 0), p.value("stolen_big", 0), p.value("stolen_small", 0),
                                   Counts(p, "pad_taken", report.pads.size()), ReplayPositioningFromJson(p)});
     }
+    if (report.players.empty()) {
+        error = "Replay has no player data";
+        return std::nullopt;
+    }
     return report;
 }
 

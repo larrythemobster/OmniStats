@@ -535,7 +535,6 @@ namespace database::repository {
         // Older writers kept the roster sample instead of the reconciled opening of a covered match.
         // Only an adjacent covered estimate in the same stream can supply that missing boundary.
         void RepairEstimatedOpenings(sqlite::Connection& db) {
-            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
             sqlite::Statement candidates(db, R"(
                 SELECT r.player_row_id, prior.player_row_id, m.playlist_id, pm.playlist_id
                 FROM MatchRatingAttributions r
@@ -583,7 +582,6 @@ namespace database::repository {
                 repair.Execute();
                 candidates.Bind(1, id);
             }
-            tx.Commit();
         }
 
         bool ValidateLatestSchema(sqlite::Connection& db, std::string& error) {
@@ -789,60 +787,55 @@ namespace database::repository {
         return kMigrations.empty() ? 0 : kMigrations.back().version;
     }
 
-    void Migrations::BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion) {
-        if (oldVersion >= LatestVersion()) return;
+    bool Migrations::BackupBeforeUpgrade(sqlite::Connection& db, int oldVersion, std::string& error) {
+        if (oldVersion >= LatestVersion()) return true;
         auto path = DatabaseFile(db);
-        if (path.empty() || !HasAnyUserTable(db)) return;
+        if (path.empty()) return true;
         const auto prefix = path.filename().native() + L".bak-v";
         path += ".bak-v" + std::to_string(oldVersion);
         try {
+            if (!HasAnyUserTable(db)) return true;
             WriteBackup(db, path);
         } catch (const std::exception& e) {
-            std::cerr << "[Database] Warning: Failed to create pre-migration backup: " << e.what() << "\n";
-            return;
+            error = std::string("Could not back up the database before upgrading. No upgrade was attempted. "
+                                "Check free space and write access, then restart OmniStats. ") +
+                    e.what();
+            return false;
         }
         std::error_code ec;
         for (const auto& entry : fs::directory_iterator(path.parent_path(), ec)) {
             const auto name = entry.path().filename();
             if (name.native().starts_with(prefix) && entry.path() != path) fs::remove(entry.path(), ec);
         }
+        return true;
     }
 
     bool Migrations::Migrate(sqlite::Connection& db, int currentVersion, std::string& error) {
-        for (const auto& migration : kMigrations) {
-            if (migration.version <= currentVersion) continue;
-
-            std::string stepError;
-            const auto runStep = [&] {
-                try {
-                    sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-                    if (migration.sql && migration.sql[0] != '\0') db.Execute(migration.sql);
-                    if (migration.apply && !migration.apply(db, stepError)) return false;
-                    db.SetUserVersion(migration.version);
-                    tx.Commit();
-                    return true;
-                } catch (const sqlite::SqliteError& e) {
-                    stepError = e.Message();
-                } catch (const std::exception& e) {
-                    stepError = e.what();
-                }
-                return false;
-            };
-            if (!runStep()) {
-                error = "The database upgrade stopped at schema version " + std::to_string(migration.version) +
-                        ": " + stepError + ". Close other programs using the database, check available disk space, "
-                                           "and restart OmniStats. If it still fails, keep the database and its backup and contact support.";
-                return false;
-            }
-        }
-
-        if (!ValidateLatestSchema(db, error)) return false;
-        try {
-            if (currentVersion >= 14) RepairEstimatedOpenings(db);
-            return true;
-        } catch (const std::exception& e) {
-            error = std::string("Could not repair estimated match ratings: ") + e.what();
+        int version = currentVersion;
+        const auto stopped = [&](const std::string& reason) {
+            error = "The database upgrade stopped at schema version " + std::to_string(version) +
+                    ": " + reason + ". Close other programs using the database, check available disk space, "
+                                    "and restart OmniStats. If it still fails, keep the database and its backup and contact support.";
             return false;
+        };
+        try {
+            // A failed multi-step upgrade must still open in the previously installed client.
+            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            for (const auto& migration : kMigrations) {
+                if (migration.version <= currentVersion) continue;
+                version = migration.version;
+                if (migration.sql && migration.sql[0] != '\0') db.Execute(migration.sql);
+                if (migration.apply && !migration.apply(db, error)) return stopped(error);
+                db.SetUserVersion(version);
+            }
+            if (!ValidateLatestSchema(db, error)) return false;
+            if (currentVersion >= 14) RepairEstimatedOpenings(db);
+            tx.Commit();
+            return true;
+        } catch (const sqlite::SqliteError& e) {
+            return stopped(e.Message());
+        } catch (const std::exception& e) {
+            return stopped(e.what());
         }
     }
 

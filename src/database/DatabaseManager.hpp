@@ -179,8 +179,8 @@ class DatabaseManager {
         return m_matchDetail;
     }
 
-    // Stores replay pad counts and the pad map in the saved match. Returns how many players changed.
-    int ApplyReplayBoost(const ReplayBoostReport& report);
+    // Zero means no players matched; a failed write leaves the replay eligible for retry.
+    std::optional<int> ApplyReplayBoost(const ReplayBoostReport& report);
     std::vector<ReplayAnalysisTarget> ListReplaysNeedingAnalysis(int version, int limit, int64_t beforeId = 0);
     bool MarkReplayAnalyzed(int64_t id, int version, const std::string& matchGuid);
     bool HasMatchAnalytics(const std::string& matchGuid);

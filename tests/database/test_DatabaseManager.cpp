@@ -19,6 +19,7 @@
 #include <future>
 #include <nlohmann/json.hpp>
 #include "utils/Storage.hpp"
+#include "utils/Env.hpp"
 
 class DatabaseManagerTest : public ::testing::Test {
   protected:
@@ -1926,7 +1927,7 @@ TEST_F(DatabaseManagerTest, MigrationBackupIncludesCommittedWalRows) {
     EXPECT_EQ(QueryIntScalar(reader.Handle(), "SELECT COUNT(*) FROM Settings;"), 0);
 }
 
-TEST_F(DatabaseManagerTest, MigrationContinuesWhenBackupCannotBePublished) {
+TEST_F(DatabaseManagerTest, MigrationStopsBeforeChangingDataWhenBackupCannotBePublished) {
     using database::sqlite::Connection;
     const std::string path = (tempDir.path / "blocked-backup.db").string();
     {
@@ -1938,17 +1939,73 @@ TEST_F(DatabaseManagerTest, MigrationContinuesWhenBackupCannotBePublished) {
     ASSERT_TRUE(std::filesystem::create_directory(path + ".bak-v0"));
 
     DatabaseManager upgraded;
-    testing::internal::CaptureStderr();
-    const bool opened = upgraded.Initialize(path);
-    const std::string warnings = testing::internal::GetCapturedStderr();
-    ASSERT_TRUE(opened) << upgraded.InitializationError();
-    EXPECT_EQ(upgraded.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
-    EXPECT_NE(warnings.find("Warning: Failed to create pre-migration backup"), std::string::npos);
+    ASSERT_FALSE(upgraded.Initialize(path));
+    EXPECT_NE(upgraded.InitializationError().find("back up"), std::string::npos);
+    auto original = Connection::OpenReadOnly(path);
+    EXPECT_EQ(original.UserVersion(), 0);
+    EXPECT_FALSE(original.TableExists("Matches"));
     auto earlier = Connection::OpenReadOnly(path + ".bak-v1");
     EXPECT_TRUE(earlier.TableExists("EarlierBackup"));
     for (const auto& entry : std::filesystem::directory_iterator(tempDir.path)) {
         EXPECT_EQ(entry.path().filename().string().find(".tmp-"), std::string::npos);
     }
+}
+
+TEST_F(DatabaseManagerTest, MigrationFromV14PreservesMatchesOnFailureRetryAndRestore) {
+    using database::sqlite::Connection;
+    const auto path = (tempDir.path / "upgrade.db").string();
+    if (const auto fixture = Env::Get("OMNISTATS_TEST_UPGRADE_DB"); fixture && !fixture->empty()) {
+        std::filesystem::copy_file(*fixture, path);
+    } else {
+        auto seed = Connection::Open(path);
+        std::string error;
+        ASSERT_TRUE(database::repository::Migrations::Migrate(seed, 0, error)) << error;
+        seed.Execute(R"(
+            DROP TABLE ProChallengeMatches;
+            DROP TABLE ProChallenges;
+            DROP TABLE ProCoachingFindings;
+            DROP TABLE ProCoachingReports;
+            DROP TABLE ProRankGoals;
+            ALTER TABLE ReplayUploads DROP COLUMN analysis_version;
+            PRAGMA user_version = 14;
+            INSERT INTO Matches(match_guid, arena, win) VALUES ('upgrade', 'Mannfield', 1);
+        )");
+    }
+    int count;
+    {
+        auto db = Connection::Open(path);
+        ASSERT_EQ(db.UserVersion(), 14);
+        ASSERT_FALSE(db.TableHasColumn("ReplayUploads", "analysis_version"));
+        count = QueryIntScalar(db.Handle(), "SELECT COUNT(*) FROM Matches;");
+        ASSERT_GT(count, 0);
+        db.Execute("CREATE VIEW ProChallenges AS SELECT 1;");
+    }
+    DatabaseManager failed;
+    ASSERT_FALSE(failed.Initialize(path));
+    EXPECT_NE(failed.InitializationError().find("schema version 16"), std::string::npos);
+    {
+        auto db = Connection::Open(path);
+        EXPECT_EQ(db.UserVersion(), 14);
+        EXPECT_FALSE(db.TableHasColumn("ReplayUploads", "analysis_version"));
+        EXPECT_FALSE(db.TableExists("ProCoachingReports"));
+        EXPECT_EQ(QueryIntScalar(db.Handle(), "SELECT COUNT(*) FROM Matches;"), count);
+        db.Execute("DROP VIEW ProChallenges;");
+    }
+    {
+        DatabaseManager upgraded;
+        ASSERT_TRUE(upgraded.Initialize(path)) << upgraded.InitializationError();
+        EXPECT_EQ(upgraded.GetSchemaVersion(), database::repository::Migrations::LatestVersion());
+        EXPECT_EQ(QueryIntScalar(upgraded.GetRawDb(), "SELECT COUNT(*) FROM Matches;"), count);
+        EXPECT_EQ(QueryIntScalar(upgraded.GetRawDb(), "SELECT COUNT(*) FROM pragma_foreign_key_check;"), 0);
+    }
+    const auto restored = (tempDir.path / "restored.db").string();
+    std::filesystem::copy_file(path + ".bak-v14", restored);
+    auto db = Connection::Open(restored);
+    EXPECT_EQ(db.UserVersion(), 14);
+    EXPECT_FALSE(db.TableHasColumn("ReplayUploads", "analysis_version"));
+    EXPECT_FALSE(db.TableExists("ProChallenges"));
+    EXPECT_EQ(QueryIntScalar(db.Handle(), "SELECT COUNT(*) FROM Matches;"), count);
+    EXPECT_EQ(QueryIntScalar(db.Handle(), "SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check <> 'ok';"), 0);
 }
 
 TEST_F(DatabaseManagerTest, SuccessfulMigrationBackupReplacesEarlierBackups) {
@@ -2044,7 +2101,8 @@ TEST_F(DatabaseManagerTest, MigrationV2FailureRollsBackAndPreventsStartup) {
     EXPECT_NE(db.InitializationError().find("schema version 2"), std::string::npos);
 
     auto persisted = database::sqlite::Connection::OpenReadOnly(path);
-    EXPECT_EQ(persisted.UserVersion(), 1);
+    EXPECT_EQ(persisted.UserVersion(), 0);
+    EXPECT_FALSE(persisted.TableHasColumn("Matches", "playlist_id"));
     EXPECT_FALSE(persisted.TableExists("MatchPlayerStats"));
     EXPECT_FALSE(persisted.TableExists("MatchAnalytics"));
 }

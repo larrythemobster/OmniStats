@@ -41,6 +41,7 @@ class SummaryService {
     void Start();
     void Stop();
 
+    [[nodiscard]] bool ClearMatchHistory();
     void OnMatchSaved(const MatchSaveSnapshot& match);
     void OnReplayAnalyzed(std::string_view matchGuid, const CarTelemetry* localCar);
     enum class PromptEvent { Displayed,

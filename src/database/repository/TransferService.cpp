@@ -737,33 +737,21 @@ namespace database::repository {
         return true;
     }
 
-    bool TransferService::DeleteLocalMatchHistory(sqlite::Connection& db, std::string& error) {
-        if (!db.IsOpen()) {
-            error = "Database is not open.";
-            return false;
-        }
-
-        try {
-            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-            db.Execute("DELETE FROM ProChallenges;");
-            db.Execute("DELETE FROM ProCoachingReports;");
-            db.Execute("DELETE FROM MatchEvents;");
-            db.Execute("DELETE FROM MatchPlayerStats;");
-            db.Execute("DELETE FROM MatchLocalStats;");
-            db.Execute("DELETE FROM MatchAnalytics;");
-            db.Execute("DELETE FROM MatchPlayers;");
-            db.Execute("DELETE FROM Matches;");
-            db.Execute("DELETE FROM Sessions;");
-            db.Execute("DELETE FROM ImportedEncounters;");
-            db.Execute("UPDATE ReplayUploads SET match_guid = NULL;");
-            db.Execute("DELETE FROM sqlite_sequence WHERE name IN ('Matches', 'MatchPlayers', 'Sessions');");
-            tx.Commit();
-            error.clear();
-            return true;
-        } catch (const std::exception& e) {
-            error = e.what();
-            return false;
-        }
+    void TransferService::DeleteLocalMatchHistory(sqlite::Connection& db) {
+        db.Execute(R"(
+            DELETE FROM ProChallenges;
+            DELETE FROM ProCoachingReports;
+            DELETE FROM MatchEvents;
+            DELETE FROM MatchPlayerStats;
+            DELETE FROM MatchLocalStats;
+            DELETE FROM MatchAnalytics;
+            DELETE FROM MatchPlayers;
+            DELETE FROM Matches;
+            DELETE FROM Sessions;
+            DELETE FROM ImportedEncounters;
+            UPDATE ReplayUploads SET match_guid = NULL;
+            DELETE FROM sqlite_sequence WHERE name IN ('Matches', 'MatchPlayers', 'Sessions');
+        )");
     }
 
     DbMergeResult TransferService::MergeDatabase(sqlite::Connection& db, const std::string& sourceDbPath,

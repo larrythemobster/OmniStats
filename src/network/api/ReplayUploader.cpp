@@ -8,6 +8,7 @@
 #include "ui/UiStatus.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
+#include "database/sqlite/SqliteError.hpp"
 #include "core/game/ReplayBoost.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include <nlohmann/json.hpp>
@@ -56,6 +57,7 @@ namespace {
         std::unique_ptr<void, decltype(&UnmapViewOfFile)> view{nullptr, UnmapViewOfFile};
         std::span<const unsigned char> bytes;
         bool missing = false;
+        bool empty = false;
 
         ReplayFile(const fs::path& path, const std::vector<fs::path>& directories) {
             // Imported history can contain paths from another PC, including network shares.
@@ -79,7 +81,11 @@ namespace {
                 return;
             }
             LARGE_INTEGER size{};
-            if (!GetFileSizeEx(handle, &size) || size.QuadPart <= 0) return;
+            if (!GetFileSizeEx(handle, &size)) return;
+            if (size.QuadPart == 0) {
+                empty = true;
+                return;
+            }
             const Handle mapping(CreateFileMappingW(handle, nullptr, PAGE_READONLY, 0, 0, nullptr), CloseHandle);
             if (!mapping) return;
             view.reset(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, 0));
@@ -199,7 +205,7 @@ struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     void UploadReplayRecord(const ReplayUploadRecord& rec, std::span<const unsigned char> bytes, const ConfigData& conf,
                             uint64_t revision, Http::IHttpClient& client, std::stop_token stopToken);
     // One full parse per call and never mid-match.
-    bool AnalyzeSavedReplays();
+    bool AnalyzeSavedReplays(std::chrono::steady_clock::time_point now);
 
     std::atomic<bool> m_running{false};
     std::atomic<ShutdownJoin::Clock::time_point> m_deadline{ShutdownJoin::Clock::time_point::max()};
@@ -221,7 +227,11 @@ struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     std::once_flag m_directoryInit;
     std::vector<fs::path> m_directories;
     int64_t m_analysisBeforeId = 0;
-    std::unordered_map<int64_t, std::chrono::steady_clock::time_point> m_analysisRetryAt;
+    struct AnalysisRetry {
+        std::chrono::steady_clock::time_point after;
+        int parseFailures = 0;
+    };
+    std::unordered_map<int64_t, AnalysisRetry> m_analysisRetries;
 };
 
 ReplayUploader::ReplayUploader(std::shared_ptr<const LiveMatchStore> live, std::shared_ptr<UiStatus> status,
@@ -249,9 +259,9 @@ void ReplayUploader::ProcessPendingUploadsForTests(Http::IHttpClient& client) {
     m_state->ProcessPendingUploads(client, {});
 }
 
-void ReplayUploader::AnalyzeSavedReplaysForTests() {
+void ReplayUploader::AnalyzeSavedReplaysForTests(std::chrono::steady_clock::time_point now) {
     m_state->m_running = true;
-    m_state->AnalyzeSavedReplays();
+    m_state->AnalyzeSavedReplays(now);
     m_state->m_running = false;
 }
 
@@ -367,61 +377,77 @@ void ReplayUploader::WorkerState::ScanReplayDirectories(bool initialScan, bool u
     }
 }
 
-bool ReplayUploader::WorkerState::AnalyzeSavedReplays() {
+bool ReplayUploader::WorkerState::AnalyzeSavedReplays(std::chrono::steady_clock::time_point now) {
     if (!m_db || !Config::ReadFlag(&ConfigData::analyze_saved_replays)) return false;
     if (m_live && m_live->GetSnapshot()->inMatch) return true;
-    const auto now = std::chrono::steady_clock::now();
     const auto targets = m_db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, kAnalysisBatch, m_analysisBeforeId);
     const bool hadCursor = m_analysisBeforeId != 0;
     m_analysisBeforeId = 0;
     for (const auto& target : targets) {
         if (!m_running.load() || !Config::ReadFlag(&ConfigData::analyze_saved_replays)) return false;
         if (m_live && m_live->GetSnapshot()->inMatch) return true;
-        if (const auto retry = m_analysisRetryAt.find(target.id); retry != m_analysisRetryAt.end() && now < retry->second) continue;
+        if (const auto it = m_analysisRetries.find(target.id); it != m_analysisRetries.end() && now < it->second.after) continue;
+        const auto retry = [&] { m_analysisRetries[target.id].after = now + kAnalysisRetryDelay; };
         const auto finish = [&](const std::string& matchGuid = {}) {
-            m_analysisRetryAt.erase(target.id);
-            m_db->MarkReplayAnalyzed(target.id, kReplayAnalysisVersion, matchGuid);
+            if (m_db->MarkReplayAnalyzed(target.id, kReplayAnalysisVersion, matchGuid))
+                m_analysisRetries.erase(target.id);
+            else
+                retry();
         };
         const auto path = ReplayPath(target.filePath);
         const ReplayFile file(path, ReplayDirectories());
-        if (file.missing) {
+        if (file.missing || (file.empty && !WrittenWithin(path, kAnalysisMatchWait))) {
             finish();
             continue;
         }
         if (file.bytes.empty()) {
-            m_analysisRetryAt[target.id] = now + kAnalysisRetryDelay;
+            retry();
             continue;
         }
         std::string error;
         const auto guid = ReadReplayMatchGuid(file.bytes, error);
         if (!guid || guid->empty()) {
             if (!guid && WrittenWithin(path, kAnalysisMatchWait))
-                m_analysisRetryAt[target.id] = now + kAnalysisRetryDelay;
+                retry();
             else
                 finish();
             continue;
         }
-        if (!m_db->HasMatchAnalytics(*guid)) {
-            if (WrittenWithin(path, kAnalysisMatchWait))
-                m_analysisRetryAt[target.id] = now + kAnalysisRetryDelay;
-            else
-                finish(*guid);
+        try {
+            if (!m_db->HasMatchAnalytics(*guid)) {
+                if (WrittenWithin(path, kAnalysisMatchWait))
+                    retry();
+                else
+                    finish(*guid);
+                continue;
+            }
+        } catch (const database::sqlite::SqliteError& e) {
+            std::cerr << "[ReplayUploader] Could not look up match analytics: " << e.what() << "\n";
+            retry();
             continue;
         }
         if (m_live && m_live->GetSnapshot()->inMatch) return true;
         if (const auto report = AnalyzeReplayBoost(file.bytes, error)) {
             if (!m_running.load() || !Config::ReadFlag(&ConfigData::analyze_saved_replays)) return false;
-            m_db->ApplyReplayBoost(*report);
+            if (!m_db->ApplyReplayBoost(*report)) {
+                retry();
+                return true;
+            }
         } else {
             std::cout << "[ReplayUploader] Could not analyze replay " << PrivacyLog::Sensitive(target.filePath, "replay path")
                       << ": " << error << "\n";
+            // A complete header can precede the last network frames on disk.
+            if (++m_analysisRetries[target.id].parseFailures < 3) {
+                retry();
+                return true;
+            }
         }
         finish(*guid);
         return true;
     }
     // A page of locked files or late match saves must not hide older replays.
     if (targets.size() == kAnalysisBatch) m_analysisBeforeId = targets.back().id;
-    return hadCursor || m_analysisBeforeId != 0 || !m_analysisRetryAt.empty();
+    return hadCursor || m_analysisBeforeId != 0 || !m_analysisRetries.empty();
 }
 
 void ReplayUploader::WorkerState::ProcessPendingUploads(Http::IHttpClient& client, std::stop_token stopToken) {
@@ -596,7 +622,7 @@ void ReplayUploader::WorkerState::WorkerLoop() {
             analysisWasEnabled = false;
             analysisPending = false;
             m_analysisBeforeId = 0;
-            m_analysisRetryAt.clear();
+            m_analysisRetries.clear();
         }
         if (!save) m_pendingSaveGuid.clear();
         if (!upload) uploadWasEnabled = false;
@@ -618,7 +644,7 @@ void ReplayUploader::WorkerState::WorkerLoop() {
                 analysisPending = analyze;
             }
             if (!m_running.load()) return;
-            if (analysisPending) analysisPending = AnalyzeSavedReplays();
+            if (analysisPending) analysisPending = AnalyzeSavedReplays(std::chrono::steady_clock::now());
             if (upload && (gameRunning || gameWasRunning)) PublishUploadState();
         } catch (const std::exception& e) {
             std::cout << "[ReplayUploader] Worker loop error: " << e.what() << "\n";

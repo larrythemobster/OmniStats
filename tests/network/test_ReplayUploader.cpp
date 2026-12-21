@@ -65,8 +65,8 @@ class ReplayUploaderTestAccess {
         uploader.ProcessPendingUploadsForTests(client);
     }
 
-    static void AnalyzeSavedReplays(ReplayUploader& uploader) {
-        uploader.AnalyzeSavedReplaysForTests();
+    static void AnalyzeSavedReplays(ReplayUploader& uploader, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+        uploader.AnalyzeSavedReplaysForTests(now);
     }
 
     static void SetDirectory(ReplayUploader& uploader, const TempDirectory& dir) {
@@ -392,6 +392,9 @@ TEST_F(ReplayUploadQueueTest, FreshReplaysWaitingForMatchesDoNotBlockOlderAnalys
 
 TEST_F(ReplayUploadQueueTest, ReplayAnalysisRetiresMissingAndUnreadableReplays) {
     QueueReplay("gone.replay");
+    const auto empty = QueueReplay("empty.replay");
+    std::ofstream(empty).close();
+    std::filesystem::last_write_time(empty, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
     const auto junk = QueueReplay("junk.replay");
     ASSERT_TRUE(std::ofstream(junk) << "not a replay");
     std::filesystem::last_write_time(junk, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
@@ -400,6 +403,29 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisRetiresMissingAndUnreadableReplays) 
     ReplayUploaderTestAccess::SetDirectory(uploader, dir);
     ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader);
     EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
+}
+
+TEST_F(ReplayUploadQueueTest, ReplayBodyFailuresBackOffAndRetireOnlyAfterRepeatedErrors) {
+    using namespace std::chrono_literals;
+    Config::Update([](ConfigData& c) { c.analyze_saved_replays = true; }, false);
+    const auto path = QueueReplay("incomplete.replay");
+    WriteReplay(path, "incomplete");
+    SaveMatch("incomplete", true);
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(),
+                           "INSERT OR REPLACE INTO MatchAnalytics(match_id, format_version, data) SELECT id,1,'{}' FROM Matches;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    const auto now = std::chrono::steady_clock::now();
+    for (auto elapsed : {0s, 1s, 30s, 59s}) {
+        ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader, now + elapsed);
+        ASSERT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u);
+    }
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(uploader, now + 60s);
+    EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
+    EXPECT_EQ(db->GetReplayUploadByPath(path)->matchGuid, "incomplete");
+    EXPECT_EQ(db->GetReplayUploadByPath(path)->state, "pending");
 }
 
 TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
@@ -415,6 +441,7 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
     std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now());
     std::ifstream in(path, std::ios::binary);
     const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
     std::string error;
     const auto report = AnalyzeReplayBoost(bytes, error);
     ASSERT_TRUE(report) << error;
@@ -463,7 +490,18 @@ TEST_F(ReplayUploadQueueTest, ReplayAnalysisWaitsOutMatchesAndFillsThePadMap) {
 
     ReplayUploader retry(state->liveMatch, state->status, db);
     ReplayUploaderTestAccess::SetDirectory(retry, dir);
-    ReplayUploaderTestAccess::AnalyzeSavedReplays(retry);
+    const auto start = std::chrono::steady_clock::now();
+    WriteReplay(path, report->matchGuid);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(retry, start);
+    ASSERT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u);
+    std::filesystem::copy_file(*source, path, std::filesystem::copy_options::overwrite_existing);
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "CREATE TRIGGER busy BEFORE UPDATE ON MatchAnalytics BEGIN SELECT RAISE(ABORT, 'busy'); END;",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(retry, start + std::chrono::seconds(30));
+    ASSERT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 1u);
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "DROP TRIGGER busy;", nullptr, nullptr, nullptr), SQLITE_OK);
+    ReplayUploaderTestAccess::AnalyzeSavedReplays(retry, start + std::chrono::seconds(60));
     EXPECT_TRUE(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).empty());
     const auto linked = db->GetReplayUploadByPath(path);
     ASSERT_TRUE(linked);

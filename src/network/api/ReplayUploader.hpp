@@ -70,7 +70,7 @@ class ReplayUploader {
     struct WorkerState;
     void SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey);
     void ProcessPendingUploadsForTests(Http::IHttpClient& client);
-    void AnalyzeSavedReplaysForTests();
+    void AnalyzeSavedReplaysForTests(std::chrono::steady_clock::time_point now);
     void SetReplayDirectoryForTests(const std::string& directory);
     void SetScanForTests(std::function<bool()> gameRunning, std::function<void(bool)> scan,
                          std::chrono::milliseconds scanInterval);
