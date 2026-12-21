@@ -62,27 +62,17 @@ namespace {
     };
 
     void SeedEncounters(MatchState& match) {
-        auto& self = match.roster.at(match.myPrimaryId);
-        self.playlistMatches["2v2"] = 74;
-        self.totalWins = 102;
         auto& mate = match.roster.at("Epic|mate_01");
-        mate.playlistMatches["2v2"] = 159;
-        mate.totalWins = 4260;
         mate.hasLifetimeData = true;
         mate.lifetimeWinsWith = 5;
         mate.lifetimeLossesWith = 3;
         mate.lifetimeWinsAgainst = 1;
         mate.lifetimeLossesAgainst = 2;
-        auto& opponent = match.roster.at("Epic|opp_01");
-        opponent.playlistMatches["2v2"] = 83;
-        opponent.totalWins = 952;
+        auto& opponent = match.roster.at("PS4|opp_01");
         opponent.hasLifetimeData = true;
         opponent.lifetimeWinsAgainst = 4;
         opponent.lifetimeLossesAgainst = 2;
-        auto& first = match.roster.at("Steam|opp_02");
-        first.playlistMatches["2v2"] = 41;
-        first.totalWins = 378;
-        first.hasLifetimeData = true;
+        match.roster.at("XboxOne|opp_02").hasLifetimeData = true;
     }
 
     void SeedMatch(MatchState& game) {
@@ -93,7 +83,9 @@ namespace {
 
         PlayerData self;
         self.primaryId = "Steam|capture_self";
-        self.name = "SelfPlayer";
+        self.name = "Northstar";
+        self.playlistMatches["2v2"] = 186;
+        self.totalWins = 102;
         self.team = 0;
         self.mmr = 1250;
         self.rankTier = "Champion II Div III";
@@ -104,7 +96,9 @@ namespace {
 
         PlayerData mate;
         mate.primaryId = "Epic|mate_01";
-        mate.name = "Teammate";
+        mate.name = "Kestrel";
+        mate.playlistMatches["2v2"] = 324;
+        mate.totalWins = 178;
         mate.team = 0;
         mate.mmr = 1230;
         mate.rankTier = "Champion II Div II";
@@ -114,8 +108,10 @@ namespace {
         game.roster[mate.primaryId] = mate;
 
         PlayerData opp1;
-        opp1.primaryId = "Epic|opp_01";
-        opp1.name = "OpponentA";
+        opp1.primaryId = "PS4|opp_01";
+        opp1.name = "Orbit";
+        opp1.playlistMatches["2v2"] = 143;
+        opp1.totalWins = 76;
         opp1.team = 1;
         opp1.mmr = 1260;
         opp1.rankTier = "Champion II Div III";
@@ -125,8 +121,10 @@ namespace {
         game.roster[opp1.primaryId] = opp1;
 
         PlayerData opp2;
-        opp2.primaryId = "Steam|opp_02";
-        opp2.name = "OpponentB";
+        opp2.primaryId = "XboxOne|opp_02";
+        opp2.name = "Drift";
+        opp2.playlistMatches["2v2"] = 257;
+        opp2.totalWins = 139;
         opp2.team = 1;
         opp2.mmr = 1240;
         opp2.rankTier = "Champion II Div II";
@@ -732,8 +730,8 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     Config::Update([&](ConfigData& c) {
         c = ConfigData{};
         c.second_monitor_mode = !captureOverlay;
-        if (captureOverlay) {
-            c.show_running_indicator = false;
+        if (captureOverlay) c.show_running_indicator = false;
+        if (captureCards) {
             c.enable_mmr_tracking = true;
             c.show_account_wins_overlay = true;
         }
@@ -802,7 +800,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
             a.playSeconds = snap.durationSeconds = 314;
             a.endClockSeconds = snap.overtimeSeconds = 14;
             snap.events = {{.type = "epic_save", .observedAtUnixMs = snap.endedAtUnixMs - 202000, .matchClockSeconds = 188.0, .actorId = snap.myPrimaryId},
-                           {.type = "demolition", .observedAtUnixMs = snap.endedAtUnixMs - 37000, .matchClockSeconds = 23.0, .actorId = "Epic|opp_01", .secondaryId = snap.myPrimaryId}};
+                           {.type = "demolition", .observedAtUnixMs = snap.endedAtUnixMs - 37000, .matchClockSeconds = 23.0, .actorId = "PS4|opp_01", .secondaryId = snap.myPrimaryId}};
             const auto replay = replayDir.emplace().path / "capture.replay";
             ASSERT_TRUE(std::ofstream(replay) << "capture");
             ASSERT_TRUE(db->RecordDiscoveredReplay(replay.string(), "capture.replay", "CAPTURE-MATCH-3", "skipped"));
@@ -1019,7 +1017,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
             match.sessionTotals.totalMmrChange = -28;
             auto& player = match.roster.at(match.myPrimaryId);
             player.mmr = player.playlists["2v2"] = 1194;
-            player.playlistMatches["2v2"] = 74;
+            SeedEncounters(match);
         });
         controller.Resize(1071, 1032, 1.0f);
         ASSERT_TRUE(WaitForTestCondition([&] {
