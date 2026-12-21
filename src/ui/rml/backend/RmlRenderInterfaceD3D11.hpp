@@ -24,6 +24,8 @@ class RmlRenderInterfaceD3D11 final : public Rml::RenderInterface {
 
     void EnableScissorRegion(bool enable) override;
     void SetScissorRegion(Rml::Rectanglei region) override;
+    void EnableClipMask(bool enable) override;
+    void RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation) override;
     Rml::TextureHandle LoadTexture(Rml::Vector2i& dimensions, const Rml::String& source) override;
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) override;
     void ReleaseTexture(Rml::TextureHandle texture) override;
@@ -34,6 +36,7 @@ class RmlRenderInterfaceD3D11 final : public Rml::RenderInterface {
         Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
         Microsoft::WRL::ComPtr<ID3D11Buffer> indexBuffer;
         int indexCount = 0;
+        Rml::Span<const Rml::Vertex> vertices;
     };
 
     struct Constants {
@@ -63,7 +66,8 @@ class RmlRenderInterfaceD3D11 final : public Rml::RenderInterface {
     int m_width = 1;
     int m_height = 1;
     bool m_scissorEnabled = false;
-    D3D11_RECT m_scissor{0, 0, 1, 1};
+    Rml::Rectanglei m_scissor = Rml::Rectanglei::MakeInvalid();
+    Rml::Rectanglei m_clip = Rml::Rectanglei::MakeInvalid();
     bool m_frameActive = false;
     bool m_rasterizerDirty = true;
     bool m_scissorRectDirty = true;

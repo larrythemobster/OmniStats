@@ -188,7 +188,7 @@ void RmlRenderInterfaceD3D11::Shutdown() {
     m_device = nullptr;
     m_context = nullptr;
     m_scissorEnabled = false;
-    m_scissor = {0, 0, 1, 1};
+    m_scissor = m_clip = Rml::Rectanglei::MakeInvalid();
     m_frameActive = false;
     m_rasterizerDirty = true;
     m_scissorRectDirty = true;
@@ -247,13 +247,17 @@ void RmlRenderInterfaceD3D11::EndFrame() {
 
 void RmlRenderInterfaceD3D11::ApplyRasterizerState() {
     if (!m_context) return;
+    const bool clipped = m_scissorEnabled || m_clip.Valid();
     if (m_rasterizerDirty) {
-        m_context->RSSetState(m_scissorEnabled ? m_rasterizerScissor.Get() : m_rasterizerNoScissor.Get());
+        m_context->RSSetState(clipped ? m_rasterizerScissor.Get() : m_rasterizerNoScissor.Get());
         m_rasterizerDirty = false;
-        if (m_scissorEnabled) m_scissorRectDirty = true;
+        if (clipped) m_scissorRectDirty = true;
     }
-    if (m_scissorEnabled && m_scissorRectDirty) {
-        m_context->RSSetScissorRects(1, &m_scissor);
+    if (clipped && m_scissorRectDirty) {
+        auto bounds = Rml::Rectanglei::FromSize({m_width, m_height}).IntersectIfValid(m_clip);
+        if (m_scissorEnabled) bounds = bounds.IntersectIfValid(m_scissor);
+        const D3D11_RECT rect{bounds.Left(), bounds.Top(), bounds.Right(), bounds.Bottom()};
+        m_context->RSSetScissorRects(1, &rect);
         m_scissorRectDirty = false;
     }
 }
@@ -401,6 +405,8 @@ Rml::CompiledGeometryHandle RmlRenderInterfaceD3D11::CompileGeometry(Rml::Span<c
 
     auto geometry = std::make_unique<GpuGeometry>();
     geometry->indexCount = static_cast<int>(indices.size());
+    // RmlUi guarantees this immutable span until ReleaseGeometry.
+    geometry->vertices = vertices;
 
     D3D11_BUFFER_DESC vbDesc{};
     vbDesc.ByteWidth = static_cast<UINT>(sizeof(Rml::Vertex) * vertices.size());
@@ -443,17 +449,40 @@ void RmlRenderInterfaceD3D11::EnableScissorRegion(bool enable) {
 }
 
 void RmlRenderInterfaceD3D11::SetScissorRegion(Rml::Rectanglei region) {
-    // Scissor coordinates are always in window space in the RmlUi 6 API.
-    const long left = std::clamp<long>(region.Left(), 0, m_width);
-    const long top = std::clamp<long>(region.Top(), 0, m_height);
-    const long right = std::max(left, std::clamp<long>(region.Right(), 0, m_width));
-    const long bottom = std::max(top, std::clamp<long>(region.Bottom(), 0, m_height));
-    const D3D11_RECT next{left, top, right, bottom};
-    if (m_scissor.left != next.left || m_scissor.top != next.top ||
-        m_scissor.right != next.right || m_scissor.bottom != next.bottom) {
-        m_scissor = next;
-        m_scissorRectDirty = true;
+    if (m_scissor == region) return;
+    m_scissor = region;
+    m_scissorRectDirty = true;
+}
+
+void RmlRenderInterfaceD3D11::EnableClipMask(bool enable) {
+    if (enable || !m_clip.Valid()) return;
+    m_clip = Rml::Rectanglei::MakeInvalid();
+    m_rasterizerDirty |= !m_scissorEnabled;
+    m_scissorRectDirty = true;
+}
+
+void RmlRenderInterfaceD3D11::RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle handle, Rml::Vector2f translation) {
+    // RmlUi replaces scissors with mask geometry for translated and scaled scroll areas.
+    if (operation == Rml::ClipMaskOperation::SetInverse) {
+        EnableClipMask(false);
+        return;
     }
+    const auto& vertices = reinterpret_cast<const GpuGeometry*>(handle)->vertices;
+    auto bounds = Rml::Rectanglef::MakeInvalid();
+    for (const auto& vertex : vertices) {
+        auto p = vertex.position + translation;
+        if (m_hasTransform) {
+            const auto v = m_transform * Rml::Vector4f(p.x, p.y, 0.f, 1.f);
+            p = {v.x / v.w, v.y / v.w};
+        }
+        bounds = bounds.Valid() ? bounds.Join(p) : Rml::Rectanglef::FromPosition(p);
+    }
+    auto clip = Rml::Rectanglei(Rml::Rectanglef::FromCorners(bounds.p0.Round(), bounds.p1.Round()));
+    if (operation == Rml::ClipMaskOperation::Intersect) clip = clip.IntersectIfValid(m_clip);
+    if (m_clip == clip) return;
+    m_rasterizerDirty |= !m_clip.Valid() && !m_scissorEnabled;
+    m_clip = clip;
+    m_scissorRectDirty = true;
 }
 
 bool RmlRenderInterfaceD3D11::CreateTextureFromRgba(const unsigned char* rgba, int width, int height, Rml::TextureHandle& handle) {
