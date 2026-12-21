@@ -1,4 +1,5 @@
 #include "RmlUiControllerStateFixture.hpp"
+#include "../database/TempDirectory.hpp"
 #include "core/state/SessionAggregate.hpp"
 #include "ui/rml/backend/RecapExport.hpp"
 
@@ -39,7 +40,7 @@ namespace {
         return {RatingSideState::Observed, mmr, RatingEvidence{.source = "Tracker", .receivedAtMs = at + 500, .count = count, .scope = "2v2", .effectiveFromMs = at, .effectiveToMs = at + 250}};
     }
 
-    int64_t Archive(DatabaseManager& db, int generation, int opening, std::span<const Game> games) {
+    SessionRecap RecordGames(DatabaseManager& db, int generation, int opening, std::span<const Game> games) {
         using namespace database::repository;
         SessionRecap session;
         session.valid = true;
@@ -86,32 +87,44 @@ namespace {
         }
         session.gamemodes["2v2"] = {session.totals.wins, session.totals.losses, session.Games()};
         session.totals.SetRating(SessionRating::Fold(session.ratingMembers, session.account, true));
-        return db.SaveSession(session);
+        return session;
     }
 
     class RecapInteractionTest : public RmlUiControllerStateTest {
       protected:
+        TempDirectory directory;
         WarpDevice warp;
         std::unique_ptr<RmlUiController> controller;
         Rml::ElementDocument* doc = nullptr;
         int width = 0, height = 0;
 
-        void Open(int w, int h, float scale) {
+        void Open(int w, int h, float scale, bool live = false) {
             width = w;
             height = h;
             ASSERT_TRUE(warp.Create(w, h));
             auto db = std::make_shared<DatabaseManager>();
-            ASSERT_TRUE(db->Initialize(":memory:"));
-            ASSERT_GT(Archive(*db, 1, 1185, unconfirmed), 0);
-            ASSERT_GT(Archive(*db, 2, 1192, previous), 0);
-            const auto id = Archive(*db, 3, 1173, latest);
-            ASSERT_GT(id, 0);
-            const auto recap = db->GetSession(id);
-            ASSERT_EQ(recap.NetMmrChange(), 39);
+            ASSERT_TRUE(db->Initialize((directory.path / "history.db").string()));
+            ASSERT_GT(db->SaveSession(RecordGames(*db, 1, 1185, unconfirmed)), 0);
+            ASSERT_GT(db->SaveSession(RecordGames(*db, 2, 1192, previous)), 0);
+            const auto games = std::span<const Game>(latest).first(live ? 8 : std::size(latest));
+            auto recap = RecordGames(*db, 3, 1173, games);
+            if (!live) {
+                const auto id = db->SaveSession(recap);
+                ASSERT_GT(id, 0);
+                recap = db->GetSession(id);
+                ASSERT_EQ(recap.NetMmrChange(), 39);
+            }
             auto state = std::make_shared<UiState>();
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
                 match.myPrimaryId = kSelfId;
-                match.lastSessionRecap = recap;
+                if (live) {
+                    match.sessionTotals = recap.totals;
+                    match.sessionGamemodes = recap.gamemodes;
+                    match.sessionMatchGuids = recap.matchGuids;
+                    match.sessionStartedAtUnix = recap.startedAtUnix;
+                } else {
+                    match.lastSessionRecap = recap;
+                }
             });
             controller = std::make_unique<RmlUiController>(state, db);
             ASSERT_TRUE(controller->Initialize(nullptr, warp.device.Get(), warp.context.Get(), w, h, scale));
@@ -120,7 +133,7 @@ namespace {
             doc = InsightsDocument(*controller);
             ASSERT_NE(doc, nullptr);
             ASSERT_TRUE(WaitForTestCondition([&] { return db->InsightsModel().Read().state == database::ReadState::Ready; }));
-            ASSERT_TRUE(WaitForGame(10));
+            ASSERT_TRUE(WaitForGame(static_cast<int>(games.size())));
             auto* plot = doc->GetElementById("recap-plot");
             ASSERT_NE(plot, nullptr);
             EXPECT_TRUE(plot->IsVisible());
@@ -182,6 +195,17 @@ namespace {
         }
     };
 
+    TEST_F(RecapInteractionTest, LiveRecapLoadsUnarchivedMatchesFromDisk) {
+        ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f, true));
+        auto* details = doc->QuerySelector(".review-details");
+        ASSERT_NE(details, nullptr);
+        EXPECT_NE(details->GetInnerRML().find("Forbidden Temple"), std::string::npos);
+        EXPECT_NE(details->GetInnerRML().find("1194 MMR"), std::string::npos);
+        Capture("recap-live.png");
+        Arrow(VK_LEFT);
+        ASSERT_TRUE(WaitForGame(7));
+        EXPECT_NE(details->GetInnerRML().find("AquaDome"), std::string::npos);
+    }
     TEST_F(RecapInteractionTest, SelectsAndPreviewsGamesAndResetsWhenSteppingSessions) {
         ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f));
         auto* card = doc->GetElementById("recap-card");

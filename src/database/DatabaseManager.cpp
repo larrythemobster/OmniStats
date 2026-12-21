@@ -12,7 +12,6 @@
 #include "database/repository/TrackedAccountsRepository.hpp"
 #include "database/repository/TransferService.hpp"
 #include "database/sqlite/Statement.hpp"
-#include "database/sqlite/Transaction.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include <nlohmann/json.hpp>
 #include "network/telemetry/TelemetryManager.hpp"
@@ -76,10 +75,7 @@ DatabaseManager::DatabaseManager()
       m_recapMatches(m_jobQueue, "recap_matches", [this](const RecapMatchesKey& key) {
           if (key.account.empty() || (key.sessionId <= 0 && key.matchGuids.empty())) return std::vector<MatchRow>{};
           auto read = ReadConnection();
-          sqlite::Transaction snapshot(read.Get());
-          auto rows = repository::HistoryRepository::GetRecapMatches(read.Get(), key);
-          snapshot.Commit();
-          return rows;
+          return repository::HistoryRepository::GetRecapMatches(read.Get(), key);
       }),
       m_matchPage(m_jobQueue, "match_page", [this](const MatchPageKey& key) {
           MatchPage page;
