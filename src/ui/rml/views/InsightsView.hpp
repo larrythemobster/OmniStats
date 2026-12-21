@@ -16,6 +16,7 @@
 #include "core/accounts/TrackedAccounts.hpp"
 #include "database/DatabaseTypes.hpp"
 #include "ui/rml/views/ProInsightsView.hpp"
+#include "ui/rml/views/RecapReview.hpp"
 
 namespace Rml {
     class Context;
@@ -212,6 +213,9 @@ class InsightsView {
     bool DisplayedIsLive() const {
         return m_displayedIsLive;
     }
+    RecapReview& Review() {
+        return m_review;
+    }
     bool RecapHasGames() const {
         return m_recapHasGames;
     }
@@ -280,7 +284,7 @@ class InsightsView {
     Rml::String m_recapMmrLabel;
     Rml::String m_recapMmrTooltip;
     Rml::String m_recapGames;
-    Rml::String m_recapWinWidth;
+    RecapReview m_review;
     int m_recapMmrTone = 0;
     bool m_recapHasGames = false;
     std::vector<RecapStatRow> m_recapStats;

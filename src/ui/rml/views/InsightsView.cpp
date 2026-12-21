@@ -321,7 +321,6 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("recap_mmr_tooltip", &m_recapMmrTooltip);
     constructor.Bind("recap_mmr_tone", &m_recapMmrTone);
     constructor.Bind("recap_games", &m_recapGames);
-    constructor.Bind("recap_win_width", &m_recapWinWidth);
     constructor.Bind("recap_has_games", &m_recapHasGames);
     constructor.Bind("recap_stats", &m_recapStats);
     constructor.Bind("recap_has_telemetry", &m_recapHasTelemetry);
@@ -361,6 +360,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("playstyle_splits_empty", &m_playstyleSplitsEmpty);
     constructor.Bind("playstyle_splits", &m_playstyleSplits);
     m_pro.Bind(constructor);
+    m_review.Bind(constructor);
     m_handle = constructor.GetModelHandle();
     m_bound = true;
     m_pro.Attach(m_handle);
@@ -466,6 +466,7 @@ void InsightsView::Reset() {
     m_handle = {};
     m_bound = false;
     m_pro.Detach();
+    m_review = {};
     m_viewingArchivedSession = false;
     m_selectedSessionIndex = 0;
     m_sessionsVisibleLimit = kSessionsPageSize;
@@ -484,6 +485,7 @@ void InsightsView::Dirty(const char* name) {
 }
 
 void InsightsView::SetTab(Tab tab) {
+    if (tab != Tab::Recap) m_review.Hover(-1);
     m_tab = tab;
     m_tabName = tab == Tab::Recap       ? "recap"
                 : tab == Tab::Sessions  ? "sessions"
@@ -551,6 +553,7 @@ std::vector<RecapModeRow> InsightsView::BuildRecapModes(const SessionRecap& reca
 }
 
 void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
+    m_review.SetSession(recap, currentSession);
     m_displayedRecap = recap;
     m_displayedIsLive = currentSession;
     if (currentSession) {
@@ -559,7 +562,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     const auto& totals = recap.totals;
     const int games = totals.wins + totals.losses;
-    const bool unknownMmr = (totals.rating || (!currentSession && recap.source == "backfill")) && !recap.HasKnownMmrChange();
+    const bool unknownMmr = !recap.HasKnownMmrChange() && (totals.rating || totals.totalMmrChange == 0 || (!currentSession && recap.source == "backfill"));
     const int mmr = recap.HasKnownMmrChange() ? recap.NetMmrChange() : static_cast<int>(std::lround(totals.totalMmrChange));
 
     if (currentSession) {
@@ -574,19 +577,26 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
         }
     } else {
         m_recapTitle = "Session recap";
-        m_recapDate = "Ended " + LocalDate(recap.endedAtUnix);
+        m_recapDate = recap.endedAtUnix > 0 ? "Ended " + LocalDate(recap.endedAtUnix) : "Saved session";
     }
 
     m_recapWins = std::to_string(totals.wins);
     m_recapLosses = std::to_string(totals.losses);
     m_recapRate = games > 0 ? Percent(static_cast<float>(totals.wins) / static_cast<float>(games)) : "-";
-    m_recapWinWidth = games > 0 ? m_recapRate : "0%";
     m_recapGames = std::to_string(games) + (games == 1 ? " game" : " games");
-    m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
-    m_recapMmrLabel = "MMR change";
-    if (const auto coverage = MmrCoverage(recap); !coverage.empty()) m_recapMmrLabel += " · " + coverage;
-    m_recapMmrTooltip = !unknownMmr && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
-    m_recapMmrTone = unknownMmr ? 0 : Tone(mmr);
+    if (recap.gamemodes.size() == 1 && recap.gamemodes.contains("casual")) {
+        m_recapMmrLabel = "Casual MMR change";
+        const auto change = totals.mmrChangeByPlaylist.find("casual");
+        const bool known = change != totals.mmrChangeByPlaylist.end();
+        m_recapMmr = known ? PlaylistChange(totals, "casual", change->second) : "--";
+        m_recapMmrTone = known ? Tone(change->second) : 0;
+    } else {
+        m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
+        m_recapMmrLabel = recap.gamemodes.size() > 1 ? "Ranked MMR change" : "MMR change";
+        if (const auto coverage = MmrCoverage(recap); !coverage.empty()) m_recapMmrLabel += " · " + coverage;
+        m_recapMmrTone = unknownMmr ? 0 : Tone(mmr);
+    }
+    m_recapMmrTooltip = m_recapMmr != "--" && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
     m_recapHasGames = games > 0;
     const auto stat = [&](const char* label, const char* field, int value) {
         const bool unknown = !recap.HasKnownOrdinary(field);
@@ -649,7 +659,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     RebuildComparison();
     for (const char* name : {"recap_title", "recap_date", "recap_wins", "recap_losses", "recap_rate", "recap_mmr",
-                             "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games", "recap_win_width",
+                             "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games",
                              "recap_has_telemetry", "recap_telemetry_sample", "recap_bpm", "recap_supersonic", "recap_hits"})
         Dirty(name);
 }
