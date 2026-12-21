@@ -161,6 +161,61 @@ TEST_F(RmlUiControllerStateTest, FirstRunRequiresConsentBeforeSetupCanFinish) {
     EXPECT_EQ(OnboardingModel(controller).Step(), 0);
 }
 
+TEST_F(RmlUiControllerStateTest, ConsentActionsStayClickableAtSetupSizeAndOnShortDisplays) {
+    struct Viewport {
+        int width, height;
+        float dpi;
+        const char* capture;
+    };
+    for (const auto& size : {Viewport{680, 540, 1.f, "consent-setup.png"}, Viewport{850, 675, 1.25f, "consent-scaled.png"},
+                             Viewport{680, 410, 1.f, "consent-short.png"}}) {
+        SCOPED_TRACE(size.capture);
+        WarpDevice warp;
+        ASSERT_TRUE(warp.Create(size.width, size.height));
+        Config::Update([](ConfigData& c) {
+            c.ui_scale = 1.f;
+            c.privacy_policy_accepted_version.clear();
+        },
+                       false);
+        auto state = std::make_shared<UiState>();
+        RmlUiController controller(state, nullptr);
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), size.width, size.height, size.dpi));
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        auto* doc = OnboardingDocument(controller);
+        auto* context = RmlContext(controller);
+        auto* body = doc->QuerySelector(".wizard-main > .view-body");
+        auto* accept = doc->QuerySelector("[data-action='onboarding-accept-terms']");
+        auto* exit = doc->QuerySelector("[data-action='onboarding-exit']");
+        ASSERT_TRUE(body && accept && exit);
+        if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
+            std::filesystem::create_directories(dir);
+            std::string error;
+            ASSERT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, size.width, size.height, 0.f,
+                                                                (std::filesystem::path(dir) / size.capture).wstring(), error))
+                << error;
+        }
+        const auto center = [](Rml::Element* button) {
+            return button->GetAbsoluteOffset() + button->GetBox().GetSize(Rml::BoxArea::Border) * 0.5f;
+        };
+        for (auto* button : {exit, accept}) {
+            EXPECT_LE(button->GetAbsoluteTop() + button->GetOffsetHeight(), size.height);
+            EXPECT_EQ(context->GetElementAtPoint(center(button)), button);
+        }
+        const auto point = center(accept);
+        body->SetScrollTop(body->GetScrollHeight());
+        controller.Render();
+        if (size.height < 540) EXPECT_GT(body->GetScrollTop(), 0.f);
+        EXPECT_EQ(center(accept), point);
+        EXPECT_EQ(context->GetElementAtPoint(point), accept);
+        context->ProcessMouseMove(static_cast<int>(point.x), static_cast<int>(point.y), 0);
+        context->ProcessMouseButtonDown(0, 0);
+        context->ProcessMouseButtonUp(0, 0);
+        EXPECT_TRUE(Config::HasCurrentConsent(Config::Read()));
+        EXPECT_FALSE(controller.IsOnboardingVisible());
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, ReturningUserReacceptsUpdatedTermsWithoutRerunningSetup) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
