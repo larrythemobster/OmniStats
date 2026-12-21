@@ -139,6 +139,9 @@ class DatabaseManager {
     auto& InsightsModel() {
         return m_insights;
     }
+    auto& RecapMatchesModel() {
+        return m_recapMatches;
+    }
     void GetGamemodeStats(const std::string& primaryId, const std::string& gamemode, int& wins, int& losses, int& gamesPlayed);
     void GetStreakStats(const std::string& primaryId, int& outCurWin, int& outCurLoss, int& outLongestWin, int& outLongestLoss);
     auto& AccountStatsModel() {
@@ -314,6 +317,7 @@ class DatabaseManager {
     database::ReadModel<TournamentBracketKey, Tournaments::BracketResult> m_tournamentBracket;
     database::ReadModel<SeasonSummariesKey, std::vector<SeasonSummary>> m_seasonSummaries;
     database::ReadModel<InsightsKey, InsightsHistory> m_insights;
+    database::ReadModel<RecapMatchesKey, std::vector<MatchRow>> m_recapMatches;
     database::ReadModel<MatchPageKey, MatchPage> m_matchPage;
     database::ReadModel<MatchDetailKey, MatchDetail> m_matchDetail;
     database::ReadModel<RecentMatchesKey, std::vector<SessionMatchSummary>> m_recentMatches;

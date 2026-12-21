@@ -373,6 +373,205 @@ TEST_F(HistoryReadModels, NativeSidesOwnTheDeltaAndRosterUsesPre) {
     EXPECT_EQ(rows[4].mmrDeltaStatus, HistoryRatingStatus::Legacy);
 }
 
+TEST_F(HistoryReadModels, RecapArchiveRequiresExactSessionAndLocalAccount) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Sessions(id, account) VALUES (10, 'Steam|A'), (11, 'Steam|A'), (12, 'Steam|B');
+        UPDATE Matches SET session_id = 11 WHERE id = 1;
+        UPDATE Matches SET session_id = 10, our_score = 0, their_score = 2 WHERE id = 2;
+        INSERT INTO Matches(id, timestamp, session_id, match_guid, gamemode, win, our_score, their_score, result_pending)
+        VALUES (3, '2026-01-02 00:00:00', 10, NULL, '2v2', 1, 2, NULL, 0),
+               (4, '2026-01-02 00:00:00', 12, 'other-session', '2v2', 1, 3, 1, 0),
+               (5, '2026-01-02 00:00:00', 10, 'pending', '2v2', 1, 1, 0, 1),
+               (6, '2026-01-02 00:00:00', 10, 'no-result', '2v2', NULL, NULL, NULL, 0);
+        INSERT INTO MatchPlayers(match_id, primary_id, name, team, is_opponent)
+        VALUES (2, 'Steam|C', 'Third', 0, 0), (2, 'Steam|D', 'Opponent', 1, 1),
+               (3, 'Steam|A', 'Renamed', 1, 0), (4, 'Steam|B', 'B', 0, 0),
+               (4, 'Steam|A', 'A', 0, 0), (5, 'Steam|A', 'A', 0, 0), (6, 'Steam|A', 'A', 0, 0);
+        INSERT INTO MatchPlayerStats(match_id, primary_id, score, goals, assists, saves, shots)
+        VALUES (2, 'Steam|A', 223, 0, NULL, 3, 2), (2, 'Steam|B', 140, 0, 0, 1, 1);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    auto& model = db.RecapMatchesModel();
+    const auto ready = [&] { return model.Read().state == ReadState::Ready; };
+    model.Use({"Steam|A", 10, {"first", "other-session"}});
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto rows = model.Read().value;
+    ASSERT_EQ(rows->size(), 2u);
+    const auto& loss = rows->front();
+    EXPECT_EQ(loss.matchId, 2);
+    EXPECT_EQ(loss.localPlayerName, "A");
+    EXPECT_EQ(loss.arena, "Mannfield");
+    EXPECT_FALSE(loss.win);
+    EXPECT_TRUE(loss.hasScore);
+    EXPECT_EQ(loss.ourScore, 0);
+    EXPECT_EQ(loss.theirScore, 2);
+    EXPECT_EQ(loss.teammates, (std::vector<std::string>{"B", "Third"}));
+    EXPECT_EQ(loss.myScore, 223);
+    EXPECT_EQ(loss.myGoals, 0);
+    EXPECT_FALSE(loss.myAssists);
+    EXPECT_EQ(loss.mySaves, 3);
+    EXPECT_EQ(loss.myShots, 2);
+    EXPECT_EQ(loss.mmrBefore, 1200);
+    EXPECT_EQ(loss.mmrDelta, -10);
+    EXPECT_EQ(loss.mmrDeltaStatus, HistoryRatingStatus::Legacy);
+    const auto& incomplete = rows->back();
+    EXPECT_EQ(incomplete.matchId, 3);
+    EXPECT_TRUE(incomplete.matchGuid.empty());
+    EXPECT_EQ(incomplete.localPlayerName, "Renamed");
+    EXPECT_FALSE(incomplete.hasScore);
+    EXPECT_FALSE(incomplete.myGoals);
+    EXPECT_FALSE(incomplete.mmrAfter);
+    EXPECT_FALSE(incomplete.mmrDelta);
+
+    for (const auto& key : {RecapMatchesKey{"Steam|B", 10}, RecapMatchesKey{"Steam|A", 12},
+                            RecapMatchesKey{"Steam|A", 99, {"second"}}, RecapMatchesKey{"Steam|A", 0, {"other-session"}},
+                            RecapMatchesKey{"", 10}, RecapMatchesKey{"Steam|A"}}) {
+        EXPECT_FALSE(model.Use(key).value);
+        ASSERT_TRUE(WaitForTestCondition(ready));
+        EXPECT_TRUE(model.Read().value->empty());
+    }
+}
+
+TEST_F(HistoryReadModels, RecapLiveUsesOnlyRequestedGuidsAndNativeRatingSides) {
+    ASSERT_NO_FATAL_FAILURE(SeedNativePostRatings());
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        INSERT INTO Matches(id, timestamp, match_guid, gamemode, playlist_id, win, rating_owner)
+        VALUES (6, '2026-01-04 12:00:00', 'casual', '2v2', 2, 0, NULL),
+               (7, '2026-01-04 13:00:00', 'foreign', '2v2', 11, 1, 'Steam|B'),
+               (8, '2026-01-04 14:00:00', '', '2v2', 11, 1, NULL);
+        INSERT INTO MatchPlayers(match_id, primary_id, name, team, mmr)
+        VALUES (6, 'Steam|A', 'A', 0, 800), (7, 'Steam|A', 'A', 0, 1111), (8, 'Steam|A', 'A', 0, 1222);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    auto& model = db.RecapMatchesModel();
+    model.Use({"Steam|A", 0, {"unknown", "estimated", "", "missing", "observed", "casual", "estimated", "foreign"}});
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    const auto rows = model.Read().value;
+    ASSERT_EQ(rows->size(), 4u);
+    const auto& observed = (*rows)[0];
+    EXPECT_EQ(observed.matchGuid, "observed");
+    EXPECT_EQ(observed.playlist, "Doubles");
+    EXPECT_TRUE(observed.ranked);
+    EXPECT_EQ(observed.mmrBefore, 1220);
+    EXPECT_EQ(observed.mmrAfter, 1230);
+    EXPECT_EQ(observed.mmrDelta, 10);
+    EXPECT_EQ(observed.mmrDeltaStatus, HistoryRatingStatus::Observed);
+    const auto& estimated = (*rows)[1];
+    EXPECT_EQ(estimated.matchGuid, "estimated");
+    EXPECT_EQ(estimated.mmrBeforeStatus, HistoryRatingStatus::Observed);
+    EXPECT_EQ(estimated.mmrAfter, 1239);
+    EXPECT_EQ(estimated.mmrAfterStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(estimated.mmrDelta, 9);
+    EXPECT_EQ(estimated.mmrDeltaStatus, HistoryRatingStatus::Estimated);
+    const auto& casual = (*rows)[2];
+    EXPECT_EQ(casual.playlistId, 2);
+    EXPECT_EQ(casual.gamemode, "casual");
+    EXPECT_EQ(casual.playlist, "Casual");
+    EXPECT_FALSE(casual.ranked);
+    EXPECT_FALSE(casual.mmrBefore);
+    EXPECT_EQ(casual.mmrAfter, 800);
+    EXPECT_FALSE(casual.mmrDelta);
+    const auto& unknown = (*rows)[3];
+    EXPECT_EQ(unknown.matchGuid, "unknown");
+    EXPECT_FALSE(unknown.mmrBefore);
+    EXPECT_FALSE(unknown.mmrAfter);
+    EXPECT_FALSE(unknown.mmrDelta);
+    EXPECT_EQ(unknown.mmrAfterStatus, HistoryRatingStatus::Unknown);
+}
+
+TEST_F(HistoryReadModels, RecapLegacyEstimatesStayWithinTheirRatingBucket) {
+    ASSERT_EQ(sqlite3_exec(db.GetRawDb(), R"(
+        UPDATE Matches SET gamemode = '', playlist_id = CASE id WHEN 1 THEN 11 ELSE 10 END;
+        INSERT INTO Matches(id, timestamp, match_guid, gamemode, playlist_id, win, result_pending)
+        VALUES (3, '2026-01-03 00:00:00', 'stuck', '', 11, 0, 1),
+               (4, '2026-01-04 00:00:00', 'closing', '', 11, 0, 0),
+               (5, '2026-01-05 00:00:00', 'duel', '', 10, 1, 0);
+        INSERT INTO MatchPlayers(match_id, primary_id, mmr, mmr_estimated)
+        VALUES (3, 'Steam|A', 1200, 1), (4, 'Steam|A', 1180, 0), (5, 'Steam|A', 1204, 1);
+    )",
+                           nullptr, nullptr, nullptr),
+              SQLITE_OK);
+    auto& model = db.RecapMatchesModel();
+    model.Use({"Steam|A", 0, {"duel", "closing", "stuck"}});
+    ASSERT_TRUE(WaitForTestCondition([&] { return model.Read().state == ReadState::Ready; }));
+    const auto rows = model.Read().value;
+    ASSERT_EQ(rows->size(), 2u);
+    EXPECT_EQ(rows->front().gamemode, "2v2");
+    EXPECT_EQ(rows->front().mmrBefore, 1190);
+    EXPECT_EQ(rows->front().mmrBeforeStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(rows->front().mmrAfter, 1180);
+    EXPECT_EQ(rows->front().mmrDelta, -10);
+    EXPECT_EQ(rows->front().mmrDeltaStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(rows->back().gamemode, "1v1");
+    EXPECT_EQ(rows->back().mmrBefore, 1190);
+    EXPECT_EQ(rows->back().mmrBeforeStatus, HistoryRatingStatus::Legacy);
+    EXPECT_EQ(rows->back().mmrAfterStatus, HistoryRatingStatus::Estimated);
+    EXPECT_EQ(rows->back().mmrDelta, 14);
+    EXPECT_EQ(rows->back().mmrDeltaStatus, HistoryRatingStatus::Estimated);
+}
+
+TEST_F(HistoryReadModels, RecapReloadsWhenSessionMembershipIsLinked) {
+    SessionRecap session;
+    session.account = "Steam|A";
+    session.valid = true;
+    session.ratingGeneration = "g";
+    session.endedAtUnix = 1'767'600'000;
+    session.id = db.SaveSession(session);
+    ASSERT_GT(session.id, 0);
+    ASSERT_NO_FATAL_FAILURE(SeedNativePostRatings());
+
+    auto& model = db.RecapMatchesModel();
+    model.Use({session.account, session.id});
+    const auto ready = [&] { return model.Read().state == ReadState::Ready; };
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    EXPECT_TRUE(model.Read().value->empty());
+    ASSERT_TRUE(db.UpdateSession(session));
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    const auto rows = model.Read().value;
+    ASSERT_EQ(rows->size(), 3u);
+    EXPECT_EQ(rows->front().matchGuid, "observed");
+    EXPECT_EQ(rows->back().matchGuid, "unknown");
+}
+
+TEST_F(HistoryReadModels, RecapRefreshesOnSaveRatingCorrectionAndDeletion) {
+    using namespace database::repository;
+    auto& model = db.RecapMatchesModel();
+    model.Use({"Steam|A", 0, {"saved"}});
+    const auto ready = [&] { return model.Read().state == ReadState::Ready; };
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    ASSERT_TRUE(model.Read().value->empty());
+
+    MatchSaveSnapshot match;
+    match.matchGuid = "saved";
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 11;
+    match.myTeam = match.winnerTeam = 0;
+    match.validResult = true;
+    match.endedAtUnixMs = 1'767'398'400'000;
+    match.myPrimaryId = "Steam|A";
+    match.ratingCapture = MatchRatingCapture{"recap", 1};
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Local", .team = 0};
+    match.localRating = MatchRatingAttribution{.ratingKey = "2v2", .segment = "recap", .ordinal = 1, .coverage = RatingCoverage::Open, .pre = {RatingSideState::Estimated, 1190}};
+    db.SaveMatch(match, std::nullopt);
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    ASSERT_EQ(model.Read().value->size(), 1u);
+    EXPECT_EQ(model.Read().value->front().localPlayerName, "Local");
+    EXPECT_FALSE(model.Read().value->front().mmrAfter);
+
+    MatchRatingWrite correction{*match.ratingCapture, match.matchGuid, match.myPrimaryId, *match.localRating};
+    correction.attribution.post = {RatingSideState::Estimated, 1198};
+    ASSERT_TRUE(db.ApplyRatingSpan({&correction, 1}));
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    ASSERT_EQ(model.Read().value->size(), 1u);
+    EXPECT_EQ(model.Read().value->front().mmrDelta, 8);
+    std::string error;
+    ASSERT_TRUE(db.DeleteLocalMatchHistory(error)) << error;
+    ASSERT_TRUE(WaitForTestCondition(ready));
+    EXPECT_TRUE(model.Read().value->empty());
+}
+
 TEST_F(HistoryReadModels, RecentUsesPostSidesInsteadOfTheSavedRosterRating) {
     ASSERT_NO_FATAL_FAILURE(SeedNativePostRatings());
     auto& model = db.RecentMatchesModel();

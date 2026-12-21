@@ -19,6 +19,17 @@ struct InsightsKey {
     std::string account;
 };
 
+struct RecapMatchesKey {
+    std::string account;
+    int64_t sessionId = 0;
+    std::vector<std::string> matchGuids;
+
+    bool operator==(const RecapMatchesKey&) const = default;
+    bool operator==(std::string_view player) const {
+        return account == player;
+    }
+};
+
 struct InsightsHistory {
     std::vector<PersonRecord> people;
     std::vector<MatchOutcome> outcomes;

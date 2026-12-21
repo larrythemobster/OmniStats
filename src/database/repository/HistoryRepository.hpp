@@ -5,6 +5,7 @@
 #include "database/sqlite/Connection.hpp"
 #include "database/DatabaseTypes.hpp"
 #include "database/HistoryReadTypes.hpp"
+#include "database/InsightsReadTypes.hpp"
 #include "database/StatsReadTypes.hpp"
 #include <cstdint>
 #include <optional>
@@ -44,6 +45,7 @@ namespace database::repository {
         static std::vector<AnalyticsMatchRow> GetAnalyticsMatches(sqlite::Connection& db, const std::string& primaryId, int limit = 100);
         static std::vector<AnalyticsMatchRow> GetAnalysisHistory(sqlite::Connection& db, const std::string& primaryId, const AnalyticsWindow& window);
         static DetailedStatsSummary GetDetailedStatsSummary(sqlite::Connection& db);
+        static std::vector<MatchRow> GetRecapMatches(sqlite::Connection& db, const RecapMatchesKey& key);
         static void QueryMatches(sqlite::Connection& db, const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount);
         static bool GetMatchDetail(sqlite::Connection& db, int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId);
         static bool GetMatchDetailByGuid(sqlite::Connection& db, const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId);

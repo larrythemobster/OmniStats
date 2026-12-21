@@ -214,6 +214,7 @@ struct MatchRow {
     bool endedEarly = false;
     std::optional<ScorelineSummary> scoreline;
     bool hasScore = true;
+    std::string localPlayerName;
 };
 
 struct MatchDetailPlayer {

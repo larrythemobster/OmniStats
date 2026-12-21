@@ -161,6 +161,7 @@ namespace database::repository {
             bool pending = false;
             bool win = false;
             int mmr = 0;
+            bool estimated = false;
         };
 
         constexpr size_t kTypicalChangeSample = 10;
@@ -321,17 +322,23 @@ namespace database::repository {
         }
 
         template <typename Match>
+        void SetLegacyRating(Match& match, std::optional<int> previous, std::optional<int> current,
+                             bool previousEstimated = false, bool currentEstimated = false) {
+            const auto legacy = AdaptLegacyRating(previous, current);
+            match.mmrBefore = legacy.before;
+            match.mmrAfter = legacy.after;
+            match.mmrBeforeStatus = previousEstimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Legacy;
+            match.mmrAfterStatus = currentEstimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Legacy;
+            if (legacy.delta) {
+                match.mmrDelta = legacy.delta->value;
+                match.mmrDeltaStatus = previousEstimated || currentEstimated ? HistoryRatingStatus::Estimated : HistoryRatingStatus::Legacy;
+            }
+        }
+
+        template <typename Match>
         void SetMatchRating(Match& match, const sqlite::Statement& statement, int current, int previous, int rating) {
             if (statement.IsNull(rating)) {
-                const auto legacy = AdaptLegacyRating(statement.Get<std::optional<int>>(previous),
-                                                      statement.Get<std::optional<int>>(current));
-                match.mmrBefore = legacy.before;
-                match.mmrAfter = legacy.after;
-                match.mmrBeforeStatus = match.mmrAfterStatus = HistoryRatingStatus::Legacy;
-                if (legacy.delta) {
-                    match.mmrDelta = legacy.delta->value;
-                    match.mmrDeltaStatus = HistoryRatingStatus::Legacy;
-                }
+                SetLegacyRating(match, statement.Get<std::optional<int>>(previous), statement.Get<std::optional<int>>(current));
             } else if (const auto native = MatchRatingAttributions::ReadJoined(statement, rating)) {
                 SetNativeRating(match, *native);
             }
@@ -1010,6 +1017,133 @@ namespace database::repository {
             if (summary.matchCount > 0) summary.sinceDate = stmt.Get<std::string>(1);
         }
         return summary;
+    }
+
+    namespace {
+        // Older unlinked saves have no owner column. MatchRepository writes the local player first.
+        constexpr auto kRecapAccount = R"(
+            WHERE me.primary_id = ?1 AND COALESCE(me.is_opponent, 0) = 0
+              AND (m.session_id IS NULL OR s.account = ?1)
+              AND (m.rating_owner IS NULL OR m.rating_owner = ?1)
+              AND me.id = (SELECT MIN(id) FROM MatchPlayers WHERE match_id = m.id
+                           AND (primary_id = ?1 OR (m.session_id IS NULL AND m.rating_owner IS NULL)))
+        )";
+
+        std::string RecapRatingKey(int playlistId, const std::string& mode) {
+            if (PlaylistMetadata::HasAuthoritativeId(playlistId)) return PlaylistMetadata::MmrKey(playlistId);
+            return PlaylistMetadata::FindRatingMode(mode) && mode != "best" ? mode : std::string{};
+        }
+
+        using LegacyTracks = std::unordered_map<std::string, std::vector<LegacyGameRow>>;
+
+        // Only legacy games need history outside the recap. Keep a separate predecessor per rating
+        // bucket, even when old saves have blank gamemodes or multiple IDs share one casual rating.
+        void ReadRecapLegacyRatings(sqlite::Connection& db, std::string_view account, LegacyTracks& tracks,
+                                    const std::unordered_map<int64_t, size_t>& selected, std::vector<MatchRow>& rows) {
+            static const std::string sql = std::string(R"(
+                SELECT m.id, m.playlist_id, m.gamemode, m.result_pending, m.win, me.mmr, me.mmr_estimated
+                FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id
+                LEFT JOIN Sessions s ON s.id = m.session_id
+            )") + kRecapAccount + R"(
+                  AND m.rating_generation IS NULL AND (m.result_pending = 1 OR m.win IN (0, 1))
+                ORDER BY m.timestamp, m.id;
+            )";
+            sqlite::Statement stmt(db, sql);
+            stmt.Bind(1, account);
+            while (stmt.Step()) {
+                const auto key = RecapRatingKey(stmt.IsNull(1) ? -1 : stmt.Get<int>(1), stmt.Get<std::string>(2));
+                if (auto it = tracks.find(key); it != tracks.end())
+                    it->second.push_back({stmt.Get<int64_t>(0), stmt.Get<bool>(3), stmt.Get<bool>(4), stmt.Get<int>(5), stmt.Get<bool>(6)});
+            }
+            for (const auto& [key, games] : tracks) {
+                size_t firstPending = 0;
+                const LegacyGameRow* previous = nullptr;
+                for (size_t i = 0; i < games.size(); ++i) {
+                    const auto& game = games[i];
+                    if (game.pending) continue;
+                    if (const auto it = selected.find(game.id); it != selected.end()) {
+                        auto& row = rows[it->second];
+                        SetLegacyRating(row, previous ? previous->mmr : 0, game.mmr, previous && previous->estimated, game.estimated);
+                        if (firstPending < i) {
+                            LegacyEstimates estimates;
+                            EstimateLegacyRun(games, firstPending, i, estimates);
+                            ApplyLegacyEstimate(row, estimates, game.id);
+                        }
+                    }
+                    previous = &game;
+                    firstPending = i + 1;
+                }
+            }
+        }
+    }
+
+    std::vector<MatchRow> HistoryRepository::GetRecapMatches(sqlite::Connection& db, const RecapMatchesKey& key) {
+        const bool archived = key.sessionId > 0;
+        const auto sql = std::string(R"(
+            SELECT m.id, m.match_guid, unixepoch(m.timestamp), m.arena, m.win, m.our_score, m.their_score,
+                   NULLIF(m.playlist_id, -1), m.gamemode, m.player_count, me.name, mate.name,
+                   ps.score, ps.goals, ps.assists, ps.saves, ps.shots, m.rating_generation,
+        )") + kJoinedRatingColumns +
+                         R"(
+            FROM Matches m CROSS JOIN MatchPlayers me ON me.match_id = m.id
+            LEFT JOIN Sessions s ON s.id = m.session_id
+            LEFT JOIN MatchPlayerStats ps ON ps.match_id = m.id AND ps.primary_id = ?1
+            LEFT JOIN MatchPlayers mate ON mate.match_id = m.id AND mate.primary_id IS NOT ?1
+              AND mate.name <> '' AND COALESCE(mate.is_opponent, 0) = 0
+              AND (me.team IS NULL OR mate.team IS NULL OR mate.team = me.team)
+        )" + kRatingJoin +
+                         kRecapAccount + R"(
+              AND COALESCE(m.result_pending, 0) = 0 AND m.win IN (0, 1)
+        )" + (archived ? " AND m.session_id = ?2" : " AND m.match_guid IN (SELECT value FROM json_each(?2) WHERE value <> '')") +
+                         " ORDER BY m.timestamp, m.id, mate.id;";
+        sqlite::Statement stmt(db, sql);
+        stmt.Bind(1, key.account);
+        if (archived)
+            stmt.Bind(2, key.sessionId);
+        else
+            stmt.Bind(2, nlohmann::json(key.matchGuids).dump());
+
+        std::vector<MatchRow> rows;
+        LegacyTracks tracks;
+        std::unordered_map<int64_t, size_t> legacy;
+        while (stmt.Step()) {
+            const auto matchId = stmt.Get<int64_t>(0);
+            if (rows.empty() || rows.back().matchId != matchId) {
+                auto& row = rows.emplace_back();
+                row.matchId = matchId;
+                row.matchGuid = stmt.Get<std::string>(1);
+                row.timestampUnix = stmt.Get<int64_t>(2);
+                row.arena = stmt.Get<std::string>(3);
+                row.win = stmt.Get<bool>(4);
+                row.ourScore = stmt.Get<int>(5);
+                row.theirScore = stmt.Get<int>(6);
+                row.hasScore = !stmt.IsNull(5) && !stmt.IsNull(6) && row.ourScore >= 0 && row.theirScore >= 0;
+                row.playlistId = stmt.IsNull(7) ? -1 : stmt.Get<int>(7);
+                row.playlist = DescribeMatchPlaylist(stmt, 8, 9, 7, row.ranked);
+                const auto* playlist = PlaylistMetadata::Find(row.playlistId);
+                row.gamemode = playlist ? playlist->storageMode : stmt.Get<std::string>(8);
+                if (row.gamemode == "casual" && !playlist) row.playlist = "Casual";
+                row.localPlayerName = stmt.Get<std::string>(10);
+                row.myScore = stmt.Get<std::optional<int>>(12);
+                row.myGoals = stmt.Get<std::optional<int>>(13);
+                row.myAssists = stmt.Get<std::optional<int>>(14);
+                row.mySaves = stmt.Get<std::optional<int>>(15);
+                row.myShots = stmt.Get<std::optional<int>>(16);
+
+                auto bucket = RecapRatingKey(row.playlistId, row.gamemode);
+                if (!bucket.empty()) {
+                    if (stmt.IsNull(17)) {
+                        tracks.try_emplace(std::move(bucket));
+                        legacy.emplace(matchId, rows.size() - 1);
+                    } else if (const auto rating = MatchRatingAttributions::ReadJoined(stmt, 18); rating && rating->ratingKey == bucket) {
+                        SetNativeRating(row, *rating);
+                    }
+                }
+            }
+            if (!stmt.IsNull(11)) rows.back().teammates.push_back(stmt.Get<std::string>(11));
+        }
+        if (!legacy.empty()) ReadRecapLegacyRatings(db, key.account, tracks, legacy, rows);
+        return rows;
     }
 
     void HistoryRepository::QueryMatches(sqlite::Connection& db, const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount) {

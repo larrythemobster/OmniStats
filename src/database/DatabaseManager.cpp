@@ -73,6 +73,14 @@ DatabaseManager::DatabaseManager()
           result.analyticsMatches = repository::HistoryRepository::GetAnalyticsMatches(db, key.account, 300);
           return result;
       }),
+      m_recapMatches(m_jobQueue, "recap_matches", [this](const RecapMatchesKey& key) {
+          if (key.account.empty() || (key.sessionId <= 0 && key.matchGuids.empty())) return std::vector<MatchRow>{};
+          auto read = ReadConnection();
+          sqlite::Transaction snapshot(read.Get());
+          auto rows = repository::HistoryRepository::GetRecapMatches(read.Get(), key);
+          snapshot.Commit();
+          return rows;
+      }),
       m_matchPage(m_jobQueue, "match_page", [this](const MatchPageKey& key) {
           MatchPage page;
           QueryMatches(key.query, page.rows, page.total);
@@ -234,6 +242,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
                 m_recentMatches.Invalidate(player.primaryId);
                 m_streamingRecentMatches.Invalidate(player.primaryId);
                 m_lifetimeMmr.Invalidate(player.primaryId);
+                m_recapMatches.Invalidate(player.primaryId);
                 if (!snapshot.resultPending) {
                     m_accountStats.Invalidate(player.primaryId);
                     m_insights.Invalidate(player.primaryId);
@@ -251,6 +260,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
         if (recorded) MarkRecordedMatchOnWriter();
         needsBackfill = backfill && recorded;
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
+            m_recapMatches.InvalidateAll();
             m_seasonSummaries.InvalidateAll();
             m_recentMatches.InvalidateAll();
             m_streamingRecentMatches.InvalidateAll();
@@ -307,6 +317,7 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
     if (std::any_of(span.begin(), span.end(), [](const auto& write) { return write.confirmedWin.has_value(); })) {
         MarkRecordedMatchOnWriter();
         m_accountStats.InvalidateAll();
+        m_recapMatches.InvalidateAll();
         m_matchPage.InvalidateAll();
         m_recentMatches.InvalidateAll();
         m_streamingRecentMatches.InvalidateAll();
@@ -316,6 +327,7 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
         m_tournamentBracket.InvalidateAll();
     } else {
         const auto& account = span.front().account;
+        m_recapMatches.Invalidate(account);
         m_seasonSummaries.Invalidate(account);
         m_matchPage.Invalidate(MatchPageAccount{account});
         m_recentMatches.Invalidate(account);
@@ -340,10 +352,13 @@ std::vector<RestorableRatingMatch> DatabaseManager::LoadOpenRatingWork() {
 
 void DatabaseManager::InvalidateSessionInsights(const SessionRecap& recap) {
     const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
-    if (account.empty() || recap.id > 0)
+    if (account.empty() || recap.id > 0) {
         m_insights.InvalidateAll();
-    else
+        m_recapMatches.InvalidateAll();
+    } else {
         m_insights.Invalidate(account);
+        m_recapMatches.Invalidate(account);
+    }
 }
 
 int64_t DatabaseManager::SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill) {
@@ -420,7 +435,10 @@ int DatabaseManager::BackfillSessions(const SessionBackfillContext& context, int
         changed |= linked > 0;
         if (!moreRemaining || linked == 0) break;
     }
-    if (changed) m_insights.InvalidateAll();
+    if (changed) {
+        m_insights.InvalidateAll();
+        m_recapMatches.InvalidateAll();
+    }
     return totalCreated;
 }
 
@@ -509,6 +527,7 @@ bool DatabaseManager::DeleteHistoryOnWriter(std::string& error) {
         m_tournamentBracket.DiscardAndRefresh();
         m_seasonSummaries.DiscardAndRefresh();
         m_insights.DiscardAndRefresh();
+        m_recapMatches.DiscardAndRefresh();
         m_matchPage.DiscardAndRefresh();
         m_matchDetail.DiscardAndRefresh();
         m_recentMatches.DiscardAndRefresh();
@@ -533,6 +552,7 @@ DbMergeResult DatabaseManager::MergeDatabase(const std::string& sourceDbPath) {
         m_lifetimeMmr.InvalidateAll();
     }
     if (result.success || result.matchesCommitted) {
+        m_recapMatches.InvalidateAll();
         m_matchPage.InvalidateAll();
         m_matchDetail.InvalidateAll();
     }
