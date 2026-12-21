@@ -142,6 +142,7 @@ void RmlUiController::Shutdown() {
             m_context->RemoveEventListener(event, this);
         }
         m_context->RemoveEventListener("blur", this, true);
+        m_settingsMotion = {};
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -396,6 +397,15 @@ void RmlUiController::Render() {
     if (m_nextVisibilityWakeMs.has_value() && SteadyNowMs() >= *m_nextVisibilityWakeMs) {
         RebuildVisibleUi(false, false);
     }
+    bool closing = false;
+    for (auto* view : ModalDocuments())
+        closing |= view->AdvanceExit();
+    if (m_settingsMotion.Leaving()) {
+        if (m_settingsMotion.Finish(*Root("settings-root")))
+            SetRootRml("settings-root", "");
+        else
+            closing = true;
+    }
     m_context->Update();
     if (std::exchange(m_graphUpgradeLayoutDirty, false)) m_context->Update();
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
@@ -420,7 +430,7 @@ void RmlUiController::Render() {
     // again unless some unrelated input/data dirtied the UI.
     const double nextDelay = m_context->GetNextUpdateDelay();
     const auto now = std::chrono::steady_clock::now();
-    if (nextDelay <= 0.0) {
+    if (closing || nextDelay <= 0.0) {
         m_nextRmlUpdateAt = now;
     } else if (std::isfinite(nextDelay)) {
         m_nextRmlUpdateAt = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -881,6 +891,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     // Settings has its own narrow invalidation path. It is never tied to
     // game.version, match counters, or the dashboard render cadence.
     if (showMenu) {
+        if (!m_lastShowMenu && m_document) m_settingsMotion.Enter(*Root("settings-root"));
         const auto hash = SettingsHash(force || configChanged);
         if (force || !m_lastShowMenu || m_lastSettingsHash != hash || m_deferredSettingsRefresh)
             RebuildSettings(hash);
@@ -892,7 +903,10 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
         m_searchSelection = -1;
         m_settingsSearch.clear();
         m_openSettingsGroups.clear();
-        SetRootRml("settings-root", "");
+        auto* settings = Root("settings-root");
+        if (!settings || !settings->GetFirstChild() || editMode || m_settingsPage == SettingsPage::Replays || !m_settingsMotion.Leave(*settings))
+            SetRootRml("settings-root", "");
+        m_renderDirty = true;
         m_lastSettingsHash = 0;
         m_hasSettingsRosterHash = false;
         m_lastSettingsRosterMetadataVersion = std::numeric_limits<uint64_t>::max();

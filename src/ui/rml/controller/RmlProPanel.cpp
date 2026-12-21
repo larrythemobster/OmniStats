@@ -30,7 +30,10 @@ void RmlUiController::SelectProPage(const std::string& page, bool opening) {
 }
 
 void RmlUiController::HideProPanel() {
-    m_proPanel.Hide();
+    if (m_proEntryVisible)
+        m_proPanel.Dismiss();
+    else
+        m_proPanel.Hide();
     m_insights.model.Pro().Overview().SetPage("");
     m_insights.model.SetTab(m_proReturnTab);
     m_insightsShowsEndedSession = false;

@@ -28,7 +28,7 @@ void RmlUiController::ShowAccounts() {
 }
 
 void RmlUiController::HideAccounts() {
-    m_accounts.Hide();
+    m_accounts.Dismiss();
     m_accounts.model.CloseDetail();
     m_accounts.model.CloseAdd();
     m_accounts.model.CloseImport();

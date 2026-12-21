@@ -37,7 +37,7 @@ void RmlUiController::FinishOnboarding() {
         c.account_link_prompt_shown = true;
     });
     m_config = Config::Read();
-    m_onboarding.Hide();
+    m_onboarding.Dismiss();
     RebuildVisibleUi(true);
 }
 

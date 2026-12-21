@@ -359,7 +359,10 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
 
 void RmlUiController::HideInsights() {
     m_insights.model.Review().Hover(-1);
-    m_insights.Hide();
+    if (m_sessionRecapDismissAtMs)
+        m_insights.Hide();
+    else
+        m_insights.Dismiss();
     m_seasonRecapSelection = 0;
     m_sessionRecapDismissAtMs.reset();
     m_insightsShowsEndedSession = false;

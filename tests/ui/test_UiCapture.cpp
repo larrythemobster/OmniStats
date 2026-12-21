@@ -1680,8 +1680,8 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         click(".topbar-actions [data-action='open-settings']");
         ASSERT_NE(find(".settings-footer [data-action='pro-open']"), nullptr);
         click("[data-action='close-settings']");
-        ASSERT_EQ(find(".settings-footer"), nullptr);
-        click("[data-action='pro-open']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".settings-footer") == nullptr; }));
+        click(".topbar-actions [data-action='pro-open']");
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* overview = find(".pro-overview");
             return overview && overview->GetInnerRML().find(entitlement.IsPro() ? "+19" : "+32") != std::string::npos;
@@ -1856,7 +1856,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             controller.Update(config, false);
             capture("weekly-empty");
             click("[data-action='pro-close']");
-            EXPECT_EQ(find(".pro-window"), nullptr);
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-window") == nullptr; }));
             click("[data-action='insights-open']");
             EXPECT_NE(find("[data-action='insights-tab'][data-tab='coach']"), nullptr);
         }

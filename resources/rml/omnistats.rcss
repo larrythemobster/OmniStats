@@ -2580,6 +2580,22 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     from { opacity: 0.55; transform: translateY(-3dp); }
     to { opacity: 1; transform: translateY(0dp); }
 }
+@keyframes window-in {
+    from { transform: translateY(5dp); }
+    to { transform: translateY(0dp); }
+}
+@keyframes window-out {
+    from { opacity: 1; transform: translateY(0dp); }
+    to { opacity: 0; transform: translateY(3dp); }
+}
+@keyframes backdrop-in {
+    from { background-color: #00000000; }
+}
+#app.window-leaving, #app.window-leaving *, #settings-root.window-leaving, #settings-root.window-leaving * {
+    pointer-events: none;
+    focus: none;
+    tab-index: none;
+}
 @keyframes graph-arrival {
     from { opacity: 0.56; transform: scale(1.55); }
     to { opacity: 0.22; transform: scale(1); }
@@ -2593,6 +2609,10 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     to { opacity: 1; transform: translateY(0dp); }
 }
 @media (theme: motion) {
+    .window-entering > .view-backdrop { animation: 0.14s cubic-out backdrop-in; }
+    .window-entering > .view-backdrop > .view-window, .window-entering > .view-backdrop > .player-note-card,
+    #settings-root.window-entering > .settings-window { animation: 0.14s cubic-out window-in; }
+    .window-leaving > .view-backdrop, #settings-root.window-leaving > .settings-window { animation: 0.10s quadratic-in window-out; }
     .graph-plot.graph-arrival .graph-point-halo { animation: 0.34s cubic-out graph-arrival; }
     .overlay-card { transition: transform 0.12s cubic-out; }
     .overlay-card.overlay-concealed { transition: none; transform: translateY(5dp); }

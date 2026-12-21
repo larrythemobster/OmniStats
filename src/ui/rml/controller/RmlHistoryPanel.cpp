@@ -39,7 +39,7 @@ void RmlUiController::ShowHistory(int64_t detailMatchId, const std::string& deta
 }
 
 void RmlUiController::HideHistory() {
-    m_history.Hide();
+    m_history.Dismiss();
     m_history.model.CloseDetail();
     m_renderDirty = true;
 }

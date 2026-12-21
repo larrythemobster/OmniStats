@@ -506,6 +506,7 @@ class RmlUiController final : public Rml::EventListener {
     StatsApiConfig::Connection m_dashboardConnection = StatsApiConfig::Connection::Disconnected;
     bool m_lastSecondMonitor = false;
     bool m_lastShowMenu = false;
+    WindowMotion m_settingsMotion;
     bool m_sessionViewShown = false;
     bool m_sessionViewGraph = false;
     bool m_lastLayoutEdit = false;

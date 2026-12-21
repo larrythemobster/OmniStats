@@ -101,6 +101,81 @@ TEST_F(RmlUiControllerStateTest, RawControllerFallbackOnlyUpdatesSelectedBinding
     EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
+TEST_F(RmlUiControllerStateTest, WindowMotionReleasesInputAndCancelsStaleDismissals) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    auto* context = RmlContext(controller);
+    auto* settings = SettingsRoot(controller);
+    auto* history = HistoryDocument(controller);
+    const auto update = [&] {
+        controller.Update(Config::Read(), false);
+        controller.Render();
+    };
+    const auto settle = [&] {
+        return WaitForTestCondition([&] {
+            controller.Render();
+            return !controller.ShouldRender();
+        });
+    };
+    for (const bool motion : {true, false}) {
+        SCOPED_TRACE(motion);
+        context->ActivateTheme("motion", motion);
+        controller.OpenSettings();
+        update();
+        auto* done = settings->QuerySelector("[data-action='close-settings']");
+        ASSERT_NE(done, nullptr);
+        ASSERT_TRUE(done->Focus());
+        const auto pos = done->GetAbsoluteOffset() + done->GetBox().GetSize() * 0.5f;
+        Click(controller, done);
+        update();
+        EXPECT_FALSE(controller.WantsInteraction());
+        EXPECT_NE(context->GetFocusElement(), done);
+        auto* hit = context->GetElementAtPoint(pos);
+        EXPECT_FALSE(hit && hit->Closest(".settings-window"));
+        if (!motion) EXPECT_EQ(settings->GetFirstChild(), nullptr);
+
+        controller.OpenSettings();
+        update();
+        ASSERT_TRUE(settle());
+        ASSERT_NE(settings->QuerySelector(".settings-window"), nullptr);
+        controller.OpenHistory();
+        update();
+        ASSERT_TRUE(IsHistoryVisible(controller));
+        ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+        controller.Render();
+        EXPECT_FALSE(IsHistoryVisible(controller));
+        if (!motion) EXPECT_FALSE(history->IsVisible());
+        auto* center = context->GetElementAtPoint({640.f, 450.f});
+        EXPECT_TRUE(center && center->Closest(".settings-window"));
+        controller.OpenHistory();
+        update();
+        ASSERT_TRUE(settle());
+        ASSERT_TRUE(history->IsVisible());
+        if (motion) CaptureKickoffView(warp, controller, "window-open.png");
+        ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+        controller.Render();
+        if (motion) {
+            auto* backdrop = history->QuerySelector(".view-backdrop");
+            ASSERT_NE(backdrop, nullptr);
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                controller.Render();
+                return !history->IsVisible() || backdrop->GetComputedValues().opacity() < 0.8f;
+            }));
+            if (history->IsVisible()) CaptureKickoffView(warp, controller, "window-closing.png");
+        }
+        ASSERT_TRUE(settle());
+        EXPECT_FALSE(history->IsVisible());
+        state->ui.showMenu = false;
+        update();
+        ASSERT_TRUE(settle());
+        EXPECT_EQ(settings->GetFirstChild(), nullptr);
+        EXPECT_FALSE(controller.WantsInteraction());
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, DashboardControlsTakeClicksAndOpeningSettingsPreservesGraphState) {
     constexpr int width = 1071, height = 1032;
     WarpDevice warp;

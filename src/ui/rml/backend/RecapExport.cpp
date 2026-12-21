@@ -60,6 +60,7 @@ namespace {
 
             // Lay out only Insights. Context::Update would hit-test the pointer at the new dimensions,
             // process scrolling, and potentially replace the selected game with a hover preview.
+            insights.SetClass("window-entering", false);
             insights.SetClass("recap-export", true);
             context.SetDensityIndependentPixelRatio(1.0f);
             context.SetDimensions({ExportWidth, maxHeight});
