@@ -61,6 +61,23 @@ TEST_F(ConfigTest, SaveAndLoad) {
     EXPECT_EQ(loadedData.host, "test_host");
 }
 
+TEST_F(ConfigTest, MotionPreferenceSurvivesRestartAndRejectsOutOfRangeLevels) {
+    for (int level : {0, 1, 2}) {
+        Config::Update([&](ConfigData& config) {
+            EXPECT_TRUE(Config::ApplyControl(config, "motion_level", std::to_string(level), false));
+        },
+                       false);
+        Config::Save();
+        Config::Update([&](ConfigData& config) { config.motion_level = (level + 1) % 3; }, false);
+        Config::Load();
+        EXPECT_EQ(Config::Read().motion_level, level);
+    }
+    ConfigData config;
+    Config::ApplyControl(config, "motion_level", "-1", false);
+    EXPECT_EQ(config.motion_level, 0);
+    Config::ApplyControl(config, "motion_level", "3", false);
+    EXPECT_EQ(config.motion_level, 2);
+}
 TEST_F(ConfigTest, FirstMatchProgressSurvivesRestartWithoutAnAccount) {
     Config::Update([](ConfigData& c) {
         c = ConfigData{};
