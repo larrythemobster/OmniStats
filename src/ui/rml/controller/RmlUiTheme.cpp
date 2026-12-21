@@ -411,17 +411,17 @@ void RmlUiController::UpdateThemeProperties() {
     rule("#drag-label", "color", labelOn(config.themeText, config.themeSettingsPanel));
     rule("#drag-label", "border-color", CssColor(diagram));
     rule("#drag-insertion", "background-color", CssColor(diagram));
-    rule(".layout-block, .layout-key", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.20f)));
-    rule(".layout-block, .layout-key", "border-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.62f)));
+    rule(".layout-face, .layout-key", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.20f)));
+    rule(".layout-face, .layout-key", "border-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.62f)));
     const auto firstGroup = MixThemeColor(config.themeSettingsPanel, config.themeAccent, 0.38f);
-    rule(".layout-block, .layout-key", "color", CssColor(panelInk));
-    rule(".layout-block.first, .layout-key.first", "background-color", CssColor(firstGroup));
-    rule(".layout-block.first, .layout-key.first", "border-color", CssColor(diagram));
-    rule(".layout-block.first, .layout-key.first", "color", labelOn(config.themeText, firstGroup));
+    rule(".layout-face, .layout-key", "color", CssColor(panelInk));
+    rule(".layout-face.first, .layout-key.first", "background-color", CssColor(firstGroup));
+    rule(".layout-face.first, .layout-key.first", "border-color", CssColor(diagram));
+    rule(".layout-face.first, .layout-key.first", "color", labelOn(config.themeText, firstGroup));
     rule(".card-member button.card-open", "background-color", "transparent");
     rule(".card-member button.card-open:hover, .card-member button.card-open:focus", "background-color", CssColor(config.themeRowHover));
-    rule(".layout-stack.drop-before .layout-block, .layout-stack.drop-after .layout-block, .layout-block.selected", "background-color", CssColor(diagram));
-    rule(".layout-stack.drop-before .layout-block, .layout-stack.drop-after .layout-block, .layout-block.selected", "color", CssColor(Themes::ReadableText(diagram)));
+    rule(".layout-stack.drop-before .layout-face, .layout-stack.drop-after .layout-face, .layout-block.selected .layout-face", "background-color", CssColor(diagram));
+    rule(".layout-stack.drop-before .layout-face, .layout-stack.drop-after .layout-face, .layout-block.selected .layout-face", "color", CssColor(Themes::ReadableText(diagram)));
     rule(".settings-page .setting-row.matched-card", "background-color", accentDark);
     rule(".pro-window .settings-nav-group", "color", muted);
     rule(".settings-page", "background-color", panel);
@@ -460,7 +460,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".dashboard-widget.dragging", "border-color", accent);
     rule(".settings-nav button.search-result.active", "background-color", CssColor(config.themeRowHover));
     rule(".settings-nav button.search-result.active", "border-color", labelOn(config.themeText, config.themeSettingsPanel));
-    rule(".settings-sidebar button.active", "background-color", accentDark);
+    rule(".settings-sidebar button.active, .settings-sidebar .settings-rail-ink", "background-color", accentDark);
     rule(".settings-sidebar button.active", "color", labelOn(config.themeText, config.themeSelection));
     rule(".choice-card.selected", "border-color", accent);
     rule(".choice-card.selected, .session-row.item.selected", "background-color", accentDark);
@@ -642,6 +642,11 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".graph-label", "color", labelOn(config.themeText, config.themeGraphPanel));
     rule(".settings-footer button.ghost", "color", labelOn(config.themeButtonText, config.themeSettingsPanel));
     rule(".settings-footer button:disabled", "opacity", "0.55");
+    rule(".action-confirmed", "background-color", panel);
+    rule(".tick-short, .tick-long", "background-color", CssColor(AccentOn(config.themeWin, config.themeSettingsPanel)));
+    rule(".recap-rail", "background-color", line);
+    rule(".recap-fill", "background-color", chartLine);
+    rule(".recap-fill.previous", "background-color", muted);
 
     css << m_fontService.FontOverrideCss(m_config);
 

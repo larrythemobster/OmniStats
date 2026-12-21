@@ -27,13 +27,12 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
                      (c.streaming_lan ? "Private network when streaming, port " : "This PC only, port ") + port,
                      Button("settings-group:obs-server", serverOpen ? "Hide server settings" : "Server settings", "ghost"));
     if (serverOpen) {
-        out << ToggleControl("streaming_lan", "Allow a second streaming PC",
-                             "Use a trusted private network. Traffic is unencrypted. Allow OmniStats through Windows Firewall on Private networks only. Never forward this port.",
-                             c.streaming_lan)
+        out << "<div class='fold-options' id='options-obs-server'>" << ToggleControl("streaming_lan", "Allow a second streaming PC", "Use a trusted private network. Traffic is unencrypted. Allow OmniStats through Windows Firewall on Private networks only. Never forward this port.", c.streaming_lan)
             << SelectRow("streaming_port", "Server port", "Change this if another app uses the port. Copy new URLs after changing it.",
                          {{"18765", "18765"}, {"18766", "18766"}, {"18767", "18767"}, {"18768", "18768"}}, port)
             << ActionRow("Source key", "Every URL contains a private key. Regenerating it invalidates all copied URLs.",
-                         Button("streaming-rotate-key", "Regenerate key", "ghost", !c.streaming_enabled));
+                         Button("streaming-rotate-key", "Regenerate key", "ghost", !c.streaming_enabled))
+            << "</div>";
     }
 
     const auto designButton = Button("settings-group:obs-design", designOpen ? "Hide options" : "Source options", "ghost");
@@ -86,7 +85,7 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
     out << SectionEnd();
     if (!designOpen) return out.str();
 
-    out << SectionStart("Source appearance");
+    out << "<div class='fold-options' id='options-obs-design'>" << SectionStart("Source appearance");
     if (c.streaming_widget != "history" && c.streaming_widget != "graph" && c.streaming_widget != "streak") {
         out << ToggleControl("streaming_vertical", "Vertical layout", "", c.streaming_vertical);
     }
@@ -120,6 +119,6 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
                              Button("streaming-color:" + key, "Choose", "ghost compact"));
     }
     if (hasOverrides) out << Button("streaming-colors-reset", "Reset all source colours", "ghost");
-    out << SectionEnd();
+    out << SectionEnd() << "</div>";
     return out.str();
 }

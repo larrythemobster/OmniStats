@@ -39,7 +39,7 @@
     </div>
     <div class="row wrap gap-sm view-actions" data-if="pro_trend_playlists.size > 0">
         <div class="label trend-sample">{{pro_recent_sample}}</div>
-        <button id="trend-details-toggle" class="ghost" data-event-click="pro_trend_details = !pro_trend_details">{{pro_trend_details ? 'Hide details' : 'More stats and history'}}</button>
+        <button id="trend-details-toggle" class="ghost" data-action="trend-details" data-event-click="pro_trend_details = !pro_trend_details">{{pro_trend_details ? 'Hide details' : 'More stats and history'}}</button>
     </div>
     <div class="muted pro-empty" data-if="pro_trend_playlists.size == 0 && !pro_loading">{{pro_trends_empty != '' ? pro_trends_empty : 'No measurements for this stat yet.'}}</div>
     <div class="muted pro-empty" data-if="pro_trend_playlists.size == 0 && pro_loading">Analyzing your games...</div>

@@ -183,14 +183,11 @@ std::string SettingsPages::RenderReplays(
                      Button("settings-group:uploads", optionsOpen ? "Hide settings" : "Upload settings", "ghost"));
     if (optionsOpen) {
         const auto& token = pendingToken.empty() ? config.ballchasing_token : pendingToken;
-        out << ActionRow("API token", "Get a token from ballchasing.com.",
-                         std::string("<input type='") + (showToken ? "text" : "password") +
-                             "' class='text' data-setting='ballchasing_token' value='" + Escape(token) + "'/>" +
-                             Button("toggle-token", showToken ? "Hide" : "Show", "ghost"))
+        out << "<div class='fold-options' id='options-uploads'>" << ActionRow("API token", "Get a token from ballchasing.com.", std::string("<input type='") + (showToken ? "text" : "password") + "' class='text' data-setting='ballchasing_token' value='" + Escape(token) + "'/>" + Button("toggle-token", showToken ? "Hide" : "Show", "ghost"))
             << SelectRow("ballchasing_visibility", "Upload visibility", "", {{"private", "Private"}, {"unlisted", "Unlisted"}, {"public", "Public"}}, config.ballchasing_visibility)
             << "<div class='setting-help'>Filters wait for a verified match in your history.</div>"
             << ToggleControl("ballchasing_filter_ranked_only", "Ranked matches only", "", config.ballchasing_filter_ranked_only)
-            << ToggleControl("ballchasing_filter_wins_only", "Wins only", "", config.ballchasing_filter_wins_only);
+            << ToggleControl("ballchasing_filter_wins_only", "Wins only", "", config.ballchasing_filter_wins_only) << "</div>";
     }
 
     if (state) {

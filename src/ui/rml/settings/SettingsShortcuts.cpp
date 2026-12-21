@@ -54,8 +54,10 @@ std::string SettingsPages::RenderShortcuts(const ConfigData& config, const std::
             return out.str();
         }
     }
+    out << "<div class='fold-options' id='options-controller'>";
     for (const auto& binding : ShortcutBindings::Controller)
         out << bindRow(binding.label, binding.target, GamepadBindName(config.*binding.button, config.*binding.raw, config.*binding.rawButton), "Press a button...", true);
+    out << "</div>";
     if (connected) {
         out << "<div class='controller-debug'><div class='setting-help'>Controller diagnostics</div>";
         const auto& controllerName = state->ui.controllerDebugName;

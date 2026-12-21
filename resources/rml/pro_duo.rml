@@ -38,7 +38,7 @@
                 <div class="party-cell label" data-if="p.delta == ''">Too few games</div>
                 <button class="ghost compact party-action" data-action="pro-party-toggle" data-attr-data-index="p.index">{{p.expanded ? 'Hide stats' : 'Show stats'}}</button>
             </div>
-            <div class="party-details" data-if="p.expanded">
+            <div class="party-details" data-if="p.expanded" data-attr-data-party-index="p.index">
                 <div class="party-compare row gap-lg" data-if="p.without_rate != ''">
                     <div class="party-rates">
                         <div class="row gap-sm">

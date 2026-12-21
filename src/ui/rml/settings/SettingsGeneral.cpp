@@ -48,10 +48,10 @@ namespace {
         int count = 0;
         void Block(Id id, char groupKey, int order = -1) {
             ++count;
-            map << "<div class='layout-block" << (groupKey == 'A' ? " first" : "")
-                << "' data-action='preview-select' data-card='" << WidgetDomId(id) << "'";
+            map << "<div class='layout-block' data-action='preview-select' data-card='" << WidgetDomId(id) << "'";
             if (order >= 0) map << " data-order='" << order << "'";
-            map << "><span>" << MapLabel(id) << "</span><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
+            map << "><div class='layout-face" << (groupKey == 'A' ? " first" : "") << "'><span>" << MapLabel(id)
+                << "</span></div><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
         }
 
         void Dashboard(const ConfigData& config, const SettingsPages::CardLegend& legend) {

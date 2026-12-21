@@ -144,7 +144,7 @@ namespace {
         }
         out << ActionRow("Stats to show", summary, Button("settings-group:session-fields", expanded ? "Hide options" : "Choose stats", "ghost"));
         if (!expanded) return;
-        out << "<div class='row wrap stat-fields'>";
+        out << "<div class='row wrap stat-fields fold-options' id='options-session-fields'>";
         for (const auto& field : fields)
             RenderField(out, field.key, field.label, field.selected);
         out << "</div>";
@@ -173,7 +173,7 @@ namespace {
                 return;
             }
             const auto dom = WidgetDomId(id);
-            group->items += "<div class='row card-member'><button class='ghost card-open' data-action='edit-card' data-card='" +
+            group->items += "<div class='row card-member' data-layout-row='" + dom + "'><button class='ghost card-open' data-action='edit-card' data-card='" +
                             dom + "'><span class='grow'>" + Escape(CardName(id)) + (collapsed ? " (collapsed)" : "") +
                             "</span><span class='destination-arrow'>&#x203A;</span></button></div>";
         };
@@ -291,11 +291,12 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
     if (!showDetails) {
         std::ostringstream list;
         const auto legend = RenderCardLegend(list, config, signedIn, true);
-        out << "<div class='card-workspace'><div class='card-list'>" << list.view() << "</div>"
+        out << "<div id='card-layout' class='card-workspace'><div class='card-list'>" << list.view() << "</div>"
             << RenderLayoutMap(config, legend, width, height, dpiScale, signedIn) << "</div>";
         return out.str();
     }
 
+    out << "<div id='card-details' class='fold-options'>";
     std::array<CardId, kCards.size()> available;
     size_t availableCount = 0;
     bool hasActive = false;
@@ -316,7 +317,7 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         }
         hasActive = true;
         const auto dom = WidgetDomId(widget);
-        out << "<div class='display-card-setting'><div class='setting-row card-row'>"
+        out << "<div class='display-card-setting' data-layout-row='" << dom << "'><div class='setting-row card-row'>"
             << "<label class='row gap-md grow card-switch'>" << ToggleSwitch("widget_enabled:" + dom, true)
             << "<span class='setting-name'>" << Escape(CardName(widget)) << "</span></label>";
         Visibility vis;
@@ -341,8 +342,9 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         out << "<div class='setting-title card-add-title'>Add cards</div><div class='row wrap'>";
         for (size_t i = 0; i < availableCount; ++i) {
             const auto widget = available[i];
-            out << "<label class='setting-row gap-md card-add'><div class='card-add-box'>"
-                << "<input type='checkbox' data-setting='widget_enabled:" << WidgetDomId(widget) << "'/>"
+            const auto dom = WidgetDomId(widget);
+            out << "<label class='setting-row gap-md card-add' data-layout-row='" << dom << "'><div class='card-add-box'>"
+                << "<input type='checkbox' data-setting='widget_enabled:" << dom << "'/>"
                 << "<span class='setting-name'>+</span></div><span class='setting-name'>" << Escape(CardName(widget)) << "</span></label>";
         }
         out << "</div>";
@@ -355,6 +357,7 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
             << "<div class='setting-help'>" << Escape(CardName(widget)) << ". "
             << (needsAccount ? "Sign in under Accounts to see tournaments." : "Hidden in Streamer.") << "</div></div>";
     }
+    out << "</div>";
     return out.str();
 }
 

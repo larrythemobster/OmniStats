@@ -1,4 +1,5 @@
 #include "ui/rml/controller/ModalDocument.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -16,7 +17,7 @@ bool WindowMotion::Leave(Rml::Element& root) {
     if (auto* focus = root.GetFocusLeafNode()) focus->Blur();
     root.SetClass("window-entering", false);
     root.SetClass("window-leaving", true);
-    m_deadline = Clock::now() + std::chrono::milliseconds(100);
+    m_deadline = Clock::now() + std::chrono::milliseconds(UiMotion::Full(root.GetContext()) ? 180 : 100);
     return true;
 }
 

@@ -228,6 +228,8 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         << "<div class='size-field'><div class='setting-name'>Card text size</div>"
         << SelectControl("widget_text_percent", cardTextSizes, std::to_string(config.CardTextPercent(cardTextWidget)))
         << "</div></div><div class='setting-help'>At 100%, card text follows the app scale in both display modes.</div>"
+        << SelectRow("motion_level", "Animations", "Full adds page transitions and chart animations. Windows can disable both.",
+                     {{"0", "Off"}, {"1", "Subtle"}, {"2", "Full"}}, std::to_string(config.motion_level))
         << "<div class='settings-disclosure appearance-options'>"
         << Button("toggle-advanced-appearance", showAdvanced ? "Hide saved themes, colors and fonts" : "Show saved themes, colors and fonts", "ghost")
         << "<div id='theme-validation-message' class='theme-message" << (messageError ? " error" : "") << "'>" << Escape(message) << "</div>"
@@ -237,7 +239,7 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
     out << "</div></div>";
     if (!showAdvanced) return out.str();
 
-    out << "<div id='theme-management'>" << SectionStart("Saved themes")
+    out << "<div class='fold-options' id='advanced-appearance'><div id='theme-management'>" << SectionStart("Saved themes")
         << "<div class='theme-input-row'><input type='text' class='text' data-setting='theme_name' value='" << Escape(nameDraft)
         << "' placeholder='Theme name' aria-label='Theme name'/>" << Button("theme-save", "Save theme", "ghost")
         << Button("theme-copy", "Copy code", "ghost") << "</div>"
@@ -290,7 +292,7 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         << SelectRow("font_mono", "Numbers", "Scores, MMR and stats. Default: JetBrains Mono.", fontOptions(config.font_mono), config.font_mono)
         << SelectRow("font_display", "Titles", "Card titles and headlines. Default: Russo One.", fontOptions(config.font_display), config.font_display)
         << ActionRow("Default fonts", "Restores all three fonts.", Button("reset-fonts", "Reset fonts", "ghost"))
-        << SectionEnd() << "</div>";
+        << SectionEnd() << "</div></div>";
 
     return out.str();
 }
