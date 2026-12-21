@@ -1724,16 +1724,131 @@ body.view-document { pointer-events: none; }
 .player-note-meta { margin-top: 5dp; margin-bottom: 8dp; gap: 8dp; }
 .player-note-status { margin-bottom: 8dp; }
 .player-note-actions { margin-top: 4dp; }
+.view-window.review-window { width: 1200dp; height: 680dp; }
+.review-body { padding: 0; }
+.review-body .recap-stepper { min-height: 52dp; padding: 8dp 16dp; margin: 0; flex-wrap: wrap; }
+.review-body .recap-stepper button { height: 31dp; min-height: 31dp; padding: 0 11dp; line-height: 29dp; font-size: 12dp; }
+.review-date { min-width: 0; margin-left: 5dp; }
+.review-body .recap-stepper button[disabled] { opacity: 0.45; }
 .recap-card {
     display: block;
     background-color: #0d0d0d;
-    border: 1dp #eef1f51a;
-    border-radius: 10dp;
-    border-top: 3dp #760000;
+    border-top: 1dp #292929;
+    border-bottom: 1dp #292929;
+    border-radius: 8dp;
     overflow: hidden;
 }
-.recap-inner { display: block; padding: 18dp 22dp 14dp 22dp; }
-.recap-head { align-items: flex-start; }
+.recap-inner { display: block; padding: 0 20dp 12dp; }
+.recap-head { display: none; align-items: center; padding: 16dp 22dp; border-bottom: 1dp #292929; }
+.review-columns { display: flex; flex-direction: row; align-items: stretch; }
+.review-graph { flex: 1 1 0; min-width: 0; padding: 20dp 22dp; }
+.review-summary { align-items: flex-end; justify-content: space-between; gap: 12dp; }
+.review-record { min-width: 0; }
+.review-summary .recap-record { font-size: 39dp; white-space: nowrap; }
+.review-summary .recap-record .loss { margin-left: 11dp; }
+.review-delta { margin-left: 5dp; }
+.review-summary .recap-games { margin-top: 6dp; font-size: 13dp; }
+.review-summary .recap-hero-value { font-family: "Inter"; font-size: 26dp; line-height: 1.1; }
+.review-summary .recap-hero-label { font-size: 13dp; margin-top: 5dp; }
+.review-rate, .review-change { text-align: right; }
+.review-modes { margin-top: 14dp; }
+.review-chart { display: block; padding: 46dp 17dp 44dp 48dp; }
+#recap-plot { display: block; position: relative; height: 192dp; font-size: 13dp; }
+.review-axis, .review-threshold { position: absolute; left: 0; width: 100%; height: 1dp; pointer-events: none; }
+.review-axis { background-color: #292929; color: #a6b3bf; }
+.review-axis.high { top: 0; }
+.review-axis.low { bottom: 0; }
+.review-axis span, .review-tier { position: absolute; right: 100%; margin-right: 12dp; width: 54dp; margin-top: -8dp; text-align: right; line-height: 16dp; }
+.review-threshold { color: #e6ce80; }
+.review-tier { margin-top: -16dp; }
+.review-dash { position: absolute; width: 100%; height: 1dp; opacity: 0.65; }
+.review-curve { position: absolute; left: 0; top: 0; width: 100%; height: 100%; color: #80a9eb; pointer-events: none; }
+.review-mark, .review-cursor { position: absolute; top: 0; width: 0; height: 100%; pointer-events: none; }
+.review-cursor { width: 1dp; background-color: #eef1f566; }
+.review-callout { position: absolute; left: 0; margin: -37dp 0 0 -25dp; width: 50dp; height: 23dp; line-height: 23dp; font-size: 13dp; font-weight: 700; border-radius: 4dp; text-align: center; background-color: #eef1f5; color: #0d0d0d; z-index: 3; }
+.review-callout.last { margin-left: -36dp; }
+.review-dot, .review-origin { position: absolute; left: 0; width: 12dp; height: 12dp; margin: -6dp 0 0 -6dp; border-radius: 6dp; border: 2dp #0d0d0d; }
+.review-origin { background-color: #0d0d0d; border-color: #80a9eb; }
+.review-dot.won { background-color: #43d926; }
+.review-dot.lost { background-color: #ff7878; }
+.review-dot.estimated { opacity: 0.72; }
+.review-mark.current .review-dot { width: 18dp; height: 18dp; margin: -9dp 0 0 -9dp; border-radius: 9dp; border-color: #eef1f5; opacity: 1; }
+.review-tick, .review-missing { position: absolute; left: 0; top: 100%; margin: 12dp 0 0 -20dp; width: 40dp; line-height: 16dp; text-align: center; color: #a6b3bf; }
+.review-start { margin-left: -27dp; }
+.review-missing { margin-top: -21dp; font-weight: 700; }
+.review-mark.current .review-missing { width: 23dp; height: 23dp; line-height: 21dp; margin: -27dp 0 0 -12dp; border: 1dp #eef1f5; border-radius: 5dp; }
+.review-mark.current .review-tick { font-weight: 700; color: #eef1f5; }
+.review-no-ratings { position: absolute; width: 100%; top: 42%; text-align: center; color: #a6b3bf; }
+.recap-point-hit { position: absolute; top: -16dp; bottom: -32dp; cursor: pointer; pointer-events: auto; z-index: 4; }
+.review-caption { min-height: 18dp; gap: 6dp; }
+.review-caption .value, .review-caption .label { font-size: 13dp; }
+.review-details { width: 30%; min-width: 284dp; flex-shrink: 0; padding: 19dp 18dp; border-left: 1dp #292929; }
+.review-title-row { min-height: 32dp; }
+.review-game-heading { min-width: 0; font-family: "Russo One"; font-size: 18dp; line-height: 1.25; }
+.review-title-row button.review-step { width: 34dp; min-width: 34dp; height: 32dp; line-height: 30dp; border-color: transparent; padding: 0; font-size: 22dp; }
+.review-step[disabled] { opacity: 0.42; cursor: default; }
+.review-location { display: block; font-size: 14dp; margin-top: 6dp; line-height: 1.4; overflow-wrap: break-word; }
+.review-rating { gap: 6dp; min-height: 46dp; margin: 12dp 0; }
+.review-rating .grow { min-width: 0; }
+.review-rank-icon { width: 48dp; height: 32dp; flex-shrink: 0; }
+.review-mmr { font-size: 16dp; font-weight: 700; margin-bottom: 3dp; line-height: 1.25; }
+.review-rating .label { font-size: 13dp; }
+.review-table-head { min-height: 32dp; color: #a6b3bf; font-size: 13dp; font-weight: 700; }
+.review-table-head .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-stat { min-height: 36dp; font-size: 14dp; border-top: 1dp #292929; }
+.review-stat .label { font-size: 14dp; min-width: 0; }
+.review-cell { flex-shrink: 0; width: 24%; text-align: right; white-space: nowrap; }
+.review-body .coach-top { margin: 10dp 16dp; }
+.review-body .recap-modes { margin-top: 10dp; }
+.review-body .recap-pills { flex-wrap: wrap; justify-content: flex-start; margin-top: 4dp; }
+.review-body .recap-foot { display: none; }
+.review-body .recap-empty { padding: 22dp; }
+.review-body .recap-compare { margin: 10dp 0 0; }
+@media (max-width: 1050dp) {
+    .review-graph { padding: 16dp; }
+    .review-details { padding: 16dp 12dp; }
+    .review-summary .recap-record { font-size: 32dp; }
+    .review-summary .recap-hero-value { font-size: 23dp; }
+    .review-game-heading { font-size: 16dp; }
+    .review-stat, .review-stat .label { font-size: 13dp; }
+    .review-title-row button.review-step { width: 28dp; min-width: 28dp; }
+    .review-chart { padding-left: 43dp; }
+    #recap-plot { height: 164dp; }
+}
+@media (max-width: 775dp) {
+    .review-columns { flex-direction: column; }
+    .review-graph { flex: 0 0 auto; width: 100%; }
+    .review-details { width: 100%; min-width: 0; border: 0; border-top: 1dp #292929; }
+    .review-body .recap-stepper { padding: 6dp 10dp; }
+    .review-body .review-date { display: none; }
+    .review-body .recap-stepper { justify-content: flex-start; }
+    .review-body .recap-stepper button { padding: 0 6dp; }
+    .review-body .review-chart { padding-top: 42dp; }
+    .review-body .review-summary { flex-wrap: wrap; }
+    #recap-plot.unrated { height: 98dp; }
+    .review-body .recap-strip { flex-wrap: wrap; }
+    .review-body .recap-strip-cell { flex: 1 1 30%; }
+    .review-summary .recap-record { font-size: 28dp; }
+    .review-summary .recap-hero-value { font-size: 20dp; }
+    .review-summary .recap-games, .review-summary .recap-hero-label { font-size: 11dp; }
+}
+body.recap-export .view-backdrop, body.recap-export .review-window, body.recap-export .review-body {
+    display: block;
+    position: relative;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+}
+body.recap-export .view-header, body.recap-export .view-tabs, body.recap-export .recap-stepper,
+body.recap-export .coach-top, body.recap-export .tooltip-bubble,
+body.recap-export .review-step, body.recap-export .review-modes button { display: none; }
+body.recap-export .recap-head { display: flex; }
+body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top: 0; }
 .recap-title { display: block; font-family: "Russo One"; font-size: 17dp; line-height: 1.1; color: #eef1f5; }
 .recap-date { display: block; margin-top: 4dp; font-size: 12dp; color: #a6b3bf; }
 .recap-brand { display: block; font-family: "Russo One"; font-size: 13dp; color: #a6b3bf; }
@@ -1746,7 +1861,6 @@ body.view-document { pointer-events: none; }
 .recap-hero-value { display: block; font-family: "JetBrains Mono"; font-size: 28dp; font-weight: 700; line-height: 1.05; color: #eef1f5; }
 .recap-hero-label { display: block; margin-top: 4dp; font-size: 11dp; color: #a6b3bf; }
 .recap-hero-divider { width: 1dp; height: 44dp; background-color: #eef1f517; }
-.recap-bar { display: block; height: 6dp; border-radius: 3dp; background-color: #ff0303; overflow: hidden; }
 .recap-bar-fill { display: block; width: 0; height: 100%; background-color: #188d02; }
 .recap-strip {
     display: flex;

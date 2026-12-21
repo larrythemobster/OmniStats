@@ -241,7 +241,24 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         return false;
     }
     if (message == WM_KEYDOWN) m_accountOfferOpenedMenu = false;
-    if (message == WM_MOUSELEAVE || message == WM_KILLFOCUS) m_hasPointerPosition = false;
+    if (message == WM_MOUSELEAVE || message == WM_KILLFOCUS) {
+        m_hasPointerPosition = false;
+        if (m_insights.IsVisible()) m_renderDirty |= m_insights.model.Review().Hover(-1);
+    }
+    if (message == WM_KEYDOWN && m_insights.IsVisible() && m_insights.model.CurrentTab() == InsightsView::Tab::Recap &&
+        !m_onboarding.IsVisible() && !m_playerNote.IsVisible() && !m_proPanel.IsVisible() && !m_history.IsVisible() && !m_accounts.IsVisible() &&
+        (wParam == VK_LEFT || wParam == VK_RIGHT || wParam == VK_HOME || wParam == VK_END)) {
+        auto& review = m_insights.model.Review();
+        if (review.Count()) {
+            if (wParam == VK_HOME || wParam == VK_END)
+                review.Select(wParam == VK_HOME ? 0 : review.Count() - 1);
+            else
+                review.Step(wParam == VK_LEFT ? -1 : 1);
+            if (m_sessionRecapDismissAtMs) m_sessionRecapDismissAtMs = SteadyNowMs() + kSessionRecapIdleTimeoutMs;
+            m_renderDirty = true;
+            return true;
+        }
+    }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_layoutDrag.m_drag.kind != DragKind::None) {
         m_layoutDrag.Cancel();
         if (hwnd && GetCapture() == hwnd) ReleaseCapture();

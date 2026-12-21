@@ -360,6 +360,7 @@ class RmlUiController final : public Rml::EventListener {
     void ShowInsights(InsightsView::Tab tab, bool endedSession);
     void HideInsights();
     void RefreshInsights(bool force);
+    void RefreshRecapMatches();
     void RefreshPro(bool force);
     void RefreshProStatus();
     void ShowHistory(int64_t detailMatchId = 0, const std::string& detailMatchGuid = "");

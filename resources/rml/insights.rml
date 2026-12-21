@@ -9,7 +9,7 @@
 </head>
 <body id="app" class="view-document" data-model="insights">
     <div class="view-backdrop">
-        <div class="view-window">
+        <div class="view-window" data-class-review-window="tab == 'recap'">
             <div class="view-header row gap-md">
                 <div class="grow">
                     <div class="brand-title">Insights</div>
@@ -23,6 +23,7 @@
                 <button class="ghost compact" data-if="pro_mode == 'preview' && (tab == 'coach' || (tab == 'trends' && pro_weekly_trends))" data-action="pro-open-pricing">See plans</button>
                 <button class="ghost compact" data-if="tab == 'trends' && pro_weekly_trends" data-event-click="pro_weekly_trends = false">Match breakdowns</button>
                 <button class="ghost compact" data-if="tab == 'trends' && !pro_weekly_trends && pro_mode != 'hidden'" data-action="pro-open-trends">{{pro_mode == 'preview' ? 'Preview weekly trends' : 'Weekly and season trends'}} <span class="pro-badge">PRO</span></button>
+                <button class="ghost compact" data-if="tab == 'recap' && recap_has_games" data-action="recap-export" title="Save to Pictures\OmniStats">Save as PNG</button>
                 <button class="ghost compact" data-action="insights-close">Close</button>
             </div>
             <div class="view-tabs row">
@@ -35,46 +36,106 @@
                 <button class="tab-button" data-if="pro_mode != 'hidden'" data-action="insights-tab" data-tab="coach" data-class-active="tab == 'coach'">Coach <span class="pro-badge">PRO</span></button>
             </div>
 
-            <div class="view-body" data-if="tab == 'recap'">
-                <div class="row gap-sm recap-stepper" data-if="recap_can_step">
-                    <button class="ghost compact" data-action="recap-next-session" data-attrif-disabled="!recap_can_next">Older</button>
-                    <div class="label mono">{{recap_step_label}}</div>
-                    <button class="ghost compact" data-action="recap-prev-session" data-attrif-disabled="!recap_can_prev">Newer</button>
-                    <div class="grow"></div>
+            <div class="view-body review-body" data-if="tab == 'recap'">
+                <div class="row gap-sm recap-stepper">
+                    <button class="ghost compact" data-if="recap_can_step" data-action="recap-next-session" data-attrif-disabled="!recap_can_next">Older</button>
+                    <div class="label mono" data-if="recap_can_step">{{recap_step_label}}</div>
+                    <button class="ghost compact" data-if="recap_can_step" data-action="recap-prev-session" data-attrif-disabled="!recap_can_prev">Newer</button>
+                    <div class="label grow review-date">{{recap_date}}</div>
                     <button class="ghost compact" data-if="recap_can_compare" data-action="recap-compare" data-class-active="recap_comparing">{{recap_comparing ? 'Hide comparison' : 'Compare with previous'}}</button>
                 </div>
                 <div id="recap-card" class="recap-card">
-                    <div class="recap-inner">
-                        <div class="recap-head row">
-                            <div class="grow">
-                                <div class="recap-title">{{recap_title}}</div>
-                                <div class="recap-date">{{recap_date}}</div>
+                    <div class="recap-head row">
+                        <div class="grow"><div class="recap-title">{{recap_title}}</div><div class="recap-date">{{recap_date}}</div></div>
+                        <div class="recap-brand">OmniStats</div>
+                    </div>
+                    <div data-if="recap_has_games">
+                        <div class="review-columns">
+                            <div class="review-graph">
+                                <div class="review-summary row">
+                                    <div class="review-record">
+                                        <div class="recap-record"><span class="win">{{recap_wins}}</span><span class="win">W</span><span class="loss">{{recap_losses}}L</span></div>
+                                        <div class="recap-games"><span data-if="review_playlists.size == 1">{{review_label}} · </span>{{recap_games}}</div>
+                                    </div>
+                                    <div class="review-rate">
+                                        <div class="recap-hero-value">{{recap_rate}}</div>
+                                        <div class="recap-hero-label">Win rate</div>
+                                    </div>
+                                    <div class="review-change">
+                                        <div class="recap-hero-value recap-mmr-value" data-class-win="recap_mmr_tone == 1" data-class-loss="recap_mmr_tone == -1" data-class-tooltip-host="recap_mmr_tooltip != ''">{{recap_mmr}}<div class="tooltip-bubble align-right" data-if="recap_mmr_tooltip != ''">{{recap_mmr_tooltip}}</div></div>
+                                        <div class="recap-hero-label">{{recap_mmr_label}}</div>
+                                    </div>
+                                </div>
+                                <div class="review-modes row wrap gap-sm" data-if="review_playlists.size > 1">
+                                    <button data-for="mode : review_playlists" class="tab-button pill" data-class-active="mode.index == review_playlist" data-action="recap-playlist" data-attr-data-index="mode.index">{{mode.name}}</button>
+                                    <span class="label">{{review_label}}</span>
+                                </div>
+                                <div class="review-chart" data-if="review_available">
+                                    <div id="recap-plot" tabindex="auto" data-class-unrated="!review_rated">
+                                        <div class="review-axis high" data-if="review_rated"><span>{{review_high}}</span></div>
+                                        <div class="review-axis low" data-if="review_rated"><span>{{review_low}}</span></div>
+                                        <div data-for="rule : review_rules" data-attr-class="'review-threshold'" data-style-top="rule.y">
+                                            <mmrgraphlines class="review-dash" dashed="1"></mmrgraphlines>
+                                            <div class="review-tier">{{rule.label}}<br/>{{rule.mmr}}</div>
+                                        </div>
+                                        <mmrgraphlines data-for="curve : review_curves" data-attr-class="'review-curve'" data-attr-points="curve" fill-to="1"></mmrgraphlines>
+                                        <div class="review-origin" data-if="review_start_y != ''" data-style-top="review_start_y"></div>
+                                        <div class="review-tick review-start" data-if="review_start_y != ''">Start</div>
+                                        <div class="review-no-ratings" data-if="!review_rated">No recorded MMR for this playlist</div>
+                                        <div class="review-cursor" data-if="review_game.callout != ''" data-style-left="review_game.cursor_x">
+                                            <div class="review-callout" data-if="review_game.callout != ''" data-class-last="review_game.right" data-style-top="review_game.cursor_y">{{review_game.callout}}</div>
+                                        </div>
+                                        <div data-for="point : review_points" data-attr-class="'review-mark'" data-style-left="point.x" data-class-current="point.index == review_active">
+                                            <div class="review-dot" data-if="point.rated" data-style-top="point.y" data-class-won="point.win" data-class-lost="!point.win" data-class-estimated="point.estimated"></div>
+                                            <div class="review-missing" data-if="!point.rated" data-class-win="point.win" data-class-loss="!point.win">{{point.win ? 'W' : 'L'}}</div>
+                                            <div class="review-tick" data-if="point.tick || point.index == review_active">{{point.index + 1}}</div>
+                                        </div>
+                                        <div data-for="hit : review_points" data-attr-class="'recap-point-hit'" data-attr-data-game="hit.index" data-action="recap-select-game" data-style-left="hit.left" data-style-width="hit.width"></div>
+                                    </div>
+                                </div>
+                                <div class="review-caption row wrap" data-if="review_available">
+                                    <span class="value" data-if="review_first != '—' && review_last != '—'">{{review_first}} &#x2192; {{review_last}} MMR</span>
+                                    <span class="value" data-if="review_first != '—' && review_last == '—'">Start: {{review_first}} MMR</span>
+                                    <span class="value" data-if="review_first == '—' && review_last != '—'">Final: {{review_last}} MMR</span>
+                                    <span class="label" data-if="review_note != ''">{{review_note}}</span>
+                                    <span class="grow"></span>
+                                    <span class="label" data-if="review_threshold != ''">{{review_threshold}}</span>
+                                </div>
+                                <div class="recap-empty" data-if="!review_available">{{review_note}}</div>
                             </div>
-                            <div class="recap-brand">OmniStats</div>
+                            <div class="review-details" data-if="review_available">
+                                <div class="review-title-row row">
+                                    <div class="review-game-heading grow"><span id="recap-game-title">{{review_game.title}}</span> · <span data-class-win="review_game.win" data-class-loss="!review_game.win">{{review_game.result}}</span></div>
+                                    <button class="ghost review-step" data-action="recap-game-prev" data-attrif-disabled="!review_prev" title="Previous game (Left)">&#x2039;</button>
+                                    <button class="ghost review-step" data-action="recap-game-next" data-attrif-disabled="!review_next" title="Next game (Right)">&#x203A;</button>
+                                </div>
+                                <div class="review-location">{{review_game.description}}</div>
+                                <div class="review-rating row">
+                                    <img class="review-rank-icon" data-if="review_game.icon != ''" data-attr-src="review_game.icon"/>
+                                    <div class="grow">
+                                        <div class="review-mmr">{{review_game.rating}}<span class="review-delta" data-if="review_game.delta != ''" data-class-win="review_game.tone == 1" data-class-loss="review_game.tone == -1">{{review_game.delta}}</span></div>
+                                        <div class="label" data-if="review_game.rank != ''">{{review_game.rank}}</div>
+                                        <div class="label" data-if="review_game.legacy">Recorded by older versions</div>
+                                    </div>
+                                </div>
+                                <div class="review-table-head row"><span class="grow">{{review_game.player}}</span><span class="review-cell">Game</span><span class="review-cell">Session</span></div>
+                                <div data-for="stat : review_stats" data-attr-class="'review-stat row'">
+                                    <span class="label grow">{{stat.label}}</span>
+                                    <span class="review-cell value">{{stat.game}}</span>
+                                    <span class="review-cell">{{stat.session}}</span>
+                                </div>
+                            </div>
                         </div>
-                        <div data-if="recap_has_games">
-                            <div class="recap-hero row">
-                                <div class="grow">
-                                    <div class="recap-record"><span class="win">{{recap_wins}}</span><span class="recap-dash">-</span><span class="loss">{{recap_losses}}</span></div>
-                                    <div class="recap-games">{{recap_games}}</div>
-                                </div>
-                                <div class="recap-hero-stat">
-                                    <div class="recap-hero-value">{{recap_rate}}</div>
-                                    <div class="recap-hero-label">Win rate</div>
-                                </div>
-                                <div class="recap-hero-divider"></div>
-                                <div class="recap-hero-stat">
-                                    <div class="recap-hero-value recap-mmr-value" data-class-win="recap_mmr_tone == 1" data-class-loss="recap_mmr_tone == -1" data-class-tooltip-host="recap_mmr_tooltip != ''">{{recap_mmr}}<div class="tooltip-bubble align-right" data-if="recap_mmr_tooltip != ''">{{recap_mmr_tooltip}}</div></div>
-                                    <div class="recap-hero-label">{{recap_mmr_label}}</div>
-                                </div>
-                            </div>
-                            <div class="recap-bar"><div class="recap-bar-fill" data-style-width="recap_win_width"></div></div>
-                            <div class="recap-strip">
+                        <div class="recap-inner">
+                            <div class="recap-strip" data-if="!review_available">
                                 <div class="recap-strip-cell" data-for="stat : recap_stats" data-class-tooltip-host="stat.unknown">
                                     <div class="recap-strip-value">{{stat.value}}</div>
                                     <div class="recap-strip-label">{{stat.label}}</div>
                                     <div class="tooltip-bubble" data-if="stat.unknown">Unknown: incomplete match data</div>
                                 </div>
+                            </div>
+                            <div class="recap-pills" data-if="review_available">
+                                <div data-for="extra : recap_stats" data-if="extra.label == 'Shots' || extra.label == 'Demos'" class="recap-pill"><span class="recap-pill-val mono">{{extra.value}}</span> <span class="recap-pill-lbl">{{extra.label}}</span></div>
                             </div>
                             <div class="recap-pills" data-if="recap_has_telemetry">
                                 <div class="recap-pill"><span class="recap-pill-val mono">{{recap_bpm}}</span> <span class="recap-pill-lbl">BPM</span></div>
@@ -93,7 +154,7 @@
                             </div>
                             <div class="recap-compare" data-if="recap_comparing && recap_compare_rows.size > 0">
                                 <div class="recap-section-title">{{recap_compare_title}}</div>
-                                <div class="recap-compare-row" data-for="cmp : recap_compare_rows">
+                                <div data-attr-class="'recap-compare-row'" data-for="cmp : recap_compare_rows">
                                     <div class="recap-compare-label">{{cmp.label}}</div>
                                     <div class="recap-compare-val mono" data-class-tooltip-host="cmp.current_unknown">{{cmp.current_val}}<div class="recap-hero-label" data-if="cmp.current_coverage != ''">{{cmp.current_coverage}}</div><div class="tooltip-bubble" data-if="cmp.current_unknown">Unknown: incomplete match data</div></div>
                                     <div class="recap-compare-prev mono muted" data-class-tooltip-host="cmp.previous_unknown">vs {{cmp.previous_val}}<div class="recap-hero-label" data-if="cmp.previous_coverage != ''">{{cmp.previous_coverage}}</div><div class="tooltip-bubble" data-if="cmp.previous_unknown">Unknown: incomplete match data</div></div>
@@ -101,17 +162,13 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="recap-empty" data-if="!recap_has_games">Play a match to start your session recap.</div>
-                        <div class="recap-foot">omnistats.org</div>
                     </div>
+                    <div class="recap-empty" data-if="!recap_has_games">Play a match to start your session recap.</div>
+                    <div class="recap-foot">omnistats.org</div>
                 </div>
                 <div class="coach-top row" data-if="pro_mode == 'pro' && coach_top != ''">
                     <div class="coach-summary grow">{{coach_top}}</div>
                     <button class="ghost compact" data-action="insights-tab" data-tab="coach">Open Coach</button>
-                </div>
-                <div class="row gap-sm view-actions" data-if="recap_has_games">
-                    <button class="primary" data-action="recap-export">Save as PNG</button>
-                    <div class="label grow">Saves to Pictures\OmniStats</div>
                 </div>
             </div>
 

@@ -19,6 +19,7 @@
 #include "network/telemetry/SummaryService.hpp"
 #include "pro/ProInputs.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
+#include "ui/rml/backend/RecapExport.hpp"
 #include "ui/WrappedCardImage.hpp"
 #include "ui/window/ForegroundDetector.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
@@ -357,6 +358,7 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
 }
 
 void RmlUiController::HideInsights() {
+    m_insights.model.Review().Hover(-1);
     m_insights.Hide();
     m_seasonRecapSelection = 0;
     m_sessionRecapDismissAtMs.reset();
@@ -420,6 +422,7 @@ void RmlUiController::RefreshInsights(bool force) {
 
     const auto snap = m_dbManager ? m_dbManager->InsightsModel().Use(account) : database::ReadSnapshot<InsightsHistory>{};
     if (!force && (snap.revision == m_lastInsightsRevision || (snap.state == database::ReadState::Loading && snap.value))) {
+        RefreshRecapMatches();
         RefreshPro(false);
         return;
     }
@@ -430,21 +433,31 @@ void RmlUiController::RefreshInsights(bool force) {
     } else {
         m_insights.model.SetHistory(account, false, {}, {}, {}, {}, {});
     }
+    RefreshRecapMatches();
     RefreshPro(force);
     m_renderDirty = true;
 }
 
+void RmlUiController::RefreshRecapMatches() {
+    auto& model = m_insights.model;
+    if (model.CurrentTab() != InsightsView::Tab::Recap || !model.RecapHasGames()) return;
+    auto& review = model.Review();
+    database::ReadSnapshot<RecapReview::Rows> result;
+    if (m_dbManager && review.HasKey() && review.Key().account == EffectivePrimaryId())
+        result = m_dbManager->RecapMatchesModel().Use(review.Key());
+    const float available = std::min(1200.f, 0.94f * m_width / m_context->GetDensityIndependentPixelRatio());
+    const float plot = std::max(140.f, (available < 730 ? available : std::min(available * 0.70f, available - 284.f)) - 106.f);
+    if (review.Refresh(result.value, result.state == database::ReadState::Loading, result.state == database::ReadState::Failed,
+                       m_config.use_roman_numerals, plot))
+        m_renderDirty = true;
+}
+
 void RmlUiController::ExportRecapPng() {
     m_recapCapturePending = false;
-    Rml::Element* card = m_insights.Document() && m_insights.IsVisible() ? m_insights.Document()->GetElementById("recap-card") : nullptr;
-    if (!card || !m_d3dContext) return;
-    const Rml::Vector2f offset = card->GetAbsoluteOffset(Rml::BoxArea::Border);
-    const Rml::Vector2f size = card->GetBox().GetSize(Rml::BoxArea::Border);
+    if (!m_insights.IsVisible() || !m_insights.Document() || !m_d3dContext) return;
     const std::wstring path = RmlCapture::NewPicturePath(L"OmniStats-recap");
     std::string error;
-    if (!RmlCapture::SaveBoundRenderTargetRegion(m_d3dContext, static_cast<int>(std::floor(offset.x)), static_cast<int>(std::floor(offset.y)),
-                                                 static_cast<int>(std::ceil(size.x)), static_cast<int>(std::ceil(size.y)),
-                                                 card->GetComputedValues().border_top_left_radius(), path, error)) {
+    if (!RecapExport::Save(*m_context, m_renderInterface, *m_insights.Document(), m_d3dContext, path, error)) {
         ShowToast("Could not save the recap: " + error, true);
         return;
     }
@@ -519,6 +532,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         m_seasonRecapSelection = 0;
         m_insights.model.SetTab(TabFromName(Attribute(target, "data-tab")));
         if (m_insights.model.CurrentTab() == InsightsView::Tab::Season) RefreshInsights(true);
+        if (m_insights.model.CurrentTab() == InsightsView::Tab::Recap) RefreshRecapMatches();
         if (m_insights.model.CurrentTab() == InsightsView::Tab::Coach) RefreshPro(false);
         m_renderDirty = true;
     } else if (action == "people-filter") {
@@ -530,7 +544,14 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         if (playlist.empty() && target) playlist = target->GetInnerRML().c_str();
         m_insights.model.SetTrendPlaylistFilter(playlist);
         m_renderDirty = true;
+    } else if (action == "recap-select-game") {
+        m_renderDirty |= m_insights.model.Review().Select(target->GetAttribute("data-game", -1));
+    } else if (action == "recap-game-prev" || action == "recap-game-next") {
+        m_renderDirty |= m_insights.model.Review().Step(action == "recap-game-prev" ? -1 : 1);
+    } else if (action == "recap-playlist") {
+        m_renderDirty |= m_insights.model.Review().SelectPlaylist(target->GetAttribute("data-index", -1));
     } else if (action == "recap-export") {
+        m_insights.model.Review().Hover(-1);
         m_recapCapturePending = true;
         m_renderDirty = true;
     } else if (action == "season-export") {
@@ -555,6 +576,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         const int idx = std::atoi(Attribute(target, "data-session-index").c_str());
         if (idx >= 0 && m_insights.model.OpenSession(static_cast<size_t>(idx))) {
             m_insightsShowsEndedSession = m_insights.model.ViewingArchivedSession();
+            RefreshRecapMatches();
             RefreshPro(false);
             m_renderDirty = true;
         }
@@ -563,6 +585,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         if (m_insights.model.StepSession(action.ends_with("prev-session") ? -1 : 1)) {
             if (action.starts_with("coach-")) m_insights.model.SetTab(InsightsView::Tab::Coach);
             m_insightsShowsEndedSession = m_insights.model.ViewingArchivedSession();
+            RefreshRecapMatches();
             RefreshPro(false);
             m_renderDirty = true;
         }

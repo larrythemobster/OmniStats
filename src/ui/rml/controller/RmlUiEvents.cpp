@@ -83,9 +83,13 @@ void RmlUiController::ProcessEvent(Rml::Event& event) {
         }
     } else if (type == "mousedown")
         m_layoutDrag.HandleMouseDown(target, event);
-    else if (type == "mousemove")
+    else if (type == "mousemove") {
+        if (m_insights.IsVisible() && m_insights.model.CurrentTab() == InsightsView::Tab::Recap) {
+            const int game = target->IsClassSet("recap-point-hit") ? target->GetAttribute("data-game", -1) : -1;
+            m_renderDirty |= m_insights.model.Review().Hover(game);
+        }
         m_layoutDrag.HandleMouseMove(event);
-    else if (type == "mouseup")
+    } else if (type == "mouseup")
         m_layoutDrag.HandleMouseUp(event);
 
     const uint64_t configRevisionAfter = Config::Revision();

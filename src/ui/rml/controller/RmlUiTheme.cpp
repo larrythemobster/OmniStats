@@ -522,7 +522,38 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".tab-button.pill.active", "background-color", accentDark);
     rule(".recap-card", "background-color", scaledColor(m_config.themeBg, 1.0f, 1.0f));
     rule(".recap-card", "border-color", line);
-    rule(".recap-card", "border-top-color", accent);
+    const auto plotBg = config.themeBg;
+    const auto chartColor = [plotBg](ColorRGBA color, float intensity, float tint) {
+        color.r = std::min(1.f, color.r * intensity);
+        color.g = std::min(1.f, color.g * intensity);
+        color.b = std::min(1.f, color.b * intensity);
+        return CssColor(AccentOn(MixThemeColor(color, Themes::ReadableText(plotBg), tint), plotBg));
+    };
+    const auto chartLine = chartColor(config.themeGraphLine, 1.25f, 0.32f);
+    const auto chartWin = chartColor(config.themeWin, 1.5f, 0.13f);
+    const auto chartLoss = chartColor(config.themeLoss, 1.f, 0.45f);
+    rule(".review-axis", "background-color", line);
+    rule(".review-curve", "color", chartLine);
+    rule(".review-axis, .review-tick, .review-table-head, .review-no-ratings", "color", muted);
+    rule(".review-threshold", "color", CssColor(AccentOn({0.90f, 0.81f, 0.50f, 1.0f}, plotBg)));
+    rule(".review-stat, .review-details, .recap-head", "border-color", line);
+    rule(".review-dot", "border-color", CssColor(plotBg));
+    rule(".review-dot.won", "background-color", chartWin);
+    rule(".review-dot.lost", "background-color", chartLoss);
+    rule(".review-mark.current .review-dot, .review-mark.current .review-missing", "border-color", text);
+    rule(".review-mark.current .review-tick", "color", text);
+    rule(".review-origin", "background-color", CssColor(plotBg));
+    rule(".review-origin", "border-color", chartLine);
+    rule(".review-callout", "background-color", text);
+    rule(".review-callout", "color", CssColor(Themes::ReadableText(config.themeText)));
+    rule(".review-cursor", "background-color", scaledColor(config.themeText, 1.0f, 0.35f));
+    rule(".review-step", "border-color", "transparent");
+    rule(".review-step:hover", "background-color", CssColor(config.themeRowHover));
+    rule(".review-body .loss", "color", chartLoss);
+    rule(".review-body .win", "color", chartWin);
+    rule(".review-body .recap-bar-fill", "background-color", chartWin);
+    rule(".review-body .recap-mode-track", "background-color", chartLoss);
+    rule(".review-body .recap-mode-track.empty", "background-color", line);
     for (const char* selector : {".recap-title", ".recap-hero-value", ".recap-strip-value", ".recap-mode-name", ".recap-mode-record"})
         rule(selector, "color", text);
     for (const char* selector : {".recap-date", ".recap-brand", ".recap-dash", ".recap-games", ".recap-hero-label", ".recap-strip-label",
@@ -530,7 +561,7 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selector, "color", muted);
     rule(".recap-foot", "color", scaledColor(m_config.themeMuted, 1.0f, 0.6f));
     rule(".recap-hero-divider", "background-color", line);
-    rule(".recap-bar, .recap-mode-track", "background-color", scaledColor(m_config.themeLoss, 1.0f, 0.85f));
+    rule(".recap-mode-track", "background-color", scaledColor(m_config.themeLoss, 1.0f, 0.85f));
     rule(".recap-mode-track.empty", "background-color", line);
     rule(".recap-bar-fill", "background-color", win);
     rule(".recap-strip", "background-color", CssColor(m_config.themeStatBox));

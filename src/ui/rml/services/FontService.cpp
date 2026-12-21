@@ -41,7 +41,7 @@ namespace {
         "#app .recap-strip-value, #app .recap-mode-record, #app .recap-mode-mmr";
     constexpr std::string_view kDisplayFontSelectors =
         "#app .card-title, #app .summary-score, #app .brand-title, #app .dashboard-widget-title .name, "
-        "#app .recap-title, #app .recap-brand, #app .recap-record";
+        "#app .recap-title, #app .recap-brand, #app .recap-record, #app .review-game-heading";
 
     std::string CssFamilyName(std::string_view family) {
         std::string clean;

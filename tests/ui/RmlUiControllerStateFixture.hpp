@@ -348,6 +348,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
     void OpenSeason(RmlUiController& controller) {
         controller.ShowInsights(InsightsView::Tab::Season, false);
     }
+    InsightsView& InsightsModel(RmlUiController& controller) const {
+        return controller.m_insights.model;
+    }
     const InsightsView& InsightsModel(const RmlUiController& controller) const {
         return controller.m_insights.model;
     }
