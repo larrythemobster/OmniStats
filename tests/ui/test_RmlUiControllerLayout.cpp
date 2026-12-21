@@ -539,8 +539,14 @@ TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHidden
     config.overlay_layout.widgetVisibility.clear();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* context = RmlContext(controller);
+    context->ActivateTheme("motion", true);
     controller.Update(config);
+    controller.Render();
+    EXPECT_FALSE(controller.ShouldRender());
 
+    config.show_running_indicator = !config.show_running_indicator;
+    controller.Update(config);
     auto* root = OverlayRoot(controller);
     ASSERT_NE(root, nullptr);
     constexpr auto cardSelector = "[data-container='key-card']";
@@ -550,9 +556,10 @@ TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHidden
     auto* roster = card->QuerySelector(rosterSelector);
     ASSERT_NE(roster, nullptr);
     card->SetProperty("pointer-events", "auto");
-    auto* context = RmlContext(controller);
-    context->Update();
+    controller.Render();
     ASSERT_TRUE(card->IsVisible());
+    EXPECT_FALSE(card->GetComputedValues().has_local_transform());
+    EXPECT_FALSE(controller.ShouldRender());
     const Rml::Vector2f point = card->GetAbsoluteOffset() + Rml::Vector2f(5.0f, 5.0f);
     const auto hitsCard = [&] {
         auto* hit = context->GetElementAtPoint(point);
@@ -561,16 +568,22 @@ TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHidden
     ASSERT_TRUE(hitsCard());
     EXPECT_FALSE(controller.WantsInteraction());
 
-    for (const bool visible : {false, true}) {
-        state->SetOverlayVisible(visible);
-        controller.Update(config, false);
-        context->Update();
-        ASSERT_EQ(OverlayRoot(controller), root);
-        ASSERT_EQ(root->QuerySelector(cardSelector), card);
-        EXPECT_EQ(card->QuerySelector(rosterSelector), roster);
-        EXPECT_EQ(card->IsVisible(), visible);
-        EXPECT_EQ(hitsCard(), visible);
-        EXPECT_FALSE(controller.WantsInteraction());
+    for (const bool motion : {true, false}) {
+        SCOPED_TRACE(motion);
+        context->ActivateTheme("motion", motion);
+        for (const bool visible : {false, true, false}) {
+            state->SetOverlayVisible(visible);
+            controller.Update(config, false);
+            controller.Render();
+            ASSERT_EQ(OverlayRoot(controller), root);
+            ASSERT_EQ(root->QuerySelector(cardSelector), card);
+            EXPECT_EQ(card->QuerySelector(rosterSelector), roster);
+            EXPECT_EQ(card->IsVisible(), visible);
+            EXPECT_EQ(hitsCard(), visible);
+            EXPECT_FALSE(controller.WantsInteraction());
+            EXPECT_EQ(controller.ShouldRender(), visible && motion);
+            if (visible) EXPECT_EQ(card->GetComputedValues().has_local_transform(), motion);
+        }
     }
 }
 
@@ -587,6 +600,7 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     config.show_lobby_ranks_overlay = true;
     for (auto& container : config.overlay_layout.containers)
         if (container.id == "lobby_ranks") container.visibility = {.mode = OverlayLayout::Visibility::AfterEvent};
+    RmlContext(controller)->ActivateTheme("motion", true);
     controller.Update(config, true);
     controller.Render();
 
@@ -594,8 +608,7 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
     EXPECT_FALSE(controller.ShouldRender());
 
-    // Trigger FirstCountdown in match: lobby_ranks (AfterEvent FirstCountdown 8s) becomes visible
-    // and schedules a wake deadline at firstCountdownMs + 8000 without rendering extra frames in between.
+    // The entrance must not move the deadline or keep rendering for the entire countdown.
     const int64_t nowMs = RmlUiDetail::SteadyNowMs();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [nowMs](MatchState& ms) {
         ms.inMatch = true;
@@ -609,6 +622,19 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     ASSERT_NE(lobby, nullptr);
     controller.Render();
     EXPECT_TRUE(lobby->IsVisible());
+    EXPECT_TRUE(lobby->GetComputedValues().has_local_transform());
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Render();
+        return !controller.ShouldRender();
+    }));
+    EXPECT_FALSE(lobby->GetComputedValues().has_local_transform());
+    EXPECT_EQ(controller.NextVisibilityWakeMs(), std::optional<int64_t>(nowMs + 8000));
+    EXPECT_FALSE(controller.ShouldRender());
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ++ms.currentMatch.shots; });
+    controller.Update(config, false);
+    controller.Render();
+    EXPECT_FALSE(lobby->GetComputedValues().has_local_transform());
     EXPECT_FALSE(controller.ShouldRender());
 
     // Once the 8s window expires, the wake deadline clears and lobby_ranks hides.

@@ -340,9 +340,9 @@ void Overlay::RunLoop() {
         }
         if (done) break;
 
-        // Service input during the frame cap without letting mouse traffic reset the deadline.
+        // Let discrete overlay shortcuts bypass the cap without mouse traffic resetting the deadline.
         const auto frameStart = std::chrono::steady_clock::now();
-        if (frameStart < nextFrame) {
+        if (frameStart < nextFrame && inputSignature() == lastInputSignature) {
             WaitForWindowInput(static_cast<DWORD>(std::chrono::ceil<std::chrono::milliseconds>(nextFrame - frameStart).count()));
             continue;
         }

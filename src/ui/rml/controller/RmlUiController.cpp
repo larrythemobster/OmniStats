@@ -748,7 +748,6 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
 
     const int64_t nowMs = SteadyNowMs();
     const bool showMenu = m_state && m_state->ui.showMenu;
-    const bool showSession = m_state && m_state->ui.showSessionView;
     const int64_t summaryEndMs = MatchSummaryEndMs(nowMs);
     const bool showSummary = summaryEndMs != 0;
     const bool dashboardEdit = m_state && m_state->ui.dashboardLayoutEditMode;
@@ -772,8 +771,6 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     uint64_t runtimeStructuralHash = kFnvOffset;
     if (!m_config.second_monitor_mode) {
         HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showMenu));
-        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showSession));
-        if (showSession) HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_state->ui.showGraphView));
         const bool summaryVisible = showSummary && m_config.show_match_summary;
         HashAppend(runtimeStructuralHash, static_cast<uint64_t>(summaryVisible));
         if (summaryVisible && m_state) {
@@ -878,6 +875,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
         m_lastRuntimeStructuralHash = runtimeStructuralHash;
     } else if (!m_config.second_monitor_mode && !m_onboarding.IsVisible()) {
         RefreshOverlayCards(visState, nowMs, false);
+        RefreshSessionView();
     }
 
     // Settings has its own narrow invalidation path. It is never tied to

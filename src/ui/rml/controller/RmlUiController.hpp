@@ -259,6 +259,7 @@ class RmlUiController final : public Rml::EventListener {
     void SetElementRml(Rml::Element* element, const std::string& rml, bool replayPointer = false);
     void SetElementText(Rml::Element* element, const std::string& text);
     void RebuildOverlay();
+    void RefreshSessionView();
     void RebuildDashboard();
     void RepositionDashboardWidget(DashboardLayout::WidgetId widget);
     void RefreshLayoutPreview(DashboardLayout::WidgetId moved);
@@ -505,6 +506,8 @@ class RmlUiController final : public Rml::EventListener {
     StatsApiConfig::Connection m_dashboardConnection = StatsApiConfig::Connection::Disconnected;
     bool m_lastSecondMonitor = false;
     bool m_lastShowMenu = false;
+    bool m_sessionViewShown = false;
+    bool m_sessionViewGraph = false;
     bool m_lastLayoutEdit = false;
     uint64_t m_lastRuntimeStructuralHash = 0;
     uint64_t m_lastRenderConfigHash = 0;

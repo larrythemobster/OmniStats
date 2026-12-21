@@ -139,16 +139,15 @@ std::string RmlUiController::RenderMatchSummary() {
 }
 
 std::string RmlUiController::RenderSessionView() {
-    if (m_telemetry && m_state && m_state->ui.showGraphView) {
+    const bool graph = m_state && m_state->ui.showSessionView && m_state->ui.showGraphView;
+    if (m_telemetry && graph) {
         m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
     }
     const auto& config = m_config;
-    const auto& state = m_state;
     const bool interactive = WantsInteraction();
     const float dpiScale = m_dpiScale;
     const float viewportWidth = static_cast<float>(m_width);
     const float viewportHeight = static_cast<float>(m_height);
-    const bool graph = state && state->ui.showGraphView;
     std::ostringstream out;
     out << "<div class='card match-summary" << FloatingCardClassHelper(interactive) << "' data-action='floating-card-drag' data-card='session-view'"
         << FloatingCardStyleHelper(config.session_view_x, config.session_view_y, 450.0f, 200.0f, viewportWidth, viewportHeight, dpiScale, config.ui_scale)

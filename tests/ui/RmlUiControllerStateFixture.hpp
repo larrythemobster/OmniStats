@@ -74,10 +74,16 @@ namespace {
 
 class RmlUiControllerStateTest : public ::testing::Test {
   protected:
+    static void StartHotkeys(InputManager& input) {
+        input.StartMessageWindow();
+    }
     static void DispatchGraphHotKey(const std::shared_ptr<UiState>& state, InputManager::HotKeyId id,
                                     std::shared_ptr<TelemetryManager> telemetry = nullptr) {
         InputManager input(state, std::move(telemetry));
-        input.StartMessageWindow();
+        StartHotkeys(input);
+        DispatchGraphHotKey(input, id);
+    }
+    static void DispatchGraphHotKey(InputManager& input, InputManager::HotKeyId id) {
         ASSERT_TRUE(InputManager::PostHotKey(*input.m_workers, id));
         MSG message{};
         ASSERT_TRUE(PeekMessageW(&message, input.m_window, InputManager::HotKeyMessage, InputManager::HotKeyMessage, PM_REMOVE));

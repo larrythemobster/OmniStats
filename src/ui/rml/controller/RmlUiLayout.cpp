@@ -368,7 +368,10 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     if (settingsOpen || editMode) out << " interactive";
     if (editMode) out << " overlay-edit";
     out << "' data-container='" << Escape(container.id) << "'";
-    if (settingsOpen || editMode) out << " data-action='overlay-drag'";
+    if (settingsOpen || editMode)
+        out << " data-action='overlay-drag'";
+    else
+        out << " data-class-overlay-concealed='!" << binding << ".visible'";
     out << " style='left:" << card.left << (container.alignBottom ? ";bottom:0dp" : ";top:" + card.top) << ";width:" << card.width << ";'"
         << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'";
     if (!container.alignBottom) out << " data-style-top='" << binding << ".top'";
@@ -463,6 +466,23 @@ int64_t RmlUiController::MatchSummaryEndMs(int64_t nowMs) {
     return 0;
 }
 
+void RmlUiController::RefreshSessionView() {
+    const bool shown = m_state && m_state->ui.showSessionView;
+    const bool graph = shown && m_state->ui.showGraphView;
+    if (m_sessionViewShown == shown && m_sessionViewGraph == graph) return;
+
+    auto* slot = Root("session-slot");
+    if (!slot) return;
+    if (m_sessionViewGraph != graph) {
+        SetElementRml(slot, RenderSessionView());
+        m_sessionViewGraph = graph;
+    }
+    slot->SetClass("session-hidden", !shown);
+    m_sessionViewShown = shown;
+    m_pointerReplayPending = true;
+    m_renderDirty = true;
+}
+
 void RmlUiController::RebuildOverlay() {
     if (m_onboarding.IsVisible() || m_config.second_monitor_mode) return;
     std::ostringstream out;
@@ -471,9 +491,6 @@ void RmlUiController::RebuildOverlay() {
     if (m_config.show_match_summary && MatchSummaryEndMs(SteadyNowMs()) != 0) {
         out << "<div class='live-special' data-live-special='match-summary'>" << RenderMatchSummary() << "</div>";
     }
-    if (m_state && m_state->ui.showSessionView)
-        out << "<div>" << RenderSessionView() << "</div>";
-
     const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     const int64_t nowMs = SteadyNowMs();
     RefreshOverlayCards(OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode), nowMs, true);
@@ -481,6 +498,10 @@ void RmlUiController::RebuildOverlay() {
     const auto& cards = m_liveModel.OverlayCards();
     for (size_t i = 0; i < containers.size(); ++i)
         out << RenderOverlayContainer(containers[i], editMode, i, cards[i]);
+
+    m_sessionViewShown = m_state && m_state->ui.showSessionView;
+    m_sessionViewGraph = m_sessionViewShown && m_state->ui.showGraphView;
+    out << "<div id='session-slot'" << (m_sessionViewShown ? "" : " class='session-hidden'") << ">" << RenderSessionView() << "</div>";
     out << RenderOverlayToolbox(editMode);
     if (editMode) {
         out << "<div id='overlay-snap-x' class='overlay-snap-guide vertical'></div>"
