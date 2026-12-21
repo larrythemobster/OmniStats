@@ -24,8 +24,8 @@ void ControlMotion::Fold(Rml::Element* root, const Rml::String& id) {
     // Keep its final layout box out of the settings diff and keyboard navigation during dismissal.
     parent->AppendChild(parent->RemoveChild(region), false);
     region->SetClass("fold-closing", true);
-    region->Animate(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::ScaleY(0.65f)}), 0.14f, Rml::Tween::Cubic);
-    region->Animate(Rml::PropertyId::Opacity, {0.f, Rml::Unit::NUMBER}, 0.14f, Rml::Tween::Quadratic);
+    region->Animate(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Translate2D(0.f, -4.f, Rml::Unit::DP)}), 0.09f, Rml::Tween::Cubic);
+    region->Animate(Rml::PropertyId::Opacity, {0.f, Rml::Unit::NUMBER}, 0.09f, Rml::Tween::Quadratic);
     m_departing = region->GetObserverPtr();
 }
 
@@ -34,8 +34,8 @@ void ControlMotion::Unfold(Rml::Element* root, const Rml::String& id) {
     if (!root || !UiMotion::Full(root->GetContext())) return;
     if (auto* region = root->GetElementById(id)) {
         // Scaling an entire scrolling form shifts the hit box of the bottom controls.
-        UiMotion::Slide(*region, 0.f, -6.f, 0.22f);
-        UiMotion::Fade(*region, 0.32f, 0.18f);
+        UiMotion::Slide(*region, 0.f, -4.f, 0.13f);
+        UiMotion::Fade(*region, 0.65f, 0.10f);
     }
 }
 

@@ -4,6 +4,7 @@
 
 #include <RmlUi/Core/ElementDocument.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -41,25 +42,18 @@ namespace {
         void Start(Rml::Element& el, Effect effect, int index) {
             --remaining;
             started = true;
+            const float delay = (std::min)(index, 4) * 0.008f;
             switch (effect) {
             case Effect::Row:
-                UiMotion::Slide(el, 0, 10, 0.23f, index * 0.017f);
-                UiMotion::Fade(el, 0.36f, 0.17f, index * 0.017f);
+            case Effect::Recommendation:
+                UiMotion::Slide(el, 0, 5, 0.14f, delay);
                 break;
             case Effect::Reading:
-                UiMotion::Scale(el, 0.92f, 0.92f, 0.26f, index * 0.021f);
-                UiMotion::Fade(el, 0.35f, 0.2f, index * 0.021f);
-                break;
-            case Effect::Recommendation:
-                UiMotion::Slide(el, 0, 16, 0.27f, index * 0.054f);
-                UiMotion::Fade(el, 0.26f, 0.21f, index * 0.054f);
-                break;
             case Effect::Badge:
-                UiMotion::Scale(el, 0.82f, 0.82f, 0.29f, index * 0.04f);
-                UiMotion::Fade(el, 0.38f, 0.2f, index * 0.04f);
+                UiMotion::Scale(el, 0.96f, 0.96f, 0.15f, delay);
                 break;
             case Effect::Bar:
-                UiMotion::Scale(el, 0.025f, 1, 0.36f, index * 0.012f);
+                UiMotion::Scale(el, 0.025f, 1, 0.18f, delay);
                 break;
             }
         }
@@ -180,10 +174,9 @@ bool InsightsMotion::Apply(ModalView<InsightsView>& insights, ModalDocument& pro
     if (from && *from != tab && !pro.IsVisible()) {
         if (m_inkSize.x > 0 && m_inkSize.y > 0) {
             if (auto* ink = doc->QuerySelector(".travel-tabs .active .tab-ink"))
-                UiMotion::FromBox(*ink, m_inkOffset, m_inkSize, 0.29f);
+                UiMotion::FromBox(*ink, m_inkOffset, m_inkSize, 0.16f);
         }
-        UiMotion::Slide(*body, *from < tab ? 32.f : -32.f, 0, 0.25f);
-        UiMotion::Fade(*body, 0.34f, 0.19f);
+        UiMotion::Slide(*body, *from < tab ? 10.f : -10.f, 0, 0.14f);
         show.started = true;
     }
     if (parts & History) {
@@ -217,8 +210,7 @@ bool InsightsMotion::Apply(ModalView<InsightsView>& insights, ModalDocument& pro
     if (parts & PartyDetails) {
         auto* detail = body->QuerySelector(".party-details[data-party-index='" + std::to_string(m_partyIndex) + "']");
         if (detail && detail->IsVisible(true)) {
-            UiMotion::Slide(*detail, 0, -9);
-            UiMotion::Fade(*detail);
+            UiMotion::Slide(*detail, 0, -5, 0.14f);
             show.started = true;
             show.Group(*detail, ".trend-bar", Effect::Bar, 2);
         }

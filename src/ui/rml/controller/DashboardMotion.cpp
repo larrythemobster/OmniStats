@@ -90,9 +90,9 @@ bool DashboardMotion::Play(Rml::Element* root, bool allowed) {
         float delay = 0.f;
         for (auto* card : cards) {
             if (card->GetAbsoluteTop() >= bottom) break;
-            UiMotion::Slide(*card, 0.f, 5.f, 0.18f, delay);
-            UiMotion::Fade(*card, 0.62f, 0.15f, delay);
-            delay = std::min(0.10f, delay + 0.02f);
+            UiMotion::Slide(*card, 0.f, 4.f, 0.14f, delay);
+            UiMotion::Fade(*card, 0.78f, 0.10f, delay);
+            delay = std::min(0.032f, delay + 0.008f);
         }
         return !cards.empty();
     }
@@ -102,14 +102,14 @@ bool DashboardMotion::Play(Rml::Element* root, bool allowed) {
     for (auto* card : cards) {
         const auto id = CardId(card);
         if (m_toggled == id && card->GetNumChildren() > 1) {
-            UiMotion::Fade(*card->GetLastChild(), 0.25f, 0.18f);
+            UiMotion::Fade(*card->GetLastChild(), 0.65f, 0.11f);
             moved = true;
         }
         const auto& previous = m_positions[static_cast<size_t>(id)];
         if (!previous) continue;
         const auto delta = *previous - card->GetAbsoluteOffset(Rml::BoxArea::Border);
         if (std::abs(delta.x) < 0.5f && std::abs(delta.y) < 0.5f) continue;
-        UiMotion::Slide(*card, delta.x / density, delta.y / density, 0.22f);
+        UiMotion::Slide(*card, delta.x / density, delta.y / density, 0.16f);
         moved = true;
     }
     return moved;

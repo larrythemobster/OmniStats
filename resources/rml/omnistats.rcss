@@ -2592,6 +2592,10 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     from { opacity: 1; transform: translateY(0dp); }
     to { opacity: 0; transform: translateY(3dp); }
 }
+@keyframes settings-in {
+    from { transform: translateY(8dp); }
+    to { transform: translateY(0dp); }
+}
 @keyframes backdrop-in {
     from { background-color: #00000000; }
 }
@@ -2614,11 +2618,13 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 }
 @media (theme: motion) {
     .window-entering > .view-backdrop { animation: 0.14s cubic-out backdrop-in; }
-    .window-entering > .view-backdrop > .view-window, .window-entering > .view-backdrop > .player-note-card,
-    #settings-root.window-entering > .settings-window { animation: 0.14s cubic-out window-in; }
-    .window-leaving > .view-backdrop, #settings-root.window-leaving > .settings-window { animation: 0.10s quadratic-in window-out; }
+    .window-entering > .view-backdrop > .view-window, .window-entering > .view-backdrop > .player-note-card { animation: 0.14s cubic-out window-in; }
+    .window-leaving > .view-backdrop { animation: 0.10s quadratic-in window-out; }
+    #settings-root.window-entering > .settings-window { animation: 0.15s quadratic-out settings-in; }
+    #settings-root.window-leaving > .settings-window { animation: 0.10s quadratic-out window-out; }
     .graph-plot.graph-arrival .graph-point-halo { animation: 0.34s cubic-out graph-arrival; }
     .overlay-card { transition: transform 0.12s cubic-out; }
+    .overlay-card.interactive { transition: none; }
     .overlay-card.overlay-concealed { transition: none; transform: translateY(5dp); }
     #app .view-tabs .tab-button.active { border-bottom-color: transparent; }
     .tab-ink { display: block; opacity: 0; transform: scaleX(0.18); transition: opacity 0.09s cubic-out, transform 0.16s cubic-out; }
@@ -2644,33 +2650,8 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 #settings-root .fold-closing, #settings-root .fold-closing * { pointer-events: none; focus: none; tab-index: none; }
 #settings-root .fold-closing { z-index: 1; }
 .settings-stage { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; height: 100%; }
-#settings-root .settings-retiring, #settings-root .settings-retiring * { pointer-events: none; focus: none; tab-index: none; }
 
 
-@keyframes settings-rail-in {
-    from { opacity: 0.4; transform: translateX(-32dp); }
-    to { opacity: 1; transform: translateX(0dp); }
-}
-@keyframes settings-stage-in {
-    from { opacity: 0.45; transform: translateX(42dp); }
-    to { opacity: 1; transform: translateX(0dp); }
-}
-@keyframes settings-footer-in {
-    from { opacity: 0.4; transform: translateY(21dp); }
-    to { opacity: 1; transform: translateY(0dp); }
-}
-@keyframes settings-rail-out {
-    from { transform: translateX(0dp); }
-    to { transform: translateX(-18dp); }
-}
-@keyframes settings-stage-out {
-    from { transform: translateX(0dp); }
-    to { transform: translateX(24dp); }
-}
-@keyframes settings-footer-out {
-    from { transform: translateY(0dp); }
-    to { transform: translateY(14dp); }
-}
 @keyframes settings-result-in {
     from { opacity: 0.42; transform: translateY(8dp); }
     to { opacity: 1; transform: translateY(0dp); }
@@ -2723,16 +2704,8 @@ body.recap-export .recap-card.comparing { display: block; }
     from { opacity: 0.32; transform: translateX(-6dp); }
     to { opacity: 1; transform: translateX(0dp); }
 }
-@keyframes panel-open {
-    from { transform: scale(0.97); opacity: 0.62; }
-    to { transform: scale(1); opacity: 1; }
-}
-@keyframes panel-close {
-    from { transform: scale(1); opacity: 1; }
-    to { transform: scale(0.98); opacity: 0; }
-}
 @keyframes popover-unfold {
-    from { transform: scaleY(0.965); opacity: 0.35; }
+    from { transform: scaleY(0.985); opacity: 0.7; }
     to { transform: scaleY(1); opacity: 1; }
 }
 @keyframes tooltip-enter {
@@ -2759,14 +2732,7 @@ body.recap-export .recap-card.comparing { display: block; }
     to { opacity: 0; }
 }
 @media (theme: full-motion) {
-    #settings-root.window-entering .settings-sidebar { animation: 0.28s quartic-out settings-rail-in; }
-    #settings-root.window-entering .settings-stage { animation: 0.31s quartic-out settings-stage-in; }
-    #settings-root.window-entering .settings-footer { animation: 0.34s quartic-out settings-footer-in; }
-    #settings-root.window-leaving .settings-sidebar { animation: 0.18s quadratic-in settings-rail-out; }
-    #settings-root.window-leaving .settings-stage { animation: 0.18s quadratic-in settings-stage-out; }
-    #settings-root.window-leaving .settings-footer { animation: 0.18s quadratic-in settings-footer-out; }
-    .settings-stage { clip: always; z-index: 0; }
-    .settings-retiring { z-index: -1; }
+    .settings-stage { clip: always; }
     #settings-root .settings-sidebar button.has-ink { position: relative; z-index: 0; background-color: transparent; transition: none; }
     .settings-sidebar .settings-rail-ink {
         display: block;
@@ -2797,14 +2763,10 @@ body.recap-export .recap-card.comparing { display: block; }
     .travel-tabs .tab-button .tab-ink { opacity: 0; transform: none; transition: none; }
     .travel-tabs .tab-button.active .tab-ink { opacity: 1; transform: none; }
     .view-body .trend-bar, .season-progress { transform-origin: left center; }
-    #settings-root.window-entering > .settings-window, .window-entering > .view-backdrop > .insights-window { animation: 0.28s quartic-out panel-open; }
-    #settings-root.window-leaving > .settings-window { animation: 0.18s quadratic-in panel-close; }
-    .window-leaving > .view-backdrop { animation: 0.18s quadratic-in window-out; }
-    .window-entering > .view-backdrop { animation: 0.24s cubic-out backdrop-in; }
     .toast-root.stacked .toast { animation: 0.23s quartic-out notification-in; }
-    .settings-window selectarrow, .view-window selectarrow { transform: rotate(0deg); transition: transform 0.18s cubic-out; }
+    .settings-window selectarrow, .view-window selectarrow { transform: rotate(0deg); transition: transform 0.12s cubic-out; }
     .settings-window selectarrow:checked, .view-window selectarrow:checked { transform: rotate(180deg); }
-    .settings-window selectbox:checked, .view-window selectbox:checked { transform-origin: center top; animation: 0.18s quartic-out popover-unfold; }
+    .settings-window selectbox:checked, .view-window selectbox:checked { transform-origin: center top; animation: 0.12s cubic-out popover-unfold; }
     .settings-window button, .view-window button { position: relative; }
     .settings-page button, .settings-footer button, .view-window button.ghost, .view-window button.primary {
         transition: transform 0.12s cubic-out, background-color 0.11s cubic-out, border-color 0.13s cubic-out;

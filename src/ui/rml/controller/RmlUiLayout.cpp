@@ -368,10 +368,8 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     if (settingsOpen || editMode) out << " interactive";
     if (editMode) out << " overlay-edit";
     out << "' data-container='" << Escape(container.id) << "'";
-    if (settingsOpen || editMode)
-        out << " data-action='overlay-drag'";
-    else
-        out << " data-class-overlay-concealed='!" << binding << ".visible'";
+    if (settingsOpen || editMode) out << " data-action='overlay-drag'";
+    if (!editMode) out << " data-class-overlay-concealed='!" << binding << ".visible'";
     out << " style='left:" << card.left << (container.alignBottom ? ";bottom:0dp" : ";top:" + card.top) << ";width:" << card.width << ";'"
         << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'";
     if (!container.alignBottom) out << " data-style-top='" << binding << ".top'";

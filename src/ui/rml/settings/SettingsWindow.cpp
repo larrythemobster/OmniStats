@@ -23,6 +23,7 @@
 #include "ui/rml/controller/UiMotion.hpp"
 #include "ui/streaming/StreamingUrls.hpp"
 #include "ui/rml/presenters/ReleaseBanners.hpp"
+#include "ui/rml/settings/SettingsNavigationMotion.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
 #include "network/api/AccountClient.hpp"
 
@@ -31,6 +32,8 @@ using namespace RmlUiDetail;
 namespace {
     bool SameSettingsElement(Rml::Element* current, Rml::Element* desired) {
         if (current->GetTagName() != desired->GetTagName()) return false;
+        if (desired->IsClassSet("settings-page"))
+            return current->GetAttribute<int>("data-page", -1) == desired->GetAttribute<int>("data-page", -1);
         if (desired->GetTagName() == "button" && (current->IsClassSet("search-result") || desired->IsClassSet("search-result"))) {
             if (current->IsClassSet("search-result") != desired->IsClassSet("search-result")) return false;
             for (const char* key : {"data-page", "data-group", "data-card"})
@@ -238,15 +241,11 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     const float settingsWidth = compactViewport ? static_cast<float>(m_width) * 0.96f
                                                 : std::min(900.0f * rmlScale, static_cast<float>(m_width) * 0.94f);
     const auto banners = RenderReleaseBanners(m_state, m_remoteConfig.get());
-    const bool quick = m_settingsPage == SettingsPage::Display && !m_config.onboarding_checklist_pending && banners.empty();
-    const int heightDp = quick ? 530 : 650;
     const float settingsHeight = compactViewport ? static_cast<float>(m_height) * 0.94f
-                                                 : std::min(heightDp * rmlScale, static_cast<float>(m_height) * 0.92f);
+                                                 : std::min(650.f * rmlScale, static_cast<float>(m_height) * 0.92f);
     if (!m_settingsPositioned) {
         m_settingsX = std::max(0.0f, (static_cast<float>(m_width) - settingsWidth) * 0.5f);
-        // Leave room below Quick setup so the navigation rail stays under the pointer on expansion.
-        const float expandedHeight = compactViewport ? settingsHeight : std::min(650.0f * rmlScale, static_cast<float>(m_height) * 0.92f);
-        m_settingsY = (static_cast<float>(m_height) - expandedHeight) * 0.5f;
+        m_settingsY = (static_cast<float>(m_height) - settingsHeight) * 0.5f;
     } else {
         m_settingsX = std::clamp(m_settingsX, 0.0f, std::max(0.0f, static_cast<float>(m_width) - settingsWidth));
         m_settingsY = std::clamp(m_settingsY, 0.0f, std::max(0.0f, static_cast<float>(m_height) - settingsHeight));
@@ -256,9 +255,8 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
 
     std::ostringstream out;
     const bool preview = m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty();
-    out << "<div class='settings-window' style='left:" << settingsLeftDp << "dp;top:" << settingsTopDp << "dp";
-    if (!compactViewport) out << ";height:" << heightDp << "dp";
-    out << "'><div class='settings-header row' data-action='settings-drag'>"
+    out << "<div class='settings-window' style='left:" << settingsLeftDp << "dp;top:" << settingsTopDp << "dp'>"
+        << "<div class='settings-header row' data-action='settings-drag'>"
         << "<div class='settings-identity row'><img class='brand-logo' src='res://images/Logo.png'/><div class='brand-title'>Settings</div></div>"
         << "<div class='grow'><div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>"
         << "<div class='label'>" << (preview ? "Color preview. Apply to keep it. Other changes save automatically." : m_settingsPage == SettingsPage::Appearance ? "Preview colors before saving. Sizes save automatically."
@@ -411,11 +409,6 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
             };
             direction = order(m_settingsPage) > order(previousPage) ? 1.f : -1.f;
             previousRail = SettingsNavigationMotion::CaptureRail(*root);
-            if (previousPage == SettingsPage::Replays) {
-                if (auto* token = oldPage->QuerySelector("[data-setting='ballchasing_token']"))
-                    token->GetParentNode()->RemoveChild(token);
-            }
-            m_settingsNavigation.Retire(*oldPage, direction);
         }
         UpdateSettingsElement(root, desired.get(), false);
         m_pointerReplayPending = true;
@@ -434,7 +427,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     if (m_settingsPage == SettingsPage::Appearance) m_themeEditor.RefreshStatus();
     if (auto* page = root->QuerySelector(".settings-page")) {
         page->SetScrollTop(scrollTop);
-        if (fullMotion && (opening || navigating)) SettingsNavigationMotion::Arrive(*root, *page, direction);
+        if (navigating) UiMotion::Slide(*page, 8.f * direction, 0.f, 0.14f);
     }
     if (auto* nav = root->QuerySelector(".settings-nav")) nav->SetScrollTop(searching ? 0.0f : navScrollTop);
     if (navigating) SettingsNavigationMotion::MoveRail(*root, previousRail);

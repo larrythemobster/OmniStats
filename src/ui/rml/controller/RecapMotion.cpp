@@ -9,27 +9,25 @@
 #include <RmlUi/Core/SystemInterface.h>
 
 namespace {
-    constexpr double CountDuration = 0.42;
-    constexpr float MatchDuration = 0.22f;
+    constexpr double CountDuration = 0.22;
+    constexpr float MatchDuration = 0.14f;
 
     void RevealMatch(Rml::Element& details, int direction) {
         Rml::ElementList parts;
         details.QuerySelectorAll(parts, ".review-game-heading, .review-location, .review-rating, .review-table-head, .review-stat .value");
         for (auto* part : parts) {
             const bool stat = part->IsClassSet("value");
-            UiMotion::Slide(*part, direction * (stat ? 13.f : 24.f), 0.f, MatchDuration);
-            UiMotion::Fade(*part, stat ? 0.22f : 0.42f, 0.18f);
+            UiMotion::Slide(*part, direction * (stat ? 5.f : 9.f), 0.f, MatchDuration);
         }
     }
 
     void RevealComparison(Rml::Element& comparison) {
-        UiMotion::Scale(comparison, 1.f, 0.64f, 0.25f);
-        UiMotion::Fade(comparison, 0.24f, 0.17f);
+        UiMotion::Slide(comparison, 0.f, -5.f, 0.14f);
         Rml::ElementList bars;
         comparison.GetElementsByClassName(bars, "recap-fill");
         for (auto* bar : bars) {
             if (bar->IsVisible(true) && bar->GetBox().GetSize().x > 0.f)
-                UiMotion::Scale(*bar, 0.015f, 1.f, 0.32f, bar->IsClassSet("previous") ? 0.065f : 0.025f);
+                UiMotion::Scale(*bar, 0.015f, 1.f, 0.18f, bar->IsClassSet("previous") ? 0.02f : 0.f);
         }
     }
 }
@@ -84,7 +82,7 @@ bool RecapMotion::Update(Rml::ElementDocument* document, InsightsView& view) {
         Reset(view);
         return false;
     }
-    if (m_countStart) document->GetContext()->RequestNextUpdate(1.0 / 60.0);
+    if (m_countStart) document->GetContext()->RequestNextUpdate(0.0);
     auto& review = view.Review();
     // An entry may precede the database response. A failed or empty load consumes the request.
     const bool draw = m_plot && review.Count() > 0;
@@ -100,11 +98,9 @@ bool RecapMotion::Update(Rml::ElementDocument* document, InsightsView& view) {
     if (m_enter) {
         UiMotion::Finish(*card);
         if (m_sessionDirection) {
-            UiMotion::Slide(*card, 62.f * m_sessionDirection, 0.f, 0.29f);
-            UiMotion::Fade(*card, 0.42f, 0.21f);
+            UiMotion::Slide(*card, 16.f * m_sessionDirection, 0.f, 0.16f);
         } else if (auto* summary = card->QuerySelector(".review-summary")) {
-            UiMotion::Slide(*summary, 0.f, 13.f, 0.27f);
-            UiMotion::Fade(*summary, 0.48f, 0.20f);
+            UiMotion::Slide(*summary, 0.f, 5.f, 0.14f);
         }
     }
     if (m_toggle || (m_enter && view.IsComparingWithPrevious())) {
@@ -116,7 +112,7 @@ bool RecapMotion::Update(Rml::ElementDocument* document, InsightsView& view) {
         }
         if (!m_enter) {
             if (auto* content = card->QuerySelector(".recap-content"))
-                UiMotion::Slide(*content, 0.f, view.IsComparingWithPrevious() ? -28.f : 28.f, 0.24f);
+                UiMotion::Slide(*content, 0.f, view.IsComparingWithPrevious() ? -10.f : 10.f, 0.15f);
         }
     }
     if (interrupt || m_matchDirection) {

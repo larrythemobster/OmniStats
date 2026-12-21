@@ -5,7 +5,6 @@
 #include "ui/rml/controller/RecapMotion.hpp"
 #include "ui/rml/settings/ControlMotion.hpp"
 #include "ui/rml/settings/LayoutMotion.hpp"
-#include "ui/rml/settings/SettingsNavigationMotion.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <array>
@@ -515,7 +514,6 @@ class RmlUiController final : public Rml::EventListener {
     bool m_lastShowMenu = false;
     WindowMotion m_settingsMotion;
     int m_appliedMotionLevel = -1;
-    SettingsNavigationMotion m_settingsNavigation;
     LayoutMotion m_layoutMotion;
     ControlMotion m_controlMotion;
     DashboardMotion m_dashboardMotion;

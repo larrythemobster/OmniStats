@@ -36,6 +36,7 @@ TEST_F(RmlUiControllerStateTest, SettingsNavigationMotionRetargetsInkAndOnlyExpo
     ASSERT_NE(initial, nullptr);
     ASSERT_GT(initial->GetOffsetHeight(), 0.f);
     const auto start = inkCenter();
+    const float footerTop = root->QuerySelector(".settings-footer")->GetAbsoluteTop();
     auto* more = root->QuerySelector("[data-action='settings-more']");
     ASSERT_NE(more, nullptr);
     Click(controller, more);
@@ -53,11 +54,13 @@ TEST_F(RmlUiControllerStateTest, SettingsNavigationMotionRetargetsInkAndOnlyExpo
     EXPECT_LT(MotionOffset(*stage->GetFirstChild()).x, 0.f);
     EXPECT_EQ(root->QuerySelector("[data-setting='enable_auto_updates']"), nullptr);
     EXPECT_NE(root->QuerySelector("[data-action='toggle-card-details']"), nullptr);
-    EXPECT_EQ(stage->GetNumChildren(), 1);
-    EXPECT_EQ(stage->GetNumChildren(true), 2);
+    EXPECT_EQ(stage->GetNumChildren(true), 1);
+    EXPECT_FLOAT_EQ(root->QuerySelector(".settings-footer")->GetAbsoluteTop(), footerTop);
+    controller.Render();
+    EXPECT_FLOAT_EQ(stage->GetFirstChild()->GetComputedValues().opacity(), 1.f);
     ASSERT_TRUE(WaitForTestCondition([&] {
         controller.Render();
-        return stage->GetNumChildren(true) == 1 && !controller.ShouldRender();
+        return !controller.ShouldRender();
     }));
     RefreshSettings(controller);
     EXPECT_FLOAT_EQ(MotionOffset(*stage->GetFirstChild()).x, 0.f);

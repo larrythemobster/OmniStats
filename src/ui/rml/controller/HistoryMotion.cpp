@@ -71,14 +71,14 @@ bool HistoryMotion::Reflow(Rml::ElementDocument& document) {
     VisibleMatches(table, [&](Rml::Element& item, Rml::Element& row, const Rml::String& id) {
         const auto old = std::ranges::find(m_previous, id, &Row::id);
         if (old == m_previous.end()) {
-            UiMotion::Slide(item, 0.f, 14.f, 0.20f, delay);
-            UiMotion::Fade(item, 0.2f, 0.16f, delay);
-            delay = (std::min)(delay + 0.012f, 0.06f);
+            UiMotion::Slide(item, 0.f, 6.f, 0.14f, delay);
+            UiMotion::Fade(item, 0.65f, 0.10f, delay);
+            delay = (std::min)(delay + 0.008f, 0.032f);
             moved = true;
         } else {
             const float offset = old->y - row.GetAbsoluteOffset(BoxArea::Border).y;
             if (std::abs(offset) >= 0.5f) {
-                UiMotion::Slide(item, 0.f, offset / dp, 0.25f);
+                UiMotion::Slide(item, 0.f, offset / dp, 0.16f);
                 moved = true;
             }
             if (old->opacity < 1.f) {
@@ -147,8 +147,8 @@ void HistoryMotion::Close(Rml::ElementDocument* document) {
         shell->RemoveProperty(Rml::PropertyId::Display);
         shell->SetProperty(Rml::PropertyId::Opacity, opacity);
         shell->GetFirstChild()->SetProperty(Rml::PropertyId::Transform, start);
-        shell->GetFirstChild()->Animate(Rml::PropertyId::Transform, end, 0.19f, Rml::Tween::Cubic, 1, false, 0.f, &start);
-        shell->Animate(Rml::PropertyId::Opacity, Rml::Property(0.f, Rml::Unit::NUMBER), 0.19f,
+        shell->GetFirstChild()->Animate(Rml::PropertyId::Transform, end, 0.13f, Rml::Tween::Cubic, 1, false, 0.f, &start);
+        shell->Animate(Rml::PropertyId::Opacity, Rml::Property(0.f, Rml::Unit::NUMBER), 0.13f,
                        Rml::Tween(Rml::Tween::Quadratic, Rml::Tween::In), 1, false, 0.f, &opacity);
         m_returning = shell->GetObserverPtr();
         m_matchId = id;
@@ -182,28 +182,26 @@ bool HistoryMotion::Apply(Rml::ElementDocument& document) {
         float delay = 0.f;
         for (const char* id : {"history-date-filters", "history-sort-filters", "history-text-filters"}) {
             if (auto* group = document.GetElementById(id); group && group->IsVisible(true)) {
-                UiMotion::Slide(*group, 0.f, -10.f, 0.18f, delay);
-                UiMotion::Fade(*group, 0.3f, 0.15f, delay);
-                delay += 0.025f;
+                UiMotion::Slide(*group, 0.f, -5.f, 0.13f, delay);
+                delay += 0.01f;
             }
         }
-        if (auto* list = document.GetElementById("history-list")) UiMotion::Slide(*list, 0.f, delay > 0.f ? -20.f : 20.f, 0.22f);
+        if (auto* list = document.GetElementById("history-list")) UiMotion::Slide(*list, 0.f, delay > 0.f ? -8.f : 8.f, 0.14f);
         changed = true;
     }
     if (from) {
         auto* modal = document.GetElementById("history-detail-modal");
-        UiMotion::FromBox(*modal->GetFirstChild(), from->offset, from->size, 0.3f);
-        UiMotion::Fade(*modal, 0.28f, 0.19f);
+        UiMotion::FromBox(*modal->GetFirstChild(), from->offset, from->size, 0.18f);
+        UiMotion::Fade(*modal, 0.55f, 0.10f);
         changed = true;
     }
     if (ink) {
         auto* nav = document.GetElementById("history-detail-nav");
         if (auto* active = nav->QuerySelector(".active .tab-ink")) {
-            UiMotion::FromBox(*active, ink->offset, ink->size, 0.21f);
+            UiMotion::FromBox(*active, ink->offset, ink->size, 0.15f);
             auto& body = *document.GetElementById("history-detail-body");
             const bool forward = active->GetAbsoluteOffset(BoxArea::Border).x >= ink->offset.x;
-            UiMotion::Slide(body, forward ? 18.f : -18.f, 0.f, 0.21f);
-            UiMotion::Fade(body, 0.47f, 0.16f);
+            UiMotion::Slide(body, forward ? 8.f : -8.f, 0.f, 0.14f);
             changed = true;
         }
     }

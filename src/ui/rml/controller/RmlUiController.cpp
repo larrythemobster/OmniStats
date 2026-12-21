@@ -144,7 +144,6 @@ void RmlUiController::Shutdown() {
         }
         m_context->RemoveEventListener("blur", this, true);
         m_settingsMotion = {};
-        m_settingsNavigation = {};
         m_dashboardMotion = {};
         m_layoutMotion = {};
         m_controlMotion = {};
@@ -430,7 +429,6 @@ void RmlUiController::Render() {
     }
     m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
-    m_settingsNavigation.Advance();
     m_layoutMotion.Prune();
     m_controlMotion.Advance();
     bool updateMotion = std::exchange(m_graphUpgradeLayoutDirty, false);
@@ -831,7 +829,6 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     // reconciliation path does not allocate/build fingerprint strings.
     uint64_t runtimeStructuralHash = kFnvOffset;
     if (!m_config.second_monitor_mode) {
-        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(showMenu));
         const bool summaryVisible = showSummary && m_config.show_match_summary;
         HashAppend(runtimeStructuralHash, static_cast<uint64_t>(summaryVisible));
         if (summaryVisible && m_state) {
@@ -936,6 +933,23 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     } else if (!m_config.second_monitor_mode && !m_onboarding.IsVisible()) {
         RefreshOverlayCards(visState, nowMs, false);
         RefreshSessionView();
+        if (m_lastShowMenu != showMenu && m_document) {
+            auto* overlay = Root("overlay-root");
+            for (auto* card = overlay->GetFirstChild(); card; card = card->GetNextSibling()) {
+                if (card->IsClassSet("overlay-card") && !editMode) {
+                    card->SetClass("interactive", showMenu);
+                    if (showMenu)
+                        card->SetAttribute("data-action", "overlay-drag");
+                    else
+                        card->RemoveAttribute("data-action");
+                } else if (card->GetId() == "session-slot") {
+                    if (auto* session = card->GetFirstChild())
+                        session->SetClass("floating-card-movable", WantsInteraction());
+                } else if (card->HasAttribute("data-live-special")) {
+                    SetElementRml(card, RenderMatchSummary());
+                }
+            }
+        }
     }
 
     // Settings has its own narrow invalidation path. It is never tied to

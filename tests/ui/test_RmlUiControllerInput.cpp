@@ -101,6 +101,39 @@ TEST_F(RmlUiControllerStateTest, RawControllerFallbackOnlyUpdatesSelectedBinding
     EXPECT_FALSE(state->status->inputCaptureActive.load());
 }
 
+TEST_F(RmlUiControllerStateTest, SettingsToggleRetainsLiveCardsAndReleasesOverlayDrag) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<UiState>();
+    auto config = Config::Read();
+    config.ResetLayouts();
+    state->ui.showSessionView = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    controller.Update(config);
+    controller.Render();
+    auto* overlay = OverlayRoot(controller);
+    auto* card = overlay->QuerySelector(".overlay-card[data-container='main_stack']");
+    auto* session = overlay->QuerySelector("[data-card='session-view']");
+    ASSERT_TRUE(card && session);
+    auto* live = card->QuerySelector("[data-live-widget='live-roster']");
+    ASSERT_NE(live, nullptr);
+    const auto roster = live->GetObserverPtr();
+    const bool visible = card->IsVisible();
+    for (bool open : {true, false, true, false}) {
+        state->ui.showMenu = open;
+        controller.Update(config, false);
+        controller.Render();
+        ASSERT_TRUE(roster);
+        ASSERT_EQ(card, overlay->QuerySelector(".overlay-card[data-container='main_stack']"));
+        ASSERT_EQ(session, overlay->QuerySelector("[data-card='session-view']"));
+        EXPECT_EQ(card->IsVisible(), open || visible);
+        EXPECT_EQ(card->IsClassSet("interactive"), open);
+        EXPECT_EQ(card->GetAttribute<Rml::String>("data-action", ""), open ? "overlay-drag" : "");
+        EXPECT_EQ(session->IsClassSet("floating-card-movable"), open);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, WindowMotionReleasesInputAndCancelsStaleDismissals) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));

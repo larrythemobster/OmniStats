@@ -131,11 +131,11 @@ namespace {
             manager.DisableScissorRegion();
     }
 
-    constexpr float TraceSeconds = 0.60f;
-    constexpr float FillSeconds = 0.22f;
-    constexpr float LightSeconds = 0.26f;
-    constexpr float RankDelay = 0.08f;
-    constexpr float RankSeconds = 0.24f;
+    constexpr float TraceSeconds = 0.26f;
+    constexpr float FillSeconds = 0.12f;
+    constexpr float LightSeconds = 0.16f;
+    constexpr float RankDelay = 0.04f;
+    constexpr float RankSeconds = 0.14f;
 
     float EaseOut(float t) {
         const float left = 1.f - std::clamp(t, 0.f, 1.f);
@@ -278,7 +278,7 @@ namespace {
                 SetOpacity(*m_icon.get(), t);
                 m_icon->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Scale2D(std::lerp(0.25f, 1.f, t))}));
             }
-            GetContext()->RequestNextUpdate(1.0 / 60.0);
+            GetContext()->RequestNextUpdate(0.0);
         }
 
       private:

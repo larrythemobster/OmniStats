@@ -381,7 +381,7 @@ TEST_F(RmlUiControllerStateTest, SettingsWindowStaysInsideClientAreaAfterResize)
     DestroyWindow(hwnd);
 }
 
-TEST_F(RmlUiControllerStateTest, DraggingQuickSetupToAnEdgeKeepsDoneReachableAfterExpansionAndResize) {
+TEST_F(RmlUiControllerStateTest, DraggingQuickSetupToAnEdgeKeepsDoneReachableAfterNavigationAndResize) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 800));
     auto state = std::make_shared<UiState>();
