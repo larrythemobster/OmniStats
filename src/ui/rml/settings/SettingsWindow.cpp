@@ -342,8 +342,9 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
             if (entry.section == Main) pageButton(entry, entry.page == m_settingsPage);
             if (entry.section == More && entry.page == m_settingsPage) secondary = true;
         }
-        out << Button("settings-more", SettingsPageName(SettingsPage::More), secondary ? "settings-more active" : "settings-more")
-            << "<div class='setting-help settings-nav-hint'>Startup, replays, OBS</div>"
+        out << "<button class='settings-more" << (secondary ? " active" : "") << "' data-action='settings-more'>"
+            << "<span>" << SettingsPageName(SettingsPage::More) << "</span>"
+            << "<span class='settings-more-hint'>Startup, replays, OBS</span></button>"
             << "</div><div class='settings-support'>";
         for (const auto& entry : pages)
             if (entry.section == Support) pageButton(entry, entry.page == m_settingsPage);

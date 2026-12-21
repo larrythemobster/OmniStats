@@ -524,8 +524,20 @@ TEST(UiCapture, EmitGuideScreenshots) {
             controller.Update(Config::Read(), true);
             auto* more = find("[data-action='settings-more']");
             ASSERT_NE(more, nullptr);
-            more->Click();
+            auto* subtitle = more->QuerySelector(".settings-more-hint");
+            ASSERT_NE(subtitle, nullptr);
+            pointAt(subtitle);
+            context->ProcessMouseButtonDown(0, 0);
+            context->ProcessMouseButtonUp(0, 0);
             ASSERT_NE(find("[data-setting='run_on_startup']"), nullptr);
+            auto* morePage = find(".settings-page");
+            ASSERT_NE(morePage, nullptr);
+            EXPECT_LE(morePage->GetScrollHeight(), morePage->GetClientHeight() + 1);
+            context->ProcessMouseMove(0, 0, 0);
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                controller.Render();
+                return !controller.ShouldRender();
+            }));
             capture("settings-more.png");
             settings(2, "[data-setting='ui_scale']", "settings-appearance.png");
             auto* apply = find("[data-action='theme-apply']");

@@ -898,14 +898,24 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .pro-window .settings-nav-group { padding: 10dp 10dp 4dp; font-size: 12dp; font-weight: 600; }
 .settings-support button { min-height: 32dp; line-height: 30dp; }
 .settings-sidebar button.active { font-weight: 700; }
-.settings-sidebar button.settings-more { margin-top: 3dp; }
-.settings-sidebar .settings-more + .settings-nav-hint { font-size: 11dp; margin-top: 0; }
+.settings-window .settings-nav button.settings-more {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    margin-top: 4dp;
+    padding: 6dp 10dp;
+    min-height: 50dp;
+    line-height: 17dp;
+}
+.settings-more > span { display: block; pointer-events: none; }
+.settings-more .settings-more-hint { margin-top: 3dp; font-size: 11dp; font-weight: 400; line-height: 14dp; }
 .settings-directory { display: block; padding-bottom: 10dp; border-bottom: 1dp #303030; }
 .settings-directory ~ .setting-section { margin: 0; padding: 16dp 0 8dp; }
 .settings-directory ~ .setting-section:last-child { padding-bottom: 0; border-bottom-width: 0; }
 .settings-directory ~ .setting-section .setting-title { margin-bottom: 8dp; }
-.settings-directory ~ .setting-section .setting-row { padding: 6dp 0; }
-.settings-directory button.settings-destination { display: flex; align-items: center; width: 100%; min-height: 36dp; padding: 5dp 10dp; border-color: transparent; text-align: left; }
+.settings-directory ~ .setting-section .setting-row { padding: 6dp 10dp; }
+.settings-directory button.settings-destination { display: flex; align-items: center; width: 100%; min-height: 34dp; padding: 5dp 10dp; border-color: transparent; text-align: left; }
 .settings-destination .setting-name { width: 165dp; flex-shrink: 0; }
 .settings-destination .setting-help { margin: 0; min-width: 0; }
 .settings-destination .destination-arrow { font-size: 21dp; line-height: 1; margin-left: 10dp; }
@@ -1029,6 +1039,8 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .setting-info { display: flex; flex-direction: column; justify-content: center; flex-grow: 1; min-width: 0; padding-right: 16dp; }
 .setting-name { display: block; color: #f0f0f0; font-size: 12dp; font-weight: 600; line-height: 1.25; }
 .setting-help { display: block; color: #8f98a5; font-size: 10.5dp; line-height: 1.35; margin-top: 2dp; }
+.settings-window .setting-section .setting-description { margin-top: 4dp; padding-left: 12dp; line-height: 1.4; }
+.integration-options .setting-row { padding: 10dp 0; }
 .section-help { margin: 0 0 8dp 0; }
 .setting-notice { display: block; margin: 2dp 0 8dp 0; padding: 7dp 10dp; border: 1dp #3a3a3a; border-radius: 5dp; background-color: #161616; color: #c8ced6; font-size: 11dp; line-height: 1.35; }
 .setting-path { display: block; margin: -2dp 0 6dp 0; color: #707987; font-size: 10dp; }
@@ -1483,6 +1495,9 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     .settings-header .settings-page-title { font-size: 16dp; }
     .settings-search-row { padding: 7dp 8dp; }
     .settings-window .settings-nav button { font-size: 12dp; min-height: 28dp; line-height: 26dp; }
+    .settings-window .settings-nav button.settings-more { min-height: 44dp; padding: 4dp 10dp; }
+    .settings-directory ~ .setting-section .setting-row { padding: 6dp; }
+    .settings-window .setting-section .setting-description { padding-left: 8dp; }
     .settings-sidebar .settings-support button { font-size: 12dp; min-height: 26dp; line-height: 24dp; }
     .settings-support { padding: 4dp 0; }
     .settings-window .settings-page { padding: 12dp; }

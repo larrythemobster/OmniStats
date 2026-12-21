@@ -186,12 +186,12 @@ std::string SettingsPages::RenderBehavior(const ConfigData& config) {
     std::ostringstream out;
     out << SectionStart("During play")
         << ToggleControl("require_rl_focus", config.second_monitor_mode ? "Hide the dashboard when the game closes" : "Hide the overlay when I switch apps", "", config.require_rl_focus)
-        << ToggleControl("show_match_summary", "Show post-match summary", "Shows the result for " + std::to_string(std::clamp(config.match_summary_seconds, 5, 60)) + " seconds.", config.show_match_summary)
-        << ToggleControl("show_running_indicator", "Show running indicator", "A small badge shows that OmniStats is running.", config.show_running_indicator)
+        << ToggleControl("show_match_summary", "Show post-match summary", "Keep the result on screen for " + std::to_string(std::clamp(config.match_summary_seconds, 5, 60)) + " seconds.", config.show_match_summary)
+        << ToggleControl("show_running_indicator", "Show running indicator", "Display a small badge while OmniStats is running.", config.show_running_indicator)
         << SectionEnd()
         << SectionStart("Startup and updates")
         << ToggleControl("run_on_startup", "Run on Windows startup", "", config.run_on_startup)
-        << ToggleControl("enable_auto_updates", "Install updates on startup", "Waits until you're out of a match.", config.enable_auto_updates)
+        << ToggleControl("enable_auto_updates", "Install updates on startup", "If you're playing, updates wait until the match ends.", config.enable_auto_updates)
         << SectionEnd();
     return out.str();
 }

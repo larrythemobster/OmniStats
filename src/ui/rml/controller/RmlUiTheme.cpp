@@ -394,7 +394,10 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".settings-sidebar button:hover, .settings-directory button:hover", "background-color", CssColor(config.themeRowHover));
     rule(".settings-sidebar button:hover", "color", labelOn(config.themeText, config.themeRowHover));
     rule(".settings-window .setting-help, .settings-header .label, .settings-page .destination-arrow", "color", labelOn(config.themeMuted, config.themeSettingsPanel));
-    rule(".settings-sidebar .settings-more + .settings-nav-hint", "color", CssColor(AccentOn(MixThemeColor(config.themeMuted, config.themeSettingsPanel, 0.25f), config.themeSettingsPanel)));
+    const auto moreHint = MixThemeColor(config.themeMuted, config.themeSettingsPanel, 0.22f);
+    rule(".settings-sidebar .settings-more-hint", "color", CssColor(AccentOn(moreHint, config.themeSettingsPanel)));
+    rule(".settings-sidebar .settings-more:hover .settings-more-hint", "color", CssColor(AccentOn(moreHint, Themes::Composite(config.themeRowHover, config.themeSettingsPanel))));
+    rule(".settings-sidebar .settings-more.active .settings-more-hint", "color", CssColor(AccentOn(moreHint, Themes::Composite(config.themeSelection, config.themeSettingsPanel))));
     rule(".layout-map", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.04f)));
     rule(".layout-map, .layout-map .pitch, .layout-map .circle, .layout-map .box", "border-color", line);
     rule(".layout-map .halfway", "background-color", line);

@@ -591,7 +591,7 @@ namespace RmlUiDetail {
 
     static std::string SettingRow(std::string_view label, std::string_view help, std::string_view control) {
         std::string out = "<div class='setting-row'><div class='setting-info'><div class='setting-name'>" + Escape(label) + "</div>";
-        if (!help.empty()) out += "<div class='setting-help'>" + Escape(help) + "</div>";
+        if (!help.empty()) out += "<div class='setting-help setting-description'>" + Escape(help) + "</div>";
         out += "</div>";
         out += control;
         out += "</div>";
