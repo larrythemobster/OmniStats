@@ -800,6 +800,36 @@ TEST_F(RmlUiControllerStateTest, QuickSetupReordersDashboardCardsAndMovesBetween
     EXPECT_EQ(root->QuerySelector("[data-action='preview-hide']"), nullptr);
 }
 
+TEST_F(RmlUiControllerStateTest, QuickSetupLandingKeepsCardsGrabbableAndReturnsToIdle) {
+    QuickSetupPreview ui;
+    ASSERT_NO_FATAL_FAILURE(ui.Open(true));
+    auto* root = SettingsRoot(ui.controller);
+    auto* context = RmlContext(ui.controller);
+    const auto roster = [&] { return root->QuerySelector(".desk [data-card='live-roster']"); };
+    const auto lobby = [&] { return root->QuerySelector(".desk [data-card='lobby-ranks']"); };
+    for (const bool motion : {true, false}) {
+        SCOPED_TRACE(motion);
+        context->ActivateTheme("motion", motion);
+        ui.controller.Render();
+        ASSERT_NE(roster(), nullptr);
+        ASSERT_NE(lobby(), nullptr);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster(), ui.Point(lobby(), 0.75f)));
+        ASSERT_NE(roster(), nullptr);
+        EXPECT_GT(roster()->GetAbsoluteTop(), lobby()->GetAbsoluteTop());
+        const auto* animation = roster()->GetComputedValues().animation();
+        EXPECT_EQ(animation && !animation->empty(), motion);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(roster(), ui.Point(lobby(), 0.25f)));
+        ASSERT_NE(roster(), nullptr);
+        EXPECT_LT(roster()->GetAbsoluteTop(), lobby()->GetAbsoluteTop());
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            ui.controller.Render();
+            return !ui.controller.ShouldRender();
+        }));
+        EXPECT_TRUE(roster()->IsVisible(true));
+        EXPECT_FLOAT_EQ(roster()->GetFirstChild()->GetComputedValues().opacity(), 1.0f);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, QuickSetupReorderKeepsLiveRowsAndSurvivesEntitlementRefresh) {
     QuickSetupPreview ui;
     ui.state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);

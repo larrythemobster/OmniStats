@@ -48,7 +48,7 @@ namespace {
         int count = 0;
         void Block(Id id, char groupKey, int order = -1) {
             ++count;
-            map << "<div class='layout-block tooltip-host" << (groupKey == 'A' ? " first" : "")
+            map << "<div class='layout-block" << (groupKey == 'A' ? " first" : "")
                 << "' data-action='preview-select' data-card='" << WidgetDomId(id) << "'";
             if (order >= 0) map << " data-order='" << order << "'";
             map << "><span>" << MapLabel(id) << "</span><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";

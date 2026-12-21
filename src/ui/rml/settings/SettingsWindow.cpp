@@ -106,7 +106,7 @@ namespace {
     }
 }
 
-void RmlUiController::RefreshLayoutPreview() {
+void RmlUiController::RefreshLayoutPreview(DashboardLayout::WidgetId moved) {
     auto* root = Root("settings-root");
     auto* preview = root->QuerySelector(".layout-preview");
     if (!preview) return;
@@ -116,6 +116,10 @@ void RmlUiController::RefreshLayoutPreview() {
     const auto legend = SettingsPages::RenderCardLegend(summary, m_config, m_snap.accountSignedIn, cards);
     auto replacement = m_document->CreateElement("div");
     replacement->SetInnerRML(SettingsPages::RenderLayoutMap(m_config, legend, m_width, m_height, m_dpiScale, m_snap.accountSignedIn));
+    if (m_context->IsThemeActive("motion")) {
+        if (auto* block = replacement->QuerySelector(".layout-block[data-card='" + WidgetDomId(moved) + "']"))
+            block->SetClass("landed", true);
+    }
     preview->GetParentNode()->ReplaceChild(replacement->RemoveChild(replacement->GetFirstChild()), preview);
     SetElementRml(names, std::move(summary).str(), true);
 }

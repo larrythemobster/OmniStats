@@ -526,7 +526,7 @@ button.version-update .tooltip-bubble {
 .dashboard-content { display: block; width: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; padding: 6dp 8dp; box-sizing: border-box; overflow-y: auto; }
 .dashboard-zone-top { display: block; width: 100%; margin-bottom: 6dp; box-sizing: border-box; }
 .dashboard-columns { display: flex; flex-direction: row; width: 100%; gap: 16dp; align-items: flex-start; box-sizing: border-box; }
-.dashboard-column { display: flex; flex-direction: column; flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; box-sizing: border-box; }
+.dashboard-column { display: block; flex: 1 1 0; min-width: 0; }
 .dashboard-zone-left, .dashboard-zone-right, .dashboard-zone-bottom { display: block; width: 100%; box-sizing: border-box; }
 .dashboard-widget {
     display: block;
@@ -544,7 +544,7 @@ button.version-update .tooltip-bubble {
 }
 .drag-feedback { position: absolute; top: 0; left: 0; visibility: hidden; z-index: 500; pointer-events: none; }
 .drag-feedback.active { visibility: visible; }
-#drag-insertion { height: 3dp; border-radius: 1dp; background-color: #ff0021; }
+#drag-insertion { width: 1px; height: 3dp; transform-origin: left top; background-color: #ff0021; }
 #drag-label {
     width: 176dp;
     line-height: 28dp;
@@ -944,18 +944,21 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .game .layout-stack.drop-before .layout-block:first-child { border-top-width: 3dp; }
 .game .layout-stack.drop-after .layout-block:last-child { border-bottom-width: 3dp; }
 .game.dragging .layout-stack.dragging { opacity: 0.6; }
-.layout-block { display: flex; align-items: center; justify-content: center; flex: 1; margin: 1dp; min-height: 0; border: 1dp #9da6b3; border-radius: 3dp; font-size: 11dp; font-weight: 700; line-height: 1; cursor: move; }
+.layout-block { position: relative; display: flex; align-items: center; justify-content: center; flex: 1; margin: 1dp; min-height: 0; border: 1dp #9da6b3; border-radius: 3dp; font-size: 11dp; font-weight: 700; line-height: 1; cursor: move; }
 .layout-block > span { display: block; width: 100%; max-height: 100%; overflow: hidden; text-align: center; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 .layout-block:hover { z-index: 5; }
 .layout-block.selected { border-width: 2dp; margin: 0; }
 .layout-map.dragging { cursor: move; }
-.layout-map.dragging .layout-block .tooltip-bubble { display: none; }
+.layout-map .layout-block:hover .tooltip-bubble { visibility: visible; }
+.layout-map.dragging .layout-block .tooltip-bubble { visibility: hidden; }
 .layout-stack.empty { border: 1dp transparent; border-radius: 3dp; }
 .layout-map.dragging .layout-stack.empty { border-color: #80808088; }
 .layout-map.dragging .layout-stack.drop-empty { border-color: #808080; background-color: #80808066; }
 .layout-stack.dragging { z-index: 6; opacity: 0.85; }
 .layout-block.dragging { opacity: 0.45; }
 .layout-map .layout-block .tooltip-bubble {
+    display: block;
+    visibility: hidden;
     clip: 1;
     width: 168dp;
     top: 50%;
@@ -2451,7 +2454,17 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .stat-field input.checkbox, .card-replay input.checkbox { width: 32dp; min-width: 32dp; height: 18dp; border-radius: 9dp; }
 .stat-field .toggle-thumb, .card-replay .toggle-thumb { top: 4dp; width: 10dp; height: 10dp; }
 .stat-field input.checkbox:checked ~ .toggle-thumb, .card-replay input.checkbox:checked ~ .toggle-thumb { transform: translateX(14dp); }
+@keyframes card-land {
+    from { border-color: #ffffff; }
+}
+@keyframes label-settle {
+    from { opacity: 0.55; transform: translateY(-3dp); }
+    to { opacity: 1; transform: translateY(0dp); }
+}
 @media (theme: motion) {
+    .layout-block.landed { animation: 0.22s cubic-out card-land; }
+    .layout-block.landed > span { animation: 0.14s cubic-out label-settle; }
+    .layout-caption.has-selection .layout-selection, .layout-caption.show-hidden .layout-restore { animation: 0.12s cubic-out label-settle; }
     .toggle-thumb { transition: transform 0.12s cubic-out, background-color 0.10s linear-in; }
     input.checkbox { transition: background-color 0.10s cubic-out; }
     .settings-nav button, .card-member .card-open { transition: background-color 0.09s cubic-out; }

@@ -264,11 +264,11 @@ using namespace RmlUiDetail;
 void RmlUiController::CaptureBaseStyleSheet() {
     m_baseStyleSheet.reset();
     m_baseStyleSheetSource.clear();
+    m_scaledCardStyleSheetSource.clear();
     if (const auto file = m_fileInterface.Open("res://omnistats.rcss")) {
         m_baseStyleSheetSource.resize(m_fileInterface.Length(file));
         m_baseStyleSheetSource.resize(m_fileInterface.Read(m_baseStyleSheetSource.data(), m_baseStyleSheetSource.size(), file));
         m_fileInterface.Close(file);
-        m_baseStyleSheetSource = CardTextStyleSheet(m_baseStyleSheetSource);
     }
     if (!m_document) return;
     if (const auto* packagedStyle = m_document->GetStyleSheetContainer()) {
@@ -301,8 +301,13 @@ void RmlUiController::UpdateThemeProperties() {
     const ConfigData& m_config = config;
     const bool light = Themes::IsLight(config);
     Rml::SharedPtr<Rml::StyleSheetContainer> baseStyle = m_baseStyleSheet;
+    m_scaledCardFonts = std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
     if (!m_baseStyleSheetSource.empty()) {
-        if (auto mapped = Rml::Factory::InstanceStyleSheetString(ThemeStyleSheet(m_baseStyleSheetSource, config, light))) {
+        // RmlUi invalidates variable-backed font sizes on every selector change, including hover.
+        if (m_scaledCardFonts && m_scaledCardStyleSheetSource.empty())
+            m_scaledCardStyleSheetSource = CardTextStyleSheet(m_baseStyleSheetSource);
+        const auto& source = m_scaledCardFonts ? m_scaledCardStyleSheetSource : m_baseStyleSheetSource;
+        if (auto mapped = Rml::Factory::InstanceStyleSheetString(ThemeStyleSheet(source, config, light))) {
             if (auto combined = m_baseStyleSheet->CombineStyleSheetContainer(*mapped)) baseStyle = std::move(combined);
         }
     }

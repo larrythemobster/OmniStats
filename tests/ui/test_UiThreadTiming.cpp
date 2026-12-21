@@ -494,7 +494,7 @@ TEST_F(RmlUiControllerStateTest, DashboardPreviewReorderTiming) {
     };
     using Clock = std::chrono::steady_clock;
     const auto ms = [](auto start) { return std::chrono::duration<double, std::milli>(Clock::now() - start).count(); };
-    std::array<double, 9> motion{}, release{}, frame{};
+    std::array<double, 9> motion{}, follow{}, release{}, update{}, frame{};
     std::array<size_t, 9> allocations{};
     for (size_t i = 0; i < frame.size(); ++i) {
         const bool after = i % 2 == 0;
@@ -510,12 +510,17 @@ TEST_F(RmlUiControllerStateTest, DashboardPreviewReorderTiming) {
         controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, to);
         controller.Render();
         motion[i] = ms(move);
+        const auto next = Clock::now();
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(LOWORD(to) + 2, HIWORD(to)));
+        controller.Render();
+        follow[i] = ms(next);
         {
             CountAllocations count;
             const auto start = Clock::now();
             controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, to);
             release[i] = ms(start);
             controller.Update(Config::Read(), true, Config::Revision());
+            update[i] = ms(start) - release[i];
             controller.Render();
             frame[i] = ms(start);
             allocations[i] = timingAllocations;
@@ -529,8 +534,8 @@ TEST_F(RmlUiControllerStateTest, DashboardPreviewReorderTiming) {
             ASSERT_EQ(a->GetAbsoluteTop() > b->GetAbsoluteTop(), after);
         }
     }
-    std::printf("Dashboard drag to render submission: move %.2f ms, mouseup %.2f ms, release to frame %.2f ms, allocations %zu (medians)\n",
-                Median(motion), Median(release), Median(frame), Median(allocations));
+    std::printf("Dashboard drag to render submission: pickup %.2f ms, follow %.2f ms, mouseup %.2f ms, update %.2f ms, release to frame %.2f ms, allocations %zu (medians)\n",
+                Median(motion), Median(follow), Median(release), Median(update), Median(frame), Median(allocations));
 }
 
 TEST(UiThreadTiming, Dashboard) {

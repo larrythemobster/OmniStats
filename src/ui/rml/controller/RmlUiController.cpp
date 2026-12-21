@@ -486,7 +486,8 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         // see the change and the context would keep rendering at the old dp ratio
         // while all geometry was computed for the new one.
         scaleChanged = SanitizedUiScale(config.ui_scale) != m_appliedUiScale;
-        themeChanged = !Themes::Equal(Themes::Read(config), Themes::Read(m_config)) || m_fontService.FontsDifferFromApplied(config);
+        themeChanged = !Themes::Equal(Themes::Read(config), Themes::Read(m_config)) || m_fontService.FontsDifferFromApplied(config) ||
+                       m_scaledCardFonts != std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
         m_config = config;
     }
 
@@ -869,7 +870,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
         if (force || !m_lastShowMenu || m_lastSettingsHash != hash || m_deferredSettingsRefresh)
             RebuildSettings(hash);
         else if (moved)
-            RefreshLayoutPreview();
+            RefreshLayoutPreview(*moved);
         else if (configChanged)
             RebuildSettings(hash);
     } else if (m_lastShowMenu) {

@@ -261,7 +261,7 @@ class RmlUiController final : public Rml::EventListener {
     void RebuildOverlay();
     void RebuildDashboard();
     void RepositionDashboardWidget(DashboardLayout::WidgetId widget);
-    void RefreshLayoutPreview();
+    void RefreshLayoutPreview(DashboardLayout::WidgetId moved);
     uint64_t SettingsHash(bool refreshRoster);
     void RebuildSettings(std::optional<uint64_t> settingsHash = {});
     void RebuildToast();
@@ -411,6 +411,8 @@ class RmlUiController final : public Rml::EventListener {
     Rml::ElementDocument* m_document = nullptr;
     Rml::SharedPtr<Rml::StyleSheetContainer> m_baseStyleSheet;
     std::string m_baseStyleSheetSource;
+    std::string m_scaledCardStyleSheetSource;
+    bool m_scaledCardFonts = false;
     bool m_rmlInitialized = false;
     bool m_rmlInterfacesInstalled = false;
     std::unique_ptr<Rml::ElementInstancer> m_graphLineInstancer;

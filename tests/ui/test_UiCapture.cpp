@@ -520,7 +520,27 @@ TEST(UiCapture, EmitGuideScreenshots) {
             capture("settings-dashboard-restore.png");
             restore->DispatchEvent("click", {});
             ASSERT_NE(find(".layout-map [data-card='streaks']"), nullptr);
-            Config::Update([](ConfigData& c) { c.second_monitor_mode = false; }, false);
+            auto* matchBlock = find(".desk [data-card='live-match']");
+            dragFrom = find(".desk [data-card='live-roster']");
+            ASSERT_NE(matchBlock, nullptr);
+            ASSERT_NE(dragFrom, nullptr);
+            const auto savedLayout = Config::Read().dashboard_layout;
+            pointAt(dragFrom);
+            context->ProcessMouseButtonDown(0, 0);
+            context->ProcessMouseMove(static_cast<int>(matchBlock->GetAbsoluteLeft() + matchBlock->GetOffsetWidth() * 0.5f),
+                                      static_cast<int>(matchBlock->GetAbsoluteTop() + matchBlock->GetOffsetHeight() * 0.75f), 0);
+            context->ProcessMouseButtonUp(0, 0);
+            capture("settings-dashboard-land.png");
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                controller.Render();
+                return !controller.ShouldRender();
+            }));
+            capture("settings-dashboard-settled.png");
+            Config::Update([&](ConfigData& c) {
+                c.dashboard_layout = savedLayout;
+                c.second_monitor_mode = false;
+            },
+                           false);
             controller.Update(Config::Read(), true);
             auto* more = find("[data-action='settings-more']");
             ASSERT_NE(more, nullptr);

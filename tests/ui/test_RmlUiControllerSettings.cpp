@@ -816,6 +816,17 @@ TEST_F(RmlUiControllerStateTest, CardTextSizeScalesOnlyTheSelectedCardAcrossDisp
     controller.Render();
     ASSERT_NE(lobbyText(DashboardRoot(controller)), nullptr);
     EXPECT_NEAR(lobbyText(DashboardRoot(controller))->GetComputedValues().font_size(), lobbyFont * 1.5f, 0.01f);
+
+    dashboard.card_text_percent.fill(100);
+    controller.Update(dashboard, true);
+    controller.Render();
+    ASSERT_NE(lobbyText(DashboardRoot(controller)), nullptr);
+    EXPECT_NEAR(lobbyText(DashboardRoot(controller))->GetComputedValues().font_size(), lobbyFont, 0.01f);
+    dashboard.card_text_percent[static_cast<size_t>(Id::LobbyRanks)] = 85;
+    controller.Update(dashboard, true);
+    controller.Render();
+    ASSERT_NE(lobbyText(DashboardRoot(controller)), nullptr);
+    EXPECT_NEAR(lobbyText(DashboardRoot(controller))->GetComputedValues().font_size(), lobbyFont * 0.85f, 0.01f);
 }
 
 TEST_F(RmlUiControllerStateTest, QuickSetupFollowsActualOverlayBindingsAndDisplay) {

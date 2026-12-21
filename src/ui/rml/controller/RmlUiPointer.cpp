@@ -25,8 +25,8 @@ namespace {
         line->SetClass("active", target != nullptr);
         if (!target) return;
         const float y = target->GetAbsoluteTop() + (after ? target->GetOffsetHeight() : 0);
-        line->SetProperty(Rml::PropertyId::Width, {target->GetOffsetWidth(), Rml::Unit::PX});
-        line->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Translate2D(target->GetAbsoluteLeft(), y - 1)}));
+        line->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Translate2D(target->GetAbsoluteLeft(), y - 1),
+                                                                                    Rml::Transforms::ScaleX(target->GetOffsetWidth())}));
     }
 
     struct SnapResult {
@@ -191,6 +191,7 @@ void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
         // RmlUi can send click after mouseup, even if the stack followed the pointer.
         m_suppressPreviewClick = true;
         map->SetClass("dragging", true);
+        m_drag.element->SetClass("landed", false);
         m_drag.element->SetClass("dragging", true);
         m_owner.m_systemInterface.LockCursor("move");
     }
