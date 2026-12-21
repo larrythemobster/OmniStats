@@ -144,6 +144,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         const float x = stack->GetAttribute("data-x", 0.0f);
         const float y = stack->GetAttribute("data-y", 0.0f);
         const float w = stack->GetAttribute("data-width", 0.0f);
+        m_layoutMotion.Capture(Root("settings-root"));
         Config::Update([&](ConfigData& c) {
             auto& layout = c.overlay_layout;
             auto source = std::ranges::find(layout.containers, id, &OverlayLayout::ContainerConfig::id);
@@ -170,13 +171,17 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (action == "toggle-advanced-appearance") {
             expanded = m_showAdvancedAppearance = !m_showAdvancedAppearance;
             m_themeEditor.m_deleteTheme.reset();
+            if (!expanded) m_controlMotion.Fold(Root("settings-root"), "advanced-appearance");
         }
         RebuildSettings();
+        if (action == "toggle-card-details")
+            m_controlMotion.Unfold(Root("settings-root"), expanded ? "card-details" : "card-layout");
         if (expanded && action != "toggle-card-details") {
             if (auto* root = Root("settings-root")) {
                 const std::string selector = "[data-action='" + action + "']";
                 if (auto* button = root->QuerySelector(selector)) {
                     if (auto* disclosure = button->GetParentNode()) disclosure->ScrollIntoView(true);
+                    m_controlMotion.Unfold(root, "advanced-appearance");
                 }
             }
         }
@@ -297,6 +302,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (page == SettingsPage::Reminders && m_tournamentService) m_tournamentService->RequestRefresh();
         m_config = Config::Read();
         RebuildVisibleUi(true, true);
+        ControlMotion::ResetControls(Root("settings-root"));
         ShowToast("Page preferences restored.");
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
@@ -304,13 +310,20 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (auto* search = Root("settings-root")->QuerySelector(".settings-search")) search->Focus();
     } else if (action.starts_with("settings-group:")) {
         const auto group = action.substr(std::string_view("settings-group:").size());
-        if (!m_openSettingsGroups.erase(group)) m_openSettingsGroups.insert(group);
+        const bool expanding = !m_openSettingsGroups.erase(group);
+        const auto id = "options-" + group;
+        if (expanding)
+            m_openSettingsGroups.insert(group);
+        else if (group != "uploads")
+            m_controlMotion.Fold(Root("settings-root"), id);
         if (group == "uploads") m_showBallchasingToken = false;
         RebuildSettings();
+        if (expanding) m_controlMotion.Unfold(Root("settings-root"), id);
     } else if (action == "stats-group") {
         m_statGroup = static_cast<SettingsPages::StatGroup>(target->GetAttribute<int>("data-group", 0));
         RebuildSettings();
         if (auto* page = Root("settings-root")->QuerySelector(".settings-page")) page->SetScrollTop(0);
+        ControlMotion::ResetControls(Root("settings-root"));
     } else if (action == "settings-page" || action == "settings-more" || action == "edit-card") {
         FinishBindCapture();
         m_themeEditor.m_deleteTheme.reset();
@@ -457,6 +470,8 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             if (m_config.second_monitor_mode) RebuildDashboard();
             if (m_state && m_state->ui.showMenu) RebuildSettings();
         }
+    } else if (action == "dashboard-collapse") {
+        ToggleDashboardWidget(WidgetFromDom(Attribute(target, "data-widget")));
     } else if (action == "dashboard-edit") {
         if (m_state) {
             const bool fromSettings = target->Closest(".settings-window") != nullptr;
@@ -524,10 +539,12 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (auto* root = Root("settings-root")) {
             if (auto* el = root->QuerySelector("#active-color-editor")) {
                 el->ScrollIntoView(false);
+                m_controlMotion.Unfold(root, "active-color-editor");
             }
         }
     } else if (action == "close-color-editor") {
         m_themeEditor.CommitColorPick();
+        m_controlMotion.Fold(Root("settings-root"), "active-color-editor");
         m_themeEditor.m_editColorKey.clear();
         RebuildSettings();
     } else if (action == "confirm-replay-upload") {
@@ -693,11 +710,13 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else {
             m_systemInterface.SetClipboardText(url);
+            m_controlMotion.Confirm(target);
             ShowToast("Browser source URL copied.");
         }
     } else if (action == "copy-diagnostics-summary") {
         const std::string summary = SupportBundle::BuildDiagnosticsSummary();
         m_systemInterface.SetClipboardText(summary);
+        m_controlMotion.Confirm(target);
         ShowToast("Copied diagnostics summary to clipboard.");
     } else if (action == "statsapi-check") {
         CheckStatsApi(StatsApiAction::Check);
@@ -739,19 +758,19 @@ void RmlUiController::HandleInput(Rml::Element* target) {
         return;
     } else if (key == "history_with") {
         m_history.model.SetWithPlayer(value);
-        TriggerHistoryQuery(false);
+        TriggerHistoryQuery(false, false, true);
         return;
     } else if (key == "history_against") {
         m_history.model.SetAgainstPlayer(value);
-        TriggerHistoryQuery(false);
+        TriggerHistoryQuery(false, false, true);
         return;
     } else if (key == "history_arena") {
         m_history.model.SetArenaFilter(value);
-        TriggerHistoryQuery(false);
+        TriggerHistoryQuery(false, false, true);
         return;
     } else if (key == "history_search") {
         m_history.model.SetNameSearch(value);
-        TriggerHistoryQuery(false);
+        TriggerHistoryQuery(false, false, true);
         return;
     } else if (key == "accounts_add_id") {
         m_accounts.model.SetAddAccountId(value);
@@ -793,6 +812,7 @@ void RmlUiController::SelectIdentity(const std::string& primaryId) {
 void RmlUiController::SetCardEnabled(DashboardLayout::WidgetId widget, bool enabled) {
     const bool tournament = widget == DashboardLayout::WidgetId::Tournaments;
     if (tournament && (m_config.second_monitor_mode || !m_accountClient || !m_accountClient->IsSignedIn(m_config))) return;
+    if (m_state && m_state->ui.showMenu) m_layoutMotion.Capture(Root("settings-root"));
     Config::Update([&](ConfigData& c) {
         WidgetSettings::SetEnabled(c, widget, c.second_monitor_mode, enabled, static_cast<float>(m_width), static_cast<float>(m_height));
     });
@@ -869,6 +889,8 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         SetCardEnabled(WidgetFromDom(key.substr(15)), checked);
         return;
     }
+    if (key == "layout_preset" || key == "display_mode" || key.starts_with("widget_vis_mode:"))
+        m_layoutMotion.Capture(Root("settings-root"));
     Config::Update([&](ConfigData& c) {
         if (key == "layout_preset") {
             LayoutPresets::Apply(c, value, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale);

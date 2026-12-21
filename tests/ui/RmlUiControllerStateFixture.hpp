@@ -279,21 +279,25 @@ class RmlUiControllerStateTest : public ::testing::Test {
     float GetConfigUiScale(const RmlUiController& controller) const {
         return controller.m_config.ui_scale;
     }
+    void Notify(RmlUiController& controller, const std::string& message) {
+        controller.ShowToast(message);
+    }
     void SeedExpiredToast(RmlUiController& controller, std::string message = "Valid") {
-        controller.m_statusMessage = std::move(message);
-        controller.m_statusUntilMs = 1;
+        controller.ShowToast(std::move(message));
+        controller.m_notices.front().untilMs = 1;
     }
     void RebuildVisibleUi(RmlUiController& controller) {
         controller.RebuildVisibleUi(false, false);
     }
     bool HasToastMessage(const RmlUiController& controller) const {
-        return !controller.m_statusMessage.empty();
+        return !controller.m_notices.empty();
     }
     const std::string& ToastMessage(const RmlUiController& controller) const {
-        return controller.m_statusMessage;
+        static const std::string empty;
+        return controller.m_notices.empty() ? empty : controller.m_notices.front().message;
     }
     int64_t ToastDeadline(const RmlUiController& controller) const {
-        return controller.m_statusUntilMs;
+        return controller.m_notices.empty() ? 0 : controller.m_notices.front().untilMs;
     }
     Rml::ElementDocument* OnboardingDocument(RmlUiController& controller) {
         return controller.m_onboarding.Document();

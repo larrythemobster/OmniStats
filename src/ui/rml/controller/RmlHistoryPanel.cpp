@@ -44,7 +44,7 @@ void RmlUiController::HideHistory() {
     m_renderDirty = true;
 }
 
-void RmlUiController::TriggerHistoryQuery(bool append, bool refreshView) {
+void RmlUiController::TriggerHistoryQuery(bool append, bool refreshView, bool animate) {
     auto& view = m_history.model;
     view.SetAccount(EffectivePrimaryId());
     auto& query = m_historyPageKey.query;
@@ -56,7 +56,8 @@ void RmlUiController::TriggerHistoryQuery(bool append, bool refreshView) {
         auto next = view.BuildQuery();
         if (query != next) {
             query = std::move(next);
-            view.SetPageLoading(true);
+            const bool keepRows = view.motion.RequestPage(animate && m_history.IsVisible() ? m_history.Document() : nullptr);
+            view.SetPageLoading(!keepRows);
         }
     }
     ObserveHistoryPage(refreshView);
@@ -67,17 +68,23 @@ void RmlUiController::ObserveHistoryPage(bool refreshView) {
     if (m_historyDeleteInProgress) return;
     auto& view = m_history.model;
     if (!m_dbManager || view.Account().empty()) {
-        if (view.IsLoading()) view.SetPage({}, 0);
+        if (view.IsLoading()) {
+            view.motion.CancelPage();
+            view.SetPage({}, 0);
+        }
         return;
     }
 
     const auto snapshot = m_dbManager->MatchPageModel().Use(m_historyPageKey);
     const bool changed = std::exchange(m_lastHistoryPageRevision, snapshot.revision) != snapshot.revision;
     if (!changed && !refreshView) return;
-    if (snapshot.state == database::ReadState::Ready)
+    if (snapshot.state == database::ReadState::Ready) {
+        if (m_history.IsVisible()) view.motion.PageReady(*m_history.Document());
         view.SetPage(snapshot.value->rows, snapshot.value->total);
-    else
-        view.SetPageLoading(false);
+    } else {
+        const bool clearStaleRows = snapshot.state == database::ReadState::Failed && view.motion.CancelPage();
+        view.SetPageLoading(clearStaleRows);
+    }
     if (changed && snapshot.state == database::ReadState::Failed)
         ShowToast("Couldn't load match history. Retrying.", true);
     m_renderDirty = true;
@@ -212,6 +219,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
             }
         }
         if (m_history.IsVisible() && (matchId > 0 || !guidAttr.empty())) {
+            if (target && !m_historyDeleteInProgress) m_history.model.motion.Open(*target, idAttr);
             OpenHistoryDetail(matchId, guidAttr);
         } else {
             ShowHistory(matchId, guidAttr);
@@ -219,14 +227,18 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
     } else if (action == "history-close") {
         HideHistory();
     } else if (action == "history-close-detail") {
-        m_history.model.CloseDetail();
+        m_history.model.CloseDetail(m_history.Document());
+        m_renderDirty = true;
+    } else if (action == "history-toggle-filters") {
+        m_history.model.motion.ToggleFilters(*target);
         m_renderDirty = true;
     } else if (action == "history-detail-tab") {
         const std::string tab = Attribute(target, "data-tab");
         if (!tab.empty()) {
+            if (tab != m_history.model.DetailTab()) m_history.model.motion.SwitchTab(*target);
             m_history.model.SetDetailTab(tab);
             if (m_history.Document()) {
-                if (auto* body = m_history.Document()->QuerySelector(".history-detail-body")) {
+                if (auto* body = m_history.Document()->GetElementById("history-detail-body")) {
                     body->SetScrollTop(0.0f);
                 }
             }
@@ -241,7 +253,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         if (!result.empty()) m_history.model.SetResultFilter(result);
         if (!date.empty()) m_history.model.SetDateFilter(date);
         if (!sort.empty()) m_history.model.SetSortFilter(sort);
-        TriggerHistoryQuery(false);
+        TriggerHistoryQuery(false, false, true);
     } else if (action == "history-event-team") {
         m_history.model.SetEventTeamFilter(Attribute(target, "data-team-filter"));
         m_renderDirty = true;
@@ -250,13 +262,14 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         m_renderDirty = true;
     } else if (action == "history-clear-filters") {
         m_history.model.ClearFilters();
-        TriggerHistoryQuery(false);
+        TriggerHistoryQuery(false, false, true);
     } else if (action == "history-more") {
         TriggerHistoryQuery(true);
     } else if (action == "history-copy") {
         const std::string text = m_history.model.FormatScoreboardText();
         if (!text.empty()) {
             m_systemInterface.SetClipboardText(text);
+            m_controlMotion.Confirm(target);
             ShowToast("Copied match summary to clipboard.");
         }
     } else if (action == "history-connection-settings") {

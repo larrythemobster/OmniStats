@@ -16,6 +16,7 @@
 #include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 #include "ui/config/WidgetSettings.hpp"
 
 using namespace RmlUiDetail;
@@ -88,6 +89,7 @@ namespace {
 void RmlUiController::LayoutDrag::BeginPreviewDrag(Rml::Element* block, Rml::Event& event) {
     auto* map = block->Closest(".layout-map");
     if (!map || map->GetClientWidth() <= 0 || map->GetClientHeight() <= 0) return;
+    if (UiMotion::Full(map->GetContext())) UiMotion::Finish(*map);
 
     m_drag = {};
     if (map->IsClassSet("game")) {
@@ -164,8 +166,16 @@ void RmlUiController::LayoutDrag::ClearDashboardFeedback() {
 
 void RmlUiController::LayoutDrag::SetPreviewDrop(Rml::Element* target, bool after) {
     if (target == m_drag.dropTarget && after == m_drag.dropAfter) return;
-    const auto mark = [](Rml::Element* element, bool below, bool active) {
-        if (!element || element->HasAttribute("data-order")) return;
+    const auto mark = [&](Rml::Element* element, bool below, bool active) {
+        if (!element) return;
+        if (element->HasAttribute("data-order")) {
+            if (active && !UiMotion::Full(element->GetContext())) return;
+            auto* upper = below ? element : element->GetPreviousSibling();
+            auto* lower = below ? element->GetNextSibling() : element;
+            if (upper && upper != m_drag.element) upper->SetClass("make-room-below", active);
+            if (lower && lower != m_drag.element) lower->SetClass("make-room-above", active);
+            return;
+        }
         element->SetClass(element->HasAttribute("data-zone") ? "drop-empty" : below ? "drop-after"
                                                                                     : "drop-before",
                           active);
@@ -191,7 +201,12 @@ void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
         // RmlUi can send click after mouseup, even if the stack followed the pointer.
         m_suppressPreviewClick = true;
         map->SetClass("dragging", true);
-        m_drag.element->SetClass("landed", false);
+        if (m_drag.containerId.empty()) {
+            m_drag.element->SetClass("landed", false);
+        } else {
+            for (auto* block = m_drag.element->GetFirstChild(); block; block = block->GetNextSibling())
+                block->SetClass("landed", false);
+        }
         m_drag.element->SetClass("dragging", true);
         m_owner.m_systemInterface.LockCursor("move");
     }
@@ -225,6 +240,11 @@ void RmlUiController::LayoutDrag::UpdatePreviewDrag(Rml::Event& event) {
         return;
     }
 
+    if (UiMotion::Full(map->GetContext()) && (dx != m_drag.geometry.x || dy != m_drag.geometry.y)) {
+        m_drag.geometry.x = dx;
+        m_drag.geometry.y = dy;
+        m_drag.element->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Translate2D(dx, dy)}));
+    }
     FollowPointer(x, y);
     if (!inside || !hovered || !stack) {
         SetPreviewDrop(nullptr);
@@ -295,6 +315,18 @@ void RmlUiController::LayoutDrag::FinishPreviewDrag(bool commit) {
             zone = ZoneFromDom(Attribute(stack, "data-zone"));
             index = target->GetAttribute("data-order", 0) + (m_drag.dropAfter ? 1 : 0);
         }
+        if ((changed || zone) && UiMotion::Full(m_drag.previewMap->GetContext())) {
+            Rml::Vector2f displacement{m_drag.geometry.x, m_drag.geometry.y};
+            if (!m_drag.containerId.empty()) {
+                auto* map = m_drag.previewMap;
+                const auto size = Rml::Vector2f(map->GetClientWidth(), map->GetClientHeight());
+                const auto canvas = Rml::Vector2f(m_drag.previewCanvas.w, m_drag.previewCanvas.h);
+                displacement = map->GetAbsoluteOffset(Rml::BoxArea::Padding) + displacement * size / canvas -
+                               m_drag.element->GetAbsoluteOffset(Rml::BoxArea::Border);
+            }
+            m_owner.m_layoutMotion.Capture(m_owner.Root("settings-root"), m_drag.element, displacement);
+        }
+        if (m_drag.containerId.empty()) m_drag.element->RemoveProperty(Rml::PropertyId::Transform);
         ClearDashboardFeedback();
     }
     if (!commit) m_suppressPreviewClick = true;

@@ -196,6 +196,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
         m_owner.ShowToast(m_message, true);
     };
     const auto preview = [&](const Themes::Palette& colors) {
+        m_owner.m_controlMotion.PreviewPalette(m_owner.Root("settings-root"));
         m_draft = colors;
         m_invalidColors.clear();
         m_editColorKey.clear();
@@ -231,6 +232,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
             m_owner.UpdateThemeProperties();
         }
     } else if (action == "theme-revert") {
+        m_owner.m_controlMotion.PreviewPalette(m_owner.Root("settings-root"));
         Revert();
         m_message = "Returned to your applied theme.";
     } else if (action == "reset-theme-colors") {
@@ -314,5 +316,9 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
     }
     if (action != "theme-delete") m_deleteTheme.reset();
     m_owner.RebuildSettings();
+    if (!m_messageError && (action == "theme-copy" || action == "theme-save")) {
+        if (auto* root = m_owner.Root("settings-root"))
+            m_owner.m_controlMotion.Confirm(root->QuerySelector("[data-action='" + std::string(action) + "']"));
+    }
     return true;
 }

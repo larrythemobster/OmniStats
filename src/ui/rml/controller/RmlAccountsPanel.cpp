@@ -210,6 +210,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
     } else if (action == "accounts-detail-copy-id") {
         if (!m_accounts.model.DetailCanonicalId().empty()) {
             m_systemInterface.SetClipboardText(m_accounts.model.DetailCanonicalId());
+            m_controlMotion.Confirm(target);
             ShowToast("Copied account ID to clipboard.");
         }
         return true;

@@ -23,6 +23,7 @@
 #include "ui/WrappedCardImage.hpp"
 #include "ui/window/ForegroundDetector.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
 using namespace RmlUiDetail;
@@ -101,6 +102,7 @@ void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) 
     in.offerEnabled = entitlement.offerEnabled;
     in.optedIn = m_config.optin_summaries;
     m_insights.model.Pro().SetComparison(in);
+    if (!m_insights.model.Pro().CompareRows().empty()) m_insightsMotion.Ready(InsightsMotion::Comparison);
     m_renderDirty = true;
 }
 
@@ -170,6 +172,7 @@ void RmlUiController::RefreshPro(bool force) {
             m_proTargetRevision = result->targetRevision;
             m_proRoadmap = std::move(result->roadmap);
             pro.SetRoadmap(m_proRoadmap, result->roadmapPlaylist);
+            m_insightsMotion.Ready(InsightsMotion::Report);
             if (!showMaps) return;
         } else {
             force = true;
@@ -352,12 +355,23 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_insights.model.SetTab(tab);
     RefreshInsights(true);
     m_insights.Show();
+    if (endedSession)
+        m_insightsMotion.Reset();
+    else
+        m_insightsMotion.Open(m_insights.model.CurrentTab());
+    if (m_insights.model.CurrentTab() == InsightsView::Tab::Recap)
+        m_recapMotion.Enter(m_insights.model);
+    else
+        m_recapMotion.Reset(m_insights.model);
     // Onboarding stays on top if both are open.
     m_onboarding.Raise();
     m_renderDirty = true;
 }
 
 void RmlUiController::HideInsights() {
+    m_insightsMotion.Reset();
+    m_recapMotion.Reset(m_insights.model);
+    if (auto* doc = m_insights.Document()) UiMotion::Finish(*doc);
     m_insights.model.Review().Hover(-1);
     if (m_sessionRecapDismissAtMs)
         m_insights.Hide();
@@ -393,6 +407,7 @@ void RmlUiController::RefreshInsightsSeason(bool force, int64_t now) {
     }
     static const std::vector<SeasonSummary> empty;
     m_insights.model.SetSeason(season.value ? *season.value : empty, reward, now, m_seasonRecapSelection);
+    if (season.value) m_insightsMotion.Ready(InsightsMotion::Season);
     m_renderDirty = true;
 }
 
@@ -433,6 +448,7 @@ void RmlUiController::RefreshInsights(bool force) {
     if (snap.value && !account.empty()) {
         const auto& history = *snap.value;
         m_insights.model.SetHistory(account, true, history.people, history.outcomes, history.mmrContext, history.sessions, history.analyticsMatches);
+        m_insightsMotion.Ready(InsightsMotion::History);
     } else {
         m_insights.model.SetHistory(account, false, {}, {}, {}, {}, {});
     }
@@ -464,6 +480,7 @@ void RmlUiController::ExportRecapPng() {
         ShowToast("Could not save the recap: " + error, true);
         return;
     }
+    m_controlMotion.Confirm(m_insights.Document()->QuerySelector("[data-action='recap-export']"));
     ShowToast("Saved the recap to Pictures\\OmniStats.");
     const std::wstring args = L"/select,\"" + path + L"\"";
     ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
@@ -532,28 +549,57 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
     } else if (action == "insights-close") {
         HideInsights();
     } else if (action == "insights-tab") {
+        const auto before = m_insights.model.CurrentTab();
+        const auto tab = TabFromName(Attribute(target, "data-tab"));
+        if (before == tab) {
+            if (tab == InsightsView::Tab::Season && m_seasonRecapSelection) {
+                m_seasonRecapSelection = 0;
+                m_insightsMotion.Request(InsightsMotion::Season | InsightsMotion::Report);
+                RefreshInsights(true);
+            }
+            return true;
+        }
+        m_insightsMotion.Switch(*m_insights.Document(), before, tab);
+        if (before == InsightsView::Tab::Recap) m_recapMotion.Reset(m_insights.model);
         m_seasonRecapSelection = 0;
-        m_insights.model.SetTab(TabFromName(Attribute(target, "data-tab")));
-        if (m_insights.model.CurrentTab() == InsightsView::Tab::Season) RefreshInsights(true);
-        if (m_insights.model.CurrentTab() == InsightsView::Tab::Recap) RefreshRecapMatches();
-        if (m_insights.model.CurrentTab() == InsightsView::Tab::Coach) RefreshPro(false);
+        m_insights.model.SetTab(tab);
+        if (tab == InsightsView::Tab::Season) RefreshInsights(true);
+        if (tab == InsightsView::Tab::Recap) {
+            RefreshRecapMatches();
+            m_recapMotion.Enter(m_insights.model);
+        }
+        if (tab == InsightsView::Tab::Coach) RefreshPro(false);
         m_renderDirty = true;
     } else if (action == "people-filter") {
+        if (!target->IsClassSet("active")) m_insightsMotion.Request(InsightsMotion::History);
         m_insights.model.SetPeopleFilter(Attribute(target, "data-filter") == "rivals" ? Insights::PeopleFilter::Rivals
                                                                                       : Insights::PeopleFilter::Teammates);
         m_renderDirty = true;
     } else if (action == "trend-playlist-filter") {
         std::string playlist = Attribute(target, "data-playlist");
         if (playlist.empty() && target) playlist = target->GetInnerRML().c_str();
+        if (playlist == m_insights.model.TrendPlaylistFilter()) return true;
+        m_insightsMotion.Request(InsightsMotion::History);
         m_insights.model.SetTrendPlaylistFilter(playlist);
         m_renderDirty = true;
-    } else if (action == "recap-select-game") {
-        m_renderDirty |= m_insights.model.Review().Select(target->GetAttribute("data-game", -1));
-    } else if (action == "recap-game-prev" || action == "recap-game-next") {
-        m_renderDirty |= m_insights.model.Review().Step(action == "recap-game-prev" ? -1 : 1);
+    } else if (action == "recap-select-game" || action == "recap-game-prev" || action == "recap-game-next") {
+        auto& review = m_insights.model.Review();
+        const auto previous = review.Selected();
+        const bool changed = action == "recap-select-game" ? review.Select(target->GetAttribute("data-game", -1))
+                                                           : review.Step(action == "recap-game-prev" ? -1 : 1);
+        if (changed) {
+            m_recapMotion.Match(previous, review.Selected());
+            m_renderDirty = true;
+        }
     } else if (action == "recap-playlist") {
-        m_renderDirty |= m_insights.model.Review().SelectPlaylist(target->GetAttribute("data-index", -1));
+        if (m_insights.model.Review().SelectPlaylist(target->GetAttribute("data-index", -1))) {
+            m_recapMotion.Playlist();
+            m_renderDirty = true;
+        }
     } else if (action == "recap-export") {
+        m_insightsMotion.Reset();
+        m_recapMotion.Reset(m_insights.model);
+        UiMotion::Finish(*m_insights.Document());
         m_insights.model.Review().Hover(-1);
         m_recapCapturePending = true;
         m_renderDirty = true;
@@ -563,6 +609,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         ShareSeasonWrapped();
     } else if (action == "season-select") {
         m_seasonRecapSelection = std::max(0, std::atoi(Attribute(target, "data-season").c_str()));
+        m_insightsMotion.Request(InsightsMotion::Season | InsightsMotion::Report);
         RefreshInsights(true);
         auto* doc = m_proPanel.IsVisible() ? m_proPanel.Document() : m_insights.Document();
         if (auto* body = doc->GetElementById(m_proPanel.IsVisible() ? "pro-body" : "season-body")) body->SetScrollTop(0.0f);
@@ -577,23 +624,31 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         TriggerHistoryQuery(false);
     } else if (action == "session-open") {
         const int idx = std::atoi(Attribute(target, "data-session-index").c_str());
+        const auto before = m_insights.model.CurrentTab();
         if (idx >= 0 && m_insights.model.OpenSession(static_cast<size_t>(idx))) {
+            m_insightsMotion.Switch(*m_insights.Document(), before, InsightsView::Tab::Recap);
             m_insightsShowsEndedSession = m_insights.model.ViewingArchivedSession();
             RefreshRecapMatches();
             RefreshPro(false);
+            m_recapMotion.Enter(m_insights.model);
             m_renderDirty = true;
         }
     } else if (action == "recap-prev-session" || action == "recap-next-session" ||
                action == "coach-prev-session" || action == "coach-next-session") {
         if (m_insights.model.StepSession(action.ends_with("prev-session") ? -1 : 1)) {
-            if (action.starts_with("coach-")) m_insights.model.SetTab(InsightsView::Tab::Coach);
+            if (action.starts_with("coach-")) {
+                m_insights.model.SetTab(InsightsView::Tab::Coach);
+                m_insightsMotion.Request(InsightsMotion::Report);
+            }
             m_insightsShowsEndedSession = m_insights.model.ViewingArchivedSession();
             RefreshRecapMatches();
             RefreshPro(false);
+            if (action.starts_with("recap-")) m_recapMotion.Enter(m_insights.model, action == "recap-next-session" ? -1 : 1);
             m_renderDirty = true;
         }
     } else if (action == "recap-compare") {
         m_insights.model.ToggleCompareWithPrevious();
+        m_recapMotion.Compare(m_insights.model);
         m_renderDirty = true;
     } else if (action == "sessions-load-more") {
         m_insights.model.LoadMoreSessions();
@@ -613,15 +668,21 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
             SelectProPage("trends");
             return true;
         }
-        if (!m_insights.IsVisible())
+        if (!m_insights.IsVisible()) {
             ShowInsights(InsightsView::Tab::Trends, false);
-        else
+        } else {
+            const auto before = m_insights.model.CurrentTab();
+            m_insightsMotion.Switch(*m_insights.Document(), before, InsightsView::Tab::Trends);
+            if (before == InsightsView::Tab::Recap) m_recapMotion.Reset(m_insights.model);
             m_insights.model.SetTab(InsightsView::Tab::Trends);
+        }
+        m_insightsMotion.Request(InsightsMotion::Report);
         m_insights.model.Pro().OpenWeeklyTrends();
         m_scrollToProTrends = true;
         m_renderDirty = true;
     } else if (action == "coach-playlist") {
         if (m_insights.model.Pro().SelectCoachPlaylist(Attribute(target, "data-playlist"))) {
+            m_insightsMotion.Request(InsightsMotion::Report);
             RefreshPro(true);
             m_renderDirty = true;
         }
@@ -633,7 +694,10 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         const int days = action == "field-days" ? std::atoi(Attribute(target, "data-days").c_str()) : maps.Days();
         if (maps.Select(id, days)) RefreshPro(false);
     } else if (action == "pro-party-toggle") {
-        m_insights.model.Pro().ToggleParty(std::atoi(Attribute(target, "data-index").c_str()), Attribute(target, "data-section") == "party-method");
+        const int index = std::atoi(Attribute(target, "data-index").c_str());
+        const bool method = Attribute(target, "data-section") == "party-method";
+        m_insights.model.Pro().ToggleParty(index, method);
+        if (!method) m_insightsMotion.ExpandParty(index);
         m_renderDirty = true;
     } else if (action == "pro-party-history") {
         const auto& pro = m_insights.model.Pro();
@@ -658,6 +722,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         if (changed) {
             m_proKey.clear();
             pro.SetDuo({.locked = false}, {});
+            m_insightsMotion.Request(InsightsMotion::Report);
             RefreshPro(true);
             m_renderDirty = true;
         }
@@ -682,6 +747,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         m_renderDirty = true;
     } else if (action == "roadmap-playlist") {
         if (m_insights.model.Pro().SelectRoadmapPlaylist(Attribute(target, "data-playlist"))) {
+            m_insightsMotion.Request(InsightsMotion::Report);
             RefreshPro(true);
             m_renderDirty = true;
         }
@@ -689,13 +755,19 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         if (m_insights.model.Pro().GetMode() != ProInsightsView::Mode::Pro || m_insightsAccount != EffectivePrimaryId()) return true;
         m_proRankGoal = ProRankGoalCommand{m_insights.model.Pro().SelectedRoadmapPlaylist(), std::atoi(Attribute(target, "data-tier").c_str())};
         ++m_proChallengeRevision;
+        m_insightsMotion.Request(InsightsMotion::Report);
         RefreshPro(true);
         m_renderDirty = true;
-    } else if (action == "pro-trend-metric") {
-        m_insights.model.Pro().SetTrendMetric(Attribute(target, "data-metric"));
+    } else if (action == "trend-breakdowns") {
+        m_insightsMotion.Request(InsightsMotion::History);
+        m_renderDirty = true;
+    } else if (action == "trend-details" || action == "pro-trend-metric") {
+        if (action == "pro-trend-metric") m_insights.model.Pro().SetTrendMetric(Attribute(target, "data-metric"));
+        if (!target->IsClassSet("active")) m_insightsMotion.Request(InsightsMotion::TrendDetails);
         m_renderDirty = true;
     } else if (action == "pro-trend-playlist") {
         m_insights.model.Pro().SetTrendPlaylist(Attribute(target, "data-playlist"));
+        if (!target->IsClassSet("active")) m_insightsMotion.Request(InsightsMotion::Report);
         m_renderDirty = true;
     } else {
         return false;

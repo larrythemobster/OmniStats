@@ -25,11 +25,13 @@ void RmlUiController::SelectProPage(const std::string& page, bool opening) {
                                               : page == "duo"                        ? Tab::People
                                                                                      : Tab::Coach);
     RefreshInsights(latest || page == "weekly");
+    m_insightsMotion.OpenPro(page);
     if (auto* body = m_proPanel.Document()->GetElementById("pro-body")) body->SetScrollTop(0);
     m_renderDirty = true;
 }
 
 void RmlUiController::HideProPanel() {
+    m_insightsMotion.Reset();
     if (m_proEntryVisible)
         m_proPanel.Dismiss();
     else

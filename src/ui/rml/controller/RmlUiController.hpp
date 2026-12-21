@@ -1,5 +1,11 @@
 #pragma once
 #include "ui/rml/controller/ModalDocument.hpp"
+#include "ui/rml/controller/DashboardMotion.hpp"
+#include "ui/rml/controller/InsightsMotion.hpp"
+#include "ui/rml/controller/RecapMotion.hpp"
+#include "ui/rml/settings/ControlMotion.hpp"
+#include "ui/rml/settings/LayoutMotion.hpp"
+#include "ui/rml/settings/SettingsNavigationMotion.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <array>
@@ -261,6 +267,7 @@ class RmlUiController final : public Rml::EventListener {
     void RebuildOverlay();
     void RefreshSessionView();
     void RebuildDashboard();
+    void ToggleDashboardWidget(DashboardLayout::WidgetId widget);
     void RepositionDashboardWidget(DashboardLayout::WidgetId widget);
     void RefreshLayoutPreview(DashboardLayout::WidgetId moved);
     uint64_t SettingsHash(bool refreshRoster);
@@ -377,7 +384,7 @@ class RmlUiController final : public Rml::EventListener {
     void RequestClosePlayerNote();
     void RefreshPlayerNote();
     void SnapshotNotes();
-    void TriggerHistoryQuery(bool append, bool refreshView = false);
+    void TriggerHistoryQuery(bool append, bool refreshView = false, bool animate = false);
     void ObserveHistoryPage(bool refreshView = false);
     void ObserveHistoryDetail(bool refreshView = false);
     void RefreshMatchReview();
@@ -507,6 +514,13 @@ class RmlUiController final : public Rml::EventListener {
     bool m_lastSecondMonitor = false;
     bool m_lastShowMenu = false;
     WindowMotion m_settingsMotion;
+    int m_appliedMotionLevel = -1;
+    SettingsNavigationMotion m_settingsNavigation;
+    LayoutMotion m_layoutMotion;
+    ControlMotion m_controlMotion;
+    DashboardMotion m_dashboardMotion;
+    InsightsMotion m_insightsMotion;
+    RecapMotion m_recapMotion;
     bool m_sessionViewShown = false;
     bool m_sessionViewGraph = false;
     bool m_lastLayoutEdit = false;
@@ -554,10 +568,15 @@ class RmlUiController final : public Rml::EventListener {
     bool m_pointerPressed = false;
     std::string m_pendingBallchasingToken;
     std::string m_statsApiPathError;
-    std::string m_statusMessage;
-    bool m_statusError = false;
-    int64_t m_statusUntilMs = 0;
-    bool m_statusCompact = false;
+    struct Notice {
+        std::string message;
+        int64_t untilMs;
+        bool error, compact;
+        Rml::ObserverPtr<Rml::Element> element;
+        float oldTop = 0;
+    };
+    std::vector<Notice> m_notices;
+    bool m_noticeReflow = false;
     uint64_t m_tournamentVersion = 0;
     int64_t m_tournamentMinute = -1;
     Tournaments::ReminderTracker m_tournamentReminder;

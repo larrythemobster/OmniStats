@@ -20,6 +20,7 @@
 #include "ui/rml/widgets/RmlMmrGraphLines.hpp"
 
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 #include "ui/streaming/StreamingUrls.hpp"
 #include "ui/rml/presenters/ReleaseBanners.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
@@ -30,6 +31,11 @@ using namespace RmlUiDetail;
 namespace {
     bool SameSettingsElement(Rml::Element* current, Rml::Element* desired) {
         if (current->GetTagName() != desired->GetTagName()) return false;
+        if (desired->GetTagName() == "button" && (current->IsClassSet("search-result") || desired->IsClassSet("search-result"))) {
+            if (current->IsClassSet("search-result") != desired->IsClassSet("search-result")) return false;
+            for (const char* key : {"data-page", "data-group", "data-card"})
+                if (current->GetAttribute<Rml::String>(key, "") != desired->GetAttribute<Rml::String>(key, "")) return false;
+        }
         for (const char* key : {"id", "data-setting", "data-action", "data-preview-key"}) {
             if (current->GetAttribute<Rml::String>(key, "") != desired->GetAttribute<Rml::String>(key, "")) return false;
         }
@@ -117,7 +123,7 @@ void RmlUiController::RefreshLayoutPreview(DashboardLayout::WidgetId moved) {
     const auto legend = SettingsPages::RenderCardLegend(summary, m_config, m_snap.accountSignedIn, cards);
     auto replacement = m_document->CreateElement("div");
     replacement->SetInnerRML(SettingsPages::RenderLayoutMap(m_config, legend, m_width, m_height, m_dpiScale, m_snap.accountSignedIn));
-    if (m_context->IsThemeActive("motion")) {
+    if (m_context->IsThemeActive("motion") && !UiMotion::Full(m_context)) {
         if (auto* block = replacement->QuerySelector(".layout-block[data-card='" + WidgetDomId(moved) + "']"))
             block->SetClass("landed", true);
     }
@@ -129,16 +135,15 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     m_deferredSettingsRefresh = false;
     m_layoutDrag.CancelPreviewDrag();
     m_lastSettingsHash = settingsHash ? *settingsHash : SettingsHash(false);
-    float scrollTop = 0.0f;
-    float navScrollTop = 0.0f;
-    bool pageChanged = false;
-    if (auto* root = Root("settings-root")) {
-        if (auto* nav = root->QuerySelector(".settings-nav")) navScrollTop = nav->GetScrollTop();
-        if (auto* page = root->QuerySelector(".settings-page")) {
-            pageChanged = page->GetAttribute<int>("data-page", -1) != static_cast<int>(m_settingsPage);
-            if (!pageChanged) scrollTop = page->GetScrollTop();
-        }
-    }
+    auto* root = Root("settings-root");
+    if (!root || !m_document) return;
+    const bool fullMotion = UiMotion::Full(m_context);
+    auto* oldPage = root->QuerySelector(".settings-page");
+    const auto previousPage = oldPage ? static_cast<SettingsPage>(oldPage->GetAttribute<int>("data-page", -1)) : m_settingsPage;
+    const bool pageChanged = previousPage != m_settingsPage;
+    const float scrollTop = oldPage && !pageChanged ? oldPage->GetScrollTop() : 0.f;
+    auto* oldNav = root->QuerySelector(".settings-nav");
+    const float navScrollTop = oldNav ? oldNav->GetScrollTop() : 0.f;
     std::ostringstream content;
     switch (m_settingsPage) {
     case SettingsPage::Display:
@@ -291,7 +296,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         {SettingsPage::More, More, "app behavior focus running indicator startup launch windows automatic updates post match summary"},
         {SettingsPage::Display, Main, "general quick setup in-game overlay dashboard monitor display mode shortcut checklist presets position"},
         {SettingsPage::Cards, Main, "widgets cards move positions drag layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
-        {SettingsPage::Appearance, Main, "themes presets colors colours accent dark light fonts card text size scale ui typography import export advanced hex saved custom manage load copy code reset delete"},
+        {SettingsPage::Appearance, Main, "themes presets colors colours accent dark light fonts card text size scale ui typography animations motion transitions import export advanced hex saved custom manage load copy code reset delete"},
         {SettingsPage::Controls, Main, "keyboard controller shortcuts hotkeys keybind bindings gamepad settings menu"},
         {SettingsPage::Ranks, Main, "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
         {SettingsPage::Statistics, More, "session stats record goals saves demos assists boost participation recap reset mmr change"},
@@ -311,13 +316,15 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     for (std::string word; query >> word;)
         terms.push_back(std::move(word));
     const bool searching = !terms.empty();
+    const auto activeClass = !fullMotion || searching ? "active" : "active has-ink";
+    const auto ink = !fullMotion || searching ? "" : "<span class='settings-rail-ink'></span>";
     const auto pageButton = [&](const NavEntry& entry, bool selected) {
-        out << "<button class='" << (searching ? "search-result " : "") << (selected ? "active" : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'";
+        out << "<button class='" << (searching ? "search-result " : "") << (selected ? activeClass : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'";
         if (searching && entry.page == SettingsPage::Statistics) out << " data-group='" << static_cast<int>(entry.tab) << "'";
         const bool fonts = searching && searchText.find("font") != std::string::npos;
         out << ">" << (fonts && entry.page == SettingsPage::Streaming ? "OBS font" : fonts && entry.page == SettingsPage::Appearance ? "App fonts"
                                                                                                                                      : Escape(SettingsPageName(entry.page)))
-            << "</button>";
+            << (selected ? ink : "") << "</button>";
     };
     if (searching) {
         SettingsPage previous = SettingsPage::Count;
@@ -348,15 +355,15 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
             if (entry.section == Main) pageButton(entry, entry.page == m_settingsPage);
             if (entry.section == More && entry.page == m_settingsPage) secondary = true;
         }
-        out << "<button class='settings-more" << (secondary ? " active" : "") << "' data-action='settings-more'>"
+        out << "<button class='settings-more " << (secondary ? activeClass : "") << "' data-action='settings-more'>"
             << "<span>" << SettingsPageName(SettingsPage::More) << "</span>"
-            << "<span class='settings-more-hint'>Startup, replays, OBS</span></button>"
+            << "<span class='settings-more-hint'>Startup, replays, OBS</span>" << (secondary ? ink : "") << "</button>"
             << "</div><div class='settings-support'>";
         for (const auto& entry : pages)
             if (entry.section == Support) pageButton(entry, entry.page == m_settingsPage);
     }
-    out << "</div></div><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
-        << banners << content.view() << "</div></div><div class='settings-footer'>"
+    out << "</div></div><div class='settings-stage'><div class='settings-page' data-page='" << static_cast<int>(m_settingsPage) << "'>"
+        << banners << content.view() << "</div></div></div><div class='settings-footer'>"
         << Button("history-open", "History", "ghost") << Button("insights-open", "Insights", "ghost")
         << (m_proEntryVisible ? Button("pro-open", "Pro", "ghost") : "");
     if (m_settingsPage == SettingsPage::Troubleshooting) out << Button("help-discord", "Help on Discord", "ghost");
@@ -378,8 +385,10 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     if (m_confirmDeleteHistory) {
         out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title loss'>Delete local history and saved identity?</div><div class='setting-help'>This removes local match history and your selected account identity. Settings, service tokens, and tracked accounts in Accounts are kept. This cannot be undone.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-delete-history", "Delete", "danger") << Button("cancel-delete-history", "Cancel", "ghost") << "</div></div></div>";
     }
-    auto* root = Root("settings-root");
-    if (!root || !m_document) return;
+    const bool opening = !m_lastShowMenu && root->IsClassSet("window-entering");
+    const bool navigating = fullMotion && pageChanged && !opening;
+    SettingsNavigationMotion::RailBox previousRail;
+    float direction = 0.f;
     if (!root->GetFirstChild()) {
         SetRootRml("settings-root", out.str());
     } else {
@@ -388,13 +397,33 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         const bool wasRebuilding = m_rebuildingUi;
         m_rebuildingUi = true;
         m_systemInterface.BeginCursorUpdate();
+        if (navigating) {
+            const auto order = [](SettingsPage page) {
+                int index = 0;
+                for (const auto section : {Main, More, Support}) {
+                    for (const auto& entry : pages) {
+                        if (entry.section != section) continue;
+                        if (entry.page == page) return index;
+                        ++index;
+                    }
+                }
+                return index;
+            };
+            direction = order(m_settingsPage) > order(previousPage) ? 1.f : -1.f;
+            previousRail = SettingsNavigationMotion::CaptureRail(*root);
+            if (previousPage == SettingsPage::Replays) {
+                if (auto* token = oldPage->QuerySelector("[data-setting='ballchasing_token']"))
+                    token->GetParentNode()->RemoveChild(token);
+            }
+            m_settingsNavigation.Retire(*oldPage, direction);
+        }
         UpdateSettingsElement(root, desired.get(), false);
         m_pointerReplayPending = true;
         m_systemInterface.EndCursorUpdate();
         m_rebuildingUi = wasRebuilding;
         m_renderDirty = true;
     }
-    if (pageChanged && m_context->IsThemeActive("motion")) {
+    if (pageChanged && !fullMotion && m_context->IsThemeActive("motion")) {
         if (auto* title = root->QuerySelector(".settings-header .settings-page-title")) {
             const auto start = Rml::Transform::MakeProperty({Rml::Transforms::TranslateX(6.f * rmlScale)});
             const auto end = Rml::Transform::MakeProperty({Rml::Transforms::TranslateX(0.f)});
@@ -403,6 +432,11 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     }
     m_document->UpdateDocument();
     if (m_settingsPage == SettingsPage::Appearance) m_themeEditor.RefreshStatus();
-    if (auto* page = root->QuerySelector(".settings-page")) page->SetScrollTop(scrollTop);
+    if (auto* page = root->QuerySelector(".settings-page")) {
+        page->SetScrollTop(scrollTop);
+        if (fullMotion && (opening || navigating)) SettingsNavigationMotion::Arrive(*root, *page, direction);
+    }
     if (auto* nav = root->QuerySelector(".settings-nav")) nav->SetScrollTop(searching ? 0.0f : navScrollTop);
+    if (navigating) SettingsNavigationMotion::MoveRail(*root, previousRail);
+    if (m_layoutMotion.Pending()) m_layoutMotion.Play(root);
 }

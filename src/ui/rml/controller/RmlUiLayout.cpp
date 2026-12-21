@@ -552,6 +552,12 @@ void RmlUiController::RebuildDashboard() {
               << "' data-widget='" << id << "' data-zone='" << ZoneName(zone) << "' data-order='" << placement.order << "'>"
               << "<div class='dashboard-widget-title' data-action='dashboard-drag' data-widget='" << id << "'><span class='name'>" << Escape(DashboardLayout::GetWidgetDisplayName(placement.id)) << "</span>";
             if (editMode) z << "<span class='badge'>DRAG</span>";
+            if (editMode || placement.collapsed) {
+                z << "<button class='ghost compact dashboard-disclosure' data-action='dashboard-collapse' data-widget='" << id
+                  << "' aria-expanded='" << (placement.collapsed ? "false" : "true") << "' aria-label='"
+                  << (placement.collapsed ? "Expand " : "Collapse ") << Escape(DashboardLayout::GetWidgetDisplayName(placement.id))
+                  << "'><img src='res://images/chevron.png'/></button>";
+            }
             z << "</div>";
             if (!placement.collapsed) {
                 z << "<div class='live-widget' data-live-widget='" << id
@@ -636,7 +642,7 @@ void RmlUiController::RebuildDashboard() {
         << "<button class='window-control danger' data-action='window-close'><span class='win-icon-close'>&#215;</span></button>"
         << "</div></div>";
 
-    out << "<div class='dashboard-content'>";
+    out << "<div id='dashboard-content' class='dashboard-content'>";
     out << RenderReleaseBanners(m_state, m_remoteConfig.get());
     if (!editMode && !dashboardHasVisibleWidgets) {
         out << "<div class='card empty-dashboard'><div class='card-title'>Dashboard panels are hidden</div>"
@@ -654,7 +660,20 @@ void RmlUiController::RebuildDashboard() {
         out << ". OmniStats restarts to finish updating.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("update-app", "Update and restart", "primary") << Button("dismiss-update", "Later", "ghost") << "</div></div></div>";
     }
     out << "</div>";
+    m_dashboardMotion.OnBuild(editMode != m_lastLayoutEdit ? Root("dashboard-content") : nullptr, std::move(layout), editMode,
+                              !m_snap.live->inMatch && !(m_state && m_state->ui.showMenu));
     SetRootRml("dashboard-root", out.str());
+}
+
+void RmlUiController::ToggleDashboardWidget(DashboardLayout::WidgetId widget) {
+    if (!m_snap.live->inMatch) m_dashboardMotion.Capture(*Root("dashboard-content"), widget);
+    Config::Update([widget](ConfigData& c) {
+        auto& widgets = c.dashboard_layout.widgets;
+        auto item = std::ranges::find(widgets, widget, &DashboardLayout::WidgetPlacement::id);
+        if (item != widgets.end()) item->collapsed = !item->collapsed;
+    });
+    m_config = Config::Read();
+    RebuildVisibleUi(false, true);
 }
 
 void RmlUiController::RepositionDashboardWidget(DashboardLayout::WidgetId widget) {
@@ -719,6 +738,8 @@ void RmlUiController::MoveDashboardWidget(DashboardLayout::WidgetId widget, Dash
         if (current->order < target) --target;
         if (current->order == target) return;
     }
+    if (!m_snap.live->inMatch && !(m_state && m_state->ui.showMenu))
+        m_dashboardMotion.Capture(*Root("dashboard-content"));
     Config::Update([=](ConfigData& c) {
         for (auto& placement : c.dashboard_layout.widgets) {
             if (placement.id == widget) {

@@ -2,6 +2,7 @@
 #include "ui/rml/widgets/TournamentWidget.hpp"
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include "ui/rml/controller/RmlUiController.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/session/SessionCore.hpp"
 #include "core/accounts/AccountManager.hpp"
@@ -84,6 +85,7 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
         Shutdown();
         return false;
     }
+    m_config = Config::Read();
     UpdateMotionPreference();
     if (!m_liveModel.Create(m_context) ||
         !m_insights.model.Create(m_context) || !m_history.model.Create(m_context) || !m_accounts.model.Create(m_context) || !m_playerNote.model.Create(m_context) || !m_onboarding.model.Create(m_context)) {
@@ -94,7 +96,6 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
     // Resolve `dp` lengths and font sizes against the target monitor from the
     // first document layout instead of loading once at RmlUi's default 1.0
     // density and correcting it afterwards.
-    m_config = Config::Read();
     SetDpiScale(m_dpiScale);
 
     if (!m_fontService.LoadBundledFonts()) {
@@ -143,6 +144,14 @@ void RmlUiController::Shutdown() {
         }
         m_context->RemoveEventListener("blur", this, true);
         m_settingsMotion = {};
+        m_settingsNavigation = {};
+        m_dashboardMotion = {};
+        m_layoutMotion = {};
+        m_controlMotion = {};
+        m_notices.clear();
+        m_noticeReflow = false;
+        m_insightsMotion.Reset();
+        m_recapMotion = {};
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -195,7 +204,15 @@ void RmlUiController::ShutdownBackgroundTasks() {
 void RmlUiController::UpdateMotionPreference() {
     BOOL enabled = FALSE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0);
-    m_context->ActivateTheme("motion", enabled != FALSE);
+    m_appliedMotionLevel = m_config.motion_level;
+    const bool motion = enabled && m_appliedMotionLevel > 0;
+    const bool full = motion && m_appliedMotionLevel == 2;
+    if (!full && UiMotion::Full(m_context)) {
+        for (int i = 0; i < m_context->GetNumDocuments(); ++i)
+            UiMotion::Finish(*m_context->GetDocument(i));
+    }
+    m_context->ActivateTheme("motion", motion);
+    m_context->ActivateTheme("full-motion", full);
     RequestRender();
 }
 
@@ -251,10 +268,12 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         (wParam == VK_LEFT || wParam == VK_RIGHT || wParam == VK_HOME || wParam == VK_END)) {
         auto& review = m_insights.model.Review();
         if (review.Count()) {
+            const int previous = review.Selected();
             if (wParam == VK_HOME || wParam == VK_END)
                 review.Select(wParam == VK_HOME ? 0 : review.Count() - 1);
             else
                 review.Step(wParam == VK_LEFT ? -1 : 1);
+            m_recapMotion.Match(previous, review.Selected());
             if (m_sessionRecapDismissAtMs) m_sessionRecapDismissAtMs = SteadyNowMs() + kSessionRecapIdleTimeoutMs;
             m_renderDirty = true;
             return true;
@@ -293,8 +312,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_history.IsVisible() && !m_onboarding.IsVisible()) {
         if (m_history.model.IsDetailOpen()) {
-            m_history.model.CloseDetail();
-            m_renderDirty = true;
+            HandleHistoryAction("history-close-detail", nullptr);
         } else {
             HideHistory();
         }
@@ -379,7 +397,11 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         SetFocus(hwnd);
     }
     if (message == WM_KILLFOCUS && m_proPricingUntil) m_proPricingAway = true;
+    const auto slider = message == WM_KEYDOWN && (wParam == VK_LEFT || wParam == VK_RIGHT)
+                            ? ControlMotion::CaptureSlider(m_context)
+                            : ControlMotion::Slider{};
     const bool handled = RmlInputWin32::ProcessWindowMessage(m_context, hwnd, message, wParam, lParam);
+    if (slider.bar) slider.Play();
     if (message == WM_LBUTTONUP) m_layoutDrag.Cancel();
     // Hover/focus/scroll state can change RmlUi pseudo-classes without touching
     // application data, so any input consumed by RmlUi requests a new frame.
@@ -406,8 +428,35 @@ void RmlUiController::Render() {
         else
             closing = true;
     }
+    m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
-    if (std::exchange(m_graphUpgradeLayoutDirty, false)) m_context->Update();
+    m_settingsNavigation.Advance();
+    m_layoutMotion.Prune();
+    m_controlMotion.Advance();
+    bool updateMotion = std::exchange(m_graphUpgradeLayoutDirty, false);
+    if (m_layoutMotion.Pending()) {
+        m_layoutMotion.Play(Root("settings-root"));
+        updateMotion = true;
+    }
+    if (std::exchange(m_noticeReflow, false) && UiMotion::Full(m_context)) {
+        const float dp = m_context->GetDensityIndependentPixelRatio();
+        for (auto& notice : m_notices) {
+            if (notice.element && notice.oldTop > 0.f) {
+                const float delta = notice.oldTop - notice.element->GetAbsoluteTop();
+                if (std::abs(delta) > 0.5f) {
+                    UiMotion::Slide(*notice.element.get(), 0.f, delta / dp, 0.20f);
+                    updateMotion = true;
+                }
+            }
+            notice.oldTop = 0.f;
+        }
+    }
+    if (m_dashboardMotion.Pending())
+        updateMotion |= m_dashboardMotion.Play(Root("dashboard-root"), !m_snap.live->inMatch && !(m_state && m_state->ui.showMenu));
+    if (m_history.IsVisible()) updateMotion |= m_history.model.motion.Apply(*m_history.Document());
+    updateMotion |= m_insightsMotion.Apply(m_insights, m_proPanel, m_proJob.valid());
+    updateMotion |= m_recapMotion.Update(m_insights.Document(), m_insights.model);
+    if (updateMotion) m_context->Update();
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
         if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);
     }
@@ -460,8 +509,8 @@ void RmlUiController::Render() {
             m_state->polls->MarkSeen(m_poll->poll.id);
         }
     }
-    if (m_recapCapturePending) ExportRecapPng();
     m_renderDirty = false;
+    if (m_recapCapturePending) ExportRecapPng();
 }
 
 bool RmlUiController::ShouldRender() const {
@@ -518,6 +567,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_config = config;
     }
 
+    if (m_context && m_config.motion_level != m_appliedMotionLevel) UpdateMotionPreference();
     SnapshotState();
     SyncPromptVisibility();
     if (configChanged && !m_config.account_link_prompt_shown && !m_onboarding.IsVisible()) CheckAccountLinkPrompt();
@@ -710,8 +760,9 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
 
     // The toast is purely time-based and lives in its own leaf root, so expiring
     // it is safe during an interaction and must not be gated behind the hold.
-    if (m_statusUntilMs && SteadyNowMs() >= m_statusUntilMs) {
-        RebuildToast();
+    if (!m_notices.empty()) {
+        const auto now = SteadyNowMs();
+        if (std::ranges::any_of(m_notices, [now](const Notice& notice) { return now >= notice.untilMs; })) RebuildToast();
     }
 
     {
@@ -878,7 +929,6 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
             if (modeChanged || force) SetRootRml("dashboard-root", "");
             RebuildOverlay();
         }
-        RebuildToast();
         rebuiltMainStructure = true;
 
         m_lastSecondMonitor = m_config.second_monitor_mode;
@@ -923,6 +973,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     uint64_t settingsHash = kFnvOffset;
     HashAppend(settingsHash, static_cast<uint64_t>(m_settingsPage));
     HashAppend(settingsHash, m_settingsSearch);
+    HashAppend(settingsHash, static_cast<uint64_t>(m_config.motion_level));
     HashAppend(settingsHash, static_cast<uint64_t>(m_inputCaptureService.ActiveTarget()));
     HashAppend(settingsHash, static_cast<uint64_t>(m_showBallchasingToken));
     HashAppend(settingsHash, m_accountClient ? m_accountClient->GetStatus().version : 0);
@@ -1283,22 +1334,40 @@ void RmlUiController::RefreshTournaments(bool force) {
 }
 
 void RmlUiController::RebuildToast() {
-    if (m_statusMessage.empty() || (m_statusUntilMs && SteadyNowMs() >= m_statusUntilMs)) {
-        m_statusMessage.clear();
-        m_statusUntilMs = 0;
-        SetRootRml("toast-root", "");
-        return;
-    }
-    SetRootRml("toast-root", "<div class='toast " + std::string(m_statusCompact ? "tournament-compact" : m_statusError ? "error"
-                                                                                                                       : "success") +
-                                 "'>" + Escape(m_statusMessage) + "</div>");
+    const auto now = SteadyNowMs();
+    const bool stack = UiMotion::Full(m_context) && !m_snap.live->inMatch && !m_notices.empty() && !m_notices.front().compact;
+    auto* root = Root("toast-root");
+    size_t kept = 0;
+    std::erase_if(m_notices, [&](Notice& notice) {
+        if (now >= notice.untilMs || kept == (stack ? 3u : 1u)) {
+            if (root && notice.element) root->RemoveChild(notice.element.get());
+            return true;
+        }
+        ++kept;
+        if (notice.element) {
+            if (stack) notice.oldTop = notice.element->GetAbsoluteTop();
+        } else if (root) {
+            auto item = m_document->CreateElement("div");
+            item->SetClass("toast-item", true);
+            const char* kind = notice.compact ? "tournament-compact" : notice.error ? "error"
+                                                                                    : "success";
+            item->SetInnerRML(std::string("<div class='toast ") + kind + "'>" + Escape(notice.message) + "</div>");
+            notice.element = root->InsertBefore(std::move(item), root->GetFirstChild())->GetObserverPtr();
+        }
+        return false;
+    });
+    if (root) root->SetClass("stacked", stack);
+    m_noticeReflow = stack;
+    m_renderDirty = true;
 }
 
 void RmlUiController::ShowToast(std::string message, bool error, bool compact) {
-    m_statusMessage = std::move(message);
-    m_statusError = error;
-    m_statusCompact = compact;
-    m_statusUntilMs = SteadyNowMs() + (compact ? 3000 : 5000);
+    const auto until = SteadyNowMs() + (compact ? 3000 : 5000);
+    if (!m_notices.empty() && m_notices.front().message == message && m_notices.front().error == error && m_notices.front().compact == compact) {
+        m_notices.front().untilMs = until;
+        return;
+    }
+    m_notices.insert(m_notices.begin(), Notice{std::move(message), until, error, compact});
     RebuildToast();
 }
 
