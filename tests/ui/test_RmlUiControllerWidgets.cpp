@@ -252,9 +252,11 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     const auto widget = [&] { return DashboardRoot(controller)->QuerySelector("[data-live-widget='previous-games']"); };
     auto* before = widget();
     ASSERT_NE(before, nullptr);
-    auto* header = before->QuerySelector(".previous-games-header");
+    const auto title = [&] { return before->GetParentNode()->QuerySelector(".dashboard-widget-title"); };
+    auto* header = title();
     ASSERT_NE(header, nullptr);
-    EXPECT_EQ(header->QuerySelector(".card-title"), nullptr);
+    EXPECT_EQ(before->QuerySelector(".previous-games-header"), nullptr);
+    EXPECT_NE(header->QuerySelector(".previous-games-view-all[data-action='history-open']"), nullptr);
     auto* limit = header->QuerySelector(".label");
     ASSERT_NE(limit, nullptr);
     EXPECT_FALSE(limit->IsVisible());
@@ -270,7 +272,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     controller.Update(config, false);
     context->Update();
     ASSERT_EQ(widget(), before);
-    EXPECT_EQ(before->QuerySelector(".previous-games-header"), header);
+    EXPECT_EQ(title(), header);
     EXPECT_TRUE(limit->IsVisible());
     auto* card = before->QuerySelector(".match-data[data-match-guid='saved-widget-match']");
     ASSERT_NE(card, nullptr);
@@ -281,7 +283,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     controller.Update(config);
     context->Update();
     ASSERT_EQ(widget(), before);
-    ASSERT_EQ(before->QuerySelector(".previous-games-header"), header);
+    ASSERT_EQ(title(), header);
     EXPECT_EQ(DirectText(header->QuerySelector(".label")), "last 20 games");
 }
 

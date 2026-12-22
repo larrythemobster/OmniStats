@@ -93,8 +93,10 @@ namespace {
         R"(<span data-attr-class='rank_progress.upper.css_class' data-if="rank_progress.upper.value != ''">{{rank_progress.upper.value}}<span class='tooltip-bubble align-right'>{{rank_progress.upper.tooltip}}</span></span></div>)"
         R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";
 
+    constexpr auto kPreviousGamesControlsRml =
+        R"(<div class='label' data-if='previous_games.cards.size != 0'>last {{previous_games.limit}} games</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button>)";
+
     constexpr auto kPreviousGamesBodyRml =
-        R"(<div class='label' data-if='previous_games.cards.size != 0'>last {{previous_games.limit}} games</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button></div>)"
         R"(<div class='muted label' data-if="previous_games.empty_text != ''">{{previous_games.empty_text}}</div>)"
         R"(<div class='match-row match-header' data-if='previous_games.cards.size != 0'><div class='match-mode'>PLAYLIST</div><div class='match-score'>RESULT</div>)"
         R"(<div class='match-mmr'>MMR</div><div class='match-time'>TIME</div></div>)"
@@ -202,9 +204,9 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
     case DashboardLayout::WidgetId::DemoTracker:
         return RenderDemoTracker();
     case DashboardLayout::WidgetId::PreviousGames:
-        return std::string("<div class='row previous-games-header'>") +
-               (dashboard ? "<div class='grow'></div>" : "<div class='card-title grow'>{{previous_games.heading}}</div>") +
-               kPreviousGamesBodyRml;
+        if (dashboard) return kPreviousGamesBodyRml;
+        return std::string("<div class='row previous-games-header'><div class='card-title grow'>{{previous_games.heading}}</div>") +
+               kPreviousGamesControlsRml + "</div>" + kPreviousGamesBodyRml;
     case DashboardLayout::WidgetId::RankProgress:
         if (dashboard)
             return std::string(R"(<div class='label' data-if='!rank_progress.available'>{{rank_progress.empty_text}}</div>)"
@@ -550,6 +552,8 @@ void RmlUiController::RebuildDashboard() {
               << "' data-widget='" << id << "' data-zone='" << ZoneName(zone) << "' data-order='" << placement.order << "'>"
               << "<div class='dashboard-widget-title' data-action='dashboard-drag' data-widget='" << id << "'><span class='name'>" << Escape(DashboardLayout::GetWidgetDisplayName(placement.id)) << "</span>";
             if (editMode) z << "<span class='badge'>DRAG</span>";
+            if (!editMode && !placement.collapsed && placement.id == DashboardLayout::WidgetId::PreviousGames)
+                z << "<div class='grow'></div>" << kPreviousGamesControlsRml;
             if (editMode || placement.collapsed) {
                 z << "<button class='ghost compact dashboard-disclosure' data-action='dashboard-collapse' data-widget='" << id
                   << "' aria-expanded='" << (placement.collapsed ? "false" : "true") << "' aria-label='"
