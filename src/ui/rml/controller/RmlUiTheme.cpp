@@ -457,6 +457,21 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".overlay-edit", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "background-color", CssColor(MixThemeColor(m_config.themeBg, accentFill, 0.12f)));
+    const auto gradient = [](ColorRGBA top, ColorRGBA bottom) {
+        return "vertical-gradient(" + CssColor(top) + " " + CssColor(bottom) + ")";
+    };
+    const std::string bevelTop = CssColor(light ? ColorRGBA{0.0f, 0.0f, 0.0f, 0.07f} : ColorRGBA{1.0f, 1.0f, 1.0f, 0.16f});
+    const std::string bevelSide = CssColor(light ? ColorRGBA{0.0f, 0.0f, 0.0f, 0.10f} : ColorRGBA{1.0f, 1.0f, 1.0f, 0.06f});
+    const std::string bevelBottom = CssColor({0.0f, 0.0f, 0.0f, light ? 0.24f : 0.70f});
+    const auto bevel = [&](std::string_view selectors) {
+        rule(selectors, "border-top-color", bevelTop);
+        rule(selectors, "border-left-color", bevelSide);
+        rule(selectors, "border-right-color", bevelSide);
+        rule(selectors, "border-bottom-color", bevelBottom);
+    };
+    bevel(".dashboard-widget, .dashboard-widget .mini-metric, .team-block .player-row");
+    rule(".dashboard-widget", "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
+    rule(".dashboard-edit-active .dashboard-widget", "border-color", line);
     rule(".dashboard-widget.dragging", "border-color", accent);
     rule(".settings-nav button.search-result.active", "background-color", CssColor(config.themeRowHover));
     rule(".settings-nav button.search-result.active", "border-color", labelOn(config.themeText, config.themeSettingsPanel));

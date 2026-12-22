@@ -282,6 +282,14 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         capture("dashboard-720.png");
         controller.Resize(1920, 1080, 1.0f);
 
+        const auto colors = Themes::Read(config);
+        for (const auto& preset : Themes::Presets()) {
+            Themes::Apply(config, preset.colors);
+            controller.Update(config, true);
+            capture(("dashboard-theme-" + std::string(preset.id) + ".png").c_str());
+        }
+        Themes::Apply(config, colors);
+
         config.use_rank_icons = false;
         controller.Update(config, true);
         capture("dashboard-named-ranks.png");
