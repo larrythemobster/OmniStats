@@ -475,7 +475,7 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selectors, "border-right-color", bevelSide);
         rule(selectors, "border-bottom-color", bevelBottom);
     };
-    bevel(".dashboard-widget, .dashboard-widget .mini-metric, .team-block .player-row");
+    bevel(".dashboard-widget, .team-block .player-row");
     rule(".dashboard-widget", "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
     rule(".dashboard-edit-active .dashboard-widget", "border-color", line);
     rule(".dashboard-widget.dragging", "border-color", accent);
