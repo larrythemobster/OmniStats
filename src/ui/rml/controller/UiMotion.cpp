@@ -24,8 +24,10 @@ namespace UiMotion {
             }
 
             void OnAttach(Rml::Element* element) override {
-                const auto* prop = element->GetLocalProperty(m_id);
-                m_active.push_back({element, prop ? std::optional(*prop) : std::nullopt});
+                // GetLocalProperty also returns stylesheet values, which must not be pinned inline.
+                const auto& local = element->GetLocalStyleProperties();
+                const auto it = local.find(m_id);
+                m_active.push_back({element, it != local.end() ? std::optional(it->second) : std::nullopt});
             }
 
             void OnDetach(Rml::Element* element) override {
