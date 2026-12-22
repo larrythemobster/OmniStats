@@ -37,7 +37,6 @@ struct ProfileResult {
 
 struct RosterFetchFailed {
     std::string playerId;
-    uint64_t sessionGeneration;
     uint64_t matchGeneration;
     std::string account;
 };
@@ -57,10 +56,12 @@ struct ClearLocalIdentity {
     std::shared_ptr<std::promise<std::string>> completion;
 };
 
+struct ResetSession {};
+
 struct SessionMessage {
     using Payload = std::variant<TelemetryEvents::TelemetryEvent, TelemetryDisconnected,
                                  PostMatchResult, ProfileResult, RosterFetchFailed, EncounterRecord,
-                                 SelectIdentity, ClearLocalIdentity>;
+                                 SelectIdentity, ClearLocalIdentity, ResetSession>;
 
     Payload payload;
     SessionTimestamp postedAt;

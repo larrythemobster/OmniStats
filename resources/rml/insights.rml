@@ -23,6 +23,7 @@
                 <button class="ghost compact" data-if="pro_mode == 'preview' && (tab == 'coach' || (tab == 'trends' && pro_weekly_trends))" data-action="pro-open-pricing">See plans</button>
                 <button class="ghost compact" data-if="tab == 'trends' && pro_weekly_trends" data-action="trend-breakdowns" data-event-click="pro_weekly_trends = false">Match breakdowns</button>
                 <button class="ghost compact" data-if="tab == 'trends' && !pro_weekly_trends && pro_mode != 'hidden'" data-action="pro-open-trends">{{pro_mode == 'preview' ? 'Preview weekly trends' : 'Weekly and season trends'}} <span class="pro-badge">PRO</span></button>
+                <button class="ghost compact" data-if="tab == 'recap' && recap_is_live && recap_has_games" data-action="session-reset" title="Save this session and start a new one">Reset session</button>
                 <button class="ghost compact" data-if="tab == 'recap' && recap_has_games" data-action="recap-export" title="Save to Pictures\OmniStats">Save as PNG</button>
                 <button class="ghost compact" data-action="insights-close">Close</button>
             </div>

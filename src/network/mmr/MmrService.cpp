@@ -260,7 +260,7 @@ void MmrService::WorkerState::WakeWorker() {
 
 void MmrService::WorkerState::PublishRosterFailure(const MMRRequest& req) {
     if (const auto mailbox = m_mailbox.lock()) {
-        mailbox->Post(RosterFetchFailed{req.primaryId, req.dispatchSessionGeneration, req.matchGeneration, req.localAccount});
+        mailbox->Post(RosterFetchFailed{req.primaryId, req.matchGeneration, req.localAccount});
     }
 }
 

@@ -64,9 +64,12 @@ namespace {
 
     void PublishFetchedRoster(MatchState& match, const MMRRequest& req, const NormalizedProfileResult& profile,
                               int64_t receivedAtMs) {
-        const bool fetchedThisSession = req.sessionGeneration == match.sessionGeneration;
+        // A manual reset can start a new session while this match's lookups are in flight.
+        const bool fetchedForRoster = req.sessionGeneration == match.sessionGeneration ||
+                                      (match.inMatch && req.matchGeneration == match.activeMatchGeneration &&
+                                       req.localAccount == match.myPrimaryId);
         const bool isLocalPlayer = req.primaryId == match.myPrimaryId;
-        if (req.reason == MMRRequestReason::Roster && fetchedThisSession &&
+        if (req.reason == MMRRequestReason::Roster && fetchedForRoster &&
             req.primaryId == match.myPrimaryId && match.inMatch && !match.matchGuid.empty() &&
             !match.preMatchMmrByGuid.count(match.matchGuid)) {
             const bool hasPlaylistMmr = std::any_of(profile.playlistMMRs.begin(), profile.playlistMMRs.end(),
@@ -80,7 +83,7 @@ namespace {
         if (rosterIt == match.roster.end() && isLocalPlayer) {
             rosterIt = match.roster.try_emplace(req.primaryId).first;
         }
-        if (rosterIt != match.roster.end() && (isLocalPlayer || fetchedThisSession)) {
+        if (rosterIt != match.roster.end() && (isLocalPlayer || fetchedForRoster)) {
             auto& player = rosterIt->second;
             player.primaryId = req.primaryId;
             if (player.name.empty()) player.name = req.name;

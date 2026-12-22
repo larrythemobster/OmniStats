@@ -39,7 +39,7 @@ flowchart LR
 
 ## Telemetry and session state
 
-On the Stats API worker, `TelemetryParser` reads complete JSON messages from TCP. `StatsClient` posts the decoded events to `SessionMailbox`, which also receives rank replies and local identity changes.
+On the Stats API worker, `TelemetryParser` reads complete JSON messages from TCP. `StatsClient` posts the decoded events to `SessionMailbox`, which also receives rank replies, local identity changes, and session resets.
 
 `SessionCore` processes mailbox messages in order on the session thread. `TelemetryReducer` updates match state and analytics using the event timestamp and returns effects without doing network or database I/O. `SessionCore` publishes changes through `LiveMatchStore`, and `EffectRouter` hands off the work those changes trigger.
 

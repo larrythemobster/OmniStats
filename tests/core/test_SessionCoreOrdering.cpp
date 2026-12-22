@@ -475,15 +475,60 @@ TEST_F(SessionCoreOrdering, CoveredRequestPublishesItsOutstandingProfileOnlyOnce
     EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(kLocalId).playlists.at("2v2"), 1380);
 }
 
-TEST_F(SessionCoreOrdering, RosterFetchFailureRequiresCurrentMatchSessionAndAccount) {
-    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.StartNewSession(1); });
+TEST_F(SessionCoreOrdering, ManualResetMidMatchArchivesEarlierGamesAndCountsTheCurrentOne) {
+    constexpr auto opponent = "Epic|opponent";
+    constexpr auto next = "after-reset";
+    StartMatch();
+    Route(End());
+    Process(TelemetryEvents::MatchCreatedEvent{next});
+    Process(TelemetryEvents::UpdateStateEvent{
+        .arena = "stadium_p", .matchGuid = next, .playlistId = 10, .players = {{.primaryId = kLocalId, .name = "Hero", .team = 0}, {.primaryId = opponent, .name = "Opponent", .team = 1}}});
+    Process(TelemetryEvents::RoundStartedEvent{next});
+    const auto before = state->liveMatch->GetSnapshot();
+    ASSERT_EQ(before->sessionTotals.wins, 1);
+    ASSERT_FALSE(before->roster.at(opponent).fetched);
+
+    Route(Process(ResetSession{}));
+    const auto reset = state->liveMatch->GetSnapshot();
+    EXPECT_TRUE(reset->inMatch);
+    EXPECT_EQ(reset->matchGuid, next);
+    EXPECT_EQ(reset->sessionTotals.wins, 0);
+    EXPECT_EQ(reset->recapSequence, before->recapSequence);
+    ASSERT_TRUE(reset->lastSessionRecap.valid);
+
+    Process(ProfileResult{MMRRequest{.primaryId = opponent,
+                                     .sessionGeneration = before->sessionGeneration,
+                                     .matchGeneration = before->activeMatchGeneration,
+                                     .localAccount = kLocalId},
+                          NormalizedProfileResult{.bestMmr = 1300, .playlistMMRs = {{"1v1", 1300}}}});
+    EXPECT_TRUE(state->liveMatch->GetSnapshot()->roster.at(opponent).fetched);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(opponent).mmr, 1300);
+
+    Route(Confirm());
+    Route(Process(TelemetryEvents::MatchEndedEvent{.matchGuid = next, .winnerTeam = 1}));
+    Route(Process(ResetSession{}));
+    // Nothing has been played since, so another reset must not replace the recap.
+    EXPECT_FALSE(Process(ResetSession{}).persistSession);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->lastSessionRecap.matchGuids, std::vector<std::string>{next});
+
+    db->StopAndDrain();
+    const auto sessions = db->ListSessions(kLocalId);
+    ASSERT_EQ(sessions.size(), 2u);
+    const auto warmup = std::ranges::find_if(sessions, [](const auto& s) { return s.totals.wins == 1; });
+    ASSERT_NE(warmup, sessions.end());
+    EXPECT_EQ(warmup->Games(), 1);
+    EXPECT_EQ(warmup->NetMmrChange(), 9);
+    const auto ranked = std::ranges::find_if(sessions, [](const auto& s) { return s.totals.losses == 1; });
+    ASSERT_NE(ranked, sessions.end());
+    EXPECT_EQ(ranked->Games(), 1);
+}
+
+TEST_F(SessionCoreOrdering, RosterFetchFailureRequiresCurrentMatchAndAccount) {
     StartMatch();
     const auto current = state->liveMatch->GetSnapshot();
-    ASSERT_GT(current->sessionGeneration, 0u);
     ASSERT_GT(current->activeMatchGeneration, 0u);
     constexpr auto player = "Epic|opponent";
     ASSERT_TRUE(current->roster.contains(player));
-    const auto session = current->sessionGeneration;
     const auto match = current->activeMatchGeneration;
     const auto checkStale = [&](RosterFetchFailed failure, const char* cause) {
         SCOPED_TRACE(cause);
@@ -492,11 +537,10 @@ TEST_F(SessionCoreOrdering, RosterFetchFailureRequiresCurrentMatchSessionAndAcco
         EXPECT_FALSE(snap->roster.at(player).fetched);
         EXPECT_FALSE(snap->roster.at(player).fetchFailed);
     };
-    checkStale({player, session, match - 1, kLocalId}, "earlier match");
-    checkStale({player, session - 1, match, kLocalId}, "earlier session");
-    checkStale({player, session, match, "Epic|another"}, "different account");
+    checkStale({player, match - 1, kLocalId}, "earlier match");
+    checkStale({player, match, "Epic|another"}, "different account");
 
-    Process(RosterFetchFailed{player, session, match, kLocalId});
+    Process(RosterFetchFailed{player, match, kLocalId});
     const auto snap = state->liveMatch->GetSnapshot();
     EXPECT_TRUE(snap->roster.at(player).fetched);
     EXPECT_TRUE(snap->roster.at(player).fetchFailed);

@@ -13,6 +13,7 @@
 #include <span>
 
 #include "core/pro/EntitlementService.hpp"
+#include "core/session/SessionCore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/api/RemoteConfig.hpp"
 #include "network/telemetry/MatchSummary.hpp"
@@ -596,6 +597,11 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
             m_recapMotion.Playlist();
             m_renderDirty = true;
         }
+    } else if (action == "session-reset") {
+        if (!m_state->mailbox->Post(ResetSession{})) return true;
+        m_insightsShowsEndedSession = true;
+        ShowToast("Started a new session. The last one is saved under Sessions.");
+        m_renderDirty = true;
     } else if (action == "recap-export") {
         m_insightsMotion.Reset();
         m_recapMotion.Reset(m_insights.model);

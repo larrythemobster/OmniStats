@@ -341,6 +341,7 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("recap_mmr_tone", &m_recapMmrTone);
     constructor.Bind("recap_games", &m_recapGames);
     constructor.Bind("recap_has_games", &m_recapHasGames);
+    constructor.Bind("recap_is_live", &m_displayedIsLive);
     constructor.Bind("recap_stats", &m_recapStats);
     constructor.Bind("recap_has_telemetry", &m_recapHasTelemetry);
     constructor.Bind("recap_telemetry_sample", &m_recapTelemetrySample);
@@ -680,7 +681,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     RebuildComparison();
     for (const char* name : {"recap_title", "recap_date", "recap_wins", "recap_losses", "recap_rate", "recap_mmr",
-                             "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_stats", "recap_modes", "recap_games",
+                             "recap_mmr_label", "recap_mmr_tooltip", "recap_mmr_tone", "recap_has_games", "recap_is_live", "recap_stats", "recap_modes", "recap_games",
                              "recap_has_telemetry", "recap_telemetry_sample", "recap_bpm", "recap_supersonic", "recap_hits"})
         Dirty(name);
 }

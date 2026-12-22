@@ -62,8 +62,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     }
     if (const auto* failed = std::get_if<RosterFetchFailed>(&message.payload)) {
         const auto current = live.GetSnapshot();
-        if (current->sessionGeneration == failed->sessionGeneration &&
-            current->activeMatchGeneration == failed->matchGeneration &&
+        if (current->activeMatchGeneration == failed->matchGeneration &&
             current->myPrimaryId == failed->account && current->roster.contains(failed->playerId)) {
             live.Update([&](MatchState& match) {
                 auto& player = match.roster.at(failed->playerId);
@@ -114,6 +113,16 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         m_cachedAccount.clear();
         m_cacheValid = false;
         return {.pushDiscord = true, .persistLocalPrimaryId = std::string{}, .clearKnownPrimaryIds = true};
+    }
+    if (std::holds_alternative<ResetSession>(message.payload)) {
+        SideEffects effects;
+        live.Update([&](MatchState& match) {
+            if (match.StartNewSession(context.nowUnix, &effects.additionalSessionSaves))
+                effects.persistSession = match.lastSessionRecap;
+            effects.discordSnapshot = TelemetryReducer::BuildDiscordSnapshot(match);
+        });
+        effects.pushDiscord = true;
+        return effects;
     }
 
     m_waitForNewMatch = false;

@@ -1,5 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "../database/TempDirectory.hpp"
+#include "core/session/SessionCore.hpp"
 #include "core/state/SessionAggregate.hpp"
 #include "ui/rml/backend/RecapExport.hpp"
 #include <RmlUi/Core/Animation.h>
@@ -95,6 +96,8 @@ namespace {
       protected:
         TempDirectory directory;
         WarpDevice warp;
+        std::shared_ptr<DatabaseManager> db;
+        std::shared_ptr<UiState> state;
         std::unique_ptr<RmlUiController> controller;
         Rml::ElementDocument* doc = nullptr;
         int width = 0, height = 0;
@@ -103,7 +106,7 @@ namespace {
             width = w;
             height = h;
             ASSERT_TRUE(warp.Create(w, h));
-            auto db = std::make_shared<DatabaseManager>();
+            db = std::make_shared<DatabaseManager>();
             ASSERT_TRUE(db->Initialize((directory.path / "history.db").string()));
             ASSERT_GT(db->SaveSession(RecordGames(*db, 1, 1185, unconfirmed)), 0);
             ASSERT_GT(db->SaveSession(RecordGames(*db, 2, 1192, previous)), 0);
@@ -115,7 +118,7 @@ namespace {
                 recap = db->GetSession(id);
                 ASSERT_EQ(recap.NetMmrChange(), 39);
             }
-            auto state = std::make_shared<UiState>();
+            state = std::make_shared<UiState>();
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
                 match.myPrimaryId = kSelfId;
                 if (live) {
@@ -145,6 +148,8 @@ namespace {
 
         void TearDown() override {
             controller.reset();
+            state.reset();
+            db.reset();
             RmlUiControllerStateTest::TearDown();
         }
 
@@ -264,6 +269,40 @@ namespace {
         Arrow(VK_LEFT);
         ASSERT_TRUE(WaitForGame(7));
         EXPECT_NE(details->GetInnerRML().find("AquaDome"), std::string::npos);
+    }
+    TEST_F(RecapInteractionTest, ResetSessionButtonArchivesTheLiveSession) {
+        ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f, true));
+        const auto version = state->liveMatch->GetSnapshot()->version;
+        SessionCoreThread session(state, db, nullptr, nullptr, nullptr);
+        session.Start();
+        ASSERT_TRUE(WaitForTestCondition([&] { return state->liveMatch->GetSnapshot()->version != version; }));
+        // Saving links matches by the generation the session core just assigned.
+        std::string generation;
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { generation = match.RatingGeneration(kSelfId); });
+        const auto relink = "UPDATE Matches SET rating_generation = '" + generation + "' WHERE rating_generation = 'recap-3';";
+        ASSERT_EQ(sqlite3_exec(db->GetRawDb(), relink.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+        const auto resetVisible = [&] {
+            const auto* button = doc->QuerySelector("[data-action='session-reset']");
+            return button && button->IsVisible();
+        };
+        ASSERT_TRUE(resetVisible());
+        ASSERT_NO_FATAL_FAILURE(Press("[data-action='session-reset']"));
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            controller->Update(Config::Read(), false);
+            controller->Render();
+            return !resetVisible();
+        }));
+        EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
+        ASSERT_TRUE(WaitForGame(8));
+        const auto& model = InsightsModel(*controller);
+        EXPECT_FALSE(model.DisplayedIsLive());
+        EXPECT_EQ(model.DisplayedRecap().Games(), 8);
+        EXPECT_EQ(model.SelectedSessionIndex(), 0u);
+        Capture("recap-reset.png");
+        session.Stop();
+        db->StopAndDrain();
+        const auto saved = db->ListSessions(kSelfId);
+        EXPECT_EQ(std::ranges::count_if(saved, [](const auto& s) { return s.Games() == 8; }), 1);
     }
     TEST_F(RecapInteractionTest, SelectsAndPreviewsGamesAndResetsWhenSteppingSessions) {
         ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f));
