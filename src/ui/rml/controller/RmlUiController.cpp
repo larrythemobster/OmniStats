@@ -152,6 +152,8 @@ void RmlUiController::Shutdown() {
         m_insightsMotion.Reset();
         m_recapMotion = {};
         m_accountsMotion = {};
+        m_toastExit = {};
+        m_cardExit = {};
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -427,6 +429,14 @@ void RmlUiController::Render() {
         else
             closing = true;
     }
+    if (m_toastExit.Due()) {
+        for (auto& notice : m_notices)
+            if (notice.element) notice.oldTop = notice.element->GetAbsoluteTop();
+        m_toastExit.RemoveDue();
+        m_noticeReflow = true;
+    }
+    m_cardExit.RemoveDue();
+    closing |= m_toastExit.Active() || m_cardExit.Active();
     m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
     m_layoutMotion.Prune();
@@ -1354,8 +1364,9 @@ void RmlUiController::RebuildToast() {
     auto* root = Root("toast-root");
     size_t kept = 0;
     std::erase_if(m_notices, [&](Notice& notice) {
-        if (now >= notice.untilMs || kept == (stack ? 3u : 1u)) {
-            if (root && notice.element) root->RemoveChild(notice.element.get());
+        const bool expired = now >= notice.untilMs;
+        if (expired || kept == (stack ? 3u : 1u)) {
+            if (root && notice.element && !(expired && m_toastExit.Start(*notice.element.get()))) root->RemoveChild(notice.element.get());
             return true;
         }
         ++kept;
@@ -1382,6 +1393,7 @@ void RmlUiController::ShowToast(std::string message, bool error, bool compact) {
         m_notices.front().untilMs = until;
         return;
     }
+    if (compact || m_snap.live->inMatch || !UiMotion::Full(m_context)) m_toastExit.Clear();
     m_notices.insert(m_notices.begin(), Notice{std::move(message), until, error, compact});
     RebuildToast();
 }

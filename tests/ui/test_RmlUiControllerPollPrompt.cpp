@@ -108,6 +108,45 @@ namespace {
     }
 }
 
+TEST_F(RmlUiControllerStateTest, PollPromptAnimatesOnlyWhenItOpensClosesOrShowsResults) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    ResetSeen();
+    PollServer server;
+    server.pending["polls"] = nlohmann::json::array({PollJson("motion", "single")});
+    server.voteBody = R"({"results":{"total":20,"enough":true,"options":[{"id":"review","votes":12,"percent":60},{"id":"weekly","votes":8,"percent":40}],"average":null,"ends_at":"2030-01-01T00:00:00Z"}})";
+    PollHarness h(warp);
+    ASSERT_TRUE(h.Init());
+    auto* context = RmlContext(*h.controller);
+    context->ActivateTheme("motion", true);
+    context->ActivateTheme("full-motion", true);
+    const auto find = [&](const char* selector) { return PromptRoot(*h.controller)->QuerySelector(selector); };
+    h.Frame();
+    ASSERT_NE(find(".poll-card"), nullptr);
+    EXPECT_TRUE(find(".poll-card")->GetComputedValues().has_local_transform());
+    ASSERT_TRUE(Settle(*h.controller));
+
+    Click(*h.controller, find("[data-action='poll-choice'][data-value='weekly']"));
+    h.Frame();
+    EXPECT_FALSE(find(".poll-card")->GetComputedValues().has_local_transform()) << "choosing an answer must not replay the entrance";
+    Click(*h.controller, find("[data-action='poll-vote']"));
+    h.state->polls->TickForTesting(kNow);
+    h.Frame();
+    ASSERT_NE(find(".poll-bar-fill"), nullptr);
+    EXPECT_TRUE(find(".poll-bar-fill")->GetComputedValues().has_local_transform());
+    ASSERT_TRUE(Settle(*h.controller));
+
+    Click(*h.controller, find("[data-action='poll-close']"));
+    h.Frame();
+    EXPECT_FALSE(PromptRoot(*h.controller)->HasChildNodes());
+    auto* layer = Document(*h.controller)->GetElementById("departing-root");
+    ASSERT_TRUE(layer->HasChildNodes());
+    auto* hit = context->GetElementAtPoint({640.f, 450.f});
+    EXPECT_FALSE(hit && (hit->IsClassSet("prompt-backdrop") || hit->Closest(".prompt-backdrop"))) << "a closing prompt must not take clicks";
+    ASSERT_TRUE(Settle(*h.controller));
+    EXPECT_FALSE(layer->HasChildNodes());
+}
+
 TEST_F(RmlUiControllerStateTest, PollPromptShowsOnceVotesAndShowsResults) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";

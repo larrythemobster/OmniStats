@@ -286,6 +286,12 @@ class RmlUiControllerStateTest : public ::testing::Test {
         controller.ShowToast(std::move(message));
         controller.m_notices.front().untilMs = 1;
     }
+    static bool Settle(RmlUiController& controller) {
+        return WaitForTestCondition([&] {
+            controller.Render();
+            return !controller.ShouldRender();
+        });
+    }
     void RebuildVisibleUi(RmlUiController& controller) {
         controller.RebuildVisibleUi(false, false);
     }

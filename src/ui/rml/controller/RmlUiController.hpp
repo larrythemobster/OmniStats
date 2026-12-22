@@ -2,6 +2,7 @@
 #include "ui/rml/controller/ModalDocument.hpp"
 #include "ui/rml/controller/AccountsMotion.hpp"
 #include "ui/rml/controller/DashboardMotion.hpp"
+#include "ui/rml/controller/DepartureMotion.hpp"
 #include "ui/rml/controller/InsightsMotion.hpp"
 #include "ui/rml/controller/RecapMotion.hpp"
 #include "ui/rml/settings/ControlMotion.hpp"
@@ -284,6 +285,7 @@ class RmlUiController final : public Rml::EventListener {
     void OpenStatsApiFixIfNeeded();
     void SyncPromptVisibility();
     void RebuildPromptRoot();
+    void SetPromptRml(const std::string& rml);
     enum class StatsApiPrompt { Hidden,
                                 Asking,
                                 Repairing,
@@ -521,6 +523,8 @@ class RmlUiController final : public Rml::EventListener {
     InsightsMotion m_insightsMotion;
     RecapMotion m_recapMotion;
     AccountsMotion m_accountsMotion;
+    DepartureMotion m_toastExit;
+    DepartureMotion m_cardExit;
     bool m_sessionViewShown = false;
     bool m_sessionViewGraph = false;
     bool m_lastLayoutEdit = false;

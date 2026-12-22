@@ -19,6 +19,7 @@
 #include "network/api/PollService.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 #include "network/telemetry/SummaryService.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
@@ -73,39 +74,50 @@ void RmlUiController::SyncPromptVisibility() {
     if (!defer && m_statsApiStartupPending) OpenStatsApiFixIfNeeded();
 }
 
+void RmlUiController::SetPromptRml(const std::string& rml) {
+    auto* root = Root("prompt-root");
+    if (!root) return;
+    auto* open = root->GetFirstChild();
+    // Answering a poll or finishing a repair redraws an open prompt, which must not replay its entrance.
+    root->SetClass("prompt-entering", !open && !rml.empty());
+    if (open && rml.empty() && !m_promptsDeferred) {
+        if (auto* layer = Root("departing-root"))
+            if (auto* closing = layer->AppendChild(root->RemoveChild(open)); !m_cardExit.Start(*closing)) layer->RemoveChild(closing);
+    }
+    SetRootRml("prompt-root", rml);
+}
+
 void RmlUiController::RebuildPromptRoot() {
     if (m_promptsDeferred) {
-        SetRootRml("prompt-root", "");
+        SetPromptRml("");
         return;
     }
     if (m_statsApiPrompt == StatsApiPrompt::Hidden) {
         if (m_sessionExpiredPrompt) {
-            SetRootRml("prompt-root",
-                       "<div class='prompt-backdrop'><div class='card prompt-card'>"
-                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>Sign in to OmniStats again</div></div>"
-                       "<div class='prompt-body'>Your session expired or this PC was removed from your account, so player ranks can't load.</div>"
-                       "<div class='prompt-detail'>Your match history is still saved on this PC.</div>"
-                       "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
-                           Button("session-prompt-close", "Not now", "ghost") + Button("session-sign-in", "Sign in", "primary") +
-                           "</div></div></div>");
+            SetPromptRml("<div class='prompt-backdrop'><div class='card prompt-card'>"
+                         "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>Sign in to OmniStats again</div></div>"
+                         "<div class='prompt-body'>Your session expired or this PC was removed from your account, so player ranks can't load.</div>"
+                         "<div class='prompt-detail'>Your match history is still saved on this PC.</div>"
+                         "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
+                         Button("session-prompt-close", "Not now", "ghost") + Button("session-sign-in", "Sign in", "primary") +
+                         "</div></div></div>");
         } else if (m_dejaVuPrompt) {
-            SetRootRml("prompt-root", RenderDejaVuPrompt());
+            SetPromptRml(RenderDejaVuPrompt());
         } else if (m_poll && m_state->ui.showMenu) {
-            SetRootRml("prompt-root", PollView::Render(*m_poll, static_cast<int64_t>(std::time(nullptr))));
+            SetPromptRml(PollView::Render(*m_poll, static_cast<int64_t>(std::time(nullptr))));
         } else if (m_sharePrompt) {
-            SetRootRml("prompt-root",
-                       "<div class='prompt-backdrop'><div class='card prompt-card'>"
-                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>Share match summaries?</div></div>"
-                       "<div class='prompt-body'>Insights compares your stats with other players in your playlist and rank group.</div>"
-                       "<div class='prompt-detail'>For ranked 1v1, 2v2 and 3v3, OmniStats sends a random install ID, a hashed match ID, the result, playlist, rank group "
-                       "and stats such as boost, speed, touches and kickoffs. No names or other players' IDs.</div>"
-                       "<div class='prompt-detail'>We delete summaries after 180 days. Turn sharing off any time in Settings &gt; Data &amp; privacy.</div>"
-                       "<div class='prompt-detail'>We count views and both answers anonymously.</div>"
-                       "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
-                           Button("share-prompt-decline", "Keep sharing off", "ghost") + Button("share-prompt-accept", "Share summaries", "primary") +
-                           "</div></div></div>");
+            SetPromptRml("<div class='prompt-backdrop'><div class='card prompt-card'>"
+                         "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>Share match summaries?</div></div>"
+                         "<div class='prompt-body'>Insights compares your stats with other players in your playlist and rank group.</div>"
+                         "<div class='prompt-detail'>For ranked 1v1, 2v2 and 3v3, OmniStats sends a random install ID, a hashed match ID, the result, playlist, rank group "
+                         "and stats such as boost, speed, touches and kickoffs. No names or other players' IDs.</div>"
+                         "<div class='prompt-detail'>We delete summaries after 180 days. Turn sharing off any time in Settings &gt; Data &amp; privacy.</div>"
+                         "<div class='prompt-detail'>We count views and both answers anonymously.</div>"
+                         "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
+                         Button("share-prompt-decline", "Keep sharing off", "ghost") + Button("share-prompt-accept", "Share summaries", "primary") +
+                         "</div></div></div>");
         } else {
-            SetRootRml("prompt-root", std::string{});
+            SetPromptRml("");
         }
         return;
     }
@@ -159,7 +171,7 @@ void RmlUiController::RebuildPromptRoot() {
                               "Leave this off to ask before each repair.", false);
     }
     if (!actions.empty()) html += "<div class='row gap-sm prompt-actions'>" + actions + "</div>";
-    SetRootRml("prompt-root", html + "</div></div>");
+    SetPromptRml(html + "</div></div>");
 }
 
 namespace {
@@ -268,6 +280,12 @@ void RmlUiController::CheckPollPrompt() {
         m_poll->stage = outcome->status == PollVoteOutcome::Status::Failed ? PollPrompt::Stage::Failed : PollPrompt::Stage::Done;
         m_poll->outcome = std::move(outcome);
         RebuildPromptRoot();
+        if (auto* root = Root("prompt-root")) {
+            Rml::ElementList bars;
+            root->GetElementsByClassName(bars, "poll-bar-fill");
+            for (auto* bar : bars)
+                UiMotion::Scale(*bar, 0.015f, 1.f, 0.22f);
+        }
         m_renderDirty = true;
         return;
     }
