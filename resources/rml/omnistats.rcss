@@ -1396,7 +1396,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .match-score { width: 24%; flex: 0 0 24%; text-align: center; font-family: "JetBrains Mono"; }
 .match-mmr { width: 24%; flex: 0 0 24%; text-align: center; font-family: "JetBrains Mono"; white-space: nowrap; }
 .match-time { width: 24%; flex: 0 0 24%; text-align: right; padding-right: 6dp; color: #707987; font-size: 11dp; }
-.match-data { min-height: 29dp; border-top: 0; }
+.match-data { min-height: 29dp; border-top: 0; border-radius: 6dp; }
 .match-data.match-even { background-color: #15151599; }
 .match-data.match-odd { background-color: #0c0c0c99; }
 .match-data:hover { background-color: #1f1f1fcc; }
