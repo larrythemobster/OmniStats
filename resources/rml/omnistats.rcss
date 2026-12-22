@@ -2891,6 +2891,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 #tournament-topbar-root { flex-shrink: 0; margin-left: 8dp; margin-right: 8dp; }
 .tournament-topbar { display: flex; flex-direction: row; align-items: center; gap: 6dp; height: 22dp; line-height: 20dp; padding: 0 8dp; border: 1dp #eef1f526; border-radius: 5dp; background-color: #141414cc; font-size: 11dp; white-space: nowrap; }
 .tournament-topbar-title { color: #eef1f5; font-weight: 600; }
+.tournament-topbar .tournament-remaining { font-size: 12dp; }
 .tournament-topbar.starting-soon { border-color: #ff0021; }
 .tournament-topbar.starting-soon .tournament-remaining { color: #ff304b; }
 .tournament-topbar .tooltip-bubble { right: 0; left: auto; top: 100%; bottom: auto; margin: 6dp 0 0; min-width: 240dp; text-align: left; line-height: 1.5; }
