@@ -46,7 +46,7 @@ struct ConfigData {
     ColorRGBA themeAccent = {0.4646187424659729f, 0.0f, 0.0f, 1.00f};
     ColorRGBA themeWin = {0.09470447152853012f, 0.5524193644523621f, 0.006682485807687044f, 1.00f};
     ColorRGBA themeLoss = {1.00f, 0.012096762657165527f, 0.012096762657165527f, 1.00f};
-    ColorRGBA themeDim = {1.00f, 1.00f, 1.00f, 1.00f};
+    ColorRGBA themeDim = {138.0f / 255, 148.0f / 255, 161.0f / 255, 1.00f};
     ColorRGBA themeMuted = {0.6499999761581421f, 0.699999988079071f, 0.75f, 1.00f};
     ColorRGBA themeGraphLine = {0.20201940834522247f, 0.36447927355766296f, 0.7056452035903931f, 1.00f};
     ColorRGBA themeGraphBaseline = {0.913241446018219f, 0.9516128897666931f, 0.0f, 1.00f};

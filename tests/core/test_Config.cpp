@@ -678,6 +678,35 @@ TEST_F(ConfigTest, LoadMigrationWakesRunningSaver) {
     EXPECT_TRUE(saved);
 }
 
+TEST_F(ConfigTest, OldDefaultTextColorsUpgradeOnceAndCustomColorsStay) {
+    const std::string configPath = Storage::GetDataDirectory() + "config.json";
+    const nlohmann::json win = {0.09470447152853012f, 0.5524193644523621f, 0.006682485807687044f, 1.0f};
+    const nlohmann::json loss = {1.0f, 0.012096762657165527f, 0.012096762657165527f, 1.0f};
+    const nlohmann::json white = {1.0f, 1.0f, 1.0f, 1.0f};
+    const auto load = [&](nlohmann::json value) {
+        {
+            std::ofstream file(configPath, std::ios::trunc);
+            file << value.dump();
+        }
+        Config::Load();
+        return Config::Read();
+    };
+    const ConfigData defaults;
+
+    const auto upgraded = load({{"theme", {{"win", win}, {"loss", loss}, {"dim", white}}}});
+    EXPECT_FLOAT_EQ(upgraded.themeWin.g, defaults.themeWin.g);
+    EXPECT_FLOAT_EQ(upgraded.themeLoss.g, defaults.themeLoss.g);
+    EXPECT_FLOAT_EQ(upgraded.themeDim.r, defaults.themeDim.r);
+
+    const auto custom = load({{"theme", {{"win", {0.2f, 0.4f, 0.9f, 1.0f}}, {"loss", loss}, {"dim", white}}}});
+    EXPECT_FLOAT_EQ(custom.themeWin.b, 0.9f);
+    EXPECT_FLOAT_EQ(custom.themeDim.r, 1.0f);
+
+    const auto chosen = load({{"default_text_colors_migrated", true}, {"theme", {{"win", win}, {"loss", loss}, {"dim", white}}}});
+    EXPECT_FLOAT_EQ(chosen.themeDim.r, 1.0f);
+    EXPECT_FLOAT_EQ(chosen.themeWin.g, 0.5524193644523621f);
+}
+
 TEST_F(ConfigTest, NewInstallUsesTheMaintainersOverlaySetup) {
     const std::string configPath = Storage::GetDataDirectory() + "config.json";
     std::error_code ec;

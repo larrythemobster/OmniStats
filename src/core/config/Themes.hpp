@@ -38,6 +38,8 @@ namespace Themes {
     std::span<const ColorField> Fields();
     Palette Read(const ConfigData& config);
     void Apply(ConfigData& config, const Palette& colors);
+    // Replaces the pre-2.6.2 default result and hint colors when none of them were customized.
+    bool UpgradeDefaultColors(ConfigData& config);
     void LinkColor(Palette& colors, std::string_view key);
     bool Equal(const Palette& a, const Palette& b);
     std::span<const Preset> Presets();

@@ -451,6 +451,7 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selector, "color", muted);
     for (const char* selector : {".dim", ".lobby-rank-matches", ".dashboard-edit-zone", ".match-time"})
         rule(selector, "color", dim);
+    rule(".match-header .match-mode, .match-header .match-score, .match-header .match-mmr, .match-header .match-time", "color", muted);
     // The table paints the row color so its rounded corners stay visible.
     rule(".lobby-rank-table", "background-color", CssColor(m_config.themeRosterCard));
     rule(".lobby-rank-table .lobby-rank-row", "background-color", "transparent");

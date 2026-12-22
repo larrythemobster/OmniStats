@@ -597,6 +597,7 @@ namespace ConfigSchema {
     void Decode(const nlohmann::json& json, ConfigData& config, SecretStore& secrets, bool& needsSave, bool& needsLegacyMigration) {
         for (const auto& field : GetFieldDescriptors())
             field.load(json, config, secrets, needsSave, needsLegacyMigration);
+        if (!json.contains("default_text_colors_migrated") && Themes::UpgradeDefaultColors(config)) needsSave = true;
         // Older clients analyzed saved replays whenever either automation was enabled.
         if (!json.contains("analyze_saved_replays") &&
             (config.auto_save_replays || (config.auto_upload_replays && config.ballchasing_upload_notice_accepted))) {
@@ -613,6 +614,7 @@ namespace ConfigSchema {
         for (const auto& field : GetFieldDescriptors())
             field.save(json, config, secrets);
         json["controller_default_back_migrated"] = true;
+        json["default_text_colors_migrated"] = true;
         return json;
     }
 

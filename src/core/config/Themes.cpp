@@ -75,6 +75,18 @@ namespace Themes {
         for (size_t i = 0; i < colors.size(); ++i)
             config.*fields[i].member = colors[i];
     }
+    bool UpgradeDefaultColors(ConfigData& config) {
+        const auto same = [](ColorRGBA a, ColorRGBA b) {
+            constexpr float tolerance = 0.5f / 255;
+            return std::abs(a.r - b.r) < tolerance && std::abs(a.g - b.g) < tolerance &&
+                   std::abs(a.b - b.b) < tolerance && std::abs(a.a - b.a) < tolerance;
+        };
+        if (!same(config.themeWin, {0.0947f, 0.5524f, 0.0067f, 1}) ||
+            !same(config.themeLoss, {1, 0.0121f, 0.0121f, 1}) || !same(config.themeDim, white)) return false;
+        const ConfigData defaults;
+        config.themeDim = defaults.themeDim;
+        return true;
+    }
     void LinkColor(Palette& colors, std::string_view key) {
         for (size_t i = 0; i < colors.size(); ++i) {
             if (key != fields[i].key || fields[i].linkedTo)
