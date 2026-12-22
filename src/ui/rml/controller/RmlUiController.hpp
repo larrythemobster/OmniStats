@@ -529,6 +529,7 @@ class RmlUiController final : public Rml::EventListener {
     AccountsMotion m_accountsMotion;
     DepartureMotion m_toastExit;
     DepartureMotion m_cardExit;
+    double m_rankLegEnd = 0;
     bool m_sessionViewShown = false;
     bool m_sessionViewGraph = false;
     bool m_lastLayoutEdit = false;

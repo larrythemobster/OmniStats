@@ -39,6 +39,23 @@
 
 using namespace RmlUiDetail;
 
+namespace {
+    // Transforms only. Animating width would lay out the whole document on every frame.
+    void PlayRankLeg(Rml::ElementDocument& document, RmlLiveModel::RankLeg leg) {
+        const float percentDp = 0.01f / document.GetContext()->GetDensityIndependentPixelRatio();
+        const float rest = std::max(leg.from, leg.to);
+        Rml::ElementList tracks;
+        document.GetElementsByClassName(tracks, "rank-progress-track");
+        for (auto* track : tracks) {
+            UiMotion::Finish(*track);
+            if (leg.from == leg.to || !track->IsVisible(true)) continue;
+            const float step = track->GetClientWidth() * percentDp;
+            for (const char* part : {".rank-progress-fill", ".rank-progress-marker"})
+                UiMotion::Shift(*track->QuerySelector(part), (leg.from - rest) * step, (leg.to - rest) * step, leg.seconds);
+        }
+    }
+}
+
 RmlUiController::RmlUiController(std::shared_ptr<UiState> state,
                                  std::shared_ptr<DatabaseManager> dbManager,
                                  std::shared_ptr<AccountManagerService> accounts,
@@ -155,6 +172,7 @@ void RmlUiController::Shutdown() {
         m_toastExit = {};
         m_cardExit = {};
         m_summaryKey = 0;
+        m_rankLegEnd = 0;
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -438,6 +456,11 @@ void RmlUiController::Render() {
     }
     m_cardExit.RemoveDue();
     closing |= m_toastExit.Active() || m_cardExit.Active();
+    const double elapsed = Rml::GetSystemInterface()->GetElapsedTime();
+    if (m_rankLegEnd > 0 && (elapsed >= m_rankLegEnd || !UiMotion::Full(m_context))) {
+        m_rankLegEnd = 0;
+        m_liveModel.FinishRankLeg();
+    }
     m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
     m_layoutMotion.Prune();
@@ -466,7 +489,14 @@ void RmlUiController::Render() {
     updateMotion |= m_insightsMotion.Apply(m_insights, m_proPanel, m_proJob.valid());
     updateMotion |= m_recapMotion.Update(m_insights.Document(), m_insights.model);
     if (m_accounts.IsVisible()) updateMotion |= m_accountsMotion.Apply(*m_accounts.Document());
+    if (const auto leg = m_liveModel.TakeRankLeg()) {
+        PlayRankLeg(*m_document, *leg);
+        // Hand over just before the bars stop, so their released transforms are never drawn at the old position.
+        m_rankLegEnd = leg->from != leg->to ? elapsed + leg->seconds - 0.01 : 0;
+        updateMotion = true;
+    }
     if (updateMotion) m_context->Update();
+    if (m_rankLegEnd > 0) m_context->RequestNextUpdate(std::max(0.0, m_rankLegEnd - elapsed));
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
         if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);
     }
@@ -1115,7 +1145,7 @@ void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStruct
 
     if (allowStructural) {
         const bool rankChanged = m_liveModel.RefreshRankWidgets(m_snap, m_config, m_state->ui.rosterMmrCategory,
-                                                                m_state->ui.rankProgressMmrCategory, m_sessionExpired);
+                                                                m_state->ui.rankProgressMmrCategory, m_sessionExpired, UiMotion::Full(m_context));
         const bool previousGamesChanged = m_liveModel.RefreshPreviousGames(m_snap, m_config.previous_games_limit, m_lastHistoryVersion);
         const bool streaksChanged = m_liveModel.RefreshStreaksStats(m_snap, m_config.show_longest_loss_streak);
         if (rankChanged || previousGamesChanged || streaksChanged) m_renderDirty = true;

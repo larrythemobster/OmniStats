@@ -228,10 +228,10 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
     }
     if (progress.floor && progress.next) {
         const float span = static_cast<float>(progress.next->mmr - progress.floor->mmr);
-        const float position = span > 0.0f ? std::clamp(static_cast<float>(progress.mmr - progress.floor->mmr) / span, 0.0f, 1.0f) * 100.0f : 0.0f;
-        std::ostringstream length;
-        length << position << '%';
-        view.position = length.str();
+        view.percent = span > 0.0f ? std::clamp(static_cast<float>(progress.mmr - progress.floor->mmr) / span, 0.0f, 1.0f) * 100.0f : 0.0f;
+        view.position = RankPosition(view.percent);
+        view.floor = progress.floor->mmr;
+        view.key = playlist + '|' + snap.myPrimaryId;
         auto tint = Format::RankColor(progress.rank);
         tint.a = 0.18f;
         view.track_color = CssColor(tint);

@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/config/Config.hpp"
@@ -174,7 +175,18 @@ class RmlLiveModel {
 
     bool RefreshGamemodeBreakdown(const RmlRenderSnapshot& snapshot, const ConfigData& config);
     bool RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
-                            MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired);
+                            MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired, bool animateProgress);
+
+    // percent of the track; the bar is laid out at the larger end
+    struct RankLeg {
+        float from = 0.f;
+        float to = 0.f;
+        float seconds = 0.f;
+    };
+    std::optional<RankLeg> TakeRankLeg() {
+        return std::exchange(m_rankLeg, {});
+    }
+    void FinishRankLeg();
     bool RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int configuredLimit, uint64_t historyVersion);
     bool RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss);
     bool RefreshMmrGraph(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category, int offset);
@@ -303,6 +315,10 @@ class RmlLiveModel {
         RankDelta lower, upper;
         bool available = false;
         bool placement = false;
+        // not bound, only used to compare views
+        std::string key;
+        float percent = -1.f;
+        int floor = 0;
         bool operator==(const RankProgressViewModel&) const = default;
     };
 
@@ -384,6 +400,10 @@ class RmlLiveModel {
                                        MmrCategory category, bool ranksOn);
     static LobbyRanksViewModel BuildLobbyRanks(const RmlRenderSnapshot& snapshot, const ConfigData& config, bool ranksOn);
     static RankProgressViewModel BuildRankProgress(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category);
+    static std::string RankPosition(float percent);
+    void SetRankProgress(RankProgressViewModel next, bool animate);
+    void StartRankLeg(RankProgressViewModel view, float from, float to, std::optional<RankProgressViewModel> after = {});
+    void ShowRankProgress(RankProgressViewModel view, RankLeg leg = {});
 
     bool SetValues(LiveValues values);
     void Dirty(const char* name);
@@ -401,6 +421,10 @@ class RmlLiveModel {
     RankSourceHint m_rankSourceHint;
     LobbyRanksViewModel m_lobbyRanks;
     RankProgressViewModel m_rankProgress;
+    // last view with a position, kept while the roster is empty between matches
+    RankProgressViewModel m_rankSeen;
+    std::optional<RankProgressViewModel> m_rankNext;
+    std::optional<RankLeg> m_rankLeg;
     std::optional<RankWidgetsInput> m_lastRankWidgetsInput;
     std::string m_lastRankWidgetsPrimaryId;
     PreviousGamesViewModel m_previousGames;

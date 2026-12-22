@@ -92,6 +92,14 @@ namespace UiMotion {
                         Rml::Transform::MakeProperty({Translate2D(0.f, 0.f)}), duration, delay);
     }
 
+    void Shift(Rml::Element& element, float fromXDp, float toXDp, float duration) {
+        if (!Full(element.GetContext())) return;
+        const float ratio = element.GetContext()->GetDensityIndependentPixelRatio();
+        using Rml::Transforms::Translate2D;
+        transform.Start(element, Rml::Transform::MakeProperty({Translate2D(fromXDp * ratio, 0.f)}),
+                        Rml::Transform::MakeProperty({Translate2D(toXDp * ratio, 0.f)}), duration, 0.f);
+    }
+
     void Fade(Rml::Element& element, float from, float duration, float delay) {
         if (!Full(element.GetContext())) return;
         opacity.Start(element, Rml::Property(from, Rml::Unit::NUMBER), Rml::Property(1.f, Rml::Unit::NUMBER), duration, delay);

@@ -89,7 +89,7 @@ namespace {
         R"(<div class='row rank-progress-bar' data-if='!rank_progress.placement'>)"
         R"(<span data-attr-class='rank_progress.lower.css_class' data-if="rank_progress.lower.value != ''">{{rank_progress.lower.value}}<span class='tooltip-bubble'>{{rank_progress.lower.tooltip}}</span></span>)"
         R"(<div class='rank-progress-track' data-if="rank_progress.position != ''" data-style-background-color='rank_progress.track_color'>)"
-        R"(<div class='rank-progress-fill' data-style-width='rank_progress.position' data-style-background-color='rank_progress.rank_color'></div>)"
+        R"(<div class='rank-progress-clip'><div class='rank-progress-fill' data-style-width='rank_progress.position' data-style-background-color='rank_progress.rank_color'></div></div>)"
         R"(<div class='rank-progress-marker' data-style-left='rank_progress.position'></div></div><div class='grow' data-if="rank_progress.position == ''"></div>)"
         R"(<span data-attr-class='rank_progress.upper.css_class' data-if="rank_progress.upper.value != ''">{{rank_progress.upper.value}}<span class='tooltip-bubble align-right'>{{rank_progress.upper.tooltip}}</span></span></div>)"
         R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";

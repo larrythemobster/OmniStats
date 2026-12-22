@@ -3,8 +3,10 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -236,6 +238,9 @@ void RmlLiveModel::Reset() {
     m_overlayCards.clear();
     m_overlayExpanded = false;
     m_lastRankWidgetsInput.reset();
+    m_rankSeen = {};
+    m_rankNext.reset();
+    m_rankLeg.reset();
     m_lastPreviousGamesInput.reset();
     m_lastStreaksStatsInput.reset();
     m_lastMmrGraphInput.reset();
@@ -567,7 +572,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
 }
 
 bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
-                                      MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired) {
+                                      MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired, bool animateProgress) {
     const bool ranksOn = RmlUiDetail::RankSourceAvailable(config, snapshot.accountSignedIn);
     const RankWidgetsInput input{
         snapshot.live->rosterMetadataVersion,
@@ -607,8 +612,69 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
     update("roster", m_roster, BuildRoster(snapshot, config, rosterCategory, ranksOn));
     update("rank_source_hint", m_rankSourceHint, std::move(hint));
     update("lobby_ranks", m_lobbyRanks, BuildLobbyRanks(snapshot, config, ranksOn));
-    update("rank_progress", m_rankProgress, BuildRankProgress(snapshot, config, progressCategory));
+    auto progress = BuildRankProgress(snapshot, config, progressCategory);
+    if (progress != (m_rankNext ? *m_rankNext : m_rankProgress)) {
+        SetRankProgress(std::move(progress), animateProgress);
+        changed = true;
+    }
     return changed;
+}
+
+std::string RmlLiveModel::RankPosition(float percent) {
+    std::ostringstream length;
+    length << percent << '%';
+    return std::move(length).str();
+}
+
+void RmlLiveModel::SetRankProgress(RankProgressViewModel next, bool animate) {
+    m_rankNext.reset();
+    const bool positioned = next.percent >= 0.f;
+    const bool moves = animate && positioned && m_rankSeen.percent >= 0.f && m_rankSeen.key == next.key;
+    const auto seen = positioned ? std::exchange(m_rankSeen, next) : m_rankSeen;
+    if (!moves) {
+        ShowRankProgress(std::move(next));
+        return;
+    }
+    const float to = next.percent;
+    if (seen.floor == next.floor) {
+        StartRankLeg(std::move(next), seen.percent, to);
+        return;
+    }
+    const float edge = next.floor > seen.floor ? 100.f : 0.f;
+    if (seen.percent == edge)
+        StartRankLeg(std::move(next), 100.f - edge, to);
+    else
+        StartRankLeg(seen, seen.percent, edge, std::move(next));
+}
+
+void RmlLiveModel::StartRankLeg(RankProgressViewModel view, float from, float to, std::optional<RankProgressViewModel> after) {
+    m_rankNext = std::move(after);
+    const float seconds = m_rankNext || std::max(from, to) == 100.f ? 0.25f : 0.35f;
+    if (to < from) {
+        if (!m_rankNext) m_rankNext = view;
+        view.position = RankPosition(from);
+    } else {
+        view.position = RankPosition(to);
+    }
+    ShowRankProgress(std::move(view), {from, to, seconds});
+}
+
+void RmlLiveModel::ShowRankProgress(RankProgressViewModel view, RankLeg leg) {
+    m_rankProgress = std::move(view);
+    m_rankLeg = leg;
+    Dirty("rank_progress");
+}
+
+void RmlLiveModel::FinishRankLeg() {
+    auto next = std::exchange(m_rankNext, {});
+    if (!next) return;
+    if (next->floor == m_rankProgress.floor) {
+        ShowRankProgress(std::move(*next));
+        return;
+    }
+    const float start = next->floor > m_rankProgress.floor ? 0.f : 100.f;
+    const float to = next->percent;
+    StartRankLeg(std::move(*next), start, to);
 }
 
 bool RmlLiveModel::SetValues(LiveValues values) {
