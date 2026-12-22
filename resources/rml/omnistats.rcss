@@ -2845,16 +2845,20 @@ body.recap-export .recap-card.comparing { display: block; }
     .settings-window selectarrow:checked, .view-window selectarrow:checked { transform: rotate(180deg); }
     .settings-window selectbox:checked, .view-window selectbox:checked { transform-origin: center top; animation: 0.12s cubic-out popover-unfold; }
     .settings-window button, .view-window button { position: relative; }
-    .settings-page button, .settings-footer button, .view-window button.ghost, .view-window button.primary {
+    .settings-page button, .settings-footer button, .view-window button.ghost, .view-window button.primary, .view-window button.danger,
+    #history-more-filters, .wizard-footer button, .wizard-window .view-actions button,
+    .prompt-card button, .topbar-actions button.compact, button.version-update {
         transition: transform 0.12s cubic-out, background-color 0.11s cubic-out, border-color 0.13s cubic-out;
     }
-    .settings-page button:active, .settings-footer button:active, .view-window button.ghost:active, .view-window button.primary:active {
+    .settings-page button:active, .settings-footer button:active, .view-window button.ghost:active, .view-window button.primary:active, .view-window button.danger:active,
+    #history-more-filters:active, .wizard-footer button:active, .wizard-window .view-actions button:active,
+    .prompt-card button:active, .topbar-actions button.compact:active, button.version-update:active {
         transform: scale(0.96);
     }
     .settings-page .theme-preset { transition: border-color 0.23s cubic-out, transform 0.13s cubic-out; }
     .theme-preset.selected .preset-mark { animation: 0.16s cubic-out label-settle; }
     .settings-window .tooltip-host:hover .tooltip-bubble, .view-window .tooltip-host:hover .tooltip-bubble,
-    .layout-block:hover .tooltip-bubble { animation: 0.14s cubic-out tooltip-enter; }
+    .dashboard-root .tooltip-host:hover .tooltip-bubble, .layout-block:hover .tooltip-bubble { animation: 0.14s cubic-out tooltip-enter; }
     #settings-root.preview-palette .settings-window, #settings-root.preview-palette .settings-header,
     #settings-root.preview-palette .settings-footer, #settings-root.preview-palette .settings-sidebar,
     #settings-root.preview-palette .settings-page, #settings-root.preview-palette .settings-page-title,
