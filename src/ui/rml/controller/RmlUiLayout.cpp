@@ -178,11 +178,11 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         if (dashboard)
             controls += "<div class='row gamemode-header' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
                         "<span class='label'>W-L</span><span class='label right' style='width:70dp'>Win rate</span>"
-                        "<span class='label right' style='width:45dp'>Games</span></div>";
+                        "<span class='label right' style='width:58dp'>Games</span></div>";
         return controls + "<div class='row' data-for='mode : gamemodes.rows'>"
                           "<div class='grow value'>{{mode.mode}}</div><span class='mono'>{{mode.wins}}-{{mode.losses}}</span>"
                           "<span class='label' style='width:70dp;text-align:right'>{{mode.percent}}</span>"
-                          "<span class='label' style='width:45dp;text-align:right'>{{mode.total}}</span></div>"
+                          "<span class='label' style='width:58dp;text-align:right'>{{mode.total}}</span></div>"
                           "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
     }
     case DashboardLayout::WidgetId::LobbyRanks: {
