@@ -2041,7 +2041,7 @@ body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top
 .playstyle-split-item { display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 9dp 14dp; border-top: 1dp #eef1f50f; font-size: 13dp; }
 .playstyle-split-item:first-child { border-top: 0; }
 .playstyle-split-text { color: #eef1f5; flex-grow: 1; }
-.playstyle-split-effect { color: #a6b3bf; font-size: 11dp; margin-left: 12dp; }
+.playstyle-split-effect { color: #a6b3bf; font-size: 11dp; margin-left: 12dp; flex-shrink: 0; white-space: nowrap; }
 .playstyle-metrics-grid { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8dp; margin-top: 8dp; }
 .playstyle-metric-card { display: flex; flex-direction: column; width: 140dp; padding: 8dp 10dp; background-color: #0e0e0ebf; border: 1dp #eef1f512; border-radius: 6dp; }
 .playstyle-metric-cat { font-size: 9dp; text-transform: uppercase; color: #a6b3bf99; }

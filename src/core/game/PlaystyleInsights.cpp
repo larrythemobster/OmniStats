@@ -465,7 +465,10 @@ namespace Playstyle {
             split.winMean = static_cast<float>(w.mean);
             split.lossMean = static_cast<float>(l.mean);
             split.effectSize = d;
-            split.effectLabel = std::format("d = {:+.2f}", d);
+            const float size = std::abs(d);
+            split.effectLabel = size >= 0.8f ? "Big difference" : size >= 0.5f ? "Medium difference"
+                                                              : size >= 0.2f   ? "Small difference"
+                                                                               : "Tiny difference";
             split.sentence = def.sentenceBuilder(split.winMean, split.lossMean);
             if (games != report.totalMatchesWithTelemetry)
                 split.sentence += std::format(" {} wins, {} losses measured.", w.games, l.games);
