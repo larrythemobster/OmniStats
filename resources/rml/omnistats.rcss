@@ -354,13 +354,13 @@ div.value { display: block; }
     column-gap: 12dp;
 }
 .overlay-card [data-live-widget="session"] .metric-row, .match-summary .glance-metrics .metric-row { flex: 1 1 47%; min-width: 7.9em; }
-.overlay-card .match-stats { display: flex; flex-wrap: wrap; margin-top: 6dp; gap: 12dp; }
-.overlay-card .match-group { flex: 2 1 10em; min-width: 0; }
-.overlay-card .match-group.highlights { flex: 3 1 16.25em; }
-.overlay-card .match-stat-value { flex: 0 0 2.9em; min-width: 0; font-size: 11dp; }
+.overlay-card .match-stats { display: flex; flex-wrap: wrap; align-items: flex-start; margin-top: 6dp; gap: 8dp; }
+.overlay-card .match-group { flex: 1 1 11.6em; min-width: 0; }
+.overlay-card .match-group.highlights { flex: 2 1 15em; }
+.overlay-card .match-stat-value { flex: 0 0 3.2em; min-width: 0; font-size: 11dp; }
 .overlay-card .highlights .match-stat-value { flex-basis: 5em; }
 .overlay-card .match-stat-header .metric-label { font-weight: 700; }
-.overlay-card .match-group .metric-row { gap: 3dp; }
+.overlay-card .match-group .metric-row { gap: 5dp; }
 .overlay-card .match-group .match-stat-header { border-bottom-color: #444444; }
 .overlay-card .metric-pair { margin-bottom: 3dp; }
 .overlay-card .mini-metric { min-height: 32dp; padding: 1dp; }
