@@ -1459,7 +1459,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .team-header { padding: 0 8dp; min-height: 24dp; }
 .dashboard-widget .team-line { width: 9dp; height: 9dp; border-radius: 5dp; }
 .dashboard-widget .team-header .label { font-weight: 700; }
-.dashboard-widget .team-block .player-row { min-height: 56dp; margin-bottom: 2dp; border-width: 1dp 0 1dp 3dp; border-radius: 4dp; padding: 6dp 8dp; }
+.dashboard-widget .team-block .player-row { min-height: 56dp; margin-bottom: 2dp; border-width: 1dp 0 1dp 3dp; border-radius: 6dp; padding: 6dp 8dp; }
 .dashboard-widget .team-block .player-name-text { font-size: 16dp; white-space: normal; overflow-wrap: break-word; }
 .dashboard-widget .team-block .player-flags { min-width: 0; margin-left: 0; }
 .dashboard-widget .team-block .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 20dp; white-space: nowrap; }
