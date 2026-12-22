@@ -2426,7 +2426,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .pitch-legend-goal { display: inline-block; width: 10dp; height: 10dp; border-radius: 5dp; border: 1dp #eef1f5; margin-right: 8dp; flex-shrink: 0; }
 .pitch-legend-goal.our { background-color: #4a96ff; }
 .pitch-legend-goal.their { background-color: #ff6b6b; }
-.previous-games-view-all { margin-left: 8dp; padding: 2dp 8dp; min-height: 22dp; font-size: 11dp; }
+.previous-games-view-all { margin-left: 8dp; }
 .match-summary-actions { justify-content: flex-end; margin-top: 8dp; }
 
 .release-banners {
@@ -2916,7 +2916,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .settings-window .appearance-size select { display: block; margin-top: 6dp; width: 100%; min-width: 0; max-width: 100%; height: 28dp; font-size: 12dp; }
 .settings-window .appearance-size selectvalue, .settings-window .layout-options selectvalue { padding: 0 26dp 0 9dp; line-height: 26dp; }
 .settings-disclosure.appearance-options { flex-direction: column; align-items: flex-start; margin: 18dp 0 14dp; }
-.settings-page .appearance-options button { min-height: 36dp; font-size: 12dp; white-space: normal; }
+.settings-page .appearance-options button { min-height: 36dp; padding: 8.5dp 9dp; font-size: 12dp; white-space: normal; }
 .appearance-options .theme-message, .appearance-options .theme-warning { margin-top: 4dp; }
 @media (max-width: 850dp) {
     .card.appearance-preview { gap: 14dp; padding: 10dp; }
