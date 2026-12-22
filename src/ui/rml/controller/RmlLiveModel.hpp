@@ -111,6 +111,7 @@ struct MmrGraphView {
     };
 
     struct Band {
+        Rml::String css_class = "graph-band";
         Rml::String top, height, tint, color, name, floor;
         bool operator==(const Band&) const = default;
     };

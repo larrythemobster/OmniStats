@@ -98,7 +98,7 @@ namespace {
         R"(<div data-if='mmr_graph.has_points' data-class-graph-wrap='mmr_graph.has_points' data-class-numbered='mmr_graph.ticks.size > 0' data-style-height='mmr_graph.height'>)";
 
     constexpr auto kGraphPlotRml =
-        R"(<div data-for='band : mmr_graph.bands' data-attr-class="'graph-band'" style='left:0;width:100%' data-style-top='band.top' data-style-height='band.height' data-style-background-color='band.tint'>)"
+        R"(<div data-for='band : mmr_graph.bands' data-attr-class='band.css_class' style='left:0;width:100%' data-style-top='band.top' data-style-height='band.height' data-style-background-color='band.tint'>)"
         R"(<div data-if="band.name != ''" data-class-graph-band-label="band.name != ''" data-attr-data-rank-color='band.color'>{{band.name}}</div>)"
         R"(<mmrgraphlines short-rank='1' data-if="band.name != ''" data-class-graph-band-short="band.name != ''" data-attr-rank='band.name' data-attr-data-rank-color='band.color'></mmrgraphlines>)"
         R"(<div data-if="band.floor != ''" data-class-graph-rank-label="band.floor != ''" data-class-mono="band.floor != ''" data-attr-data-rank-color='band.color'>{{band.floor}}</div></div>)"
@@ -218,6 +218,8 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
         ColorRGBA tint = Format::RankColor(band.label);
         tint.a = band.index % 2 == 0 ? 0.10f : 0.17f;
         auto& bandView = view.bands.emplace_back();
+        if (&band == &bands.front()) bandView.css_class += " top";
+        if (&band == &bands.back()) bandView.css_class += " bottom";
         bandView.top = Percent(band.topPct);
         bandView.height = Percent(band.bottomPct - band.topPct);
         bandView.tint = CssColor(tint);

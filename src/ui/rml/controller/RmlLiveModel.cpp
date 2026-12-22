@@ -265,6 +265,7 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
            constructor.RegisterArray<Graph::PanRows>() &&
            band.RegisterMember("top", &Graph::Band::top) &&
            band.RegisterMember("height", &Graph::Band::height) &&
+           band.RegisterMember("css_class", &Graph::Band::css_class) &&
            band.RegisterMember("tint", &Graph::Band::tint) &&
            band.RegisterMember("color", &Graph::Band::color) &&
            band.RegisterMember("name", &Graph::Band::name) &&
