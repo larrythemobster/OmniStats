@@ -32,7 +32,8 @@ class HistoryMotion {
         float opacity;
     };
     bool Reflow(Rml::ElementDocument& document);
-    void HideReturn();
+    void HideSurface();
+    bool Expand(Rml::ElementDocument& document, const Rect& from);
 
     bool m_waitingForPage = false;
     bool m_reflow = false;
@@ -41,5 +42,7 @@ class HistoryMotion {
     Rml::String m_matchId;
     std::optional<Rect> m_openFrom;
     std::optional<Rect> m_inkFrom;
-    Rml::ObserverPtr<Rml::Element> m_returning;
+    // The empty card surface that travels between a row and the open match.
+    Rml::ObserverPtr<Rml::Element> m_surface;
+    bool m_opening = false;
 };

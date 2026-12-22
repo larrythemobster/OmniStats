@@ -24,7 +24,9 @@ TEST_F(RmlUiControllerStateTest, HistoryMotionReturnsToListWithoutBlockingTheNex
     first->Click();
     controller.Render();
     EXPECT_TRUE(modal->IsVisible(true));
-    EXPECT_TRUE(modal->GetFirstChild()->GetComputedValues().has_local_transform());
+    EXPECT_FALSE(modal->GetFirstChild()->GetComputedValues().has_local_transform());
+    EXPECT_TRUE(shell->IsVisible(true));
+    EXPECT_TRUE(shell->GetFirstChild()->GetComputedValues().has_local_transform());
     ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
     EXPECT_FALSE(view.IsDetailOpen());
     controller.Render();
@@ -34,7 +36,11 @@ TEST_F(RmlUiControllerStateTest, HistoryMotionReturnsToListWithoutBlockingTheNex
     controller.Render();
     EXPECT_TRUE(view.IsDetailOpen());
     EXPECT_TRUE(modal->IsVisible(true));
-    EXPECT_FALSE(shell->IsVisible(true));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        if (controller.ShouldRender()) controller.Render();
+        return !shell->IsVisible(true);
+    }));
+    EXPECT_FLOAT_EQ(modal->GetComputedValues().opacity(), 1.f);
     auto* back = modal->QuerySelector("[data-action='history-close-detail']");
     ASSERT_NE(back, nullptr);
     back->Click();
