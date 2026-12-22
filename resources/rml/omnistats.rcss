@@ -2634,9 +2634,9 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     #settings-root.window-entering > .settings-window { animation: 0.15s quadratic-out settings-in; }
     #settings-root.window-leaving > .settings-window { animation: 0.10s quadratic-out window-out; }
     .graph-plot.graph-arrival .graph-point-halo { animation: 0.34s cubic-out graph-arrival; }
-    .overlay-card { transition: transform 0.12s cubic-out; }
+    .overlay-card { transition: transform 0.12s cubic-out, opacity 0.10s cubic-out; }
     .overlay-card.interactive { transition: none; }
-    .overlay-card.overlay-concealed { transition: none; transform: translateY(5dp); }
+    .overlay-card.overlay-concealed { transition: none; opacity: 0; transform: translateY(5dp); }
     #app .view-tabs .tab-button.active { border-bottom-color: transparent; }
     .tab-ink { display: block; opacity: 0; transform: scaleX(0.18); transition: opacity 0.09s cubic-out, transform 0.16s cubic-out; }
     .tab-button.active .tab-ink { opacity: 1; transform: scaleX(1); }

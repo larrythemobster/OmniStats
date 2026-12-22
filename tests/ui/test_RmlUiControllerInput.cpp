@@ -134,6 +134,44 @@ TEST_F(RmlUiControllerStateTest, SettingsToggleRetainsLiveCardsAndReleasesOverla
     }
 }
 
+TEST_F(RmlUiControllerStateTest, OverlayCardsFadeInOnlyWithMotionAndHideAtOnce) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<UiState>();
+    auto config = Config::Read();
+    config.ResetLayouts();
+    config.second_monitor_mode = false;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    controller.Update(config);
+    controller.Render();
+    auto* card = OverlayRoot(controller)->QuerySelector(".overlay-card[data-container='main_stack']");
+    ASSERT_NE(card, nullptr);
+    const auto show = [&](bool visible) {
+        state->SetOverlayVisible(visible);
+        controller.Update(config, false);
+        controller.Render();
+    };
+    for (bool motion : {true, false}) {
+        SCOPED_TRACE(motion);
+        RmlContext(controller)->ActivateTheme("motion", motion);
+        show(false);
+        ASSERT_FALSE(card->IsVisible());
+        show(true);
+        ASSERT_TRUE(card->IsVisible());
+        if (motion)
+            EXPECT_LT(card->GetComputedValues().opacity(), 1.f);
+        else
+            EXPECT_FLOAT_EQ(card->GetComputedValues().opacity(), 1.f);
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            controller.Render();
+            return card->GetComputedValues().opacity() == 1.f;
+        }));
+        show(false);
+        EXPECT_FALSE(card->IsVisible());
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, WindowMotionReleasesInputAndCancelsStaleDismissals) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
