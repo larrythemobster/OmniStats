@@ -358,7 +358,7 @@
                                 <div class="recap-section-title">By playlist</div>
                                 <div class="recap-mode-row" data-for="playlist : season_playlists">
                                     <div class="recap-mode-name">{{playlist.name}}</div>
-                                    <div class="recap-mode-track"><div class="recap-bar-fill season-progress" data-style-width="playlist.win_width"></div></div>
+                                    <div class="recap-mode-track season-progress"><div class="recap-bar-fill" data-style-width="playlist.win_width"></div></div>
                                     <div class="recap-mode-record">{{playlist.record}}</div>
                                     <div class="recap-mode-mmr season-playlist-mmr" data-class-tooltip-host="playlist.mmr_tooltip != ''">{{playlist.mmr}}<div class="tooltip-bubble align-right" data-if="playlist.mmr_tooltip != ''">{{playlist.mmr_tooltip}}</div></div>
                                 </div>
