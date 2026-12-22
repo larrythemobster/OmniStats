@@ -84,6 +84,9 @@ struct OverlayCardView {
 
     std::vector<Widget> widgets;
     bool visible = false;
+    // fading out with its last contents until leaveAtMs
+    bool leaving = false;
+    int64_t leaveAtMs = 0;
     bool multiple = false;
     Rml::String left = "0dp";
     Rml::String top = "0dp";

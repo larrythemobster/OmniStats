@@ -286,6 +286,14 @@ class RmlUiControllerStateTest : public ::testing::Test {
         controller.ShowToast(std::move(message));
         controller.m_notices.front().untilMs = 1;
     }
+    // Dismissed cards fade out before they stop being visible.
+    static bool WaitForHidden(RmlUiController& controller, const ConfigData& config, Rml::Element* element) {
+        return WaitForTestCondition([&] {
+            controller.Update(config, false);
+            controller.Render();
+            return !element->IsVisible(true) && !controller.ShouldRender();
+        });
+    }
     static bool Settle(RmlUiController& controller) {
         return WaitForTestCondition([&] {
             controller.Render();

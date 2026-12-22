@@ -128,14 +128,17 @@ TEST_F(RmlUiControllerStateTest, SettingsToggleRetainsLiveCardsAndReleasesOverla
         ASSERT_TRUE(roster);
         ASSERT_EQ(card, overlay->QuerySelector(".overlay-card[data-container='main_stack']"));
         ASSERT_EQ(session, overlay->QuerySelector("[data-card='session-view']"));
-        EXPECT_EQ(card->IsVisible(), open || visible);
+        if (open || visible)
+            EXPECT_TRUE(card->IsVisible());
+        else
+            EXPECT_TRUE(WaitForHidden(controller, config, card));
         EXPECT_EQ(card->IsClassSet("interactive"), open);
         EXPECT_EQ(card->GetAttribute<Rml::String>("data-action", ""), open ? "overlay-drag" : "");
         EXPECT_EQ(session->IsClassSet("floating-card-movable"), open);
     }
 }
 
-TEST_F(RmlUiControllerStateTest, OverlayCardsFadeInOnlyWithMotionAndHideAtOnce) {
+TEST_F(RmlUiControllerStateTest, OverlayCardsFadeBothWaysOnlyWithMotion) {
     WarpDevice warp;
     ASSERT_TRUE(warp.Create(1280, 900));
     auto state = std::make_shared<UiState>();
@@ -157,7 +160,7 @@ TEST_F(RmlUiControllerStateTest, OverlayCardsFadeInOnlyWithMotionAndHideAtOnce) 
         SCOPED_TRACE(motion);
         RmlContext(controller)->ActivateTheme("motion", motion);
         show(false);
-        ASSERT_FALSE(card->IsVisible());
+        ASSERT_TRUE(WaitForHidden(controller, config, card));
         show(true);
         ASSERT_TRUE(card->IsVisible());
         if (motion)
@@ -168,8 +171,22 @@ TEST_F(RmlUiControllerStateTest, OverlayCardsFadeInOnlyWithMotionAndHideAtOnce) 
             controller.Render();
             return card->GetComputedValues().opacity() == 1.f;
         }));
+        auto* roster = card->QuerySelector("[data-live-widget='live-roster']");
+        ASSERT_NE(roster, nullptr);
         show(false);
-        EXPECT_FALSE(card->IsVisible());
+        EXPECT_EQ(card->IsVisible(), motion);
+        if (!motion) continue;
+        EXPECT_TRUE(roster->IsVisible(true)) << "the card must not collapse while it fades";
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            controller.Render();
+            return card->GetComputedValues().opacity() < 0.8f;
+        }));
+        show(true);
+        ASSERT_TRUE(Settle(controller));
+        EXPECT_TRUE(card->IsVisible());
+        EXPECT_FLOAT_EQ(card->GetComputedValues().opacity(), 1.f);
+        show(false);
+        EXPECT_TRUE(WaitForHidden(controller, config, card));
     }
 }
 

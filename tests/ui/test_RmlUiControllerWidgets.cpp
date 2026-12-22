@@ -883,6 +883,7 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerHonorsItsOwnRuleInMainMenuAndMatches
         auto* streaks = OverlayRoot(controller)->QuerySelector("[data-live-widget='streaks']");
         ASSERT_NE(tracker, nullptr);
         ASSERT_NE(streaks, nullptr);
+        if (!visible) EXPECT_TRUE(WaitForHidden(controller, config, tracker));
         EXPECT_EQ(tracker->IsVisible(true), visible);
         EXPECT_EQ(streaks->IsVisible(true), tab);
     };
@@ -971,10 +972,8 @@ TEST_F(RmlUiControllerStateTest, OldLayoutPreservesDemoTrackerInMatchWithoutTabA
 
     // With hideDuringReplay enabled and inGoalReplay active, DemoTracker also hides.
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.inGoalReplay = true; });
-    controller.Update(config, false);
-    context->Update();
+    EXPECT_TRUE(WaitForHidden(controller, config, card));
     ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='demo_tracker']"), card);
-    EXPECT_FALSE(card->IsVisible());
 }
 
 TEST_F(RmlUiControllerStateTest, MatchSummaryPrefersPodiumStartTimestampForCurrentMatch) {

@@ -243,8 +243,17 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     };
 
     const size_t size = container.widgets.size();
+    if (!force && card.visible && card.widgets.size() == size && m_context && m_context->IsThemeActive("motion") &&
+        std::ranges::none_of(container.widgets, isVisible)) {
+        if (!card.leaving) {
+            card.leaving = true;
+            card.leaveAtMs = nowMs + 80;
+            return true;
+        }
+        if (nowMs < card.leaveAtMs) return false;
+    }
     card.widgets.resize(size);
-    bool changed = force;
+    bool changed = std::exchange(card.leaving, false) || force;
     size_t count = 0;
     size_t first = size;
     size_t previous = size;
@@ -372,7 +381,8 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     if (editMode) out << " overlay-edit";
     out << "' data-container='" << Escape(container.id) << "'";
     if (settingsOpen || editMode) out << " data-action='overlay-drag'";
-    if (!editMode) out << " data-class-overlay-concealed='!" << binding << ".visible'";
+    if (!editMode)
+        out << " data-class-overlay-concealed='!" << binding << ".visible' data-class-overlay-leaving='" << binding << ".leaving'";
     out << " style='left:" << card.left << (container.alignBottom ? ";bottom:0dp" : ";top:" + card.top) << ";width:" << card.width << ";'"
         << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'";
     if (!container.alignBottom) out << " data-style-top='" << binding << ".top'";
@@ -498,7 +508,10 @@ void RmlUiController::RefreshSessionView() {
 
     auto* slot = Root("session-slot");
     if (!slot) return;
-    if (m_sessionViewGraph != graph) {
+    // Hiding the graph view also resets it. Keep it on screen until the card has faded out.
+    const bool fading = !shown && slot->IsVisible() && m_context->IsThemeActive("motion");
+    if (fading && !m_sessionViewShown) return;
+    if (m_sessionViewGraph != graph && !fading) {
         SetElementRml(slot, RenderSessionView());
         m_sessionViewGraph = graph;
     }

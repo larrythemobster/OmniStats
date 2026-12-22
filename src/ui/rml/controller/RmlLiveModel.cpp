@@ -331,6 +331,7 @@ bool RmlLiveModel::BindOverlayCards(Rml::DataModelConstructor& constructor) {
     return card &&
            card.RegisterMember("widgets", &OverlayCardView::widgets) &&
            card.RegisterMember("visible", &OverlayCardView::visible) &&
+           card.RegisterMember("leaving", &OverlayCardView::leaving) &&
            card.RegisterMember("multiple", &OverlayCardView::multiple) &&
            card.RegisterMember("left", &OverlayCardView::left) &&
            card.RegisterMember("top", &OverlayCardView::top) &&

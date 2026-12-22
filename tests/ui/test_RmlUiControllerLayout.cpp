@@ -575,6 +575,7 @@ TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHidden
             state->SetOverlayVisible(visible);
             controller.Update(config, false);
             controller.Render();
+            if (!visible) ASSERT_TRUE(WaitForHidden(controller, config, card));
             ASSERT_EQ(OverlayRoot(controller), root);
             ASSERT_EQ(root->QuerySelector(cardSelector), card);
             EXPECT_EQ(card->QuerySelector(rosterSelector), roster);
@@ -645,8 +646,7 @@ TEST_F(RmlUiControllerStateTest, IdleOverlayLayoutRequestsNoWakeDeadlineAndDoesN
     controller.Update(config, false);
     EXPECT_EQ(controller.NextVisibilityWakeMs(), std::nullopt);
     ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), lobby);
-    controller.Render();
-    EXPECT_FALSE(lobby->IsVisible());
+    EXPECT_TRUE(WaitForHidden(controller, config, lobby));
     EXPECT_FALSE(controller.ShouldRender());
 }
 
@@ -733,10 +733,8 @@ TEST_F(RmlUiControllerStateTest, DragHoldClearsExpiredVisibilityDeadlineWithoutP
 
     // Ending the drag reconciles the deferred visibility change on the next Update().
     ClearOverlayDrag(controller);
-    controller.Update(config, false);
-    RmlContext(controller)->Update();
+    EXPECT_TRUE(WaitForHidden(controller, config, lobby));
     ASSERT_EQ(OverlayRoot(controller)->QuerySelector("[data-container='lobby_ranks']"), lobby);
-    EXPECT_FALSE(lobby->IsVisible());
 }
 
 namespace {

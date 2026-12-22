@@ -459,13 +459,19 @@ TEST_F(RmlUiControllerStateTest, SessionHotkeyToFirstFrame) {
             ASSERT_NE(card(), nullptr);
             EXPECT_TRUE(card()->IsVisible(true));
             EXPECT_GT(card()->GetOffsetHeight(), 0.f);
-            EXPECT_FLOAT_EQ(card()->GetComputedValues().opacity(), 1.f);
+            if (motion)
+                EXPECT_LT(card()->GetComputedValues().opacity(), 1.f);
+            else
+                EXPECT_FLOAT_EQ(card()->GetComputedValues().opacity(), 1.f);
             EXPECT_NE(card()->GetInnerRML().find("Record"), std::string::npos);
             if (i == 0 && motion) CaptureKickoffView(warp, controller, "f8-open.png");
             const auto hideStart = std::chrono::steady_clock::now();
             ASSERT_NO_FATAL_FAILURE(toggle(InputManager::HotKeySession));
             close[i] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - hideStart).count();
-            EXPECT_FALSE(card()->IsVisible(true));
+            if (motion)
+                EXPECT_TRUE(WaitForHidden(controller, config, card()));
+            else
+                EXPECT_FALSE(card()->IsVisible(true));
             EXPECT_FALSE(controller.WantsInteraction());
         }
         if (TimingRequested())
@@ -474,10 +480,15 @@ TEST_F(RmlUiControllerStateTest, SessionHotkeyToFirstFrame) {
         ASSERT_NO_FATAL_FAILURE(toggle(InputManager::HotKeyExpand));
         EXPECT_NE(card()->QuerySelector(".graph-plot"), nullptr);
         ASSERT_NO_FATAL_FAILURE(toggle(InputManager::HotKeySession));
+        EXPECT_EQ(card()->QuerySelector(".graph-plot") != nullptr, motion) << "the graph stays until the card has faded";
+        ASSERT_TRUE(WaitForHidden(controller, config, card()));
+        controller.Update(config, false);
+        EXPECT_EQ(card()->QuerySelector(".graph-plot"), nullptr);
         ASSERT_NO_FATAL_FAILURE(toggle(InputManager::HotKeySession));
         EXPECT_TRUE(card()->IsVisible(true));
         EXPECT_EQ(card()->QuerySelector(".graph-plot"), nullptr);
         ASSERT_NO_FATAL_FAILURE(toggle(InputManager::HotKeySession));
+        ASSERT_TRUE(WaitForHidden(controller, config, card()));
         ASSERT_EQ(root->QuerySelector("[data-retained]"), roster);
         EXPECT_TRUE(roster->IsVisible(true));
         EXPECT_FALSE(controller.ShouldRender());
