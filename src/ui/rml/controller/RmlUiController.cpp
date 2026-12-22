@@ -465,6 +465,7 @@ void RmlUiController::Render() {
     }
     m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
+    if (FitPreviousGames()) m_context->Update();
     m_layoutMotion.Prune();
     m_controlMotion.Advance();
     bool updateMotion = std::exchange(m_graphUpgradeLayoutDirty, false);
@@ -750,8 +751,7 @@ void RmlUiController::SnapshotState() {
     const bool projectionChanged = graph != m_snap.sessionGraph;
     database::ReadSnapshot<std::vector<SessionMatchSummary>> recent;
     if (m_dbManager) {
-        const int limit = std::clamp(m_config.previous_games_limit, 10, kPreviousGamesMaxLimit);
-        recent = m_dbManager->RecentHistory(RecentMatchesKey::View{account, limit});
+        recent = m_dbManager->RecentHistory(RecentMatchesKey::View{account, kPreviousGamesMaxLimit});
     }
     if (accountChanged || recent.revision != m_snap.recentMatchesRevision) {
         m_snap.recentMatchesRevision = recent.revision;
@@ -1159,7 +1159,7 @@ void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStruct
     if (allowStructural) {
         const bool rankChanged = m_liveModel.RefreshRankWidgets(m_snap, m_config, m_state->ui.rosterMmrCategory,
                                                                 m_state->ui.rankProgressMmrCategory, m_sessionExpired, UiMotion::Full(m_context));
-        const bool previousGamesChanged = m_liveModel.RefreshPreviousGames(m_snap, m_config.previous_games_limit, m_lastHistoryVersion);
+        const bool previousGamesChanged = m_liveModel.RefreshPreviousGames(m_snap, std::max(m_config.previous_games_limit, m_previousGamesFit), m_lastHistoryVersion);
         const bool streaksChanged = m_liveModel.RefreshStreaksStats(m_snap, m_config.show_longest_loss_streak);
         if (rankChanged || previousGamesChanged || streaksChanged) m_renderDirty = true;
     }
@@ -1396,6 +1396,38 @@ void RmlUiController::RefreshTournaments(bool force) {
             }
         }
     }
+}
+
+bool RmlUiController::FitPreviousGames() {
+    if (m_state && m_state->ui.dashboardLayoutEditMode) return false;
+    auto* content = m_config.second_monitor_mode ? Root("dashboard-content") : nullptr;
+    auto* list = content ? content->QuerySelector(".previous-games-list") : nullptr;
+    auto* column = list && list->IsVisible(true) ? list->Closest(".dashboard-column") : nullptr;
+    int fit = 0;
+    Rml::ElementList rows;
+    if (column) list->QuerySelectorAll(rows, ".match-data");
+    if (rows.size() > 1) {
+        const auto bottom = [](Rml::Element* element) { return element->GetAbsoluteTop() + element->GetOffsetHeight(); };
+        auto* columns = column->GetParentNode();
+        float target = content->GetAbsoluteTop() + content->GetClientHeight() - content->GetBox().GetEdge(Rml::BoxArea::Padding, Rml::BoxEdge::Bottom) - content->GetScrollTop();
+        for (auto* below = columns->GetNextSibling(); below; below = below->GetNextSibling())
+            target -= below->GetOffsetHeight();
+        bool stacked = false;
+        for (int i = 0; i < columns->GetNumChildren(); ++i) {
+            auto* other = columns->GetChild(i);
+            stacked |= std::abs(other->GetAbsoluteTop() - column->GetAbsoluteTop()) > 1.f;
+            if (other != column) target = std::max(target, bottom(other));
+        }
+        const float pitch = rows[1]->GetAbsoluteTop() - rows[0]->GetAbsoluteTop();
+        if (!stacked && pitch > 0.f) {
+            fit = static_cast<int>(rows.size()) + static_cast<int>(std::floor((target - bottom(column)) / pitch));
+            fit = std::clamp(fit, 0, std::min(kPreviousGamesMaxLimit, static_cast<int>(m_snap.recentSavedMatches.size())));
+        }
+    }
+    m_previousGamesFit = fit;
+    const bool changed = m_liveModel.RefreshPreviousGames(m_snap, std::max(m_config.previous_games_limit, fit), m_lastHistoryVersion);
+    m_pointerReplayPending |= changed;
+    return changed;
 }
 
 void RmlUiController::RebuildToast() {

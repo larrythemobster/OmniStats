@@ -430,7 +430,7 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
     out << SectionStart("Card details");
     if (!previous || !streaks || !breakdown)
         out << "<div class='setting-help section-help'>Turn on a card in Cards &amp; layout to change its options here.</div>";
-    out << SelectRow("previous_games_limit", "Previous games to show", "", gameCounts, std::to_string(config.previous_games_limit), !previous)
+    out << SelectRow("previous_games_limit", "Previous games to show", "The dashboard shows more when there is room.", gameCounts, std::to_string(config.previous_games_limit), !previous)
         << ToggleControl("show_longest_loss_streak", "Show longest loss streak", "", config.show_longest_loss_streak, !streaks)
         << ToggleControl("show_gamemode_record_1v1", "1v1 breakdown", "", config.show_gamemode_record_1v1, !breakdown)
         << ToggleControl("show_gamemode_record_2v2", "2v2 breakdown", "", config.show_gamemode_record_2v2, !breakdown)

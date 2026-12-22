@@ -135,7 +135,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
     controller.Update(config);
     auto& recent = db->RecentMatchesModel();
-    EXPECT_EQ(recent.ObservedKey(), RecentMatchesKey({"Steam|A", 10 + kPreviousGamesMaxLimit}));
+    EXPECT_EQ(recent.ObservedKey(), RecentMatchesKey({"Steam|A", 2 * kPreviousGamesMaxLimit}));
     auto* context = RmlContext(controller);
     const auto widget = [&] { return DashboardRoot(controller)->QuerySelector("[data-live-widget='previous-games']"); };
     context->Update();
@@ -285,6 +285,50 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     ASSERT_EQ(widget(), before);
     ASSERT_EQ(title(), header);
     EXPECT_EQ(DirectText(header->QuerySelector(".label")), "last 20 games");
+}
+
+TEST_F(RmlUiControllerStateTest, PreviousGamesFillsTheDashboardColumn) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 1500)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|A");
+    for (int i = 0; i < 60; ++i) {
+        auto match = SavedWidgetMatch(true);
+        match.matchGuid = "fill-" + std::to_string(i);
+        match.endedAtUnixMs += i * 600'000LL;
+        db->SaveMatch(match);
+    }
+    auto config = HistoryWidgetsConfig();
+    config.previous_games_limit = 10;
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1500, 1.0f));
+    controller.Update(config);
+    const auto rows = [&] {
+        controller.Update(config, false);
+        controller.Render();
+        Rml::ElementList found;
+        DashboardRoot(controller)->QuerySelectorAll(found, "[data-live-widget='previous-games'] .match-data");
+        return found;
+    };
+    ASSERT_TRUE(WaitForTestCondition([&] { return rows().size() > 10; }));
+    const auto tall = rows();
+    EXPECT_EQ(rows().size(), tall.size()) << "the row count must settle";
+    auto* content = DashboardRoot(controller)->QuerySelector(".dashboard-content");
+    auto* column = tall.front()->Closest(".dashboard-column");
+    EXPECT_LE(content->GetScrollHeight(), content->GetClientHeight() + 1.f);
+    const float left = content->GetAbsoluteTop() + content->GetClientHeight() - column->GetAbsoluteTop() - column->GetOffsetHeight();
+    if (tall.size() < static_cast<size_t>(kPreviousGamesMaxLimit)) {
+        EXPECT_LT(left, 2 * tall.front()->GetOffsetHeight());
+    }
+    controller.Resize(1200, 420, 1.0f);
+    column = rows().front()->Closest(".dashboard-column");
+    auto* other = column->GetNextSibling();
+    ASSERT_NE(other, nullptr);
+    EXPECT_LE(column->GetOffsetHeight(), other->GetOffsetHeight() + 1.f) << "extra rows must not add scrolling";
+    controller.Resize(700, 1500, 1.0f);
+    EXPECT_EQ(rows().size(), 10u) << "stacked columns have no gap to fill";
 }
 
 TEST_F(RmlUiControllerStateTest, StreaksStatsShowsChangedAccountStatsWithoutReplacingTheWidget) {

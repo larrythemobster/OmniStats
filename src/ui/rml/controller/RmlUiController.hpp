@@ -274,6 +274,7 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t SettingsHash(bool refreshRoster);
     void RebuildSettings(std::optional<uint64_t> settingsHash = {});
     void RebuildToast();
+    bool FitPreviousGames();
 
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
     std::string RenderLiveMatchStats();
@@ -597,6 +598,8 @@ class RmlUiController final : public Rml::EventListener {
     static std::string ToastRml(const Notice& notice);
     std::vector<Notice> m_notices;
     bool m_noticeReflow = false;
+    // rows that fill the dashboard column
+    int m_previousGamesFit = 0;
     uint64_t m_tournamentVersion = 0;
     int64_t m_tournamentMinute = -1;
     Tournaments::ReminderTracker m_tournamentReminder;
