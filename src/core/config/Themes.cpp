@@ -85,6 +85,8 @@ namespace Themes {
             !same(config.themeLoss, {1, 0.0121f, 0.0121f, 1}) || !same(config.themeDim, white)) return false;
         const ConfigData defaults;
         config.themeDim = defaults.themeDim;
+        config.themeWin = defaults.themeWin;
+        config.themeLoss = defaults.themeLoss;
         return true;
     }
     void LinkColor(Palette& colors, std::string_view key) {

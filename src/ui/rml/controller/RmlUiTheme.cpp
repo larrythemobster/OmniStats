@@ -576,8 +576,8 @@ void RmlUiController::UpdateThemeProperties() {
         return CssColor(AccentOn(MixThemeColor(color, Themes::ReadableText(plotBg), tint), plotBg));
     };
     const auto chartLine = chartColor(config.themeGraphLine, 1.25f, 0.32f);
-    const auto chartWin = chartColor(config.themeWin, 1.5f, 0.13f);
-    const auto chartLoss = chartColor(config.themeLoss, 1.f, 0.45f);
+    const auto chartWin = chartColor(config.themeWin, 1.f, 0.13f);
+    const auto chartLoss = chartColor(config.themeLoss, 1.f, 0.13f);
     rule(".review-axis", "background-color", line);
     rule(".review-curve", "color", chartLine);
     rule(".review-axis, .review-tick, .review-table-head, .review-no-ratings", "color", muted);
