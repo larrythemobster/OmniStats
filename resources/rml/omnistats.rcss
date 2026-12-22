@@ -133,7 +133,7 @@ div.value { display: block; }
     min-height: 36dp;
     padding: 4dp 5dp;
     border: 1dp #2a2a2a;
-    border-radius: 5dp;
+    border-radius: 6dp;
     background-color: #13131380;
     text-align: center;
 }
@@ -361,7 +361,8 @@ div.value { display: block; }
 .overlay-card .match-stat-header .metric-label { font-weight: 700; }
 .overlay-card .match-group .metric-row { gap: 3dp; }
 .overlay-card .match-group .match-stat-header { border-bottom-color: #444444; }
-.overlay-card .mini-metric { min-height: 32dp; padding: 1dp; border: 0; background-color: transparent; }
+.overlay-card .metric-pair { margin-bottom: 3dp; }
+.overlay-card .mini-metric { min-height: 32dp; padding: 1dp; }
 .overlay-card .mini-metric .value { font-size: 13dp; }
 .overlay-card .gamemode-breakdown .value, .overlay-card .gamemode-breakdown .label { font-size: 12dp; }
 .overlay-card.interactive { pointer-events: auto; cursor: move; }
@@ -1460,7 +1461,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .rank-progress-card-head .value { font-size: 13dp; }
 .dashboard-widget .rank-progress { margin-bottom: 0; }
 .dashboard-widget .graph-header { margin-bottom: 2dp; min-height: 18dp; }
-.dashboard-widget .mini-metric { flex-direction: row; gap: 8dp; min-height: 26dp; padding: 2dp 4dp; border-radius: 6dp; }
+.dashboard-widget .mini-metric { flex-direction: row; gap: 8dp; min-height: 26dp; padding: 2dp 4dp; }
 .dashboard-widget .mini-metric .label { margin-bottom: 0; }
 
 /* The scoreboard keeps the rating at the right edge even when the player's details wrap. */
