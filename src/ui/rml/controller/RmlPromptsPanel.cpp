@@ -174,15 +174,6 @@ void RmlUiController::RebuildPromptRoot() {
     SetPromptRml(html + "</div></div>");
 }
 
-namespace {
-    std::string GroupThousands(int value) {
-        std::string digits = std::to_string(value);
-        for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3)
-            digits.insert(static_cast<size_t>(i), ",");
-        return digits;
-    }
-}
-
 bool RmlUiController::DejaVuPromptReady() const {
     if (m_dejaVuPrompt || !m_dbManager || !m_config.onboarding_completed ||
         !Config::HasCurrentConsent(m_config) || m_onboarding.IsVisible()) return false;

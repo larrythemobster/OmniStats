@@ -114,6 +114,7 @@ namespace RmlUiDetail {
     // never markup.
     std::string Escape(std::string_view text);
     std::string FormatNumber(float value, int precision = 0);
+    std::string GroupThousands(int value);
     std::string FormatRecord(int wins, int losses);
     std::string FormatClock(int64_t unixSeconds);
     std::string ToggleSwitch(std::string_view key, bool checked, bool disabled = false);

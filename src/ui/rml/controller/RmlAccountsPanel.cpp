@@ -73,7 +73,7 @@ void RmlUiController::RefreshAccountRow(const std::string& primaryId) {
         ShowToast("Rank refresh already in progress.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::CoolingDown:
-        ShowToast("Refreshed recently; try again in a minute.", Toast::Info);
+        ShowToast("Refreshed recently. Try again in a minute.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::ProviderUnavailable:
         ShowToast("Connect live ranks in Settings > Accounts to refresh ranks.", Toast::Info);
@@ -104,7 +104,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
             if (count > 0) {
                 ShowToast("Queued refresh for " + std::to_string(count) + (count == 1 ? " account." : " accounts."), Toast::Info);
             } else {
-                ShowToast("Refreshed recently; try again in a minute.", Toast::Info);
+                ShowToast("Refreshed recently. Try again in a minute.", Toast::Info);
             }
             RefreshAccounts(true);
         }
@@ -144,10 +144,10 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
             }
             HideAccounts();
             m_deferredSelectRebuild = true;
-            ShowToast("Viewing graph: " + TrackedAccounts::DisplayLabel(account->record));
+            ShowToast("Showing the graph for " + TrackedAccounts::DisplayLabel(account->record) + ".", Toast::Info);
         } else {
             SelectIdentity(selectedId);
-            ShowToast("Active account: " + TrackedAccounts::DisplayLabel(account->record));
+            ShowToast(TrackedAccounts::DisplayLabel(account->record) + " is now your active account.");
         }
         return true;
     } else if (action == "accounts-column-set") {

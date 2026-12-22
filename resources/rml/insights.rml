@@ -280,7 +280,7 @@
                 </div>
                 <div class="callout" data-if="tilt_message != ''">{{tilt_message}}</div>
                 <div class="callout" data-if="gap_callout != ''">{{gap_callout}}</div>
-                <div class="label trends-summary" data-if="trend_sections.size > 0">Wider 95% Wilson confidence intervals mean less precise rates.</div>
+                <div class="label trends-summary" data-if="trend_sections.size > 0">The range beside each win rate shows how certain it is. Wider means less certain.</div>
                 <div class="trend-section" data-for="section : trend_sections">
                     <div class="stat-section-title">{{section.title}}</div>
                     <div class="card-subtitle trend-section-subtitle tooltip-host" data-if="section.subtitle != ''">

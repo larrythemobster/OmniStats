@@ -348,6 +348,7 @@ div.value { display: block; }
 .overlay-card .match-time { flex-basis: 25%; padding-right: 2dp; }
 .overlay-card .match-mode { padding-left: 2dp; }
 .overlay-card .previous-games-footer { min-height: 23dp; margin-top: 4dp; padding: 4dp 2dp 0; }
+.overlay-card .previous-games-footer .dim { display: none; }
 .overlay-card .previous-games-header { min-height: 20dp; margin-bottom: 4dp; }
 .overlay-card .previous-games-view-all { display: none; }
 .overlay-card.interactive .previous-games-view-all { display: inline-block; }

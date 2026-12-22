@@ -307,7 +307,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_config = Config::Read();
         RebuildVisibleUi(true, true);
         ControlMotion::ResetControls(Root("settings-root"));
-        ShowToast("Page preferences restored.");
+        ShowToast("Restored this page's default settings.");
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
         RebuildSettings();
@@ -646,7 +646,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             const bool ok = SupportBundle::CreateSupportBundle(bundlePath, error, m_remoteConfig.get());
             return [this, ok, bundlePath = std::move(bundlePath), error = std::move(error)] {
                 if (!ok) {
-                    ShowToast("Failed to create support bundle: " + (error.empty() ? "unknown error" : error), Toast::Error);
+                    ShowToast("Couldn't create the support bundle: " + (error.empty() ? "unknown error" : error), Toast::Error);
                     return;
                 }
                 ShowToast("Saved support bundle to Desktop.");
@@ -691,7 +691,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "streaming-rotate-key") {
         const auto token = Streaming::GenerateToken();
         if (token.empty()) {
-            ShowToast("Could not generate a streaming key.", Toast::Error);
+            ShowToast("Couldn't generate a streaming key.", Toast::Error);
             return;
         }
         Config::Update([&](ConfigData& c) { c.streaming_token = token; });

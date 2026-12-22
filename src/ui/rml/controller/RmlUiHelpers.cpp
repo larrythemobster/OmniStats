@@ -542,6 +542,13 @@ namespace RmlUiDetail {
         return out.str();
     }
 
+    std::string GroupThousands(int value) {
+        std::string digits = std::to_string(value);
+        for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3)
+            digits.insert(static_cast<size_t>(i), ",");
+        return digits;
+    }
+
     std::string FormatRecord(int wins, int losses) {
         return std::to_string(wins) + "-" + std::to_string(losses);
     }

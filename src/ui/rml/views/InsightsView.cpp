@@ -468,7 +468,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
             const int games = it->wins + it->losses;
             m_seasonPrevious.push_back({it->season.season, "Season " + std::to_string(it->season.season),
                                         ShortDate(it->season.startsAt) + " - " + ShortDate(it->season.endsAt),
-                                        std::to_string(games), Percent(static_cast<float>(it->winRate)),
+                                        std::to_string(games), games ? Percent(static_cast<float>(it->winRate)) : "-",
                                         it->peakMmr > 0 ? it->peakRank : "",
                                         it->peakMmr > 0 && !it->peakRank.empty() ? CssColor(Format::RankColor(it->peakRank)) : "",
                                         it->peakMmr > 0 ? (it->peakRank.empty() ? "" : " · ") + std::to_string(it->peakMmr) : "-"});
@@ -811,7 +811,7 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
             row.tone = 0;
         }
         if (analyticsTrends.lateRegulationWinners)
-            clutch.rows.push_back({"Winners in the final 30s", std::to_string(analyticsTrends.lateRegulationWinners), "total"});
+            clutch.rows.push_back({"Winning goals in the final 30s", std::to_string(analyticsTrends.lateRegulationWinners), "total"});
         sections.push_back(std::move(clutch));
     }
 
@@ -1140,7 +1140,7 @@ void InsightsView::RebuildTrends() {
     if (report.games > 0)
         m_subtitle = std::format("{} game{} over {} sitting{} · {} won overall", report.games, report.games == 1 ? "" : "s",
                                  report.sessions, report.sessions == 1 ? "" : "s", Percent(report.WinRate()));
-    m_trendsSummary = report.games > 0 ? "Applies from Lobby strength onward." : "";
+    m_trendsSummary = report.games > 0 ? "Filters Lobby strength and the sections below it." : "";
     m_trendsEmpty = !m_hasAccount      ? "Play a match so OmniStats can identify your account."
                     : !m_historyLoaded ? "Loading your match history..."
                                        : "No saved matches yet. Trends show up once you have played a few games.";

@@ -478,7 +478,7 @@ void RmlUiController::ExportRecapPng() {
     const std::wstring path = RmlCapture::NewPicturePath(L"OmniStats-recap");
     std::string error;
     if (!RecapExport::Save(*m_context, m_renderInterface, *m_insights.Document(), m_d3dContext, path, error)) {
-        ShowToast("Could not save the recap: " + error, Toast::Error);
+        ShowToast("Couldn't save the recap: " + error, Toast::Error);
         return;
     }
     m_controlMotion.Confirm(m_insights.Document()->QuerySelector("[data-action='recap-export']"));

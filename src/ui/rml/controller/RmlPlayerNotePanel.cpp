@@ -194,7 +194,7 @@ bool RmlUiController::HandlePlayerNoteAction(const std::string& action, Rml::Ele
                     ShowHistory(id);
                 }
             } catch (const std::exception&) {
-                m_playerNote.model.ShowStatus("Could not open this match.", true);
+                m_playerNote.model.ShowStatus("Couldn't open this match.", true);
             }
         }
         m_renderDirty = true;

@@ -340,7 +340,7 @@ void PlayerNoteView::ApplyTagResult(uint64_t requestId, bool ok, const std::stri
         Dirty("tag_value");
         m_tagStatus = "Tag updated.";
     } else {
-        m_tagStatus = error.empty() ? "Could not update tag." : error;
+        m_tagStatus = error.empty() ? "Couldn't update tag." : error;
     }
     m_tagStatusError = !ok;
     m_tagCanAdd = m_available && m_tags.size() < PlayerNotes::kMaxTagsPerPlayer;

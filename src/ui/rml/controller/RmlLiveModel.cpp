@@ -159,7 +159,7 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
     v.session_saves = std::to_string(session.saves);
     v.session_assists = std::to_string(session.assists);
     v.session_demos = std::to_string(session.demos);
-    v.session_boost = std::to_string(CalculateSessionBoostPickedUp(session, match, snapshot.matchFinalized));
+    v.session_boost = RmlUiDetail::GroupThousands(CalculateSessionBoostPickedUp(session, match, snapshot.matchFinalized));
     v.session_goal_participation = session.teamGoals > 0 ? RmlUiDetail::FormatNumber(gp, 0) + "%" : "--";
     if (session.rating && !session.rating->ranked.value) {
         v.session_mmr = "--";
