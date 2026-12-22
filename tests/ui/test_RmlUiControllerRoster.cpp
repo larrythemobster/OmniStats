@@ -292,11 +292,17 @@ TEST_F(RmlUiControllerStateTest, DashboardKeepsRatingsAlignedBesidePlayerHistory
     EXPECT_LE(name->GetAbsoluteLeft() + name->GetOffsetWidth(), records->GetAbsoluteLeft());
     EXPECT_LT(records->GetAbsoluteLeft() + records->GetOffsetWidth(), rating->GetAbsoluteLeft());
     EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), myRating->GetAbsoluteLeft() + myRating->GetOffsetWidth(), 1.0f);
+    const auto encounters = Elements(mate, ".encounter");
+    ASSERT_EQ(encounters.size(), 2u);
     const auto counts = Elements(mate, ".player-count");
     ASSERT_EQ(counts.size(), 2u);
     EXPECT_EQ(DirectText(counts[0]), "159 matches");
     EXPECT_EQ(DirectText(counts[1]), "4260 wins");
-    for (auto* field : Elements(mate, ".player-name-text, .player-count, .encounter")) {
+    auto* countLine = mate->QuerySelector(".player-counts");
+    ASSERT_NE(countLine, nullptr);
+    EXPECT_GE(counts[1]->GetAbsoluteTop(), countLine->GetAbsoluteTop() + countLine->GetOffsetHeight());
+    EXPECT_FLOAT_EQ(mate->GetOffsetHeight(), self->GetOffsetHeight());
+    for (auto* field : {name, counts[0], encounters[0], encounters[1]}) {
         EXPECT_TRUE(field->IsVisible(true));
         EXPECT_LE(field->GetAbsoluteLeft() + field->GetOffsetWidth(), rating->GetAbsoluteLeft() + 1.0f);
         EXPECT_LE(field->GetAbsoluteTop() + field->GetOffsetHeight(), mate->GetAbsoluteTop() + mate->GetOffsetHeight() + 1.0f);

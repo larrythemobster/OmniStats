@@ -61,8 +61,9 @@ namespace {
         R"(<span class='tooltip-bubble note-preview' data-if='scout.has_preview'>{{scout.preview}}</span></span>)";
 
     constexpr auto kPlayerStatsRml =
-        R"(<span class='chip player-count' data-if="player.match_count != ''">{{player.match_count}}</span><span class='chip player-count' data-if="player.wins != ''">{{player.wins}}</span>)"
-        R"(<span data-for='tag : player.tags' data-attr-class="'chip chip-tag'">{{tag.text}}</span>)";
+        R"(<span data-for='tag : player.tags' data-attr-class="'chip chip-tag'">{{tag.text}}</span>)"
+        R"(<div class='player-counts' data-if="player.match_count != '' || player.wins != ''"><span class='chip player-count' data-if="player.match_count != ''">{{player.match_count}}</span>)"
+        R"(<span class='chip player-count' data-if="player.wins != ''">{{player.wins}}</span></div>)";
 
     constexpr auto kEncountersRml =
         R"(<div class='label encounter encounter-with tooltip-host' data-if="player.with_record != ''">{{player.with_record}}<span class='tooltip-bubble align-right'>{{player.with_tip}}</span></div>)"

@@ -330,6 +330,8 @@ div.value { display: block; }
 .overlay-card .chip-mmr.named-rank { flex-basis: 47%; font-size: 12dp; white-space: normal; overflow-wrap: break-word; }
 .overlay-card .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 7dp; row-gap: 2dp; }
 .player-meta .platform { font-size: 11dp; white-space: nowrap; }
+/* One line tall, so a win count that wraps is clipped instead of making the row taller. */
+.player-counts { display: flex; flex-wrap: wrap; flex: 1 1 6.5em; min-width: 0; max-height: 1.35em; column-gap: 8dp; overflow: hidden; font-size: 11dp; }
 .overlay-card .player-count { padding: 0; border: 0; background-color: transparent; font-size: 11dp; font-weight: 400; }
 .overlay-card .player-meta .label { font-size: 11dp; white-space: nowrap; }
 .overlay-card .lobby-rank-row .player-name, .overlay-card .lobby-rank-row .player-name .label { font-size: 12dp; }
@@ -1482,6 +1484,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .team-block .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 20dp; white-space: nowrap; }
 .dashboard-widget .player-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8dp; row-gap: 2dp; }
 .dashboard-widget .player-meta .label { font-size: 12dp; }
+.dashboard-widget .player-counts { font-size: 12dp; }
 .dashboard-widget .player-meta .player-count { padding: 0; border: 0; background-color: transparent; font-size: 12dp; font-weight: 400; }
 .dashboard-widget .player-meta .roster-tier { font-weight: 600; }
 .dashboard-widget .player-meta .note-badge, .dashboard-widget .player-meta .note-add { font-size: 11dp; }
@@ -1503,7 +1506,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     .dashboard-widget .team-block .chip-mmr { font-size: 17dp; flex-basis: 2.6em; }
     .dashboard-widget .player-records { margin: 0 4dp; }
     .dashboard-widget .player-records .encounter { font-size: 11dp; }
-    .dashboard-widget .player-meta .player-count { font-size: 11dp; }
+    .dashboard-widget .player-counts, .dashboard-widget .player-meta .player-count { font-size: 11dp; }
 }
 
 @media (max-width: 850dp) {
