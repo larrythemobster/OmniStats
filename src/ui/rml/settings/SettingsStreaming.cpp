@@ -37,7 +37,7 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
 
     const auto designButton = Button("settings-group:obs-design", designOpen ? "Hide options" : "Source options", "ghost");
     if (!c.streaming_enabled) {
-        out << ActionRow("Widget, layout and colours", "Set up your source without starting the server.", designButton);
+        out << ActionRow("Widget, layout and colors", "Set up your source without starting the server.", designButton);
     }
     out << SectionEnd();
     if (!c.streaming_enabled && !designOpen) return out.str();
@@ -80,7 +80,7 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
                                  "<button class='ghost' data-action='streaming-copy-lan' data-address='" + Escape(address) + "'>Copy URL</button>");
             }
         }
-        out << ActionRow("Layout, text and colours", "Copy a new URL after changing the layout, colours or visible stats.", designButton);
+        out << ActionRow("Layout, text and colors", "Copy a new URL after changing the layout, colors or visible stats.", designButton);
     }
     out << SectionEnd();
     if (!designOpen) return out.str();
@@ -103,8 +103,8 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
         out << ActionRow("Widget style", "Pro adds Minimal, Neon and Broadcast styles and removes the omnistats.org mark.",
                          Button("pro-open-pricing", "See plans", "ghost"));
     }
-    out << SectionEnd() << SectionStart("Source colours")
-        << "<div class='setting-help'>Colours follow your theme unless you choose an override. Overrides apply only to new URLs.</div>";
+    out << SectionEnd() << SectionStart("Source colors")
+        << "<div class='setting-help'>Colors follow your theme unless you choose an override. Overrides apply only to new URLs.</div>";
     bool hasOverrides = false;
     for (const auto& color : Streaming::ColorOverrides()) {
         const auto& value = c.*color.value;
@@ -114,11 +114,11 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
         const std::string key = color.key;
         out << ActionRow(color.label, custom ? value : "Follow theme",
                          "<button class='color-dot color-dot-button' style='background-color:" + swatch +
-                             "' data-action='streaming-color:" + key + "' aria-label='Choose " + Escape(color.label) + " colour'></button>" +
+                             "' data-action='streaming-color:" + key + "' aria-label='Choose " + Escape(color.label) + " color'></button>" +
                              (custom ? Button("streaming-color-reset:" + key, "Use theme", "ghost compact") : "") +
                              Button("streaming-color:" + key, "Choose", "ghost compact"));
     }
-    if (hasOverrides) out << Button("streaming-colors-reset", "Reset all source colours", "ghost");
+    if (hasOverrides) out << Button("streaming-colors-reset", "Reset all source colors", "ghost");
     out << SectionEnd() << "</div>";
     return out.str();
 }
