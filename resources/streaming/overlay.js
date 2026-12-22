@@ -28,8 +28,8 @@ function selectedFields(items,options){const fields=options.fields==null?null:op
 function lobbyRoster(players,options){
  const roster=node("div","stream-roster"+(options.layout==="horizontal"?" roster-horizontal":""));
  for(const [team,label] of [[0,"BLUE"],[1,"ORANGE"]]){
-  const group=node("div","roster-team");
-  group.append(append(node("div","roster-heading"),node("span","team-line "+(team===0?"blue":"orange")),node("strong","",label)));
+  const group=node("div","roster-team "+(team===0?"blue":"orange"));
+  group.append(append(node("div","roster-heading"),node("span","team-line"),node("strong","",label)));
   const sorted=players.filter(p=>p.team===team).sort((a,b)=>(b.mmr??0)-(a.mmr??0)||String(a.name||"").localeCompare(String(b.name||"")));
   if(!sorted.length)group.append(empty("Waiting for players"));
   sorted.forEach((p,i)=>{
