@@ -2573,7 +2573,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .accounts-cell-updated { display: block; flex: 0 1 64dp; min-width: 56dp; text-align: right; }
 .accounts-cell-status { display: block; flex: 0 1 96dp; min-width: 80dp; padding-left: 6dp; text-align: center; box-sizing: border-box; }
 .accounts-status-badge { font-size: 10dp; padding: 2dp 6dp; border-radius: 3dp; font-weight: 600; }
-.status-updated { color: #9da6b3; }
+.status-updated { visibility: hidden; }
 .status-stale { color: #e5b94c; background-color: #e5b94c1a; }
 .status-failed { color: #ff5a5a; background-color: #ff5a5a1a; }
 .status-warning { color: #e5b94c; background-color: #e5b94c1a; }
