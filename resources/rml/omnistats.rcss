@@ -1325,7 +1325,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-band.top { border-top-left-radius: 5dp; border-top-right-radius: 5dp; }
 .graph-band.bottom { border-bottom-left-radius: 5dp; border-bottom-right-radius: 5dp; }
 .graph-wrap.numbered .graph-band.bottom { border-radius: 0; }
-.graph-band-label, .graph-band-short, .graph-rank-label { display: block; position: absolute; bottom: 2dp; font-size: 12dp; height: 14dp; line-height: 14dp; white-space: nowrap; pointer-events: none; }
+.graph-band-label, .graph-band-short, .graph-rank-label { display: block; position: absolute; bottom: 2dp; font-size: 12dp; height: 14dp; line-height: 14dp; white-space: nowrap; z-index: 4; pointer-events: none; }
 .graph-band-label, .graph-band-short { left: 6dp; font-weight: 600; }
 .graph-band-short, .short-ranks .graph-band-label { visibility: hidden; }
 .short-ranks .graph-band-short { visibility: visible; }
@@ -1369,6 +1369,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 /* Division boundaries sit behind the MMR line. The 9dp host gives the hover
    tooltip a usable target around the 1dp rule. */
 .graph-rank-line, .graph-rank-line.tooltip-host { position: absolute; height: 9dp; margin-top: -4dp; z-index: 1; }
+.graph-rank-line.tooltip-host:hover { z-index: 5; }
 .graph-rank-rule { position: absolute; left: 0; right: 0; top: 4dp; height: 1dp; opacity: 0.45; }
 .graph-rank-line.tier-start .graph-rank-rule { opacity: 0.8; }
 .graph-rank-line .tooltip-bubble { left: 6%; right: auto; width: 80%; min-width: 0; margin-left: 0; max-width: 250dp; white-space: normal; line-height: 1.35; }
