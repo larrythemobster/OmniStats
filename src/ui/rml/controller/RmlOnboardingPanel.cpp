@@ -73,9 +73,11 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
             m_config.onboarding_layout_chosen = true;
         }
         m_onboarding.model.SetStep(m_onboarding.model.Step() + 1);
+        m_wizardDirection = 1;
         RefreshOnboarding();
     } else if (action == "onboarding-back") {
         m_onboarding.model.SetStep(m_onboarding.model.Step() - 1);
+        m_wizardDirection = -1;
         RefreshOnboarding();
     } else if (action == "onboarding-finish") {
         FinishOnboarding();

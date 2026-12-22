@@ -173,6 +173,7 @@ void RmlUiController::Shutdown() {
         m_cardExit = {};
         m_summaryKey = 0;
         m_rankLegEnd = 0;
+        m_wizardDirection = 0;
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -489,6 +490,13 @@ void RmlUiController::Render() {
     updateMotion |= m_insightsMotion.Apply(m_insights, m_proPanel, m_proJob.valid());
     updateMotion |= m_recapMotion.Update(m_insights.Document(), m_insights.model);
     if (m_accounts.IsVisible()) updateMotion |= m_accountsMotion.Apply(*m_accounts.Document());
+    if (const int direction = std::exchange(m_wizardDirection, 0); direction && m_onboarding.IsVisible()) {
+        Rml::ElementList pages;
+        m_onboarding.Document()->QuerySelectorAll(pages, ".view-body");
+        for (auto* page : pages)
+            if (page->IsVisible(true)) UiMotion::Slide(*page, 8.f * static_cast<float>(direction), 0.f, 0.14f);
+        updateMotion = true;
+    }
     if (const auto leg = m_liveModel.TakeRankLeg()) {
         PlayRankLeg(*m_document, *leg);
         // Hand over just before the bars stop, so their released transforms are never drawn at the old position.

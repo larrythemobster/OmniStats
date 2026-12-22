@@ -2677,6 +2677,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     #session-slot.session-hidden { opacity: 0; transform: translateY(5dp); transition: visibility 0.08s cubic-out, opacity 0.08s cubic-out, transform 0.08s cubic-out; }
     .summary-arriving > .match-summary { animation: 0.16s cubic-out summary-in; }
     .summary-arriving .summary-result { animation: 0.20s cubic-out summary-result-in; }
+    .wizard-step { transition: background-color 0.16s cubic-out; }
     .overlay-card { transition: transform 0.12s cubic-out, opacity 0.10s cubic-out; }
     .overlay-card.overlay-leaving { opacity: 0; transition: transform 0.12s cubic-out, opacity 0.08s cubic-out; }
     .overlay-card.interactive { transition: none; }

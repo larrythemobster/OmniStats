@@ -251,3 +251,31 @@ TEST_F(RmlUiControllerStateTest, ExpiredToastFadesBeforeTheOthersCloseTheGap) {
     RebuildVisibleUi(controller);
     EXPECT_EQ(root->GetInnerRML().find("No motion"), std::string::npos);
 }
+
+TEST_F(RmlUiControllerStateTest, WizardStepsSlideInTheDirectionOfTravel) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) { c.onboarding_completed = false; }, true);
+    RmlUiController controller(std::make_shared<UiState>(), nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    EnableFullMotion(*RmlContext(controller));
+    controller.Update(Config::Read());
+    ASSERT_TRUE(Settle(controller));
+    const auto page = [&]() -> Rml::Element* {
+        Rml::ElementList pages;
+        OnboardingDocument(controller)->QuerySelectorAll(pages, ".view-body");
+        for (auto* body : pages)
+            if (body->IsVisible(true)) return body;
+        return nullptr;
+    };
+    ASSERT_NE(page(), nullptr);
+    const float rest = page()->GetAbsoluteLeft();
+    ASSERT_TRUE(ViewAction(controller, "onboarding-next"));
+    controller.Render();
+    EXPECT_GT(PaintedLeft(*page()), rest);
+    ASSERT_TRUE(Settle(controller));
+    EXPECT_FLOAT_EQ(PaintedLeft(*page()), rest);
+    ASSERT_TRUE(ViewAction(controller, "onboarding-back"));
+    controller.Render();
+    EXPECT_LT(PaintedLeft(*page()), rest);
+}
