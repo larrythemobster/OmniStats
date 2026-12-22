@@ -222,8 +222,8 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
         } else if (progress.aboveFloor == 0) {
             view.lower = {"0", "At lower boundary of " + floorText + ". Rocket League's demotion buffer can delay the drop to " + rankName(progress.previous->label) + ".", loss};
         } else {
-            view.lower = {"Grace", "Rocket League gives you a grace period before demoting you, so falling below the MMR threshold does not immediately remove your rank.", neutral};
-            view.note = std::to_string(-progress.aboveFloor) + " MMR below the " + floorName + " threshold";
+            view.lower = {"Protected", "Rocket League gives you a grace period before demoting you, so falling below the MMR threshold does not immediately remove your rank.", neutral};
+            view.note = "Demotion protection: " + std::to_string(-progress.aboveFloor) + " MMR below " + floorName;
         }
     }
     if (progress.floor && progress.next) {
