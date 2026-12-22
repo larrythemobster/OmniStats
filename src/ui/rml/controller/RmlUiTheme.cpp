@@ -38,6 +38,12 @@ namespace {
         return accent;
     }
 
+    ColorRGBA SwatchColor(std::string_view hex) {
+        unsigned value = 0;
+        std::from_chars(hex.data() + 1, hex.data() + hex.size(), value, 16);
+        return {((value >> 16) & 255) / 255.0f, ((value >> 8) & 255) / 255.0f, (value & 255) / 255.0f, 1.0f};
+    }
+
     std::string CardTextStyleSheet(const std::string& source) {
         static const std::regex absoluteFontSize(R"(\bfont-size:\s*([0-9]+(?:\.[0-9]+)?)dp\b)");
         std::map<std::string, float> sizes;
@@ -484,6 +490,24 @@ void RmlUiController::UpdateThemeProperties() {
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));
     rule(".player-row", "background-color", CssColor(m_config.themeRosterCard));
     rule(".player-row.self", "background-color", CssColor(m_config.themeRosterCardSelf));
+    struct TeamTint {
+        std::string block;
+        ColorRGBA color, row;
+    };
+    std::array<TeamTint, 2> teamTints{{{".team-block.blue ", {0.29f, 0.588f, 1.0f, 1.0f}, {}},
+                                       {".team-block.orange ", {1.0f, 0.588f, 0.243f, 1.0f}, {}}}};
+    for (auto& team : teamTints) {
+        const auto tint = [&](float alpha) { return ColorRGBA{team.color.r, team.color.g, team.color.b, alpha}; };
+        team.row = Themes::Composite(tint(0.24f), Themes::Composite(config.themeRosterCard, config.themeBg));
+        // The tint is a decorator so the user's row colors stay in effect underneath it.
+        rule(team.block + ".player-row", "decorator", gradient(tint(0.24f), tint(0.14f)));
+        rule(team.block + ".player-row", "border-left-color", CssColor(team.color));
+        rule(team.block + ".player-count", "color", CssColor(AccentOn(config.themeMuted, team.row)));
+        rule(team.block + ".encounter-with", "color", CssColor(AccentOn({0.22f, 0.741f, 0.973f, 1.0f}, team.row)));
+        rule(team.block + ".encounter-against", "color", CssColor(AccentOn({0.984f, 0.749f, 0.141f, 1.0f}, team.row)));
+        for (const auto& swatch : kPlatformPalette)
+            rule(team.block + "." + swatch.className, "color", CssColor(AccentOn(SwatchColor(swatch.color), team.row)));
+    }
     for (const char* selector : {".note-badge", ".chip.chip-tag", ".scout-tag"}) {
         rule(selector, "background-color", CssColor(m_config.themeScoutTag));
         rule(selector, "color", CssColor(Themes::ReadableText(Themes::Composite(m_config.themeScoutTag, m_config.themeRosterCard))));
@@ -649,6 +673,8 @@ void RmlUiController::UpdateThemeProperties() {
     for (const char* tier : {"Unranked", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champion", "Grand Champion", "Supersonic Legend"}) {
         const ColorRGBA rank = Format::RankColor(tier);
         rule("[data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, config.themeSettingsPanel)));
+        for (const auto& team : teamTints)
+            rule(team.block + "[data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, team.row)));
         rule(".chip[data-rank-color='" + CssColor(rank) + "']", "color",
              CssColor(AccentOn(rank, scaledChipBackground)));
         const auto band = Themes::Composite(ColorRGBA{rank.r, rank.g, rank.b, 0.17f}, config.themeGraphPanel);

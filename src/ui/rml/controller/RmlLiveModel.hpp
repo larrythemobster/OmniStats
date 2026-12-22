@@ -251,7 +251,7 @@ class RmlLiveModel {
     };
 
     struct RosterTeam {
-        std::string label, line_class;
+        std::string label, css_class;
         std::vector<RosterPlayer> players;
         bool operator==(const RosterTeam&) const = default;
     };

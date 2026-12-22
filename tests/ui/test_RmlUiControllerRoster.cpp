@@ -122,6 +122,44 @@ TEST_F(RmlUiControllerStateTest, RosterWaitsOnceUntilBothTeamsHavePlayers) {
     EXPECT_EQ(visibleCount(".player-name-text"), 2);
 }
 
+TEST_F(RmlUiControllerStateTest, RosterTeamColorSurvivesMenusAndFreeplayUntilTeamChanges) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.myPrimaryId = "Steam|1"; });
+    const auto config = RankWidgetsConfig();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(config);
+    const auto apply = [&](const char* event, const char* data) {
+        const auto parsed = TelemetryEvents::ParseEventFromJson(event, data);
+        ASSERT_TRUE(parsed) << event;
+        LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, *parsed, MakeReducerContext());
+        controller.Update(config, false);
+        RmlContext(controller)->Update();
+    };
+    const auto expectTeam = [&](const char* step, const char* css, Rml::Colourb stripe) {
+        SCOPED_TRACE(step);
+        auto* row = RosterRow(DashboardRoot(controller), "Local");
+        ASSERT_NE(row, nullptr);
+        EXPECT_NE(row->Closest(css), nullptr);
+        EXPECT_EQ(row->GetProperty<Rml::Colourb>("border-left-color"), stripe);
+        EXPECT_NE(row->GetProperty("decorator"), nullptr);
+    };
+    const Rml::Colourb blue(74, 150, 255), orange(255, 150, 62);
+
+    apply("MatchCreated", R"({"MatchGuid":"tint-1"})");
+    apply("UpdateState", R"({"MatchGuid":"tint-1","Game":{"Arena":"Stadium_P","PlaylistId":11,"bSpectator":false},"Players":[{"PrimaryId":"Steam|1","Name":"Local","TeamNum":1,"Boost":30},{"PrimaryId":"Steam|2","Name":"Rival","TeamNum":0}]})");
+    expectTeam("match", ".team-block.orange", orange);
+    apply("MatchDestroyed", R"({"MatchGuid":"tint-1"})");
+    ASSERT_FALSE(state->liveMatch->GetSnapshot()->inMatch);
+    expectTeam("menu", ".team-block.orange", orange);
+    apply("UpdateState", R"({"Game":{"Arena":"Park_P","bSpectator":false},"Players":[{"PrimaryId":"Steam|1","Name":"Local","TeamNum":1,"Boost":100}]})");
+    expectTeam("freeplay", ".team-block.orange", orange);
+    apply("UpdateState", R"({"Game":{"Arena":"Park_P","bSpectator":false},"Players":[{"PrimaryId":"Steam|1","Name":"Local","TeamNum":0,"Boost":100}]})");
+    expectTeam("team change", ".team-block.blue", blue);
+}
+
 TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClickable) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";

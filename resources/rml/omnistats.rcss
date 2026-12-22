@@ -147,8 +147,8 @@ div.value { display: block; }
 .team-block { margin-top: 6dp; }
 .team-header { display: flex; flex-direction: row; align-items: center; margin-bottom: 4dp; }
 .team-line { width: 3dp; height: 14dp; margin-right: 7dp; border-radius: 2dp; }
-.team-line.blue { background-color: #4a96ff; }
-.team-line.orange { background-color: #ff963e; }
+.team-block.blue .team-line { background-color: #4a96ff; }
+.team-block.orange .team-line { background-color: #ff963e; }
 
 .player-row {
     display: flex;
@@ -317,8 +317,7 @@ div.value { display: block; }
     min-height: 40dp;
     margin: 0;
     padding: 3dp 4dp;
-    border: 0;
-    border-bottom: 1dp #292929aa;
+    border-width: 1dp 0 1dp 3dp;
     border-radius: 0;
 }
 .overlay-card .player-name-text { font-size: 15dp; }
@@ -1460,7 +1459,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .team-header { padding: 0 8dp; min-height: 24dp; }
 .dashboard-widget .team-line { width: 9dp; height: 9dp; border-radius: 5dp; }
 .dashboard-widget .team-header .label { font-weight: 700; }
-.dashboard-widget .team-block .player-row { min-height: 56dp; border: 0; border-bottom: 1dp #292929aa; padding: 6dp 8dp; }
+.dashboard-widget .team-block .player-row { min-height: 56dp; margin-bottom: 2dp; border-width: 1dp 0 1dp 3dp; border-radius: 4dp; padding: 6dp 8dp; }
 .dashboard-widget .team-block .player-name-text { font-size: 16dp; white-space: normal; overflow-wrap: break-word; }
 .dashboard-widget .team-block .player-flags { min-width: 0; margin-left: 0; }
 .dashboard-widget .team-block .chip-mmr { flex: 0 0 3em; text-align: right; font-size: 20dp; white-space: nowrap; }

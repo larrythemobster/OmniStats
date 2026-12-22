@@ -73,7 +73,7 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
         });
         auto& team = view.teams[index];
         team.label = index == 0 ? "BLUE" : "ORANGE";
-        team.line_class = index == 0 ? "team-line blue" : "team-line orange";
+        team.css_class = index == 0 ? "team-block blue" : "team-block orange";
         team.players.reserve(players.size());
 
         for (const auto* p : players) {

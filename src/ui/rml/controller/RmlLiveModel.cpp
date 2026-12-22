@@ -494,7 +494,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
     auto team = constructor.RegisterStruct<RosterTeam>();
     if (!team ||
         !team.RegisterMember("label", &RosterTeam::label) ||
-        !team.RegisterMember("line_class", &RosterTeam::line_class) ||
+        !team.RegisterMember("css_class", &RosterTeam::css_class) ||
         !team.RegisterMember("players", &RosterTeam::players)) return false;
     if (!constructor.RegisterArray<decltype(RosterViewModel::teams)>()) return false;
 

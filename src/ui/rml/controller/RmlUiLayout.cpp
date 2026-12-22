@@ -45,7 +45,7 @@ namespace {
     // RmlUi keeps hidden data-for templates in the DOM, so selectors must match the generated elements only.
     constexpr auto kRosterTeamsRml =
         R"(<div class='muted label' data-if='!roster.has_players'>Waiting for players...</div>)"
-        R"(<div class='glance-columns' data-if='roster.has_players'><div class='team-block' data-for='team : roster.teams'><div class='team-header'><div data-attr-class='team.line_class'></div><div class='grow value'>{{team.label}}</div>)";
+        R"(<div class='glance-columns' data-if='roster.has_players'><div data-for='team : roster.teams' data-attr-class='team.css_class'><div class='team-header'><div class='team-line'></div><div class='grow value'>{{team.label}}</div>)";
 
     constexpr auto kRosterPlayerRml =
         R"(</div><div class='muted label' data-if='team.players.size == 0'>Waiting for players...</div>)"
