@@ -467,6 +467,30 @@ int64_t RmlUiController::MatchSummaryEndMs(int64_t nowMs) {
     return 0;
 }
 
+void RmlUiController::RefreshMatchSummary() {
+    auto* slot = Root("summary-slot");
+    if (!slot) return;
+    uint64_t key = 0;
+    if (m_config.show_match_summary && MatchSummaryEndMs(SteadyNowMs()) != 0) {
+        key = kFnvOffset;
+        HashAppend(key, m_lastSummarySequence);
+        if (m_state) HashAppend(key, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
+    }
+    if (key == m_summaryKey) return;
+    m_summaryKey = key;
+    if (key) {
+        // Redrawing the same summary must not replay its entrance.
+        slot->SetClass("summary-arriving", m_arrivedSummarySequence != m_lastSummarySequence);
+        m_arrivedSummarySequence = m_lastSummarySequence;
+        SetElementRml(slot, RenderMatchSummary(), true);
+    } else {
+        slot->SetClass("summary-arriving", false);
+        auto* card = slot->GetFirstChild();
+        if (!card || !m_cardExit.Start(*card)) SetElementRml(slot, "", true);
+        m_renderDirty = true;
+    }
+}
+
 void RmlUiController::RefreshSessionView() {
     const bool shown = m_state && m_state->ui.showSessionView;
     const bool graph = shown && m_state->ui.showGraphView;
@@ -489,9 +513,7 @@ void RmlUiController::RebuildOverlay() {
     std::ostringstream out;
     if (m_config.show_running_indicator) out << "<div class='running-indicator'><span class='win'>●</span> OmniStats</div>";
 
-    if (m_config.show_match_summary && MatchSummaryEndMs(SteadyNowMs()) != 0) {
-        out << "<div class='live-special' data-live-special='match-summary'>" << RenderMatchSummary() << "</div>";
-    }
+    out << "<div id='summary-slot'></div>";
     const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     const int64_t nowMs = SteadyNowMs();
     RefreshOverlayCards(OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode), nowMs, true);
@@ -513,6 +535,9 @@ void RmlUiController::RebuildOverlay() {
             << Button("finish-position", "Done", "primary compact") << "</div>";
     }
     SetRootRml("overlay-root", out.str());
+
+    m_summaryKey = 0;
+    RefreshMatchSummary();
 }
 
 void RmlUiController::RebuildDashboard() {

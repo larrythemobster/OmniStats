@@ -2635,6 +2635,15 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 @keyframes backdrop-in {
     from { background-color: #00000000; }
 }
+@keyframes summary-in {
+    from { opacity: 0; transform: translateY(6dp); }
+    to { opacity: 1; transform: translateY(0dp); }
+}
+@keyframes summary-result-in {
+    from { opacity: 0; transform: translateY(4dp); }
+    20% { opacity: 0; transform: translateY(4dp); }
+    to { opacity: 1; transform: translateY(0dp); }
+}
 .departing, .departing *,
 #app.window-leaving, #app.window-leaving *, #settings-root.window-leaving, #settings-root.window-leaving * {
     pointer-events: none;
@@ -2663,6 +2672,8 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     .prompt-entering > .prompt-backdrop { animation: 0.14s cubic-out backdrop-in; }
     .prompt-entering > .prompt-backdrop > .prompt-card { animation: 0.14s cubic-out window-in; }
     .departing { opacity: 0; animation: 0.10s quadratic-in window-out; }
+    .summary-arriving > .match-summary { animation: 0.16s cubic-out summary-in; }
+    .summary-arriving .summary-result { animation: 0.20s cubic-out summary-result-in; }
     .overlay-card { transition: transform 0.12s cubic-out, opacity 0.10s cubic-out; }
     .overlay-card.interactive { transition: none; }
     .overlay-card.overlay-concealed { transition: none; opacity: 0; transform: translateY(5dp); }

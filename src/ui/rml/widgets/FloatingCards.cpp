@@ -114,7 +114,7 @@ std::string RmlUiController::RenderMatchSummary() {
     std::ostringstream out;
     out << "<div class='card match-summary" << FloatingCardClassHelper(interactive) << "' data-action='floating-card-drag' data-card='match-summary'"
         << FloatingCardStyleHelper(config.match_summary_x, config.match_summary_y, 420.0f, 240.0f, viewportWidth, viewportHeight, dpiScale, config.ui_scale)
-        << "><div class='row'><div class='grow value " << resultClass << "' style='font-size:20dp'>" << result << otTag << "</div>"
+        << "><div class='row summary-result'><div class='grow value " << resultClass << "' style='font-size:20dp'>" << result << otTag << "</div>"
         << "<div class='value mono' style='font-size:20dp'>" << myScore << '-' << theirScore << "</div></div>";
     out << StatGrid("PLAY", play) << StatGrid("FUN", fun);
     if (state && (state->ui.showMenu || state->ui.dashboardLayoutEditMode) && !snap.live->lastMatchWasVoid) {

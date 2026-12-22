@@ -302,6 +302,7 @@ class RmlUiController final : public Rml::EventListener {
     bool HandlePollAction(const std::string& action, Rml::Element* target);
     std::string RenderMatchSummary();
     int64_t MatchSummaryEndMs(int64_t nowMs);
+    void RefreshMatchSummary();
     std::string RenderSessionView();
     bool OverlayWidgetEnabled(DashboardLayout::WidgetId widget) const;
     bool UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
@@ -508,6 +509,9 @@ class RmlUiController final : public Rml::EventListener {
     uint64_t m_lastSummarySequence = 0;
     uint64_t m_lastHideOverlaySequence = 0;
     bool m_showMatchSummary = false;
+    uint64_t m_arrivedSummarySequence = 0;
+    // 0 when the summary slot is empty
+    uint64_t m_summaryKey = 0;
     uint64_t m_lastHistoryVersion = 0;
     uint64_t m_lastLeafGameVersion = 0;
     uint64_t m_lastAccountStatusVersion = 0;

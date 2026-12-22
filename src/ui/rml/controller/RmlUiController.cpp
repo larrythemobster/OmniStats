@@ -154,6 +154,7 @@ void RmlUiController::Shutdown() {
         m_accountsMotion = {};
         m_toastExit = {};
         m_cardExit = {};
+        m_summaryKey = 0;
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -839,13 +840,6 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     // here and must never invalidate a large root. Hash it directly so the 10 Hz
     // reconciliation path does not allocate/build fingerprint strings.
     uint64_t runtimeStructuralHash = kFnvOffset;
-    if (!m_config.second_monitor_mode) {
-        const bool summaryVisible = showSummary && m_config.show_match_summary;
-        HashAppend(runtimeStructuralHash, static_cast<uint64_t>(summaryVisible));
-        if (summaryVisible && m_state) {
-            HashAppend(runtimeStructuralHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
-        }
-    }
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(dashboardEdit));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>(m_config.second_monitor_mode));
     HashAppend(runtimeStructuralHash, static_cast<uint64_t>((m_config.show_tournaments || (editMode && !m_config.second_monitor_mode)) && m_snap.accountSignedIn));
@@ -944,6 +938,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     } else if (!m_config.second_monitor_mode && !m_onboarding.IsVisible()) {
         RefreshOverlayCards(visState, nowMs, false);
         RefreshSessionView();
+        RefreshMatchSummary();
         if (m_lastShowMenu != showMenu && m_document) {
             auto* overlay = Root("overlay-root");
             for (auto* card = overlay->GetFirstChild(); card; card = card->GetNextSibling()) {
@@ -956,7 +951,8 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
                 } else if (card->GetId() == "session-slot") {
                     if (auto* session = card->GetFirstChild())
                         session->SetClass("floating-card-movable", WantsInteraction());
-                } else if (card->HasAttribute("data-live-special")) {
+                } else if (card->GetId() == "summary-slot" && m_summaryKey) {
+                    card->SetClass("summary-arriving", false);
                     SetElementRml(card, RenderMatchSummary());
                 }
             }
