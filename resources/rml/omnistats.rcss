@@ -524,7 +524,8 @@ button.version-update .tooltip-bubble {
     margin-top: 5dp;
     margin-bottom: 0;
 }
-.dashboard-topbar .match-status { font-size: 11dp; font-weight: 400; color: #9aa4b2; margin-left: 12dp; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180dp; }
+.dashboard-topbar .match-status { font-size: 11dp; font-weight: 400; color: #9aa4b2; flex-shrink: 1; min-width: 0; margin-left: 12dp; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180dp; }
+.dashboard-topbar > .row { min-width: 0; }
 .playlist-icon { width: 20dp; height: 20dp; }
 .roster-header { padding-bottom: 5dp; border-bottom: 1dp #2a2a2a88; }
 .roster-header .card-title { min-width: 0; margin-bottom: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2720,17 +2721,26 @@ body.recap-export .recap-card.comparing { display: block; }
     .recap-pair { width: 16%; margin: 0 4dp; }
     .review-body .recap-card .recap-compare { margin: 0 8dp 8dp; }
 }
-/* A large UI scale leaves the top bar far fewer dp than the 800px minimum window. */
-@media (max-width: 680dp) {
-    .dashboard-topbar .match-status, .dashboard-topbar .brand-title .version, .tournament-topbar-title { display: none; }
+/* Breakpoints fit the Pro button and both countdowns. A large UI scale leaves far fewer dp than the 800px minimum window. */
+@media (max-width: 1050dp) {
+    .tournament-topbar-title { display: none; }
 }
-@media (max-width: 600dp) {
+@media (max-width: 960dp) {
+    #season-topbar-root { display: none; }
+}
+@media (max-width: 740dp) {
+    .dashboard-topbar .match-status, .dashboard-topbar .brand-title .version, #tournament-topbar-root { display: none; }
+}
+@media (max-width: 640dp) {
     .dashboard-topbar .brand-title { display: none; }
 }
-@media (max-width: 470dp) {
+@media (max-width: 540dp) {
     .dashboard-topbar { padding: 3dp 5dp; }
     .topbar-actions { gap: 2dp; }
     .topbar-actions button { padding: 0 3dp; font-size: 10dp; }
+}
+@media (max-width: 440dp) {
+    .dashboard-topbar .brand-logo { display: none; }
 }
 .dashboard-widget-title button.dashboard-disclosure {
     margin-left: auto;

@@ -1,5 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "ui/rml/services/ShortcutBindings.hpp"
+#include "ui/rml/widgets/TournamentWidget.hpp"
 
 TEST_F(RmlUiControllerStateTest, ReplaySavingKeepsInlineLegacySaveReplayBindControl) {
     auto state = std::make_shared<UiState>();
@@ -300,7 +301,10 @@ TEST_F(RmlUiControllerStateTest, TopbarBrandStaysClearOfTheButtonsAtLargeScales)
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
-    for (int width : {1200, 800, 680, 640, 600, 533, 470, 400}) {
+    Tournaments::ScheduleSnapshot schedule;
+    schedule.status = Tournaments::ScheduleStatus::Ready;
+    schedule.slots = {{1000 + 22860, true, "2v2 Pentathlon", 2, {}}};
+    for (int width : {1200, 1071, 1000, 900, 800, 720, 680, 640, 600, 533, 470, 400}) {
         SCOPED_TRACE(width);
         controller.Resize(width, 800, 1.0f);
         controller.Update(Config::Read());
@@ -315,6 +319,27 @@ TEST_F(RmlUiControllerStateTest, TopbarBrandStaysClearOfTheButtonsAtLargeScales)
                 EXPECT_LE(element->GetAbsoluteLeft() + element->GetOffsetWidth(), buttons.front()->GetAbsoluteLeft()) << selector;
         }
         EXPECT_LE(buttons.back()->GetAbsoluteLeft() + buttons.back()->GetOffsetWidth(), width);
+
+        auto* actions = DashboardRoot(controller)->QuerySelector(".topbar-actions");
+        auto pro = actions->GetOwnerDocument()->CreateElement("button");
+        pro->SetClassNames("ghost compact");
+        pro->SetInnerRML("Pro");
+        auto* added = actions->InsertBefore(std::move(pro), buttons.front());
+        DashboardRoot(controller)->QuerySelector("#tournament-topbar-root")->SetInnerRML(TournamentUi::RenderTopbar(schedule, 1000, false, 10));
+        DashboardRoot(controller)->QuerySelector("#season-topbar-root")->SetInnerRML(TournamentUi::RenderSeasonChip({20, 100, 9000000, "official"}, 1000));
+        RmlContext(controller)->Update();
+        float edge = 0;
+        for (const char* selector : {".brand-logo", ".brand-title", ".match-status", ".tournament-topbar", ".season-chip", ".topbar-actions"}) {
+            auto* element = DashboardRoot(controller)->QuerySelector(std::string(".dashboard-topbar ") + selector);
+            ASSERT_NE(element, nullptr) << selector;
+            if (!element->IsVisible(true)) continue;
+            EXPECT_GE(element->GetAbsoluteLeft() + 0.5f, edge) << selector;
+            edge = element->GetAbsoluteLeft() + element->GetOffsetWidth();
+        }
+        EXPECT_LE(edge, width);
+        actions->RemoveChild(added);
+        for (const char* chip : {"#tournament-topbar-root", "#season-topbar-root"})
+            DashboardRoot(controller)->QuerySelector(chip)->SetInnerRML("");
     }
 }
 
