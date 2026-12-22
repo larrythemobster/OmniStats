@@ -450,9 +450,9 @@ void RmlUiController::UpdateThemeProperties() {
     for (const char* selector : {".dim", ".lobby-rank-matches", ".dashboard-edit-zone", ".match-time"})
         rule(selector, "color", dim);
     // The table paints the row color so its rounded corners stay visible.
-    rule(".dashboard-widget .lobby-rank-table", "background-color", CssColor(m_config.themeRosterCard));
-    rule(".dashboard-widget .lobby-rank-row", "background-color", "transparent");
-    rule(".lobby-rank-header, .dashboard-widget .lobby-rank-header", "background-color", scaledColor(m_config.themeBg, 0.70f, 0.80f));
+    rule(".lobby-rank-table", "background-color", CssColor(m_config.themeRosterCard));
+    rule(".lobby-rank-table .lobby-rank-row", "background-color", "transparent");
+    rule(".lobby-rank-table .lobby-rank-header", "background-color", scaledColor(m_config.themeBg, 0.70f, 0.80f));
     const auto accentLabel = AccentOn(config.themeAccent, config.themeSettingsPanel);
     rule(".accent", "color", CssColor(accentLabel));
     rule(".tournament-countdown .tournament-remaining, .tournament-topbar .tournament-remaining, .tournament-topbar.starting-soon .tournament-remaining", "color",
