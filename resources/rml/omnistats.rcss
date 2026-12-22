@@ -2866,7 +2866,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .season-banner { display: flex; flex-direction: row; align-items: center; gap: 16dp; padding: 14dp 16dp; border: 1dp #eef1f51a; border-radius: 10dp; background-color: #0d0d0d; border-top: 3dp #760000; }
 .season-number { display: block; font-family: "Russo One"; font-size: 26dp; color: #eef1f5; line-height: 1; }
 .season-sub { display: block; margin-top: 5dp; font-size: 12dp; color: #a6b3bf; }
-.season-count { display: block; font-family: "JetBrains Mono"; font-size: 30dp; font-weight: 700; color: #eef1f5; text-align: right; line-height: 1; }
+.season-count { display: block; font-size: 30dp; font-weight: 700; color: #eef1f5; text-align: right; line-height: 1; }
 .season-count-label { display: block; margin-top: 5dp; font-size: 11dp; color: #a6b3bf; text-align: right; }
 .season-timeline { display: block; margin-top: 12dp; height: 4dp; border-radius: 2dp; background-color: #eef1f51a; overflow: hidden; }
 .season-timeline-fill { display: block; height: 100%; background-color: #a6b3bf; }
@@ -2882,7 +2882,8 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .past-row.item:hover { background-color: #eef1f50a; }
 .past-name { width: 92dp; font-weight: 700; }
 .past-dates { flex-grow: 1; color: #a6b3bf; }
-.past-cell { width: 70dp; text-align: right; font-family: "JetBrains Mono"; }
+.past-cell { width: 70dp; text-align: right; }
+.past-row.item .past-cell { font-family: "JetBrains Mono"; }
 .past-peak { width: 130dp; text-align: right; }
 
 .card.appearance-preview { display: flex; flex-wrap: wrap; gap: 24dp; padding: 16dp; border-radius: 8dp; pointer-events: none; }
