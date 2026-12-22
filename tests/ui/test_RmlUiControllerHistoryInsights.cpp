@@ -1623,6 +1623,7 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
             match.playlist = "2v2";
             match.arena = "Utopia Coliseum (Dusk)";
             match.teammates = {"OverallHawk1081"};
+            match.win = !blownLead;
             match.mvp = mvp;
             match.overtime = overtime;
             match.endedEarly = endedEarly;
@@ -1638,6 +1639,7 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
         row(false, false, true, false, false, true);
         row(false, false, true, false, true, false);
         row(true, true, true, false, true, true);
+        row(false, false, false, true, true, false);
         auto& history = HistoryModel(controller);
         history.SetPage(rows, static_cast<int>(rows.size()));
         controller.Render();
@@ -1646,6 +1648,8 @@ TEST_F(RmlUiControllerStateTest, HistoryBadgesStayInsideTheirColumnWithoutOverla
         Rml::ElementList cells;
         HistoryDocument(controller)->QuerySelectorAll(cells, ".history-row.item .history-cell-badges");
         ASSERT_EQ(cells.size(), rows.size());
+        EXPECT_NE(cells[3]->GetInnerRML().find("Late win"), std::string::npos);
+        EXPECT_EQ(cells.back()->GetInnerRML().find("Late win"), std::string::npos) << "a loss to a late goal is not a late win";
         for (auto* cell : cells) {
             const auto cellLeft = cell->GetAbsoluteOffset(Rml::BoxArea::Border).x;
             const auto cellRight = cellLeft + cell->GetOffsetWidth();

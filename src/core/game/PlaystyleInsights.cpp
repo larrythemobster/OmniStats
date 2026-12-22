@@ -557,7 +557,7 @@ namespace Playstyle {
                     ++report.blownLeads.games;
                     if (s.blownLead) ++report.blownLeads.wins;
                 }
-                if (s.lateWinner) {
+                if (match.win && s.lateWinner) {
                     ++report.lateRegulationWinners;
                 }
                 if (teamKnown && !a.kickoffs.empty()) {

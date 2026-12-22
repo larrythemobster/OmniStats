@@ -1011,7 +1011,7 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         if (src.scoreline && src.scoreline->blownLead) {
             row.badges.push_back({"Blown lead", "badge badge-blown"});
         }
-        if (src.scoreline && src.scoreline->lateWinner) {
+        if (src.win && src.scoreline && src.scoreline->lateWinner) {
             row.badges.push_back({"Late win", "badge badge-late"});
         }
         if (src.endedEarly) {
