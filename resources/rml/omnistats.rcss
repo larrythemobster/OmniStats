@@ -313,6 +313,7 @@ div.value { display: block; }
 .dashboard-widget .lobby-rank-table { overflow-x: auto; }
 .overlay-card { position: absolute; pointer-events: none; min-width: 220dp; border-radius: 8dp; }
 .overlay-card .team-block { margin-top: 4dp; }
+.overlay-card .team-block > .muted { padding-left: 14dp; }
 .overlay-card .team-header { margin-bottom: 0; min-height: 20dp; }
 .overlay-card .team-header .value { font-size: 12dp; }
 .overlay-card .team-line { width: 8dp; height: 8dp; margin-right: 6dp; border-radius: 4dp; }
@@ -1473,6 +1474,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .team-header { padding: 0 8dp; min-height: 24dp; }
 .dashboard-widget .team-line { width: 9dp; height: 9dp; border-radius: 5dp; }
 .dashboard-widget .team-header .label { font-weight: 700; }
+.dashboard-widget .team-block > .muted { padding-left: 24dp; }
 .dashboard-widget .team-block .player-row { min-height: 56dp; margin-bottom: 2dp; border-width: 1dp 0 1dp 3dp; border-radius: 6dp; padding: 6dp 8dp; }
 .dashboard-widget .team-block .player-name-text { font-size: 16dp; white-space: normal; overflow-wrap: break-word; }
 .dashboard-widget .team-block .player-flags { min-width: 0; margin-left: 0; }
