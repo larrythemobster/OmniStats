@@ -1448,9 +1448,10 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .glance-columns { column-gap: 16dp; }
 .dashboard-widget .match-stats { column-gap: 8dp; }
 .dashboard-widget .glance-columns > .team-block { flex: 1 1 18.5em; min-width: 0; max-width: 40em; }
-.dashboard-widget .glance-columns > .match-group { flex: 2 1 11.5em; min-width: 0; }
-.dashboard-widget .glance-columns > .highlights { flex: 3 1 18.5em; }
-.dashboard-widget .match-group .match-stat-value { flex: 0 0 22%; min-width: 0; max-width: none; font-size: 12dp; }
+.dashboard-widget .glance-columns > .match-group { flex: 2 1 12.8em; min-width: 0; }
+.dashboard-widget .glance-columns > .highlights { flex: 3 1 18em; }
+.dashboard-widget .match-group .match-stat-value { flex: 0 0 23%; min-width: 0; max-width: none; font-size: 12dp; }
+.dashboard-widget .highlights .match-stat-value { flex-basis: 20%; }
 .dashboard-widget .glance-metrics > .metric-row {
     flex: 0 0 33.33%;
     min-width: 10em;
