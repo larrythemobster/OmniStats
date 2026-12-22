@@ -80,7 +80,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
     RmlContext(controller)->Update();
     auto* widget = OverlayRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
     ASSERT_NE(widget, nullptr);
-    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-header .card-title")), "PREVIOUS GAMES");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-header .card-title")), "Previous Games");
     EXPECT_EQ(DirectText(widget->QuerySelector(".muted")), "Loading saved match history...");
     EXPECT_TRUE(DirectText(widget->QuerySelector(".previous-games-footer > div")).starts_with("Current session:"));
     EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win")), "W:3");

@@ -152,7 +152,7 @@ std::string RmlUiController::RenderSessionView() {
     out << "<div class='card match-summary" << FloatingCardClassHelper(interactive) << "' data-action='floating-card-drag' data-card='session-view'"
         << FloatingCardStyleHelper(config.session_view_x, config.session_view_y, 450.0f, 200.0f, viewportWidth, viewportHeight, dpiScale, config.ui_scale)
         << "><div class='row session-view-head'><div class='card-title grow'>"
-        << (graph ? "{{mmr_graph.session_title}}" : "SESSION · {{mmr_graph.category_label}}")
+        << (graph ? "{{mmr_graph.session_title}}" : "Session · {{mmr_graph.category_label}}")
         << "</div>" << (graph ? RenderGraphPanControls() : std::string{});
     if (config.key_expand > 0) out << "<span class='label'>" << Escape(GetKeyDisplayName(config.key_expand)) << " View</span>";
     if (config.key_cycle > 0) out << "<span class='label'>" << Escape(GetKeyDisplayName(config.key_cycle)) << " Playlist</span>";

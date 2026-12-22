@@ -218,11 +218,11 @@ TEST_F(RmlUiControllerStateTest, F7CyclesPreferredGraphOtherGraphAndStats) {
             controller.Render();
             return TextOf(OverlayRoot(controller)->QuerySelector("[data-card='session-view'] .card-title"));
         };
-        EXPECT_EQ(expand(), lifetime ? "LIFETIME MMR · 2v2" : "SESSION MMR · 2v2");
+        EXPECT_EQ(expand(), lifetime ? "Lifetime MMR · 2v2" : "Session MMR · 2v2");
         EXPECT_EQ(state->ui.graphOffset, 0);
         EXPECT_TRUE(telemetry->HasMilestone(TelemetryManager::Milestone::MmrGraphView));
-        EXPECT_EQ(expand(), lifetime ? "SESSION MMR · 2v2" : "LIFETIME MMR · 2v2");
-        EXPECT_EQ(expand(), "SESSION · 2v2");
+        EXPECT_EQ(expand(), lifetime ? "Session MMR · 2v2" : "Lifetime MMR · 2v2");
+        EXPECT_EQ(expand(), "Session · 2v2");
         EXPECT_EQ(state->ui.showLifetimeGraph, lifetime);
     }
 }

@@ -379,7 +379,7 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
         if (!enabled(widget)) continue;
         const std::string widgetBinding = binding + ".widgets[" + std::to_string(i) + "]";
         out << "<div class='card-text-" << m_config.CardTextPercent(widget) << "' data-if='" << widgetBinding << ".visible'>";
-        const bool standaloneTitle = widget == Id::SessionStats || widget == Id::StreaksStats || widget == Id::GamemodeBreakdown;
+        const bool standaloneTitle = widget == Id::SessionStats || widget == Id::StreaksStats || widget == Id::GamemodeBreakdown || widget == Id::LobbyRanks;
         if (editMode ? enabledCount > 1 : standaloneTitle || (widget == Id::DemoTracker && enabledCount > 1)) {
             out << "<div class='" << (editMode ? "row overlay-widget-title overlay-widget-handle" : "overlay-widget-title") << "'";
             if (editMode) {

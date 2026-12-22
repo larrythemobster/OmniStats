@@ -933,7 +933,7 @@ namespace RmlUiDetail {
         if (container.id == "previous_games") return {inset, narrow ? inset + 164.0f * scale : height * 0.24f};
         if (container.id == "lobby_ranks") {
             const float x = std::min((width - cardWidth) * 0.5f, rosterX - gap - cardWidth);
-            return {std::max(inset, x), std::max(inset, height - inset - 222.0f * scale)};
+            return {std::max(inset, x), std::max(inset, height - inset - 244.0f * scale)};
         }
         return {narrow ? inset + 232.0f * scale : inset, inset};
     }

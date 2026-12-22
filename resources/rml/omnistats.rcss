@@ -332,6 +332,7 @@ div.value { display: block; }
 .overlay-card .lobby-rank-heading { font-size: 11dp; }
 .overlay-card .lobby-rank-value { font-size: 11.5dp; }
 .overlay-card .lobby-rank-matches { font-size: 10dp; }
+.overlay-card .lobby-rank-table { margin-top: 4dp; }
 .overlay-card .lobby-rank-row { padding: 2dp 4dp; }
 .overlay-card .lobby-rank-header { min-height: 23dp; }
 .overlay-card .match-row { min-height: 22dp; padding: 1dp 0; }

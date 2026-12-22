@@ -133,7 +133,7 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
     view.category_label = MmrLabel(input.category);
     view.mode = input.lifetime ? "Lifetime" : "Session";
     if (input.lifetime_key > 0) view.mode += " (" + GetKeyDisplayName(input.lifetime_key) + ")";
-    view.session_title = (input.lifetime ? "LIFETIME MMR \xC2\xB7 " : "SESSION MMR \xC2\xB7 ") + view.category_label;
+    view.session_title = (input.lifetime ? "Lifetime MMR \xC2\xB7 " : "Session MMR \xC2\xB7 ") + view.category_label;
     if (!snap.graphAccount.empty()) view.viewing_account = "Viewing " + SanitizeRmlText(snap.graphAccountLabel);
     if (window.total > kVisibleGraphMatches) {
         view.pan.value = {std::to_string(window.firstIndex + 1) + '-' + std::to_string(window.firstIndex + window.count) +
