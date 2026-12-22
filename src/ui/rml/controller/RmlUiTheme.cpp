@@ -453,9 +453,9 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selector, "color", dim);
     rule(".match-header .match-mode, .match-header .match-score, .match-header .match-mmr, .match-header .match-time", "color", muted);
     // The table paints the row color so its rounded corners stay visible.
-    rule(".lobby-rank-table", "background-color", CssColor(m_config.themeRosterCard));
+    rule(".lobby-rank-table, .gamemode-breakdown, .match-stats .match-group", "background-color", CssColor(m_config.themeRosterCard));
     rule(".lobby-rank-table .lobby-rank-row", "background-color", "transparent");
-    rule(".lobby-rank-table .lobby-rank-header", "background-color", scaledColor(m_config.themeBg, 0.70f, 0.80f));
+    rule(".lobby-rank-table .lobby-rank-header, .gamemode-breakdown .gamemode-header, .match-stats .match-stat-header", "background-color", scaledColor(m_config.themeBg, 0.70f, 0.80f));
     const auto accentLabel = AccentOn(config.themeAccent, config.themeSettingsPanel);
     rule(".accent", "color", CssColor(accentLabel));
     rule(".tournament-countdown .tournament-remaining, .tournament-topbar .tournament-remaining, .tournament-topbar.starting-soon .tournament-remaining", "color",

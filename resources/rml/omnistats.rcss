@@ -140,7 +140,10 @@ div.value { display: block; }
 .mini-metric .label { font-size: 11dp; margin-bottom: 2dp; }
 .mini-metric .value { font-size: 11dp; }
 .mini-metric .value .demo-kd { margin-left: 6dp; }
-.gamemode-breakdown .row { min-height: 24dp; font-size: 11dp; }
+.gamemode-breakdown, .match-stats .match-group { box-sizing: border-box; border: 1dp #2a2a2a; border-radius: 6dp; }
+.gamemode-breakdown .row { min-height: 24dp; padding: 0 6dp; border-top: 1dp #29292944; font-size: 11dp; }
+.gamemode-breakdown .gamemode-header, .match-stats .match-stat-header { border-top-width: 0; border-radius: 5dp 5dp 0 0; }
+.gamemode-breakdown > .muted { padding: 4dp 6dp; }
 .gamemode-breakdown .value { font-size: 11dp; }
 .gamemode-breakdown .label { font-size: 11dp; }
 
@@ -361,7 +364,8 @@ div.value { display: block; }
 .overlay-card .highlights .match-stat-value { flex-basis: 5em; }
 .overlay-card .match-stat-header .metric-label { font-weight: 700; }
 .overlay-card .match-group .metric-row { gap: 5dp; }
-.overlay-card .match-group .match-stat-header { border-bottom-color: #444444; }
+.match-stats .match-group .metric-row { padding: 1dp 5dp; border-bottom-width: 0; border-top: 1dp #29292944; }
+.match-stats .match-group .match-stat-header { border-top-width: 0; }
 .overlay-card .metric-pair { margin-bottom: 3dp; }
 .overlay-card .mini-metric { min-height: 32dp; padding: 1dp; }
 .overlay-card .mini-metric .value { font-size: 13dp; }
@@ -1441,10 +1445,11 @@ scrollbarcorner { background-color: #0e0e0eaa; }
     align-items: flex-start;
 }
 .dashboard-widget .glance-columns { column-gap: 16dp; }
+.dashboard-widget .match-stats { column-gap: 8dp; }
 .dashboard-widget .glance-columns > .team-block { flex: 1 1 18.5em; min-width: 0; max-width: 40em; }
 .dashboard-widget .glance-columns > .match-group { flex: 2 1 11.5em; min-width: 0; }
 .dashboard-widget .glance-columns > .highlights { flex: 3 1 18.5em; }
-.dashboard-widget .match-group .match-stat-value { flex: 0 0 23%; min-width: 0; max-width: none; font-size: 12dp; }
+.dashboard-widget .match-group .match-stat-value { flex: 0 0 22%; min-width: 0; max-width: none; font-size: 12dp; }
 .dashboard-widget .glance-metrics > .metric-row {
     flex: 0 0 33.33%;
     min-width: 10em;
@@ -1454,7 +1459,6 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .dashboard-widget .glance-metrics .metric-value { white-space: nowrap; }
 .dashboard-widget .glance-metrics .metric-label { overflow-wrap: break-word; }
 .dashboard-widget .widget-controls { gap: 10dp; margin-bottom: 3dp; }
-.dashboard-widget .gamemode-breakdown { gap: 0; }
 .dashboard-widget .gamemode-breakdown .row { min-height: 20dp; }
 .dashboard-widget .gamemode-breakdown .value, .dashboard-widget .gamemode-breakdown .label,
 .dashboard-widget .gamemode-breakdown .mono { font-size: 12dp; }

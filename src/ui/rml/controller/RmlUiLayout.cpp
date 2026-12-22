@@ -174,9 +174,9 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
             controls = controlRow("Scope", SelectControl("gamemode_breakdown_scope", GamemodeScopeOptions(),
                                                          GamemodeScopeValue(m_config), "compact-select", false, "gamemodes.scope"));
         }
-        controls += "<div class='col gap-xs gamemode-breakdown'>";
+        controls += "<div class='col gamemode-breakdown'>";
         if (dashboard)
-            controls += "<div class='row' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
+            controls += "<div class='row gamemode-header' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
                         "<span class='label'>W-L</span><span class='label right' style='width:70dp'>Win rate</span>"
                         "<span class='label right' style='width:45dp'>Games</span></div>";
         return controls + "<div class='row' data-for='mode : gamemodes.rows'>"
