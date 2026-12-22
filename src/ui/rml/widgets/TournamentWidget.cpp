@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <sstream>
 #include "ui/rml/widgets/TournamentWidget.hpp"
+#include "core/game/RankTiers.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 
@@ -115,7 +116,7 @@ namespace TournamentUi {
             text += std::to_string((remaining + 86399) / 86400) + "d";
         if (rewardReminder && rewardLevel >= 0 && rewardLevel < 8 && rewardWins >= 0 && rewardWins < 10) {
             const int wins = 10 - rewardWins;
-            text += ". " + std::to_string(wins) + (wins == 1 ? " win" : " wins") + " left for your next reward.";
+            text += ". " + std::to_string(wins) + (wins == 1 ? " win" : " wins") + " left for your " + std::string(RankTiers::SeasonRewardName(rewardLevel + 1)) + " reward.";
         } else {
             text += ".";
         }

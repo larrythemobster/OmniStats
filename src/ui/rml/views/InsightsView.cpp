@@ -9,6 +9,7 @@
 #include <iterator>
 #include <set>
 
+#include "core/game/RankTiers.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
@@ -454,14 +455,13 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         }
         std::stable_sort(m_seasonPlaylists.begin(), m_seasonPlaylists.end(),
                          [](const auto& a, const auto& b) { return a.games > b.games; });
-        static constexpr const char* levels[] = {"None", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champion", "Grand Champion", "Supersonic Legend"};
         if (reward && reward->season == season.season.season && reward->level >= 0 && reward->level <= 8) {
             m_seasonRewardAvailable = true;
             m_seasonRewardEarnedAvailable = reward->level > 0;
             const int wins = std::clamp(reward->wins, 0, 10);
-            m_seasonRewardNext = reward->level < 8 ? levels[reward->level + 1] : levels[8];
+            m_seasonRewardNext = RankTiers::SeasonRewardName(std::min(reward->level + 1, 8));
             m_seasonRewardWins = reward->level < 8 ? std::to_string(wins) + " / 10" : "Complete";
-            m_seasonRewardEarned = reward->level == 0 ? "No rewards earned" : std::string(levels[reward->level]) + " rewards";
+            m_seasonRewardEarned = reward->level == 0 ? "No rewards earned" : std::string(RankTiers::SeasonRewardName(reward->level)) + " rewards";
             m_seasonRewardWidth = std::to_string(reward->level == 8 ? 100 : wins * 10) + "%";
         }
         for (auto it = std::next(selected); it != summaries.end(); ++it) {

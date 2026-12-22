@@ -119,7 +119,9 @@ TEST(SeasonDisplay, ReminderRespectsDayMatchAndRewardProgress) {
     EXPECT_FALSE(TournamentUi::ShouldRemindSeason(season.endsAt, 4 * day, 7, false, "today", "today"));
     EXPECT_TRUE(TournamentUi::ShouldRemindSeason(season.endsAt, 4 * day, 7, false, "today", "yesterday"));
     EXPECT_FALSE(TournamentUi::ShouldRemindSeason(season.endsAt, 10 * day, 7, false, "today", ""));
-    EXPECT_NE(TournamentUi::SeasonReminderText(season, 4 * day, 3, 9, true).find("1 win left"), std::string::npos);
+    EXPECT_NE(TournamentUi::SeasonReminderText(season, 4 * day, 3, 9, true).find("1 win left for your Platinum reward."), std::string::npos);
+    EXPECT_NE(TournamentUi::SeasonReminderText(season, 4 * day, 0, 6, true).find("4 wins left for your Bronze reward."), std::string::npos);
+    EXPECT_NE(TournamentUi::SeasonReminderText(season, 4 * day, 7, 6, true).find("your Supersonic Legend reward."), std::string::npos);
     EXPECT_EQ(TournamentUi::SeasonReminderText(season, 4 * day, 8, 9, true).find("win left"), std::string::npos);
     EXPECT_EQ(TournamentUi::SeasonReminderText(season, 4 * day, 3, 9, false).find("win left"), std::string::npos);
     EXPECT_FALSE(TournamentUi::ShouldShowSeasonRecap(0, 20, true, false));

@@ -1,5 +1,7 @@
 #include "core/game/RankTiers.hpp"
 
+#include <iterator>
+
 #include "core/game/MmrCategories.hpp"
 #include "core/game/PlaylistRankThresholds.inl"
 
@@ -71,6 +73,11 @@ std::string RankTiers::GetRankTierForPlaylistMmr(std::string_view playlist, int 
     if (mmr <= 0 || playlist == "casual") return "Unranked";
     const auto table = RankThresholdsForPlaylist(playlist);
     return table.empty() ? GetTournamentTierForMmr(mmr) : LookupTierFromThresholds(table, mmr);
+}
+
+std::string_view RankTiers::SeasonRewardName(int level) {
+    static constexpr std::string_view names[] = {"None", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champion", "Grand Champion", "Supersonic Legend"};
+    return level >= 0 && level < static_cast<int>(std::size(names)) ? names[level] : names[0];
 }
 
 std::string RankTiers::RankTierName(int tier, int division) {
