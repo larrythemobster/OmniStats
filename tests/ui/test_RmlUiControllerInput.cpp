@@ -255,6 +255,31 @@ TEST_F(RmlUiControllerStateTest, DashboardControlsTakeClicksAndOpeningSettingsPr
     EXPECT_NE(dashboard->QuerySelector("[data-graph-probe='active']"), nullptr);
 }
 
+TEST_F(RmlUiControllerStateTest, TopbarBrandStaysClearOfTheButtonsAtLargeScales) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& config) { config.second_monitor_mode = true; }, false);
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    for (int width : {1200, 800, 680, 640, 600, 533, 470, 400}) {
+        SCOPED_TRACE(width);
+        controller.Resize(width, 800, 1.0f);
+        controller.Update(Config::Read());
+        controller.Render();
+        Rml::ElementList buttons;
+        DashboardRoot(controller)->QuerySelectorAll(buttons, ".topbar-actions button");
+        ASSERT_FALSE(buttons.empty());
+        for (const char* selector : {".brand-logo", ".brand-title", ".match-status"}) {
+            auto* element = DashboardRoot(controller)->QuerySelector(std::string(".dashboard-topbar ") + selector);
+            ASSERT_NE(element, nullptr) << selector;
+            if (element->IsVisible(true))
+                EXPECT_LE(element->GetAbsoluteLeft() + element->GetOffsetWidth(), buttons.front()->GetAbsoluteLeft()) << selector;
+        }
+        EXPECT_LE(buttons.back()->GetAbsoluteLeft() + buttons.back()->GetOffsetWidth(), width);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, UncapturedKeyboardAndGamepadInputDoNotInvalidateSettings) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";

@@ -2696,6 +2696,18 @@ body.recap-export .recap-card.comparing { display: block; }
     .recap-pair { width: 16%; margin: 0 4dp; }
     .review-body .recap-card .recap-compare { margin: 0 8dp 8dp; }
 }
+/* A large UI scale leaves the top bar far fewer dp than the 800px minimum window. */
+@media (max-width: 680dp) {
+    .dashboard-topbar .match-status, .dashboard-topbar .brand-title .version, .tournament-topbar-title { display: none; }
+}
+@media (max-width: 600dp) {
+    .dashboard-topbar .brand-title { display: none; }
+}
+@media (max-width: 470dp) {
+    .dashboard-topbar { padding: 3dp 5dp; }
+    .topbar-actions { gap: 2dp; }
+    .topbar-actions button { padding: 0 3dp; font-size: 10dp; }
+}
 .dashboard-widget-title button.dashboard-disclosure {
     margin-left: auto;
     min-width: 32dp;
