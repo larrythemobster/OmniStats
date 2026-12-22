@@ -2083,6 +2083,7 @@ body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top
 .first-match-checklist button:focus, button.choice-card:focus { border-color: #eef1f5; }
 .choice-card {
     display: block;
+    position: relative;
     white-space: normal;
     text-align: left;
     flex-basis: 0;
@@ -2096,7 +2097,22 @@ body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top
 }
 .choice-card:hover { border-color: #484e5c; background-color: #181920; }
 .choice-card.selected { border-color: #ef1734; background-color: #1d1417; }
-.choice-title { display: block; margin-bottom: 6dp; font-size: 14.5dp; font-weight: 700; color: #ffffff; }
+.choice-title { display: block; margin-bottom: 6dp; padding-right: 28dp; font-size: 14.5dp; font-weight: 700; color: #ffffff; }
+.choice-check {
+    position: absolute;
+    top: 12dp;
+    right: 12dp;
+    width: 18dp;
+    height: 18dp;
+    border: 1dp #ef1734;
+    border-radius: 10dp;
+    background-color: #ef1734;
+    color: #ffffff;
+    font-size: 13dp;
+    font-weight: 700;
+    line-height: 18dp;
+    text-align: center;
+}
 
 .account-onboarding-card { margin-bottom: 12dp; }
 .account-code-card {

@@ -460,7 +460,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".accent", "color", CssColor(accentLabel));
     rule(".tournament-countdown .tournament-remaining, .tournament-topbar .tournament-remaining, .tournament-topbar.starting-soon .tournament-remaining", "color",
          CssColor(MixThemeColor(accentLabel, Themes::ReadableText(config.themeSettingsPanel), 0.17f)));
-    for (const char* selector : {".badge.accent", ".accounts-active-label"}) {
+    for (const char* selector : {".badge.accent", ".accounts-active-label", ".choice-check"}) {
         rule(selector, "color", accentInk);
         rule(selector, "background-color", accentMid);
         rule(selector, "border-color", accent);

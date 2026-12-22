@@ -79,12 +79,12 @@
                     <button class="choice-card grow" data-action="onboarding-layout" data-mode="overlay" data-class-selected="!second_monitor">
                         <div class="choice-title">In-game overlay</div>
                         <div class="setting-help">See your stats over the game. Set Rocket League to Borderless or Windowed mode.</div>
-                        <div class="label" data-if="!second_monitor">Selected</div>
+                        <div class="choice-check" data-if="!second_monitor">&#x2713;</div>
                     </button>
                     <button class="choice-card grow" data-action="onboarding-layout" data-mode="dashboard" data-class-selected="second_monitor">
                         <div class="choice-title">Second-monitor dashboard</div>
                         <div class="setting-help">Keep your stats in a separate window on another screen.</div>
-                        <div class="label" data-if="second_monitor">Selected</div>
+                        <div class="choice-check" data-if="second_monitor">&#x2713;</div>
                     </button>
                 </div>
             </div>
