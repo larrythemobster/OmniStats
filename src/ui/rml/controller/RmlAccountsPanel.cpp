@@ -67,22 +67,22 @@ void RmlUiController::RefreshAccountRow(const std::string& primaryId) {
     auto res = m_accountsService->Refresh(primaryId);
     switch (res) {
     case AccountManagerService::RefreshRequest::Queued:
-        ShowToast("Rank refresh queued.");
+        ShowToast("Rank refresh queued.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::AlreadyQueued:
-        ShowToast("Rank refresh already in progress.");
+        ShowToast("Rank refresh already in progress.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::CoolingDown:
-        ShowToast("Refreshed recently; try again in a minute.");
+        ShowToast("Refreshed recently; try again in a minute.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::ProviderUnavailable:
-        ShowToast("Connect live ranks in Settings > Accounts to refresh ranks.");
+        ShowToast("Connect live ranks in Settings > Accounts to refresh ranks.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::Unsupported:
-        ShowToast("Ranks can't be refreshed for this account.");
+        ShowToast("Ranks can't be refreshed for this account.", Toast::Info);
         break;
     case AccountManagerService::RefreshRequest::UnknownAccount:
-        ShowToast("This account is no longer tracked.", true);
+        ShowToast("This account is no longer tracked.", Toast::Error);
         break;
     }
     RefreshAccounts(true);
@@ -102,9 +102,9 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
         if (m_accountsService) {
             size_t count = m_accountsService->RefreshAll();
             if (count > 0) {
-                ShowToast("Queued refresh for " + std::to_string(count) + (count == 1 ? " account." : " accounts."));
+                ShowToast("Queued refresh for " + std::to_string(count) + (count == 1 ? " account." : " accounts."), Toast::Info);
             } else {
-                ShowToast("Refreshed recently; try again in a minute.");
+                ShowToast("Refreshed recently; try again in a minute.", Toast::Info);
             }
             RefreshAccounts(true);
         }
@@ -290,7 +290,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
         if (m_accountsService) {
             size_t count = m_accountsService->ImportKnown();
             m_accounts.model.CloseImport();
-            ShowToast(count > 0 ? "Imported " + std::to_string(count) + (count == 1 ? " account." : " accounts.") : "No new accounts to import.");
+            ShowToast(count > 0 ? "Imported " + std::to_string(count) + (count == 1 ? " account." : " accounts.") : "No new accounts to import.", count > 0 ? Toast::Success : Toast::Info);
             RefreshAccounts(true);
         }
         return true;

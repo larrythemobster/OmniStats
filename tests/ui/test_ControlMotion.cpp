@@ -157,7 +157,9 @@ TEST_F(RmlUiControllerStateTest, FullMotionStacksOnlyRecentNotificationsOutsideM
     }
     ASSERT_EQ(root->GetNumChildren(), 3);
     EXPECT_EQ(root->GetInnerRML().find("One"), std::string::npos);
-    EXPECT_EQ(root->QuerySelector(".toast")->GetInnerRML(), "Four");
+    EXPECT_EQ(root->QuerySelector(".toast-text")->GetInnerRML(), "Four");
+    EXPECT_EQ(root->QuerySelector(".toast-count")->GetInnerRML(), "\xC3\x97"
+                                                                  "2");
     ASSERT_TRUE(WaitForTestCondition([&] {
         controller.Render();
         return !controller.ShouldRender();
@@ -168,5 +170,5 @@ TEST_F(RmlUiControllerStateTest, FullMotionStacksOnlyRecentNotificationsOutsideM
     Notify(controller, "Match reminder");
     controller.Render();
     EXPECT_EQ(root->GetNumChildren(), 1);
-    EXPECT_EQ(root->QuerySelector(".toast")->GetInnerRML(), "Match reminder");
+    EXPECT_EQ(root->QuerySelector(".toast-text")->GetInnerRML(), "Match reminder");
 }

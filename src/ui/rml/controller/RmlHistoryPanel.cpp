@@ -86,7 +86,7 @@ void RmlUiController::ObserveHistoryPage(bool refreshView) {
         view.SetPageLoading(clearStaleRows);
     }
     if (changed && snapshot.state == database::ReadState::Failed)
-        ShowToast("Couldn't load match history. Retrying.", true);
+        ShowToast("Couldn't load match history. Retrying.", Toast::Error);
     m_renderDirty = true;
 }
 
@@ -119,7 +119,7 @@ void RmlUiController::ObserveHistoryDetail(bool refreshView) {
         view.SetDetail({}, true);
     }
     if (changed && snapshot.state == database::ReadState::Failed)
-        ShowToast("Couldn't load match details. Retrying.", true);
+        ShowToast("Couldn't load match details. Retrying.", Toast::Error);
     m_renderDirty = true;
 }
 
@@ -175,7 +175,7 @@ void RmlUiController::RefreshMatchReview() {
         auto result = m_reviewJob.get();
         if (result.detail == view.Detail() && result.account == view.Account() && result.checkedAtUnix == entitlement.checkedAtUnix) {
             view.SetReview(std::move(result.report), std::move(result.replay));
-            if (result.replayLookupFailed) ShowToast("Couldn't check for a saved replay.", true);
+            if (result.replayLookupFailed) ShowToast("Couldn't check for a saved replay.", Toast::Error);
             m_renderDirty = true;
             return;
         }
@@ -289,14 +289,14 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         if (view.IsDetailOpen() && view.DetailTab() == "review" && !replay.empty()) {
             const std::wstring args = L"/select,\"" + replay + L"\"";
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32)
-                ShowToast("Couldn't show this replay in Explorer.", true);
+                ShowToast("Couldn't show this replay in Explorer.", Toast::Error);
         }
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();
         if (detailOpt) {
             const std::string url = OmniStats::MatchCard::BuildMatchCardUrl(*detailOpt);
             if (url.empty()) {
-                ShowToast("This match has no recorded score. Use Copy summary instead.", true);
+                ShowToast("This match has no recorded score. Use Copy summary instead.", Toast::Error);
                 return true;
             }
             m_systemInterface.SetClipboardText(url);
@@ -304,7 +304,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
             ShowToast("Opened the match card in your browser. Link copied.");
             if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MatchCardShared);
         } else {
-            ShowToast("Match details not loaded.", true);
+            ShowToast("Match details not loaded.", Toast::Error);
         }
     } else {
         return false;

@@ -691,6 +691,27 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".settings-footer button:disabled", "opacity", "0.55");
     rule(".action-confirmed", "background-color", panel);
     rule(".tick-short, .tick-long", "background-color", CssColor(AccentOn(config.themeWin, config.themeSettingsPanel)));
+    const auto toastBackground = Themes::Composite(config.themeBg, config.themeSettingsPanel);
+    rule(".toast", "background-color", CssColor(toastBackground));
+    rule(".toast", "border-color", line);
+    rule(".toast-text", "color", labelOn(config.themeText, toastBackground));
+    rule(".toast-count, .toast-close", "color", labelOn(config.themeMuted, toastBackground));
+    const auto toastTone = [&](const std::string& kind, ColorRGBA color) {
+        const auto tone = AccentOn(color, toastBackground);
+        const auto tint = [&](float alpha) { return CssColor({tone.r, tone.g, tone.b, alpha}); };
+        rule(kind, "border-left-color", CssColor(tone));
+        rule(kind, "decorator", "horizontal-gradient(" + tint(0.16f) + " " + tint(0.0f) + ")");
+        rule(kind + " .toast-icon", "background-color", tint(0.18f));
+        rule(kind + " .toast-icon, " + kind + " .toast-title", "color", CssColor(tone));
+        rule(kind + " .toast-tick-short, " + kind + " .toast-tick-long", "background-color", CssColor(tone));
+    };
+    toastTone(".toast.success", config.themeWin);
+    toastTone(".toast.info", config.themeMuted);
+    toastTone(".toast.error", config.themeLoss);
+    // brighten a dark accent before the contrast pass, which would wash it out to pink
+    auto eventTone = RgbToHsv(config.themeAccent);
+    if (!light) eventTone.v = 1.0f;
+    toastTone(".toast.event", HsvToRgb(eventTone, 1.0f));
     rule(".recap-rail", "background-color", line);
     rule(".recap-fill", "background-color", chartLine);
     rule(".recap-fill.previous", "background-color", muted);

@@ -339,7 +339,12 @@ class RmlUiController final : public Rml::EventListener {
     // Runs `work` off the render thread; the returned callback runs on the render thread during Update().
     bool StartBackgroundTask(std::string startedToast, std::function<std::function<void()>(std::stop_token)> work);
     void PublishBackgroundTaskCompletion();
-    void ShowToast(std::string message, bool error = false, bool compact = false);
+    enum class Toast { Success,
+                       Info,
+                       Error,
+                       Event };
+    void ShowToast(std::string message, Toast kind = Toast::Success, std::string title = {}, bool compact = false);
+    void DismissToast(Rml::Element* toast);
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);
@@ -581,12 +586,15 @@ class RmlUiController final : public Rml::EventListener {
     std::string m_pendingBallchasingToken;
     std::string m_statsApiPathError;
     struct Notice {
-        std::string message;
+        std::string message, title;
         int64_t untilMs;
-        bool error, compact;
+        Toast kind;
+        bool compact;
+        int count = 1;
         Rml::ObserverPtr<Rml::Element> element;
         float oldTop = 0;
     };
+    static std::string ToastRml(const Notice& notice);
     std::vector<Notice> m_notices;
     bool m_noticeReflow = false;
     uint64_t m_tournamentVersion = 0;

@@ -811,6 +811,10 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
     // it is safe during an interaction and must not be gated behind the hold.
     if (!m_notices.empty()) {
         const auto now = SteadyNowMs();
+        // the overlay can turn click-through under the pointer and leave a stale hover
+        if (WantsInteraction())
+            for (auto& notice : m_notices)
+                if (notice.element && notice.element->IsPseudoClassSet("hover")) notice.untilMs = std::max(notice.untilMs, now + 1000);
         if (std::ranges::any_of(m_notices, [now](const Notice& notice) { return now >= notice.untilMs; })) RebuildToast();
     }
 
@@ -1311,7 +1315,7 @@ void RmlUiController::RefreshTournaments(bool force) {
                     }
                 }
             }
-            ShowToast(TournamentUi::SeasonReminderText(season, now, rewardLevel, rewardWins, m_config.season_reward_reminders));
+            ShowToast(TournamentUi::SeasonReminderText(season, now, rewardLevel, rewardWins, m_config.season_reward_reminders), Toast::Event, "Season");
             m_config.season_reminder_last_day = date;
             Config::Update([day = std::string(date)](ConfigData& c) { c.season_reminder_last_day = day; }, false);
             Config::RequestSave();
@@ -1346,7 +1350,8 @@ void RmlUiController::RefreshTournaments(bool force) {
                 PlaySoundW(L"TOURNAMENT_NOTIFICATION", GetModuleHandleW(nullptr), SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
             if (event.secondChance || !m_config.second_monitor_mode) {
                 const auto title = event.secondChance ? event.slot->title + " Second Chance" : event.Title();
-                ShowToast(title + (m_snap.live->inMatch ? " in " : " starts in ") + TournamentUi::Countdown(event.Start() - now), false, m_snap.live->inMatch);
+                ShowToast(title + (m_snap.live->inMatch ? " in " : " starts in ") + TournamentUi::Countdown(event.Start() - now), Toast::Event,
+                          m_snap.live->inMatch ? "" : "Tournament", m_snap.live->inMatch);
             }
         };
         bool checkHistory = m_dbManager && !m_tournamentPlayer.empty() && !possibleTournament;
@@ -1410,9 +1415,7 @@ void RmlUiController::RebuildToast() {
         } else if (root) {
             auto item = m_toastDocument->CreateElement("div");
             item->SetClass("toast-item", true);
-            const char* kind = notice.compact ? "tournament-compact" : notice.error ? "error"
-                                                                                    : "success";
-            item->SetInnerRML(std::string("<div class='toast ") + kind + "'>" + Escape(notice.message) + "</div>");
+            item->SetInnerRML(ToastRml(notice));
             notice.element = root->InsertBefore(std::move(item), root->GetFirstChild())->GetObserverPtr();
         }
         return false;
@@ -1422,14 +1425,57 @@ void RmlUiController::RebuildToast() {
     m_renderDirty = true;
 }
 
-void RmlUiController::ShowToast(std::string message, bool error, bool compact) {
-    const auto until = SteadyNowMs() + (compact ? 3000 : 5000);
-    if (!m_notices.empty() && m_notices.front().message == message && m_notices.front().error == error && m_notices.front().compact == compact) {
-        m_notices.front().untilMs = until;
-        return;
+std::string RmlUiController::ToastRml(const Notice& notice) {
+    const char* kind = "";
+    std::string icon;
+    switch (notice.kind) {
+    case Toast::Success:
+        kind = "success";
+        icon = "<div class='toast-tick'><div class='toast-tick-short'/><div class='toast-tick-long'/></div>";
+        break;
+    case Toast::Info:
+        kind = "info";
+        icon = "<span>i</span>";
+        break;
+    case Toast::Error:
+        kind = "error";
+        icon = "<span>!</span>";
+        break;
+    case Toast::Event:
+        kind = "event";
+        icon = "<img src='res://images/Logo.png'/>";
+        break;
+    }
+    std::string html = std::string("<div class='toast ") + kind + (notice.compact ? " compact" : "") + "' data-action='toast-dismiss'><div class='toast-icon'>" +
+                       icon + "</div><div class='toast-body'>";
+    if (!notice.title.empty()) html += "<div class='toast-title'>" + Escape(notice.title) + "</div>";
+    return html + "<div class='toast-text'>" + Escape(notice.message) + "</div></div><div class='toast-count'></div><div class='toast-close'>\xC3\x97</div></div>";
+}
+
+void RmlUiController::DismissToast(Rml::Element* toast) {
+    const auto notice = std::ranges::find_if(m_notices, [&](const Notice& n) { return n.element && n.element.get() == toast->GetParentNode(); });
+    if (notice == m_notices.end()) return;
+    notice->untilMs = 0;
+    RebuildToast();
+}
+
+void RmlUiController::ShowToast(std::string message, Toast kind, std::string title, bool compact) {
+    const auto until = SteadyNowMs() + (compact ? 3000 : kind == Toast::Error ? 8000
+                                                                              : 5000);
+    if (!m_notices.empty()) {
+        if (auto& last = m_notices.front(); last.message == message && last.title == title && last.kind == kind && last.compact == compact) {
+            last.untilMs = until;
+            ++last.count;
+            if (last.element) {
+                last.element->QuerySelector(".toast-count")->SetInnerRML("\xC3\x97" + std::to_string(last.count));
+                UiMotion::Scale(*last.element->QuerySelector(".toast-icon"), 0.7f, 0.7f, 0.18f);
+            }
+            m_renderDirty = true;
+            return;
+        }
     }
     if (compact || m_snap.live->inMatch || !UiMotion::Full(m_context)) m_toastExit.Clear();
-    m_notices.insert(m_notices.begin(), Notice{std::move(message), until, error, compact});
+    m_notices.insert(m_notices.begin(), Notice{std::move(message), std::move(title), until, kind, compact});
     RebuildToast();
 }
 
@@ -1445,7 +1491,7 @@ bool RmlUiController::EventChecked(Rml::Event& event, Rml::Element* target) cons
 
 void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     if (!result.success) {
-        ShowToast("Couldn't merge the database: " + (result.error.empty() ? std::string("unknown error.") : result.error), true);
+        ShowToast("Couldn't merge the database: " + (result.error.empty() ? std::string("unknown error.") : result.error), Toast::Error);
         return;
     }
     const std::string alreadyThere = result.matchesSkipped > 0
@@ -1455,7 +1501,7 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
         ShowToast("Merged " + std::to_string(result.matchesImported) +
                   (result.matchesImported == 1 ? " match." : " matches.") + alreadyThere);
     } else {
-        ShowToast("No new matches to merge." + alreadyThere);
+        ShowToast("No new matches to merge." + alreadyThere, Toast::Info);
     }
     SnapshotState();
     RebuildSettings();
@@ -1474,7 +1520,7 @@ void RmlUiController::DeleteLocalHistory() {
             m_historyDeleteInProgress = false;
             if (!ok) {
                 ObserveHistoryPage(true);
-                ShowToast("Delete failed: " + (error.empty() ? std::string("database is unavailable.") : error), true);
+                ShowToast("Delete failed: " + (error.empty() ? std::string("database is unavailable.") : error), Toast::Error);
                 RebuildSettings();
                 return;
             }
@@ -1489,7 +1535,7 @@ void RmlUiController::DeleteLocalHistory() {
             RefreshInsights(true);
             RebuildSettings();
             RebuildVisibleUi(true);
-            ShowToast("Deleted local history and identity.", false);
+            ShowToast("Deleted local history and identity.");
         };
     });
     if (started) {
@@ -1534,7 +1580,7 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
                 if (m_telemetry) m_telemetry->RecordStatsApiCheck(result.status);
                 if (showToast) {
                     const auto connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
-                    ShowToast(DescribeStatsApi(result, true, connection).title, result.status != StatsApiConfig::Status::Valid);
+                    ShowToast(DescribeStatsApi(result, true, connection).title, result.status == StatsApiConfig::Status::Valid ? Toast::Success : Toast::Error);
                 }
             };
         },
@@ -1579,13 +1625,13 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
             }
             if (action == StatsApiAction::Automatic) {
                 if (!valid)
-                    ShowToast("Couldn't fix the Stats API. Check Settings > Troubleshooting.", true);
+                    ShowToast("Couldn't fix the Stats API. Check Settings > Troubleshooting.", Toast::Error);
                 else if (repaired)
                     ShowToast(result.rlRunning ? "Stats API fixed. Restart Rocket League to apply it." : "Stats API fixed.");
             } else if (showToast) {
                 ShowToast(valid ? (result.rlRunning ? "Stats API ready. Restart Rocket League to apply changes." : "Stats API ready.")
                                 : "Couldn't fix the Stats API. Check Troubleshooting.",
-                          !valid);
+                          valid ? Toast::Success : Toast::Error);
             }
             if (m_state->ui.showMenu) RebuildSettings();
             if (m_onboarding.IsVisible()) RefreshOnboarding();
@@ -1608,7 +1654,7 @@ void RmlUiController::BrowseStatsApiPath() {
     if (selected.empty()) return;
     std::string normalized;
     if (!ValidateStatsApiPath(selected, normalized, m_statsApiPathError)) {
-        ShowToast(m_statsApiPathError, true);
+        ShowToast(m_statsApiPathError, Toast::Error);
         return;
     }
     m_statsApiPathError.clear();
@@ -1621,7 +1667,7 @@ bool RmlUiController::StartBackgroundTask(std::string startedToast, std::functio
     const bool started = m_backgroundTaskService.StartTask(
         std::move(startedToast),
         std::move(work),
-        [this](std::string msg, bool err) { ShowToast(std::move(msg), err); });
+        [this](std::string msg, bool err) { ShowToast(std::move(msg), err ? Toast::Error : Toast::Info); });
     m_renderDirty = true;
     return started;
 }

@@ -193,7 +193,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
     const auto error = [&](std::string message) {
         m_message = std::move(message);
         m_messageError = true;
-        m_owner.ShowToast(m_message, true);
+        m_owner.ShowToast(m_message, Toast::Error);
     };
     const auto preview = [&](const Themes::Palette& colors) {
         m_owner.m_controlMotion.PreviewPalette(m_owner.Root("settings-root"));
@@ -239,7 +239,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
         m_resetUndo = Themes::Read(PreviewConfig());
         preview(Themes::Read(ConfigData{}));
         m_message = "Default colors previewed. Undo reset or Revert to restore your colors.";
-        m_owner.ShowToast("Default colors previewed. Undo reset is available in Appearance.");
+        m_owner.ShowToast("Default colors previewed. Undo reset is available in Appearance.", Toast::Info);
     } else if (action == "theme-undo-reset") {
         if (m_resetUndo) {
             const auto colors = *m_resetUndo;
@@ -310,7 +310,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
             } else {
                 m_deleteTheme = index;
                 m_message = "Click Delete again to remove " + m_owner.m_config.custom_themes[*index].name + ".";
-                m_owner.ShowToast(m_message);
+                m_owner.ShowToast(m_message, Toast::Info);
             }
         }
     }

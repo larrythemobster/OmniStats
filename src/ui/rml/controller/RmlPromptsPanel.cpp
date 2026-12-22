@@ -45,7 +45,7 @@ void RmlUiController::OpenStatsApiFixIfNeeded() {
     }
     if (m_config.stats_api_startup_behavior == "auto_fix") {
         if (!hasPath || !CheckStatsApi(StatsApiAction::Automatic))
-            ShowToast("Can't fix the Stats API. Check Settings > Troubleshooting.", true);
+            ShowToast("Can't fix the Stats API. Check Settings > Troubleshooting.", Toast::Error);
         return;
     }
     SetStatsApiPrompt(hasPath ? StatsApiPrompt::Asking : StatsApiPrompt::NotFound);
@@ -400,7 +400,7 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
                         if (result.imported) {
                             ShowToast("Imported DejaVu records for " + GroupThousands(result.players) + " players.");
                         } else {
-                            ShowToast("DejaVu import failed: " + result.error, true);
+                            ShowToast("DejaVu import failed: " + result.error, Toast::Error);
                         }
                     };
                 });

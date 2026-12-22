@@ -106,6 +106,10 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     }
     if (!actionTarget || action.empty()) return;
     target = actionTarget;
+    if (action == "toast-dismiss") {
+        DismissToast(target);
+        return;
+    }
     if (HandleViewAction(action, target)) return;
     if (m_themeEditor.HandleAction(action, target)) return;
 
@@ -448,7 +452,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (m_state) {
             m_state->status->ballchasingTokenRejected.store(false);
         }
-        ShowToast("Retrying failed replay uploads.");
+        ShowToast("Retrying failed replay uploads.", Toast::Info);
         RebuildSettings();
     } else if (action == "update-app") {
         m_showUpdatePrompt = false;
@@ -569,7 +573,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (GetSaveFileNameW(&dialog)) {
             StartBackgroundTask("Exporting camera preset...", [this, path = std::filesystem::path(fileName)](std::stop_token) -> std::function<void()> {
                 auto result = RocketLeagueCameraPresets::Export(path);
-                return [this, result = std::move(result)] { ShowToast(result.message, !result.ok); };
+                return [this, result = std::move(result)] { ShowToast(result.message, result.ok ? Toast::Success : Toast::Error); };
             });
         }
     } else if (action == "camera-preset-import") {
@@ -579,7 +583,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                         L"Import camera preset", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
             StartBackgroundTask("Importing camera preset...", [this, path = std::filesystem::u8path(selectedPath)](std::stop_token) -> std::function<void()> {
                 auto result = RocketLeagueCameraPresets::Import(path);
-                return [this, result = std::move(result)] { ShowToast(result.message, !result.ok); };
+                return [this, result = std::move(result)] { ShowToast(result.message, result.ok ? Toast::Success : Toast::Error); };
             });
         }
     } else if (action == "open-data-folder") {
@@ -587,7 +591,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         ShellExecuteA(nullptr, "open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (action == "export-data" || action == "export-matches" || action == "backup-database") {
         if (!m_dbManager) {
-            ShowToast("Export failed: database is unavailable.", true);
+            ShowToast("Export failed: database is unavailable.", Toast::Error);
         } else {
             const auto scope = action == "backup-database"  ? LocalDataExport::Backup
                                : action == "export-matches" ? LocalDataExport::Matches
@@ -597,7 +601,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                 const bool ok = db->ExportLocalData(scope, exportPath, error);
                 return [this, ok, scope, exportPath = std::move(exportPath), error = std::move(error)] {
                     if (!ok) {
-                        ShowToast("Export failed: " + error, true);
+                        ShowToast("Export failed: " + error, Toast::Error);
                         return;
                     }
                     const bool backup = scope == LocalDataExport::Backup;
@@ -609,7 +613,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
     } else if (action == "merge-database") {
         if (!m_dbManager) {
-            ShowToast("Merge failed: database is unavailable.", true);
+            ShowToast("Merge failed: database is unavailable.", Toast::Error);
         } else {
             const std::string selectedPath = PromptForFile(m_hwnd, L"Select OmniStats Database to Merge", L"SQLite Database (*.db)", L"*.db");
             if (!selectedPath.empty()) {
@@ -642,7 +646,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             const bool ok = SupportBundle::CreateSupportBundle(bundlePath, error, m_remoteConfig.get());
             return [this, ok, bundlePath = std::move(bundlePath), error = std::move(error)] {
                 if (!ok) {
-                    ShowToast("Failed to create support bundle: " + (error.empty() ? "unknown error" : error), true);
+                    ShowToast("Failed to create support bundle: " + (error.empty() ? "unknown error" : error), Toast::Error);
                     return;
                 }
                 ShowToast("Saved support bundle to Desktop.");
@@ -687,7 +691,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "streaming-rotate-key") {
         const auto token = Streaming::GenerateToken();
         if (token.empty()) {
-            ShowToast("Could not generate a streaming key.", true);
+            ShowToast("Could not generate a streaming key.", Toast::Error);
             return;
         }
         Config::Update([&](ConfigData& c) { c.streaming_token = token; });

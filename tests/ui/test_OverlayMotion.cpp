@@ -252,6 +252,36 @@ TEST_F(RmlUiControllerStateTest, ExpiredToastFadesBeforeTheOthersCloseTheGap) {
     EXPECT_EQ(root->GetInnerRML().find("No motion"), std::string::npos);
 }
 
+TEST_F(RmlUiControllerStateTest, ToastsStayAboveWindowsAndHoldWhileHovered) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    RmlUiController controller(std::make_shared<UiState>(), nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    auto* context = RmlContext(controller);
+    EnableFullMotion(*context);
+    Notify(controller, "Copied match summary to clipboard.");
+    controller.OpenHistory();
+    controller.Update(Config::Read());
+    ASSERT_TRUE(Settle(controller));
+    auto* toast = ToastRoot(controller)->QuerySelector(".toast");
+    ASSERT_NE(toast, nullptr);
+    const auto center = toast->GetAbsoluteOffset() + toast->GetBox().GetSize() * 0.5f;
+    auto* hit = context->GetElementAtPoint(center);
+    ASSERT_TRUE(hit && (hit == toast || hit->Closest(".toast") == toast)) << "an open window must not cover the toast";
+    EXPECT_NE(HistoryDocument(controller), hit->GetOwnerDocument());
+
+    context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+    SeedExpiredToast(controller, "Copied match summary to clipboard.");
+    RebuildVisibleUi(controller);
+    EXPECT_TRUE(HasToastMessage(controller)) << "a hovered toast stays";
+    toast->Click();
+    EXPECT_FALSE(HasToastMessage(controller));
+    ASSERT_TRUE(Settle(controller));
+    EXPECT_FALSE(ToastRoot(controller)->HasChildNodes());
+    hit = context->GetElementAtPoint(center);
+    EXPECT_TRUE(hit && hit->GetOwnerDocument() == HistoryDocument(controller)) << "the empty layer must not take clicks";
+}
+
 TEST_F(RmlUiControllerStateTest, WizardStepsSlideInTheDirectionOfTravel) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";

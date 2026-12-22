@@ -274,7 +274,7 @@ void RmlUiController::RefreshProStatus() {
         } else if (snapshot.IsPro()) {
             m_proPricingUntil = 0;
             if (m_proStatusState != static_cast<int>(EntitlementSnapshot::State::Active))
-                ShowToast(snapshot.status == "trialing" ? "Your OmniStats Pro trial is active." : "OmniStats Pro is active.");
+                ShowToast(snapshot.status == "trialing" ? "Your trial is active." : "Your subscription is active.", Toast::Event, "OmniStats Pro");
         } else if (HWND foreground = GetForegroundWindow()) {
             char name[128]{};
             GetClassNameA(foreground, name, sizeof name);
@@ -318,7 +318,7 @@ void RmlUiController::RefreshChallengeNote() {
     // Held until the player is out of the match.
     if (!m_challengeNote.valid() || live.inMatch || m_challengeNote.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     try {
-        if (auto note = m_challengeNote.get(); !note.empty()) ShowToast(std::move(note));
+        if (auto note = m_challengeNote.get(); !note.empty()) ShowToast(std::move(note), Toast::Event, "Coach");
     } catch (const std::future_error&) {
         // The queue dropped the job during shutdown.
     }
@@ -334,7 +334,7 @@ void RmlUiController::OpenProPricing() {
     const auto result = ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
         m_systemInterface.SetClipboardText(url);
-        ShowToast("Couldn't open the browser. The Pro page link is on your clipboard.", true);
+        ShowToast("Couldn't open the browser. The Pro page link is on your clipboard.", Toast::Error);
     }
 }
 
@@ -477,7 +477,7 @@ void RmlUiController::ExportRecapPng() {
     const std::wstring path = RmlCapture::NewPicturePath(L"OmniStats-recap");
     std::string error;
     if (!RecapExport::Save(*m_context, m_renderInterface, *m_insights.Document(), m_d3dContext, path, error)) {
-        ShowToast("Could not save the recap: " + error, true);
+        ShowToast("Could not save the recap: " + error, Toast::Error);
         return;
     }
     m_controlMotion.Confirm(m_insights.Document()->QuerySelector("[data-action='recap-export']"));
@@ -491,7 +491,7 @@ std::shared_ptr<const SeasonSummary> RmlUiController::SelectedWrappedSeason() {
     if (id <= 0 || !m_dbManager) return nullptr;
     auto snapshot = RefreshSeasonSummaries().value;
     if (!snapshot) {
-        ShowToast("Season data is still loading.", true);
+        ShowToast("Season data is still loading.", Toast::Info);
         return nullptr;
     }
     const auto selected = std::find_if(snapshot->begin(), snapshot->end(), [id](const auto& row) { return row.season.season == id; });
@@ -515,7 +515,7 @@ void RmlUiController::CopySeasonCard() {
             if (rendered && RmlCapture::CopyToClipboard(m_systemInterface.Window(), *image, error))
                 ShowToast("Copied the season card to the clipboard.");
             else
-                ShowToast("Couldn't copy the season card: " + error, true);
+                ShowToast("Couldn't copy the season card: " + error, Toast::Error);
         };
     });
 }
@@ -529,7 +529,7 @@ void RmlUiController::ShareSeasonWrapped() {
         auto url = payload ? OmniStats::SeasonWrapped::BuildUrl(*payload) : std::string{};
         return [this, url = std::move(url)] {
             if (url.empty()) {
-                ShowToast("Couldn't create a Season Wrapped link.", true);
+                ShowToast("Couldn't create a Season Wrapped link.", Toast::Error);
                 return;
             }
             m_systemInterface.SetClipboardText(url);
@@ -537,7 +537,7 @@ void RmlUiController::ShareSeasonWrapped() {
             if (reinterpret_cast<INT_PTR>(result) > 32)
                 ShowToast("Opened Season Wrapped. Link copied.");
             else
-                ShowToast("Couldn't open the browser. Check your clipboard for the link.", true);
+                ShowToast("Couldn't open the browser. Check your clipboard for the link.", Toast::Error);
         };
     });
 }
@@ -662,7 +662,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         ShowToast("Match summary sharing is on. Turn it off any time in Settings > Data.");
     } else if (action == "pro-refresh") {
         if (m_state && m_state->entitlements) m_state->entitlements->RequestRefresh();
-        ShowToast("Checking your Pro status...");
+        ShowToast("Checking your Pro status...", Toast::Info);
     } else if (action == "pro-open-trends") {
         if (m_proPanel.IsVisible()) {
             SelectProPage("trends");

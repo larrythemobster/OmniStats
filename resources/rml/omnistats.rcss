@@ -1441,9 +1441,43 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .toast-root { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 7dp; padding: 14dp; pointer-events: none; }
 .toast-item { width: 330dp; max-width: 100%; flex-shrink: 0; }
 body.toast-document { z-index: 100; pointer-events: none; }
-.toast { display: block; background-color: #181818f5; border: 1dp #393939; border-radius: 7dp; padding: 9dp 11dp; }
-.toast.error { border-color: #7d3037; }
-.toast.success { border-color: #397d30; }
+.toast {
+    display: flex;
+    align-items: center;
+    gap: 11dp;
+    min-height: 48dp;
+    padding: 9dp 10dp 9dp 11dp;
+    background-color: #0f0f0f;
+    border: 1dp #2d2d2d;
+    border-left: 3dp #9da6b3;
+    border-radius: 8dp;
+    pointer-events: auto;
+    cursor: pointer;
+}
+.toast-icon {
+    display: flex;
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 28dp;
+    height: 28dp;
+    border-radius: 8dp;
+    font-family: "Russo One";
+    font-size: 16dp;
+    line-height: 1;
+}
+.toast-icon img { width: 20dp; height: 20dp; }
+.toast-tick { position: absolute; left: 50%; top: 50%; width: 13dp; height: 8dp; margin: -6dp 0 0 -6dp; transform: rotate(-45deg); }
+.toast-tick-short, .toast-tick-long { display: block; position: absolute; left: 0; }
+.toast-tick-short { top: 0; width: 2dp; height: 8dp; transform-origin: center top; }
+.toast-tick-long { bottom: 0; width: 13dp; height: 2dp; transform-origin: left center; }
+.toast-body { flex: 1 1 0; min-width: 0; }
+.toast-title { display: block; margin-bottom: 2dp; font-family: "Russo One"; font-size: 11dp; letter-spacing: 0.5dp; line-height: 1.2; text-transform: uppercase; }
+.toast-text { display: block; font-size: 13dp; line-height: 1.35; overflow-wrap: break-word; }
+.toast-count { flex-shrink: 0; font-size: 12dp; font-weight: 700; }
+.toast-close { flex-shrink: 0; width: 14dp; font-size: 16dp; line-height: 1; text-align: center; opacity: 0; }
+.toast:hover .toast-close { opacity: 1; }
 
 /* Wrap within each card, including custom-width columns and enlarged card text. */
 .dashboard-widget .glance-columns, .dashboard-widget .glance-metrics {
@@ -2660,6 +2694,20 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     from { opacity: 0.85; transform: scale(0.8); }
     to { opacity: 0; transform: scale(1.55); }
 }
+@keyframes toast-icon-in {
+    from { transform: scale(0.6); }
+    to { transform: scale(1); }
+}
+@keyframes toast-tick-start {
+    from { transform: scaleY(0.01); }
+    50% { transform: scaleY(0.01); }
+    to { transform: scaleY(1); }
+}
+@keyframes toast-tick-end {
+    from { transform: scaleX(0.01); }
+    45% { transform: scaleX(0.01); }
+    to { transform: scaleX(1); }
+}
 @keyframes toast-arrive {
     from { opacity: 0.65; transform: translateY(7dp); }
     to { opacity: 1; transform: translateY(0dp); }
@@ -2693,6 +2741,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     .settings-destination .destination-arrow { transform: translateX(0dp); transition: transform 0.13s cubic-out; pointer-events: none; }
     .settings-destination:hover .destination-arrow, .settings-destination:focus .destination-arrow { transform: translateX(3dp); }
     .toast { animation: 0.16s cubic-out toast-arrive; }
+    .toast-close { transition: opacity 0.10s cubic-out; }
     .layout-block.landed .layout-face { animation: 0.22s cubic-out card-land; }
     .layout-block.landed .layout-face > span { animation: 0.14s cubic-out label-settle; }
     .layout-caption.has-selection .layout-selection, .layout-caption.show-hidden .layout-restore { animation: 0.12s cubic-out label-settle; }
@@ -2842,6 +2891,9 @@ body.recap-export .recap-card.comparing { display: block; }
     .travel-tabs .tab-button.active .tab-ink { opacity: 1; transform: none; }
     .view-body .trend-bar, .season-progress, .poll-bar-fill { transform-origin: left center; }
     .toast-root.stacked .toast { animation: 0.23s quartic-out notification-in; }
+    .toast-root.stacked .toast-icon { animation: 0.30s back-out toast-icon-in; }
+    .toast-root.stacked .toast-tick-short { animation: 0.16s linear-in toast-tick-start; }
+    .toast-root.stacked .toast-tick-long { animation: 0.34s cubic-out toast-tick-end; }
     .settings-window selectarrow, .view-window selectarrow { transform: rotate(0deg); transition: transform 0.12s cubic-out; }
     .settings-window selectarrow:checked, .view-window selectarrow:checked { transform: rotate(180deg); }
     .settings-window selectbox:checked, .view-window selectbox:checked { transform-origin: center top; animation: 0.12s cubic-out popover-unfold; }
@@ -2911,7 +2963,10 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 }
 .layout-position-toolbar { position: absolute; right: 16dp; bottom: 16dp; gap: 16dp; pointer-events: auto; }
 .layout-position-toolbar button.compact, .overlay-toolbox button.compact { height: 28dp; line-height: 26dp; padding: 0 10dp; font-size: 12dp; }
-.toast.tournament-compact { font-size: 12dp; padding: 5dp 10dp; max-width: 300dp; border-radius: 6dp; }
+.toast.compact { min-height: 32dp; padding: 4dp 9dp 4dp 7dp; gap: 8dp; max-width: 300dp; border-radius: 6dp; }
+.toast.compact .toast-icon { width: 22dp; height: 22dp; border-radius: 6dp; }
+.toast.compact .toast-icon img { width: 16dp; height: 16dp; }
+.toast.compact .toast-text { font-size: 12dp; }
 
 #tournament-topbar-root { flex-shrink: 0; margin-left: 8dp; margin-right: 8dp; }
 .tournament-topbar { display: flex; flex-direction: row; align-items: center; gap: 6dp; height: 22dp; line-height: 20dp; padding: 0 8dp; border: 1dp #eef1f526; border-radius: 5dp; background-color: #141414cc; font-size: 11dp; white-space: nowrap; }

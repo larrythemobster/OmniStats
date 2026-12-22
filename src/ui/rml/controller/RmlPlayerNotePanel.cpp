@@ -31,7 +31,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
         const auto snap = m_dbManager ? m_dbManager->GetPlayerNotesSnapshot() : nullptr;
         if (!snap || !snap->loaded) {
             ShowToast((snap && snap->loadFailed) ? "Player notes could not be read from the local database." : "Player notes are still loading.",
-                      snap ? snap->loadFailed : true);
+                      snap && snap->loadFailed ? Toast::Error : Toast::Info);
             return;
         }
         if (identity) {
