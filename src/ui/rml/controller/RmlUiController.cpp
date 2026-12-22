@@ -176,6 +176,7 @@ void RmlUiController::Shutdown() {
         m_wizardDirection = 0;
         m_context = nullptr;
         m_document = nullptr;
+        m_toastDocument = nullptr;
         m_insights.Hide();
         m_proPanel.Hide();
         m_sessionRecapDismissAtMs.reset();
@@ -1395,7 +1396,7 @@ void RmlUiController::RefreshTournaments(bool force) {
 void RmlUiController::RebuildToast() {
     const auto now = SteadyNowMs();
     const bool stack = UiMotion::Full(m_context) && !m_snap.live->inMatch && !m_notices.empty() && !m_notices.front().compact;
-    auto* root = Root("toast-root");
+    auto* root = m_toastDocument ? m_toastDocument->GetElementById("toast-root") : nullptr;
     size_t kept = 0;
     std::erase_if(m_notices, [&](Notice& notice) {
         const bool expired = now >= notice.untilMs;
@@ -1407,7 +1408,7 @@ void RmlUiController::RebuildToast() {
         if (notice.element) {
             if (stack) notice.oldTop = notice.element->GetAbsoluteTop();
         } else if (root) {
-            auto item = m_document->CreateElement("div");
+            auto item = m_toastDocument->CreateElement("div");
             item->SetClass("toast-item", true);
             const char* kind = notice.compact ? "tournament-compact" : notice.error ? "error"
                                                                                     : "success";

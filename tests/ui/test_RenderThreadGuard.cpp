@@ -93,7 +93,7 @@ TEST_F(RenderThreadGuardTest, ControllerUpdatesDoNotAccessSqliteOnRenderThread) 
     schedule->Start();
     ASSERT_TRUE(WaitForTestCondition([&] { return schedule->Snapshot()->status == Tournaments::ScheduleStatus::Ready; }));
     update(false);
-    auto* toast = Document(controller)->GetElementById("toast-root");
+    auto* toast = ToastRoot(controller);
     ASSERT_NE(toast, nullptr);
     EXPECT_EQ(toast->GetInnerRML().find("Guard Cup Second Chance"), std::string::npos);
     ASSERT_TRUE(WaitForTestCondition([&] {

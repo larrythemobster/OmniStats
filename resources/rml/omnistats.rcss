@@ -1440,6 +1440,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 
 .toast-root { display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 7dp; padding: 14dp; pointer-events: none; }
 .toast-item { width: 330dp; max-width: 100%; flex-shrink: 0; }
+body.toast-document { z-index: 100; pointer-events: none; }
 .toast { display: block; background-color: #181818f5; border: 1dp #393939; border-radius: 7dp; padding: 9dp 11dp; }
 .toast.error { border-color: #7d3037; }
 .toast.success { border-color: #397d30; }

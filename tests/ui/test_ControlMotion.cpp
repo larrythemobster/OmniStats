@@ -150,7 +150,7 @@ TEST_F(RmlUiControllerStateTest, FullMotionStacksOnlyRecentNotificationsOutsideM
     auto* context = RmlContext(controller);
     context->ActivateTheme("motion", true);
     context->ActivateTheme("full-motion", true);
-    auto* root = Document(controller)->GetElementById("toast-root");
+    auto* root = ToastRoot(controller);
     for (const auto* message : {"One", "Two", "Three", "Four", "Four"}) {
         Notify(controller, message);
         controller.Render();

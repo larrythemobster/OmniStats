@@ -23,6 +23,7 @@ bool RmlFileInterface::IsResourcePath(const std::string& path) {
 std::string RmlFileInterface::ResourceNameForPath(const std::string& rawPath) {
     const std::string path = NormalizeResourcePath(rawPath);
     if (path == "main.rml") return "RML_MAIN";
+    if (path == "toasts.rml") return "RML_TOASTS";
     if (path == "omnistats.rcss") return "RML_STYLE";
     if (path == "onboarding.rml") return "RML_ONBOARDING";
     if (path == "insights.rml") return "RML_INSIGHTS";

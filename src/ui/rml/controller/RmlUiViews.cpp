@@ -1,6 +1,9 @@
 #include "ui/rml/controller/RmlUiController.hpp"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+
+#include <utility>
 
 #include "core/state/LiveMatchStore.hpp"
 #include "database/DatabaseManager.hpp"
@@ -36,11 +39,14 @@ void RmlUiController::LoadViewDocuments() {
     if (!m_context) return;
     for (auto* view : ModalDocuments())
         view->Load(*m_context);
+    m_toastDocument = m_context->LoadDocument("res://toasts.rml");
+    if (m_toastDocument) m_toastDocument->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
 }
 
 void RmlUiController::CloseViewDocuments() {
     for (auto* view : ModalDocuments())
         view->Unload();
+    if (auto* document = std::exchange(m_toastDocument, nullptr)) document->Close();
     m_lastOnboardingIdentityRml.clear();
 }
 

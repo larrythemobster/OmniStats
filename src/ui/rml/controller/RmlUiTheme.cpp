@@ -704,6 +704,7 @@ void RmlUiController::UpdateThemeProperties() {
         // The view documents link the same packaged RCSS, so one combined
         // sheet serves all of them.
         m_document->SetStyleSheetContainer(combined);
+        if (m_toastDocument) m_toastDocument->SetStyleSheetContainer(combined);
         for (auto* view : ModalDocuments())
             if (auto* document = view->Document()) document->SetStyleSheetContainer(combined);
         m_renderDirty = true;

@@ -1,0 +1,9 @@
+<rml>
+<head>
+    <title>OmniStats Notifications</title>
+    <link type="text/rcss" href="res://omnistats.rcss" />
+</head>
+<body id="app" class="toast-document">
+    <div id="toast-root" class="toast-root"></div>
+</body>
+</rml>

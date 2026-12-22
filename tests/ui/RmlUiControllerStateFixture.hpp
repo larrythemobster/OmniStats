@@ -230,6 +230,9 @@ class RmlUiControllerStateTest : public ::testing::Test {
     Rml::Element* PromptRoot(RmlUiController& controller) {
         return controller.Root("prompt-root");
     }
+    Rml::Element* ToastRoot(RmlUiController& controller) {
+        return controller.m_toastDocument->GetElementById("toast-root");
+    }
     Rml::Element* SettingsRoot(RmlUiController& controller) {
         return controller.Root("settings-root");
     }

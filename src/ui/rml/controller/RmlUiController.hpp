@@ -421,6 +421,8 @@ class RmlUiController final : public Rml::EventListener {
     RmlRenderInterfaceD3D11 m_renderInterface;
     Rml::Context* m_context = nullptr;
     Rml::ElementDocument* m_document = nullptr;
+    // drawn above every other document
+    Rml::ElementDocument* m_toastDocument = nullptr;
     Rml::SharedPtr<Rml::StyleSheetContainer> m_baseStyleSheet;
     std::string m_baseStyleSheetSource;
     std::string m_scaledCardStyleSheetSource;

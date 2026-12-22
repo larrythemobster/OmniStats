@@ -227,7 +227,7 @@ TEST_F(RmlUiControllerStateTest, ExpiredToastFadesBeforeTheOthersCloseTheGap) {
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
     auto* context = RmlContext(controller);
     EnableFullMotion(*context);
-    auto* root = Document(controller)->GetElementById("toast-root");
+    auto* root = ToastRoot(controller);
     Notify(controller, "Older");
     SeedExpiredToast(controller, "Expired");
     controller.Render();
