@@ -2912,6 +2912,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .theme-preset-name { display: block; width: 100%; margin-top: 6dp; font-size: 12dp; font-weight: 600; line-height: 1.25; white-space: normal; text-align: center; }
 .theme-preset.selected .theme-preset-name { font-weight: 700; }
 .appearance-size { display: flex; flex-wrap: wrap; gap: 12dp; margin: 18dp 0 6dp; }
+.appearance-size + .setting-help { margin-bottom: 12dp; }
 .appearance-size .size-field { flex: 1 1 100dp; min-width: 0; }
 .appearance-size .size-card { flex: 2 1 174dp; }
 .settings-window .appearance-size select { display: block; margin-top: 6dp; width: 100%; min-width: 0; max-width: 100%; height: 28dp; font-size: 12dp; }
