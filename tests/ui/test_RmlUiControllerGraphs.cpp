@@ -631,7 +631,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     plot->QuerySelectorAll(labels, ".graph-label");
     ASSERT_FALSE(labels.empty());
     for (auto* label : labels)
-        EXPECT_LT(line->GetAbsoluteLeft() + line->GetOffsetWidth(), label->GetAbsoluteLeft());
+        EXPECT_GT(label->GetZIndex(), points.front()->GetZIndex());
     const float firstY = points.front()->GetAbsoluteTop();
     const float lastY = points.back()->GetAbsoluteTop();
     EXPECT_GT(firstY - lastY, plot->GetOffsetHeight() * 0.5f);
@@ -848,14 +848,13 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
                 EXPECT_GE(label->GetAbsoluteTop(), band->GetAbsoluteTop() - 1.0f);
                 EXPECT_NEAR(label->GetAbsoluteTop() + label->GetOffsetHeight(),
                             band->GetAbsoluteTop() + band->GetOffsetHeight() - 2.0f, 2.0f);
-                EXPECT_LT(right(label), line->GetAbsoluteLeft());
-                EXPECT_LT(right(label), points.front()->GetAbsoluteLeft());
+                EXPECT_GT(label->GetZIndex(), points.front()->GetZIndex());
             }
-            for (auto* floor : floors) {
-                EXPECT_LT(right(line), floor->GetAbsoluteLeft());
-                EXPECT_LT(right(halo), floor->GetAbsoluteLeft());
-            }
-            EXPECT_GT(line->GetOffsetWidth(), 0.0f);
+            for (auto* floor : floors)
+                EXPECT_GT(floor->GetZIndex(), points.front()->GetZIndex());
+            EXPECT_GT(line->GetOffsetWidth(), area->GetOffsetWidth() * 0.9f);
+            EXPECT_GE(halo->GetAbsoluteLeft(), area->GetAbsoluteLeft());
+            EXPECT_LE(right(halo), right(area));
             EXPECT_NEAR(points.front()->GetAbsoluteLeft() + points.front()->GetOffsetWidth() * 0.5f, line->GetAbsoluteLeft(), 1.5f);
             EXPECT_NEAR(halo->GetAbsoluteLeft() + halo->GetOffsetWidth() * 0.5f, right(line), 1.5f);
             for (size_t i = 0; i < points.size(); ++i) {
@@ -937,13 +936,11 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
         EXPECT_FALSE(full->IsVisible(true));
         EXPECT_TRUE(abbreviated->IsVisible(true));
         EXPECT_FALSE(TextOf(abbreviated).empty());
-        EXPECT_LT(abbreviated->GetAbsoluteLeft() + abbreviated->GetOffsetWidth(), line->GetAbsoluteLeft());
         EXPECT_GT(line->GetOffsetWidth(), 0.0f);
         ASSERT_TRUE(card->SetProperty("width", "390dp"));
         controller.Render();
         EXPECT_TRUE(full->IsVisible(true));
         EXPECT_FALSE(abbreviated->IsVisible(true));
-        EXPECT_LT(full->GetAbsoluteLeft() + full->GetOffsetWidth(), line->GetAbsoluteLeft());
     }
 }
 

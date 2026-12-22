@@ -184,7 +184,6 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
     constexpr float kBoundaryReach = 60.0f;
     if (!rankTable.empty()) RankProgress::ExpandRangeForBoundaries(rankTable, plotted.back(), kBoundaryReach, minV, maxV);
 
-    // The track excludes the label gutters, so all series share its full width.
     constexpr float xMax = 100.0f;
     constexpr float yMin = 0.0f;
     constexpr float yMax = 100.0f;

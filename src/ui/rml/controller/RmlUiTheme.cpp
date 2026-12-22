@@ -442,6 +442,8 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".dashboard-topbar", "background-color", topbar);
     rule(".win-icon-restore .restore-front", "background-color", topbar);
     rule(".graph-wrap", "background-color", graphPanel);
+    rule(".graph-band-label, .graph-band-short, .graph-rank-label, .graph-label", "font-effect",
+         "outline(1dp " + scaledColor(m_config.themeGraphPanel, 1.0f, 0.85f) + ")");
 
     for (const char* selector : {".card-subtitle", ".stat-section-title", ".label", ".metric-label", ".muted", ".badge",
                                  ".running-indicator", ".roster-footer", ".rank-table-row", ".debug-label", ".match-mode",

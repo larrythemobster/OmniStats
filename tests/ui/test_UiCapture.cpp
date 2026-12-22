@@ -1069,6 +1069,34 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
             }
         };
         checkFit("dashboard-doubles.png");
+        {
+            auto* graph = find(".dashboard-content .graph-plot");
+            ASSERT_NE(graph, nullptr);
+            auto* divider = graph->QuerySelector(".graph-upgrade-divider");
+            auto* upgrade = graph->QuerySelector(".graph-upgrade-label");
+            ASSERT_NE(divider, nullptr);
+            ASSERT_NE(upgrade, nullptr);
+            const auto dividerLeft = divider->GetProperty("left")->ToString();
+            Rml::ElementList labels;
+            graph->QuerySelectorAll(labels, ".graph-band-label, .graph-rank-label");
+            for (const std::string left : {"3%", "50%", "97%"}) {
+                SCOPED_TRACE(left);
+                divider->SetProperty("left", left);
+                upgrade->SetProperty("left", left);
+                controller.Render();
+                const float width = upgrade->GetOffsetWidth();
+                const float x = upgrade->GetAbsoluteLeft() - (upgrade->IsClassSet("before-divider") ? width : 0.0f);
+                const float y = upgrade->GetAbsoluteTop();
+                for (auto* label : labels) {
+                    if (!label->IsVisible(true)) continue;
+                    EXPECT_TRUE(x + width <= label->GetAbsoluteLeft() || label->GetAbsoluteLeft() + label->GetOffsetWidth() <= x ||
+                                y + upgrade->GetOffsetHeight() <= label->GetAbsoluteTop() || label->GetAbsoluteTop() + label->GetOffsetHeight() <= y)
+                        << label->GetInnerRML();
+                }
+            }
+            divider->SetProperty("left", dividerLeft);
+            upgrade->SetProperty("left", dividerLeft);
+        }
         LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
             std::erase_if(match.roster, [&](const auto& entry) { return entry.first != match.myPrimaryId; });
         });

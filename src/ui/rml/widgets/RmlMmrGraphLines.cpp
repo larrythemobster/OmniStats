@@ -325,8 +325,7 @@ namespace {
         }
     };
 
-    // The rank bands span the panel. Only the series, baseline and hit targets
-    // share the inset track. Measure the actual labels, including custom fonts.
+    // Measures the actual labels, including custom fonts, to pick full or short rank names.
     class GraphPlot final : public Rml::Element {
       public:
         GraphPlot(const Rml::String& tag, bool& layoutDirty) : Element(tag), m_layoutDirty(layoutDirty) {}
@@ -387,29 +386,16 @@ namespace {
             }
 
             const float dp = GetContext()->GetDensityIndependentPixelRatio();
-            // Leave room for the outer padding, the current point's 8dp halo and a gap.
-            const float right = std::ceil(ratingWidth + (ratingWidth > 0.0f ? 18.0f : 12.0f) * dp);
             // A resizable overlay can be just 220dp wide. Keep both text sizes
             // measurable so switching to the lobby notation never oscillates.
-            const bool compact = shortWidth > 0.0f && GetClientWidth() - nameWidth - right - 18.0f * dp < 144.0f * dp;
-            if (compact != IsClassSet("short-ranks")) {
-                SetClass("short-ranks", compact);
-                m_layoutDirty = true;
-            }
-            if (compact) nameWidth = shortWidth;
-            const float left = std::ceil(nameWidth + (nameWidth > 0.0f ? 18.0f : 12.0f) * dp);
-            if (left == m_left && right == m_right) return;
-            track->SetProperty(Rml::PropertyId::Left, Rml::Property(left, Rml::Unit::PX));
-            track->SetProperty(Rml::PropertyId::Right, Rml::Property(right, Rml::Unit::PX));
-            m_left = left;
-            m_right = right;
+            const bool compact = shortWidth > 0.0f && GetClientWidth() - nameWidth - ratingWidth - 36.0f * dp < 144.0f * dp;
+            if (compact == IsClassSet("short-ranks")) return;
+            SetClass("short-ranks", compact);
             m_layoutDirty = true;
         }
 
       private:
         bool& m_layoutDirty;
-        float m_left = 0.0f;
-        float m_right = 0.0f;
         int m_arrival = -1;
         double m_arrivalStart = -1.0;
         float m_tailProgress = 1.0f;
@@ -427,13 +413,36 @@ namespace {
             const float right = plot->GetAbsoluteOffset().x + plot->GetClientWidth();
             const float gap = 4.0f * divider->GetOffsetWidth();
             const bool before = divider->GetAbsoluteOffset().x + gap + GetOffsetWidth() > right;
-            if (before == IsClassSet("before-divider")) return;
-            SetClass("before-divider", before);
+            if (before != IsClassSet("before-divider")) {
+                SetClass("before-divider", before);
+                m_layoutDirty = true;
+            }
+
+            const float dp = GetContext()->GetDensityIndependentPixelRatio();
+            const float x = divider->GetAbsoluteOffset().x + (before ? -gap - GetOffsetWidth() : gap);
+            const float origin = plot->GetAbsoluteOffset().y;
+            float top = 3.0f * dp;
+            for (auto* band = plot->GetParentNode()->GetFirstChild(); band && band != plot; band = band->GetNextSibling()) {
+                if (!band->IsClassSet("graph-band")) continue;
+                for (auto* label = band->GetFirstChild(); label; label = label->GetNextSibling()) {
+                    if (!label->IsVisible(true)) continue;
+                    const auto at = label->GetAbsoluteOffset();
+                    const float labelTop = at.y - origin;
+                    const float labelBottom = labelTop + label->GetOffsetHeight();
+                    if (x < at.x + label->GetOffsetWidth() && at.x < x + GetOffsetWidth() &&
+                        top < labelBottom && labelTop < top + GetOffsetHeight())
+                        top = labelBottom + 4.0f * dp;
+                }
+            }
+            if (top == m_top) return;
+            m_top = top;
+            SetProperty(Rml::PropertyId::Top, Rml::Property(top, Rml::Unit::PX));
             m_layoutDirty = true;
         }
 
       private:
         bool& m_layoutDirty;
+        float m_top = -1.0f;
     };
 } // namespace
 

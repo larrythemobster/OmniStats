@@ -1316,12 +1316,12 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 
 .graph-wrap { position: relative; z-index: 0; height: 220dp; background-color: #0a0a0a; border: 1dp #242424; border-radius: 6dp; overflow: hidden; }
 .graph-plot { display: block; position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
-.graph-track { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.graph-track { position: absolute; top: 0; bottom: 0; left: 16dp; right: 16dp; pointer-events: none; }
 .graph-wrap.numbered .graph-plot { bottom: 18dp; }
 .graph-tick { position: absolute; top: 100%; width: 56dp; margin-left: -28dp; line-height: 18dp; font-size: 11dp; text-align: center; pointer-events: none; }
 .graph-empty { min-height: 150dp; display: flex; flex-direction: column; justify-content: center; gap: 4dp; padding: 0 8dp; }
 .graph-gridline { position: absolute; height: 1dp; background-color: #69728040; }
-.graph-label { position: absolute; font-family: "JetBrains Mono"; font-size: 12dp; font-weight: 700; white-space: nowrap; pointer-events: none; }
+.graph-label { position: absolute; font-family: "JetBrains Mono"; font-size: 12dp; font-weight: 700; white-space: nowrap; z-index: 4; pointer-events: none; }
 .graph-last { text-align: right; }
 /* Labels sit inside their division, directly above its entry threshold. */
 .graph-band { position: absolute; pointer-events: none; overflow: hidden; }
