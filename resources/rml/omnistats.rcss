@@ -1058,6 +1058,7 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 .settings-window .setting-section .setting-description { margin-top: 4dp; padding-left: 12dp; line-height: 1.4; }
 .integration-options .setting-row { padding: 10dp 0; }
 .section-help { margin: 0 0 8dp 0; }
+.section-help + .setting-section { margin-top: 16dp; }
 .setting-notice { display: block; margin: 2dp 0 8dp 0; padding: 7dp 10dp; border: 1dp #3a3a3a; border-radius: 5dp; background-color: #161616; color: #c8ced6; font-size: 11dp; line-height: 1.35; }
 .setting-path { display: block; margin: -2dp 0 6dp 0; color: #707987; font-size: 10dp; }
 .setting-actions { flex-shrink: 0; }
