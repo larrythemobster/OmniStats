@@ -1,5 +1,6 @@
 #pragma once
 #include "ui/rml/controller/ModalDocument.hpp"
+#include "ui/rml/controller/AccountsMotion.hpp"
 #include "ui/rml/controller/DashboardMotion.hpp"
 #include "ui/rml/controller/InsightsMotion.hpp"
 #include "ui/rml/controller/RecapMotion.hpp"
@@ -519,6 +520,7 @@ class RmlUiController final : public Rml::EventListener {
     DashboardMotion m_dashboardMotion;
     InsightsMotion m_insightsMotion;
     RecapMotion m_recapMotion;
+    AccountsMotion m_accountsMotion;
     bool m_sessionViewShown = false;
     bool m_sessionViewGraph = false;
     bool m_lastLayoutEdit = false;

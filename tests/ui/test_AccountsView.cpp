@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include "../LiveMatchStoreTestAccess.hpp"
 #include "core/game/RankTiers.hpp"
+#include <RmlUi/Core/ComputedValues.h>
+#include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <d3d11.h>
@@ -20,6 +22,7 @@
 #include "core/accounts/TrackedAccounts.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "../TestWait.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/views/AccountsView.hpp"
 #include "ui/Formatting.hpp"
@@ -373,6 +376,85 @@ TEST_F(AccountsViewTest, SortingByPlaylistDescWithMissingValuesLastAndNickname) 
     EXPECT_EQ(AccountsModel(controller).Rows()[1].display_label, "Bob");
     EXPECT_EQ(AccountsModel(controller).Rows()[2].display_label, "Charlie");
 
+    service->Stop();
+}
+
+TEST_F(AccountsViewTest, SortedRowsAndDialogsMoveFromWhereTheyWere) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    auto service = std::make_shared<AccountManagerService>(db, std::make_shared<MmrService>(state->liveMatch), [this]() { return simulatedTime; }, worker);
+    service->Start();
+    worker->Drain();
+    service->AddManual(TrackedAccounts::Platform::Steam, "76561198000000001", "Alice");
+    service->AddManual(TrackedAccounts::Platform::Steam, "76561198000000002", "Bob");
+    worker->Drain();
+    RmlUiController controller(state, db, service);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.OpenAccounts();
+    controller.Update(Config::Read(), false);
+    auto* doc = AccountsDocument(controller);
+    auto* context = doc->GetContext();
+    context->ActivateTheme("motion", true);
+    context->ActivateTheme("full-motion", true);
+    const auto settle = [&] {
+        return WaitForTestCondition([&] {
+            controller.Render();
+            return !controller.ShouldRender();
+        });
+    };
+    const auto row = [&](const char* id) { return doc->QuerySelector(std::string(".accounts-row.item[data-id='Steam|") + id + "']"); };
+    const auto painted = [](Rml::Element* element) {
+        Rml::Vector2f origin{0.f, 0.f};
+        element->Project(origin);
+        return element->GetAbsoluteTop() - origin.y;
+    };
+    ASSERT_TRUE(settle());
+    auto* sort = doc->QuerySelector("[data-action='accounts-sort'][data-sort='nickname']");
+    ASSERT_NE(sort, nullptr);
+    Click(controller, sort);
+    ASSERT_TRUE(settle());
+    const float alice = row("76561198000000001")->GetAbsoluteTop();
+    const float bob = row("76561198000000002")->GetAbsoluteTop();
+    ASSERT_LT(alice, bob);
+    Click(controller, sort);
+    controller.Render();
+    EXPECT_FLOAT_EQ(row("76561198000000002")->GetAbsoluteTop(), alice);
+    EXPECT_NEAR(painted(row("76561198000000002")), bob, 6.f);
+    EXPECT_NEAR(painted(row("76561198000000001")), alice, 6.f);
+    ASSERT_TRUE(settle());
+    EXPECT_FALSE(row("76561198000000001")->GetComputedValues().has_local_transform());
+
+    auto* modal = doc->GetElementById("accounts-detail-modal");
+    auto* shell = doc->GetElementById("accounts-return");
+    Click(controller, row("76561198000000001"));
+    controller.Render();
+    EXPECT_TRUE(modal->IsVisible(true));
+    EXPECT_TRUE(shell->IsVisible(true));
+    ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+    controller.Render();
+    EXPECT_FALSE(modal->IsVisible(true));
+    EXPECT_TRUE(shell->IsVisible(true)) << "closing mid-open travels back to the row";
+    ASSERT_TRUE(settle());
+    EXPECT_FALSE(shell->IsVisible(true));
+
+    Click(controller, doc->QuerySelector("[data-action='accounts-open-add']"));
+    controller.Render();
+    auto* add = doc->GetElementById("accounts-add-modal");
+    EXPECT_TRUE(add->GetFirstChild()->GetComputedValues().has_local_transform());
+    ASSERT_TRUE(settle());
+    EXPECT_FLOAT_EQ(add->GetComputedValues().opacity(), 1.f);
+    ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+
+    context->ActivateTheme("full-motion", false);
+    Click(controller, sort);
+    Click(controller, row("76561198000000001"));
+    controller.Render();
+    EXPECT_TRUE(modal->IsVisible(true));
+    EXPECT_FALSE(shell->IsVisible(true));
+    EXPECT_FALSE(row("76561198000000001")->GetComputedValues().has_local_transform());
     service->Stop();
 }
 

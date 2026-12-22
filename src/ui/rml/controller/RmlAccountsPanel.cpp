@@ -29,6 +29,7 @@ void RmlUiController::ShowAccounts() {
 
 void RmlUiController::HideAccounts() {
     m_accounts.Dismiss();
+    m_accountsMotion.Close(nullptr);
     m_accounts.model.CloseDetail();
     m_accounts.model.CloseAdd();
     m_accounts.model.CloseImport();
@@ -159,6 +160,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
     } else if (action == "accounts-sort") {
         const std::string sort = Attribute(target, "data-sort");
         if (!sort.empty()) {
+            if (auto* document = m_accounts.Document()) m_accountsMotion.Sort(*document);
             m_accounts.model.SetSort(sort);
             m_renderDirty = true;
         }
@@ -179,11 +181,13 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
     } else if (action == "accounts-open-detail") {
         const std::string id = Attribute(target, "data-id");
         if (!id.empty()) {
+            m_accountsMotion.Open(target, id);
             m_accounts.model.OpenDetail(id);
             m_renderDirty = true;
         }
         return true;
     } else if (action == "accounts-close-detail") {
+        m_accountsMotion.Close(m_accounts.Document());
         m_accounts.model.CloseDetail();
         m_renderDirty = true;
         return true;
@@ -225,12 +229,14 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
     } else if (action == "accounts-detail-confirm-remove") {
         if (m_accountsService) {
             m_accountsService->Remove(m_accounts.model.DetailPrimaryId());
+            m_accountsMotion.Close(nullptr);
             m_accounts.model.CloseDetail();
             ShowToast("Account removed.");
             RefreshAccounts(true);
         }
         return true;
     } else if (action == "accounts-open-add") {
+        m_accountsMotion.Rise("accounts-add-modal");
         m_accounts.model.OpenAdd();
         m_renderDirty = true;
         return true;
@@ -265,11 +271,13 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
         std::string existingId = Attribute(target, "data-id");
         if (existingId.empty()) existingId = m_accounts.model.AddExistingId();
         m_accounts.model.CloseAdd();
+        m_accountsMotion.Rise("accounts-detail-modal");
         m_accounts.model.OpenDetail(existingId, true);
         m_renderDirty = true;
         return true;
     } else if (action == "accounts-open-import") {
         if (m_accountsService) {
+            m_accountsMotion.Rise("accounts-import-modal");
             m_accounts.model.OpenImport(m_accountsService->ImportCandidates());
         }
         m_renderDirty = true;

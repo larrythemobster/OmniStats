@@ -151,6 +151,7 @@ void RmlUiController::Shutdown() {
         m_noticeReflow = false;
         m_insightsMotion.Reset();
         m_recapMotion = {};
+        m_accountsMotion = {};
         m_context = nullptr;
         m_document = nullptr;
         m_insights.Hide();
@@ -325,8 +326,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
             m_accounts.model.CloseImport();
             m_renderDirty = true;
         } else if (m_accounts.model.IsDetailOpen()) {
-            m_accounts.model.CloseDetail();
-            m_renderDirty = true;
+            HandleAccountsAction("accounts-close-detail", nullptr);
         } else {
             HideAccounts();
         }
@@ -454,6 +454,7 @@ void RmlUiController::Render() {
     if (m_history.IsVisible()) updateMotion |= m_history.model.motion.Apply(*m_history.Document());
     updateMotion |= m_insightsMotion.Apply(m_insights, m_proPanel, m_proJob.valid());
     updateMotion |= m_recapMotion.Update(m_insights.Document(), m_insights.model);
+    if (m_accounts.IsVisible()) updateMotion |= m_accountsMotion.Apply(*m_accounts.Document());
     if (updateMotion) m_context->Update();
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
         if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);

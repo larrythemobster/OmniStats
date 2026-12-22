@@ -230,6 +230,10 @@
                 </div>
             </div>
 
+            <div id="accounts-return" class="history-detail-backdrop" style="display:none;pointer-events:none;">
+                <div class="history-detail-card" style="pointer-events:none;"></div>
+            </div>
+
             <div id="accounts-add-modal" class="history-detail-backdrop" data-if="add_open">
                 <div class="card accounts-dialog-card">
                     <div class="accounts-dialog-header">
