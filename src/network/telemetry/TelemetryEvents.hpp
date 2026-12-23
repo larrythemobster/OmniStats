@@ -114,6 +114,7 @@ namespace TelemetryEvents {
         bool hasScorer = false;
         std::optional<PlayerRef> assister;
         std::optional<double> goalSpeed;
+        PlayerRef lastTouch;
         std::optional<float> lastTouchSpeed;
         std::optional<float> roundSeconds;
         std::optional<FieldPoint> impactLocation;

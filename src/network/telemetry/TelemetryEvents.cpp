@@ -329,6 +329,7 @@ namespace TelemetryEvents {
             }
             ev.goalSpeed = Double(data, "GoalSpeed");
             if (const auto* touch = Child(data, "BallLastTouch")) {
+                if (const auto* player = Child(*touch, "Player")) ev.lastTouch = ParsePlayerRef(*player);
                 ev.lastTouchSpeed = Number(*touch, "Speed");
             }
             ev.roundSeconds = Number(data, "GoalTime");

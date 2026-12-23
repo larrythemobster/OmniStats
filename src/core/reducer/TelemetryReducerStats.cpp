@@ -16,6 +16,11 @@ namespace TelemetryReducerDetail {
 
     namespace {
 
+        constexpr int64_t kCrossbarMergeMs = 3000;
+        // A ball resting on the bar reports contacts below this on every physics frame.
+        constexpr double kMinCrossbarForce = 100.0;
+        constexpr int64_t kShotOnTargetMs = 4000;
+
         bool IsSelf(const MatchState& state, const std::string& name) {
             if (name.empty() || state.myPrimaryId.empty()) return false;
             for (const auto& [pid, player] : state.roster) {
@@ -40,6 +45,20 @@ namespace TelemetryReducerDetail {
                 match = pid;
             }
             return match;
+        }
+
+        int TeamOf(const MatchState& state, const TelemetryEvents::PlayerRef& target, const std::string& pid) {
+            if (target.team != -1) return target.team;
+            const auto it = state.roster.find(pid);
+            return it != state.roster.end() ? it->second.team : -1;
+        }
+
+        // The game credits every goal to the attacking team and awards a Shot when the ball was already on target,
+        // so a defender's last touch is a failed save after a recent Shot and an own goal otherwise.
+        bool IsOwnGoal(const MatchState& state, int scorerTeam, const std::string& scorerId, int toucherTeam, int64_t nowMs) {
+            if (scorerId.empty() || (scorerTeam != 0 && scorerTeam != 1) || toucherTeam != 1 - scorerTeam) return false;
+            const auto shot = state.lastShotMs.find(scorerId);
+            return shot == state.lastShotMs.end() || nowMs - shot->second > kShotOnTargetMs;
         }
 
         void RecordJournalEvent(MatchState& state,
@@ -117,7 +136,6 @@ namespace TelemetryReducerDetail {
             (feedEvent == "EpicSave" || feedEvent == "Epic Save") ? "epic_save" : feedEvent == "Save"   ? "save"
                                                                               : feedEvent == "Shot"     ? "shot"
                                                                               : feedEvent == "Assist"   ? "assist"
-                                                                              : feedEvent == "OwnGoal"  ? "own_goal"
                                                                               : feedEvent == "Demolish" ? "demolition"
                                                                                                         : "";
         if (!journalType.empty()) {
@@ -143,6 +161,7 @@ namespace TelemetryReducerDetail {
         } else if (feedEvent == "Shot") {
             state.currentMatch.shots++;
             if (isMainSelf) state.currentMatch.shotsSelf++;
+            if (!mainId.empty()) state.lastShotMs[mainId] = nowMs;
             if (!mainId.empty() && state.roster.count(mainId)) state.roster[mainId].shots++;
         } else if (feedEvent == "Demolish") {
             state.currentMatch.demos++;
@@ -150,10 +169,6 @@ namespace TelemetryReducerDetail {
             if (isSecSelf) state.currentMatch.demoedSelf++;
             if (!mainId.empty() && state.roster.count(mainId)) state.roster[mainId].demos++;
             if (!secId.empty()) state.boostRespawnPending.insert(secId);
-        } else if (feedEvent == "OwnGoal") {
-            state.currentMatch.ownGoals++;
-            if (isMainSelf) state.currentMatch.ownGoalsSelf++;
-            std::cout << "[Event] OWN GOAL!\n";
         } else if (feedEvent == "Assist") {
             state.currentMatch.assists++;
             if (isMainSelf) state.currentMatch.assistsSelf++;
@@ -201,6 +216,25 @@ namespace TelemetryReducerDetail {
                            ev.goalSpeed && *ev.goalSpeed > 0.0 ? ev.goalSpeed : std::nullopt,
                            std::nullopt,
                            ev.eventId);
+
+        const std::string toucherId = ResolveRosterPlayerId(state, ev.lastTouch);
+        if (IsOwnGoal(state, TeamOf(state, ev.scorer, scorerId), scorerId, TeamOf(state, ev.lastTouch, toucherId), nowMs)) {
+            state.currentMatch.ownGoals++;
+            if (!toucherId.empty() ? IsSelfById(state, toucherId) : IsSelf(state, ev.lastTouch.name)) state.currentMatch.ownGoalsSelf++;
+            RecordJournalEvent(state,
+                               "own_goal",
+                               goalGuid,
+                               toucherId,
+                               ev.lastTouch.name,
+                               "",
+                               "",
+                               "goal",
+                               nowMs,
+                               ev.secondsRemaining,
+                               std::nullopt,
+                               std::nullopt,
+                               ev.eventId);
+        }
 
         if (isScorerSelf) state.currentMatch.goalsSelf++;
         if (!scorerId.empty() && state.roster.count(scorerId)) {
@@ -265,19 +299,28 @@ namespace TelemetryReducerDetail {
     void HandleCrossbarHit(MatchState& state,
                            const TelemetryEvents::CrossbarHitEvent& ev,
                            const ReducerContext& ctx) {
+        if (state.inReplay || state.inGoalReplay || state.nonLiveReplayActive || state.matchFinalized) return;
+        // ImpactForce is signed relative to the crossbar normal.
+        const auto force = ev.impactForce ? std::optional(std::abs(*ev.impactForce)) : std::nullopt;
+        if (force && *force < kMinCrossbarForce) return;
+
         const int64_t nowMs = ctx.nowMs;
         const std::string toucherId = ResolveRosterPlayerId(state, ev.lastTouch);
         const bool isToucherSelf =
             !toucherId.empty() ? IsSelfById(state, toucherId) : IsSelf(state, ev.lastTouch.name);
-        state.currentMatch.crossbars++;
-        if (isToucherSelf) state.currentMatch.crossbarsSelf++;
-        if (ev.impactForce.has_value()) {
-            const float impactForce = static_cast<float>(*ev.impactForce);
+        if (force) {
+            const float impactForce = static_cast<float>(*force);
             state.currentMatch.maxImpactForce = (std::max)(state.currentMatch.maxImpactForce, impactForce);
             if (isToucherSelf) {
                 state.currentMatch.maxImpactForceSelf = (std::max)(state.currentMatch.maxImpactForceSelf, impactForce);
             }
         }
+
+        // One hit arrives as several contacts while the ball bounces or rolls along the bar.
+        const auto previous = std::exchange(state.lastCrossbar, MatchLedger::CrossbarContact{toucherId, nowMs});
+        if (previous && previous->toucherId == toucherId && nowMs - previous->atMs <= kCrossbarMergeMs) return;
+        state.currentMatch.crossbars++;
+        if (isToucherSelf) state.currentMatch.crossbarsSelf++;
         RecordJournalEvent(state,
                            "crossbar",
                            ev.matchGuid,
@@ -289,7 +332,7 @@ namespace TelemetryReducerDetail {
                            nowMs,
                            ev.secondsRemaining,
                            std::nullopt,
-                           ev.impactForce,
+                           force,
                            ev.eventId);
     }
 } // namespace TelemetryReducerDetail

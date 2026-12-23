@@ -16,6 +16,8 @@ more: Dashboard | Previous Games shows more matches when its column has room, up
 more: Dashboard | The MMR graph line no longer runs into the rank numbers.
 more: Dashboard | The MMR graph line no longer crosses the rank names.
 more: Dashboard | Demolition K/D shows a dash until there is a demo to count.
+more: Dashboard | Crossbars counts each hit once. A ball rolling along the bar used to count many times.
+more: Dashboard | Own goals now show up in your match stats.
 more: Dashboard | Boost collected is easier to read, with thousands separators.
 more: Dashboard | Card menus now sit beside the card title, so cards take up less room.
 more: Dashboard | Text in hover tips no longer runs outside the box.

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <algorithm>
 #include "core/reducer/TelemetryReducer.hpp"
 #include "core/state/SessionState.hpp"
 #include "core/config/Constants.hpp"
@@ -1183,4 +1184,124 @@ TEST(MatchStateRestructuring, JournalAndCaptureUseInjectedUnixTime) {
     ASSERT_EQ(state.matchEvents.size(), 1u);
     EXPECT_EQ(state.matchEvents.front().observedAtUnixMs, context.nowUnixMs);
     EXPECT_EQ(::TelemetryReducer::CaptureMatch(state).endedAtUnixMs, context.nowUnixMs);
+}
+
+namespace {
+    struct BallEventFixture : ::testing::Test {
+        std::shared_ptr<TestState> state = std::make_shared<TestState>();
+        TestTelemetryReducer reducer{state};
+        std::chrono::steady_clock::time_point now{std::chrono::seconds(1000)};
+
+        void SetUp() override {
+            Storage::InitializeEnvironment();
+            reducer.SetClockForTests([this] { return now; });
+            state->game.inMatch = true;
+            state->game.matchGuid = "ball-events";
+            state->game.playlistId = 11;
+            state->game.myPrimaryId = "Steam|1";
+            state->game.roster["Steam|1"] = PlayerData{.primaryId = "Steam|1", .name = "Me", .team = 0};
+            state->game.roster["Epic|2"] = PlayerData{.primaryId = "Epic|2", .name = "Rival", .team = 1};
+        }
+
+        static nlohmann::json Player(const char* name, int team) {
+            return {{"Name", name}, {"Shortcut", 1}, {"TeamNum", team}};
+        }
+        void Wait(int ms) {
+            now += std::chrono::milliseconds(ms);
+        }
+        void Crossbar(const char* name, int team, double force) {
+            reducer.Reduce(std::string(Constants::EVT_CROSSBAR_HIT),
+                           {{"MatchGuid", "ball-events"}, {"ImpactForce", force}, {"BallLastTouch", {{"Player", Player(name, team)}}}});
+        }
+        void Shot(const char* name, int team) {
+            reducer.Reduce(std::string(Constants::EVT_STATFEED),
+                           {{"MatchGuid", "ball-events"}, {"EventName", "Shot"}, {"MainTarget", Player(name, team)}});
+        }
+        void Goal(nlohmann::json scorer, nlohmann::json toucher) {
+            reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED),
+                           {{"MatchGuid", "ball-events"}, {"GoalSpeed", 80.0}, {"Scorer", std::move(scorer)}, {"BallLastTouch", {{"Player", std::move(toucher)}, {"Speed", 70.0}}}});
+        }
+        size_t Journaled(std::string_view type) const {
+            return static_cast<size_t>(std::ranges::count(state->game.matchEvents, type, &MatchJournalEvent::type));
+        }
+    };
+}
+
+TEST_F(BallEventFixture, CrossbarContactsFromOneHitCountOnce) {
+    const auto& match = state->game.currentMatch;
+    Crossbar("Me", 0, 549);
+    Crossbar("Me", 0, 549);
+    Wait(26);
+    Crossbar("Me", 0, -991);
+    EXPECT_EQ(match.crossbarsSelf, 1);
+    EXPECT_FLOAT_EQ(match.maxImpactForceSelf, 991.0f);
+
+    Wait(2900);
+    Crossbar("Me", 0, 400);
+    Wait(2900);
+    Crossbar("Me", 0, 400);
+    EXPECT_EQ(match.crossbarsSelf, 1);
+
+    Wait(3001);
+    Crossbar("Me", 0, 400);
+    EXPECT_EQ(match.crossbarsSelf, 2);
+
+    Wait(100);
+    Crossbar("Rival", 1, 1200);
+    EXPECT_EQ(match.crossbarsSelf, 2);
+    EXPECT_EQ(match.crossbars, 3);
+    EXPECT_EQ(Journaled("crossbar"), 3u);
+}
+
+TEST_F(BallEventFixture, RestingBallAndReplaysAreNotCrossbarHits) {
+    for (int i = 0; i < 20; ++i) {
+        Crossbar("Me", 0, -8);
+        Wait(500);
+    }
+    state->game.inGoalReplay = true;
+    Crossbar("Me", 0, 1500);
+    state->game.inGoalReplay = false;
+    state->game.inReplay = true;
+    Crossbar("Me", 0, 1500);
+    state->game.inReplay = false;
+    EXPECT_EQ(state->game.currentMatch.crossbars, 0);
+    EXPECT_FLOAT_EQ(state->game.currentMatch.maxImpactForce, 0.0f);
+
+    Crossbar("Me", 0, 1500);
+    EXPECT_EQ(state->game.currentMatch.crossbars, 1);
+}
+
+TEST_F(BallEventFixture, OwnGoalNeedsADefendersTouchWithoutARecentShot) {
+    const auto& match = state->game.currentMatch;
+    Goal(Player("Rival", 1), Player("Me", 0));
+    EXPECT_EQ(match.ownGoals, 1);
+    EXPECT_EQ(match.ownGoalsSelf, 1);
+    EXPECT_EQ(match.goals, 1);
+    EXPECT_EQ(Journaled("own_goal"), 1u);
+
+    Wait(20000);
+    Goal(Player("Me", 0), Player("Rival", 1));
+    EXPECT_EQ(match.ownGoals, 2);
+    EXPECT_EQ(match.ownGoalsSelf, 1);
+
+    Wait(20000);
+    Shot("Rival", 1);
+    Wait(1200);
+    Goal(Player("Rival", 1), Player("Me", 0));
+    EXPECT_EQ(match.ownGoals, 2) << "a failed save is not an own goal";
+
+    Wait(20000);
+    Goal(Player("Rival", 1), Player("Rival", 1));
+    EXPECT_EQ(match.ownGoals, 2) << "the scorer touched it last";
+
+    Goal(Player("Rival", 1), nlohmann::json::object());
+    EXPECT_EQ(match.ownGoals, 2) << "nobody is known to have touched it";
+
+    Goal(Player("", 1), Player("Me", 0));
+    EXPECT_EQ(match.ownGoals, 2) << "the replay repeat is not another goal";
+
+    Shot("Rival", 1);
+    Wait(4001);
+    Goal(Player("Rival", 1), Player("Me", 0));
+    EXPECT_EQ(match.ownGoalsSelf, 2);
 }

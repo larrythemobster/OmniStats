@@ -34,9 +34,15 @@ struct CapturedMatch : MatchSaveData {
 };
 
 struct MatchLedger {
+    struct CrossbarContact {
+        std::string toucherId;
+        int64_t atMs = 0;
+    };
     std::vector<MatchJournalEvent> matchEvents;
     std::unordered_set<std::string> eventNativeKeys;
     MatchAnalyticsTracker analytics;
+    std::optional<CrossbarContact> lastCrossbar;
+    std::unordered_map<std::string, int64_t> lastShotMs;
 };
 
 struct MatchState : MatchSnapshotData, MatchLedger {
