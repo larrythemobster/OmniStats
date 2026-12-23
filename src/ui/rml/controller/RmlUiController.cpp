@@ -633,7 +633,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         // while all geometry was computed for the new one.
         scaleChanged = SanitizedUiScale(config.ui_scale) != m_appliedUiScale;
         themeChanged = !Themes::Equal(Themes::Read(config), Themes::Read(m_config)) || m_fontService.FontsDifferFromApplied(config) ||
-                       m_scaledCardFonts != std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
+                       config.raised_cards != m_config.raised_cards || m_scaledCardFonts != std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
         m_config = config;
     }
 
@@ -1063,6 +1063,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     HashAppend(settingsHash, static_cast<uint64_t>(m_settingsPage));
     HashAppend(settingsHash, m_settingsSearch);
     HashAppend(settingsHash, static_cast<uint64_t>(m_config.motion_level));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_config.raised_cards));
     HashAppend(settingsHash, static_cast<uint64_t>(m_inputCaptureService.ActiveTarget()));
     HashAppend(settingsHash, static_cast<uint64_t>(m_showBallchasingToken));
     HashAppend(settingsHash, m_accountClient ? m_accountClient->GetStatus().version : 0);

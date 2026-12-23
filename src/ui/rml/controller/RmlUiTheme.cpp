@@ -466,7 +466,9 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selector, "border-color", accent);
     }
     rule(".accounts-active-dot", "background-color", accent);
-    const auto gradient = [](ColorRGBA top, ColorRGBA bottom) {
+    const bool raised = m_config.raised_cards;
+    const auto gradient = [raised](ColorRGBA top, ColorRGBA bottom) {
+        if (!raised) top = bottom = MixThemeColor(top, bottom, 0.5f);
         return "vertical-gradient(" + CssColor(top) + " " + CssColor(bottom) + ")";
     };
     const std::string bevelTop = CssColor(light ? ColorRGBA{0.0f, 0.0f, 0.0f, 0.07f} : ColorRGBA{1.0f, 1.0f, 1.0f, 0.16f});
@@ -478,8 +480,14 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selectors, "border-right-color", bevelSide);
         rule(selectors, "border-bottom-color", bevelBottom);
     };
-    bevel(".dashboard-widget, .overlay-card, .team-block .player-row");
-    rule(".dashboard-widget, .overlay-card", "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
+    const std::string raisedCards = ".dashboard-widget, .overlay-card";
+    if (raised) {
+        bevel(raisedCards + ", .team-block .player-row");
+        rule(raisedCards, "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
+    } else {
+        rule(raisedCards, "border-color", line);
+        rule(".team-block .player-row", "border-color", "transparent");
+    }
     rule(".overlay-edit", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "background-color", CssColor(MixThemeColor(m_config.themeBg, accentFill, 0.12f)));

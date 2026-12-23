@@ -294,7 +294,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         {SettingsPage::More, More, "app behavior focus running indicator startup launch windows automatic updates post match summary"},
         {SettingsPage::Display, Main, "general quick setup in-game overlay dashboard monitor display mode shortcut checklist presets position"},
         {SettingsPage::Cards, Main, "widgets cards move positions drag layout resize visibility overlay show hide during goal replays key held presets competitive analyst streamer minimal custom"},
-        {SettingsPage::Appearance, Main, "themes presets colors colours accent dark light fonts card text size scale ui typography animations motion transitions import export advanced hex saved custom manage load copy code reset delete"},
+        {SettingsPage::Appearance, Main, "themes presets colors colours accent dark light fonts card text size scale ui typography animations motion transitions 3d raised edges shading depth bevel flat import export advanced hex saved custom manage load copy code reset delete"},
         {SettingsPage::Controls, Main, "keyboard controller shortcuts hotkeys keybind bindings gamepad settings menu"},
         {SettingsPage::Ranks, Main, "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
         {SettingsPage::Statistics, More, "session stats record goals saves demos assists boost participation recap reset mmr change"},

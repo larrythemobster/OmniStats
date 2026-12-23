@@ -230,6 +230,7 @@ std::string SettingsPages::RenderAppearance(const ConfigData& config, const std:
         << "</div></div><div class='setting-help'>At 100%, card text follows the app scale in both display modes.</div>"
         << SelectRow("motion_level", "Animations", "Full adds page transitions and chart animations. Windows can disable both.",
                      {{"0", "Off"}, {"1", "Subtle"}, {"2", "Full"}}, std::to_string(config.motion_level))
+        << ToggleControl("raised_cards", "3D card edges", "Shading and raised edges on cards and player rows. Turn off for a flat look.", config.raised_cards)
         << "<div class='settings-disclosure appearance-options'>"
         << Button("toggle-advanced-appearance", showAdvanced ? "Hide saved themes, colors and fonts" : "Show saved themes, colors and fonts", "ghost")
         << "<div id='theme-validation-message' class='theme-message" << (messageError ? " error" : "") << "'>" << Escape(message) << "</div>"
