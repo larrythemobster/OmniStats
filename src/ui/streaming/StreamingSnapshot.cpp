@@ -117,7 +117,7 @@ namespace Streaming {
 
     nlohmann::json SnapshotBuilder::Build(const ConfigData& c, std::span<const SessionMatchSummary> saved,
                                           std::string_view widget, std::string_view playlist, bool hideNames) const {
-        Json result{{"theme", Theme(c)}};
+        Json result{{"theme", Theme(c)}, {"motion", c.motion_level > 0}};
         if (!m_live) return result;
         const auto& live = *m_live;
         const auto key = Playlist(c, m_lastMatch.get(), playlist);
@@ -168,7 +168,10 @@ namespace Streaming {
                 auto list = Json::array();
                 for (const auto& m : Recent(live, saved, m_account)) {
                     if (list.size() >= 20) break;
-                    list.push_back({{"win", m.win}, {"playlist", m.mode}, {"score", std::to_string(m.ourScore) + "-" + std::to_string(m.theirScore)}});
+                    uint64_t id = kFnvOffset;
+                    HashAppend(id, m.matchGuid);
+                    if (m.matchGuid.empty()) HashAppend(id, static_cast<uint64_t>(m.endedAtUnix));
+                    list.push_back({{"id", std::to_string(id)}, {"win", m.win}, {"playlist", m.mode}, {"score", std::to_string(m.ourScore) + "-" + std::to_string(m.theirScore)}});
                 }
                 result["history"] = std::move(list);
             } else {

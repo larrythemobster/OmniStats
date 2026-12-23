@@ -110,7 +110,7 @@ namespace {
         R"(<div data-class-match-mmr='card.legacy.size == 0' data-if='card.legacy.size == 0'>{{card.rating}}</div>)"
         R"(<div data-for='legacy : card.legacy' data-attr-class="'match-mmr tooltip-host'">{{card.rating}}<span class='tooltip-bubble'>{{legacy_rating_tooltip}}</span></div>)"
         R"(<div class='match-time'>{{card.time}}</div></div></div>)"
-        R"(<div class='previous-games-footer'><div>Current session: <span class='win'>W:{{session_wins}}</span> <span class='loss'>L:{{session_losses}}</span></div>)"
+        R"(<div class='previous-games-footer'><div>Current session: <span class='win'>W:<span data-roll='session_wins'>{{session_wins}}</span></span> <span class='loss'>L:<span data-roll='session_losses'>{{session_losses}}</span></span></div>)"
         R"(<div class='dim'>Stored locally</div></div>)";
 
     constexpr auto kStreaksStatsRml =

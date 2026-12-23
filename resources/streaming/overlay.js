@@ -97,15 +97,97 @@ function theme(root,palette={},opts={}){
   root.style.setProperty("--"+k+"-alpha","rgba("+(n>>16)+","+((n>>8)&255)+","+(n&255)+","+(a*opacity)+")");
  }
 }
-window.OmniStreaming={kinds,render,theme};
+const numeric=/^([+-]?)(\d+(?:\.(\d+))?)(%?)$/;
+const amount=text=>{const m=numeric.exec(text);return m?+(m[1]+m[2]):NaN;};
+// Results that were not there before. Zero when the lists do not overlap, such as after an account switch.
+function newResults(old,next){
+ const count=old?.length?(next||[]).findIndex(g=>g.id!=null&&g.id===old[0].id):-1;
+ return count>0&&count<=3?count:0;
+}
+function extendsLine(old=[],next=[]){
+ const same=(a,b)=>a.length===b.length&&a.every((n,i)=>n===b[i]);
+ return next.length>1&&(old.length<2||same(old,next.slice(0,-1))||same(old.slice(1),next.slice(0,-1)));
+}
+function roll(el,from,to,ms=450){
+ const end=numeric.exec(to),start=amount(from);
+ if(!end||Number.isNaN(start))return;
+ const plus=/^\+/.test(from+to)||to.startsWith("+"),digits=(end[3]||"").length,began=performance.now();
+ const show=n=>{const fixed=(+n.toFixed(digits)||0).toFixed(digits);return (plus&&+fixed>0?"+":"")+fixed+end[4];};
+ const step=now=>{
+  const t=Math.min(1,Math.max(0,now-began)/ms);
+  if(t===1||!el.isConnected){el.textContent=to;return;}
+  el.textContent=show(start+(amount(to)-start)*(1-(1-t)**3));
+  requestAnimationFrame(step);
+ };
+ step(began);
+ // OBS stops animation frames while a source is hidden.
+ setTimeout(()=>{el.textContent=to;},ms+100);
+}
+const pop=(el,size,color,ms=550)=>el.animate([{transform:"none"},{transform:`scale(${size})`,color,offset:.25},{transform:"none"}],{duration:ms,easing:"ease-out"});
+const directional=["MMR change","Current","Win rate","Current streak"];
+function animateMetric(metric,from,delta){
+ const label=metric.firstChild.textContent,el=metric.lastChild,to=el.textContent;
+ const signed=directional.includes(label);
+ if(!delta||(!signed&&delta<0))return;
+ const color=signed?(delta>0?"var(--win)":"var(--loss)"):el.classList.contains("loss")?"var(--loss)":el.classList.contains("win")?"var(--win)":"var(--text)";
+ roll(el,from,to);
+ pop(el,1.12,color);
+ metric.animate([{boxShadow:"inset 0 0 0 1px "+color},{boxShadow:"inset 0 0 0 1px transparent"}],{duration:600,easing:"ease-in"});
+}
+function animate(kind,was,now,old,next){
+ if(!was||!old||next.motion===false||matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+ if(old.rank?.playlist!==next.rank?.playlist)return;
+ // A session reset is not a loss. It moves the starting rating or clears the streak.
+ const start=old.session?.startMmr;
+ if(kind==="mmr"&&start!=null&&start!==next.session?.startMmr||kind==="streak"&&!next.session?.streak)return;
+ const before=new Map([...was.querySelectorAll(".metric")].map(m=>[m.firstChild.textContent,m.lastChild.textContent]));
+ for(const metric of now.querySelectorAll(".metric")){
+  const label=metric.firstChild.textContent,to=metric.lastChild.textContent;
+  let from=before.get(label);
+  if(from==null)continue;
+  if(from==="–"&&label==="MMR change")from="0";
+  animateMetric(metric,from,kind==="streak"?next.session?.streak-old.session?.streak:amount(to)-amount(from));
+ }
+ if(kind==="rank"&&old.rank?.mmr!=null&&next.rank?.mmr!=null&&old.rank.mmr!==next.rank.mmr){
+  const up=next.rank.mmr>old.rank.mmr,el=now.querySelector(".rank .value");
+  roll(el,String(old.rank.mmr),el.textContent);
+  pop(el,1.12,up?"var(--win)":"var(--loss)");
+  if(up&&(old.rank.tier!==next.rank.tier||old.rank.division!==next.rank.division)){
+   const tier=old.rank.tier!==next.rank.tier;
+   now.querySelector(".rank img").animate([{transform:"scale(.6)",filter:"brightness(2.5)"},{transform:`scale(${tier?1.3:1.15})`,filter:"brightness(1.4)",offset:.4},{transform:"none",filter:"none"}],{duration:tier?900:600,easing:"ease-out"});
+   pop(now.querySelector(".rank strong"),tier?1.15:1.08,"var(--text)",tier?900:600);
+  }
+ }
+ if(kind==="history"){
+  const count=newResults(old.history,next.history),tiles=[...now.querySelectorAll(".result")],boxes=tiles.map(t=>t.getBoundingClientRect());
+  if(count)tiles.forEach((tile,i)=>{
+   if(i<count){tile.animate([{transform:"scale(.3)",opacity:0},{transform:"scale(1.2)",opacity:1,offset:.6},{transform:"none"}],{duration:450,delay:120,easing:"ease-out",fill:"backwards"});return;}
+   const a=boxes[i-count],b=boxes[i];
+   tile.animate([{transform:`translate(${a.left-b.left}px,${a.top-b.top}px)`},{transform:"none"}],{duration:300,easing:"cubic-bezier(.2,0,0,1)"});
+  });
+ }
+ const line=kind==="graph"&&now.querySelector("polyline");
+ if(line&&extendsLine(old.graph?.points,next.graph?.points)){
+  const total=line.getTotalLength(),n=line.points.numberOfItems,a=line.points.getItem(n-2),b=line.points.getItem(n-1);
+  const added=old.graph?.points?.length>1?Math.hypot(b.x-a.x,b.y-a.y):total;
+  line.animate([{strokeDasharray:`${total} ${total}`,strokeDashoffset:added},{strokeDasharray:`${total} ${total}`,strokeDashoffset:0}],{duration:600,easing:"ease-out"});
+ }
+ if(kind==="match")for(const team of ["blue","orange"])if(next.match?.[team]>old.match?.[team])pop(now.querySelector(".score ."+team),1.6,"var(--text)",650);
+ if(kind==="lobby"){
+  const known=new Set((old.lobby||[]).map(p=>p.team+p.name));
+  const joined=[...now.querySelectorAll(".roster-player")].filter(card=>!known.has((card.closest(".blue")?0:1)+card.querySelector(".roster-name").textContent));
+  joined.forEach((card,i)=>card.animate([{transform:"translateX(-14px)",opacity:0},{transform:"none",opacity:1}],{duration:260,delay:i*45,easing:"ease-out",fill:"backwards"}));
+ }
+}
+window.OmniStreaming={kinds,render,theme,animate,newResults,extendsLine};
 if(document.body.dataset.live==="1"){
  const kind=q.get("widget")||"session",opts=Object.fromEntries(q);
- let last="",busy=false;
+ let last="",busy=false,shown=null;
  const update=async()=>{if(busy)return;busy=true;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),2500);try{
  const url=new URL("../api/streaming",location.href);url.search=new URLSearchParams({widget:kind,token:q.get("token")||"",playlist:q.get("playlist")||"follow",hideNames:q.get("hideNames")||"0"}).toString();
  const response=await fetch(url,{cache:"no-store",credentials:"omit",signal:controller.signal});if(!response.ok)throw Error("unavailable");
- const raw=await response.text();if(raw!==last){const data=JSON.parse(raw);theme(document.documentElement,data.theme,opts);document.documentElement.dataset.style=/^(minimal|neon|broadcast)$/.test(data.style)?data.style:"default";document.body.replaceChildren(render(kind,data,opts));last=raw;}
- }catch{last="";document.body.replaceChildren();}finally{clearTimeout(timeout);busy=false;}};
+ const raw=await response.text();if(raw!==last){const data=JSON.parse(raw);theme(document.documentElement,data.theme,opts);document.documentElement.dataset.style=/^(minimal|neon|broadcast)$/.test(data.style)?data.style:"default";const was=document.body.firstElementChild,now=render(kind,data,opts);document.body.replaceChildren(now);last=raw;animate(kind,was,now,shown,data);shown=data;}
+ }catch{last="";shown=null;document.body.replaceChildren();}finally{clearTimeout(timeout);busy=false;}};
  update();setInterval(update,750);
 }
 })();

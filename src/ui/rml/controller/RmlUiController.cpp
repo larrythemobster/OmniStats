@@ -48,6 +48,22 @@ namespace {
         return Rml::Property(value, Rml::Unit::NUMBER);
     }
 
+    void SlideNewGames(Rml::ElementDocument& document, int added) {
+        const float dp = document.GetContext()->GetDensityIndependentPixelRatio();
+        Rml::ElementList lists;
+        document.GetElementsByClassName(lists, "previous-games-list");
+        for (auto* list : lists) {
+            Rml::ElementList rows;
+            list->GetElementsByClassName(rows, "match-data");
+            if (!list->IsVisible(true) || static_cast<int>(rows.size()) <= added) continue;
+            const float distance = rows[added]->GetAbsoluteTop() - rows[0]->GetAbsoluteTop();
+            for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+                UiMotion::Slide(*rows[i], 0.f, -distance / dp, 0.26f);
+                if (i < added) UiMotion::Fade(*rows[i], 0.f, 0.22f, 0.08f);
+            }
+        }
+    }
+
     void SweepRankBar(Rml::Element& track, float delay, float seconds) {
         using Rml::Transforms::Translate2D;
         auto& shine = *track.QuerySelector(".rank-progress-shine");
@@ -519,6 +535,7 @@ void RmlUiController::Render() {
     m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
     if (FitPreviousGames()) m_context->Update();
+    const bool sessionMotion = PlaySessionChanges();
     m_layoutMotion.Prune();
     m_controlMotion.Advance();
     bool updateMotion = std::exchange(m_graphUpgradeLayoutDirty, false);
@@ -565,9 +582,11 @@ void RmlUiController::Render() {
         updateMotion = true;
     }
     updateMotion |= PlayFlourish(elapsed);
+    updateMotion |= sessionMotion;
     if (updateMotion) m_context->Update();
     if (m_rankLegEnd > 0) m_context->RequestNextUpdate(std::max(0.0, m_rankLegEnd - elapsed));
     if (m_flourishEnd > 0) m_context->RequestNextUpdate(std::max(0.0, m_flourishEnd - elapsed));
+    if (m_numberMotion.Active()) m_context->RequestNextUpdate(0);
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
         if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);
     }
@@ -1468,6 +1487,18 @@ void RmlUiController::RefreshTournaments(bool force) {
             }
         }
     }
+}
+
+bool RmlUiController::PlaySessionChanges() {
+    const auto changes = m_liveModel.TakeNumberChanges();
+    const int games = m_liveModel.TakeNewGames();
+    const auto& live = *m_snap.live;
+    const bool sameAccount = std::exchange(m_numbersAccount, m_snap.myPrimaryId) == m_snap.myPrimaryId;
+    // Nothing moves during play, on a reset, or while a saved session loads at launch.
+    const bool allowed = UiMotion::Full(m_context) && sameAccount && m_lastSummarySequence > 0 && (!live.inMatch || live.matchFinalized);
+    if (allowed && games > 0) SlideNewGames(*m_document, games);
+    if (allowed && live.sessionTotals.wins + live.sessionTotals.losses > 0) m_numberMotion.Start(*m_document, changes);
+    return m_numberMotion.Advance(m_context) || (allowed && games > 0);
 }
 
 bool RmlUiController::FitPreviousGames() {

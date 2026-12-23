@@ -58,6 +58,12 @@ bool RmlLiveModel::RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int c
         }
     }
     if (next == m_previousGames) return false;
+    if (!m_previousGames.cards.empty() && !m_previousGames.cards.front().guid.empty()) {
+        constexpr std::ptrdiff_t kMaxNew = 3;
+        const auto old = std::ranges::find(next.cards, m_previousGames.cards.front().guid, &PreviousGameCard::guid);
+        const auto added = old - next.cards.begin();
+        if (old != next.cards.end() && added > 0) m_newGames = added <= kMaxNew ? static_cast<int>(added) : 0;
+    }
     m_previousGames = std::move(next);
     Dirty("previous_games");
     return true;

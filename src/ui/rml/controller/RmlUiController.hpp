@@ -5,6 +5,7 @@
 #include "ui/rml/controller/DepartureMotion.hpp"
 #include "ui/rml/controller/Flourish.hpp"
 #include "ui/rml/controller/InsightsMotion.hpp"
+#include "ui/rml/controller/NumberMotion.hpp"
 #include "ui/rml/controller/RecapMotion.hpp"
 #include "ui/rml/settings/ControlMotion.hpp"
 #include "ui/rml/settings/LayoutMotion.hpp"
@@ -310,6 +311,7 @@ class RmlUiController final : public Rml::EventListener {
     void ObserveDashboardMatchEnd(bool recent);
     void ClickLogo();
     bool PlayFlourish(double elapsed);
+    bool PlaySessionChanges();
     std::string RenderSessionView();
     bool OverlayWidgetEnabled(DashboardLayout::WidgetId widget) const;
     bool UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
@@ -554,6 +556,8 @@ class RmlUiController final : public Rml::EventListener {
     DepartureMotion m_toastExit;
     DepartureMotion m_cardExit;
     double m_rankLegEnd = 0;
+    NumberMotion m_numberMotion;
+    std::string m_numbersAccount;
     Flourish::Kind m_flourish = Flourish::Kind::None;
     double m_flourishEnd = 0;
     int m_logoClicks = 0;

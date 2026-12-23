@@ -13,6 +13,7 @@ html,body{margin:0;background:transparent;color:var(--text);font:var(--size)/1.3
 .metric{flex:1 1 5.5em;min-width:0;padding:7px 10px;border-radius:6px;background:var(--card-alpha,var(--card));border:1px solid var(--border)}
 .label{display:block;color:var(--muted);font-size:.72em;overflow-wrap:anywhere}
 .value{font:600 1.5em var(--number-font,JetBrains),monospace;display:block;white-space:nowrap}
+.value,.rank strong{transform-origin:left center}.rank .value{transform-origin:right center}
 .win{color:var(--win)}.loss{color:var(--loss)}
 .rank{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
 .rank img{width:58px;height:58px;object-fit:contain}

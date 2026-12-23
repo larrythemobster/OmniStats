@@ -71,6 +71,11 @@ TEST(StreamingSnapshotTest, LongStreakAndHistoryDoNotDependOnDatabasePersistence
     auto history = builder.Build(config, {}, "history", "", false)["history"];
     ASSERT_EQ(history.size(), 20u);
     EXPECT_EQ(history[0]["win"], true);
+    EXPECT_NE(history[0]["id"], history[1]["id"]);
+    config.motion_level = 0;
+    const auto still = builder.Build(config, {}, "history", "", false);
+    EXPECT_EQ(still["motion"], false);
+    EXPECT_EQ(still["history"], history);
     auto updated = std::make_shared<LiveMatchSnapshot>(*live);
     outcomes.push_back({.matchGuid = "pending", .win = false, .pendingTrackerConfirmation = true, .endedAtUnix = 36, .account = "fixture"});
     updated->finalizedSessionMatches = std::make_shared<const std::vector<SessionMatchSummary>>(outcomes);

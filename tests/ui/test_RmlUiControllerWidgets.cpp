@@ -83,8 +83,8 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
     EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-header .card-title")), "Previous Games");
     EXPECT_EQ(DirectText(widget->QuerySelector(".muted")), "Loading saved match history...");
     EXPECT_TRUE(DirectText(widget->QuerySelector(".previous-games-footer > div")).starts_with("Current session:"));
-    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win")), "W:3");
-    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .loss")), "L:2");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win > span")), "3");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .loss > span")), "2");
 
     ASSERT_TRUE(WaitForTestCondition([&] { return db->RecentMatchesModel().Read().state == database::ReadState::Ready; }));
     controller.Update(config, false);
@@ -92,8 +92,8 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesKeepsSessionRecordWhileHistoryIsLo
     widget = OverlayRoot(controller)->QuerySelector("[data-live-widget='previous-games']");
     ASSERT_NE(widget, nullptr);
     EXPECT_EQ(DirectText(widget->QuerySelector(".muted")), "No saved games in local history.");
-    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win")), "W:3");
-    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .loss")), "L:2");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .win > span")), "3");
+    EXPECT_EQ(DirectText(widget->QuerySelector(".previous-games-footer .loss > span")), "2");
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWithTheSavedRating) {

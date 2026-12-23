@@ -238,6 +238,171 @@ TEST_F(RmlUiControllerStateTest, OnlyPromotionsLightUpTheRankBar) {
     EXPECT_EQ(RankName(*DashboardRoot(controller)->QuerySelector(".rank-progress")), "Supersonic Legend");
 }
 
+TEST(NumberMotion, KeepsEachValuesFormatAndJudgesOnlyRatings) {
+    const auto again = [](const char* text) {
+        const auto number = NumberMotion::Parse(text);
+        return number ? NumberMotion::Format(*number) : std::string("none");
+    };
+    for (const char* text : {"0", "12", "-9", "+14", "+0", "5,200"})
+        EXPECT_EQ(again(text), text);
+    for (const char* text : {"", "5-2", "48%", "+14 (partial)", "\xE2\x80\x93"})
+        EXPECT_EQ(again(text), "none") << text;
+    EXPECT_EQ(NumberMotion::Tone("session_record", "5-2", "6-2"), 1);
+    EXPECT_EQ(NumberMotion::Tone("session_record", "5-2", "5-3"), -1);
+    EXPECT_EQ(NumberMotion::Tone("session_mmr", "+14", "+5"), -1);
+    EXPECT_EQ(NumberMotion::Tone("session_goals", "3", "5"), 0);
+}
+
+TEST_F(RmlUiControllerStateTest, SessionNumbersCountUpAfterAMatchOnly) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = RankConfig();
+    auto state = std::make_shared<UiState>();
+    const auto update = [&](int wins, int losses, int mmr, bool playing) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+            match.sessionTotals.wins = wins;
+            match.sessionTotals.losses = losses;
+            match.sessionTotals.totalMmrChange = static_cast<float>(mmr);
+            match.inMatch = playing;
+            match.matchFinalized = false;
+            match.summarySequence = 1;
+        });
+    };
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    EnableFullMotion(*RmlContext(controller));
+    controller.Update(config);
+    ASSERT_TRUE(Settle(controller));
+    const auto value = [&](const char* field) { return DashboardRoot(controller)->QuerySelector(std::string("[data-roll='") + field + "']"); };
+    ASSERT_NE(value("session_mmr"), nullptr);
+    const auto frame = [&] {
+        controller.Update(config, false);
+        controller.Render();
+    };
+
+    update(5, 2, 10, false);
+    frame();
+    ASSERT_TRUE(Settle(controller));
+    EXPECT_EQ(value("session_mmr")->GetInnerRML(), "+10");
+    update(6, 2, 60, false);
+    frame();
+    EXPECT_TRUE(value("session_mmr")->IsClassSet("roll-up"));
+    EXPECT_TRUE(value("session_record")->IsClassSet("roll-up"));
+    EXPECT_NE(value("session_mmr")->GetInnerRML(), "+60") << "it counts from the old value";
+    ASSERT_TRUE(Settle(controller));
+    EXPECT_EQ(value("session_mmr")->GetInnerRML(), "+60");
+    EXPECT_EQ(value("session_record")->GetInnerRML(), "6-2");
+    EXPECT_FALSE(value("session_mmr")->IsClassSet("roll-up"));
+
+    update(7, 2, 80, false);
+    frame();
+    update(6, 2, 40, true);
+    frame();
+    EXPECT_EQ(value("session_mmr")->GetInnerRML(), "+40") << "nothing moves during play, not even a roll already under way";
+    update(0, 0, 0, false);
+    frame();
+    EXPECT_EQ(value("session_mmr")->GetInnerRML(), "+0") << "a reset is not a loss";
+    EXPECT_FALSE(value("session_mmr")->IsClassSet("roll-down"));
+
+    update(1, 0, 30, false);
+    frame();
+    update(1, 1, 5, false);
+    frame();
+    EXPECT_TRUE(value("session_mmr")->IsClassSet("roll-down"));
+    RmlContext(controller)->ActivateTheme("full-motion", false);
+    frame();
+    EXPECT_EQ(value("session_mmr")->GetInnerRML(), "+5") << "turning animations off lands on the real value";
+}
+
+TEST_F(RmlUiControllerStateTest, OnlyANewestMatchSlidesIntoPreviousGames) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    const std::string kAccount = "Steam|A";
+    auto config = RankConfig();
+    config.show_previous_games_summary = true;
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, kAccount);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.summarySequence = 1; });
+    const auto save = [&](const std::string& guid, int64_t endedAt) {
+        MatchSaveSnapshot match;
+        match.matchGuid = guid;
+        match.arenaName = "DFH Stadium";
+        match.playlistId = 11;
+        match.myPrimaryId = kAccount;
+        match.myTeam = match.winnerTeam = 0;
+        match.score[0] = 3;
+        match.score[1] = 1;
+        match.validResult = true;
+        match.endedAtUnixMs = endedAt * 1000;
+        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Me", .team = 0, .mmr = 1200};
+        db->SaveMatch(match);
+    };
+    for (int i = 1; i <= 4; ++i)
+        save("game-" + std::to_string(i), 1'700'000'000 + i * 600);
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    EnableFullMotion(*RmlContext(controller));
+    const auto rows = [&] {
+        Rml::ElementList found;
+        DashboardRoot(controller)->QuerySelectorAll(found, ".previous-games-list .match-data");
+        return found;
+    };
+    const auto waitFor = [&](size_t count) {
+        return WaitForTestCondition([&] {
+            controller.Update(config, false);
+            controller.Render();
+            return rows().size() == count;
+        });
+    };
+    controller.Update(config);
+    ASSERT_TRUE(waitFor(4));
+    EXPECT_FALSE(rows()[1]->GetComputedValues().has_local_transform()) << "the first load stays still";
+
+    save("game-5", 1'700'000'000 + 5 * 600);
+    ASSERT_TRUE(waitFor(5));
+    EXPECT_EQ(rows()[0]->GetAttribute<Rml::String>("data-match-guid", ""), "game-5");
+    EXPECT_LT(rows()[0]->GetComputedValues().opacity(), 0.5f);
+    const float pitch = rows()[2]->GetAbsoluteTop() - rows()[1]->GetAbsoluteTop();
+    EXPECT_NEAR(PaintedTop(*rows()[1]), rows()[0]->GetAbsoluteTop(), pitch * 0.3f) << "older rows start where they were";
+    ASSERT_TRUE(Settle(controller));
+    EXPECT_FALSE(rows()[1]->GetComputedValues().has_local_transform());
+    EXPECT_FLOAT_EQ(rows()[0]->GetComputedValues().opacity(), 1.f);
+
+    save("imported-old", 1'600'000'000);
+    ASSERT_TRUE(waitFor(6));
+    EXPECT_FALSE(rows()[1]->GetComputedValues().has_local_transform()) << "an older match joins at the bottom";
+}
+
+TEST_F(RmlUiControllerStateTest, UpdateIconSpinsOnlyWhileDownloading) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = RankConfig();
+    config.enable_auto_updates = true;
+    auto state = std::make_shared<UiState>();
+    state->status->updateAvailable = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    EnableFullMotion(*RmlContext(controller));
+    controller.Update(config);
+    ASSERT_TRUE(Settle(controller));
+    state->ui.updateDownloading = true;
+    controller.Update(config, false);
+    const auto spinning = [&] {
+        const auto* icon = DashboardRoot(controller)->QuerySelector(".version-update-icon");
+        return icon && icon->GetComputedValues().has_local_transform();
+    };
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Render();
+        return spinning();
+    }));
+    state->ui.updateDownloading = false;
+    controller.Update(config, false);
+    ASSERT_TRUE(Settle(controller));
+    EXPECT_FALSE(spinning());
+}
+
 TEST_F(RmlUiControllerStateTest, MatchSummaryArrivesOncePerMatch) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";

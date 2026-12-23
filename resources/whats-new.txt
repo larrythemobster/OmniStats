@@ -18,6 +18,7 @@ more: Dashboard | The MMR graph line no longer crosses the rank names.
 more: Dashboard | Demolition K/D shows a dash until there is a demo to count.
 more: Dashboard | Crossbars counts each hit once. A ball rolling along the bar used to count many times.
 more: Dashboard | Own goals now show up in your match stats.
+more: Dashboard | New matches slide into Previous Games, and session numbers count to their new value.
 more: Dashboard | Boost collected is easier to read, with thousands separators.
 more: Dashboard | Card menus now sit beside the card title, so cards take up less room.
 more: Dashboard | Text in hover tips no longer runs outside the box.
@@ -25,6 +26,7 @@ more: Overlay | The match summary no longer freezes the overlay for a moment aft
 more: Overlay | The match summary shows the result first, then the score and your stats.
 more: Overlay | OmniStats recovers when your graphics driver restarts.
 more: Overlay | Cards fade out as well as in.
+more: OBS | Widgets react when something changes, like a goal, a new result or a rank up.
 more: Ranks | The rank bar moves when your rating changes, and lights up when you rank up.
 more: Insights | Wins vs losses describes differences in words, from tiny to big.
 more: Insights | Seasons without games no longer show a 0% win rate.

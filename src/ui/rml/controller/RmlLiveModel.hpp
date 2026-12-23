@@ -18,6 +18,7 @@
 #include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "core/game/StatsScope.hpp"
+#include "ui/rml/controller/NumberMotion.hpp"
 
 struct LiveMatchSnapshot;
 struct RmlRenderSnapshot;
@@ -193,6 +194,14 @@ class RmlLiveModel {
         return std::exchange(m_rankLeg, {});
     }
     void FinishRankLeg();
+    // Session values that changed since the last call.
+    std::vector<NumberMotion::Change> TakeNumberChanges() {
+        return std::exchange(m_numberChanges, {});
+    }
+    // Rows added above the previous newest game since the last call.
+    int TakeNewGames() {
+        return std::exchange(m_newGames, 0);
+    }
     bool RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int configuredLimit, uint64_t historyVersion);
     bool RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss);
     bool RefreshMmrGraph(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category, int offset);
@@ -436,6 +445,8 @@ class RmlLiveModel {
     std::optional<RankWidgetsInput> m_lastRankWidgetsInput;
     std::string m_lastRankWidgetsPrimaryId;
     PreviousGamesViewModel m_previousGames;
+    int m_newGames = 0;
+    std::vector<NumberMotion::Change> m_numberChanges;
     StreaksStatsViewModel m_streaksStats;
     Rml::String m_legacyRatingTooltip;
     std::optional<PreviousGamesInput> m_lastPreviousGamesInput;

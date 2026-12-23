@@ -652,6 +652,8 @@ void RmlUiController::UpdateThemeProperties() {
 
     rule(".win, .badge.win", "color", win);
     rule(".loss, .badge.loss", "color", loss);
+    rule(".metric-value.roll-up", "color", win);
+    rule(".metric-value.roll-down", "color", loss);
     rule(".match-win .match-score, .match-win .match-mmr, .history-row .win", "color", CssColor(AccentOn(config.themeWin, config.themeSettingsPanel)));
     rule(".match-loss .match-score, .match-loss .match-mmr, .history-row .loss", "color", CssColor(AccentOn(config.themeLoss, config.themeSettingsPanel)));
 

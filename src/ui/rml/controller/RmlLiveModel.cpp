@@ -707,6 +707,10 @@ bool RmlLiveModel::SetValues(LiveValues values) {
         Rml::String& current = m_values.*field.member;
         Rml::String& next = values.*field.member;
         if (current == next) continue;
+        if (std::string_view(field.name).starts_with("session_")) {
+            const auto pending = std::ranges::find(m_numberChanges, field.name, &NumberMotion::Change::field);
+            if (pending == m_numberChanges.end()) m_numberChanges.push_back({field.name, current});
+        }
         current = std::move(next);
         Dirty(field.name);
         changed = true;

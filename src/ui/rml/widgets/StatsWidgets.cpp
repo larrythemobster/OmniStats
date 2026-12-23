@@ -32,7 +32,7 @@ namespace {
     // A metric row whose value is the live-model variable `variable`.
     std::string BoundMetricRow(std::string_view label, std::string_view variable, std::string_view toneVariable = {}) {
         std::string out = "<div class='metric-row'>";
-        out += "<div class='metric-label'>" + Escape(label) + "</div><div class='metric-value mono'";
+        out += "<div class='metric-label'>" + Escape(label) + "</div><div class='metric-value mono' data-roll='" + std::string(variable) + "'";
         if (!toneVariable.empty()) out += ToneClasses(toneVariable, false);
         out += ">{{" + std::string(variable) + "}}</div></div>";
         return out;
