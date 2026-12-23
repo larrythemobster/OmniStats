@@ -31,6 +31,7 @@ more: Insights | Seasons without games no longer show a 0% win rate.
 more: Insights | The season reminder names the reward you're working toward.
 more: Accounts | Rows slide into place when you sort them.
 more: Accounts | The Status column only shows accounts that need attention.
+more: Accounts | If your PC's clock is wrong, sign-in tells you how to fix it.
 more: Backups | Damaged copies no longer replace good ones.
 more: Backups | If your match history won't open, OmniStats offers the newest backup.
 more: Settings | OmniStats tells you if your settings file was damaged and had to be reset.

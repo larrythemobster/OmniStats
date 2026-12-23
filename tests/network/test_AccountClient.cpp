@@ -346,6 +346,32 @@ TEST_F(AccountClientTest, ClockSkewIsReportedFromSignInAndRefresh) {
     EXPECT_EQ(Config::Read().account_refresh_token, "refresh-skew");
 }
 
+TEST_F(AccountClientTest, ClockSkewAtSignInStartIsReportedUntilStartSucceeds) {
+    AccountClient client;
+    bool skewed = true;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request&) {
+        OmniNet::Response resp;
+        if (skewed) {
+            resp.status = 400;
+            resp.body = R"({"error":{"code":"clock_skew","message":"This device's clock is too far from the server's."}})";
+        } else {
+            resp.status = 200;
+            resp.body = R"({"device_code":"dev-code","user_code":"CODE1234","expires_in":60,"poll_interval":5})";
+        }
+        return resp;
+    });
+
+    const auto rejected = client.StartAuthorization();
+    EXPECT_FALSE(rejected.ok);
+    EXPECT_EQ(rejected.errorCode, "clock_skew");
+    EXPECT_TRUE(client.GetStatus().clockSkew);
+    EXPECT_EQ(client.GetStatus().errorMessage, std::string(kAccountClockSkewMessage));
+
+    skewed = false;
+    EXPECT_TRUE(client.StartAuthorization().ok);
+    EXPECT_FALSE(client.GetStatus().clockSkew);
+}
+
 TEST_F(AccountClientTest, AuthenticatedRequestRefreshesOnceAndRetriesWithRotatedToken) {
     AccountClient client;
     AccountClient::DeviceKeyPair keyPair;

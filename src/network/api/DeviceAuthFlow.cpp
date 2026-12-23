@@ -15,6 +15,7 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
+#include <iostream>
 #include <thread>
 
 namespace {
@@ -171,6 +172,7 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
     if (resp.transportError != 0) {
         result.errorCode = "network_error";
         result.errorMessage = "Unable to reach OmniStats to start sign-in.";
+        std::cout << "[DeviceAuthFlow] Sign-in could not reach OmniStats (transport error " << resp.transportError << ").\n";
         SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
@@ -181,6 +183,11 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
         result.errorMessage = apiErr.message.empty()
                                   ? "Unable to start sign-in (HTTP " + std::to_string(resp.status) + ")."
                                   : apiErr.message;
+        if (apiErr.code == "clock_skew") {
+            SetClockSkew(true);
+            result.errorMessage = std::string(kAccountClockSkewMessage);
+        }
+        std::cout << "[DeviceAuthFlow] Sign-in start failed with HTTP " << resp.status << " (" << result.errorCode << ").\n";
         SetState(AccountAuthState::Error, result.errorMessage);
         return result;
     }
@@ -216,6 +223,7 @@ DeviceAuthFlow::StartAuthResult DeviceAuthFlow::StartAuthorization(DeviceIdentit
         m_expiresAtUnix = now + result.expiresIn;
         m_pollIntervalSeconds = result.pollInterval;
         m_errorMessage.clear();
+        m_clockSkew = false;
         m_state = AccountAuthState::AwaitingApproval;
         ++m_statusVersion;
     }
