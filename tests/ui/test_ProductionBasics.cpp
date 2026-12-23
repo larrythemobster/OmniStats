@@ -13,14 +13,17 @@ namespace {
 }
 
 TEST(WhatsNew, NotesOnlyApplyToTheirOwnVersion) {
-    const auto changes = WhatsNew::For("2.7.0\r\nnew: Backups | Saved weekly.\r\n\r\nnot a change\r\nfix: No detail", "2.7.0");
-    ASSERT_EQ(changes.size(), 2u);
+    const auto changes = WhatsNew::For("2.7.0\r\nnew: Backups | Saved weekly.\r\n\r\nnot a change\r\nfix: No detail\nmore: Overlay | Cards fade.", "2.7.0");
+    ASSERT_EQ(changes.size(), 3u);
     EXPECT_EQ(changes[0].title, "Backups");
     EXPECT_EQ(changes[0].detail, "Saved weekly.");
-    EXPECT_FALSE(changes[0].fix);
+    EXPECT_EQ(changes[0].kind, WhatsNew::Kind::New);
     EXPECT_EQ(changes[1].title, "No detail");
     EXPECT_TRUE(changes[1].detail.empty());
-    EXPECT_TRUE(changes[1].fix);
+    EXPECT_EQ(changes[1].kind, WhatsNew::Kind::Fix);
+    EXPECT_EQ(changes[2].title, "Overlay");
+    EXPECT_EQ(changes[2].detail, "Cards fade.");
+    EXPECT_EQ(changes[2].kind, WhatsNew::Kind::More);
     EXPECT_TRUE(WhatsNew::For("2.7.0\nnew: Backups", "2.7.1").empty());
     EXPECT_TRUE(WhatsNew::For("", "2.7.0").empty());
 }

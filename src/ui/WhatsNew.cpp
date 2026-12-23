@@ -3,6 +3,8 @@
 #include "core/config/AppVersion.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
+#include <optional>
+
 namespace WhatsNew {
     std::vector<Change> For(std::string_view notes, std::string_view version) {
         std::vector<Change> changes;
@@ -15,11 +17,14 @@ namespace WhatsNew {
                 line.remove_suffix(1);
             if (first && line != version) return {};
             first = false;
-            const bool fix = line.starts_with("fix: ");
-            if (!fix && !line.starts_with("new: ")) continue;
-            line.remove_prefix(5);
+            const auto kind = line.starts_with("new: ")    ? Kind::New
+                              : line.starts_with("fix: ")  ? Kind::Fix
+                              : line.starts_with("more: ") ? Kind::More
+                                                           : std::optional<Kind>{};
+            if (!kind) continue;
+            line.remove_prefix(line.find(' ') + 1);
             const auto split = line.find(" | ");
-            changes.push_back({std::string(line.substr(0, split)), split == std::string_view::npos ? std::string{} : std::string(line.substr(split + 3)), fix});
+            changes.push_back({std::string(line.substr(0, split)), split == std::string_view::npos ? std::string{} : std::string(line.substr(split + 3)), *kind});
         }
         return changes;
     }

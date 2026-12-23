@@ -7,3 +7,22 @@ new: Flat cards | Don't like the 3D card edges? Turn them off in Settings > Appe
 new: Keyboard controls | Use Tab, Enter and Space to get around without a mouse.
 fix: Late wins | Losses are no longer marked as late wins.
 fix: Clearer errors | OmniStats tells you when a match can't be saved or a rank can't be loaded.
+more: Notifications | They have a new look that matches your theme, and stay on top of open windows.
+more: Notifications | Click one to dismiss it, or hover to keep it open.
+more: Notifications | Repeats show a count, and errors stay up longer.
+more: Dashboard | Previous Games shows more matches when its column has room, up to 50.
+more: Dashboard | The MMR graph line no longer runs into the rank numbers.
+more: Dashboard | Boost collected is easier to read, with thousands separators.
+more: Overlay | The match summary no longer freezes the overlay for a moment after each match.
+more: Overlay | Cards fade out as well as in.
+more: Ranks | The rank bar moves when your rating changes.
+more: Insights | Wins vs losses describes differences in words, from tiny to big.
+more: Insights | Seasons without games no longer show a 0% win rate.
+more: Insights | The season reminder names the reward you're working toward.
+more: Accounts | Rows slide into place when you sort them.
+more: Accounts | The Status column only shows accounts that need attention.
+more: Backups | If your match history won't open, OmniStats offers the newest backup.
+more: Settings | OmniStats tells you if your settings file was damaged and had to be reset.
+more: Settings | Replacing your OBS source key asks first.
+more: Settings | Resetting a layout no longer opens Settings.
+more: Setup | Steps slide from one to the next.

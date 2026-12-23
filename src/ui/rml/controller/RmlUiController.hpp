@@ -579,6 +579,7 @@ class RmlUiController final : public Rml::EventListener {
     int64_t m_nextUnsavedRetryMs = 0;
     int64_t m_unsavedRetryDelayMs = 0;
     bool m_whatsNew = false;
+    bool m_whatsNewMore = false;
     bool m_showUpdatePrompt = false;
     std::optional<std::string> m_promptedUpdateVersion;
     bool m_accountPromptPending = false;

@@ -277,20 +277,43 @@ void RmlUiController::CheckWhatsNew() {
 
 std::string RmlUiController::RenderWhatsNew() const {
     std::string added, fixed;
+    std::vector<std::pair<std::string, std::string>> areas;
+    size_t more = 0;
     for (const auto& change : WhatsNew::Current()) {
-        const auto text = "<div class='whats-new-name'>" + Escape(change.title) + "</div><div class='whats-new-detail'>" + Escape(change.detail) + "</div></div>";
-        if (change.fix)
-            fixed += "<div class='whats-new-fix'>" + text;
-        else
+        const auto detail = "<div class='whats-new-detail'>" + Escape(change.detail) + "</div>";
+        const auto text = "<div class='whats-new-name'>" + Escape(change.title) + "</div>" + detail + "</div>";
+        switch (change.kind) {
+        case WhatsNew::Kind::New:
             added += "<div class='whats-new-tile'>" + text;
+            break;
+        case WhatsNew::Kind::Fix:
+            fixed += "<div class='whats-new-fix'>" + text;
+            break;
+        case WhatsNew::Kind::More: {
+            auto area = std::ranges::find(areas, change.title, &std::pair<std::string, std::string>::first);
+            if (area == areas.end()) area = areas.insert(areas.end(), {change.title, {}});
+            area->second += detail;
+            ++more;
+        }
+        }
     }
     std::string html = "<div class='prompt-backdrop'><div class='card prompt-card whats-new-card'>"
-                       "<div class='row whats-new-head'><img src='res://images/Logo.png'/><div class='grow'><div class='whats-new-title'>What's new</div>"
-                       "<div class='whats-new-version'>OmniStats " +
-                       std::string(AppVersion::Current) + "</div></div></div><div class='whats-new-body'>";
-    if (!added.empty()) html += "<div class='whats-new-tiles'>" + added + "</div>";
-    if (!fixed.empty()) html += "<div class='whats-new-section'>Fixed and improved</div>" + fixed;
-    return html + "</div><div class='row whats-new-actions'><div class='whats-new-detail grow'>You can reopen this from Settings > Troubleshooting.</div>" + Button("whats-new-close", "Got it", "primary") + "</div></div></div>";
+                       "<div class='row whats-new-head'><img src='res://images/Logo.png'/><div class='grow'><div class='whats-new-title'>" +
+                       std::string(m_whatsNewMore ? "More changes" : "What's new") + "</div><div class='whats-new-version'>OmniStats " +
+                       std::string(AppVersion::Current) + "</div></div></div>";
+    if (m_whatsNewMore) {
+        html += "<div class='whats-new-body whats-new-more'>";
+        for (const auto& [area, details] : areas)
+            html += "<div class='whats-new-area'><div class='whats-new-name'>" + Escape(area) + "</div><div class='grow'>" + details + "</div></div>";
+        html += "</div><div class='row whats-new-actions'>" + Button("whats-new-back", "Back", "ghost");
+    } else {
+        html += "<div class='whats-new-body'>";
+        if (!added.empty()) html += "<div class='whats-new-tiles'>" + added + "</div>";
+        if (!fixed.empty()) html += "<div class='whats-new-section'>Fixed and improved</div>" + fixed;
+        html += "</div><div class='row whats-new-actions'>";
+        if (more) html += Button("whats-new-more", "See " + std::to_string(more) + " more change" + (more == 1 ? "" : "s"), "ghost");
+    }
+    return html + "<div class='grow'></div>" + Button("whats-new-close", "Got it", "primary") + "</div></div></div>";
 }
 
 void RmlUiController::CheckPollPrompt() {
@@ -393,8 +416,10 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         if (m_state) m_state->ui.showMenu = true;
         m_renderDirty = true;
         return true;
-    } else if (action == "whats-new-open" || action == "whats-new-close") {
-        m_whatsNew = action == "whats-new-open";
+    } else if (action.starts_with("whats-new-")) {
+        m_whatsNew = action != "whats-new-close";
+        // a closing window keeps its page while it fades
+        if (m_whatsNew) m_whatsNewMore = action == "whats-new-more";
         RebuildPromptRoot();
         m_renderDirty = true;
         return true;

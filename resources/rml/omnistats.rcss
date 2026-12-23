@@ -805,6 +805,11 @@ button:disabled { color: #686868; background-color: #191919; border-color: #2929
 .whats-new-tile .whats-new-detail { margin-top: 3dp; }
 .whats-new-section { display: block; margin: 16dp 0 6dp; font-size: 12dp; font-weight: 600; }
 .whats-new-fix { display: block; padding: 4dp 0; }
+.whats-new-more { max-height: 410dp; }
+.whats-new-area { display: flex; padding: 9dp 0; border-top: 1dp #8f99a82e; }
+.whats-new-area:first-child { padding-top: 0; border-top: 0; }
+.whats-new-area .whats-new-name { width: 118dp; flex-shrink: 0; font-size: 12.5dp; }
+.whats-new-area .whats-new-detail { padding-bottom: 4dp; }
 .whats-new-actions { align-items: center; padding: 14dp 22dp 18dp; }
 .prompt-detail { display: block; margin-top: 10dp; font-size: 12dp; line-height: 1.45; color: #8f99a8; }
 .prompt-path {
