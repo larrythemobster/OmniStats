@@ -320,6 +320,8 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         ReloadUiResources();
         return true;
     }
+    if (message == WM_KEYDOWN && wParam == 'Z' && (GetKeyState(VK_CONTROL) & 0x8000) && !m_inputCaptureService.IsCapturing() &&
+        !dynamic_cast<Rml::ElementFormControlInput*>(m_context->GetFocusElement()) && UndoToast()) return true;
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_inputCaptureService.IsCapturing()) return false;
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_playerNote.IsVisible() && !m_onboarding.IsVisible()) {
         RequestClosePlayerNote();
@@ -361,9 +363,9 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         auto* prompt = Root("prompt-root");
         const bool blocked = (prompt && prompt->GetFirstChild() && prompt->IsVisible(true)) ||
                              std::ranges::any_of(ModalDocuments(), &ModalDocument::IsVisible);
-        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory)) {
+        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey)) {
             if (wParam == VK_ESCAPE) {
-                m_confirmReplayUploads = m_confirmDeleteHistory = false;
+                m_confirmReplayUploads = m_confirmDeleteHistory = m_confirmRotateKey = false;
                 RebuildSettings();
                 return true;
             }
@@ -639,6 +641,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_showBallchasingToken = false;
         m_confirmReplayUploads = false;
         m_confirmDeleteHistory = false;
+        m_confirmRotateKey = false;
         m_themeEditor.m_editColorKey.clear();
     } else {
         UpdateInputCapture();
@@ -1046,6 +1049,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     HashAppend(settingsHash, m_remoteConfig ? m_remoteConfig->Version() : 0);
     HashAppend(settingsHash, (m_tournamentService && m_tournamentService->Snapshot()) ? m_tournamentService->Snapshot()->version : 0);
     HashAppend(settingsHash, static_cast<uint64_t>(m_confirmDeleteHistory));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_confirmRotateKey));
     HashAppend(settingsHash, m_themeEditor.m_editColorKey);
     HashAppend(settingsHash, static_cast<uint64_t>(m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty()));
     HashAppend(settingsHash, m_statsApiPathError);
@@ -1481,7 +1485,9 @@ std::string RmlUiController::ToastRml(const Notice& notice) {
     std::string html = std::string("<div class='toast ") + kind + (notice.compact ? " compact" : "") + "' data-action='toast-dismiss'><div class='toast-icon'>" +
                        icon + "</div><div class='toast-body'>";
     if (!notice.title.empty()) html += "<div class='toast-title'>" + Escape(notice.title) + "</div>";
-    return html + "<div class='toast-text'>" + Escape(notice.message) + "</div></div><div class='toast-count'></div><div class='toast-close'>\xC3\x97</div></div>";
+    html += "<div class='toast-text'>" + Escape(notice.message) + "</div></div><div class='toast-count'></div>";
+    if (notice.undo) html += "<button class='toast-undo' data-action='toast-undo'>Undo</button>";
+    return html + "<div class='toast-close'>\xC3\x97</div></div>";
 }
 
 void RmlUiController::DismissToast(Rml::Element* toast) {
@@ -1495,7 +1501,7 @@ void RmlUiController::ShowToast(std::string message, Toast kind, std::string tit
     const auto until = SteadyNowMs() + (compact ? 3000 : kind == Toast::Error ? 8000
                                                                               : 5000);
     if (!m_notices.empty()) {
-        if (auto& last = m_notices.front(); last.message == message && last.title == title && last.kind == kind && last.compact == compact) {
+        if (auto& last = m_notices.front(); last.message == message && last.title == title && last.kind == kind && last.compact == compact && !last.undo) {
             last.untilMs = until;
             ++last.count;
             if (last.element) {
@@ -1509,6 +1515,28 @@ void RmlUiController::ShowToast(std::string message, Toast kind, std::string tit
     if (compact || m_snap.live->inMatch || !UiMotion::Full(m_context)) m_toastExit.Clear();
     m_notices.insert(m_notices.begin(), Notice{std::move(message), std::move(title), until, kind, compact});
     RebuildToast();
+}
+
+void RmlUiController::ShowUndoToast(std::string message, std::function<void()> undo) {
+    // an earlier undo would bring back a state that no longer matches the screen
+    for (auto& notice : m_notices)
+        if (notice.undo) notice.untilMs = 0;
+    m_notices.insert(m_notices.begin(), Notice{std::move(message), "", SteadyNowMs() + 10000, Toast::Success, false});
+    m_notices.front().undo = std::move(undo);
+    RebuildToast();
+}
+
+bool RmlUiController::UndoToast(Rml::Element* button) {
+    const auto notice = std::ranges::find_if(m_notices, [&](const Notice& n) {
+        return n.undo && (!button || (n.element && button->Closest(".toast-item") == n.element.get()));
+    });
+    if (notice == m_notices.end()) return false;
+    const auto undo = std::move(notice->undo);
+    notice->undo = nullptr;
+    notice->untilMs = 0;
+    RebuildToast();
+    undo();
+    return true;
 }
 
 std::string RmlUiController::ControlValue(Rml::Element* target) const {

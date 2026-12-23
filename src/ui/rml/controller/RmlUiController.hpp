@@ -346,6 +346,8 @@ class RmlUiController final : public Rml::EventListener {
                        Event };
     void ShowToast(std::string message, Toast kind = Toast::Success, std::string title = {}, bool compact = false);
     void DismissToast(Rml::Element* toast);
+    void ShowUndoToast(std::string message, std::function<void()> undo);
+    bool UndoToast(Rml::Element* button = nullptr);
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);
@@ -562,6 +564,7 @@ class RmlUiController final : public Rml::EventListener {
     std::string m_settingsSearch;
     bool m_confirmReplayUploads = false;
     bool m_confirmDeleteHistory = false;
+    bool m_confirmRotateKey = false;
     bool m_showUpdatePrompt = false;
     std::optional<std::string> m_promptedUpdateVersion;
     bool m_accountPromptPending = false;
@@ -594,6 +597,7 @@ class RmlUiController final : public Rml::EventListener {
         int count = 1;
         Rml::ObserverPtr<Rml::Element> element;
         float oldTop = 0;
+        std::function<void()> undo = {};
     };
     static std::string ToastRml(const Notice& notice);
     std::vector<Notice> m_notices;

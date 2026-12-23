@@ -383,6 +383,9 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     if (m_confirmDeleteHistory) {
         out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title loss'>Delete local history and saved identity?</div><div class='setting-help'>This removes local match history and your selected account identity. Settings, service tokens, and tracked accounts in Accounts are kept. This cannot be undone.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-delete-history", "Delete", "danger") << Button("cancel-delete-history", "Cancel", "ghost") << "</div></div></div>";
     }
+    if (m_confirmRotateKey) {
+        out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title'>Replace your source key?</div><div class='setting-help'>Every browser source you already added to OBS stops working until you copy its new URL. Do this if someone else has seen one of your URLs.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-rotate-key", "Replace key", "danger") << Button("cancel-rotate-key", "Cancel", "ghost") << "</div></div></div>";
+    }
     const bool opening = !m_lastShowMenu && root->IsClassSet("window-entering");
     const bool navigating = fullMotion && pageChanged && !opening;
     SettingsNavigationMotion::RailBox previousRail;

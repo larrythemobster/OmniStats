@@ -106,6 +106,10 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     }
     if (!actionTarget || action.empty()) return;
     target = actionTarget;
+    if (action == "toast-undo") {
+        UndoToast(target);
+        return;
+    }
     if (action == "toast-dismiss") {
         DismissToast(target);
         return;
@@ -261,53 +265,56 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "window-close") {
         if (m_hwnd) PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
     } else if (action == "settings-reset-page") {
-        ConfigData defaults{};
         const auto page = m_settingsPage;
         if (page != SettingsPage::Statistics && page != SettingsPage::Formatting && page != SettingsPage::Reminders) return;
-        Config::Update([&](ConfigData& c) {
-            if (page == SettingsPage::Statistics) {
-                c.reset_session_on_close = defaults.reset_session_on_close;
-                c.show_session_recap_on_close = defaults.show_session_recap_on_close;
-                c.show_session_record = defaults.show_session_record;
-                c.show_session_goals = defaults.show_session_goals;
-                c.show_session_saves = defaults.show_session_saves;
-                c.show_session_demos = defaults.show_session_demos;
-                c.show_session_boost = defaults.show_session_boost;
-                c.show_session_assists = defaults.show_session_assists;
-                c.show_session_goal_participation = defaults.show_session_goal_participation;
-                c.show_session_mmr_change = defaults.show_session_mmr_change;
-                c.use_rank_icons = defaults.use_rank_icons;
-                c.show_account_wins_overlay = defaults.show_account_wins_overlay;
-                for (const auto& mode : PlaylistMetadata::kRatingModes) {
-                    if (*mode.lobbySetting) c.LobbyRankColumn(mode.category) = defaults.LobbyRankColumn(mode.category);
+        const auto copyPage = [this, page](const ConfigData& defaults) {
+            Config::Update([&](ConfigData& c) {
+                if (page == SettingsPage::Statistics) {
+                    c.reset_session_on_close = defaults.reset_session_on_close;
+                    c.show_session_recap_on_close = defaults.show_session_recap_on_close;
+                    c.show_session_record = defaults.show_session_record;
+                    c.show_session_goals = defaults.show_session_goals;
+                    c.show_session_saves = defaults.show_session_saves;
+                    c.show_session_demos = defaults.show_session_demos;
+                    c.show_session_boost = defaults.show_session_boost;
+                    c.show_session_assists = defaults.show_session_assists;
+                    c.show_session_goal_participation = defaults.show_session_goal_participation;
+                    c.show_session_mmr_change = defaults.show_session_mmr_change;
+                    c.use_rank_icons = defaults.use_rank_icons;
+                    c.show_account_wins_overlay = defaults.show_account_wins_overlay;
+                    for (const auto& mode : PlaylistMetadata::kRatingModes) {
+                        if (*mode.lobbySetting) c.LobbyRankColumn(mode.category) = defaults.LobbyRankColumn(mode.category);
+                    }
+                    c.previous_games_limit = defaults.previous_games_limit;
+                    c.show_longest_loss_streak = defaults.show_longest_loss_streak;
+                    c.show_gamemode_record_1v1 = defaults.show_gamemode_record_1v1;
+                    c.show_gamemode_record_2v2 = defaults.show_gamemode_record_2v2;
+                    c.show_gamemode_record_3v3 = defaults.show_gamemode_record_3v3;
+                    c.gamemode_breakdown_scope = defaults.gamemode_breakdown_scope;
+                } else if (page == SettingsPage::Formatting) {
+                    c.imperial_units = defaults.imperial_units;
+                    c.crossbar_display_mode = defaults.crossbar_display_mode;
+                    c.use_roman_numerals = defaults.use_roman_numerals;
+                } else {
+                    c.tournament_region = defaults.tournament_region;
+                    c.tournament_reminder_minutes = defaults.tournament_reminder_minutes;
+                    c.tournament_reminder_standard_only = defaults.tournament_reminder_standard_only;
+                    c.tournament_sound_cue = defaults.tournament_sound_cue;
+                    c.show_season_countdown = defaults.show_season_countdown;
+                    c.season_reminder_days = defaults.season_reminder_days;
+                    c.season_reward_reminders = defaults.season_reward_reminders;
+                    c.show_season_recap = defaults.show_season_recap;
+                    c.group_history_by_season = defaults.group_history_by_season;
                 }
-                c.previous_games_limit = defaults.previous_games_limit;
-                c.show_longest_loss_streak = defaults.show_longest_loss_streak;
-                c.show_gamemode_record_1v1 = defaults.show_gamemode_record_1v1;
-                c.show_gamemode_record_2v2 = defaults.show_gamemode_record_2v2;
-                c.show_gamemode_record_3v3 = defaults.show_gamemode_record_3v3;
-                c.gamemode_breakdown_scope = defaults.gamemode_breakdown_scope;
-            } else if (page == SettingsPage::Formatting) {
-                c.imperial_units = defaults.imperial_units;
-                c.crossbar_display_mode = defaults.crossbar_display_mode;
-                c.use_roman_numerals = defaults.use_roman_numerals;
-            } else {
-                c.tournament_region = defaults.tournament_region;
-                c.tournament_reminder_minutes = defaults.tournament_reminder_minutes;
-                c.tournament_reminder_standard_only = defaults.tournament_reminder_standard_only;
-                c.tournament_sound_cue = defaults.tournament_sound_cue;
-                c.show_season_countdown = defaults.show_season_countdown;
-                c.season_reminder_days = defaults.season_reminder_days;
-                c.season_reward_reminders = defaults.season_reward_reminders;
-                c.show_season_recap = defaults.show_season_recap;
-                c.group_history_by_season = defaults.group_history_by_season;
-            }
-        });
-        if (page == SettingsPage::Reminders && m_tournamentService) m_tournamentService->RequestRefresh();
-        m_config = Config::Read();
-        RebuildVisibleUi(true, true);
-        ControlMotion::ResetControls(Root("settings-root"));
-        ShowToast("Restored this page's default settings.");
+            });
+            if (page == SettingsPage::Reminders && m_tournamentService) m_tournamentService->RequestRefresh();
+            m_config = Config::Read();
+            RebuildVisibleUi(true, true);
+            ControlMotion::ResetControls(Root("settings-root"));
+        };
+        auto previous = std::make_shared<const ConfigData>(m_config);
+        copyPage(ConfigData{});
+        ShowUndoToast("Restored this page's default settings.", [copyPage, previous] { copyPage(*previous); });
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
         RebuildSettings();
@@ -486,11 +493,20 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
         RebuildVisibleUi();
     } else if (action == "reset-dashboard") {
+        auto undo = [this, layout = m_config.dashboard_layout, hideNames = m_config.streaming_hide_names] {
+            Config::Update([&](ConfigData& c) {
+                c.dashboard_layout = layout;
+                c.streaming_hide_names = hideNames;
+            });
+            m_config = Config::Read();
+            RebuildDashboard();
+            if (m_state->ui.showMenu) RebuildSettings();
+        };
         Config::Update([this](ConfigData& c) { LayoutPresets::Reset(c, true, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale); });
         m_config = Config::Read();
         RebuildDashboard();
-        RebuildSettings();
-        ShowToast("Dashboard layout reset.");
+        if (m_state->ui.showMenu) RebuildSettings();
+        ShowUndoToast("Dashboard layout reset.", std::move(undo));
     } else if (action == "overlay-toggle-toolbox") {
         Config::Update([](ConfigData& c) { c.overlay_layout.toolboxOpen = !c.overlay_layout.toolboxOpen; }, true);
         m_config = Config::Read();
@@ -500,17 +516,37 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         m_config = Config::Read();
         RebuildOverlay();
     } else if (action == "reset-overlay") {
+        auto undo = [this, layout = m_config.overlay_layout, hideNames = m_config.streaming_hide_names] {
+            Config::Update([&](ConfigData& c) {
+                c.overlay_layout = layout;
+                c.streaming_hide_names = hideNames;
+            });
+            m_config = Config::Read();
+            RebuildOverlay();
+            if (m_state->ui.showMenu) RebuildSettings();
+        };
         Config::Update([this](ConfigData& c) { LayoutPresets::Reset(c, false, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale); });
         m_config = Config::Read();
         RebuildOverlay();
-        RebuildSettings();
-        ShowToast("Overlay layout reset.");
+        if (m_state->ui.showMenu) RebuildSettings();
+        ShowUndoToast("Overlay layout reset.", std::move(undo));
     } else if (action == "reset-fonts") {
+        const auto refresh = [this] {
+            m_config = Config::Read();
+            UpdateThemeProperties();
+            RebuildSettings();
+        };
+        auto undo = [refresh, ui = m_config.font_ui, mono = m_config.font_mono, display = m_config.font_display] {
+            Config::Update([&](ConfigData& c) {
+                c.font_ui = ui;
+                c.font_mono = mono;
+                c.font_display = display;
+            });
+            refresh();
+        };
         Config::Update([](ConfigData& c) { c.ResetFonts(); });
-        m_config = Config::Read();
-        UpdateThemeProperties();
-        RebuildSettings();
-        ShowToast("Fonts reset to default.");
+        refresh();
+        ShowUndoToast("Fonts reset to default.", std::move(undo));
     } else if (action == "graph-pan-older") {
         PanGraph(-1);
     } else if (action == "graph-pan-newer") {
@@ -688,7 +724,11 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
         m_config = Config::Read();
         RebuildSettings();
-    } else if (action == "streaming-rotate-key") {
+    } else if (action == "streaming-rotate-key" || action == "cancel-rotate-key") {
+        m_confirmRotateKey = action == "streaming-rotate-key";
+        RebuildSettings();
+    } else if (action == "confirm-rotate-key") {
+        m_confirmRotateKey = false;
         const auto token = Streaming::GenerateToken();
         if (token.empty()) {
             ShowToast("Couldn't generate a streaming key.", Toast::Error);

@@ -10,6 +10,29 @@ namespace {
     }
 }
 
+TEST_F(RmlUiControllerStateTest, ResettingTheDashboardCanBeUndone) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = DashboardConfig();
+    Config::Update([](ConfigData& c) { c.dashboard_layout.leftColumnWeight = 0.7f; });
+    config = Config::Read();
+    RmlUiController controller(std::make_shared<UiState>(), nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    controller.Update(config);
+    const auto press = [&](const char* action) {
+        auto button = Document(controller)->CreateElement("button");
+        button->SetAttribute("data-action", action);
+        Click(controller, button.get());
+    };
+    press("reset-dashboard");
+    EXPECT_NE(Config::Read().dashboard_layout.leftColumnWeight, 0.7f);
+    EXPECT_FALSE(SettingsRoot(controller)->HasChildNodes()) << "a reset must not open Settings";
+    auto* undo = ToastRoot(controller)->QuerySelector(".toast-undo");
+    ASSERT_NE(undo, nullptr);
+    undo->Click();
+    EXPECT_FLOAT_EQ(Config::Read().dashboard_layout.leftColumnWeight, 0.7f);
+}
+
 TEST_F(RmlUiControllerStateTest, FailedRankLookupIsNotShownAsUnranked) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
@@ -29,4 +52,26 @@ TEST_F(RmlUiControllerStateTest, FailedRankLookupIsNotShownAsUnranked) {
     const auto html = DashboardRoot(controller)->GetInnerRML();
     EXPECT_NE(html.find("Couldn't load rank"), std::string::npos);
     EXPECT_NE(html.find("Unranked"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, ReplacingTheSourceKeyAsksFirst) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) { c.streaming_token = "original"; });
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    controller.Update(Config::Read());
+    const auto press = [&](const char* action) {
+        auto button = Document(controller)->CreateElement("button");
+        button->SetAttribute("data-action", action);
+        Click(controller, button.get());
+    };
+    press("streaming-rotate-key");
+    EXPECT_EQ(Config::Read().streaming_token, "original");
+    ASSERT_NE(SettingsRoot(controller)->QuerySelector("[data-action='confirm-rotate-key']"), nullptr);
+    press("confirm-rotate-key");
+    EXPECT_NE(Config::Read().streaming_token, "original");
+    EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-action='confirm-rotate-key']"), nullptr);
 }
