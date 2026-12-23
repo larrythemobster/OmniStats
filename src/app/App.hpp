@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <thread>
 
 class UiState;
@@ -39,6 +40,7 @@ class App {
   private:
     friend class ConsentStartupTest;
 
+    bool OfferBackup(const std::string& dbPath, const std::string& account);
     void StartConsentedServices(const std::shared_ptr<UiStatus>& status);
     void StartConsentedServicesAsync();
 

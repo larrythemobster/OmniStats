@@ -108,6 +108,7 @@ class DatabaseManager {
         return m_unsavedMatchCount.load(std::memory_order_relaxed);
     }
     void AsyncRetryUnsavedMatches();
+    void AsyncBackUpIfDue();
     // Runs on the database queue after any match saves already queued.
     void AsyncAfterQueuedSaves(std::function<void()> job);
     bool ApplyRatingSpan(std::span<const MatchRatingWrite> span);

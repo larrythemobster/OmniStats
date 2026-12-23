@@ -727,6 +727,11 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "streaming-rotate-key" || action == "cancel-rotate-key") {
         m_confirmRotateKey = action == "streaming-rotate-key";
         RebuildSettings();
+    } else if (action == "restore-backup" || action == "cancel-restore-backup") {
+        m_confirmRestore = action == "restore-backup" ? Attribute(target, "data-file") : std::string{};
+        RebuildSettings();
+    } else if (action == "confirm-restore-backup") {
+        RestoreBackup();
     } else if (action == "confirm-rotate-key") {
         m_confirmRotateKey = false;
         const auto token = Streaming::GenerateToken();

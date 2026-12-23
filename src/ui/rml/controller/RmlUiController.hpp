@@ -350,6 +350,7 @@ class RmlUiController final : public Rml::EventListener {
     bool UndoToast(Rml::Element* button = nullptr);
     void ShowStartupNotices();
     void WatchUnsavedMatches();
+    void RestoreBackup();
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);
@@ -567,6 +568,8 @@ class RmlUiController final : public Rml::EventListener {
     bool m_confirmReplayUploads = false;
     bool m_confirmDeleteHistory = false;
     bool m_confirmRotateKey = false;
+    // file name of the backup waiting for confirmation
+    std::string m_confirmRestore;
     int m_unsavedMatches = 0;
     int64_t m_nextUnsavedRetryMs = 0;
     int64_t m_unsavedRetryDelayMs = 0;

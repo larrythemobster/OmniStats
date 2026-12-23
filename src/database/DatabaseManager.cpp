@@ -1,5 +1,6 @@
 #include "DatabaseManager.hpp"
 #include "DatabaseDetail.hpp"
+#include "database/AutoBackup.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/MatchRepository.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
@@ -323,6 +324,17 @@ void DatabaseManager::AsyncRetryUnsavedMatches() {
     (void)m_jobQueue.Enqueue([this] { RetryUnsavedMatches(); }, DbJobPriority::Critical);
 }
 
+void DatabaseManager::AsyncBackUpIfDue() {
+    if (DatabaseDetail::IsInMemoryDbPath(m_dbPath)) return;
+    (void)m_jobQueue.Enqueue([path = m_dbPath] {
+        try {
+            if (database::AutoBackup::RunIfDue(path)) std::cout << "[Database] Saved the weekly backup.\n";
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Weekly backup failed: " << e.what() << "\n";
+        }
+    });
+}
+
 void DatabaseManager::AsyncAfterQueuedSaves(std::function<void()> job) {
     (void)m_jobQueue.Enqueue(std::move(job), DbJobPriority::Normal);
 }
@@ -549,6 +561,7 @@ bool DatabaseManager::DeleteHistoryOnWriter(std::string& error) {
     error.clear();
     m_unsavedMatches.clear();
     m_unsavedMatchCount.store(0, std::memory_order_relaxed);
+    if (!DatabaseDetail::IsInMemoryDbPath(m_dbPath)) database::AutoBackup::DeleteAll(m_dbPath);
     m_historyOverlay.Clear();
     m_sessionIdByGeneration.clear();
     m_accountStats.DiscardAndRefresh();

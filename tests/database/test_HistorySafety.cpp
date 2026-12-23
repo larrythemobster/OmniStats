@@ -1,9 +1,15 @@
 #include "../TestWait.hpp"
+#include "TempDirectory.hpp"
+#include "database/AutoBackup.hpp"
 #include "database/DatabaseManager.hpp"
 #include "database/sqlite/Connection.hpp"
 #include "database/sqlite/Statement.hpp"
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <fstream>
+
+namespace AutoBackup = database::AutoBackup;
 
 namespace {
     constexpr const char* kSelf = "Steam|self";
@@ -30,6 +36,12 @@ namespace {
         database::sqlite::Statement query(connection, sql);
         return query.Step() ? query.Get<int>(0) : -1;
     }
+
+    int Matches(const std::string& path) {
+        DatabaseManager db;
+        EXPECT_TRUE(db.Initialize(path)) << db.InitializationError();
+        return Count(db, "SELECT COUNT(*) FROM Matches;");
+    }
 }
 
 TEST(HistorySafety, FailedMatchSaveIsKeptAndRetried) {
@@ -45,4 +57,78 @@ TEST(HistorySafety, FailedMatchSaveIsKeptAndRetried) {
     db.AsyncAfterQueuedSaves([&] { db.AsyncRetryUnsavedMatches(); });
     ASSERT_TRUE(WaitForTestCondition([&] { return db.UnsavedMatchCount() == 0; }));
     EXPECT_EQ(Count(db, "SELECT COUNT(*) FROM Matches;"), 2);
+}
+
+TEST(HistorySafety, WeeklyBackupRunsOnceAndRestoreCanBeUndone) {
+    TempDirectory temp;
+    const auto path = (temp.path / "omnistats.db").string();
+    {
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(path));
+        EXPECT_FALSE(AutoBackup::RunIfDue(path)) << "nothing to back up yet";
+        db.SaveMatch(Match("one", true, 1'700'000'000));
+        ASSERT_TRUE(AutoBackup::RunIfDue(path));
+        EXPECT_FALSE(AutoBackup::RunIfDue(path)) << "the last one is less than a week old";
+        db.SaveMatch(Match("two", true, 1'700'000'600));
+    }
+    auto backups = AutoBackup::List(path);
+    ASSERT_EQ(backups.size(), 1u);
+    ASSERT_TRUE(AutoBackup::RequestRestore(path, backups.front().name));
+    auto restored = AutoBackup::ApplyRequestedRestore(path);
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(restored->ok) << restored->error;
+    EXPECT_FALSE(AutoBackup::ApplyRequestedRestore(path)) << "a restore runs once";
+    EXPECT_EQ(Matches(path), 1);
+
+    backups = AutoBackup::List(path);
+    const auto replaced = std::ranges::find(backups, true, &AutoBackup::Entry::replaced);
+    ASSERT_NE(replaced, backups.end());
+    const auto back = AutoBackup::Restore(path, replaced->name);
+    ASSERT_TRUE(back.ok) << back.error;
+    EXPECT_EQ(Matches(path), 2);
+}
+
+TEST(HistorySafety, BackupReplacesADamagedDatabaseButABadBackupDoesNot) {
+    TempDirectory temp;
+    const auto path = (temp.path / "omnistats.db").string();
+    {
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(path));
+        db.SaveMatch(Match("one", true, 1'700'000'000));
+        ASSERT_TRUE(AutoBackup::RunIfDue(path));
+    }
+    const auto good = AutoBackup::List(path).front().name;
+    std::ofstream(temp.path / "backups" / "omnistats-bad.db") << "not a database";
+    EXPECT_FALSE(AutoBackup::Restore(path, "omnistats-bad.db").ok);
+    EXPECT_EQ(Matches(path), 1);
+
+    std::ofstream(path, std::ios::trunc) << "not a database either, but long enough to be read as a header";
+    {
+        DatabaseManager db;
+        ASSERT_FALSE(db.Initialize(path));
+    }
+    const auto restored = AutoBackup::Restore(path, good);
+    ASSERT_TRUE(restored.ok) << restored.error;
+    EXPECT_EQ(Matches(path), 1);
+}
+
+TEST(HistorySafety, OldBackupsArePrunedAndDeletingHistoryRemovesThemAll) {
+    TempDirectory temp;
+    const auto path = (temp.path / "omnistats.db").string();
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(path));
+    db.SaveMatch(Match("one", true, 1'700'000'000));
+    std::filesystem::create_directory(temp.path / "backups");
+    for (int i = 1; i <= 6; ++i) {
+        const auto file = temp.path / "backups" / ("omnistats-old" + std::to_string(i) + ".db");
+        std::ofstream(file) << "old";
+        std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * 8 * i));
+    }
+    ASSERT_TRUE(AutoBackup::RunIfDue(path));
+    const auto kept = AutoBackup::List(path);
+    ASSERT_EQ(kept.size(), 4u);
+    EXPECT_EQ(kept.back().name, "omnistats-old3.db");
+    std::string error;
+    ASSERT_TRUE(db.DeleteLocalMatchHistory(error)) << error;
+    EXPECT_TRUE(AutoBackup::List(path).empty());
 }

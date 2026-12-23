@@ -14,6 +14,7 @@
 #include "utils/Storage.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "core/config/StatsApiIni.hpp"
+#include "database/AutoBackup.hpp"
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
@@ -363,9 +364,10 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         auto* prompt = Root("prompt-root");
         const bool blocked = (prompt && prompt->GetFirstChild() && prompt->IsVisible(true)) ||
                              std::ranges::any_of(ModalDocuments(), &ModalDocument::IsVisible);
-        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey)) {
+        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey || !m_confirmRestore.empty())) {
             if (wParam == VK_ESCAPE) {
                 m_confirmReplayUploads = m_confirmDeleteHistory = m_confirmRotateKey = false;
+                m_confirmRestore.clear();
                 RebuildSettings();
                 return true;
             }
@@ -642,6 +644,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_confirmReplayUploads = false;
         m_confirmDeleteHistory = false;
         m_confirmRotateKey = false;
+        m_confirmRestore.clear();
         m_themeEditor.m_editColorKey.clear();
     } else {
         UpdateInputCapture();
@@ -1052,6 +1055,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     HashAppend(settingsHash, (m_tournamentService && m_tournamentService->Snapshot()) ? m_tournamentService->Snapshot()->version : 0);
     HashAppend(settingsHash, static_cast<uint64_t>(m_confirmDeleteHistory));
     HashAppend(settingsHash, static_cast<uint64_t>(m_confirmRotateKey));
+    HashAppend(settingsHash, m_confirmRestore);
     HashAppend(settingsHash, m_themeEditor.m_editColorKey);
     HashAppend(settingsHash, static_cast<uint64_t>(m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty()));
     HashAppend(settingsHash, m_statsApiPathError);
@@ -1595,6 +1599,24 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
     SnapshotState();
     RebuildSettings();
     RebuildVisibleUi(true);
+}
+
+void RmlUiController::RestoreBackup() {
+    const auto name = std::exchange(m_confirmRestore, {});
+    if (!database::AutoBackup::RequestRestore(Storage::GetDataDirectory() + Storage::APP_NAME + ".db", name)) {
+        ShowToast("Couldn't start the restore. Check that the OmniStats data folder is writable.", Toast::Error);
+        RebuildSettings();
+        return;
+    }
+    RebuildSettings();
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    const std::wstring args = L"--wait-for-exit " + std::to_wstring(GetCurrentProcessId());
+    if (!m_hwnd || reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path, args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
+        ShowToast("Restart OmniStats to finish restoring the backup.", Toast::Info);
+        return;
+    }
+    PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
 }
 
 void RmlUiController::DeleteLocalHistory() {

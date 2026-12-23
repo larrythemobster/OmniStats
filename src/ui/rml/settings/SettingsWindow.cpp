@@ -381,10 +381,13 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         out << "<div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-replay-upload", "Enable uploads", "primary") << Button("cancel-replay-upload", "Cancel", "ghost") << "</div></div></div>";
     }
     if (m_confirmDeleteHistory) {
-        out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title loss'>Delete local history and saved identity?</div><div class='setting-help'>This removes local match history and your selected account identity. Settings, service tokens, and tracked accounts in Accounts are kept. This cannot be undone.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-delete-history", "Delete", "danger") << Button("cancel-delete-history", "Cancel", "ghost") << "</div></div></div>";
+        out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title loss'>Delete local history and saved identity?</div><div class='setting-help'>This removes local match history and your selected account identity, including weekly backups. Settings, service tokens, and tracked accounts in Accounts are kept. This cannot be undone.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-delete-history", "Delete", "danger") << Button("cancel-delete-history", "Cancel", "ghost") << "</div></div></div>";
     }
     if (m_confirmRotateKey) {
         out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title'>Replace your source key?</div><div class='setting-help'>Every browser source you already added to OBS stops working until you copy its new URL. Do this if someone else has seen one of your URLs.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-rotate-key", "Replace key", "danger") << Button("cancel-rotate-key", "Cancel", "ghost") << "</div></div></div>";
+    }
+    if (!m_confirmRestore.empty()) {
+        out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title'>Restore this backup?</div><div class='setting-help'>Your match history, notes and tracked accounts go back to how they were in the backup. Settings don't change. Your current history is saved as another backup first, so you can switch back.</div><div class='setting-help' style='margin-top:8dp'>OmniStats restarts to finish.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-restore-backup", "Restore and restart", "primary") << Button("cancel-restore-backup", "Cancel", "ghost") << "</div></div></div>";
     }
     const bool opening = !m_lastShowMenu && root->IsClassSet("window-entering");
     const bool navigating = fullMotion && pageChanged && !opening;

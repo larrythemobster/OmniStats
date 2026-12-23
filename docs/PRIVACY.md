@@ -34,6 +34,7 @@ All match and user data is stored locally in `%APPDATA%\omnistats\omnistats.db` 
 - **Player notes:** Private scouting notes keyed by normalized platform account identity.
 - **Tracked accounts:** Curated list of local and alt accounts with nicknames, cached playlist ranks and available season reward progress.
 - **Season dates:** Cached season boundaries and their source for offline history.
+- **Weekly backups:** Up to four copies of the database in `%APPDATA%\omnistats\backups`, plus the history replaced by your last two restores. Turn them off in Settings > Data & privacy. Deleting your history deletes them too.
 - **Replay queue:** Local replay paths, upload status, and Ballchasing URLs.
 - **Configuration:** Stored in `config.json`. Account signing keys and tokens are encrypted using Windows DPAPI (`CryptProtectData`).
 

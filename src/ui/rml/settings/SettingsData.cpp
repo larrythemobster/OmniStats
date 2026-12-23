@@ -1,11 +1,16 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
+#include "database/AutoBackup.hpp"
 #include "database/DatabaseManager.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
+#include <ctime>
+#include <format>
 #include <sstream>
 #include <string>
+
+#include "utils/Storage.hpp"
 
 using namespace RmlUiDetail;
 
@@ -35,8 +40,22 @@ std::string SettingsPages::RenderData(const ConfigData& config, const DetailedSt
         << ActionRow("Merge another database", "Import matches from a backup or another PC's omnistats.db. OmniStats skips duplicates.",
                      Button("merge-database", "Choose database...", "ghost", busy))
         << SectionEnd();
+    out << SectionStart("Weekly backups")
+        << ToggleControl("auto_backups", "Back up match history every week", "Kept on this PC. OmniStats keeps the last four.", config.auto_backups);
+    const auto backups = database::AutoBackup::List(Storage::GetDataDirectory() + Storage::APP_NAME + ".db");
+    if (backups.empty()) out << "<div class='setting-help section-help'>No backups yet. OmniStats checks for one each time it starts.</div>";
+    for (const auto& backup : backups) {
+        const auto when = static_cast<std::time_t>(backup.createdAtUnix);
+        std::tm local{};
+        localtime_s(&local, &when);
+        char date[64]{};
+        std::strftime(date, sizeof(date), "%d %b %Y, %H:%M", &local);
+        out << ActionRow(date, std::format("{}{:.1f} MB", backup.replaced ? "Saved before a restore, " : "", static_cast<double>(backup.bytes) / 1048576.0),
+                         "<button class='ghost' data-action='restore-backup' data-file='" + Escape(backup.name) + "'" + (busy ? " disabled='disabled'" : "") + ">Restore...</button>");
+    }
+    out << SectionEnd();
     out << SectionStart("Delete history on this PC")
-        << "<div class='setting-help section-help'>Permanently removes match history and your saved account identity. Keeps settings, service tokens and tracked accounts.</div>"
+        << "<div class='setting-help section-help'>Permanently removes match history, weekly backups and your saved account identity. Keeps settings, service tokens and tracked accounts.</div>"
         << Button("delete-history", "Review deletion...", "danger", busy)
         << SectionEnd();
     return out.str();

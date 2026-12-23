@@ -145,6 +145,8 @@ CONFIG_FIELD(bool, show_rank_progress, true, Structure)
 CONFIG_FIELD(bool, show_previous_games_summary, true, Structure)
 CONFIG_FIELD(int, previous_games_limit, 10, Control, {10, 50, true})
 
+CONFIG_FIELD(bool, auto_backups, true, Control)
+
 CONFIG_FIELD(bool, show_tournaments, true, Structure)
 CONFIG_FIELD(std::string, tournament_region, "auto", ControlAndStructure, {}, IsValidTournamentRegion)
 CONFIG_FIELD(int, tournament_reminder_minutes, 5, ControlAndStructure, {0, 15, false})

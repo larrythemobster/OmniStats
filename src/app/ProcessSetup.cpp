@@ -135,6 +135,11 @@ namespace AppShell {
     bool ProcessSetup::HandleCommandLine(int argc, char* argv[]) {
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
+            if (arg == "--wait-for-exit" && i + 1 < argc) {
+                const ScopedWinHandle previous(OpenProcess(SYNCHRONIZE, FALSE, std::strtoul(argv[++i], nullptr, 10)));
+                if (previous) WaitForSingleObject(previous.get(), 60'000);
+                continue;
+            }
             if (arg == "--apply-update") {
                 MessageBoxA(NULL,
                             "OmniStats is updating to a new major version, which requires re-running the installer.\n\n"
