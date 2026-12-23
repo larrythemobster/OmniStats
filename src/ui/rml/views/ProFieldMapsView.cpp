@@ -1,4 +1,5 @@
 #include "ui/rml/views/ProFieldMapsView.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,7 @@ namespace {
         ProTimeTable table{title, std::format("Wins · {}", wins ? wins->games : 0), std::format("Losses · {}", losses ? losses->games : 0)};
         table.rows.reserve(labels.size());
         for (size_t i = 0; i < labels.size(); ++i) {
-            if (labels[i]) table.rows.push_back({labels[i], wins ? Percent(wins->shares[i]) : "-", losses ? Percent(losses->shares[i]) : "-"});
+            if (labels[i]) table.rows.push_back({labels[i], wins ? Percent(wins->shares[i]) : DisplayText::kNoValue, losses ? Percent(losses->shares[i]) : DisplayText::kNoValue});
         }
         return table;
     }

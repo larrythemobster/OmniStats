@@ -1,4 +1,5 @@
 #include "ui/rml/views/PlayerNoteView.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <RmlUi/Core/Context.h>
 
@@ -378,7 +379,7 @@ void PlayerNoteView::SetScoutResult(const std::optional<PlayerScoutProfile>& pro
         m_encounterTotal = std::to_string(count);
         m_withRecord = std::to_string(r.winsWith) + "-" + std::to_string(r.lossesWith);
         m_againstRecord = std::to_string(r.winsAgainst) + "-" + std::to_string(r.lossesAgainst);
-        m_lastEncounter = r.lastSeenUnix > 0 ? FormatShortDate(r.lastSeenUnix) : "--";
+        m_lastEncounter = r.lastSeenUnix > 0 ? FormatShortDate(r.lastSeenUnix) : DisplayText::kNoValue;
         m_commonPlaylist = profile->mostFrequentPlaylist;
         for (const auto& match : profile->recent) {
             ScoutEncounterRow row;

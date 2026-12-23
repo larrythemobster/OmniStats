@@ -6,9 +6,9 @@ const titles={rank:"Current rank",mmr:"Session MMR",session:"Session statistics"
 const q=new URLSearchParams(location.search);
 const node=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=String(text);return n;};
 const append=(p,...children)=>{children.forEach(c=>p.append(c));return p;};
-const sign=n=>n==null?"—":n>0?"+"+n:String(n);
+const sign=n=>n==null?"–":n>0?"+"+n:String(n);
 const resultClass=n=>n>0?"win":n<0?"loss":"";
-const value=n=>n==null?"—":n;
+const value=n=>n==null?"–":n;
 function metric(label,v,cls){return append(node("div","metric"),node("span","label",label),node("span","value "+(cls||""),value(v)));}
 function metrics(...items){return items.length?append(node("div","metrics"),...items):empty("No metrics selected");}
 function icon(tier){const img=node("img");img.alt="";img.src=new URL("../images/Tiers/"+(Number.isInteger(tier)&&tier>=0&&tier<=23?tier:0)+".png",scriptUrl).href;return img;}
@@ -44,7 +44,7 @@ function lobbyRoster(players,options){
    const name=p.name||"Player";
    const headline=append(node("div","roster-headline"),node("strong","roster-name",name));
    if(p.platform&&options.hideNames!=="1")headline.append(node("span","roster-badge",p.platform));
-   const chips=append(node("div","roster-chips"),node("span","roster-chip mono",[(p.playlist||""),p.mmr==null?"—":p.mmr].filter(Boolean).join(" ")));
+   const chips=append(node("div","roster-chips"),node("span","roster-chip mono",[(p.playlist||""),p.mmr==null?"–":p.mmr].filter(Boolean).join(" ")));
    if(p.matches>0)chips.append(node("span","roster-chip",p.matches+" matches"));
    if(p.wins>=0)chips.append(node("span","roster-chip",p.wins+" wins"));
    const identity=append(node("div","roster-identity"),headline,chips);
@@ -68,9 +68,9 @@ function render(kind,d,options={}){
  case "session":w.append(metrics(...selectedFields([["wins","Wins",s.wins,"win"],["losses","Losses",s.losses,"loss"],["winrate","Win rate",s.winRate==null?null:s.winRate.toFixed(1)+"%"]],options)));break;
  case "history":if(!d.history?.length){w.append(empty("No recent matches"));break;}w.append(append(node("div","results"),...d.history.slice(0,20).map(g=>{const n=node("span","result "+(g.win?"win":"loss"),g.win?"W":"L");n.title=[g.playlist,g.score,(g.change==null?null:sign(g.change))].filter(Boolean).join(" · ");return n;})));break;
  case "graph":w.append(graph(d.graph?.points,d.graph?.baseline));break;
- case "match":if(!m.active){w.append(empty("Not in a match"));break;}w.append(append(node("div","score"),node("span","blue",m.blue),node("span","",m.clock||"—"),node("span","orange",m.orange)),metrics(...selectedFields([["goals","Goals",m.goals],["assists","Assists",m.assists],["saves","Saves",m.saves],["shots","Shots",m.shots]],options)));break;
+ case "match":if(!m.active){w.append(empty("Not in a match"));break;}w.append(append(node("div","score"),node("span","blue",m.blue),node("span","",m.clock||"–"),node("span","orange",m.orange)),metrics(...selectedFields([["goals","Goals",m.goals],["assists","Assists",m.assists],["saves","Saves",m.saves],["shots","Shots",m.shots]],options)));break;
  case "lobby":if(!d.lobby?.length){w.append(empty("Lobby unavailable"));break;}w.append(lobbyRoster(d.lobby,options));break;
- case "streak":w.append(metrics(metric("Current streak",s.streak==null?"—":s.streak===0?"0":Math.abs(s.streak)+(s.streak>0?" W":" L"),resultClass(s.streak))));break;
+ case "streak":w.append(metrics(metric("Current streak",s.streak==null?"–":s.streak===0?"0":Math.abs(s.streak)+(s.streak>0?" W":" L"),resultClass(s.streak))));break;
  default:w.append(empty("Unknown widget"));
  }
  if(d.brand)w.append(node("span","brand","omnistats.org"));

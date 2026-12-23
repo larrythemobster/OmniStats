@@ -5,6 +5,7 @@
 
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
+#include "ui/rml/controller/RmlUiHelpers.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,15 +53,17 @@ namespace {
         return def.share ? Percent(v) : std::format("{:.1f}", v);
     }
 
-    std::string Date(int64_t unix, const char* pattern) {
+    enum class DateZone { Utc,
+                          Local };
+
+    // Weekly and monthly periods start at 00:00 UTC. Moments the player lived through use local time.
+    std::string Date(int64_t unix, DateZone zone, const char* pattern = "%d %b %Y") {
         const std::time_t t = static_cast<std::time_t>(unix);
-        std::tm local{};
-        if (gmtime_s(&local, &t) != 0) return {};
+        std::tm parts{};
+        if ((zone == DateZone::Utc ? gmtime_s(&parts, &t) : localtime_s(&parts, &t)) != 0) return {};
         char buf[32]{};
-        std::strftime(buf, sizeof buf, pattern, &local);
-        std::string out = buf;
-        if (out.size() > 4 && out[4] == '0') out.erase(4, 1);
-        return out;
+        std::strftime(buf, sizeof buf, pattern, &parts);
+        return buf;
     }
 
     std::string WeekGap(int64_t earlier, int64_t later, bool metricOnly) {
@@ -95,7 +98,7 @@ namespace {
                 const auto& m = point.metrics;
                 auto& row = out.weeks.emplace_back();
                 if (i > first) row.gap = WeekGap(weeks[i - 1].startsAtUnix, point.startsAtUnix, false);
-                row.date = Date(point.startsAtUnix, "%b %d, %Y");
+                row.date = Date(point.startsAtUnix, DateZone::Utc);
                 row.games = point.matches;
                 total += point.matches;
                 if (m.winRate) {
@@ -241,7 +244,7 @@ namespace {
     ProCoachNote Practice(const ProEngine::PracticeCheck& c) {
         using T = ProEngine::PracticeTrend;
         ProCoachNote n{c.headline, c.detail, {}, c.practice};
-        if (c.givenAtUnix > 0) n.detail = std::format("Goal from {}. {}", Date(c.givenAtUnix, "%b %d"), c.detail);
+        if (c.givenAtUnix > 0) n.detail = std::format("Goal from {}. {}", Date(c.givenAtUnix, DateZone::Local, "%d %b"), c.detail);
         if (c.completedSessions > 0) {
             n.tone = c.sessionsWithinLimit == c.completedSessions ? 1 : c.sessionsWithinLimit == 0 ? -1
                                                                                                    : 0;
@@ -281,7 +284,7 @@ namespace {
             r.names += (i ? " + " : "") + p.teammates[i].name;
         const auto it = playlists.find(p.playlistId);
         r.playlist = it == playlists.end() ? "" : it->second;
-        r.record = std::format("{}W {}L", p.wins, p.losses);
+        r.record = RmlUiDetail::FormatRecord(p.wins, p.losses);
         if (p.together.winRate) r.rate = std::format("{:.0f}%", *p.together.winRate * 100);
         if (p.delta.winRate) {
             const float delta = *p.delta.winRate * 100;
@@ -306,7 +309,7 @@ namespace {
             }
         }
         r.samples = std::format("{} together, {} without", p.wins + p.losses, p.withoutGames);
-        if (p.lastPlayedUnix > 0) r.lastPlayed = "Last played " + Date(p.lastPlayedUnix, "%b %d, %Y");
+        if (p.lastPlayedUnix > 0) r.lastPlayed = "Last played " + Date(p.lastPlayedUnix, DateZone::Local);
         if (r.summary.empty()) r.summary = p.summary;
         r.playlistId = p.playlistId;
         for (const auto& mate : p.teammates)
@@ -363,7 +366,7 @@ namespace {
         rows.reserve(15);
         if (p.together.mmrChange || p.without.mmrChange) {
             const auto change = [](std::optional<float> value, int games) {
-                return value ? std::format("{} ({} game{})", SignedPartyValue(*value, 0), games, games == 1 ? "" : "s") : std::string("-");
+                return value ? std::format("{} ({} game{})", SignedPartyValue(*value, 0), games, games == 1 ? "" : "s") : std::string(DisplayText::kNoValue);
             };
             const int a = p.togetherSamples.changes, b = p.withoutSamples.changes;
             rows.push_back({"Measured MMR change", change(p.together.mmrChange, a), p.delta.winRate ? change(p.without.mmrChange, b) : ""});
@@ -384,7 +387,7 @@ namespace {
         auto add = [&](const char* label, std::optional<float> M::* field, bool share, int S::* count = nullptr, bool kickoffs = false) {
             const auto value = [&](const M& metrics, const S& samples, int games) {
                 const auto v = metrics.*field;
-                if (!v) return std::string("-");
+                if (!v) return std::string(DisplayText::kNoValue);
                 auto text = share ? std::format("{:.1f}%", *v * 100) : std::format("{:.2f}", *v);
                 if (count && samples.*count > 0 && (kickoffs || samples.*count < games))
                     text += std::format(" ({} {})", samples.*count, kickoffs ? "KO" : samples.*count == 1 ? "game"
@@ -407,12 +410,12 @@ namespace {
         add("Time on zero boost", &M::zeroBoostShare, true, &S::zeroBoost);
         add("Demos taken per game", &M::demosTaken, false, &S::demos);
         const auto record = [](int wins, int losses) {
-            return wins + losses ? std::format("{}W {}L", wins, losses) : std::string("-");
+            return wins + losses ? RmlUiDetail::FormatRecord(wins, losses) : std::string(DisplayText::kNoValue);
         };
         rows.push_back({"Overtime record", record(p.overtimeWins, p.overtimeLosses),
                         p.delta.winRate ? record(p.withoutOvertimeWins, p.withoutOvertimeLosses) : ""});
         const auto lead = [](int measured, int hits, int games, const char* when, const char* never) {
-            if (measured == 0) return std::string("-");
+            if (measured == 0) return std::string(DisplayText::kNoValue);
             if (games == 0) return std::format("{} ({} games)", never, measured);
             return std::format("{} of {} games {}", hits, games, when);
         };
@@ -430,7 +433,7 @@ namespace {
     }
 
     std::string PctOrDash(const std::optional<float>& v) {
-        return v ? Percent(*v) : "-";
+        return v ? Percent(*v) : DisplayText::kNoValue;
     }
 
     struct CompareDef {
@@ -1144,7 +1147,7 @@ void ProInsightsView::RebuildTrendRows(const ProEngine::PlaylistSeries* series) 
                     sample = std::format("{} {}{}", n, def.kickoff ? "kickoff" : "game", n == 1 ? "" : "s");
             }
             auto& row = out.emplace_back();
-            row.label = weekly ? Date(it->startsAtUnix, "%b %d, %Y") : std::format("Season {}", it->season);
+            row.label = weekly ? Date(it->startsAtUnix, DateZone::Utc) : std::format("Season {}", it->season);
             row.value = Format(def, *v);
             row.width = std::format("{:.0f}%", std::clamp(width, 0.0f, 1.0f) * 100.0f);
             row.games = std::move(sample);
@@ -1256,11 +1259,11 @@ void ProInsightsView::RebuildWrapped() {
     m_wrappedEmpty = w.locked ? "Refresh your Pro status in Settings > Accounts to see your full Wrapped." : w.emptyReason;
     if (!w.locked && w.emptyReason.empty()) {
         auto add = [&](const char* label, std::string value) {
-            if (!value.empty() && value != "-") m_wrappedStats.push_back({label, std::move(value)});
+            if (!value.empty() && value != DisplayText::kNoValue) m_wrappedStats.push_back({label, std::move(value)});
         };
         if (w.hours) add("Hours played", std::format("{:.1f}", *w.hours));
         add("Best win streak", std::to_string(w.bestWinStreak));
-        const auto total = [](std::optional<int> n) { return n ? std::to_string(*n) : "-"; };
+        const auto total = [](std::optional<int> n) { return n ? std::to_string(*n) : DisplayText::kNoValue; };
         if (w.goals || w.assists || w.saves)
             add("Goals / assists / saves", std::format("{} / {} / {}", total(w.goals), total(w.assists), total(w.saves)));
         if (w.fastestGoalKph) add("Fastest goal", DisplayText::Speed(*w.fastestGoalKph, m_imperialUnits));
@@ -1288,7 +1291,7 @@ void ProInsightsView::RebuildWrapped() {
             m_wrappedFindings.push_back(Row(f));
         for (const auto& m : w.months)
             if (m.metrics.winRate)
-                m_wrappedMonths.push_back({Date(m.startsAtUnix, "%b %Y"), Percent(*m.metrics.winRate), std::format("{:.0f}%", *m.metrics.winRate * 100.0f), std::format("{} games", m.matches), {}});
+                m_wrappedMonths.push_back({Date(m.startsAtUnix, DateZone::Utc, "%b %Y"), Percent(*m.metrics.winRate), std::format("{:.0f}%", *m.metrics.winRate * 100.0f), std::format("{} games", m.matches), {}});
         for (size_t i = 0; i < w.parties.duos.size() && i < 3; ++i)
             m_wrappedParties.push_back(Party(w.parties.duos[i], m_wrappedPlaylists));
     }

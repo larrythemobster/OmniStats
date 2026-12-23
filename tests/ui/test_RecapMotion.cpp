@@ -85,7 +85,7 @@ namespace {
         model.SetRecap(missing, true);
         model.SetRecapProgress(0.5);
         context->Update();
-        EXPECT_EQ(mmr->GetInnerRML(), "--");
+        EXPECT_EQ(mmr->GetInnerRML(), "–");
         context->ActivateTheme("motion", false);
         controller.Render();
         EXPECT_FALSE(mmr->IsVisible(true));

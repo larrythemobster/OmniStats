@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include <shobjidl.h>
 #include <commdlg.h>
@@ -127,13 +128,13 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
     const auto& snap = m_snap;
     const auto& stats = snap.live->sessionTotals;
     const int mmr = static_cast<int>(std::lround(stats.totalMmrChange));
-    const std::string mmrText = stats.rating && !stats.rating->ranked.value ? "--" : (mmr >= 0 ? "+" : "") + std::to_string(mmr) + (stats.rating && stats.rating->ranked.status == SessionRating::Status::Partial ? " (partial)" : "");
+    const std::string mmrText = stats.rating && !stats.rating->ranked.value ? DisplayText::kNoValue : (mmr >= 0 ? "+" : "") + std::to_string(mmr) + (stats.rating && stats.rating->ranked.status == SessionRating::Status::Partial ? " (partial)" : "");
     const float gp = stats.teamGoals > 0 ? 100.0f * static_cast<float>(stats.goalParticipations) / static_cast<float>(stats.teamGoals) : 0.0f;
 
     std::vector<std::pair<std::string, std::string>> summary = {
         {"Record", FormatRecord(stats.wins, stats.losses)},
         {"Goals", std::to_string(stats.goals)},
-        {"Goal participation", stats.teamGoals > 0 ? std::to_string(stats.goalParticipations) + " / " + std::to_string(stats.teamGoals) + " (" + FormatNumber(gp, 0) + "%)" : "--"},
+        {"Goal participation", stats.teamGoals > 0 ? std::to_string(stats.goalParticipations) + " / " + std::to_string(stats.teamGoals) + " (" + FormatNumber(gp, 0) + "%)" : DisplayText::kNoValue},
         {"MMR change", mmrText}};
     if (includeStreak) summary.push_back({"Net wins", std::to_string(stats.wins - stats.losses)});
 
@@ -145,11 +146,11 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         {"Crossbars", Format::PairCount(stats.crossbarsTotal, stats.crossbars)}};
 
     std::vector<std::pair<std::string, std::string>> fun = {
-        {"Max goal speed", Format::PairSpeed(stats.maxGoalSpeed, stats.maxGoalSpeedSelf, true, " kph", config.imperial_units)},
-        {"Last goal speed", Format::PairSpeed(snap.live->lastGoalSpeed, snap.live->lastGoalSpeedSelf, true, " kph", config.imperial_units)},
-        {"Max ball speed", Format::PairSpeed(stats.maxBallSpeed, stats.maxBallSpeedSelf, true, " kph", config.imperial_units)},
+        {"Max goal speed", Format::PairSpeed(stats.maxGoalSpeed, stats.maxGoalSpeedSelf, true, " km/h", config.imperial_units)},
+        {"Last goal speed", Format::PairSpeed(snap.live->lastGoalSpeed, snap.live->lastGoalSpeedSelf, true, " km/h", config.imperial_units)},
+        {"Max ball speed", Format::PairSpeed(stats.maxBallSpeed, stats.maxBallSpeedSelf, true, " km/h", config.imperial_units)},
         {"Hardest crossbar hit", config.crossbar_display_mode == "speed"
-                                     ? Format::PairSpeed(stats.maxImpactForce * 0.036f, stats.maxImpactForceSelf * 0.036f, true, " kph", config.imperial_units)
+                                     ? Format::PairSpeed(stats.maxImpactForce * 0.036f, stats.maxImpactForceSelf * 0.036f, true, " km/h", config.imperial_units)
                                      : Format::PairSpeed(stats.maxImpactForce, stats.maxImpactForceSelf, true, " UU/s", false)},
         {"Fastest goal", Format::PairFastest(stats.fastestGoalTime, stats.fastestGoalTimeSelf)}};
     if (stats.ownGoals > 0) fun.push_back({"Own goals", Format::PairCount(stats.ownGoals, stats.ownGoalsSelf)});

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "core/state/SessionTypes.hpp"
+#include "utils/DisplayText.hpp"
 
 namespace RmlUiDetail {
     inline constexpr char kLegacyRatingTooltip[] = "Recorded by older versions";
@@ -31,7 +32,7 @@ namespace RmlUiDetail {
                 if (postEstimated) cell.text = '~';
                 cell.text += std::to_string(*rating);
             } else {
-                cell.text = "--";
+                cell.text = DisplayText::kNoValue;
             }
             if (style == RatingCellStyle::Graph) cell.text += " MMR";
         }

@@ -109,7 +109,7 @@ namespace {
     }
 
     std::string FormatTimeRange(int64_t startedAtUnix, int64_t endedAtUnix) {
-        if (startedAtUnix <= 0 && endedAtUnix <= 0) return "-";
+        if (startedAtUnix <= 0 && endedAtUnix <= 0) return DisplayText::kNoValue;
         if (startedAtUnix <= 0 || startedAtUnix >= endedAtUnix) {
             return LocalTimeHm(endedAtUnix > 0 ? endedAtUnix : startedAtUnix);
         }
@@ -133,7 +133,7 @@ namespace {
         row.label = bucket.label;
         row.games = std::to_string(bucket.games) + (bucket.games == 1 ? " game" : " games");
         if (bucket.games < minimumGames) {
-            row.rate = "-";
+            row.rate = DisplayText::kNoValue;
             if (minimumGames > 1) row.interval = std::format("Need {} more", minimumGames - bucket.games);
             return row;
         }
@@ -440,9 +440,9 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
         const int rankedGames = season.wins + season.losses;
         m_seasonGames = std::to_string(rankedGames) + (rankedGames == 1 ? " ranked game" : " ranked games");
         m_seasonRate = Percent(static_cast<float>(season.winRate));
-        m_seasonMmr = season.totalMmrChange ? SignedNumber(*season.totalMmrChange) : "-";
+        m_seasonMmr = season.totalMmrChange ? SignedNumber(*season.totalMmrChange) : DisplayText::kNoValue;
         m_seasonMmrTooltip = season.totalMmrChange && season.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
-        m_seasonPeak = season.peakMmr > 0 ? std::to_string(season.peakMmr) : "-";
+        m_seasonPeak = season.peakMmr > 0 ? std::to_string(season.peakMmr) : DisplayText::kNoValue;
         m_seasonPeakRank = season.peakRank;
         m_seasonPeakColor = season.peakRank.empty() ? "" : CssColor(Format::RankColor(season.peakRank));
         for (const auto& [name, row] : season.playlists) {
@@ -451,7 +451,7 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
                                                              : name == "3v3"   ? "Standard"
                                                                                : name;
             m_seasonPlaylists.push_back({display, std::to_string(row.wins) + "-" + std::to_string(row.losses),
-                                         row.mmrChange ? SignedNumber(*row.mmrChange) : "-",
+                                         row.mmrChange ? SignedNumber(*row.mmrChange) : DisplayText::kNoValue,
                                          std::to_string(games ? row.wins * 100 / games : 0) + "%", games,
                                          row.mmrChange && row.ratingIncludesLegacy ? kLegacyRatingTooltip : ""});
         }
@@ -470,10 +470,10 @@ void InsightsView::SetSeason(const std::vector<SeasonSummary>& summaries,
             const int games = it->wins + it->losses;
             m_seasonPrevious.push_back({it->season.season, "Season " + std::to_string(it->season.season),
                                         ShortDate(it->season.startsAt) + " - " + ShortDate(it->season.endsAt),
-                                        std::to_string(games), games ? Percent(static_cast<float>(it->winRate)) : "-",
+                                        std::to_string(games), games ? Percent(static_cast<float>(it->winRate)) : DisplayText::kNoValue,
                                         it->peakMmr > 0 ? it->peakRank : "",
                                         it->peakMmr > 0 && !it->peakRank.empty() ? CssColor(Format::RankColor(it->peakRank)) : "",
-                                        it->peakMmr > 0 ? (it->peakRank.empty() ? "" : " · ") + std::to_string(it->peakMmr) : "-"});
+                                        it->peakMmr > 0 ? (it->peakRank.empty() ? "" : " · ") + std::to_string(it->peakMmr) : DisplayText::kNoValue});
         }
     }
     for (const char* name : {"wrapped_season", "season_viewing_past", "season_older", "season_newer", "season_history_filter", "season_available", "season_has_games", "season_reward_available", "season_reward_earned_available", "season_title", "season_dates", "season_start", "season_end",
@@ -562,13 +562,13 @@ std::vector<RecapModeRow> InsightsView::BuildRecapModes(const SessionRecap& reca
             const int gamesPlayed = games->second.wins + games->second.losses;
             if (gamesPlayed > 0) row.win_width = Percent(static_cast<float>(games->second.wins) / static_cast<float>(gamesPlayed));
         } else {
-            row.record = "-";
+            row.record = DisplayText::kNoValue;
         }
         if (auto it = recap.totals.mmrChangeByPlaylist.find(key); it != recap.totals.mmrChangeByPlaylist.end()) {
             row.mmr = PlaylistChange(recap.totals, key, it->second);
             row.tone = Tone(it->second);
         } else {
-            row.mmr = "-";
+            row.mmr = DisplayText::kNoValue;
         }
         rows.push_back(std::move(row));
     }
@@ -605,30 +605,30 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
 
     m_recapWins = std::to_string(totals.wins);
     m_recapLosses = std::to_string(totals.losses);
-    m_recapRate = games > 0 ? Percent(static_cast<float>(totals.wins) / static_cast<float>(games)) : "-";
+    m_recapRate = games > 0 ? Percent(static_cast<float>(totals.wins) / static_cast<float>(games)) : DisplayText::kNoValue;
     m_recapGames = std::to_string(games) + (games == 1 ? " game" : " games");
     if (recap.gamemodes.size() == 1 && recap.gamemodes.contains("casual")) {
         m_recapMmrLabel = "Casual MMR change";
         const auto change = totals.mmrChangeByPlaylist.find("casual");
         const bool known = change != totals.mmrChangeByPlaylist.end();
-        m_recapMmr = known ? PlaylistChange(totals, "casual", change->second) : "--";
+        m_recapMmr = known ? PlaylistChange(totals, "casual", change->second) : DisplayText::kNoValue;
         m_recapNet = known ? change->second : 0;
     } else {
-        m_recapMmr = unknownMmr ? Rml::String("--") : Rml::String(SignedNumber(mmr));
+        m_recapMmr = unknownMmr ? Rml::String(DisplayText::kNoValue) : Rml::String(SignedNumber(mmr));
         m_recapMmrLabel = recap.gamemodes.size() > 1 ? "Ranked MMR change" : "MMR change";
         if (const auto coverage = MmrCoverage(recap); !coverage.empty()) m_recapMmrLabel += " · " + coverage;
         m_recapNet = unknownMmr ? 0 : mmr;
     }
     m_recapMmrTone = Tone(m_recapNet);
-    m_recapMmrTooltip = m_recapMmr != "--" && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
+    m_recapMmrTooltip = m_recapMmr != DisplayText::kNoValue && recap.ratingIncludesLegacy ? kLegacyRatingTooltip : "";
     m_recapHasGames = games > 0;
     const auto stat = [&](const char* label, const char* field, int value) {
         const bool unknown = !recap.HasKnownOrdinary(field);
-        return RecapStatRow{label, unknown ? "—" : std::to_string(value), unknown};
+        return RecapStatRow{label, unknown ? DisplayText::kNoValue : std::to_string(value), unknown};
     };
     const bool participationUnknown = !recap.HasKnownOrdinary("teamGoals") || !recap.HasKnownOrdinary("goalParticipations");
-    const std::string participation = participationUnknown ? "—" : totals.teamGoals > 0 ? Percent(static_cast<float>(totals.goalParticipations) / static_cast<float>(totals.teamGoals))
-                                                                                        : "-";
+    const std::string participation = participationUnknown ? DisplayText::kNoValue : totals.teamGoals > 0 ? Percent(static_cast<float>(totals.goalParticipations) / static_cast<float>(totals.teamGoals))
+                                                                                                          : DisplayText::kNoValue;
     m_recapStats = {
         stat("Goals", "goals", totals.goals),
         stat("Assists", "assists", totals.assists),
@@ -781,7 +781,7 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
         lobbySection.subtitle += std::format(" Your MMR was an estimate in {} of {} games.", gap.estimatedGames, gap.games);
     lobbySection.tooltip = "Opponent MMR minus team MMR, using complete lobbies. Ratings may come from before or after the match.";
     if (gap.games == 0) {
-        lobbySection.rows.push_back({"Need MMR for both full teams", "-", "0 games"});
+        lobbySection.rows.push_back({"Need MMR for both full teams", DisplayText::kNoValue, "0 games"});
     } else {
         for (const auto& bucket : gap.buckets)
             lobbySection.rows.push_back(MakeTrendRow(bucket, gapOverall, Insights::kGapMinimumBucketGames));
@@ -1031,7 +1031,7 @@ void InsightsView::RebuildSessions(const SessionRecap* selection) {
         row.games = std::to_string(games) + (games == 1 ? " game" : " games");
         row.record = FormatRecord(s.totals.wins, s.totals.losses);
         const float rate = games > 0 ? static_cast<float>(s.totals.wins) / static_cast<float>(games) : 0.0f;
-        row.rate = games > 0 ? Percent(rate) : "-";
+        row.rate = games > 0 ? Percent(rate) : DisplayText::kNoValue;
         row.win_width = games > 0 ? row.rate : "0%";
         row.badge = badges[i].first;
         row.badge_kind = badges[i].second;
@@ -1043,7 +1043,7 @@ void InsightsView::RebuildSessions(const SessionRecap* selection) {
             if (s.ratingIncludesLegacy) row.mmr_tooltip = kLegacyRatingTooltip;
             row.mmr_tone = Tone(net);
         } else {
-            row.mmr = "--";
+            row.mmr = DisplayText::kNoValue;
             row.mmr_tone = 0;
         }
         if (s.HasKnownMmrChange() || s.totals.rating) {
@@ -1096,9 +1096,9 @@ void InsightsView::RebuildComparison() {
             const bool known = aKnown && bKnown;
             m_recapCompareRows.push_back({
                 label,
-                aKnown ? std::to_string(a) + suffix : "—",
-                bKnown ? std::to_string(b) + suffix : "—",
-                known ? SignedNumber(a - b) + suffix : "—",
+                aKnown ? std::to_string(a) + suffix : DisplayText::kNoValue,
+                bKnown ? std::to_string(b) + suffix : DisplayText::kNoValue,
+                known ? SignedNumber(a - b) + suffix : DisplayText::kNoValue,
                 known ? Tone(a - b) : 0,
                 !aKnown,
                 !bKnown,
@@ -1112,9 +1112,9 @@ void InsightsView::RebuildComparison() {
         const int mmrDelta = comparable ? cur.NetMmrChange() - prev.NetMmrChange() : 0;
         m_recapCompareRows.push_back({
             .label = "Net MMR",
-            .current_val = cur.HasKnownMmrChange() ? SignedNumber(cur.NetMmrChange()) : "--",
-            .previous_val = prev.HasKnownMmrChange() ? SignedNumber(prev.NetMmrChange()) : "--",
-            .delta = comparable ? SignedNumber(mmrDelta) : "--",
+            .current_val = cur.HasKnownMmrChange() ? SignedNumber(cur.NetMmrChange()) : DisplayText::kNoValue,
+            .previous_val = prev.HasKnownMmrChange() ? SignedNumber(prev.NetMmrChange()) : DisplayText::kNoValue,
+            .delta = comparable ? SignedNumber(mmrDelta) : DisplayText::kNoValue,
             .tone = Tone(mmrDelta),
             .current_coverage = MmrCoverage(cur),
             .previous_coverage = MmrCoverage(prev),
@@ -1212,7 +1212,7 @@ void InsightsView::RebuildPeople() {
         row.last_seen = FormatClock(person.lastSeenUnix);
         const int otherWins = teammates ? person.winsAgainst : person.winsWith;
         const int otherLosses = teammates ? person.lossesAgainst : person.lossesWith;
-        row.other_record = otherWins + otherLosses > 0 ? FormatRecord(otherWins, otherLosses) : "--";
+        row.other_record = otherWins + otherLosses > 0 ? FormatRecord(otherWins, otherLosses) : DisplayText::kNoValue;
         row.encounter = EncounterSummary(person);
         row.primary_id = person.primaryId;
         if (m_notesLoaded) {

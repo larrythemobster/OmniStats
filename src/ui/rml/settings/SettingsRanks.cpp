@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
 #include <commdlg.h>
@@ -66,10 +67,10 @@ std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRender
                 out << "<div style='color:" << CssColor(Format::RankColor(tier->second)) << "'>"
                     << Escape(Format::RankTier(tier->second, config.use_roman_numerals)) << "</div>";
             } else {
-                out << "<div>-</div>";
+                out << "<div>" << DisplayText::kNoValue << "</div>";
             }
-            out << "<div class='mono'>" << (mmr > 0 ? std::to_string(mmr) : "-") << "</div>"
-                << "<div class='mono'>" << (matches > 0 ? std::to_string(matches) : "-") << "</div></div>";
+            out << "<div class='mono'>" << (mmr > 0 ? std::to_string(mmr) : DisplayText::kNoValue) << "</div>"
+                << "<div class='mono'>" << (matches > 0 ? std::to_string(matches) : DisplayText::kNoValue) << "</div></div>";
         }
         out << "</div>";
     } else {

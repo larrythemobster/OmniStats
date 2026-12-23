@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include <shobjidl.h>
 #include <commdlg.h>
@@ -90,11 +91,11 @@ std::string RmlUiController::RenderMatchSummary() {
     if (s.boostPickedUp > 0) play.push_back({"Boost", Format::PairCount(s.boostPickedUp, s.boostPickedUpSelf)});
 
     std::vector<std::pair<std::string, std::string>> fun;
-    if (s.maxGoalSpeed > 0) fun.push_back({"Max goal speed", Format::PairSpeed(s.maxGoalSpeed, s.maxGoalSpeedSelf, true, " kph", config.imperial_units)});
-    if (s.maxBallSpeed > 0) fun.push_back({"Max ball speed", Format::PairSpeed(s.maxBallSpeed, s.maxBallSpeedSelf, true, " kph", config.imperial_units)});
+    if (s.maxGoalSpeed > 0) fun.push_back({"Max goal speed", Format::PairSpeed(s.maxGoalSpeed, s.maxGoalSpeedSelf, true, " km/h", config.imperial_units)});
+    if (s.maxBallSpeed > 0) fun.push_back({"Max ball speed", Format::PairSpeed(s.maxBallSpeed, s.maxBallSpeedSelf, true, " km/h", config.imperial_units)});
     if (s.maxImpactForce > 0) {
         fun.push_back({"Hardest crossbar hit", config.crossbar_display_mode == "speed"
-                                                   ? Format::PairSpeed(s.maxImpactForce * 0.036f, s.maxImpactForceSelf * 0.036f, true, " kph", config.imperial_units)
+                                                   ? Format::PairSpeed(s.maxImpactForce * 0.036f, s.maxImpactForceSelf * 0.036f, true, " km/h", config.imperial_units)
                                                    : Format::PairSpeed(s.maxImpactForce, s.maxImpactForceSelf, true, " UU/s", false)});
     }
     if (s.fastestGoalTime > 0) fun.push_back({"Fastest goal", Format::PairFastest(s.fastestGoalTime, s.fastestGoalTimeSelf)});

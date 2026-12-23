@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "ui/rml/widgets/TournamentWidget.hpp"
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -1201,11 +1202,13 @@ void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStruct
 }
 
 std::string RmlUiController::FormatDemoKd(int demos, int demoed) {
-    if (demoed <= 0) return demos > 0 ? FormatNumber(static_cast<float>(demos), 1) : "0.0";
+    if (demos <= 0 && demoed <= 0) return DisplayText::kNoValue;
+    if (demoed <= 0) return FormatNumber(static_cast<float>(demos), 1);
     return FormatNumber(static_cast<float>(demos) / static_cast<float>(demoed), 2);
 }
 
 const char* RmlUiController::DemoKdClass(int demos, int demoed) {
+    if (demos <= 0 && demoed <= 0) return "muted";
     const float ratio = demoed <= 0 ? (demos > 0 ? static_cast<float>(demos) : 0.0f)
                                     : (static_cast<float>(demos) / static_cast<float>(demoed));
     if (ratio > 1.0f) return "win";

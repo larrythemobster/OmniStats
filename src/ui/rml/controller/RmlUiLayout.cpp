@@ -393,17 +393,18 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
         const std::string widgetBinding = binding + ".widgets[" + std::to_string(i) + "]";
         out << "<div class='card-text-" << m_config.CardTextPercent(widget) << "' data-if='" << widgetBinding << ".visible'>";
         const bool standaloneTitle = widget == Id::SessionStats || widget == Id::StreaksStats || widget == Id::GamemodeBreakdown || widget == Id::LobbyRanks;
-        if (editMode ? enabledCount > 1 : standaloneTitle || (widget == Id::DemoTracker && enabledCount > 1)) {
-            out << "<div class='" << (editMode ? "row overlay-widget-title overlay-widget-handle" : "overlay-widget-title") << "'";
-            if (editMode) {
+        const bool handle = editMode && enabledCount > 1;
+        if (handle || standaloneTitle || (widget == Id::DemoTracker && enabledCount > 1)) {
+            out << "<div class='" << (handle ? "row overlay-widget-title overlay-widget-handle" : "overlay-widget-title") << "'";
+            if (handle) {
                 out << " data-action='overlay-widget-drag' data-container='" << Escape(container.id)
                     << "' data-widget='" << WidgetDomId(widget) << "'";
             }
-            if (editMode || !standaloneTitle) out << " data-if='" << binding << ".multiple'";
+            if (handle || !standaloneTitle) out << " data-if='" << binding << ".multiple'";
             out << " data-style-margin-top=\"" << widgetBinding << ".first ? '0dp' : '8dp'\">";
-            if (editMode) out << "<span class='grow'>";
+            if (handle) out << "<span class='grow'>";
             out << Escape(DashboardLayout::GetWidgetDisplayName(widget));
-            if (editMode) out << "</span><span class='undock-hint'>Undock</span>";
+            if (handle) out << "</span><span class='undock-hint'>Undock</span>";
             out << "</div>";
         }
         out << "<div class='live-widget' data-live-widget='" << WidgetDomId(widget)

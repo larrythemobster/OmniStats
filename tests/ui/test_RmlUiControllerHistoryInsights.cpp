@@ -90,12 +90,12 @@ TEST_F(RmlUiControllerStateTest, RecapBindsUnknownSeparatelyFromKnownZero) {
     insights->QuerySelectorAll(cells, ".recap-strip-cell");
     ASSERT_GE(cells.size(), 6u);
     ASSERT_NE(cells[0]->QuerySelector(".recap-strip-value"), nullptr);
-    EXPECT_EQ(cells[0]->QuerySelector(".recap-strip-value")->GetInnerRML(), "—");
+    EXPECT_EQ(cells[0]->QuerySelector(".recap-strip-value")->GetInnerRML(), "–");
     auto* tooltip = cells[0]->QuerySelector(".tooltip-bubble");
     ASSERT_NE(tooltip, nullptr);
     EXPECT_EQ(tooltip->GetInnerRML(), "Unknown: incomplete match data");
     EXPECT_EQ(cells[1]->QuerySelector(".recap-strip-value")->GetInnerRML(), "0");
-    EXPECT_EQ(cells[5]->QuerySelector(".recap-strip-value")->GetInnerRML(), "-");
+    EXPECT_EQ(cells[5]->QuerySelector(".recap-strip-value")->GetInnerRML(), "–");
 }
 
 TEST_F(RmlUiControllerStateTest, AutomaticSessionRecapExpiresWithoutDiscardingSavedRecap) {
@@ -650,7 +650,7 @@ TEST(InsightsSessionView, PartialChangeShowsCoverageWithoutAComparisonDelta) {
     EXPECT_EQ(view.SessionRows()[0].mmr_coverage, "1/2 confirmed");
     ASSERT_GT(view.CompareRows().size(), 3u);
     EXPECT_EQ(view.CompareRows()[3].current_coverage, "1/2 confirmed");
-    EXPECT_EQ(view.CompareRows()[3].delta, "--");
+    EXPECT_EQ(view.CompareRows()[3].delta, "–");
     EXPECT_EQ(view.CompareRows()[3].tone, 0);
 
     live.totals.SetRating({.ranked = {SessionRating::Status::Complete, 15, 2, 2}});
@@ -660,7 +660,7 @@ TEST(InsightsSessionView, PartialChangeShowsCoverageWithoutAComparisonDelta) {
     previous.totals.SetRating({.ranked = {SessionRating::Status::Unknown, {}, 1, 2}});
     view.SetSessions({previous});
     EXPECT_EQ(view.CompareRows()[3].previous_coverage, "1/2 confirmed");
-    EXPECT_EQ(view.CompareRows()[3].delta, "--");
+    EXPECT_EQ(view.CompareRows()[3].delta, "–");
 }
 
 TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComparesWithPrevious) {
@@ -732,13 +732,13 @@ TEST_F(RmlUiControllerStateTest, SessionsTabRendersRowsOpensArchivedRecapAndComp
     ASSERT_EQ(sessionRows.size(), 8u);
     EXPECT_NE(sessionRows[0]->GetInnerRML().find("Live"), std::string::npos);
 
-    // Verify Best (+35) and Worst (-28) badges and "--" for unknown MMR exist in the rendered table.
+    // Verify Best (+35) and Worst (-28) badges and "–" for unknown MMR exist in the rendered table.
     Rml::Element* table = doc->QuerySelector(".sessions-table");
     ASSERT_NE(table, nullptr);
     const std::string tableRml = table->GetInnerRML();
     EXPECT_NE(tableRml.find("Best"), std::string::npos);
     EXPECT_NE(tableRml.find("Worst"), std::string::npos);
-    EXPECT_NE(tableRml.find("--"), std::string::npos);
+    EXPECT_NE(tableRml.find("–"), std::string::npos);
 
     // Clicking an archived session opens it in the Recap tab and populates the recap card.
     Click(controller, sessionRows[1]);
@@ -1025,7 +1025,7 @@ TEST_F(RmlUiControllerStateTest, HistoryStepsThroughMissingAndRecordedScoresInFi
         EXPECT_TRUE(view.FormatScoreboardText().starts_with(std::string(win ? "WIN " : "LOSS ") + (hasScore ? "0-0" : "No score")));
         auto* goals = doc->QuerySelector(".history-compare-row .history-cmp-our.mono");
         ASSERT_NE(goals, nullptr);
-        EXPECT_EQ(goals->GetInnerRML(), hasScore ? "0" : "--");
+        EXPECT_EQ(goals->GetInnerRML(), hasScore ? "0" : "–");
         auto* next = doc->GetElementById("history-next");
         ASSERT_NE(next, nullptr);
         EXPECT_EQ(next->HasAttribute("disabled"), id == 5);
@@ -1752,7 +1752,7 @@ TEST_F(RmlUiControllerStateTest, HistoryCompactListAlignsPartialStatsWithoutInve
     ASSERT_EQ(headers.size(), 4u);
     ASSERT_EQ(partial.size(), headers.size());
     ASSERT_EQ(zeros.size(), headers.size());
-    const char* expected[] = {"0", "--", "11", "2"};
+    const char* expected[] = {"0", "–", "11", "2"};
     for (size_t i = 0; i < headers.size(); ++i) {
         EXPECT_EQ(partial[i]->GetInnerRML(), expected[i]);
         EXPECT_EQ(zeros[i]->GetInnerRML(), "0");

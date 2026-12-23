@@ -14,6 +14,8 @@ more: Notifications | Click one to dismiss it, or hover to keep it open.
 more: Notifications | Repeats show a count, and errors stay up longer.
 more: Dashboard | Previous Games shows more matches when its column has room, up to 50.
 more: Dashboard | The MMR graph line no longer runs into the rank numbers.
+more: Dashboard | The MMR graph line no longer crosses the rank names.
+more: Dashboard | Demolition K/D shows a dash until there is a demo to count.
 more: Dashboard | Boost collected is easier to read, with thousands separators.
 more: Overlay | The match summary no longer freezes the overlay for a moment after each match.
 more: Overlay | OmniStats recovers when your graphics driver restarts.
@@ -29,4 +31,5 @@ more: Backups | If your match history won't open, OmniStats offers the newest ba
 more: Settings | OmniStats tells you if your settings file was damaged and had to be reset.
 more: Settings | Replacing your OBS source key asks first.
 more: Settings | Resetting a layout no longer opens Settings.
+more: Appearance | Rank icons are easier to see on the Light theme.
 more: Setup | Steps slide from one to the next.

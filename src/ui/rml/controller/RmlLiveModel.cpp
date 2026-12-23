@@ -1,4 +1,5 @@
 #include "ui/rml/controller/RmlLiveModel.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/DataModelHandle.h>
@@ -78,15 +79,12 @@ namespace {
         return 0;
     }
 
-    constexpr const char* kNotMeasured = "–";
-
     std::string Speed(float kph, bool imperial) {
-        if (kph <= 0.0f) return kNotMeasured;
-        return std::to_string(std::lround(imperial ? kph * 0.621371f : kph)) + (imperial ? " mph" : " kph");
+        return kph > 0.0f ? DisplayText::Speed(kph, imperial) : DisplayText::kNoValue;
     }
 
     std::string Time(float seconds, int precision) {
-        return seconds > 0.0f ? RmlUiDetail::FormatNumber(seconds, precision) + " s" : kNotMeasured;
+        return seconds > 0.0f ? RmlUiDetail::FormatNumber(seconds, precision) + " s" : DisplayText::kNoValue;
     }
 
     LiveMatchStats ComputeMatchStats(const LiveMatchSnapshot& snapshot, const ConfigData& config) {
@@ -94,8 +92,8 @@ namespace {
         const bool hasMatch = snapshot.inMatch || snapshot.matchFinalized;
         const bool hasPlayer = hasMatch && !snapshot.spectating && (snapshot.myTeam == 0 || snapshot.myTeam == 1);
         const auto count = [&](int you, int lobby) -> LiveMatchStat {
-            return {hasPlayer ? std::to_string(you) : kNotMeasured,
-                    hasMatch && lobby >= you ? std::to_string(lobby) : kNotMeasured};
+            return {hasPlayer ? std::to_string(you) : DisplayText::kNoValue,
+                    hasMatch && lobby >= you ? std::to_string(lobby) : DisplayText::kNoValue};
         };
         const auto speed = [&](float you, float lobby) -> LiveMatchStat {
             return {Speed(you, config.imperial_units), Speed(lobby, config.imperial_units)};
@@ -103,7 +101,7 @@ namespace {
         const auto crossbar = [&](float you, float lobby) -> LiveMatchStat {
             if (config.crossbar_display_mode == "speed") return speed(you * 0.036f, lobby * 0.036f);
             const auto force = [](float value) -> std::string {
-                return value > 0.0f ? std::to_string(std::lround(value)) : kNotMeasured;
+                return value > 0.0f ? std::to_string(std::lround(value)) : DisplayText::kNoValue;
             };
             return {force(you), force(lobby)};
         };
@@ -115,14 +113,14 @@ namespace {
         stats.saves = count(match.savesSelf, match.saves);
         stats.assists = count(match.assistsSelf, match.assists);
         stats.demos = count(match.demosSelf, match.demos);
-        stats.demoed = {hasPlayer ? std::to_string(match.demoedSelf) : kNotMeasured, kNotMeasured};
+        stats.demoed = {hasPlayer ? std::to_string(match.demoedSelf) : DisplayText::kNoValue, DisplayText::kNoValue};
         stats.max_goal_speed = speed(match.maxGoalSpeedSelf, match.maxGoalSpeed);
         stats.last_goal_speed = speed(snapshot.lastGoalSpeedSelf, snapshot.lastGoalSpeed);
         stats.max_ball_speed = speed(match.maxBallSpeedSelf, match.maxBallSpeed);
         stats.crossbars = count(match.crossbarsSelf, match.crossbars);
         stats.hardest_crossbar = crossbar(match.maxImpactForceSelf, match.maxImpactForce);
         stats.fastest_goal = {Time(match.fastestGoalTimeSelf, 1), Time(match.fastestGoalTime, 1)};
-        stats.kickoff_touch = {kNotMeasured, Time(match.kickoffFirstTouchSeconds.value_or(0.0f), 2)};
+        stats.kickoff_touch = {DisplayText::kNoValue, Time(match.kickoffFirstTouchSeconds.value_or(0.0f), 2)};
         stats.show_own_goals = hasMatch && match.ownGoals > 0;
         if (stats.show_own_goals) stats.own_goals = count(match.ownGoalsSelf, match.ownGoals);
         return stats;
@@ -130,7 +128,7 @@ namespace {
 }
 
 bool LiveMatchStat::Measured() {
-    return (!you.empty() && you != kNotMeasured) || (!lobby.empty() && lobby != kNotMeasured);
+    return (!you.empty() && you != DisplayText::kNoValue) || (!lobby.empty() && lobby != DisplayText::kNoValue);
 }
 
 bool LiveMatchStats::HasStats() {
@@ -160,9 +158,9 @@ LiveValues ComputeLiveValues(const LiveMatchSnapshot& snapshot, const ConfigData
     v.session_assists = std::to_string(session.assists);
     v.session_demos = std::to_string(session.demos);
     v.session_boost = RmlUiDetail::GroupThousands(CalculateSessionBoostPickedUp(session, match, snapshot.matchFinalized));
-    v.session_goal_participation = session.teamGoals > 0 ? RmlUiDetail::FormatNumber(gp, 0) + "%" : "--";
+    v.session_goal_participation = session.teamGoals > 0 ? RmlUiDetail::FormatNumber(gp, 0) + "%" : DisplayText::kNoValue;
     if (session.rating && !session.rating->ranked.value) {
-        v.session_mmr = "--";
+        v.session_mmr = DisplayText::kNoValue;
     } else {
         v.session_mmr = (ratingChange >= 0 ? "+" : "") + std::to_string(ratingChange);
         if (session.rating && session.rating->ranked.status == SessionRating::Status::Partial)
@@ -383,7 +381,7 @@ bool RmlLiveModel::Refresh(std::shared_ptr<const LiveMatchSnapshot> snapshot, co
 }
 
 Rml::String RmlLiveModel::GamemodeBreakdownViewModel::Row::Percent() {
-    if (total == 0) return "-";
+    if (total == 0) return DisplayText::kNoValue;
     const float percent = total > 0 ? 100.0f * wins / static_cast<float>(total) : 0.0f;
     return RmlUiDetail::FormatNumber(percent, 1) + "%";
 }

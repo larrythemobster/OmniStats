@@ -91,11 +91,11 @@ namespace {
         const auto& overview = view.TrendOverview();
         ASSERT_EQ(overview.weeks.size(), 4u);
         EXPECT_EQ(overview.period, "Latest 4 qualifying weeks · 50 games");
-        EXPECT_EQ(overview.weeks.front().date, "Dec 8, 2025");
+        EXPECT_EQ(overview.weeks.front().date, "08 Dec 2025");
         EXPECT_EQ(overview.weeks.front().games, 11);
         EXPECT_EQ(overview.weeks.front().rate, "45%");
         EXPECT_EQ(overview.weeks.front().tone, -1);
-        EXPECT_EQ(overview.weeks.back().date, "Dec 29, 2025");
+        EXPECT_EQ(overview.weeks.back().date, "29 Dec 2025");
         EXPECT_TRUE(overview.weeks.back().gap.empty());
         EXPECT_EQ(overview.weeks.back().rate, "50%");
         EXPECT_EQ(overview.weeks.back().tone, 0);
@@ -160,9 +160,9 @@ namespace {
         EXPECT_EQ(overview.zeroBoost, "No data / 0% (7/9)");
         ASSERT_EQ(view.TrendWeeks().size(), 2u);
         EXPECT_TRUE(view.TrendWeeks().front().gap.empty());
-        EXPECT_EQ(view.TrendWeeks().front().label, "Nov 29, 2027");
+        EXPECT_EQ(view.TrendWeeks().front().label, "29 Nov 2027");
         EXPECT_EQ(view.TrendWeeks().back().gap, "103 weeks without a qualifying reading");
-        EXPECT_EQ(view.TrendWeeks().back().label, "Dec 1, 2025");
+        EXPECT_EQ(view.TrendWeeks().back().label, "01 Dec 2025");
     }
 
     TEST(ProInsightsView, PartyRowsShowBothSamplesAndExpandOnlyTheSelectedReport) {
@@ -192,7 +192,7 @@ namespace {
         view.SetDuo(report, {{11, "Doubles"}});
         ASSERT_EQ(view.Duos().size(), 2u);
         const auto& row = view.Duos().front();
-        EXPECT_EQ(row.record, "8W 2L");
+        EXPECT_EQ(row.record, "8-2");
         EXPECT_EQ(row.delta, "+15.0 pp");
         EXPECT_EQ(row.tone, 0);
         EXPECT_EQ(row.togetherRate, "80.0%");
@@ -223,8 +223,8 @@ namespace {
             values[metric.label] = metric.together;
         EXPECT_EQ(values["Kickoff possession"], "75.0% (32 KO)");
         EXPECT_EQ(values["Kickoff first touches"], "25.0% (40 KO)");
-        EXPECT_EQ(values["Overtime record"], "2W 1L");
-        EXPECT_EQ(values["Time on zero boost"], "-");
+        EXPECT_EQ(values["Overtime record"], "2-1");
+        EXPECT_EQ(values["Time on zero boost"], "–");
         EXPECT_EQ(values["Comebacks"], "2 of 4 games trailing");
         EXPECT_EQ(values["Blown leads"], "Never led (9 games)");
         EXPECT_EQ(values["Win streaks"], "Best 5 · Now L2");
@@ -233,7 +233,7 @@ namespace {
             without[metric.label] = metric.without;
         EXPECT_EQ(without["Blown leads"], "5 of 12 games leading");
         for (const auto& metric : view.Duos()[1].metrics)
-            if (metric.label == "Comebacks") EXPECT_EQ(metric.together, "-");
+            if (metric.label == "Comebacks") EXPECT_EQ(metric.together, "–");
         view.ToggleParty(row.index);
         EXPECT_FALSE(row.expanded);
         EXPECT_FALSE(row.methodOpen);

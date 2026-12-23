@@ -229,7 +229,7 @@ TEST_F(RmlUiControllerStateTest, RecentCardsUseMatchOwnedDeltas) {
     EXPECT_EQ(DirectText(ratings[3]->QuerySelector(".tooltip-bubble")), "Recorded by older versions");
     EXPECT_EQ(DirectText(ratings[4]), "1300 (+0)");
     EXPECT_EQ(DirectText(ratings[5]), "1281 (~+10)");
-    EXPECT_EQ(DirectText(ratings[6]), "--");
+    EXPECT_EQ(DirectText(ratings[6]), "–");
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacingTheWidget) {
@@ -589,7 +589,7 @@ TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileR
     ASSERT_NE(row, nullptr);
     auto* percent = row->GetNextSibling();
     ASSERT_NE(percent, nullptr);
-    EXPECT_EQ(percent->GetInnerRML(), "-");
+    EXPECT_EQ(percent->GetInnerRML(), "–");
     auto* empty = widget->QuerySelector(".gamemode-breakdown > .muted");
     ASSERT_NE(empty, nullptr);
     EXPECT_FALSE(empty->IsVisible());
@@ -620,7 +620,7 @@ TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileR
     context->Update();
     ASSERT_EQ(widget->QuerySelector(".gamemode-breakdown .mono"), row);
     EXPECT_EQ(row->GetInnerRML(), "0-0");
-    EXPECT_EQ(percent->GetInnerRML(), "-");
+    EXPECT_EQ(percent->GetInnerRML(), "–");
 
     config.show_gamemode_record_2v2 = false;
     controller.Update(config);
@@ -646,7 +646,7 @@ TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileR
 
 TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     // 1. Check DemoKdClass logic
-    EXPECT_STREQ(RmlUiController::DemoKdClass(0, 0), "loss");
+    EXPECT_STREQ(RmlUiController::DemoKdClass(0, 0), "muted");
     EXPECT_STREQ(RmlUiController::DemoKdClass(0, 1), "loss");
     EXPECT_STREQ(RmlUiController::DemoKdClass(1, 4), "loss");
     EXPECT_STREQ(RmlUiController::DemoKdClass(4, 13), "loss");
@@ -657,14 +657,15 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     EXPECT_STREQ(RmlUiController::DemoKdClass(4, 4), "muted");
     EXPECT_STREQ(RmlUiController::DemoKdClass(1, 0), "muted");
 
-    // 2. A 0-0 game reads as a losing K/D.
+    // 2. A 0-0 game has no K/D yet.
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);
     const ConfigData config = Config::Read();
     controller.Update(config);
     LiveValues live = ComputeLiveValues(*Snapshot(controller).live, config);
     EXPECT_EQ(live.demo_game_count, "0-0");
-    EXPECT_EQ(live.demo_game_tone, -1);
+    EXPECT_EQ(live.demo_game_kd, "–");
+    EXPECT_EQ(live.demo_game_tone, 0);
     EXPECT_NE(RenderDemoTracker(controller).find("style='margin-left:6dp'"), std::string::npos);
 
     // 3. 13-4 formats with two decimals and reads as winning.
@@ -859,7 +860,7 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     theirValue = row->QuerySelector(".history-cmp-their");
     ASSERT_NE(ourValue, nullptr);
     ASSERT_NE(theirValue, nullptr);
-    EXPECT_EQ(ourValue->GetInnerRML(), "--");
+    EXPECT_EQ(ourValue->GetInnerRML(), "–");
     EXPECT_EQ(theirValue->GetInnerRML(), "2.50 s");
     EXPECT_FALSE(ourValue->IsClassSet("loss"));
     EXPECT_FALSE(theirValue->IsClassSet("win"));
@@ -895,15 +896,15 @@ TEST_F(RmlUiControllerStateTest, HistoryTeamStatsDoNotTreatMissingShotsAsZero) {
         EXPECT_EQ(DirectText(row->QuerySelector(".history-cmp-their")), theirs);
     };
     render();
-    expectRow("Shots", "--", "3");
-    expectRow("Shooting %", "--", "0%");
+    expectRow("Shots", "–", "3");
+    expectRow("Shooting %", "–", "0%");
     expectRow("Assists", "0", "0");
 
     detail.ourTeam[1].shots = 0;
     detail.theirTeam[0].shots = 0;
     render();
     expectRow("Shots", "4", "0");
-    expectRow("Shooting %", "50%", "--");
+    expectRow("Shooting %", "50%", "–");
 }
 
 TEST_F(RmlUiControllerStateTest, DemoTrackerHonorsItsOwnRuleInMainMenuAndMatches) {
@@ -1087,8 +1088,8 @@ TEST_F(RmlUiControllerStateTest, LastGoalSpeedSitsBelowMaxAndFollowsUnitSetting)
     snap.lastGoalSpeed = 160.0f;
     snap.lastGoalSpeedSelf = 143.0f;
     auto speed = ComputeLiveValues(snap, config).match_stats.last_goal_speed;
-    EXPECT_EQ(speed.you, "143 kph");
-    EXPECT_EQ(speed.lobby, "160 kph");
+    EXPECT_EQ(speed.you, "143 km/h");
+    EXPECT_EQ(speed.lobby, "160 km/h");
     config.imperial_units = true;
     speed = ComputeLiveValues(snap, config).match_stats.last_goal_speed;
     EXPECT_EQ(speed.you, "89 mph");
@@ -1188,7 +1189,7 @@ TEST(RmlLiveModelTest, RefreshTracksStatisticsAndFormattingOptions) {
         return model.Refresh(std::make_shared<const LiveMatchSnapshot>(snapshot), config, StatsApiConfig::Connection::Receiving);
     };
     EXPECT_TRUE(publish(initial));
-    EXPECT_EQ(model.Values().match_stats.last_goal_speed.you, "143 kph");
+    EXPECT_EQ(model.Values().match_stats.last_goal_speed.you, "143 km/h");
     EXPECT_EQ(model.Values().session_boost, "25");
 
     initial.timeSeconds = 299.0f;

@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include <shobjidl.h>
 #include <commdlg.h>
@@ -572,7 +573,7 @@ namespace RmlUiDetail {
     }
 
     std::string FormatClock(int64_t unixSeconds) {
-        if (unixSeconds <= 0) return "--";
+        if (unixSeconds <= 0) return DisplayText::kNoValue;
         int64_t now = static_cast<int64_t>(std::time(nullptr));
         int64_t diff = now - unixSeconds;
         if (diff < 0) diff = 0;
@@ -582,7 +583,7 @@ namespace RmlUiDetail {
         if (diff < 30 * 86400) return std::to_string(diff / 86400) + "d ago";
         const auto time = static_cast<std::time_t>(unixSeconds);
         std::tm local{};
-        if (localtime_s(&local, &time) != 0) return "--";
+        if (localtime_s(&local, &time) != 0) return DisplayText::kNoValue;
         char date[32]{};
         std::strftime(date, sizeof(date), "%d %b %Y", &local);
         return date;

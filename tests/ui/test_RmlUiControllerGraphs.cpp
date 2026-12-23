@@ -849,12 +849,13 @@ TEST_F(RmlUiControllerStateTest, RankBandsUseBottomAlignedLabelsAndFullWidthPlot
                 EXPECT_NEAR(label->GetAbsoluteTop() + label->GetOffsetHeight(),
                             band->GetAbsoluteTop() + band->GetOffsetHeight() - 2.0f, 2.0f);
                 EXPECT_GT(label->GetZIndex(), points.front()->GetZIndex());
+                EXPECT_LE(right(label), points.front()->GetAbsoluteLeft()) << "the line must not cross a rank name";
             }
             for (auto* floor : floors) {
                 EXPECT_GT(floor->GetZIndex(), points.front()->GetZIndex());
                 EXPECT_LE(right(points.back()), floor->GetAbsoluteLeft() + 1.0f) << "the latest point must not cover a threshold";
             }
-            EXPECT_GT(line->GetOffsetWidth(), area->GetOffsetWidth() * 0.8f);
+            EXPECT_GT(line->GetOffsetWidth(), area->GetOffsetWidth() * 0.5f);
             EXPECT_GE(halo->GetAbsoluteLeft(), area->GetAbsoluteLeft());
             EXPECT_LE(right(halo), right(area));
             EXPECT_NEAR(points.front()->GetAbsoluteLeft() + points.front()->GetOffsetWidth() * 0.5f, line->GetAbsoluteLeft(), 1.5f);

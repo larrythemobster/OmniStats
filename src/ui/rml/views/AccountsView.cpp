@@ -1,4 +1,5 @@
 #include "ui/rml/views/AccountsView.hpp"
+#include "utils/DisplayText.hpp"
 #include "core/game/RankTiers.hpp"
 
 #include <RmlUi/Core/Context.h>
@@ -498,10 +499,10 @@ void AccountsView::BuildHistory() {
                          m_lastNowUnix - account.record.lastSuccessfulRefreshAtUnix > AccountManagerService::kStaleAfterSeconds;
             break;
         }
-        plot.high = s.highestObservedMmr ? std::to_string(*s.highestObservedMmr) : "--";
+        plot.high = s.highestObservedMmr ? std::to_string(*s.highestObservedMmr) : DisplayText::kNoValue;
         plot.sample_count = std::to_string(s.totalObservations);
-        plot.mmr = "--";
-        plot.change = "--";
+        plot.mmr = DisplayText::kNoValue;
+        plot.change = DisplayText::kNoValue;
         plot.last_seen = "None in range";
         if (!s.observations.empty()) {
             plot.has_points = true;

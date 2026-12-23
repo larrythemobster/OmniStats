@@ -389,13 +389,24 @@ namespace {
             // A resizable overlay can be just 220dp wide. Keep both text sizes
             // measurable so switching to the lobby notation never oscillates.
             const bool compact = shortWidth > 0.0f && GetClientWidth() - nameWidth - ratingWidth - 36.0f * dp < 144.0f * dp;
-            if (compact == IsClassSet("short-ranks")) return;
-            SetClass("short-ranks", compact);
+            if (compact != IsClassSet("short-ranks")) {
+                SetClass("short-ranks", compact);
+                m_layoutDirty = true;
+            }
+            // Start the line to the right of the rank names it would otherwise cross.
+            const float inset = nameWidth > 0.0f ? std::ceil((compact ? shortWidth : nameWidth) + 16.0f * dp) : 0.0f;
+            if (inset == m_trackInset) return;
+            m_trackInset = inset;
+            if (inset > 0.0f)
+                track->SetProperty(Rml::PropertyId::Left, Rml::Property(inset, Rml::Unit::PX));
+            else
+                track->RemoveProperty(Rml::PropertyId::Left);
             m_layoutDirty = true;
         }
 
       private:
         bool& m_layoutDirty;
+        float m_trackInset = 0.0f;
         int m_arrival = -1;
         double m_arrivalStart = -1.0;
         float m_tailProgress = 1.0f;

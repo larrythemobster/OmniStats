@@ -507,6 +507,8 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".session-row.item:hover, .history-row.item:hover, .accounts-row.item:hover, .people-row.item:hover, .settings-page .setting-row:hover", "background-color", CssColor(config.themeRowHover));
     rule("select selectbox option:checked", "background-color", accentDark);
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));
+    // The rank art is mostly white, so it needs shading to show on a light card.
+    if (light) rule(".rank-badge img, .review-rank-icon", "image-color", "#9a94a8");
     rule(".player-row", "background-color", CssColor(m_config.themeRosterCard));
     rule(".player-row.self", "background-color", CssColor(m_config.themeRosterCardSelf));
     struct TeamTint {

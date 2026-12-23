@@ -1,4 +1,5 @@
 #include "Formatting.hpp"
+#include "utils/DisplayText.hpp"
 #include <cstdio>
 #include <algorithm>
 #include <cmath>
@@ -22,38 +23,29 @@ namespace Format {
     }
 
     std::string PairCount(int scope_v, int self_v, bool always_pair) {
-        if (scope_v <= 0) return "-";
+        if (scope_v <= 0) return DisplayText::kNoValue;
         char buf[64];
         if (!always_pair && self_v >= scope_v) {
             snprintf(buf, sizeof(buf), "%d", scope_v);
         } else if (self_v > 0) {
             snprintf(buf, sizeof(buf), "%d | %d", scope_v, self_v);
         } else {
-            snprintf(buf, sizeof(buf), "%d | -", scope_v);
+            snprintf(buf, sizeof(buf), "%d | %s", scope_v, DisplayText::kNoValue);
         }
         return buf;
     }
 
     std::string PairSpeed(float scope_v, float self_v, bool always_pair, const std::string& suffix, bool useImperialUnits) {
-        if (scope_v <= 0.0f) return "-";
+        if (scope_v <= 0.0f) return DisplayText::kNoValue;
 
         float display_scope = scope_v;
         float display_self = self_v;
         std::string display_suffix = suffix;
 
-        bool is_speed = (suffix.find("kph") != std::string::npos || suffix.find("KPH") != std::string::npos);
-        if (useImperialUnits && is_speed) {
-            display_scope = scope_v * 0.621371f;
-            if (self_v > 0.0f) display_self = self_v * 0.621371f;
-
-            if (display_suffix == " kph")
-                display_suffix = " mph";
-            else if (display_suffix == " KPH")
-                display_suffix = " MPH";
-            else if (display_suffix == "kph")
-                display_suffix = "mph";
-            else if (display_suffix == "KPH")
-                display_suffix = "MPH";
+        if (useImperialUnits && suffix == " km/h") {
+            display_scope = DisplayText::SpeedIn(scope_v, true);
+            if (self_v > 0.0f) display_self = DisplayText::SpeedIn(self_v, true);
+            display_suffix = " mph";
         }
 
         char buf[64];
@@ -63,20 +55,20 @@ namespace Format {
         } else if (display_self > 0.0f) {
             snprintf(buf, sizeof(buf), "%d%s | %d%s", (int)std::round(display_scope), suf, (int)std::round(display_self), suf);
         } else {
-            snprintf(buf, sizeof(buf), "%d%s | -", (int)std::round(display_scope), suf);
+            snprintf(buf, sizeof(buf), "%d%s | %s", (int)std::round(display_scope), suf, DisplayText::kNoValue);
         }
         return buf;
     }
 
     std::string PairFastest(float scope_v, float self_v, bool always_pair) {
-        if (scope_v <= 0.0f) return "-";
+        if (scope_v <= 0.0f) return DisplayText::kNoValue;
         char buf[64];
         if (!always_pair && self_v > 0.0f && self_v <= scope_v) {
             snprintf(buf, sizeof(buf), "%.1fs", scope_v);
         } else if (self_v > 0.0f) {
             snprintf(buf, sizeof(buf), "%.1fs | %.1fs", scope_v, self_v);
         } else {
-            snprintf(buf, sizeof(buf), "%.1fs | -", scope_v);
+            snprintf(buf, sizeof(buf), "%.1fs | %s", scope_v, DisplayText::kNoValue);
         }
         return buf;
     }
@@ -130,7 +122,7 @@ namespace Format {
 
     std::string AbbreviateRank(const std::string& tier) {
         if (tier.empty() || tier == "Unranked" || tier == "-") {
-            return "-";
+            return DisplayText::kNoValue;
         }
         if (tier.rfind("Supersonic Legend", 0) == 0) {
             return "SSL";

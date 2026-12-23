@@ -110,7 +110,7 @@
                                     <div class="weekly-playlist value">{{w.playlist}}</div>
                                     <div class="weekly-period">{{w.current}}<div class="label" data-if="w.mmr != ''">{{w.mmr}}</div></div>
                                     <div class="weekly-period">{{w.previous}}<div class="label" data-if="w.previous_mmr != ''">{{w.previous_mmr}}</div></div>
-                                    <div class="weekly-delta mono" data-class-win="w.tone > 0" data-class-loss="w.tone < 0">{{w.change != '' ? w.change : '--'}}</div>
+                                    <div class="weekly-delta mono" data-class-win="w.tone > 0" data-class-loss="w.tone < 0">{{w.change != '' ? w.change : '–'}}</div>
                                 </div>
                                 <div class="label">Win rate change is in percentage points (pp). A rise from 50% to 55% is +5 pp.</div>
                             </div>

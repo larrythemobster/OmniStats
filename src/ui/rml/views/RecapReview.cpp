@@ -1,4 +1,5 @@
 #include "ui/rml/views/RecapReview.hpp"
+#include "utils/DisplayText.hpp"
 
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
@@ -25,14 +26,14 @@ namespace {
     }
 
     std::string Participation(std::optional<int> goals, std::optional<int> contributions) {
-        if (!goals) return "—";
-        if (*goals <= 0) return "-";
-        if (!contributions) return "—";
+        if (!goals) return DisplayText::kNoValue;
+        if (*goals <= 0) return DisplayText::kNoValue;
+        if (!contributions) return DisplayText::kNoValue;
         return std::to_string(std::lround(100.0 * *contributions / *goals)) + "%";
     }
 
     std::string Rating(std::optional<int> value, bool estimated) {
-        if (!value) return "—";
+        if (!value) return DisplayText::kNoValue;
         return (estimated ? "~" : "") + std::to_string(*value);
     }
 }
@@ -162,14 +163,14 @@ void RecapReview::SetSession(const SessionRecap& session, bool live) {
         Dirty("review_note");
     }
     const auto& t = session.totals;
-    const auto known = [&](const char* field, int value) { return session.HasKnownOrdinary(field) ? std::to_string(value) : std::string("—"); };
+    const auto known = [&](const char* field, int value) { return session.HasKnownOrdinary(field) ? std::to_string(value) : std::string(DisplayText::kNoValue); };
     if (m_stats.empty()) m_stats = {{"Goals"}, {"Assists"}, {"Saves"}, {"Goal participation"}};
     m_stats[0].session = known("goals", t.goals);
     m_stats[1].session = known("assists", t.assists);
     m_stats[2].session = known("saves", t.saves);
     m_stats[3].session = session.HasKnownOrdinary("teamGoals") && session.HasKnownOrdinary("goalParticipations")
                              ? Participation(t.teamGoals, t.goalParticipations)
-                             : "—";
+                             : DisplayText::kNoValue;
     Dirty("review_stats");
 }
 
@@ -331,7 +332,7 @@ void RecapReview::ShowGame(int index) {
         game.delta = "(" + game.delta + ")";
         game.tone = (*row.mmrDelta > 0) - (*row.mmrDelta < 0);
     }
-    const auto stat = [](std::optional<int> value) { return value ? std::to_string(*value) : std::string("—"); };
+    const auto stat = [](std::optional<int> value) { return value ? std::to_string(*value) : std::string(DisplayText::kNoValue); };
     m_stats[0].game = stat(row.myGoals);
     m_stats[1].game = stat(row.myAssists);
     m_stats[2].game = stat(row.mySaves);

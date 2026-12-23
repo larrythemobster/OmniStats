@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
 #include "ui/Formatting.hpp"
@@ -55,7 +56,7 @@ RmlLiveModel::LobbyRanksViewModel RmlLiveModel::BuildLobbyRanks(const RmlRenderS
             cell.color = CssColor(Format::RankColor(tier));
             if (mmr <= 0) {
                 if (ranksOn) {
-                    cell.placeholder = p->fetched ? "–" : "...";
+                    cell.placeholder = p->fetched ? DisplayText::kNoValue : "...";
                     if (!p->fetched)
                         cell.tooltip = "Fetching rank...";
                     else if (p->fetchFailed)

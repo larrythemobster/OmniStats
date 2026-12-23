@@ -45,7 +45,7 @@ std::string SettingsPages::RenderPro(const EntitlementSnapshot& pro, bool signed
             const std::time_t t = static_cast<std::time_t>(*pro.expiresAtUnix);
             std::tm local{};
             char date[32]{};
-            if (localtime_s(&local, &t) == 0) std::strftime(date, sizeof date, "%b %d, %Y", &local);
+            if (localtime_s(&local, &t) == 0) std::strftime(date, sizeof date, "%d %b %Y", &local);
             help = std::string(pro.cancelAtPeriodEnd || pro.plan == "gift" || pro.plan == "referral" ? "Ends " : "Renews ") + date + ".";
         } else if (pro.plan == "lifetime") {
             help = "Lifetime access.";

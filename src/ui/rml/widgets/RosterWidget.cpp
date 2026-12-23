@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "utils/DisplayText.hpp"
 #include "core/game/RankProgress.hpp"
 #include "core/game/RankTiers.hpp"
 #include "ui/Formatting.hpp"
@@ -99,7 +100,7 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             if (showRankName && !config.second_monitor_mode) {
                 row.rank_label = SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals)) + " (" + std::to_string(mmr) + ")";
             } else if (showRank) {
-                row.rank_label = mmr > 0 ? std::to_string(mmr) : settled ? "-"
+                row.rank_label = mmr > 0 ? std::to_string(mmr) : settled ? DisplayText::kNoValue
                                                                          : "...";
                 row.rank_tip = mmr > 0 || (config.use_rank_icons && p->fetched)
                                    ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))

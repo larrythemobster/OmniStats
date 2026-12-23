@@ -210,7 +210,7 @@
                                 <div class="session-mmr-list" data-if="session.playlist_mmrs.size > 0">
                                     <span class="session-mmr-pill mono" data-for="pm : session.playlist_mmrs" data-class-win="pm.tone == 1" data-class-loss="pm.tone == -1">{{pm.label}}</span>
                                 </div>
-                                <span class="mono muted" data-if="session.playlist_mmrs.size == 0">--</span>
+                                <span class="mono muted" data-if="session.playlist_mmrs.size == 0">–</span>
                             </div>
                             <div class="session-cell mono session-mmr-value" data-class-win="session.mmr_tone == 1" data-class-loss="session.mmr_tone == -1" data-class-tooltip-host="session.mmr_tooltip != ''">{{session.mmr}}<div class="recap-hero-label" data-if="session.mmr_coverage != ''">{{session.mmr_coverage}}</div><div class="tooltip-bubble align-right" data-if="session.mmr_tooltip != ''">{{session.mmr_tooltip}}</div></div>
                         </div>

@@ -1,4 +1,5 @@
 #include "ui/rml/views/ProOverviewView.hpp"
+#include "utils/DisplayText.hpp"
 
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
@@ -63,10 +64,10 @@ void ProOverviewView::SetWeek(const ProEngine::WeekSummary& week) {
     m_playlist = PlaylistMetadata::MmrKey(week.playlistId);
     m_matches = week.matches;
     m_rank = week.mmr ? RankTiers::GetRankTierForPlaylistMmr(m_playlist, *week.mmr) : "Not recorded";
-    m_mmrChange = week.mmrChange ? std::format("{:+}", *week.mmrChange) : "-";
+    m_mmrChange = week.mmrChange ? std::format("{:+}", *week.mmrChange) : DisplayText::kNoValue;
     m_mmrSample = week.ratings == 1 ? "1 rating" : std::format("{} ratings", week.ratings);
     m_tone = week.mmrChange.value_or(0);
-    m_winRate = week.winRate ? std::format("{:.0f}%", *week.winRate * 100) : "-";
+    m_winRate = week.winRate ? std::format("{:.0f}%", *week.winRate * 100) : DisplayText::kNoValue;
     for (const auto* name : {"week_playlist", "week_matches", "week_rank", "week_change", "week_ratings", "week_tone", "week_rate"})
         Dirty(name);
 }

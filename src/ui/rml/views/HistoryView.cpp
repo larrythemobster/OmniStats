@@ -1,4 +1,5 @@
 #include "ui/rml/views/HistoryView.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <RmlUi/Core/Context.h>
 
@@ -28,10 +29,10 @@ namespace {
     }
 
     std::string FormatDateTime(int64_t unixSeconds, Rml::String* separateDate = nullptr) {
-        if (unixSeconds <= 0) return "-";
+        if (unixSeconds <= 0) return DisplayText::kNoValue;
         const std::time_t time = static_cast<std::time_t>(unixSeconds);
         std::tm local{};
-        if (localtime_s(&local, &time) != 0) return "-";
+        if (localtime_s(&local, &time) != 0) return DisplayText::kNoValue;
         char buffer[64]{};
         if (separateDate) {
             std::strftime(buffer, sizeof(buffer), "%d %b %Y", &local);
@@ -69,7 +70,7 @@ namespace {
     }
 
     std::string FormatOptInt(const std::optional<int>& val) {
-        return val.has_value() ? std::to_string(*val) : "--";
+        return val.has_value() ? std::to_string(*val) : DisplayText::kNoValue;
     }
 
     std::optional<int> TeamCount(const std::vector<MatchDetailPlayer>& players, std::optional<int> MatchDetailPlayer::* field) {
@@ -129,15 +130,6 @@ namespace {
         const float pct = total > 0.0f ? std::clamp(sec / total * 100.0f, 0.0f, 100.0f) : 0.0f;
         std::snprintf(buf, sizeof(buf), "%.1fs (%.1f%%)", sec, pct);
         return buf;
-    }
-
-    std::string FormatSpeed(float kmh, bool imperial) {
-        if (imperial) {
-            const int mph = static_cast<int>(std::lround(kmh * 0.621371f));
-            return std::to_string(mph) + " mph";
-        }
-        const int k = static_cast<int>(std::lround(kmh));
-        return std::to_string(k) + " km/h";
     }
 
     std::string FormatSec(float sec) {
@@ -229,7 +221,7 @@ namespace {
             row.mmr = FormatRating(p.mmr, p.mmrStatus);
             row.legacy_mmr = p.mmrStatus == HistoryRatingStatus::Legacy;
         } else {
-            row.mmr = "--";
+            row.mmr = DisplayText::kNoValue;
         }
         row.tier = p.tier.empty() ? "Unranked" : p.tier;
         row.tier_color = RmlUiDetail::CssColor(Format::RankColor(p.tier));
@@ -244,12 +236,12 @@ namespace {
                 row.has_note = notedKeys->count(identity->Key()) > 0;
             }
         }
-        row.score = p.hasStats ? FormatOptInt(p.score) : "--";
-        row.goals = p.hasStats ? FormatOptInt(p.goals) : "--";
-        row.assists = p.hasStats ? FormatOptInt(p.assists) : "--";
-        row.saves = p.hasStats ? FormatOptInt(p.saves) : "--";
-        row.shots = p.hasStats ? FormatOptInt(p.shots) : "--";
-        row.demos = p.hasStats ? FormatOptInt(p.demos) : "--";
+        row.score = p.hasStats ? FormatOptInt(p.score) : DisplayText::kNoValue;
+        row.goals = p.hasStats ? FormatOptInt(p.goals) : DisplayText::kNoValue;
+        row.assists = p.hasStats ? FormatOptInt(p.assists) : DisplayText::kNoValue;
+        row.saves = p.hasStats ? FormatOptInt(p.saves) : DisplayText::kNoValue;
+        row.shots = p.hasStats ? FormatOptInt(p.shots) : DisplayText::kNoValue;
+        row.demos = p.hasStats ? FormatOptInt(p.demos) : DisplayText::kNoValue;
 
         const PlayerAnalytics* pa = detail.analytics ? detail.analytics->FindPlayer(p.primaryId) : nullptr;
         if (p.touches.has_value()) {
@@ -257,13 +249,13 @@ namespace {
         } else if (pa) {
             row.touches = std::to_string(pa->hits);
         } else {
-            row.touches = "--";
+            row.touches = DisplayText::kNoValue;
         }
 
         if (pa) {
             row.avg_hit_speed = pa->hits > 0
-                                    ? FormatSpeed(pa->AverageHitSpeed(), imperial)
-                                    : "--";
+                                    ? DisplayText::Speed(pa->AverageHitSpeed(), imperial)
+                                    : DisplayText::kNoValue;
             row.aerial_hits = std::to_string(pa->aerialHits);
             row.first_touches = std::to_string(pa->firstTouches);
             row.demos_inflicted = std::to_string(pa->demosInflicted);
@@ -271,12 +263,12 @@ namespace {
             row.hits_by_third = std::to_string(pa->hitsByThird[0]) + " / " + std::to_string(pa->hitsByThird[1]) +
                                 " / " + std::to_string(pa->hitsByThird[2]);
         } else {
-            row.avg_hit_speed = "--";
-            row.aerial_hits = "--";
-            row.first_touches = "--";
-            row.demos_inflicted = p.hasStats ? FormatOptInt(p.demos) : "--";
-            row.demos_taken = "--";
-            row.hits_by_third = "--";
+            row.avg_hit_speed = DisplayText::kNoValue;
+            row.aerial_hits = DisplayText::kNoValue;
+            row.first_touches = DisplayText::kNoValue;
+            row.demos_inflicted = p.hasStats ? FormatOptInt(p.demos) : DisplayText::kNoValue;
+            row.demos_taken = DisplayText::kNoValue;
+            row.hits_by_third = DisplayText::kNoValue;
         }
         return row;
     }
@@ -1034,7 +1026,7 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
             }
             row.teammates = std::move(joined);
         } else {
-            row.teammates = src.gamemode == "1v1" ? "Solo" : "--";
+            row.teammates = src.gamemode == "1v1" ? "Solo" : DisplayText::kNoValue;
         }
         row.time = FormatDateTime(src.timestampUnix, &row.date);
         row.has_replay = src.hasBallchasing;
@@ -1193,7 +1185,7 @@ void HistoryView::RebuildDetail() {
         };
 
         const auto addCount = [&](const char* label, std::optional<int> ours, std::optional<int> theirs, const char* suffix = "") {
-            const auto text = [&](std::optional<int> value) { return value ? std::to_string(*value) + suffix : "--"; };
+            const auto text = [&](std::optional<int> value) { return value ? std::to_string(*value) + suffix : DisplayText::kNoValue; };
             const int tone = ours && theirs ? (*ours > *theirs) - (*ours < *theirs) : 0;
             addCompare(label, text(ours), text(theirs), tone);
         };
@@ -1256,8 +1248,8 @@ void HistoryView::RebuildDetail() {
             const float ourAvgSpd = ourHits > 0 ? (ourSpeedSum / static_cast<float>(ourHits)) : 0.0f;
             const float theirAvgSpd = theirHits > 0 ? (theirSpeedSum / static_cast<float>(theirHits)) : 0.0f;
             addCompare("Avg Hit Speed",
-                       ourHits > 0 ? FormatSpeed(ourAvgSpd, imperial) : "--",
-                       theirHits > 0 ? FormatSpeed(theirAvgSpd, imperial) : "--",
+                       ourHits > 0 ? DisplayText::Speed(ourAvgSpd, imperial) : DisplayText::kNoValue,
+                       theirHits > 0 ? DisplayText::Speed(theirAvgSpd, imperial) : DisplayText::kNoValue,
                        !ourHits || !theirHits ? 0 : (ourAvgSpd > theirAvgSpd) - (ourAvgSpd < theirAvgSpd));
 
             playerCount("Kickoff First Touches", ourFirstTouches, theirFirstTouches);
@@ -1277,8 +1269,8 @@ void HistoryView::RebuildDetail() {
             const float ourFirstHitAvg = ourFirstHitCount ? ourFirstHitSum / ourFirstHitCount : 0.0f;
             const float theirFirstHitAvg = theirFirstHitCount ? theirFirstHitSum / theirFirstHitCount : 0.0f;
             addCompare("Avg kickoff first hit",
-                       ourFirstHitCount ? FormatNumber(ourFirstHitAvg, 2) + " s" : "--",
-                       theirFirstHitCount ? FormatNumber(theirFirstHitAvg, 2) + " s" : "--",
+                       ourFirstHitCount ? FormatNumber(ourFirstHitAvg, 2) + " s" : DisplayText::kNoValue,
+                       theirFirstHitCount ? FormatNumber(theirFirstHitAvg, 2) + " s" : DisplayText::kNoValue,
                        !ourFirstHitCount || !theirFirstHitCount ? 0 : ourFirstHitAvg < theirFirstHitAvg ? 1
                                                                   : ourFirstHitAvg > theirFirstHitAvg   ? -1
                                                                                                         : 0);
@@ -1385,16 +1377,16 @@ void HistoryView::RebuildDetail() {
             m_carBoostCollected = std::to_string(c.boostCollected);
             m_carBoostUsed = std::to_string(c.boostUsed);
             const bool hasPads = c.padsFromPickupEvents || c.sampledSeconds > 0.0f;
-            m_carBigPads = hasPads ? std::to_string(c.bigPads) : "--";
-            m_carSmallPads = hasPads ? std::to_string(c.smallPads) : "--";
+            m_carBigPads = hasPads ? std::to_string(c.bigPads) : DisplayText::kNoValue;
+            m_carSmallPads = hasPads ? std::to_string(c.smallPads) : DisplayText::kNoValue;
             m_carPadSource = !hasPads                  ? "Not measured"
                              : !c.padsFromPickupEvents ? "Estimated from live data"
                              : m_boostMapHasData       ? "Exact from replay"
                                                        : "Exact from pickups";
             m_carHasSteals = c.padsFromPickupEvents;
             m_carStolenPads = std::to_string(c.stolenBigPads) + " big / " + std::to_string(c.stolenSmallPads) + " small";
-            m_carAvgSpeed = FormatSpeed(c.AverageSpeed(), imperial);
-            m_carMaxSpeed = FormatSpeed(c.maxSpeed, imperial);
+            m_carAvgSpeed = DisplayText::Speed(c.AverageSpeed(), imperial);
+            m_carMaxSpeed = DisplayText::Speed(c.maxSpeed, imperial);
             m_carPowerslides = std::to_string(c.powerslideCount) + " (" + FormatSec(c.powerslideSeconds) + ")";
             m_carDemoTime = FormatSec(c.demolishedSeconds);
 
@@ -1435,7 +1427,7 @@ void HistoryView::RebuildDetail() {
                 row.zero_boost = pct(t.zeroBoostSeconds);
                 row.full_boost = pct(t.fullBoostSeconds);
                 row.pads = (t.padsFromPickupEvents ? "" : "~") + std::to_string(t.bigPads) + " / " + std::to_string(t.smallPads);
-                row.avg_speed = FormatSpeed(t.AverageSpeed(), imperial);
+                row.avg_speed = DisplayText::Speed(t.AverageSpeed(), imperial);
                 row.supersonic = pct(t.supersonicSeconds);
                 row.air = pct(t.airSeconds);
                 row.powerslides = std::to_string(t.powerslideCount);
@@ -1453,11 +1445,11 @@ void HistoryView::RebuildDetail() {
             m_legacyDemoed = std::to_string(d.localStats->demoed);
             m_legacyCrossbars = std::to_string(d.localStats->crossbars);
             m_legacyHardestCrossbar = d.localStats->hardestCrossbar
-                                          ? FormatSpeed(*d.localStats->hardestCrossbar, imperial)
-                                          : "--";
+                                          ? DisplayText::Speed(*d.localStats->hardestCrossbar, imperial)
+                                          : DisplayText::kNoValue;
             m_legacyMaxBallSpeed = d.localStats->maxBallSpeed
-                                       ? FormatSpeed(*d.localStats->maxBallSpeed, imperial)
-                                       : "--";
+                                       ? DisplayText::Speed(*d.localStats->maxBallSpeed, imperial)
+                                       : DisplayText::kNoValue;
             m_legacyOwnGoals = std::to_string(d.localStats->ownGoals);
         }
 
@@ -1502,7 +1494,7 @@ void HistoryView::RebuildDetail() {
                     for (size_t i = 0; i < orderedEvents.size(); ++i) {
                         const int count = p.StatEvent(orderedEvents[i]);
                         teamTotals[i] += count;
-                        row.values.push_back(count > 0 ? std::to_string(count) : "—");
+                        row.values.push_back(count > 0 ? std::to_string(count) : DisplayText::kNoValue);
                     }
                     m_mechanicsRows.push_back(std::move(row));
                 }
@@ -1540,7 +1532,7 @@ void HistoryView::RebuildDetail() {
                 dot.tooltip_class = tooltipClass(x, y);
                 dot.player = me && !me->name.empty() ? me->name : "You";
                 dot.timing = FormatMinutesSeconds(h.playSeconds) + " elapsed";
-                dot.speed = FormatSpeed(h.speed, imperial) + " after touch";
+                dot.speed = DisplayText::Speed(h.speed, imperial) + " after touch";
                 const float relativeY = ourTeam == 1 ? -h.location.y : h.location.y;
                 const char* third = relativeY < -1707.0f  ? "Defensive third"
                                     : relativeY > 1707.0f ? "Attacking third"
@@ -1564,8 +1556,8 @@ void HistoryView::RebuildDetail() {
                 goal.timing = g.clockSeconds ? (g.overtime ? "+" : "") + FormatMinutesSeconds(*g.clockSeconds) +
                                                    (g.overtime ? " OT" : " remaining")
                                              : FormatMinutesSeconds(g.playSeconds) + " elapsed";
-                goal.speed = g.goalSpeed        ? FormatSpeed(*g.goalSpeed, imperial) + " goal speed"
-                             : g.lastTouchSpeed ? FormatSpeed(*g.lastTouchSpeed, imperial) + " last touch"
+                goal.speed = g.goalSpeed        ? DisplayText::Speed(*g.goalSpeed, imperial) + " goal speed"
+                             : g.lastTouchSpeed ? DisplayText::Speed(*g.lastTouchSpeed, imperial) + " last touch"
                                                 : "Speed not recorded";
                 goal.score = std::to_string(g.scoreAfter[ourTeam]) + " - " +
                              std::to_string(g.scoreAfter[theirTeam]) + " / " +
@@ -1660,7 +1652,7 @@ void HistoryView::RebuildDetail() {
             }
 
             if (e.ballSpeed.has_value()) {
-                const std::string speed = FormatSpeed(static_cast<float>(*e.ballSpeed), imperial);
+                const std::string speed = DisplayText::Speed(static_cast<float>(*e.ballSpeed), imperial);
                 if (row.detail.empty()) {
                     row.detail = speed;
                 } else {
@@ -1736,8 +1728,8 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
             out << "\nPossession: " << std::clamp(static_cast<int>(std::lround(a.PossessionShare(ourTeam) * 100.0f)), 0, 100) << "% - "
                 << std::clamp(static_cast<int>(std::lround(a.PossessionShare(1 - ourTeam) * 100.0f)), 0, 100) << "%\n";
         }
-        out << "Ball Speed: Avg " << FormatSpeed(a.AverageBallSpeed(), imperial) << " | Max "
-            << FormatSpeed(a.maxBallSpeed, imperial) << "\n";
+        out << "Ball Speed: Avg " << DisplayText::Speed(a.AverageBallSpeed(), imperial) << " | Max "
+            << DisplayText::Speed(a.maxBallSpeed, imperial) << "\n";
 
         if (me && me->car && me->car->sampledSeconds > 0.0f) {
             const auto& c = *me->car;

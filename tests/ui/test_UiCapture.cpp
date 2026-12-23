@@ -9,8 +9,10 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/Context.h>
@@ -60,6 +62,15 @@ namespace {
             return true;
         }
     };
+
+    // Lets transitions finish so an image shows the page at rest. Endless motion stops at the time limit.
+    void Settle(RmlUiController& controller) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        do {
+            controller.Render();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (controller.ShouldRender() && std::chrono::steady_clock::now() < deadline);
+    }
 
     void SeedEncounters(MatchState& match) {
         auto& mate = match.roster.at("Epic|mate_01");
@@ -231,6 +242,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         const auto capture = [&](const char* filename) {
             warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+            Settle(controller);
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string err;
@@ -270,6 +282,7 @@ TEST(UiCapture, EmitOverlayAndDashboardScreenshots) {
         const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         const auto capture = [&](const char* filename) {
             warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+            Settle(controller);
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string err;
@@ -346,9 +359,10 @@ TEST(UiCapture, EmitGuideScreenshots) {
             }
             return nullptr;
         };
-        const auto capture = [&](const char* file) {
+        const auto capture = [&](const char* file, bool settle = true) {
             const float clear[4] = {};
             warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+            if (settle) Settle(controller);
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string error;
@@ -502,7 +516,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
             pointAt(dragFrom);
             context->ProcessMouseButtonDown(0, 0);
             pointAt(dragTo);
-            capture("settings-dashboard-drag.png");
+            capture("settings-dashboard-drag.png", false);
             ASSERT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
             context->ProcessMouseButtonUp(0, 0);
             controller.Render();
@@ -536,7 +550,7 @@ TEST(UiCapture, EmitGuideScreenshots) {
             context->ProcessMouseMove(static_cast<int>(matchBlock->GetAbsoluteLeft() + matchBlock->GetOffsetWidth() * 0.5f),
                                       static_cast<int>(matchBlock->GetAbsoluteTop() + matchBlock->GetOffsetHeight() * 0.75f), 0);
             context->ProcessMouseButtonUp(0, 0);
-            capture("settings-dashboard-land.png");
+            capture("settings-dashboard-land.png", false);
             ASSERT_TRUE(WaitForTestCondition([&] {
                 controller.Render();
                 return !controller.ShouldRender();
@@ -889,6 +903,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     const auto capture = [&](const char* name) {
         const float clear[4] = {0.0f, 0.0f, 0.0f, captureOverlay ? 0.0f : 1.0f};
         warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+        Settle(controller);
         warp.context->ClearRenderTargetView(warp.target.Get(), clear);
         controller.Render();
         std::string error;
@@ -908,7 +923,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         ASSERT_NE(find(unknown), nullptr);
         EXPECT_EQ(find(observed)->GetInnerRML(), "1271 (+11)");
         EXPECT_EQ(find(estimated)->GetInnerRML(), "~1281 (+10)");
-        EXPECT_EQ(find(unknown)->GetInnerRML(), "--");
+        EXPECT_EQ(find(unknown)->GetInnerRML(), "–");
         EXPECT_EQ(find(pending)->GetInnerRML(), "Pending");
         if (captureOverlay) {
             auto* legacy = find("[data-match-guid='capture-match-3'] .match-mmr");
@@ -1121,7 +1136,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         const auto* estimateTooltip = estimated->QuerySelector(".tooltip-bubble");
         ASSERT_NE(estimateTooltip, nullptr);
         EXPECT_EQ(estimateTooltip->GetInnerRML(), "1271 -&gt; ~1281");
-        EXPECT_TRUE(unknown->GetInnerRML().starts_with("--"));
+        EXPECT_TRUE(unknown->GetInnerRML().starts_with("–"));
         auto* legacy = find("[data-match-id='3'] .history-cell-mmr");
         ASSERT_NE(legacy, nullptr);
         EXPECT_FLOAT_EQ(observed->GetParentNode()->GetOffsetHeight(), legacy->GetParentNode()->GetOffsetHeight());
@@ -1678,6 +1693,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     const auto capture = [&](const std::string& name) {
         const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+        Settle(controller);
         warp.context->ClearRenderTargetView(warp.target.Get(), clear);
         controller.Render();
         std::string error;
