@@ -2304,6 +2304,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     border-bottom: 1dp #eef1f517;
 }
 .history-detail-actions { align-items: flex-end; margin-left: auto; }
+.history-delete-confirm { align-items: center; }
 .history-detail-result { font-family: "Russo One"; font-size: 20dp; }
 .history-detail-score { font-size: 20dp; font-weight: 700; }
 .history-detail-score.label { font-size: 14dp; font-weight: 500; }

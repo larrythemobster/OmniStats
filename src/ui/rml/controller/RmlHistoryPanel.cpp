@@ -291,6 +291,18 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32)
                 ShowToast("Couldn't show this replay in Explorer.", Toast::Error);
         }
+    } else if (action == "history-delete-match") {
+        const auto& detail = m_history.model.Detail();
+        if (detail && std::ranges::any_of(m_snap.live->sessionMatchGuids, [&](const auto& guid) { return _stricmp(guid.c_str(), detail->matchGuid.c_str()) == 0; }))
+            ShowToast("This match is part of your current session. You can delete it once the session ends.", Toast::Info);
+        else
+            m_history.model.SetDeleteConfirm(true);
+        m_renderDirty = true;
+    } else if (action == "history-cancel-delete") {
+        m_history.model.SetDeleteConfirm(false);
+        m_renderDirty = true;
+    } else if (action == "history-confirm-delete") {
+        DeleteHistoryMatch();
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();
         if (detailOpt) {

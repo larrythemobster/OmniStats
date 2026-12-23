@@ -108,6 +108,7 @@ class DatabaseManager {
         return m_unsavedMatchCount.load(std::memory_order_relaxed);
     }
     void AsyncRetryUnsavedMatches();
+    bool DeleteMatch(int64_t matchId, const std::string& account, std::string& error);
     void AsyncBackUpIfDue();
     // Runs on the database queue after any match saves already queued.
     void AsyncAfterQueuedSaves(std::function<void()> job);
@@ -297,7 +298,9 @@ class DatabaseManager {
 
     int64_t SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill);
     bool DeleteHistoryOnWriter(std::string& error);
+    bool DeleteMatchOnWriter(int64_t matchId, const std::string& account, std::string& error);
     void RetryUnsavedMatches();
+    void InvalidateMatchHistory();
     void MarkRecordedMatchOnWriter();
     void InvalidateHistoryStats();
     void InvalidateSessionInsights(const SessionRecap& recap);

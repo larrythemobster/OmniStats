@@ -59,6 +59,44 @@ TEST(HistorySafety, FailedMatchSaveIsKeptAndRetried) {
     EXPECT_EQ(Count(db, "SELECT COUNT(*) FROM Matches;"), 2);
 }
 
+TEST(HistorySafety, DeletingAMatchCorrectsItsSession) {
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    for (int i = 0; i < 3; ++i)
+        db.SaveMatch(Match("m" + std::to_string(i), i != 1, 1'700'000'000 + i * 600, i + 1));
+    db.SaveMatch(Match("later", true, 1'700'500'000));
+    while (db.BackfillSessions({.preferredAccount = kSelf}) > 0) {
+    }
+    ASSERT_EQ(Count(db, "SELECT COUNT(*) FROM Sessions;"), 2);
+
+    std::string error;
+    ASSERT_TRUE(db.DeleteMatch(Count(db, "SELECT id FROM Matches WHERE match_guid = 'm0';"), kSelf, error)) << error;
+    EXPECT_EQ(Count(db, "SELECT wins FROM Sessions WHERE started_at < 1700400000;"), 1);
+    EXPECT_EQ(Count(db, "SELECT losses FROM Sessions WHERE started_at < 1700400000;"), 1);
+    EXPECT_EQ(Count(db, "SELECT json_extract(totals_json, '$.goals') FROM Sessions WHERE started_at < 1700400000;"), 5);
+    for (const char* table : {"MatchPlayers", "MatchPlayerStats"})
+        EXPECT_EQ(Count(db, std::string("SELECT COUNT(*) FROM ") + table + " WHERE match_id NOT IN (SELECT id FROM Matches);"), 0);
+
+    ASSERT_TRUE(db.DeleteMatch(Count(db, "SELECT id FROM Matches WHERE match_guid = 'later';"), kSelf, error)) << error;
+    EXPECT_EQ(Count(db, "SELECT COUNT(*) FROM Sessions;"), 1) << "a session with no matches left goes too";
+    EXPECT_FALSE(db.DeleteMatch(99999, kSelf, error));
+    EXPECT_FALSE(error.empty());
+}
+
+TEST(HistorySafety, DeletingAMatchKeepsWinsThatWereNeverSaved) {
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    db.SaveMatch(Match("saved", true, 1'700'000'000));
+    while (db.BackfillSessions({.preferredAccount = kSelf}) > 0) {
+    }
+    database::sqlite::Connection connection(db.GetRawDb(), false);
+    connection.Execute("UPDATE Sessions SET wins = 4, losses = 2, source = 'live';");
+    std::string error;
+    ASSERT_TRUE(db.DeleteMatch(Count(db, "SELECT id FROM Matches;"), kSelf, error)) << error;
+    EXPECT_EQ(Count(db, "SELECT wins FROM Sessions;"), 3);
+    EXPECT_EQ(Count(db, "SELECT losses FROM Sessions;"), 2);
+}
+
 TEST(HistorySafety, WeeklyBackupRunsOnceAndRestoreCanBeUndone) {
     TempDirectory temp;
     const auto path = (temp.path / "omnistats.db").string();

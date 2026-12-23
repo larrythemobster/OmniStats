@@ -493,6 +493,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("detail_our_team", &m_detailOurTeam);
     constructor.Bind("detail_their_team", &m_detailTheirTeam);
     constructor.Bind("detail_ballchasing_url", &m_detailBallchasingUrl);
+    constructor.Bind("detail_confirm_delete", &m_detailConfirmDelete);
 
     if (auto row = constructor.RegisterStruct<HistoryReviewRow>()) {
         row.RegisterMember("clock", &HistoryReviewRow::clock);
@@ -850,9 +851,15 @@ void HistoryView::OpenDetail() {
     m_detailOpen = true;
     m_eventFilter = "all";
     m_eventTeamFilter = "all";
+    SetDeleteConfirm(false);
     Dirty("event_filter");
     Dirty("event_team_filter");
     SetDetail({}, true);
+}
+
+void HistoryView::SetDeleteConfirm(bool confirm) {
+    m_detailConfirmDelete = confirm;
+    Dirty("detail_confirm_delete");
 }
 
 void HistoryView::SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading) {

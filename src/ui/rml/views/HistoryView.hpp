@@ -234,6 +234,7 @@ class HistoryView {
     void SetPage(std::span<const MatchRow> rows, int totalCount);
 
     void OpenDetail();
+    void SetDeleteConfirm(bool confirm);
     void SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading = false);
     void CloseDetail(Rml::ElementDocument* document = nullptr);
     void SetDetailTab(const std::string& tab);
@@ -333,6 +334,7 @@ class HistoryView {
     Rml::String m_detailV1Note;
     bool m_hasV1Note = false;
     Rml::String m_detailBallchasingUrl;
+    bool m_detailConfirmDelete = false;
 
     bool m_reviewVisible = false;
     bool m_reviewPreview = false;

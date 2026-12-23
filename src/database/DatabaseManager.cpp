@@ -335,6 +335,58 @@ void DatabaseManager::AsyncBackUpIfDue() {
     });
 }
 
+bool DatabaseManager::DeleteMatch(int64_t matchId, const std::string& account, std::string& error) {
+    database::RenderThreadGuard::Check();
+    auto deletion = std::make_shared<std::packaged_task<bool()>>([&] { return DeleteMatchOnWriter(matchId, account, error); });
+    auto result = deletion->get_future();
+    if (!m_jobQueue.Enqueue([deletion] { (*deletion)(); }, DbJobPriority::Critical)) {
+        error = "The database is shutting down.";
+        return false;
+    }
+    return result.get();
+}
+
+bool DatabaseManager::DeleteMatchOnWriter(int64_t matchId, const std::string& account, std::string& error) {
+    auto lock = LockWriter();
+    std::string guid;
+    int64_t endedAtMs = 0;
+    try {
+        database::sqlite::Statement match(m_db, "SELECT COALESCE(match_guid, ''), COALESCE(unixepoch(timestamp), 0) * 1000 FROM Matches WHERE id = ?1;");
+        match.Bind(1, matchId);
+        if (match.Step()) {
+            guid = match.Get<std::string>(0);
+            endedAtMs = match.Get<int64_t>(1);
+        }
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+    if (!repository::MatchRepository::DeleteMatch(m_db, matchId)) {
+        error = "The match couldn't be removed from the database.";
+        return false;
+    }
+    database::HistoryOverlayInput removed;
+    removed.voided = database::HistoryOverlayInput::Voided{account, guid, endedAtMs};
+    m_historyOverlay.Accept(removed);
+    InvalidateMatchHistory();
+    return true;
+}
+
+void DatabaseManager::InvalidateMatchHistory() {
+    m_accountStats.InvalidateAll();
+    m_detailedStatsSummary.InvalidateAll();
+    m_tournamentBracket.InvalidateAll();
+    m_seasonSummaries.InvalidateAll();
+    m_insights.InvalidateAll();
+    m_recapMatches.InvalidateAll();
+    m_matchPage.InvalidateAll();
+    m_matchDetail.InvalidateAll();
+    m_recentMatches.InvalidateAll();
+    m_streamingRecentMatches.InvalidateAll();
+    m_lifetimeMmr.InvalidateAll();
+    m_playerScout.InvalidateAll();
+}
+
 void DatabaseManager::AsyncAfterQueuedSaves(std::function<void()> job) {
     (void)m_jobQueue.Enqueue(std::move(job), DbJobPriority::Normal);
 }

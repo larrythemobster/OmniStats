@@ -351,6 +351,7 @@ class RmlUiController final : public Rml::EventListener {
     void ShowStartupNotices();
     void WatchUnsavedMatches();
     void RestoreBackup();
+    void DeleteHistoryMatch();
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);

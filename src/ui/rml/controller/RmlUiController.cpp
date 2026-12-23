@@ -1619,6 +1619,27 @@ void RmlUiController::RestoreBackup() {
     PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
 }
 
+void RmlUiController::DeleteHistoryMatch() {
+    const auto detail = m_history.model.Detail();
+    m_history.model.SetDeleteConfirm(false);
+    if (!detail || !m_dbManager) return;
+    StartBackgroundTask("Deleting match...", [this, db = m_dbManager, id = detail->matchId, account = m_history.model.Account()](std::stop_token) -> std::function<void()> {
+        std::string error;
+        const bool ok = db->DeleteMatch(id, account, error);
+        return [this, ok, id, error = std::move(error)] {
+            if (!ok) {
+                ShowToast("Couldn't delete the match: " + error, Toast::Error);
+                return;
+            }
+            if (m_history.model.Detail() && m_history.model.Detail()->matchId == id) m_history.model.CloseDetail(m_history.Document());
+            ObserveHistoryPage(true);
+            RefreshInsights(true);
+            m_renderDirty = true;
+            ShowToast("Match deleted.");
+        };
+    });
+}
+
 void RmlUiController::DeleteLocalHistory() {
     const bool started = StartBackgroundTask("Deleting match history...", [this](std::stop_token /*stop*/) -> std::function<void()> {
         std::string error = m_state && m_dbManager ? m_state->mailbox->DeleteLocalHistory() : "Database is unavailable.";

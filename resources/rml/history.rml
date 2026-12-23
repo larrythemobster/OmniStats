@@ -170,6 +170,12 @@
                                 <button class="ghost compact" data-if="detail_ballchasing_url != ''" data-action="open-ballchasing-url" data-attr-data-url="detail_ballchasing_url">Open on ballchasing</button>
                                 <button class="ghost compact tooltip-host" data-action="history-copy">Copy summary<span class="tooltip-bubble align-right">Includes player names and stats</span></button>
                                 <button class="ghost compact tooltip-host" data-if="detail_has_score" data-action="history-share-card">Share card<span class="tooltip-bubble align-right">Open in your browser and copy the link</span></button>
+                                <button class="ghost compact" data-if="!detail_confirm_delete" data-action="history-delete-match">Delete match</button>
+                            </div>
+                            <div class="row gap-sm history-delete-confirm" data-if="detail_result != '' && detail_confirm_delete">
+                                <span class="label">Delete this match for good?</span>
+                                <button class="danger compact" data-action="history-confirm-delete">Delete</button>
+                                <button class="ghost compact" data-action="history-cancel-delete">Cancel</button>
                             </div>
                         </div>
                     </div>

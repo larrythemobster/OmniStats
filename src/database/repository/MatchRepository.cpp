@@ -204,6 +204,75 @@ namespace database::repository {
         }
     }
 
+    namespace {
+        void EraseMatchRows(sqlite::Connection& db, int64_t matchId) {
+            for (const char* sql : {"DELETE FROM MatchEvents WHERE match_id = ?;",
+                                    "DELETE FROM MatchPlayerStats WHERE match_id = ?;",
+                                    "DELETE FROM MatchLocalStats WHERE match_id = ?;",
+                                    "DELETE FROM MatchAnalytics WHERE match_id = ?;",
+                                    "DELETE FROM MatchPlayers WHERE match_id = ?;",
+                                    "DELETE FROM Matches WHERE id = ?;"}) {
+                sqlite::Statement stmt(db, sql);
+                stmt.Bind(1, matchId);
+                stmt.Execute();
+            }
+        }
+    }
+
+    bool MatchRepository::DeleteMatch(sqlite::Connection& db, int64_t matchId) {
+        if (!db.IsOpen() || matchId <= 0) return false;
+        try {
+            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            std::string generation, guid, account;
+            int64_t sessionId = 0;
+            bool win = false, pending = false, everyMatchSaved = false;
+            {
+                sqlite::Statement match(db, R"(
+                    SELECT COALESCE(m.rating_generation, ''), COALESCE(m.match_guid, ''), COALESCE(m.session_id, 0),
+                           COALESCE(m.win, 0), COALESCE(m.result_pending, 0), COALESCE(s.account, ''),
+                           s.wins + s.losses = (SELECT COUNT(*) FROM Matches other
+                                                WHERE other.session_id = s.id AND COALESCE(other.result_pending, 0) = 0)
+                    FROM Matches m LEFT JOIN Sessions s ON s.id = m.session_id WHERE m.id = ?1;
+                )");
+                match.Bind(1, matchId);
+                if (!match.Step()) return false;
+                generation = match.Get<std::string>(0);
+                guid = match.Get<std::string>(1);
+                sessionId = match.Get<int64_t>(2);
+                win = match.Get<bool>(3);
+                pending = match.Get<bool>(4);
+                account = match.Get<std::string>(5);
+                everyMatchSaved = match.Get<bool>(6);
+            }
+            EraseMatchRows(db, matchId);
+            if (!SessionRepository::ResolveRatingMember(db, generation, guid, std::nullopt, false)) return false;
+            if (sessionId > 0) {
+                sqlite::Statement remaining(db, "SELECT COUNT(*) FROM Matches WHERE session_id = ?1;");
+                remaining.Bind(1, sessionId);
+                const bool empty = remaining.Step() && remaining.Get<int>(0) == 0;
+                remaining.Reset();
+                if (empty && everyMatchSaved) {
+                    sqlite::Statement session(db, "DELETE FROM Sessions WHERE id = ?1;");
+                    session.Bind(1, sessionId);
+                    session.Execute();
+                } else if (everyMatchSaved) {
+                    if (!SessionRepository::RecomputeBackfillSession(db, sessionId, account)) return false;
+                } else if (!pending) {
+                    sqlite::Statement session(db, win ? "UPDATE Sessions SET wins = MAX(0, wins - 1) WHERE id = ?1;"
+                                                      : "UPDATE Sessions SET losses = MAX(0, losses - 1) WHERE id = ?1;");
+                    session.Bind(1, sessionId);
+                    session.Execute();
+                    SessionRepository::RefreshMixedRating(db, sessionId);
+                }
+            }
+            tx.Commit();
+            return true;
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Failed to delete match " << matchId << ": " << e.what() << "\n";
+            return false;
+        }
+    }
+
     MatchRepository::SaveOutcome MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot) {
         const bool validResult =
             snapshot.validResult &&
@@ -218,16 +287,7 @@ namespace database::repository {
                 const auto token = generation.Step() ? generation.Get<std::string>(0) : std::string{};
                 const auto sessionId = generation.Get<int64_t>(1);
                 generation.Reset();
-                for (const char* sql : {"DELETE FROM MatchEvents WHERE match_id = ?;",
-                                        "DELETE FROM MatchPlayerStats WHERE match_id = ?;",
-                                        "DELETE FROM MatchLocalStats WHERE match_id = ?;",
-                                        "DELETE FROM MatchAnalytics WHERE match_id = ?;",
-                                        "DELETE FROM MatchPlayers WHERE match_id = ?;",
-                                        "DELETE FROM Matches WHERE id = ?;"}) {
-                    sqlite::Statement stmt(db, sql);
-                    stmt.Bind(1, matchId);
-                    stmt.Execute();
-                }
+                EraseMatchRows(db, matchId);
                 if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, std::nullopt, false))
                     return SaveOutcome::Failed;
                 SessionRepository::RefreshMixedRating(db, sessionId);
