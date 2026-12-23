@@ -480,7 +480,7 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selectors, "border-right-color", bevelSide);
         rule(selectors, "border-bottom-color", bevelBottom);
     };
-    const std::string raisedCards = ".dashboard-widget, .overlay-card";
+    const std::string raisedCards = ".dashboard-widget, .overlay-card, .whats-new-card, .whats-new-tile";
     if (raised) {
         bevel(raisedCards + ", .team-block .player-row");
         rule(raisedCards, "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
@@ -488,6 +488,10 @@ void RmlUiController::UpdateThemeProperties() {
         rule(raisedCards, "border-color", line);
         rule(".team-block .player-row", "border-color", "transparent");
     }
+    rule(".whats-new-tile", "background-color", CssColor(config.themeRosterCard));
+    rule(".whats-new-head", "decorator", "horizontal-gradient(" + CssColor({accentFill.r, accentFill.g, accentFill.b, 0.38f}) + " " + CssColor({accentFill.r, accentFill.g, accentFill.b, 0.04f}) + ")");
+    rule(".whats-new-title, .whats-new-name", "color", text);
+    rule(".whats-new-version, .whats-new-detail, .whats-new-section", "color", muted);
     rule(".overlay-edit", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "background-color", CssColor(MixThemeColor(m_config.themeBg, accentFill, 0.12f)));

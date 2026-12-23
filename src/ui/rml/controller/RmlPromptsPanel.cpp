@@ -276,12 +276,21 @@ void RmlUiController::CheckWhatsNew() {
 }
 
 std::string RmlUiController::RenderWhatsNew() const {
-    std::string html = "<div class='prompt-backdrop'><div class='card prompt-card'>"
-                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>What's new in " +
-                       std::string(AppVersion::Current) + "</div></div><div class='prompt-body whats-new'>";
-    for (const auto& change : WhatsNew::Current())
-        html += "<div class='whats-new-item'>" + Escape(change) + "</div>";
-    return html + "</div><div class='row gap-sm prompt-actions'><div class='grow'></div>" + Button("whats-new-close", "Got it", "primary") + "</div></div></div>";
+    std::string added, fixed;
+    for (const auto& change : WhatsNew::Current()) {
+        const auto text = "<div class='whats-new-name'>" + Escape(change.title) + "</div><div class='whats-new-detail'>" + Escape(change.detail) + "</div></div>";
+        if (change.fix)
+            fixed += "<div class='whats-new-fix'>" + text;
+        else
+            added += "<div class='whats-new-tile'>" + text;
+    }
+    std::string html = "<div class='prompt-backdrop'><div class='card prompt-card whats-new-card'>"
+                       "<div class='row whats-new-head'><img src='res://images/Logo.png'/><div class='grow'><div class='whats-new-title'>What's new</div>"
+                       "<div class='whats-new-version'>OmniStats " +
+                       std::string(AppVersion::Current) + "</div></div></div><div class='whats-new-body'>";
+    if (!added.empty()) html += "<div class='whats-new-tiles'>" + added + "</div>";
+    if (!fixed.empty()) html += "<div class='whats-new-section'>Fixed and improved</div>" + fixed;
+    return html + "</div><div class='row whats-new-actions'><div class='whats-new-detail grow'>You can reopen this from Settings > Troubleshooting.</div>" + Button("whats-new-close", "Got it", "primary") + "</div></div></div>";
 }
 
 void RmlUiController::CheckPollPrompt() {

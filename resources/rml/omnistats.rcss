@@ -792,9 +792,20 @@ button:disabled { color: #686868; background-color: #191919; border-color: #2929
 .prompt-head .brand-logo { margin-right: 10dp; }
 .prompt-title { display: block; font-family: "Russo One"; font-size: 17dp; line-height: 1.2; color: #ffffff; }
 .prompt-body { display: block; font-size: 13dp; line-height: 1.5; color: #c3cad6; }
-.whats-new { max-height: 440dp; overflow-y: auto; }
-.whats-new-item { display: block; padding: 7dp 0; border-top: 1dp #eef1f50f; }
-.whats-new-item:first-child { border-top: 0; }
+.whats-new-card { width: 600dp; padding: 0; }
+.whats-new-head { align-items: center; padding: 18dp 22dp; border-radius: 13dp 13dp 0 0; }
+.whats-new-head img { width: 38dp; height: 38dp; margin-right: 14dp; }
+.whats-new-title { display: block; font-family: "Russo One"; font-size: 21dp; line-height: 1.2; }
+.whats-new-version { display: block; margin-top: 2dp; font-size: 12.5dp; }
+.whats-new-body { display: block; max-height: 470dp; padding: 16dp 22dp 0; overflow-y: auto; }
+.whats-new-tiles { display: flex; flex-wrap: wrap; gap: 8dp; }
+.whats-new-tile { display: block; flex: 1 1 45%; padding: 10dp 12dp 11dp; border: 1dp #2d2d2d; border-radius: 8dp; box-sizing: border-box; }
+.whats-new-name { display: block; font-size: 13.5dp; font-weight: 600; line-height: 1.35; }
+.whats-new-detail { display: block; font-size: 12dp; line-height: 1.45; }
+.whats-new-tile .whats-new-detail { margin-top: 3dp; }
+.whats-new-section { display: block; margin: 16dp 0 6dp; font-size: 12dp; font-weight: 600; }
+.whats-new-fix { display: block; padding: 4dp 0; }
+.whats-new-actions { align-items: center; padding: 14dp 22dp 18dp; }
 .prompt-detail { display: block; margin-top: 10dp; font-size: 12dp; line-height: 1.45; color: #8f99a8; }
 .prompt-path {
     display: block;

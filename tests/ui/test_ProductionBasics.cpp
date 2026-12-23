@@ -13,9 +13,15 @@ namespace {
 }
 
 TEST(WhatsNew, NotesOnlyApplyToTheirOwnVersion) {
-    const std::string notes = "2.7.0\r\n- First change\r\n\r\nnot a change\r\n- Second change";
-    EXPECT_EQ(WhatsNew::For(notes, "2.7.0"), (std::vector<std::string>{"First change", "Second change"}));
-    EXPECT_TRUE(WhatsNew::For(notes, "2.7.1").empty());
+    const auto changes = WhatsNew::For("2.7.0\r\nnew: Backups | Saved weekly.\r\n\r\nnot a change\r\nfix: No detail", "2.7.0");
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].title, "Backups");
+    EXPECT_EQ(changes[0].detail, "Saved weekly.");
+    EXPECT_FALSE(changes[0].fix);
+    EXPECT_EQ(changes[1].title, "No detail");
+    EXPECT_TRUE(changes[1].detail.empty());
+    EXPECT_TRUE(changes[1].fix);
+    EXPECT_TRUE(WhatsNew::For("2.7.0\nnew: Backups", "2.7.1").empty());
     EXPECT_TRUE(WhatsNew::For("", "2.7.0").empty());
 }
 
