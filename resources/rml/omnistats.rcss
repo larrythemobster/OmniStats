@@ -1692,6 +1692,13 @@ body.view-document { pointer-events: none; }
 .view-header .brand-title { font-size: 17dp; }
 .view-header .label { font-size: 12dp; margin-top: 2dp; }
 .view-tabs { flex-shrink: 0; flex-wrap: wrap; gap: 4dp; padding: 8dp 16dp 0 16dp; border-bottom: 1dp #eef1f517; }
+button, .button, .sortable, .player-link, .match-data, .poll-option, .note-badge, .note-add, .scout-encounter,
+.accounts-row.item, .session-row.item, .past-row.item { tab-index: auto; }
+.tab-blocked { focus: none; }
+#app button:focus-visible { border-color: #eef1f5; }
+#app .tab-button:focus-visible, #app .sortable:focus-visible, #app .player-link:focus-visible, #app .note-badge:focus-visible, #app .note-add:focus-visible { text-decoration: underline; }
+#app .match-data:focus-visible, #app .poll-option:focus-visible, #app .scout-encounter:focus-visible,
+#app .accounts-row.item:focus-visible, #app .session-row.item:focus-visible, #app .past-row.item:focus-visible { background-color: #eef1f526; }
 .tab-button {
     min-height: 32dp;
     line-height: 30dp;

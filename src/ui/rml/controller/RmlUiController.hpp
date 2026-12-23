@@ -349,6 +349,8 @@ class RmlUiController final : public Rml::EventListener {
     void ShowUndoToast(std::string message, std::function<void()> undo);
     bool UndoToast(Rml::Element* button = nullptr);
     void ShowStartupNotices();
+    // Clicks need focus too, so this only applies while a Tab press is handled.
+    void LimitTabToFront(bool limit);
     void WatchUnsavedMatches();
     void RestoreBackup();
     void DeleteHistoryMatch();

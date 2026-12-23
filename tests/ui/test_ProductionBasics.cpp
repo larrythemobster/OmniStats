@@ -42,6 +42,46 @@ TEST_F(RmlUiControllerStateTest, ResettingTheDashboardCanBeUndone) {
     EXPECT_FLOAT_EQ(Config::Read().dashboard_layout.leftColumnWeight, 0.7f);
 }
 
+TEST_F(RmlUiControllerStateTest, TabReachesButtonsAndStaysInFrontOfTheDashboard) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    const auto config = DashboardConfig();
+    controller.Update(config);
+    controller.Render();
+    auto* context = RmlContext(controller);
+    const auto tab = [&] {
+        controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_TAB, 0);
+        controller.Render();
+        return context->GetFocusElement();
+    };
+    auto* first = tab();
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->GetTagName(), "button");
+    EXPECT_TRUE(first->IsPseudoClassSet("focus-visible"));
+
+    state->ui.showMenu = true;
+    controller.Update(config, false);
+    controller.Render();
+    auto* settings = SettingsRoot(controller);
+    bool openedPage = false;
+    for (int i = 0; i < 40; ++i) {
+        auto* focus = tab();
+        ASSERT_NE(focus, nullptr);
+        ASSERT_TRUE(focus->Closest("#settings-root") == settings) << "Tab left Settings at step " << i;
+        if (focus->GetAttribute<Rml::String>("data-action", "") != "settings-page" || focus->IsClassSet("active")) continue;
+        const auto page = focus->GetAttribute<Rml::String>("data-page", "");
+        context->ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+        controller.Update(config, false);
+        controller.Render();
+        openedPage = settings->QuerySelector(".settings-page")->GetAttribute<Rml::String>("data-page", "") == page;
+        break;
+    }
+    EXPECT_TRUE(openedPage) << "Enter must press the focused button";
+}
+
 TEST_F(RmlUiControllerStateTest, FailedRankLookupIsNotShownAsUnranked) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";

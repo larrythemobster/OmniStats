@@ -491,6 +491,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".settings-sidebar button.active", "color", labelOn(config.themeText, config.themeSelection));
     rule(".choice-card.selected", "border-color", accent);
     rule(".choice-card.selected, .session-row.item.selected", "background-color", accentDark);
+    rule("#app button:focus-visible", "border-color", labelOn(config.themeText, config.themeBg));
     rule(".session-row.item:hover, .history-row.item:hover, .accounts-row.item:hover, .people-row.item:hover, .settings-page .setting-row:hover", "background-color", CssColor(config.themeRowHover));
     rule("select selectbox option:checked", "background-color", accentDark);
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));

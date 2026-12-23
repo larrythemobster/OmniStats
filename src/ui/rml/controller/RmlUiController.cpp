@@ -426,7 +426,10 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     const auto slider = message == WM_KEYDOWN && (wParam == VK_LEFT || wParam == VK_RIGHT)
                             ? ControlMotion::CaptureSlider(m_context)
                             : ControlMotion::Slider{};
+    const bool tab = message == WM_KEYDOWN && wParam == VK_TAB;
+    if (tab) LimitTabToFront(true);
     const bool handled = RmlInputWin32::ProcessWindowMessage(m_context, hwnd, message, wParam, lParam);
+    if (tab) LimitTabToFront(false);
     if (slider.bar) slider.Play();
     if (message == WM_LBUTTONUP) m_layoutDrag.Cancel();
     // Hover/focus/scroll state can change RmlUi pseudo-classes without touching
@@ -434,6 +437,19 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     if (handled || message == WM_KILLFOCUS || message == WM_SETFOCUS || message == WM_CAPTURECHANGED)
         m_renderDirty = true;
     return handled;
+}
+
+void RmlUiController::LimitTabToFront(bool limit) {
+    if (!m_document || !m_state) return;
+    const auto* prompt = Root("prompt-root");
+    const bool prompted = prompt->GetFirstChild() != nullptr;
+    const bool confirming = m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey || !m_confirmRestore.empty();
+    for (const char* id : {"dashboard-root", "overlay-root"})
+        Root(id)->SetClass("tab-blocked", limit && (prompted || m_state->ui.showMenu));
+    Root("settings-root")->SetClass("tab-blocked", limit && prompted);
+    if (auto* window = Root("settings-root")->QuerySelector(".settings-window")) window->SetClass("tab-blocked", limit && confirming);
+    // the search reads computed styles
+    if (limit) m_context->Update();
 }
 
 bool RmlUiController::ApplyMouseCursor() {
