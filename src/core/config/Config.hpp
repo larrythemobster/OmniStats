@@ -179,6 +179,12 @@ namespace Config {
 
     // Loads data/config.json from disk (or creates it with defaults if missing)
     void Load();
+    enum class LoadProblem { None,
+                             // reset to defaults, with the old file kept as config.json.corrupt
+                             Damaged,
+                             // defaults in use and nothing is saved, so the file stays as it was
+                             Unreadable };
+    LoadProblem LastLoadProblem();
     void Load(SecretStore& secrets);
 
     // Initializes the background thread for saving config to disk asynchronously

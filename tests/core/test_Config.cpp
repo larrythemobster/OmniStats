@@ -1070,6 +1070,17 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
               (std::vector<DashboardLayout::WidgetId>{DashboardLayout::WidgetId::LiveRoster, DashboardLayout::WidgetId::RankProgress}));
 }
 
+TEST_F(ConfigTest, DamagedConfigIsKeptAndReported) {
+    const std::filesystem::path path = Storage::GetDataDirectory() + "config.json";
+    std::ofstream(path, std::ios::trunc) << "{ \"port\": ";
+    Config::Load();
+    EXPECT_EQ(Config::LastLoadProblem(), Config::LoadProblem::Damaged);
+    EXPECT_TRUE(std::filesystem::exists(path.string() + ".corrupt"));
+    Config::Load();
+    EXPECT_EQ(Config::LastLoadProblem(), Config::LoadProblem::None);
+    std::filesystem::remove(path.string() + ".corrupt");
+}
+
 TEST_F(ConfigTest, UnreadableConfigIsNeverReplacedWithDefaults) {
     Config::Update([](ConfigData& c) { c.port = 45678; }, false);
     Config::Save();
@@ -1081,6 +1092,7 @@ TEST_F(ConfigTest, UnreadableConfigIsNeverReplacedWithDefaults) {
     CloseHandle(lock);
 
     EXPECT_FALSE(std::filesystem::exists(path.string() + ".corrupt"));
+    EXPECT_EQ(Config::LastLoadProblem(), Config::LoadProblem::Unreadable);
     Config::Update([](ConfigData& c) { c.port = 1; }, false);
     Config::Save();
     std::ifstream file(path);

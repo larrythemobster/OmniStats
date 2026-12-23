@@ -651,6 +651,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     CheckDejaVuPrompt();
     CheckSharePrompt();
     CheckPollPrompt();
+    ShowStartupNotices();
     WatchUnsavedMatches();
     if (themeChanged) {
         UpdateThemeProperties();
@@ -1538,6 +1539,14 @@ bool RmlUiController::UndoToast(Rml::Element* button) {
     RebuildToast();
     undo();
     return true;
+}
+
+void RmlUiController::ShowStartupNotices() {
+    if (!m_state || m_state->ui.startupNotices.empty()) return;
+    for (auto& notice : std::exchange(m_state->ui.startupNotices, {})) {
+        ShowToast(std::move(notice.text), notice.error ? Toast::Error : Toast::Success);
+        if (notice.error) m_notices.front().untilMs = SteadyNowMs() + 30000;
+    }
 }
 
 void RmlUiController::WatchUnsavedMatches() {

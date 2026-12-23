@@ -75,3 +75,15 @@ TEST_F(RmlUiControllerStateTest, ReplacingTheSourceKeyAsksFirst) {
     EXPECT_NE(Config::Read().streaming_token, "original");
     EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-action='confirm-rotate-key']"), nullptr);
 }
+
+TEST_F(RmlUiControllerStateTest, StartupNoticesAreShownOnce) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    state->ui.startupNotices.push_back({"Your settings file was damaged.", true});
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.f));
+    controller.Update(DashboardConfig());
+    ASSERT_NE(ToastRoot(controller)->QuerySelector(".toast.error"), nullptr);
+    EXPECT_TRUE(state->ui.startupNotices.empty());
+}

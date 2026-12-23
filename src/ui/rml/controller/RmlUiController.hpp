@@ -348,6 +348,7 @@ class RmlUiController final : public Rml::EventListener {
     void DismissToast(Rml::Element* toast);
     void ShowUndoToast(std::string message, std::function<void()> undo);
     bool UndoToast(Rml::Element* button = nullptr);
+    void ShowStartupNotices();
     void WatchUnsavedMatches();
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();

@@ -44,6 +44,7 @@ namespace Config {
     static std::jthread s_saveThread;
     // Set when config.json exists but cannot be read, so defaults never overwrite it.
     static bool s_writeBlocked = false;
+    static LoadProblem s_loadProblem = LoadProblem::None;
 
     ConfigData Read() {
         std::shared_lock<std::shared_mutex> lock(Mutex);
@@ -212,6 +213,7 @@ namespace Config {
         std::unique_lock<std::shared_mutex> lock(Mutex);
         std::string configFile = GetConfigPath();
         std::error_code existsEc;
+        s_loadProblem = LoadProblem::None;
         const bool exists = fs::exists(configFile, existsEc);
         if (!exists && !existsEc) {
             s_writeBlocked = false;
@@ -228,6 +230,7 @@ namespace Config {
         if (!text) {
             std::cout << "[Config] config.json could not be read. Using defaults and leaving the file untouched.\n";
             s_writeBlocked = true;
+            s_loadProblem = LoadProblem::Unreadable;
             ConfigSchema::ResetPreservedThemes();
             Current = ConfigData{};
             secrets.Reset();
@@ -380,11 +383,16 @@ namespace Config {
             std::cout << "[Config] Failed to parse config.json: " << e.what() << "\n";
             std::error_code ec;
             fs::rename(configFile, configFile + ".corrupt", ec);
+            s_loadProblem = LoadProblem::Damaged;
             Current = ConfigData{};
             secrets.Reset();
             SaveInternal(secrets);
             PublishRevision();
         }
+    }
+
+    LoadProblem LastLoadProblem() {
+        return s_loadProblem;
     }
 
     static uint64_t s_serializedSequence = 0;

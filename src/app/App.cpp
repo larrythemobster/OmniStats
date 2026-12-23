@@ -72,6 +72,10 @@ int App::Run() {
             m_state->status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::AutoInstall);
     }
     m_state->ui.showLifetimeGraph = startupConf.graph_default_lifetime;
+    if (Config::LastLoadProblem() == Config::LoadProblem::Damaged)
+        m_state->ui.startupNotices.push_back({"Your settings file was damaged, so settings are back to defaults. The old file is saved as config.json.corrupt in the OmniStats data folder.", true});
+    else if (Config::LastLoadProblem() == Config::LoadProblem::Unreadable)
+        m_state->ui.startupNotices.push_back({"Your settings file couldn't be read, so changes won't be saved. Close other programs that may be using it, then restart OmniStats.", true});
 
     // Stats API config check
     const auto apiPath = StatsApiConfig::ResolveConfigPath(startupConf.rocket_league_stats_api_config_path);

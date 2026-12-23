@@ -1,6 +1,8 @@
 #pragma once
 
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "core/game/MmrCategories.hpp"
 #include "core/state/SessionState.hpp"
@@ -12,7 +14,14 @@ class SummaryService;
 class PollService;
 struct LiveMatchSnapshot;
 
+struct StartupNotice {
+    std::string text;
+    bool error = false;
+};
+
 struct UiPresentation {
+    std::vector<StartupNotice> startupNotices;
+
     bool showOverlay = false;
     bool showMenu = false;
     bool h2hExpanded = false;
