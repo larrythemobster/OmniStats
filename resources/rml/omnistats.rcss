@@ -520,8 +520,8 @@ button.version-update .tooltip-bubble {
     left: 50%;
     top: 100%;
     bottom: auto;
-    min-width: 190dp;
-    margin-left: -95dp;
+    width: 240dp;
+    margin-left: -127dp;
     margin-top: 5dp;
     margin-bottom: 0;
 }
@@ -533,7 +533,7 @@ button.version-update .tooltip-bubble {
 .roster-header .label { flex-shrink: 0; white-space: nowrap; }
 .roster-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7dp; margin-top: 4dp; padding-top: 5dp; border-top: 1dp #2a2a2a88; color: #9aa4b2; font-size: 11dp; }
 .roster-footer span { white-space: nowrap; }
-.dashboard-widget-title { display: flex; flex-direction: row; align-items: center; margin-bottom: 4dp; }
+.dashboard-widget-title { display: flex; flex-flow: row wrap; align-items: center; margin-bottom: 4dp; }
 .dashboard-widget-title .name { font-family: "Russo One"; font-size: 15dp; letter-spacing: 0.4dp; }
 .dashboard-content { display: block; width: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; padding: 6dp 8dp; box-sizing: border-box; overflow-y: auto; }
 .dashboard-zone-top { display: block; width: 100%; margin-bottom: 6dp; box-sizing: border-box; }
@@ -751,7 +751,8 @@ button.window-control:hover .win-icon-restore .restore-front {
 button.window-control.danger:hover .win-icon-close {
     color: #ffffff;
 }
-.widget-controls { margin-bottom: 7dp; }
+.widget-controls { gap: 10dp; margin-left: auto; }
+.widget-controls .label { white-space: nowrap; }
 .compact-select.graph-select { min-width: 96dp; }
 .widget-controls .graph-range { margin-left: 8dp; margin-right: 4dp; white-space: nowrap; }
 .widget-controls .graph-zoom { margin-right: 0; }
@@ -1522,7 +1523,6 @@ body.toast-document { z-index: 100; pointer-events: none; }
 }
 .dashboard-widget .glance-metrics .metric-value { white-space: nowrap; }
 .dashboard-widget .glance-metrics .metric-label { overflow-wrap: break-word; }
-.dashboard-widget .widget-controls { gap: 10dp; margin-bottom: 3dp; }
 .dashboard-widget .gamemode-breakdown .row { min-height: 20dp; }
 .dashboard-widget .gamemode-breakdown .value, .dashboard-widget .gamemode-breakdown .label,
 .dashboard-widget .gamemode-breakdown .mono { font-size: 12dp; }
@@ -1650,11 +1650,21 @@ body.toast-document { z-index: 100; pointer-events: none; }
     color: #eef1f5;
     font-size: 11dp;
     font-family: "Inter";
-    white-space: nowrap;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: break-word;
     pointer-events: none;
 }
 .tooltip-host:hover .tooltip-bubble { display: block; }
 .tooltip-bubble.align-right { left: auto; right: 0; margin-left: 0; }
+/* RmlUi limits auto width to the host's width, so longer tips need a set width. */
+.encounter .tooltip-bubble { width: 230dp; }
+button.compact.tooltip-host .tooltip-bubble { width: 210dp; }
+.rank-badge .tooltip-bubble { left: 0; margin-left: 0; }
+/* The table clips overflow, so these tips stay inside it. */
+.lobby-rank-cell .tooltip-bubble { left: auto; right: 0; width: 200dp; margin-left: 0; }
+.player-name + .lobby-rank-cell .tooltip-bubble { left: 0; right: auto; }
+.lobby-rank-header + .lobby-rank-row .tooltip-bubble { bottom: 0; margin-bottom: 0; }
 .match-mmr .tooltip-bubble {
     width: 170dp;
     right: 0;

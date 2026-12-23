@@ -119,19 +119,36 @@ namespace {
         R"(<div class='metric-label'>Longest loss</div><div class='metric-value' data-class-loss='streaks_stats.longest_loss > 0'>{{streaks_stats.longest_loss}}</div></div></div>)";
 }
 
-std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool dashboard) {
-    const auto controlRow = [](const char* label, const std::string& select) {
-        return std::string("<div class='row widget-controls'><span class='label'>") + label + "</span>" + select + "</div>";
+std::string RmlUiController::RenderDashboardControls(DashboardLayout::WidgetId id) const {
+    const auto controls = [](const char* label, const std::string& content) {
+        return std::string("<div class='row widget-controls'><span class='label'>") + label + "</span>" + content + "</div>";
     };
 
     switch (id) {
+    case DashboardLayout::WidgetId::LiveRoster:
+        return controls("Show MMR for", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists),
+                                                      MmrCategoryToString(m_state ? m_state->ui.rosterMmrCategory : MmrCategory::Best),
+                                                      "compact-select", false, "roster.category"));
+    case DashboardLayout::WidgetId::MmrGraph:
+        return controls("{{mmr_graph.mode}}", SelectControl("graph_playlist", MmrCategoryOptions(false, m_config.show_extra_playlists),
+                                                            MmrCategoryToString(m_state ? m_state->ui.graphMmrCategory : MmrCategory::TwoVTwo),
+                                                            "compact-select graph-select", false, "mmr_graph.category") +
+                                                  RenderGraphPanControls());
+    case DashboardLayout::WidgetId::GamemodeBreakdown:
+        return controls("Scope", SelectControl("gamemode_breakdown_scope", GamemodeScopeOptions(),
+                                               GamemodeScopeValue(m_config), "compact-select", false, "gamemodes.scope"));
+    case DashboardLayout::WidgetId::PreviousGames:
+        return std::string("<div class='grow'></div>") + kPreviousGamesControlsRml;
+    default:
+        return {};
+    }
+}
+
+std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool dashboard) {
+    switch (id) {
     case DashboardLayout::WidgetId::LiveRoster: {
-        const auto rosterCategory = m_state ? m_state->ui.rosterMmrCategory : MmrCategory::Best;
         std::ostringstream html;
-        if (dashboard) {
-            html << controlRow("Show MMR for", SelectControl("mmr_category", MmrCategoryOptions(true, m_config.show_extra_playlists),
-                                                             MmrCategoryToString(rosterCategory), "compact-select", false, "roster.category"));
-        } else {
+        if (!dashboard) {
             html << R"(<div class='roster-header row gap-xs'><div class='card-title grow'>{{roster_arena}}</div>)"
                     R"(<img class='playlist-icon' data-if="roster.playlist_icon != ''" data-attr-src='roster.playlist_icon'/>)"
                     R"(<span class='label'>{{roster.category_label}}</span></div>)";
@@ -156,37 +173,23 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         return RenderSessionStats(true, true);
     case DashboardLayout::WidgetId::MmrGraph: {
         if (dashboard && m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
-        std::string controls;
-        if (dashboard) {
-            controls = "<div class='row widget-controls'><span class='label'>{{mmr_graph.mode}}</span>" +
-                       SelectControl("graph_playlist", MmrCategoryOptions(false, m_config.show_extra_playlists),
-                                     MmrCategoryToString(m_state ? m_state->ui.graphMmrCategory : MmrCategory::TwoVTwo),
-                                     "compact-select graph-select", false, "mmr_graph.category") +
-                       RenderGraphPanControls() + "</div>";
-        }
         if (!dashboard) return RenderMmrGraph(true, true);
-        auto graph = RenderMmrGraph(false, false);
-        return controls + graph + "<div class='graph-resize-handle' data-action='graph-resize' "
-                                  "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
+        return RenderMmrGraph(false, false) + "<div class='graph-resize-handle' data-action='graph-resize' "
+                                              "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
     }
     case DashboardLayout::WidgetId::StreaksStats:
         return kStreaksStatsRml;
     case DashboardLayout::WidgetId::GamemodeBreakdown: {
-        std::string controls;
-        if (dashboard) {
-            controls = controlRow("Scope", SelectControl("gamemode_breakdown_scope", GamemodeScopeOptions(),
-                                                         GamemodeScopeValue(m_config), "compact-select", false, "gamemodes.scope"));
-        }
-        controls += "<div class='col gamemode-breakdown'>";
+        std::string html = "<div class='col gamemode-breakdown'>";
         if (dashboard)
-            controls += "<div class='row gamemode-header' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
-                        "<span class='label'>W-L</span><span class='label right' style='width:70dp'>Win rate</span>"
-                        "<span class='label right' style='width:58dp'>Games</span></div>";
-        return controls + "<div class='row' data-for='mode : gamemodes.rows'>"
-                          "<div class='grow value'>{{mode.mode}}</div><span class='mono'>{{mode.wins}}-{{mode.losses}}</span>"
-                          "<span class='label' style='width:70dp;text-align:right'>{{mode.percent}}</span>"
-                          "<span class='label' style='width:58dp;text-align:right'>{{mode.total}}</span></div>"
-                          "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
+            html += "<div class='row gamemode-header' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
+                    "<span class='label'>W-L</span><span class='label right' style='width:70dp'>Win rate</span>"
+                    "<span class='label right' style='width:58dp'>Games</span></div>";
+        return html + "<div class='row' data-for='mode : gamemodes.rows'>"
+                      "<div class='grow value'>{{mode.mode}}</div><span class='mono'>{{mode.wins}}-{{mode.losses}}</span>"
+                      "<span class='label' style='width:70dp;text-align:right'>{{mode.percent}}</span>"
+                      "<span class='label' style='width:58dp;text-align:right'>{{mode.total}}</span></div>"
+                      "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
     }
     case DashboardLayout::WidgetId::LobbyRanks: {
         if (dashboard) return kLobbyRanksRml;
@@ -592,8 +595,7 @@ void RmlUiController::RebuildDashboard() {
               << "' data-widget='" << id << "' data-zone='" << ZoneName(zone) << "' data-order='" << placement.order << "'>"
               << "<div class='dashboard-widget-title' data-action='dashboard-drag' data-widget='" << id << "'><span class='name'>" << Escape(DashboardLayout::GetWidgetDisplayName(placement.id)) << "</span>";
             if (editMode) z << "<span class='badge'>DRAG</span>";
-            if (!editMode && !placement.collapsed && placement.id == DashboardLayout::WidgetId::PreviousGames)
-                z << "<div class='grow'></div>" << kPreviousGamesControlsRml;
+            if (!editMode && !placement.collapsed) z << RenderDashboardControls(placement.id);
             if (editMode || placement.collapsed) {
                 z << "<button class='ghost compact dashboard-disclosure' data-action='dashboard-collapse' data-widget='" << id
                   << "' aria-expanded='" << (placement.collapsed ? "false" : "true") << "' aria-label='"

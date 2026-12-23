@@ -277,6 +277,7 @@ class RmlUiController final : public Rml::EventListener {
     bool FitPreviousGames();
 
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
+    std::string RenderDashboardControls(DashboardLayout::WidgetId id) const;
     std::string RenderLiveMatchStats();
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
     std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls);

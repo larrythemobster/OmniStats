@@ -50,6 +50,44 @@ TEST_F(RmlUiControllerStateTest, DismissedUpdatePromptReopensForDifferentAvailab
     EXPECT_NE(prompt->GetInnerRML().find("v2.7.2"), std::string::npos);
 }
 
+TEST_F(RmlUiControllerStateTest, UpdateTooltipTextStaysInsideItsBox) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& config) {
+        config.second_monitor_mode = true;
+        config.enable_auto_updates = true;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* context = RmlContext(controller);
+    for (const char* version : {"", "2.6.2", "12.16.12"}) {
+        for (const bool failed : {false, true}) {
+            SCOPED_TRACE(std::string(version) + (failed ? " failed" : " available"));
+            {
+                std::lock_guard lock(state->status->updateMutex);
+                state->status->updateAvailable.store(true);
+                state->status->updateAvailableVersion = version;
+            }
+            state->status->updateDownloadFailed.store(failed);
+            RebuildVisibleUi(controller);
+            context->Update();
+            auto* button = DashboardRoot(controller)->QuerySelector(".version-update");
+            ASSERT_NE(button, nullptr);
+            const auto center = button->GetAbsoluteOffset() + button->GetBox().GetSize() * 0.5f;
+            context->ProcessMouseMove(static_cast<int>(center.x), static_cast<int>(center.y), 0);
+            context->Update();
+            auto* tooltip = button->QuerySelector(".tooltip-bubble");
+            ASSERT_NE(tooltip, nullptr);
+            ASSERT_TRUE(tooltip->IsVisible(true));
+            EXPECT_LE(tooltip->GetScrollWidth(), tooltip->GetClientWidth() + 1.0f);
+            EXPECT_GE(tooltip->GetAbsoluteLeft(), 0.0f);
+            context->ProcessMouseMove(0, 0, 0);
+        }
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, AvailableUpdateDoesNotBringHiddenOverlayToFront) {
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);

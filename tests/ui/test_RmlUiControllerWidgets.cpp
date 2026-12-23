@@ -555,6 +555,41 @@ TEST_F(RmlUiControllerStateTest, RefreshedDashboardWidgetBindsInsertedConditiona
     EXPECT_TRUE(rows().empty());
 }
 
+TEST_F(RmlUiControllerStateTest, DashboardCardControlsShareTheTitleRowAndStayInsideTheCard) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.dashboard_layout = DashboardLayout::DefaultLayout();
+    for (auto& placement : config.dashboard_layout.widgets)
+        placement.enabled = true;
+    config.show_gamemode_breakdown = true;
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    for (const int width : {1200, 640}) {
+        controller.Resize(width, 900, 1.0f);
+        controller.Update(config, true);
+        RmlContext(controller)->Update();
+        for (const char* id : {"live-roster", "mmr-graph", "gamemodes"}) {
+            SCOPED_TRACE(std::string(id) + " at " + std::to_string(width));
+            auto* card = DashboardRoot(controller)->QuerySelector(std::string(".dashboard-widget[data-widget='") + id + "']");
+            ASSERT_NE(card, nullptr);
+            auto* name = card->QuerySelector(".dashboard-widget-title .name");
+            auto* controls = card->QuerySelector(".dashboard-widget-title .widget-controls");
+            ASSERT_TRUE(name && controls);
+            const float right = controls->GetAbsoluteLeft() + controls->GetOffsetWidth();
+            const float cardRight = card->GetAbsoluteLeft() + card->GetOffsetWidth();
+            EXPECT_LE(right, cardRight);
+            EXPECT_GE(right, cardRight - 12.0f);
+            if (width == 1200) {
+                EXPECT_LT(controls->GetAbsoluteTop(), name->GetAbsoluteTop() + name->GetOffsetHeight());
+                EXPECT_GE(controls->GetAbsoluteLeft(), name->GetAbsoluteLeft() + name->GetOffsetWidth());
+            }
+        }
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileRowsChange) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
@@ -583,7 +618,7 @@ TEST_F(RmlUiControllerStateTest, GamemodeWidgetKeepsScopeFocusAndHitTargetWhileR
     auto* widget = DashboardRoot(controller)->QuerySelector("[data-live-widget='gamemodes']");
     ASSERT_NE(widget, nullptr);
     constexpr auto scopeSelector = "select[data-setting='gamemode_breakdown_scope']";
-    auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(widget->QuerySelector(scopeSelector));
+    auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(widget->GetParentNode()->QuerySelector(scopeSelector));
     ASSERT_NE(select, nullptr);
     auto* row = widget->QuerySelector(".gamemode-breakdown .mono");
     ASSERT_NE(row, nullptr);

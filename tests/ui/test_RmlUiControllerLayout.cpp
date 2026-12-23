@@ -129,7 +129,7 @@ TEST_F(RmlUiControllerStateTest, DashboardGamemodeBreakdownKeepsLegacyScopeSelec
     };
     auto* dashboard = DashboardRoot(controller)->QuerySelector(breakdownSelector);
     ASSERT_NE(dashboard, nullptr);
-    auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(dashboard->QuerySelector(scopeSelector));
+    auto* select = dynamic_cast<Rml::ElementFormControlSelect*>(dashboard->GetParentNode()->QuerySelector(scopeSelector));
     ASSERT_NE(select, nullptr);
     EXPECT_EQ(select->GetValue(), "all_time");
     EXPECT_EQ(record(dashboard), "1-1");
