@@ -1,4 +1,5 @@
 #include "ui/rml/views/ProInsightsView.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <RmlUi/Core/DataModelHandle.h>
 
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <ctime>
 #include <format>
+#include <utility>
 
 namespace {
     struct MetricDef {
@@ -1235,7 +1237,18 @@ bool ProInsightsView::SelectPartyDays(int days) {
     return true;
 }
 
-void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map<int, std::string>& playlistNames) {
+void ProInsightsView::SetImperialUnits(bool imperial) {
+    if (std::exchange(m_imperialUnits, imperial) != imperial) RebuildWrapped();
+}
+
+void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& wrapped, const std::map<int, std::string>& playlistNames) {
+    m_wrappedSource = wrapped;
+    m_wrappedPlaylists = playlistNames;
+    RebuildWrapped();
+}
+
+void ProInsightsView::RebuildWrapped() {
+    const auto& w = m_wrappedSource;
     m_wrappedStats.clear();
     m_wrappedFindings.clear();
     m_wrappedMonths.clear();
@@ -1250,7 +1263,7 @@ void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map
         const auto total = [](std::optional<int> n) { return n ? std::to_string(*n) : "-"; };
         if (w.goals || w.assists || w.saves)
             add("Goals / assists / saves", std::format("{} / {} / {}", total(w.goals), total(w.assists), total(w.saves)));
-        if (w.fastestGoalKph) add("Fastest goal", std::format("{:.0f} km/h", *w.fastestGoalKph));
+        if (w.fastestGoalKph) add("Fastest goal", DisplayText::Speed(*w.fastestGoalKph, m_imperialUnits));
         const auto measured = [](const std::string& value, int games) {
             return games ? std::format("{} · {} game{}", value, games, games == 1 ? "" : "s") : value;
         };
@@ -1277,7 +1290,7 @@ void ProInsightsView::SetWrapped(const ProEngine::WrappedFull& w, const std::map
             if (m.metrics.winRate)
                 m_wrappedMonths.push_back({Date(m.startsAtUnix, "%b %Y"), Percent(*m.metrics.winRate), std::format("{:.0f}%", *m.metrics.winRate * 100.0f), std::format("{} games", m.matches), {}});
         for (size_t i = 0; i < w.parties.duos.size() && i < 3; ++i)
-            m_wrappedParties.push_back(Party(w.parties.duos[i], playlistNames));
+            m_wrappedParties.push_back(Party(w.parties.duos[i], m_wrappedPlaylists));
     }
     Dirty("pro_wrapped_stats");
     Dirty("pro_wrapped_findings");

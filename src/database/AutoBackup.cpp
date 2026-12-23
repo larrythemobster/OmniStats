@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 #include <string_view>
 
@@ -84,6 +85,19 @@ namespace database::AutoBackup {
         return entries;
     }
 
+    std::optional<Entry> NewestUsable(const std::string& dbPath) {
+        for (auto& entry : List(dbPath)) {
+            if (entry.replaced) continue;
+            try {
+                RequireUsable(Directory(dbPath) / FromUtf8(entry.name));
+                return std::move(entry);
+            } catch (const std::exception& e) {
+                std::cerr << "[Database] Skipping backup " << entry.name << ": " << e.what() << "\n";
+            }
+        }
+        return std::nullopt;
+    }
+
     bool RunIfDue(const std::string& dbPath) {
         const auto entries = List(dbPath);
         const auto newest = std::ranges::find(entries, false, &Entry::replaced);
@@ -94,7 +108,15 @@ namespace database::AutoBackup {
         if (!matches.Step() || matches.Get<int>(0) == 0) return false;
         matches.Reset();
         fs::create_directories(Directory(dbPath));
-        repository::Migrations::WriteBackup(source, Directory(dbPath) / Stamped(kWeeklyPrefix));
+        const auto copy = Directory(dbPath) / Stamped(kWeeklyPrefix);
+        repository::Migrations::WriteBackup(source, copy);
+        try {
+            RequireUsable(copy);
+        } catch (...) {
+            std::error_code ignored;
+            fs::remove(copy, ignored);
+            throw;
+        }
         Prune(dbPath);
         return true;
     }

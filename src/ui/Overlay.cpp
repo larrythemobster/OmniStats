@@ -24,6 +24,9 @@
 
 namespace {
     bool s_isQuitting = false;
+    // A driver update or reset can leave no usable device for several seconds.
+    constexpr ULONGLONG kDeviceRecoveryMs = 30'000;
+    constexpr DWORD kDeviceRetryMs = 500;
 
     bool IsRmlInputMessage(UINT msg) {
         switch (msg) {
@@ -253,7 +256,10 @@ bool Overlay::Initialize() {
     UpdateWindowPosition();
 
     m_d3d11 = std::make_unique<D3D11Device>();
-    if (!m_d3d11->Create(m_hwnd)) return false;
+    for (int attempt = 0; !m_d3d11->Create(m_hwnd); ++attempt) {
+        if (attempt == 9) return false;
+        Sleep(kDeviceRetryMs);
+    }
     UpdateWindowStyle();
 
     RECT client{};
@@ -340,6 +346,16 @@ void Overlay::RunLoop() {
         }
         if (done) break;
 
+        if (m_deviceLostAt != 0) {
+            if (GetTickCount64() < m_deviceRetryAt) {
+                WaitForWindowInput(50);
+                continue;
+            }
+            if (RetryLostDevice()) continue;
+            ShowGraphicsError();
+            break;
+        }
+
         // Let discrete overlay shortcuts bypass the cap without mouse traffic resetting the deadline.
         const auto frameStart = std::chrono::steady_clock::now();
         if (frameStart < nextFrame && inputSignature() == lastInputSignature) {
@@ -387,7 +403,7 @@ void Overlay::RunLoop() {
         if (m_resizePending.exchange(false, std::memory_order_acq_rel)) {
             const int width = m_pendingWidth.load(std::memory_order_relaxed);
             const int height = m_pendingHeight.load(std::memory_order_relaxed);
-            if (width > 0 && height > 0 && !ResizeSwapChain(width, height)) break;
+            if (width > 0 && height > 0) ResizeSwapChain(width, height);
         } else if (m_dpiPending) {
             m_rmlUi->SetDpiScale(m_dpiScale);
         }
@@ -429,7 +445,7 @@ void Overlay::RunLoop() {
             if (deviceReason != S_OK) {
                 std::cout << "[D3D11] Device unhealthy after Rocket League focus transition: 0x"
                           << std::hex << deviceReason << std::dec << "\n";
-                if (!HandleDeviceLost("Rocket League focus transition", deviceReason)) done = true;
+                HandleDeviceLost("Rocket League focus transition", deviceReason);
                 continue;
             }
         }
@@ -505,7 +521,7 @@ void Overlay::RunLoop() {
             const UINT syncInterval = m_frameConfig.vsync ? 1U : 0U;
             const HRESULT presentHr = m_d3d11->SwapChain()->Present(syncInterval, 0);
             if (presentHr == DXGI_ERROR_DEVICE_REMOVED || presentHr == DXGI_ERROR_DEVICE_RESET || presentHr == DXGI_ERROR_DEVICE_HUNG) {
-                if (!HandleDeviceLost("Present", presentHr)) done = true;
+                HandleDeviceLost("Present", presentHr);
                 continue;
             }
             if (FAILED(presentHr)) {
@@ -621,18 +637,18 @@ void Overlay::HandleDpiChanged(UINT dpi, const RECT* suggestedRect) {
     m_dpiPending = true;
 }
 
-bool Overlay::ResizeSwapChain(int width, int height) {
-    if (!m_d3d11) return true;
+void Overlay::ResizeSwapChain(int width, int height) {
+    if (!m_d3d11) return;
     const HRESULT hr = m_d3d11->ResizeBuffers(width, height);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG) {
-        return HandleDeviceLost("ResizeBuffers", hr);
+        HandleDeviceLost("ResizeBuffers", hr);
+        return;
     }
     if (FAILED(hr)) {
         std::cout << "[D3D11] Resize failed for " << width << "x" << height << ": 0x" << std::hex << hr << std::dec << "\n";
     } else if (m_rmlUi) {
         m_rmlUi->Resize(width, height, m_dpiScale);
     }
-    return true;
 }
 
 bool Overlay::RecreateD3DDevice() {
@@ -658,7 +674,7 @@ bool Overlay::RecreateD3DDevice() {
     return true;
 }
 
-bool Overlay::HandleDeviceLost(const char* reason, HRESULT hr) {
+void Overlay::HandleDeviceLost(const char* reason, HRESULT hr) {
     const char* errorName = "Unknown";
     if (hr == DXGI_ERROR_DEVICE_REMOVED)
         errorName = "DXGI_ERROR_DEVICE_REMOVED";
@@ -671,8 +687,31 @@ bool Overlay::HandleDeviceLost(const char* reason, HRESULT hr) {
               << ": 0x" << std::hex << hr << std::dec << ". Recreating device.\n";
     if (RecreateD3DDevice()) {
         std::cout << "[D3D11] Device recreated successfully.\n";
+        return;
+    }
+    std::cout << "[D3D11] Device recreation failed; retrying.\n";
+    // A half-initialized controller must not receive window messages while waiting.
+    m_rmlUi.reset();
+    m_deviceLostAt = GetTickCount64();
+    m_deviceRetryAt = m_deviceLostAt + kDeviceRetryMs;
+}
+
+bool Overlay::RetryLostDevice() {
+    if (RecreateD3DDevice()) {
+        std::cout << "[D3D11] Device recovered after " << GetTickCount64() - m_deviceLostAt << " ms.\n";
+        m_deviceLostAt = 0;
+        m_rmlUi->RequestRender();
         return true;
     }
-    std::cout << "[D3D11] Device recreation failed; stopping overlay loop.\n";
-    return false;
+    m_rmlUi.reset();
+    const ULONGLONG now = GetTickCount64();
+    m_deviceRetryAt = now + kDeviceRetryMs;
+    return now - m_deviceLostAt < kDeviceRecoveryMs;
+}
+
+void Overlay::ShowGraphicsError() {
+    MessageBoxW(nullptr,
+                L"OmniStats could not use your graphics card, so it has to close.\n\n"
+                L"Start OmniStats again. If this keeps happening, restart your PC or update your graphics driver.",
+                L"OmniStats graphics error", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }

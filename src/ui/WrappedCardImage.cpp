@@ -1,4 +1,5 @@
 #include "ui/WrappedCardImage.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <d2d1.h>
 #include <dwrite_3.h>
@@ -238,7 +239,7 @@ namespace {
         bool m_ok = true;
     };
 
-    void DrawCard(Painter& paint, const Wrapped::Payload& data) {
+    void DrawCard(Painter& paint, const Wrapped::Payload& data, bool imperial) {
         const auto& persona = kPersonas[static_cast<size_t>(data.style)];
         const UINT32 muted = persona.muted;
         paint.Fill(D2D1::RectF(0, 0, WrappedCardImage::kWidth, WrappedCardImage::kHeight), persona.bg);
@@ -308,7 +309,10 @@ namespace {
             {Number(data.goals), L"Goals"},
             {Number(data.saves), L"Saves"},
         };
-        if (data.fastestGoal) stats.emplace_back(std::to_wstring(std::lround(*data.fastestGoal)) + L" km/h", L"Fastest goal");
+        if (data.fastestGoal) {
+            const std::string speed = DisplayText::Speed(static_cast<float>(*data.fastestGoal), imperial);
+            stats.emplace_back(std::wstring(speed.begin(), speed.end()), L"Fastest goal");
+        }
         for (size_t i = 0; i < stats.size(); ++i) {
             const float x = kLeft + static_cast<float>(i % 3) * 312;
             const float y = i < 3 ? 1068.0f : 1166.0f;
@@ -332,7 +336,7 @@ namespace {
         paint.Text(mateName, Face::Display, paint.FitSize(mateName, 40, kRight - kLeft), persona.ring, kLeft, 1306);
     }
 
-    bool DrawToImage(const Wrapped::Payload& data, std::span<const unsigned char> font, RmlCapture::Image& image, std::string& error) {
+    bool DrawToImage(const Wrapped::Payload& data, std::span<const unsigned char> font, bool imperial, RmlCapture::Image& image, std::string& error) {
         ComPtr<IWICImagingFactory> wic;
         ComPtr<IWICBitmap> bitmap;
         ComPtr<ID2D1Factory> d2d;
@@ -368,7 +372,7 @@ namespace {
                 target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 target->BeginDraw();
                 Painter paint(d2d.Get(), target.Get(), dwrite.Get(), display.Get());
-                DrawCard(paint, data);
+                DrawCard(paint, data, imperial);
                 drawn = SUCCEEDED(target->EndDraw()) && paint.Ok();
                 if (!drawn) error = "Could not draw the card.";
             }
@@ -398,7 +402,7 @@ namespace {
 }
 
 namespace WrappedCardImage {
-    bool Render(const Wrapped::Payload& payload, std::span<const unsigned char> displayFont, RmlCapture::Image& image, std::string& error) {
+    bool Render(const Wrapped::Payload& payload, std::span<const unsigned char> displayFont, bool imperial, RmlCapture::Image& image, std::string& error) {
         if (payload.matches <= 0) {
             error = "This season has no games.";
             return false;
@@ -408,7 +412,7 @@ namespace WrappedCardImage {
             return false;
         }
         const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        const bool ok = DrawToImage(payload, displayFont, image, error);
+        const bool ok = DrawToImage(payload, displayFont, imperial, image, error);
         if (init == S_OK || init == S_FALSE) CoUninitialize();
         return ok;
     }

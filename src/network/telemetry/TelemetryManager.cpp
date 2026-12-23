@@ -510,7 +510,11 @@ void TelemetryManager::Initialize(std::shared_ptr<DatabaseManager> db, std::weak
 }
 
 void TelemetryManager::Shutdown() {
-    m_isRunning.store(false);
+    {
+        // Without the lock, the worker can miss the notification and sleep out its full hour.
+        std::lock_guard lock(m_workerMutex);
+        m_isRunning.store(false);
+    }
     m_workerCv.notify_all();
     if (m_workerThread) {
         m_workerThread->request_stop();

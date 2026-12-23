@@ -160,6 +160,7 @@ class InsightsView {
     Tab CurrentTab() const {
         return m_tab;
     }
+    void SetImperialUnits(bool imperial);
     ProInsightsView& Pro() {
         return m_pro;
     }
@@ -330,6 +331,7 @@ class InsightsView {
     Rml::String m_trendsEmpty;
 
     std::string m_analyticsPrimaryId;
+    bool m_imperialUnits = false;
     std::vector<AnalyticsMatchRow> m_analyticsMatchesSource;
     bool m_playstyleHasData = false;
     Rml::String m_playstyleSampleSummary;

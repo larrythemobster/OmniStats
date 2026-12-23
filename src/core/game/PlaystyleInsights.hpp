@@ -92,7 +92,7 @@ namespace Playstyle {
 
     // Compute pure playstyle aggregations from matches newest-first
     PlaystyleReport ComputePlaystyle(const std::vector<AnalyticsMatchRow>& matches, const std::string& primaryId,
-                                     const std::string& playlistFilter = "All");
+                                     const std::string& playlistFilter = "All", bool imperial = false);
 
     // Compute clutch, arenas, kickoffs, and match length trends from analytics matches
     AnalyticsTrendsReport ComputeAnalyticsTrends(const std::vector<AnalyticsMatchRow>& matches,

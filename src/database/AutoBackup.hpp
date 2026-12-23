@@ -22,6 +22,9 @@ namespace database::AutoBackup {
 
     // newest first
     std::vector<Entry> List(const std::string& dbPath);
+    // Skips copies that are damaged or were made by a newer version.
+    std::optional<Entry> NewestUsable(const std::string& dbPath);
+    // Throws when the new copy is damaged, and keeps the older ones.
     bool RunIfDue(const std::string& dbPath);
     void DeleteAll(const std::string& dbPath);
 

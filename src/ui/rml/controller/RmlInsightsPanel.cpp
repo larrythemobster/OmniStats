@@ -108,6 +108,7 @@ void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) 
 }
 
 void RmlUiController::RefreshPro(bool force) {
+    m_insights.model.SetImperialUnits(m_config.imperial_units);
     auto& pro = m_insights.model.Pro();
     const auto entitlement = m_state && m_state->entitlements ? m_state->entitlements->Snapshot() : EntitlementSnapshot{};
     RefreshComparison(entitlement);
@@ -506,12 +507,12 @@ void RmlUiController::CopySeasonCard() {
     if (!season) return;
     const auto embedded = RmlUiDetail::EmbeddedResource("FONT_DISPLAY_REGULAR");
     auto fontFile = embedded.empty() ? RmlUiDetail::ReadFontFile("RussoOne-Regular.ttf") : std::vector<Rml::byte>{};
-    StartBackgroundTask("Preparing season card...", [this, db = m_dbManager, account, season = std::move(season), embedded, fontFile = std::move(fontFile)](std::stop_token) -> std::function<void()> {
+    StartBackgroundTask("Preparing season card...", [this, db = m_dbManager, account, season = std::move(season), embedded, imperial = m_config.imperial_units, fontFile = std::move(fontFile)](std::stop_token) -> std::function<void()> {
         const auto font = embedded.empty() ? std::span<const unsigned char>(fontFile) : std::span<const unsigned char>(embedded.data(), embedded.size());
         auto image = std::make_shared<RmlCapture::Image>();
         std::string error = "This season has no games.";
         const auto payload = db->GetSeasonWrappedPayload(account, *season);
-        const bool rendered = payload && WrappedCardImage::Render(*payload, font, *image, error);
+        const bool rendered = payload && WrappedCardImage::Render(*payload, font, imperial, *image, error);
         return [this, rendered, image, error = std::move(error)]() mutable {
             if (rendered && RmlCapture::CopyToClipboard(m_systemInterface.Window(), *image, error))
                 ShowToast("Copied the season card to the clipboard.");

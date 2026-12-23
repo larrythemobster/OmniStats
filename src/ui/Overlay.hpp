@@ -41,8 +41,8 @@ class Overlay {
     void Shutdown();
     void ShutdownBackgroundTasks();
     void UpdateWindowStyle();
-    // False when the device was lost and could not be recreated.
-    bool ResizeSwapChain(int width, int height);
+    static void ShowGraphicsError();
+    void ResizeSwapChain(int width, int height);
     // Runs once on the UI thread after the user accepts the current Privacy Policy and Terms.
     void SetConsentHandler(std::function<void()> handler) {
         m_consentHandler = std::move(handler);
@@ -58,7 +58,9 @@ class Overlay {
     void SaveSecondMonitorWindowBounds();
     void HandleDpiChanged(UINT dpi, const RECT* suggestedRect);
     bool RecreateD3DDevice();
-    bool HandleDeviceLost(const char* reason, HRESULT hr);
+    void HandleDeviceLost(const char* reason, HRESULT hr);
+    // False once recovery has taken too long.
+    bool RetryLostDevice();
 
     std::shared_ptr<UiState> m_state;
     std::shared_ptr<DatabaseManager> m_dbManager;
@@ -84,6 +86,9 @@ class Overlay {
     bool m_applyingWindowFrame = false;
     bool m_openSettingsRequested = false;
     bool m_dpiPending = false;
+    // Tick count when the graphics device was lost, or 0 while it works.
+    ULONGLONG m_deviceLostAt = 0;
+    ULONGLONG m_deviceRetryAt = 0;
     std::function<void()> m_consentHandler;
 
     std::atomic<bool> m_resizePending{false};

@@ -1,4 +1,5 @@
 #include "core/game/PlaystyleInsights.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -57,10 +58,6 @@ namespace Playstyle {
             return std::to_string(static_cast<int>(std::lround(val))) + "%";
         }
 
-        std::string FormatSpeed(float val) {
-            return std::to_string(static_cast<int>(std::lround(val))) + " km/h";
-        }
-
         std::pair<std::string, std::string> FormatDistinctPct(float w, float l) {
             const int iw = static_cast<int>(std::lround(w));
             const int il = static_cast<int>(std::lround(l));
@@ -75,11 +72,10 @@ namespace Playstyle {
             return {FormatFloat(w, 1), FormatFloat(l, 1)};
         }
 
-        std::pair<std::string, std::string> FormatDistinctSpeed(float w, float l) {
-            const int iw = static_cast<int>(std::lround(w));
-            const int il = static_cast<int>(std::lround(l));
-            if (iw != il) return {std::to_string(iw) + " km/h", std::to_string(il) + " km/h"};
-            return {FormatFloat(w, 1) + " km/h", FormatFloat(l, 1) + " km/h"};
+        std::pair<std::string, std::string> FormatDistinctSpeed(float w, float l, bool imperial) {
+            auto [win, loss] = FormatDistinctInt(DisplayText::SpeedIn(w, imperial), DisplayText::SpeedIn(l, imperial));
+            const std::string unit = std::string(" ") + DisplayText::SpeedUnit(imperial);
+            return {win + unit, loss + unit};
         }
 
         std::pair<std::string, std::string> FormatDistinctFloat(float w, float l, int dec = 1) {
@@ -117,8 +113,8 @@ namespace Playstyle {
             const char* label;
             const char* category;
             float (*getter)(const Sample&);
-            std::string (*formatter)(float);
-            std::string (*sentenceBuilder)(float winMean, float lossMean);
+            std::string (*formatter)(float, bool imperial);
+            std::string (*sentenceBuilder)(float winMean, float lossMean, bool imperial);
             bool Sample::* measured = nullptr;
         };
 
@@ -126,106 +122,106 @@ namespace Playstyle {
             // Boost
             {"bpm", "Boost per minute", "Boost",
              [](const Sample& s) { return s.boostPerMinute; },
-             [](float v) { return FormatInt(v) + " / min"; },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctInt(w, l); return "In wins you use " + sw + " boost per minute; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatInt(v) + " / min"; },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctInt(w, l); return "In wins you use " + sw + " boost per minute; in losses " + sl + "."; }},
             {"avg_boost", "Average boost", "Boost",
              [](const Sample& s) { return s.avgBoost; },
-             [](float v) { return FormatInt(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctInt(w, l); return "In wins your average boost is " + sw + "; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatInt(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctInt(w, l); return "In wins your average boost is " + sw + "; in losses " + sl + "."; }},
             {"zero_boost", "Time at 0 boost", "Boost",
              [](const Sample& s) { return s.timeAtZeroBoostPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time at zero boost; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time at zero boost; in losses " + sl + "."; }},
             {"full_boost", "Time full boost", "Boost",
              [](const Sample& s) { return s.timeFullBoostPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time with full boost; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time with full boost; in losses " + sl + "."; }},
             {"big_pads", "Big pads / game", "Boost",
              [](const Sample& s) { return s.bigPads; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you collect " + sw + " big pads per game; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you collect " + sw + " big pads per game; in losses " + sl + "."; }},
             {"small_pads", "Small pads / game", "Boost",
              [](const Sample& s) { return s.smallPads; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you collect " + sw + " small pads per game; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you collect " + sw + " small pads per game; in losses " + sl + "."; }},
 
             // Movement
             {"supersonic", "Supersonic", "Movement",
              [](const Sample& s) { return s.supersonicPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time supersonic; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time supersonic; in losses " + sl + "."; }},
             {"boost_speed", "Boost speed", "Movement",
              [](const Sample& s) { return s.boostSpeedPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time at boost speed; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time at boost speed; in losses " + sl + "."; }},
             {"slow_speed", "Slow speed", "Movement",
              [](const Sample& s) { return s.slowPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time slow; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time slow; in losses " + sl + "."; }},
             {"air_time", "Air time", "Movement",
              [](const Sample& s) { return s.airPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time in the air; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time in the air; in losses " + sl + "."; }},
             {"wall_time", "Wall time", "Movement",
              [](const Sample& s) { return s.wallPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time on the wall; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you spend " + sw + " of the time on the wall; in losses " + sl + "."; }},
             {"avg_speed", "Average speed", "Movement",
              [](const Sample& s) { return s.avgSpeed; },
-             [](float v) { return FormatSpeed(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctSpeed(w, l); return "In wins your average speed is " + sw + "; in losses " + sl + "."; }},
+             [](float v, bool imperial) { return DisplayText::Speed(v, imperial); },
+             [](float w, float l, bool imperial) { auto [sw, sl] = FormatDistinctSpeed(w, l, imperial); return "In wins your average speed is " + sw + "; in losses " + sl + "."; }},
             {"powerslides", "Powerslides / min", "Movement",
              [](const Sample& s) { return s.powerslidesPerMin; },
-             [](float v) { return FormatFloat(v, 1) + " / min"; },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you powerslide " + sw + " times per minute; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1) + " / min"; },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you powerslide " + sw + " times per minute; in losses " + sl + "."; }},
 
             // Mechanics & Ball
             {"hits", "Hits / game", "Mechanics & Ball",
              [](const Sample& s) { return s.hits; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " hits; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " hits; in losses " + sl + "."; }},
             {"avg_hit_speed", "Average hit speed", "Mechanics & Ball",
              [](const Sample& s) { return s.avgHitSpeed; },
-             [](float v) { return FormatSpeed(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctSpeed(w, l); return "In wins your average hit speed is " + sw + "; in losses " + sl + "."; }, &Sample::hasHits},
+             [](float v, bool imperial) { return DisplayText::Speed(v, imperial); },
+             [](float w, float l, bool imperial) { auto [sw, sl] = FormatDistinctSpeed(w, l, imperial); return "In wins your average hit speed is " + sw + "; in losses " + sl + "."; }, &Sample::hasHits},
             {"aerial_hits", "Aerial hits / game", "Mechanics & Ball",
              [](const Sample& s) { return s.aerialHits; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " aerial hits; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " aerial hits; in losses " + sl + "."; }},
             {"first_touch", "First-touch rate", "Mechanics & Ball",
              [](const Sample& s) { return s.firstTouchRate; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you win the first touch " + sw + " of the time; in losses " + sl + "."; }, &Sample::hasFirstTouch},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins you win the first touch " + sw + " of the time; in losses " + sl + "."; }, &Sample::hasFirstTouch},
             {"possession", "Possession", "Mechanics & Ball",
              [](const Sample& s) { return s.possessionPct; },
-             [](float v) { return FormatPct(v); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins your team holds " + sw + " possession; in losses " + sl + "."; }, &Sample::hasPossession},
+             [](float v, bool) { return FormatPct(v); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctPct(w, l); return "In wins your team holds " + sw + " possession; in losses " + sl + "."; }, &Sample::hasPossession},
             {"demos_inflicted", "Demos inflicted / game", "Mechanics & Ball",
              [](const Sample& s) { return s.demosInflicted; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you inflict " + sw + " demos; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you inflict " + sw + " demos; in losses " + sl + "."; }},
             {"demos_taken", "Demos taken / game", "Mechanics & Ball",
              [](const Sample& s) { return s.demosTaken; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you take " + sw + " demos; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you take " + sw + " demos; in losses " + sl + "."; }},
 
             // Scoreboard
             {"touches", "Touches / game", "Scoreboard",
              [](const Sample& s) { return s.touches; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " touches; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " touches; in losses " + sl + "."; }},
             {"goals", "Goals / game", "Scoreboard",
              [](const Sample& s) { return s.goals; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " goals; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " goals; in losses " + sl + "."; }},
             {"saves", "Saves / game", "Scoreboard",
              [](const Sample& s) { return s.saves; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " saves; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " saves; in losses " + sl + "."; }},
             {"shots", "Shots / game", "Scoreboard",
              [](const Sample& s) { return s.shots; },
-             [](float v) { return FormatFloat(v, 1); },
-             [](float w, float l) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " shots; in losses " + sl + "."; }},
+             [](float v, bool) { return FormatFloat(v, 1); },
+             [](float w, float l, bool) { auto [sw, sl] = FormatDistinctFloat(w, l, 1); return "In wins you average " + sw + " shots; in losses " + sl + "."; }},
         };
 
     } // namespace
@@ -251,7 +247,7 @@ namespace Playstyle {
     }
 
     PlaystyleReport ComputePlaystyle(const std::vector<AnalyticsMatchRow>& matches, const std::string& primaryId,
-                                     const std::string& playlistFilter) {
+                                     const std::string& playlistFilter, bool imperial) {
         PlaystyleReport report;
 
         // Collect telemetry samples in original order (newest first)
@@ -374,7 +370,7 @@ namespace Playstyle {
 
         auto getRecentFormMetric = [&](const char* label,
                                        float (*getter)(const Sample&),
-                                       std::string (*fmt)(float),
+                                       std::string (*fmt)(float, bool),
                                        bool isInt,
                                        bool isPct,
                                        bool isSpeed) -> RecentFormMetric {
@@ -393,10 +389,10 @@ namespace Playstyle {
             if (recent != recentCount || previous != previousCount)
                 report.recentFormSubtitle += std::format(" Hit speed: {} recent and {} earlier games with hits.", recent, previous);
             const float recentMean = recent ? recentSum / recent : 0;
-            rfm.recentVal = recent ? fmt(recentMean) : "No hits";
+            rfm.recentVal = recent ? fmt(recentMean, imperial) : "No hits";
             if (recent && previous) {
                 const float prevMean = prevSum / previous;
-                rfm.previousVal = fmt(prevMean);
+                rfm.previousVal = fmt(prevMean, imperial);
                 const float delta = recentMean - prevMean;
 
                 if (isPct) {
@@ -404,8 +400,9 @@ namespace Playstyle {
                     const float r10 = std::lround(delta * 10.0f) / 10.0f;
                     rfm.tone = r10 > 0.0f ? 1 : (r10 < 0.0f ? -1 : 0);
                 } else if (isSpeed) {
-                    rfm.delta = FormatSignedDelta(delta, "km/h");
-                    const int rounded = static_cast<int>(std::lround(delta));
+                    const float shown = DisplayText::SpeedIn(delta, imperial);
+                    rfm.delta = FormatSignedDelta(shown, DisplayText::SpeedUnit(imperial));
+                    const int rounded = static_cast<int>(std::lround(shown));
                     rfm.tone = rounded > 0 ? 1 : (rounded < 0 ? -1 : 0);
                 } else if (isInt) {
                     rfm.delta = FormatSignedDelta(delta, "");
@@ -417,15 +414,15 @@ namespace Playstyle {
                     rfm.tone = r10 > 0.0f ? 1 : (r10 < 0.0f ? -1 : 0);
                 }
             } else {
-                rfm.previousVal = previous ? fmt(prevSum / previous) : "-";
+                rfm.previousVal = previous ? fmt(prevSum / previous, imperial) : DisplayText::kNoValue;
             }
             return rfm;
         };
 
-        report.recentForm.push_back(getRecentFormMetric("Boost per minute", [](const Sample& s) { return s.boostPerMinute; }, [](float v) { return FormatInt(v); }, true, false, false));
-        report.recentForm.push_back(getRecentFormMetric("Supersonic", [](const Sample& s) { return s.supersonicPct; }, [](float v) { return FormatPct(v); }, false, true, false));
-        report.recentForm.push_back(getRecentFormMetric("Avg hit speed", [](const Sample& s) { return s.avgHitSpeed; }, [](float v) { return FormatSpeed(v); }, false, false, true));
-        report.recentForm.push_back(getRecentFormMetric("Hits / game", [](const Sample& s) { return s.hits; }, [](float v) { return FormatFloat(v, 1); }, false, false, false));
+        report.recentForm.push_back(getRecentFormMetric("Boost per minute", [](const Sample& s) { return s.boostPerMinute; }, [](float v, bool) { return FormatInt(v); }, true, false, false));
+        report.recentForm.push_back(getRecentFormMetric("Supersonic", [](const Sample& s) { return s.supersonicPct; }, [](float v, bool) { return FormatPct(v); }, false, true, false));
+        report.recentForm.push_back(getRecentFormMetric("Avg hit speed", [](const Sample& s) { return s.avgHitSpeed; }, [](float v, bool imperial) { return DisplayText::Speed(v, imperial); }, false, false, true));
+        report.recentForm.push_back(getRecentFormMetric("Hits / game", [](const Sample& s) { return s.hits; }, [](float v, bool) { return FormatFloat(v, 1); }, false, false, false));
 
         struct Group {
             int games = 0;
@@ -447,7 +444,7 @@ namespace Playstyle {
             if (!games) continue;
             const double mean = (w.mean * w.games + l.mean * l.games) / games;
             const float value = static_cast<float>(mean);
-            report.metrics.push_back({def.key, def.label, def.category, value, def.formatter(value), games});
+            report.metrics.push_back({def.key, def.label, def.category, value, def.formatter(value, imperial), games});
             if (w.games < kMinSplitGames || l.games < kMinSplitGames) continue;
 
             const double difference = w.mean - l.mean;
@@ -469,7 +466,7 @@ namespace Playstyle {
             split.effectLabel = size >= 0.8f ? "Big difference" : size >= 0.5f ? "Medium difference"
                                                               : size >= 0.2f   ? "Small difference"
                                                                                : "Tiny difference";
-            split.sentence = def.sentenceBuilder(split.winMean, split.lossMean);
+            split.sentence = def.sentenceBuilder(split.winMean, split.lossMean, imperial);
             if (games != report.totalMatchesWithTelemetry)
                 split.sentence += std::format(" {} wins, {} losses measured.", w.games, l.games);
             report.topSplits.push_back(std::move(split));

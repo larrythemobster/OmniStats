@@ -200,6 +200,10 @@ TEST(PlaystyleInsightsTest, MissingReadingsCannotBecomeZeroesOrQualifyAWinSplit)
     const auto touch = std::ranges::find(report.metrics, "first_touch", &Playstyle::MetricSummary::key);
     EXPECT_EQ(touch->formattedValue, "50%");
     EXPECT_EQ(report.recentForm.at(2).recentVal, "60 km/h");
+    const auto mph = Playstyle::ComputePlaystyle(matches, "local_player", "All", true);
+    EXPECT_EQ(mph.recentForm.at(2).recentVal, "37 mph");
+    EXPECT_TRUE(mph.recentForm.at(2).delta.ends_with(" mph"));
+    EXPECT_EQ(std::ranges::find(mph.metrics, "avg_hit_speed", &Playstyle::MetricSummary::key)->formattedValue, "37 mph");
     EXPECT_EQ(std::ranges::find(report.topSplits, "possession", &Playstyle::WinSplit::metricKey), report.topSplits.end());
 }
 

@@ -13,6 +13,6 @@ namespace WrappedCardImage {
     inline constexpr unsigned kHeight = 1350;
 
     // `displayFont` is the Russo One TTF; the body text uses Segoe UI.
-    bool Render(const OmniStats::SeasonWrapped::Payload& payload, std::span<const unsigned char> displayFont,
+    bool Render(const OmniStats::SeasonWrapped::Payload& payload, std::span<const unsigned char> displayFont, bool imperial,
                 RmlCapture::Image& image, std::string& error);
 }

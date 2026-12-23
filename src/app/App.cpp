@@ -53,10 +53,9 @@ App::~App() {
 }
 
 bool App::OfferBackup(const std::string& dbPath, const std::string& account) {
-    const auto backups = database::AutoBackup::List(dbPath);
-    const auto newest = std::ranges::find(backups, false, &database::AutoBackup::Entry::replaced);
-    if (newest == backups.end()) return false;
-    const auto when = static_cast<std::time_t>(newest->createdAtUnix);
+    const auto backup = database::AutoBackup::NewestUsable(dbPath);
+    if (!backup) return false;
+    const auto when = static_cast<std::time_t>(backup->createdAtUnix);
     std::tm local{};
     localtime_s(&local, &when);
     wchar_t date[64]{};
@@ -64,7 +63,7 @@ bool App::OfferBackup(const std::string& dbPath, const std::string& account) {
     const std::wstring message = L"OmniStats could not open your match database.\n\n" + WideFromUtf8(m_dbManager->InitializationError()) +
                                  L"\n\nRestore the backup from " + date + L"? The current file is kept in the backups folder.";
     if (MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES) return false;
-    const auto restored = database::AutoBackup::Restore(dbPath, newest->name);
+    const auto restored = database::AutoBackup::Restore(dbPath, backup->name);
     if (!restored.ok || !m_dbManager->Initialize(dbPath, account)) return false;
     m_state->ui.startupNotices.push_back({"Restored your match history from the backup."});
     return true;
@@ -192,6 +191,7 @@ int App::Run() {
 
     m_overlay = std::make_unique<Overlay>(m_state, m_dbManager, m_accountManager, m_remoteConfig, m_tournamentService, m_telemetryManager, m_accountClient);
     if (!m_overlay->Initialize()) {
+        Overlay::ShowGraphicsError();
         return 1;
     }
 

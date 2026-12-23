@@ -1,4 +1,5 @@
 #include "ui/rml/views/InsightsView.hpp"
+#include "utils/DisplayText.hpp"
 
 #include <RmlUi/Core/Context.h>
 
@@ -8,6 +9,7 @@
 #include <format>
 #include <iterator>
 #include <set>
+#include <utility>
 
 #include "core/game/RankTiers.hpp"
 #include "ui/Formatting.hpp"
@@ -1148,9 +1150,15 @@ void InsightsView::RebuildTrends() {
         Dirty(name);
 }
 
+void InsightsView::SetImperialUnits(bool imperial) {
+    if (std::exchange(m_imperialUnits, imperial) == imperial) return;
+    RebuildPlaystyle();
+    m_pro.SetImperialUnits(imperial);
+}
+
 void InsightsView::RebuildPlaystyle() {
     const Playstyle::PlaystyleReport report =
-        Playstyle::ComputePlaystyle(m_analyticsMatchesSource, m_analyticsPrimaryId, m_trendPlaylistFilter);
+        Playstyle::ComputePlaystyle(m_analyticsMatchesSource, m_analyticsPrimaryId, m_trendPlaylistFilter, m_imperialUnits);
 
     m_playstyleHasData = report.totalMatchesWithTelemetry > 0;
     m_playstyleSampleSummary = report.sampleSummary;

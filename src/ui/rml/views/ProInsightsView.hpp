@@ -182,6 +182,7 @@ class ProInsightsView {
     int PartyDays() const {
         return m_partyDays;
     }
+    void SetImperialUnits(bool imperial);
     void SetWrapped(const ProEngine::WrappedFull& wrapped, const std::map<int, std::string>& playlistNames);
     void SetChallenges(const std::optional<ProChallengeState>& current, const std::vector<ProChallengeState>& past,
                        const std::map<int, std::string>& playlistNames, const std::string& message);
@@ -214,6 +215,7 @@ class ProInsightsView {
 
   private:
     const ProEngine::PlaylistSeries* SelectedTrendSeries() const;
+    void RebuildWrapped();
     void RebuildTrendPlaylist();
     void RebuildTrendRows(const ProEngine::PlaylistSeries* series);
     void Dirty(const char* name);
@@ -272,6 +274,9 @@ class ProInsightsView {
     std::vector<ProTrendRow> m_wrappedMonths;
     std::vector<ProPartyRow> m_wrappedParties;
     Rml::String m_wrappedEmpty;
+    ProEngine::WrappedFull m_wrappedSource;
+    std::map<int, std::string> m_wrappedPlaylists;
+    bool m_imperialUnits = false;
 
     Rml::String m_compareMode = "hidden";
     Rml::String m_compareTitle, m_compareMessage;

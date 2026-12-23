@@ -150,6 +150,54 @@ TEST(HistorySafety, BackupReplacesADamagedDatabaseButABadBackupDoesNot) {
     EXPECT_EQ(Matches(path), 1);
 }
 
+TEST(HistorySafety, RecoverySkipsADamagedNewestBackup) {
+    TempDirectory temp;
+    const auto path = (temp.path / "omnistats.db").string();
+    EXPECT_FALSE(AutoBackup::NewestUsable(path));
+    {
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(path));
+        db.SaveMatch(Match("one", true, 1'700'000'000));
+        ASSERT_TRUE(AutoBackup::RunIfDue(path));
+    }
+    const auto good = AutoBackup::List(path).front().name;
+    const auto bad = temp.path / "backups" / "omnistats-bad.db";
+    std::ofstream(bad) << "not a database";
+    std::filesystem::last_write_time(bad, std::filesystem::file_time_type::clock::now() + std::chrono::hours(1));
+    ASSERT_EQ(AutoBackup::List(path).front().name, "omnistats-bad.db");
+    const auto usable = AutoBackup::NewestUsable(path);
+    ASSERT_TRUE(usable);
+    EXPECT_EQ(usable->name, good);
+}
+
+TEST(HistorySafety, ADamagedDatabaseDoesNotPushOutGoodBackups) {
+    TempDirectory temp;
+    const auto path = (temp.path / "omnistats.db").string();
+    int64_t pageSize = 0, damagedPage = 0;
+    {
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(path));
+        db.SaveMatch(Match("one", true, 1'700'000'000));
+        pageSize = Count(db, "PRAGMA page_size;");
+        damagedPage = Count(db, "SELECT rootpage FROM sqlite_master WHERE name = 'MatchPlayers';");
+    }
+    std::filesystem::create_directory(temp.path / "backups");
+    for (int i = 1; i <= 4; ++i) {
+        const auto file = temp.path / "backups" / ("omnistats-old" + std::to_string(i) + ".db");
+        std::ofstream(file) << "old";
+        std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * 8 * i));
+    }
+    {
+        std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp((damagedPage - 1) * pageSize);
+        file << std::string(static_cast<size_t>(pageSize), '\x7f');
+    }
+    EXPECT_THROW(AutoBackup::RunIfDue(path), std::exception);
+    const auto kept = AutoBackup::List(path);
+    ASSERT_EQ(kept.size(), 4u);
+    EXPECT_EQ(kept.front().name, "omnistats-old1.db");
+}
+
 TEST(HistorySafety, OldBackupsArePrunedAndDeletingHistoryRemovesThemAll) {
     TempDirectory temp;
     const auto path = (temp.path / "omnistats.db").string();

@@ -38,7 +38,7 @@ namespace {
         ASSERT_FALSE(font.empty());
         RmlCapture::Image image;
         std::string error;
-        ASSERT_TRUE(WrappedCardImage::Render(Sample(), font, image, error)) << error;
+        ASSERT_TRUE(WrappedCardImage::Render(Sample(), font, false, image, error)) << error;
         ASSERT_EQ(image.width, WrappedCardImage::kWidth);
         ASSERT_EQ(image.height, WrappedCardImage::kHeight);
         EXPECT_EQ(PixelAt(image, 4, 4), 0x101004u);
@@ -57,7 +57,7 @@ namespace {
             lonely.wins = 0;
             lonely.losses = lonely.matches;
             lonely.style = Wrapped::Style::Anchor;
-            ASSERT_TRUE(WrappedCardImage::Render(lonely, font, image, error)) << error;
+            ASSERT_TRUE(WrappedCardImage::Render(lonely, font, false, image, error)) << error;
             EXPECT_TRUE(RmlCapture::SavePng(image, (std::filesystem::path(dir) / "wrapped-card-sparse.png").wstring(), error)) << error;
         }
     }

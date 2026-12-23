@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include "ui/rml/views/ProInsightsView.hpp"
@@ -481,6 +482,18 @@ namespace {
             stats[row.label] = row.value;
         EXPECT_EQ(stats.at("One-goal wins outside OT"), "2 of 3 needed");
         EXPECT_EQ(stats.at("Overtimes won"), "75% · 4 games");
+        EXPECT_FALSE(stats.contains("Goals / assists / saves"));
+
+        season.fastestGoalKph = 100.0f;
+        const auto fastest = [&] {
+            const auto& rows = view.WrappedStats();
+            const auto row = std::ranges::find(rows, "Fastest goal", [](const auto& r) { return std::string(r.label); });
+            return row == rows.end() ? std::string() : std::string(row->value);
+        };
+        view.SetWrapped(season, {});
+        EXPECT_EQ(fastest(), "100 km/h");
+        view.SetImperialUnits(true);
+        EXPECT_EQ(fastest(), "62 mph");
     }
 
     TEST(ProInsightsView, TiedRankCutoffsDoNotImplyAnExactStanding) {
