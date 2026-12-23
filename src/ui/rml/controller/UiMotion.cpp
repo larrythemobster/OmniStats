@@ -16,8 +16,9 @@ namespace UiMotion {
           public:
             PropertyMotion(Rml::PropertyId id, const char* name) : m_id(id), m_name(name) {}
 
-            void Start(Rml::Element& element, const Rml::Property& start, const Rml::Property& end, float duration, float delay) {
-                if (!element.Animate(m_id, end, duration, Rml::Tween::Quartic, 1, false, delay, &start)) return;
+            void Start(Rml::Element& element, const Rml::Property& start, const Rml::Property& end, float duration, float delay,
+                       Rml::Tween tween = Rml::Tween::Quartic) {
+                if (!element.Animate(m_id, end, duration, tween, 1, false, delay, &start)) return;
                 element.AddEventListener(Rml::EventId::Animationend, this);
                 element.SetProperty(m_id, start);
                 element.GetContext()->RequestNextUpdate(0);
@@ -76,6 +77,15 @@ namespace UiMotion {
 
     bool Full(Rml::Context* context) {
         return context && context->IsThemeActive("full-motion") && context->IsThemeActive("motion");
+    }
+
+    void Sequence(Rml::Element& element, Rml::PropertyId id, const Rml::Property& start, std::initializer_list<Key> keys, float delay) {
+        if (!Full(element.GetContext())) return;
+        auto& motion = id == Rml::PropertyId::Opacity ? opacity : transform;
+        const auto* first = keys.begin();
+        motion.Start(element, start, first->value, first->duration, delay, first->tween);
+        for (const auto* key = first + 1; key != keys.end(); ++key)
+            element.AddAnimationKey(id, key->value, key->duration, key->tween);
     }
 
     void Finish(Rml::Element& subtree) {

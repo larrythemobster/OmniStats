@@ -51,7 +51,7 @@ TEST(RmlRenderInterfaceD3D11Test, ResolvesEveryReferencedImageAsset) {
 
     RmlRenderInterfaceD3D11 renderer;
     ASSERT_TRUE(renderer.Initialize(device.Get(), context.Get(), 800, 600));
-    for (const char* source : {"res://images/chevron.png", "res://images/Logo.png",
+    for (const char* source : {"res://images/chevron.png", "res://images/ball.png", "res://images/Logo.png",
                                "res://images/Tiers/0.png", "res://images/Tiers/22.png",
                                "res://images/Divisions/0.png", "res://images/Playlists/0.png"}) {
         Rml::Vector2i dimensions{};

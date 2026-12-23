@@ -42,6 +42,36 @@
 using namespace RmlUiDetail;
 
 namespace {
+    const Rml::Tween kLinear(Rml::Tween::Linear);
+
+    Rml::Property OpacityOf(float value) {
+        return Rml::Property(value, Rml::Unit::NUMBER);
+    }
+
+    void SweepRankBar(Rml::Element& track, float delay, float seconds) {
+        using Rml::Transforms::Translate2D;
+        auto& shine = *track.QuerySelector(".rank-progress-shine");
+        const float width = shine.GetClientWidth();
+        UiMotion::Sequence(shine, Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Translate2D(-width, 0.f)}),
+                           {{Rml::Transform::MakeProperty({Translate2D(track.GetClientWidth(), 0.f)}), seconds, Rml::Tween(Rml::Tween::Sine, Rml::Tween::InOut)}}, delay);
+        UiMotion::Sequence(shine, Rml::PropertyId::Opacity, OpacityOf(0.f), {{OpacityOf(0.8f), 0.02f, kLinear}, {OpacityOf(0.8f), seconds - 0.02f, kLinear}}, delay);
+    }
+
+    void CelebrateRank(Rml::ElementDocument& document, bool tier) {
+        using Rml::Transforms::Scale2D;
+        const float size = tier ? 1.5f : 1.25f;
+        Rml::ElementList bars;
+        document.GetElementsByClassName(bars, "rank-progress");
+        for (auto* bar : bars) {
+            if (!bar->IsVisible(true)) continue;
+            UiMotion::Sequence(*bar->QuerySelector(".rank-progress-tier"), Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Scale2D(1.f, 1.f)}),
+                               {{Rml::Transform::MakeProperty({Scale2D(size, size)}), 0.09f, Rml::Tween(Rml::Tween::Cubic, Rml::Tween::Out)},
+                                {Rml::Transform::MakeProperty({Scale2D(1.f, 1.f)}), tier ? 0.36f : 0.22f, Rml::Tween(Rml::Tween::Sine, Rml::Tween::InOut)}});
+            if (auto* glow = bar->QuerySelector(".rank-progress-glow"); tier && glow)
+                UiMotion::Sequence(*glow, Rml::PropertyId::Opacity, OpacityOf(0.f), {{OpacityOf(0.5f), 0.05f, kLinear}, {OpacityOf(0.f), 0.45f, Rml::Tween(Rml::Tween::Quadratic, Rml::Tween::Out)}});
+        }
+    }
+
     // Transforms only. Animating width would lay out the whole document on every frame.
     void PlayRankLeg(Rml::ElementDocument& document, RmlLiveModel::RankLeg leg) {
         const float percentDp = 0.01f / document.GetContext()->GetDensityIndependentPixelRatio();
@@ -54,7 +84,9 @@ namespace {
             const float step = track->GetClientWidth() * percentDp;
             for (const char* part : {".rank-progress-fill", ".rank-progress-marker"})
                 UiMotion::Shift(*track->QuerySelector(part), (leg.from - rest) * step, (leg.to - rest) * step, leg.seconds);
+            if (leg.hold > 0.f) SweepRankBar(*track, leg.seconds, leg.hold);
         }
+        if (leg.promoted != RmlLiveModel::Promotion::None) CelebrateRank(document, leg.promoted == RmlLiveModel::Promotion::Tier);
     }
 }
 
@@ -523,11 +555,19 @@ void RmlUiController::Render() {
     if (const auto leg = m_liveModel.TakeRankLeg()) {
         PlayRankLeg(*m_document, *leg);
         // Hand over just before the bars stop, so their released transforms are never drawn at the old position.
-        m_rankLegEnd = leg->from != leg->to ? elapsed + leg->seconds - 0.01 : 0;
+        m_rankLegEnd = leg->from != leg->to ? elapsed + leg->seconds + leg->hold - 0.01 : 0;
         updateMotion = true;
     }
+    if (m_flourishEnd > 0 && elapsed >= m_flourishEnd) {
+        m_flourishEnd = 0;
+        for (const char* root : {"dashboard-root", "overlay-root"})
+            Flourish::Clear(*Root(root));
+        updateMotion = true;
+    }
+    updateMotion |= PlayFlourish(elapsed);
     if (updateMotion) m_context->Update();
     if (m_rankLegEnd > 0) m_context->RequestNextUpdate(std::max(0.0, m_rankLegEnd - elapsed));
+    if (m_flourishEnd > 0) m_context->RequestNextUpdate(std::max(0.0, m_flourishEnd - elapsed));
     if (std::exchange(m_scrollToProTrends, false) && m_insights.IsVisible()) {
         if (auto* trends = m_insights.Document()->GetElementById("pro-trends")) trends->ScrollIntoView(true);
     }
@@ -1052,6 +1092,7 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
         m_lastSettingsRosterMetadataVersion = std::numeric_limits<uint64_t>::max();
     }
 
+    ObserveDashboardMatchEnd(showSummary);
     m_lastShowMenu = showMenu;
     m_lastLayoutEdit = editMode;
 

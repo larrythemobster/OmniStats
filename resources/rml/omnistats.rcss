@@ -461,6 +461,20 @@ div.value { display: block; }
 .floating-card-movable * { cursor: move; }
 .floating-card-movable button, .floating-card-movable .player-link { cursor: pointer; }
 .summary-score { font-family: "Russo One"; font-size: 34dp; text-align: center; margin: 8dp 0; }
+.flourish, .flourish div, .flourish img { display: block; position: absolute; pointer-events: none; }
+.flourish { z-index: 400; }
+.flourish-bar { left: 0; top: 0; width: 100%; height: 100%; }
+.flourish-flash, .flourish-ball, .flourish-puff, .flourish-rocket { opacity: 0; }
+.flourish-flash { left: 10dp; right: 10dp; top: -1dp; height: 2dp; background-color: #ffffff; }
+.flourish-ball { left: 58dp; top: -46dp; }
+.flourish-ball, .flourish-ball > div, .flourish-ball img { width: 46dp; height: 46dp; }
+.flourish-puff { width: 10dp; height: 10dp; border-radius: 5dp; background-color: #ff6a13; }
+.flourish-puff.bright { background-color: #ffc23d; }
+.flourish-rocket, .flourish-rocket img { left: 0; top: 0; width: 22dp; height: 22dp; }
+.flourish-flame { left: -16dp; top: 6dp; width: 24dp; height: 10dp; border-radius: 5dp; background-color: #ff7a1a; }
+.flourish-flame.tail { left: -32dp; top: 8dp; width: 30dp; height: 6dp; border-radius: 3dp; background-color: #f0560f; }
+.flourish-flame.tip { left: -48dp; top: 9.5dp; width: 32dp; height: 3dp; border-radius: 1.5dp; background-color: #b83a0a; }
+.flourish-flame.core { left: -10dp; top: 8.5dp; width: 18dp; height: 5dp; border-radius: 2.5dp; background-color: #ffe08a; }
 
 .dashboard-shell {
     position: absolute;
@@ -1412,7 +1426,7 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .graph-rank-line .tooltip-bubble.below { top: 100%; bottom: auto; margin-top: 5dp; margin-bottom: 0; }
 .rank-progress { display: block; margin-bottom: 6dp; }
 .rank-progress-names { gap: 8dp; min-height: 18dp; margin-bottom: 3dp; }
-.rank-progress-tier { font-size: 12dp; font-weight: 700; white-space: nowrap; }
+.rank-progress-tier { font-size: 12dp; font-weight: 700; white-space: nowrap; transform-origin: left center; }
 .rank-progress-bar { align-items: center; gap: 8dp; min-height: 18dp; }
 .rank-progress-delta { min-width: 30dp; font-size: 12dp; font-weight: 700; white-space: nowrap; }
 .rank-progress-delta.win { text-align: right; }
@@ -1421,6 +1435,9 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .rank-progress-clip { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 6dp; overflow: hidden; clip: always; }
 .rank-progress-fill { display: block; position: absolute; left: 0; top: 0; height: 6dp; border-radius: 3dp; }
 .rank-progress-marker { display: block; position: absolute; top: -4dp; width: 4dp; height: 14dp; margin-left: -2dp; border-radius: 2dp; background-color: #f4f6f9; }
+.rank-progress-shine { display: block; position: absolute; left: 0; top: 0; width: 28%; height: 6dp; opacity: 0; border-radius: 3dp; background-color: #ffffff; }
+.rank-progress-glow { display: block; position: absolute; left: -3dp; right: -3dp; top: -3dp; height: 12dp; opacity: 0; border-radius: 6dp; background-color: #ffffff; }
+.summary-result > .value { transform-origin: left center; }
 .rank-progress-card-head { margin-bottom: 6dp; }
 .player-note-actions button.disabled { opacity: 0.45; cursor: unavailable; }
 .rank-progress .tooltip-bubble { width: 240dp; min-width: 0; max-width: 240dp; margin-left: 0; left: 0; white-space: normal; line-height: 1.35; }
@@ -2713,11 +2730,6 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     from { opacity: 0; transform: translateY(6dp); }
     to { opacity: 1; transform: translateY(0dp); }
 }
-@keyframes summary-result-in {
-    from { opacity: 0; transform: translateY(4dp); }
-    20% { opacity: 0; transform: translateY(4dp); }
-    to { opacity: 1; transform: translateY(0dp); }
-}
 .departing, .departing *,
 #app.window-leaving, #app.window-leaving *, #settings-root.window-leaving, #settings-root.window-leaving * {
     pointer-events: none;
@@ -2763,7 +2775,6 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     #session-slot { transition: opacity 0.12s cubic-out, transform 0.12s cubic-out; }
     #session-slot.session-hidden { opacity: 0; transform: translateY(5dp); transition: visibility 0.08s cubic-out, opacity 0.08s cubic-out, transform 0.08s cubic-out; }
     .summary-arriving > .match-summary { animation: 0.16s cubic-out summary-in; }
-    .summary-arriving .summary-result { animation: 0.20s cubic-out summary-result-in; }
     .wizard-step { transition: background-color 0.16s cubic-out; }
     .overlay-card { transition: transform 0.12s cubic-out, opacity 0.10s cubic-out; }
     .overlay-card.overlay-leaving { opacity: 0; transition: transform 0.12s cubic-out, opacity 0.08s cubic-out; }

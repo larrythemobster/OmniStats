@@ -177,11 +177,17 @@ class RmlLiveModel {
     bool RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const ConfigData& config,
                             MmrCategory rosterCategory, MmrCategory progressCategory, bool sessionExpired, bool animateProgress);
 
+    enum class Promotion { None,
+                           Division,
+                           Tier };
     // percent of the track; the bar is laid out at the larger end
     struct RankLeg {
         float from = 0.f;
         float to = 0.f;
         float seconds = 0.f;
+        // time at the full bar before the new rank replaces it
+        float hold = 0.f;
+        Promotion promoted = Promotion::None;
     };
     std::optional<RankLeg> TakeRankLeg() {
         return std::exchange(m_rankLeg, {});
@@ -316,9 +322,10 @@ class RmlLiveModel {
         bool available = false;
         bool placement = false;
         // not bound, only used to compare views
-        std::string key;
+        std::string key, tier;
         float percent = -1.f;
         int floor = 0;
+        bool top = false;
         bool operator==(const RankProgressViewModel&) const = default;
     };
 
@@ -402,7 +409,8 @@ class RmlLiveModel {
     static RankProgressViewModel BuildRankProgress(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category);
     static std::string RankPosition(float percent);
     void SetRankProgress(RankProgressViewModel next, bool animate);
-    void StartRankLeg(RankProgressViewModel view, float from, float to, std::optional<RankProgressViewModel> after = {});
+    static Promotion PromotionBetween(const RankProgressViewModel& before, const RankProgressViewModel& after);
+    void StartRankLeg(RankProgressViewModel view, float from, float to, std::optional<RankProgressViewModel> after = {}, Promotion promoted = Promotion::None);
     void ShowRankProgress(RankProgressViewModel view, RankLeg leg = {});
 
     bool SetValues(LiveValues values);

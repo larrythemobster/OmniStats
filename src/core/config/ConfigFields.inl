@@ -161,6 +161,7 @@ CONFIG_FIELD(bool, show_season_recap, true, Control)
 CONFIG_FIELD(bool, group_history_by_season, false, Control)
 CONFIG_FIELD(std::string, season_reminder_last_day, {}, Stored)
 CONFIG_FIELD(int, season_recap_last_seen, 0, Stored, {0, 1000, false})
+CONFIG_FIELD(std::string, flourish_last_day, {}, Stored)
 
 CONFIG_FIELD(bool, show_streaks_stats, true, Structure)
 CONFIG_FIELD(bool, show_longest_loss_streak, true, Control)

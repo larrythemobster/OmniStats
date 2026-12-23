@@ -3,6 +3,7 @@
 #include "ui/config/WidgetSettings.hpp"
 #include "ui/rml/widgets/TournamentWidget.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
+#include "ui/rml/controller/UiMotion.hpp"
 #include "ui/rml/presenters/ReleaseBanners.hpp"
 #include <shobjidl.h>
 #include <commdlg.h>
@@ -89,7 +90,9 @@ namespace {
         R"(<div class='row rank-progress-bar' data-if='!rank_progress.placement'>)"
         R"(<span data-attr-class='rank_progress.lower.css_class' data-if="rank_progress.lower.value != ''">{{rank_progress.lower.value}}<span class='tooltip-bubble'>{{rank_progress.lower.tooltip}}</span></span>)"
         R"(<div class='rank-progress-track' data-if="rank_progress.position != ''" data-style-background-color='rank_progress.track_color'>)"
-        R"(<div class='rank-progress-clip'><div class='rank-progress-fill' data-style-width='rank_progress.position' data-style-background-color='rank_progress.rank_color'></div></div>)"
+        R"(<div class='rank-progress-glow'></div>)"
+        R"(<div class='rank-progress-clip'><div class='rank-progress-fill' data-style-width='rank_progress.position' data-style-background-color='rank_progress.rank_color'></div>)"
+        R"(<div class='rank-progress-shine'></div></div>)"
         R"(<div class='rank-progress-marker' data-style-left='rank_progress.position'></div></div><div class='grow' data-if="rank_progress.position == ''"></div>)"
         R"(<span data-attr-class='rank_progress.upper.css_class' data-if="rank_progress.upper.value != ''">{{rank_progress.upper.value}}<span class='tooltip-bubble align-right'>{{rank_progress.upper.tooltip}}</span></span></div>)"
         R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";
@@ -481,6 +484,98 @@ int64_t RmlUiController::MatchSummaryEndMs(int64_t nowMs) {
     return 0;
 }
 
+namespace {
+    // Result, then score, then stats, all within half a second.
+    void RevealSummary(Rml::Element& card) {
+        using Rml::Transforms::Scale2D;
+        if (!UiMotion::Full(card.GetContext())) return;
+        auto* head = card.QuerySelector(".summary-result");
+        auto* result = head->GetFirstChild();
+        auto* score = head->GetLastChild();
+        UiMotion::Fade(*result, 0.f, 0.10f, 0.05f);
+        if (result->IsClassSet("win"))
+            UiMotion::Sequence(*result, Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Scale2D(1.35f, 1.35f)}),
+                               {{Rml::Transform::MakeProperty({Scale2D(1.f, 1.f)}), 0.20f, Rml::Tween(Rml::Tween::Cubic, Rml::Tween::Out)}}, 0.05f);
+        else
+            UiMotion::Slide(*result, 0.f, 4.f, 0.16f, 0.05f);
+        UiMotion::Fade(*score, 0.f, 0.12f, 0.15f);
+        UiMotion::Slide(*score, 6.f, 0.f, 0.18f, 0.15f);
+        Rml::ElementList stats;
+        card.QuerySelectorAll(stats, ".stat-section-title, .stat-cell");
+        const float step = 0.13f / static_cast<float>(std::max<size_t>(stats.size(), 1));
+        float delay = 0.22f;
+        for (auto* stat : stats) {
+            UiMotion::Fade(*stat, 0.f, 0.12f, delay);
+            UiMotion::Slide(*stat, 0.f, 4.f, 0.14f, delay);
+            delay += step;
+        }
+    }
+}
+
+Flourish::Kind RmlUiController::TakeFlourish() {
+    using Flourish::Kind;
+    const auto& live = *m_snap.live;
+    if (live.lastMatchWasVoid || !UiMotion::Full(m_context)) return Kind::None;
+    const time_t now = std::time(nullptr);
+    tm local{};
+    char today[16]{};
+    if (localtime_s(&local, &now) != 0 || !std::strftime(today, sizeof(today), "%Y-%m-%d", &local)) return Kind::None;
+    const int team = live.matchSummaryMyTeam;
+    const auto kind = Flourish::Pick({.guid = live.matchGuid,
+                                      .crossbarsSelf = live.currentMatch.crossbarsSelf,
+                                      .won = (team == 0 || team == 1) && team == live.matchSummaryWinnerTeam,
+                                      .dashboard = m_config.second_monitor_mode},
+                                     today, m_config.flourish_last_day);
+    if (kind == Kind::None) return kind;
+    m_config.flourish_last_day = today;
+    Config::Update([day = std::string(today)](ConfigData& c) { c.flourish_last_day = day; }, false);
+    Config::RequestSave();
+    return kind;
+}
+
+void RmlUiController::ObserveDashboardMatchEnd(bool recent) {
+    if (!m_config.second_monitor_mode || m_arrivedSummarySequence == m_lastSummarySequence) return;
+    m_arrivedSummarySequence = m_lastSummarySequence;
+    const bool covered = m_onboarding.IsVisible() || !m_state || m_state->ui.showMenu || m_state->ui.dashboardLayoutEditMode ||
+                         std::ranges::any_of(ModalDocuments(), &ModalDocument::IsVisible) || (m_hwnd && IsIconic(m_hwnd));
+    if (!recent || covered) return;
+    m_flourish = TakeFlourish();
+    if (m_flourish != Flourish::Kind::None) m_renderDirty = true;
+}
+
+void RmlUiController::ClickLogo() {
+    constexpr int kClicks = 7;
+    constexpr int64_t kMaxGapMs = 600;
+    const int64_t now = SteadyNowMs();
+    m_logoClicks = now - m_lastLogoClickMs <= kMaxGapMs ? m_logoClicks + 1 : 1;
+    m_lastLogoClickMs = now;
+    if (m_logoClicks < kClicks) return;
+    m_logoClicks = 0;
+    if (m_flourishEnd > 0 || !UiMotion::Full(m_context)) return;
+    m_flourish = Flourish::Kind::Launch;
+    m_renderDirty = true;
+}
+
+bool RmlUiController::PlayFlourish(double elapsed) {
+    const auto kind = std::exchange(m_flourish, Flourish::Kind::None);
+    if (kind == Flourish::Kind::None) return false;
+    const bool dashboard = m_config.second_monitor_mode;
+    auto* layer = dashboard ? Root("dashboard-root")->QuerySelector(".dashboard-shell") : Root("overlay-root");
+    if (!layer) return false;
+    float seconds = 0.f;
+    if (kind == Flourish::Kind::Launch) {
+        auto* logo = layer->QuerySelector(".dashboard-topbar .brand-logo");
+        if (!logo || !logo->IsVisible(true)) return false;
+        seconds = Flourish::Launch(*layer, *logo);
+    } else {
+        auto* card = dashboard ? Flourish::LandingCard(*layer) : Root("summary-slot")->GetFirstChild();
+        if (!card) return false;
+        seconds = Flourish::Bounce(*layer, *card, !dashboard);
+    }
+    m_flourishEnd = elapsed + seconds;
+    return true;
+}
+
 void RmlUiController::RefreshMatchSummary() {
     auto* slot = Root("summary-slot");
     if (!slot) return;
@@ -494,9 +589,12 @@ void RmlUiController::RefreshMatchSummary() {
     m_summaryKey = key;
     if (key) {
         // Redrawing the same summary must not replay its entrance.
-        slot->SetClass("summary-arriving", m_arrivedSummarySequence != m_lastSummarySequence);
+        const bool arriving = m_arrivedSummarySequence != m_lastSummarySequence;
+        if (arriving) m_flourish = TakeFlourish();
+        slot->SetClass("summary-arriving", arriving && m_flourish == Flourish::Kind::None);
         m_arrivedSummarySequence = m_lastSummarySequence;
         SetElementRml(slot, RenderMatchSummary(), true);
+        if (arriving) RevealSummary(*slot->GetFirstChild());
     } else {
         slot->SetClass("summary-arriving", false);
         auto* card = slot->GetFirstChild();
@@ -650,7 +748,7 @@ void RmlUiController::RebuildDashboard() {
     const bool isMaximized = m_hwnd && IsZoomed(m_hwnd);
     std::ostringstream out;
     out << "<div class='dashboard-shell" << (editMode ? " dashboard-edit-active" : "")
-        << (isMaximized ? " maximized" : "") << "'><div class='dashboard-topbar'><img class='brand-logo' src='res://images/Logo.png'/>"
+        << (isMaximized ? " maximized" : "") << "'><div class='dashboard-topbar'><img class='brand-logo' data-action='logo' src='res://images/Logo.png'/>"
         << "<div class='row grow' style='align-items:center'><div class='brand-cluster'><div class='brand-title'>OmniStats <span class='version'>v" << Escape(AppVersion::Current) << "</span></div>";
     if (updateAvailable) {
         std::string updateTooltip;

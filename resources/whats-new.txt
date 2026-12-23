@@ -22,9 +22,10 @@ more: Dashboard | Boost collected is easier to read, with thousands separators.
 more: Dashboard | Card menus now sit beside the card title, so cards take up less room.
 more: Dashboard | Text in hover tips no longer runs outside the box.
 more: Overlay | The match summary no longer freezes the overlay for a moment after each match.
+more: Overlay | The match summary shows the result first, then the score and your stats.
 more: Overlay | OmniStats recovers when your graphics driver restarts.
 more: Overlay | Cards fade out as well as in.
-more: Ranks | The rank bar moves when your rating changes.
+more: Ranks | The rank bar moves when your rating changes, and lights up when you rank up.
 more: Insights | Wins vs losses describes differences in words, from tiny to big.
 more: Insights | Seasons without games no longer show a 0% win rate.
 more: Insights | The season reminder names the reward you're working toward.

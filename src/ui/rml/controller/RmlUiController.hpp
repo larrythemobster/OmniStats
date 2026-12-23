@@ -3,6 +3,7 @@
 #include "ui/rml/controller/AccountsMotion.hpp"
 #include "ui/rml/controller/DashboardMotion.hpp"
 #include "ui/rml/controller/DepartureMotion.hpp"
+#include "ui/rml/controller/Flourish.hpp"
 #include "ui/rml/controller/InsightsMotion.hpp"
 #include "ui/rml/controller/RecapMotion.hpp"
 #include "ui/rml/settings/ControlMotion.hpp"
@@ -305,6 +306,10 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderMatchSummary();
     int64_t MatchSummaryEndMs(int64_t nowMs);
     void RefreshMatchSummary();
+    Flourish::Kind TakeFlourish();
+    void ObserveDashboardMatchEnd(bool recent);
+    void ClickLogo();
+    bool PlayFlourish(double elapsed);
     std::string RenderSessionView();
     bool OverlayWidgetEnabled(DashboardLayout::WidgetId widget) const;
     bool UpdateOverlayCard(OverlayCardView& card, const OverlayLayout::ContainerConfig& container,
@@ -549,6 +554,10 @@ class RmlUiController final : public Rml::EventListener {
     DepartureMotion m_toastExit;
     DepartureMotion m_cardExit;
     double m_rankLegEnd = 0;
+    Flourish::Kind m_flourish = Flourish::Kind::None;
+    double m_flourishEnd = 0;
+    int m_logoClicks = 0;
+    int64_t m_lastLogoClickMs = 0;
     int m_wizardDirection = 0;
     bool m_sessionViewShown = false;
     bool m_sessionViewGraph = false;

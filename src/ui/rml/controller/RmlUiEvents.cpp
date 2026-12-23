@@ -258,6 +258,8 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                        true);
         m_config = Config::Read();
         RebuildOverlay();
+    } else if (action == "logo") {
+        ClickLogo();
     } else if (action == "window-minimize") {
         if (m_hwnd) ShowWindow(m_hwnd, SW_MINIMIZE);
     } else if (action == "window-maximize") {

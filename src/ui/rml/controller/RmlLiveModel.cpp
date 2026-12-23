@@ -626,11 +626,19 @@ std::string RmlLiveModel::RankPosition(float percent) {
 
 void RmlLiveModel::SetRankProgress(RankProgressViewModel next, bool animate) {
     m_rankNext.reset();
-    const bool positioned = next.percent >= 0.f;
+    const bool positioned = next.percent >= 0.f || next.top;
     const bool moves = animate && positioned && m_rankSeen.percent >= 0.f && m_rankSeen.key == next.key;
     const auto seen = positioned ? std::exchange(m_rankSeen, next) : m_rankSeen;
     if (!moves) {
         ShowRankProgress(std::move(next));
+        return;
+    }
+    const auto promoted = PromotionBetween(seen, next);
+    if (next.top) {
+        if (promoted == Promotion::None || seen.percent == 100.f)
+            ShowRankProgress(std::move(next), {.promoted = promoted});
+        else
+            StartRankLeg(seen, seen.percent, 100.f, std::move(next));
         return;
     }
     const float to = next.percent;
@@ -640,13 +648,21 @@ void RmlLiveModel::SetRankProgress(RankProgressViewModel next, bool animate) {
     }
     const float edge = next.floor > seen.floor ? 100.f : 0.f;
     if (seen.percent == edge)
-        StartRankLeg(std::move(next), 100.f - edge, to);
+        StartRankLeg(std::move(next), 100.f - edge, to, {}, promoted);
     else
         StartRankLeg(seen, seen.percent, edge, std::move(next));
 }
 
-void RmlLiveModel::StartRankLeg(RankProgressViewModel view, float from, float to, std::optional<RankProgressViewModel> after) {
+RmlLiveModel::Promotion RmlLiveModel::PromotionBetween(const RankProgressViewModel& before, const RankProgressViewModel& after) {
+    if (after.floor <= before.floor || after.rank == before.rank) return Promotion::None;
+    return after.tier == before.tier ? Promotion::Division : Promotion::Tier;
+}
+
+void RmlLiveModel::StartRankLeg(RankProgressViewModel view, float from, float to, std::optional<RankProgressViewModel> after, Promotion promoted) {
     m_rankNext = std::move(after);
+    const auto ahead = m_rankNext ? PromotionBetween(view, *m_rankNext) : Promotion::None;
+    const float hold = ahead == Promotion::Tier ? 0.38f : ahead == Promotion::Division ? 0.24f
+                                                                                       : 0.f;
     const float seconds = m_rankNext || std::max(from, to) == 100.f ? 0.25f : 0.35f;
     if (to < from) {
         if (!m_rankNext) m_rankNext = view;
@@ -654,7 +670,7 @@ void RmlLiveModel::StartRankLeg(RankProgressViewModel view, float from, float to
     } else {
         view.position = RankPosition(to);
     }
-    ShowRankProgress(std::move(view), {from, to, seconds});
+    ShowRankProgress(std::move(view), {from, to, seconds, hold, promoted});
 }
 
 void RmlLiveModel::ShowRankProgress(RankProgressViewModel view, RankLeg leg) {
@@ -670,9 +686,14 @@ void RmlLiveModel::FinishRankLeg() {
         ShowRankProgress(std::move(*next));
         return;
     }
+    const auto promoted = PromotionBetween(m_rankProgress, *next);
+    if (next->top) {
+        ShowRankProgress(std::move(*next), {.promoted = promoted});
+        return;
+    }
     const float start = next->floor > m_rankProgress.floor ? 0.f : 100.f;
     const float to = next->percent;
-    StartRankLeg(std::move(*next), start, to);
+    StartRankLeg(std::move(*next), start, to, {}, promoted);
 }
 
 bool RmlLiveModel::SetValues(LiveValues values) {

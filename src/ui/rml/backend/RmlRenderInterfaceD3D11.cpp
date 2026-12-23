@@ -41,6 +41,7 @@ namespace {
         if (auto value = mapIndexed("Playlists", "RANK_PLAYLIST_"); !value.empty()) return value;
         if (source == "Logo.png") return "LOGO_PNG";
         if (source == "chevron.png") return "UI_CHEVRON";
+        if (source == "ball.png") return "UI_BALL";
         return {};
     }
 

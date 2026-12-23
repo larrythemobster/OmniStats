@@ -882,6 +882,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
         {"group_history_by_season", true},
         {"season_reminder_last_day", "2026-11-04"},
         {"season_recap_last_seen", 19},
+        {"flourish_last_day", "2026-11-05"},
         {"show_streaks_stats", true},
         {"show_longest_loss_streak", true},
         {"show_gamemode_breakdown", true},
@@ -997,6 +998,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
     EXPECT_TRUE(loaded.group_history_by_season);
     EXPECT_EQ(loaded.season_reminder_last_day, "2026-11-04");
     EXPECT_EQ(loaded.season_recap_last_seen, 19);
+    EXPECT_EQ(loaded.flourish_last_day, "2026-11-05");
     EXPECT_TRUE(loaded.show_longest_loss_streak);
     EXPECT_EQ(loaded.gamemode_breakdown_scope, "lifetime");
     EXPECT_EQ(loaded.crossbar_display_mode, "speed");
@@ -1061,6 +1063,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
     EXPECT_TRUE(reloaded.group_history_by_season);
     EXPECT_EQ(reloaded.season_reminder_last_day, "2026-11-04");
     EXPECT_EQ(reloaded.season_recap_last_seen, 19);
+    EXPECT_EQ(reloaded.flourish_last_day, "2026-11-05");
     EXPECT_EQ(reloaded.client_uuid, "11111111-2222-4333-8444-555555555555");
     EXPECT_EQ(reloaded.font_ui, "Inter");
     EXPECT_FLOAT_EQ(reloaded.ui_scale, 1.25f);
