@@ -103,8 +103,9 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
                                                                          : "...";
                 row.rank_tip = mmr > 0 || (config.use_rank_icons && p->fetched)
                                    ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
-                               : p->fetched ? "Unranked"
-                                            : "Fetching rank...";
+                               : p->fetchFailed ? "Couldn't load rank"
+                               : p->fetched     ? "Unranked"
+                                                : "Fetching rank...";
             }
             row.rank_color = CssColor(Format::RankColor(tier));
             if (showRank && config.use_rank_icons) {

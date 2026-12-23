@@ -56,7 +56,10 @@ RmlLiveModel::LobbyRanksViewModel RmlLiveModel::BuildLobbyRanks(const RmlRenderS
             if (mmr <= 0) {
                 if (ranksOn) {
                     cell.placeholder = p->fetched ? "–" : "...";
-                    if (!p->fetched) cell.tooltip = "Fetching rank...";
+                    if (!p->fetched)
+                        cell.tooltip = "Fetching rank...";
+                    else if (p->fetchFailed)
+                        cell.tooltip = "Couldn't load rank";
                 }
                 continue;
             }
