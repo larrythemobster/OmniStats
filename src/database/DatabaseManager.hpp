@@ -101,8 +101,13 @@ class DatabaseManager {
     bool HasRecordedMatch() const noexcept {
         return m_recordedMatch.load(std::memory_order_relaxed);
     }
-    void SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
+    // False when the write failed. AsyncSaveMatch keeps such a match for AsyncRetryUnsavedMatches.
+    bool SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
     void AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill = SessionBackfillContext{});
+    int UnsavedMatchCount() const noexcept {
+        return m_unsavedMatchCount.load(std::memory_order_relaxed);
+    }
+    void AsyncRetryUnsavedMatches();
     // Runs on the database queue after any match saves already queued.
     void AsyncAfterQueuedSaves(std::function<void()> job);
     bool ApplyRatingSpan(std::span<const MatchRatingWrite> span);
@@ -291,6 +296,7 @@ class DatabaseManager {
 
     int64_t SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill);
     bool DeleteHistoryOnWriter(std::string& error);
+    void RetryUnsavedMatches();
     void MarkRecordedMatchOnWriter();
     void InvalidateHistoryStats();
     void InvalidateSessionInsights(const SessionRecap& recap);
@@ -301,6 +307,9 @@ class DatabaseManager {
     std::string m_initializationError;
     std::mutex m_writeMutex;
     std::atomic<bool> m_recordedMatch{false};
+    // touched only by the job queue
+    std::vector<std::pair<MatchSaveSnapshot, std::optional<SessionBackfillContext>>> m_unsavedMatches;
+    std::atomic<int> m_unsavedMatchCount{0};
 
     database::AcceptedHistoryOverlay m_historyOverlay;
 

@@ -115,6 +115,7 @@ DatabaseManager::DatabaseManager()
 
 DatabaseManager::~DatabaseManager() {
     m_jobQueue.StopAndDrain();
+    RetryUnsavedMatches();
 
     m_readerPool.Shutdown();
 
@@ -223,13 +224,14 @@ void DatabaseManager::MarkRecordedMatchOnWriter() {
     m_recordedMatch.store(true, std::memory_order_relaxed);
 }
 
-void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill) {
+bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill) {
     std::shared_ptr<TelemetryManager> telemetry;
     bool needsBackfill = false;
+    using Outcome = repository::MatchRepository::SaveOutcome;
+    Outcome outcome;
     {
         auto lock = LockWriter();
-        using Outcome = repository::MatchRepository::SaveOutcome;
-        const auto outcome = repository::MatchRepository::SaveMatch(m_db, snapshot);
+        outcome = repository::MatchRepository::SaveMatch(m_db, snapshot);
         if (outcome == Outcome::Inserted) {
             telemetry = m_telemetry;
             // Queue before releasing the writer so a fast replay cannot arrive first.
@@ -282,6 +284,7 @@ void DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             std::cerr << "[Database] Failed to record tracked match telemetry: " << e.what() << "\n";
         }
     }
+    return outcome != Outcome::Failed;
 }
 
 void DatabaseManager::AcceptHistoryEffects(const database::HistoryOverlayInput& input) {
@@ -300,11 +303,24 @@ database::ReadSnapshot<LifetimeMmrSeries> DatabaseManager::LifetimeHistory(Lifet
 
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill) {
     if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot), context = std::move(backfill)] {
-            SaveMatch(snap, context);
+            RetryUnsavedMatches();
+            if (SaveMatch(snap, context)) return;
+            m_unsavedMatches.emplace_back(snap, context);
+            m_unsavedMatchCount.store(static_cast<int>(m_unsavedMatches.size()), std::memory_order_relaxed);
         },
                             DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue match save during shutdown.\n";
     }
+}
+
+void DatabaseManager::RetryUnsavedMatches() {
+    if (m_unsavedMatches.empty()) return;
+    std::erase_if(m_unsavedMatches, [this](const auto& unsaved) { return SaveMatch(unsaved.first, unsaved.second); });
+    m_unsavedMatchCount.store(static_cast<int>(m_unsavedMatches.size()), std::memory_order_relaxed);
+}
+
+void DatabaseManager::AsyncRetryUnsavedMatches() {
+    (void)m_jobQueue.Enqueue([this] { RetryUnsavedMatches(); }, DbJobPriority::Critical);
 }
 
 void DatabaseManager::AsyncAfterQueuedSaves(std::function<void()> job) {
@@ -531,6 +547,8 @@ bool DatabaseManager::DeleteHistoryOnWriter(std::string& error) {
         return false;
     }
     error.clear();
+    m_unsavedMatches.clear();
+    m_unsavedMatchCount.store(0, std::memory_order_relaxed);
     m_historyOverlay.Clear();
     m_sessionIdByGeneration.clear();
     m_accountStats.DiscardAndRefresh();

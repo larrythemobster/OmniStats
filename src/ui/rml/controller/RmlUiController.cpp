@@ -651,6 +651,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     CheckDejaVuPrompt();
     CheckSharePrompt();
     CheckPollPrompt();
+    WatchUnsavedMatches();
     if (themeChanged) {
         UpdateThemeProperties();
         m_themeEditor.RefreshThemeEditorControls();
@@ -1537,6 +1538,25 @@ bool RmlUiController::UndoToast(Rml::Element* button) {
     RebuildToast();
     undo();
     return true;
+}
+
+void RmlUiController::WatchUnsavedMatches() {
+    if (!m_dbManager) return;
+    const int unsaved = m_dbManager->UnsavedMatchCount();
+    const auto now = SteadyNowMs();
+    if (unsaved > m_unsavedMatches) {
+        ShowToast("Couldn't save your last match. Keep OmniStats open while it tries again, and check that your drive has free space.", Toast::Error);
+        m_unsavedRetryDelayMs = 15000;
+        m_nextUnsavedRetryMs = now + m_unsavedRetryDelayMs;
+    } else if (unsaved == 0 && m_unsavedMatches > 0) {
+        ShowToast(m_unsavedMatches == 1 ? "Saved the match that failed earlier." : "Saved the matches that failed earlier.");
+    }
+    m_unsavedMatches = unsaved;
+    if (unsaved > 0 && now >= m_nextUnsavedRetryMs) {
+        m_dbManager->AsyncRetryUnsavedMatches();
+        m_unsavedRetryDelayMs = std::min<int64_t>(m_unsavedRetryDelayMs * 2, 600000);
+        m_nextUnsavedRetryMs = now + m_unsavedRetryDelayMs;
+    }
 }
 
 std::string RmlUiController::ControlValue(Rml::Element* target) const {
