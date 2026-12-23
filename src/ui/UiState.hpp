@@ -21,6 +21,8 @@ struct StartupNotice {
 
 struct UiPresentation {
     std::vector<StartupNotice> startupNotices;
+    // set by the app, so UI tests never depend on the current release notes
+    bool announceUpdates = false;
 
     bool showOverlay = false;
     bool showMenu = false;

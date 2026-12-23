@@ -792,6 +792,9 @@ button:disabled { color: #686868; background-color: #191919; border-color: #2929
 .prompt-head .brand-logo { margin-right: 10dp; }
 .prompt-title { display: block; font-family: "Russo One"; font-size: 17dp; line-height: 1.2; color: #ffffff; }
 .prompt-body { display: block; font-size: 13dp; line-height: 1.5; color: #c3cad6; }
+.whats-new { max-height: 440dp; overflow-y: auto; }
+.whats-new-item { display: block; padding: 7dp 0; border-top: 1dp #eef1f50f; }
+.whats-new-item:first-child { border-top: 0; }
 .prompt-detail { display: block; margin-top: 10dp; font-size: 12dp; line-height: 1.45; color: #8f99a8; }
 .prompt-path {
     display: block;

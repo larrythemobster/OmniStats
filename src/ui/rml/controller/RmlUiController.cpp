@@ -596,7 +596,7 @@ bool RmlUiController::WantsInteraction() const {
     if (m_config.second_monitor_mode || m_layoutDrag.m_drag.kind != DragKind::None || HasExplicitUi()) return true;
     // A pending offer may wake the host, but must not capture input before it renders.
     const bool prompt = m_accountOfferOpenedMenu || m_statsApiPrompt != StatsApiPrompt::Hidden ||
-                        m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_insights.IsVisible();
+                        m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_whatsNew || m_insights.IsVisible();
     return prompt && !m_promptsDeferred && !m_state->liveMatch->GetSnapshot()->inMatch;
 }
 
@@ -654,6 +654,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     CheckDejaVuPrompt();
     CheckSharePrompt();
     CheckPollPrompt();
+    CheckWhatsNew();
     ShowStartupNotices();
     WatchUnsavedMatches();
     if (themeChanged) {

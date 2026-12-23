@@ -1,0 +1,8 @@
+2.6.3
+- Notifications have a new look, match your theme and stay on top of open windows.
+- Reset your layout or settings by accident? There's now an Undo button.
+- OmniStats backs up your match history every week. Restore one in Settings > Data & privacy.
+- You can delete a single match from its details page.
+- Previous Games fills the empty space on the dashboard.
+- Use Tab, Enter and Space to get around without a mouse.
+- OmniStats tells you when a match can't be saved or a rank can't be loaded.

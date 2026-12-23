@@ -1,8 +1,10 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
+#include "core/config/AppVersion.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "ui/UiState.hpp"
+#include "ui/WhatsNew.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 
 #include <memory>
@@ -54,6 +56,7 @@ std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const
                      Button("copy-diagnostics-summary", "Copy summary", "ghost"))
         << ActionRow("Support bundle", "Saves a ZIP with the summary, settings and logs. Logs may contain personal details. Review it before sharing privately with support.",
                      Button("create-support-bundle", "Save ZIP", "ghost", repairing))
+        << (WhatsNew::Current().empty() ? std::string{} : ActionRow("What's new", std::string("Changes in version ") + AppVersion::Current + ".", Button("whats-new-open", "Show changes", "ghost")))
         << ActionRow("Log file", "Check for personal details before sharing.", Button("show-log", "Show in folder", "ghost"))
         << ToggleControl("debug_logging", "Verbose debug logging", "Leave off to hide sensitive IDs in new logs. Turn on only while troubleshooting.", config.debug_logging)
         << SectionEnd();

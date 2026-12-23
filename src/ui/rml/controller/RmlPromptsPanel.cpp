@@ -14,10 +14,12 @@
 #include <string>
 #include <vector>
 
+#include "core/config/AppVersion.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/api/AccountClient.hpp"
 #include "network/api/PollService.hpp"
 #include "ui/Formatting.hpp"
+#include "ui/WhatsNew.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "ui/rml/controller/UiMotion.hpp"
 #include "network/telemetry/SummaryService.hpp"
@@ -67,7 +69,7 @@ void RmlUiController::SyncPromptVisibility() {
     const bool defer = playing || m_state->ui.dashboardLayoutEditMode;
     const bool changed = defer != m_promptsDeferred;
     m_promptsDeferred = defer;
-    if ((changed && (m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_poll)) ||
+    if ((changed && (m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_whatsNew || m_poll)) ||
         (m_poll && m_state->ui.showMenu != m_lastShowMenu)) {
         RebuildPromptRoot();
     }
@@ -101,6 +103,8 @@ void RmlUiController::RebuildPromptRoot() {
                          "<div class='row gap-sm prompt-actions'><div class='grow'></div>" +
                          Button("session-prompt-close", "Not now", "ghost") + Button("session-sign-in", "Sign in", "primary") +
                          "</div></div></div>");
+        } else if (m_whatsNew) {
+            SetPromptRml(RenderWhatsNew());
         } else if (m_dejaVuPrompt) {
             SetPromptRml(RenderDejaVuPrompt());
         } else if (m_poll && m_state->ui.showMenu) {
@@ -182,7 +186,7 @@ bool RmlUiController::DejaVuPromptReady() const {
 }
 
 void RmlUiController::CheckDejaVuPrompt() {
-    if (m_promptsDeferred || !DejaVuPromptReady() || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt) return;
+    if (m_promptsDeferred || !DejaVuPromptReady() || m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_whatsNew) return;
     auto offer = m_dbManager->TakeDejaVuOffer(TrackedAccounts::FromPrimaryId(m_config.last_primary_id).has_value());
     if (!offer) return;
     m_dejaVuPath = std::move(offer->path);
@@ -235,7 +239,7 @@ void RmlUiController::CheckSharePrompt() {
                           m_config.onboarding_completed && Config::HasCurrentConsent(m_config) &&
                           m_state && m_state->summaries && m_state->summaries->AcceptingShares();
     if (eligible == m_sharePrompt) return;
-    if (eligible && (m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_poll)) return;
+    if (eligible && (m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_whatsNew || m_poll)) return;
     m_sharePrompt = eligible;
     if (m_promptsDeferred) return;
     RebuildPromptRoot();
@@ -254,6 +258,30 @@ void RmlUiController::AnswerSharePrompt(bool share) {
     RebuildPromptRoot();
     m_renderDirty = true;
     if (share) ShowToast("Match summary sharing is on. Comparisons appear in Insights > Playstyle.");
+}
+
+void RmlUiController::CheckWhatsNew() {
+    if (!m_state || !m_state->ui.announceUpdates || m_whatsNew || WhatsNew::Current().empty() ||
+        m_config.whats_new_seen == AppVersion::Current) return;
+    // someone who just installed has nothing to compare with
+    if (!m_onboardedThisRun) {
+        if (m_promptsDeferred || !m_config.onboarding_completed || !(m_config.second_monitor_mode || m_state->ui.showMenu) ||
+            m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_poll) return;
+        m_whatsNew = true;
+        RebuildPromptRoot();
+        m_renderDirty = true;
+    }
+    Config::Update([](ConfigData& c) { c.whats_new_seen = AppVersion::Current; });
+    m_config.whats_new_seen = AppVersion::Current;
+}
+
+std::string RmlUiController::RenderWhatsNew() const {
+    std::string html = "<div class='prompt-backdrop'><div class='card prompt-card'>"
+                       "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>What's new in " +
+                       std::string(AppVersion::Current) + "</div></div><div class='prompt-body whats-new'>";
+    for (const auto& change : WhatsNew::Current())
+        html += "<div class='whats-new-item'>" + Escape(change) + "</div>";
+    return html + "</div><div class='row gap-sm prompt-actions'><div class='grow'></div>" + Button("whats-new-close", "Got it", "primary") + "</div></div></div>";
 }
 
 void RmlUiController::CheckPollPrompt() {
@@ -282,7 +310,7 @@ void RmlUiController::CheckPollPrompt() {
     }
     // Shown only on the open dashboard between matches, and never over another prompt.
     if (!m_state->ui.showMenu || m_promptsDeferred || !m_config.onboarding_completed || m_onboarding.IsVisible() ||
-        m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt)
+        m_statsApiPrompt != StatsApiPrompt::Hidden || m_sessionExpiredPrompt || m_dejaVuPrompt || m_sharePrompt || m_whatsNew)
         return;
     auto next = m_state->polls->Next();
     if (!next) return;
@@ -354,6 +382,11 @@ bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Elemen
         m_settingsPage = SettingsPage::Troubleshooting;
         m_settingsSearch.clear();
         if (m_state) m_state->ui.showMenu = true;
+        m_renderDirty = true;
+        return true;
+    } else if (action == "whats-new-open" || action == "whats-new-close") {
+        m_whatsNew = action == "whats-new-open";
+        RebuildPromptRoot();
         m_renderDirty = true;
         return true;
     } else if (action == "session-prompt-close") {

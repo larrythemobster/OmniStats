@@ -1,5 +1,7 @@
 #include "RmlUiControllerStateFixture.hpp"
 
+#include "ui/WhatsNew.hpp"
+
 namespace {
     ConfigData DashboardConfig() {
         Config::Update([](ConfigData& c) {
@@ -8,6 +10,13 @@ namespace {
         });
         return Config::Read();
     }
+}
+
+TEST(WhatsNew, NotesOnlyApplyToTheirOwnVersion) {
+    const std::string notes = "2.7.0\r\n- First change\r\n\r\nnot a change\r\n- Second change";
+    EXPECT_EQ(WhatsNew::For(notes, "2.7.0"), (std::vector<std::string>{"First change", "Second change"}));
+    EXPECT_TRUE(WhatsNew::For(notes, "2.7.1").empty());
+    EXPECT_TRUE(WhatsNew::For("", "2.7.0").empty());
 }
 
 TEST_F(RmlUiControllerStateTest, ResettingTheDashboardCanBeUndone) {

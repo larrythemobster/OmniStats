@@ -352,6 +352,8 @@ class RmlUiController final : public Rml::EventListener {
     void WatchUnsavedMatches();
     void RestoreBackup();
     void DeleteHistoryMatch();
+    void CheckWhatsNew();
+    std::string RenderWhatsNew() const;
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);
@@ -574,6 +576,7 @@ class RmlUiController final : public Rml::EventListener {
     int m_unsavedMatches = 0;
     int64_t m_nextUnsavedRetryMs = 0;
     int64_t m_unsavedRetryDelayMs = 0;
+    bool m_whatsNew = false;
     bool m_showUpdatePrompt = false;
     std::optional<std::string> m_promptedUpdateVersion;
     bool m_accountPromptPending = false;
