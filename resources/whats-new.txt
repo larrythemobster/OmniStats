@@ -1,3 +1,7 @@
 2.6.4
 fix: Rank Progress | The card keeps your playlist during goal replays and after the match, and stays visible while the next match loads.
 fix: Fastest kickoff | Live Match Stats compares your best time with the rest of the lobby and credits both players if they touch the ball at the same time.
+more: Dashboard | Previous Games counts the matches shown, demo K/D shows two decimal places, and speeds are easier to read in narrow windows.
+more: Match history | Boost and movement stats line up, and arrows show rating changes and who demoed whom.
+more: Appearance | More stats use your chosen number font, and window buttons and Pro labels match your theme.
+more: Pro | The weekly report leaves more space between the win rate note and next week's focus.
