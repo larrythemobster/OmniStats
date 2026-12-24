@@ -36,6 +36,7 @@ class AccountClient;
 #include "core/config/Config.hpp"
 #include "core/tournaments/TournamentSchedule.hpp"
 #include "ui/UiState.hpp"
+#include "ui/WhatsNew.hpp"
 #include "database/HistoryReadTypes.hpp"
 #include "ui/rml/backend/RmlFileInterface.hpp"
 #include "ui/rml/backend/RmlRenderInterfaceD3D11.hpp"
@@ -114,6 +115,7 @@ class RmlUiController final : public Rml::EventListener {
     void ProcessEvent(Rml::Event& event) override;
     static const char* DemoKdClass(int demos, int demoed);
     static std::string FormatDemoKd(int demos, int demoed);
+    static std::string RenderWhatsNew(const std::vector<WhatsNew::Change>& changes, std::string_view version, bool morePage);
 
   private:
     enum class SettingsPage {
@@ -364,7 +366,6 @@ class RmlUiController final : public Rml::EventListener {
     void RestoreBackup();
     void DeleteHistoryMatch();
     void CheckWhatsNew();
-    std::string RenderWhatsNew() const;
     void RefreshTournaments(bool force = false);
     database::ReadSnapshot<std::vector<SeasonSummary>> RefreshSeasonSummaries();
     void RefreshInsightsSeason(bool force, int64_t now);

@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -1268,6 +1269,65 @@ TEST(UiCapture, EmitPreviousGamesAndLifetimeGraphScreenshots) {
 
 TEST(UiCapture, EmitPopulatedOverlayScreenshot) {
     CaptureHistory(true, true, true);
+}
+
+// Uses the version in the notes, so the window can be checked before the version bump.
+TEST(UiCapture, EmitWhatsNewScreenshots) {
+    const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR");
+    if (!dir || !*dir) GTEST_SKIP() << "Set OMNISTATS_CAPTURE_DIR to export images.";
+    std::filesystem::create_directories(dir);
+    WarpCaptureDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Storage::InitializeEnvironment();
+    const ConfigData original = Config::Read();
+    struct RestoreConfig {
+        const ConfigData& original;
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& c) { c = original; }, true);
+        }
+    } restore{original};
+    Config::Update([](ConfigData& c) {
+        c = ConfigData{};
+        c.second_monitor_mode = true;
+        c.onboarding_completed = true;
+        c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+        c.terms_accepted_version = Config::CurrentTermsVersion;
+        c.account_link_prompt_shown = true;
+    },
+                   true);
+    RmlUiController controller(std::make_shared<UiState>(), nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+
+    const auto bytes = RmlUiDetail::EmbeddedResource("WHATS_NEW");
+    const std::string_view notes(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto version = notes.substr(0, notes.find_first_of("\r\n"));
+    const auto changes = WhatsNew::For(notes, version);
+    ASSERT_FALSE(changes.empty());
+
+    auto* context = Rml::GetContext("omnistats");
+    ASSERT_NE(context, nullptr);
+    Rml::Element* prompt = nullptr;
+    for (int i = 0; i < context->GetNumDocuments() && !prompt; ++i)
+        prompt = context->GetDocument(i)->GetElementById("prompt-root");
+    ASSERT_NE(prompt, nullptr);
+    const auto capture = [&](bool morePage, const char* file) {
+        prompt->SetInnerRML(RmlUiController::RenderWhatsNew(changes, version, morePage));
+        controller.RequestRender();
+        warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+        Settle(controller);
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1280, 800, 0.0f,
+                                                            (std::filesystem::path(dir) / file).wstring(), error))
+            << error;
+    };
+    capture(false, "whats-new.png");
+    if (std::ranges::any_of(changes, [](const auto& change) { return change.kind == WhatsNew::Kind::More; }))
+        capture(true, "whats-new-more.png");
 }
 
 TEST(UiCapture, EmitInsightsSessionsScreenshot) {

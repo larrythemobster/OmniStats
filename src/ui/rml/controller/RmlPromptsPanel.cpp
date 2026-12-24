@@ -104,7 +104,7 @@ void RmlUiController::RebuildPromptRoot() {
                          Button("session-prompt-close", "Not now", "ghost") + Button("session-sign-in", "Sign in", "primary") +
                          "</div></div></div>");
         } else if (m_whatsNew) {
-            SetPromptRml(RenderWhatsNew());
+            SetPromptRml(RenderWhatsNew(WhatsNew::Current(), AppVersion::Current, m_whatsNewMore));
         } else if (m_dejaVuPrompt) {
             SetPromptRml(RenderDejaVuPrompt());
         } else if (m_poll && m_state->ui.showMenu) {
@@ -275,11 +275,11 @@ void RmlUiController::CheckWhatsNew() {
     m_config.whats_new_seen = AppVersion::Current;
 }
 
-std::string RmlUiController::RenderWhatsNew() const {
+std::string RmlUiController::RenderWhatsNew(const std::vector<WhatsNew::Change>& changes, std::string_view version, bool morePage) {
     std::string added, fixed;
     std::vector<std::pair<std::string, std::string>> areas;
     size_t more = 0;
-    for (const auto& change : WhatsNew::Current()) {
+    for (const auto& change : changes) {
         const auto detail = "<div class='whats-new-detail'>" + Escape(change.detail) + "</div>";
         const auto text = "<div class='whats-new-name'>" + Escape(change.title) + "</div>" + detail + "</div>";
         switch (change.kind) {
@@ -299,9 +299,9 @@ std::string RmlUiController::RenderWhatsNew() const {
     }
     std::string html = "<div class='prompt-backdrop'><div class='card prompt-card whats-new-card'>"
                        "<div class='row whats-new-head'><img src='res://images/Logo.png'/><div class='grow'><div class='whats-new-title'>" +
-                       std::string(m_whatsNewMore ? "More changes" : "What's new") + "</div><div class='whats-new-version'>OmniStats " +
-                       std::string(AppVersion::Current) + "</div></div></div>";
-    if (m_whatsNewMore) {
+                       std::string(morePage ? "More changes" : "What's new") + "</div><div class='whats-new-version'>OmniStats " +
+                       Escape(std::string(version)) + "</div></div></div>";
+    if (morePage) {
         html += "<div class='whats-new-body whats-new-more'>";
         for (const auto& [area, details] : areas)
             html += "<div class='whats-new-area'><div class='whats-new-name'>" + Escape(area) + "</div><div class='grow'>" + details + "</div></div>";
