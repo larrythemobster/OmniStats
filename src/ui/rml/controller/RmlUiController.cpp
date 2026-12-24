@@ -1263,8 +1263,7 @@ void RmlUiController::RefreshLiveUi(bool allowStructural, bool rebuiltMainStruct
 
 std::string RmlUiController::FormatDemoKd(int demos, int demoed) {
     if (demos <= 0 && demoed <= 0) return DisplayText::kNoValue;
-    if (demoed <= 0) return FormatNumber(static_cast<float>(demos), 1);
-    return FormatNumber(static_cast<float>(demos) / static_cast<float>(demoed), 2);
+    return FormatNumber(static_cast<float>(demos) / static_cast<float>(std::max(demoed, 1)), 2);
 }
 
 const char* RmlUiController::DemoKdClass(int demos, int demoed) {

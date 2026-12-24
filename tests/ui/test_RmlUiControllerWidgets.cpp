@@ -714,6 +714,7 @@ TEST_F(RmlUiControllerStateTest, DemoTrackerFormatsKdClassesAndSpacing) {
     EXPECT_EQ(live.demo_game_count, "13-4");
     EXPECT_EQ(live.demo_game_kd, "3.25");
     EXPECT_EQ(live.demo_game_tone, 1);
+    EXPECT_EQ(RmlUiController::FormatDemoKd(4, 0), "4.00");
 }
 
 TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewMatch) {
