@@ -2444,9 +2444,9 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .history-cmp-label { width: 260dp; text-align: center; font-weight: 600; }
 .history-cmp-their { width: 140dp; text-align: left; font-weight: 600; }
 .telemetry-section-card { display: block; background-color: #0f0f0ffa; border: 1dp #26262680; border-radius: 8dp; padding: 10dp 12dp; margin-top: 12dp; }
-.telemetry-grid { flex-wrap: wrap; margin-top: 8dp; gap: 8dp; }
+.telemetry-grid { flex-wrap: wrap; align-items: stretch; margin-top: 8dp; gap: 8dp; }
 .telemetry-card { width: 175dp; padding: 10dp 12dp; display: flex; flex-direction: column; gap: 4dp; }
-.telemetry-card .value.large { font-size: 18dp; font-weight: 700; }
+.telemetry-card .value { font-size: 16dp; }
 .split-track { height: 16dp; border-radius: 4dp; background-color: #1a202c; overflow: hidden; margin-top: 6dp; }
 .split-bar { height: 100%; }
 .split-bar.band-0 { background-color: #ef4444; }

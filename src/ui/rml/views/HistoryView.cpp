@@ -158,7 +158,7 @@ namespace {
             return after ? FormatRating(*after, match.mmrAfterStatus) : std::string{};
         }
         if (before && after) {
-            return FormatRating(*before, match.mmrBeforeStatus) + " -> " + FormatRating(*after, match.mmrAfterStatus);
+            return FormatRating(*before, match.mmrBeforeStatus) + " → " + FormatRating(*after, match.mmrAfterStatus);
         }
         if (before) return "Pre: " + FormatRating(*before, match.mmrBeforeStatus);
         if (after) return "Post: " + FormatRating(*after, match.mmrAfterStatus);
@@ -1264,17 +1264,17 @@ void HistoryView::RebuildDetail() {
                 addCount(label, hasOurPlayers ? std::optional{ours} : std::nullopt,
                          hasTheirPlayers ? std::optional{theirs} : std::nullopt);
             };
-            playerCount("Aerial Hits", ourAerials, theirAerials);
-            playerCount("Demos Inflicted", ourDemos, theirDemos);
+            playerCount("Aerial hits", ourAerials, theirAerials);
+            playerCount("Demos inflicted", ourDemos, theirDemos);
 
             const float ourAvgSpd = ourHits > 0 ? (ourSpeedSum / static_cast<float>(ourHits)) : 0.0f;
             const float theirAvgSpd = theirHits > 0 ? (theirSpeedSum / static_cast<float>(theirHits)) : 0.0f;
-            addCompare("Avg Hit Speed",
+            addCompare("Avg hit speed",
                        ourHits > 0 ? DisplayText::Speed(ourAvgSpd, imperial) : DisplayText::kNoValue,
                        theirHits > 0 ? DisplayText::Speed(theirAvgSpd, imperial) : DisplayText::kNoValue,
                        !ourHits || !theirHits ? 0 : (ourAvgSpd > theirAvgSpd) - (ourAvgSpd < theirAvgSpd));
 
-            playerCount("Kickoff First Touches", ourFirstTouches, theirFirstTouches);
+            playerCount("Kickoff first touches", ourFirstTouches, theirFirstTouches);
 
             float ourFirstHitSum = 0.0f, theirFirstHitSum = 0.0f;
             int ourFirstHitCount = 0, theirFirstHitCount = 0;
@@ -1303,7 +1303,7 @@ void HistoryView::RebuildDetail() {
                 if (k.goalTeam == ourTeam) ourKoGoals++;
                 if (k.goalTeam == theirTeam) theirKoGoals++;
             }
-            if (!a.kickoffs.empty()) addCount("Kickoff Goals", ourKoGoals, theirKoGoals);
+            if (!a.kickoffs.empty()) addCount("Kickoff goals", ourKoGoals, theirKoGoals);
         }
 
         // 4. Timeline
@@ -1669,7 +1669,7 @@ void HistoryView::RebuildDetail() {
             row.clock = e.matchClockSeconds ? FormatMinutesSeconds(static_cast<float>(*e.matchClockSeconds)) : "--:--";
 
             if (e.type == "demolition" && (!e.secondaryName.empty() || !e.secondaryId.empty())) {
-                row.detail = "-> " + participantName(e.secondaryId, e.secondaryName);
+                row.detail = "→ " + participantName(e.secondaryId, e.secondaryName);
             } else if (e.type == "crossbar" && e.value.has_value()) {
                 row.detail = std::to_string(static_cast<int>(std::lround(*e.value))) + " force";
             }

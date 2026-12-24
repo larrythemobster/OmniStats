@@ -381,11 +381,11 @@
                                 <div class="row gap-md telemetry-grid">
                                     <div class="telemetry-card card">
                                         <div class="label">Boost / Minute</div>
-                                        <div class="value mono large">{{car_bpm}}</div>
+                                        <div class="value mono">{{car_bpm}}</div>
                                     </div>
                                     <div class="telemetry-card card">
                                         <div class="label">Average Boost</div>
-                                        <div class="value mono large">{{car_avg_boost}}</div>
+                                        <div class="value mono">{{car_avg_boost}}</div>
                                     </div>
                                     <div class="telemetry-card card">
                                         <div class="label">Time at 0 Boost</div>
@@ -430,11 +430,11 @@
                                 <div class="row gap-md telemetry-grid">
                                     <div class="telemetry-card card">
                                         <div class="label">Average Speed</div>
-                                        <div class="value mono large">{{car_avg_speed}}</div>
+                                        <div class="value mono">{{car_avg_speed}}</div>
                                     </div>
                                     <div class="telemetry-card card">
                                         <div class="label">Max Speed</div>
-                                        <div class="value mono large">{{car_max_speed}}</div>
+                                        <div class="value mono">{{car_max_speed}}</div>
                                     </div>
                                     <div class="telemetry-card card">
                                         <div class="label">Powerslides</div>
@@ -550,11 +550,11 @@
                                 <div class="row gap-md telemetry-grid">
                                     <div class="telemetry-card card">
                                         <div class="label">Boost Collected</div>
-                                        <div class="value mono large">{{legacy_boost_collected}}</div>
+                                        <div class="value mono">{{legacy_boost_collected}}</div>
                                     </div>
                                     <div class="telemetry-card card">
                                         <div class="label">Times Demolished</div>
-                                        <div class="value mono large">{{legacy_demoed}}</div>
+                                        <div class="value mono">{{legacy_demoed}}</div>
                                     </div>
                                     <div class="telemetry-card card">
                                         <div class="label">Crossbars</div>

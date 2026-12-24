@@ -881,7 +881,7 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
 
     const std::string summaryText = HistoryModel(controller).FormatScoreboardText();
     EXPECT_NE(summaryText.find("Mannfield"), std::string::npos);
-    EXPECT_NE(summaryText.find("1200 -> 1209 (+9)"), std::string::npos);
+    EXPECT_NE(summaryText.find("1200 → 1209 (+9)"), std::string::npos);
     EXPECT_NE(summaryText.find("Zylo"), std::string::npos);
     EXPECT_NE(summaryText.find("With 1-0"), std::string::npos);
     EXPECT_NE(summaryText.find("Vs 1-0"), std::string::npos);
@@ -1860,7 +1860,7 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr
     EXPECT_NE(native->GetInnerRML().find("~+7"), std::string::npos);
     const auto* nativeTooltip = native->QuerySelector(".tooltip-bubble");
     ASSERT_NE(nativeTooltip, nullptr);
-    EXPECT_EQ(nativeTooltip->GetInnerRML(), "1200 -&gt; ~1207");
+    EXPECT_EQ(nativeTooltip->GetInnerRML(), "1200 → ~1207");
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownSides) {
@@ -1876,7 +1876,7 @@ TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownS
     detail.theirTeam.push_back(MatchDetailPlayer{.name = "Other"});
 
     auto text = HistoryView::BuildScoreboardSummary(detail);
-    EXPECT_NE(text.find("MMR: ~1200 -> 1210 (~+10)"), std::string::npos);
+    EXPECT_NE(text.find("MMR: ~1200 → 1210 (~+10)"), std::string::npos);
     EXPECT_NE(text.find(" | ~1200 | "), std::string::npos);
     EXPECT_NE(text.find("Other |  |  | "), std::string::npos);
 
@@ -1920,6 +1920,6 @@ TEST_F(RmlUiControllerStateTest, HistoryClipboardKeepsLegacyScoreboardText) {
     detail.mmrAfterStatus = HistoryRatingStatus::Legacy;
     detail.mmrDeltaStatus = HistoryRatingStatus::Legacy;
     const auto text = HistoryView::BuildScoreboardSummary(detail);
-    EXPECT_NE(text.find("MMR: 1200 -> 1210 (+10)\n"), std::string::npos);
+    EXPECT_NE(text.find("MMR: 1200 → 1210 (+10)\n"), std::string::npos);
     EXPECT_EQ(text.find("Recorded by older versions"), std::string::npos);
 }

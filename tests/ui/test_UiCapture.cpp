@@ -1136,7 +1136,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         EXPECT_NE(estimated->GetInnerRML().find("~+10"), std::string::npos);
         const auto* estimateTooltip = estimated->QuerySelector(".tooltip-bubble");
         ASSERT_NE(estimateTooltip, nullptr);
-        EXPECT_EQ(estimateTooltip->GetInnerRML(), "1271 -&gt; ~1281");
+        EXPECT_EQ(estimateTooltip->GetInnerRML(), "1271 → ~1281");
         EXPECT_TRUE(unknown->GetInnerRML().starts_with("–"));
         auto* legacy = find("[data-match-id='3'] .history-cell-mmr");
         ASSERT_NE(legacy, nullptr);
