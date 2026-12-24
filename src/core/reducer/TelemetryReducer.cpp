@@ -93,6 +93,7 @@ namespace TelemetryReducerDetail {
             player.lifetimeLossesWith = 0;
             player.lifetimeWinsAgainst = 0;
             player.lifetimeLossesAgainst = 0;
+            player.lifetimeUndecided = 0;
             player.hasLifetimeData = false;
             if (pid.rfind("Unknown|", 0) != 0) effects.fetchEncounterQueue.push_back(pid);
         }

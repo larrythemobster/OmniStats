@@ -207,6 +207,8 @@ TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncou
         add("Epic|pending", "StillLoading", false, 0, 0, 0, 0);
         add("Epic|new", "FirstEncounter", true, 0, 0, 0, 0);
         add("Epic|both", "BothSides", true, 5, 3, 4, 2);
+        add("Epic|undecided", "PendingRematch", true, 0, 0, 0, 0);
+        ms.roster.at("Epic|undecided").lifetimeUndecided = 1;
     });
 
     RmlUiController controller(state, nullptr);
@@ -228,6 +230,9 @@ TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncou
     EXPECT_EQ(firstMeeting(pending), nullptr);
     EXPECT_NE(firstMeeting(first), nullptr);
     EXPECT_EQ(firstMeeting(both), nullptr);
+    auto* rematch = RosterRow(dashboard, "PendingRematch");
+    ASSERT_NE(rematch, nullptr);
+    EXPECT_EQ(firstMeeting(rematch), nullptr);
     const auto encounters = Elements(both, ".encounter");
     ASSERT_EQ(encounters.size(), 2u);
     EXPECT_EQ(DirectText(encounters[0]), "with 5-3");

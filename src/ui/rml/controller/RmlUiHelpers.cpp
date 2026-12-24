@@ -569,7 +569,8 @@ namespace RmlUiDetail {
             if (!out.empty()) out += " · ";
             out += "Vs " + FormatRecord(record.winsAgainst, record.lossesAgainst);
         }
-        return out.empty() ? "New" : out;
+        if (!out.empty()) return out;
+        return record.undecidedGames > 0 ? "Met before" : "New";
     }
 
     std::string FormatClock(int64_t unixSeconds) {

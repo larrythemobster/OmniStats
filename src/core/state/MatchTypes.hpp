@@ -17,6 +17,7 @@ struct PlayerData {
     int lifetimeLossesWith = 0;    // Matches lost with this player as teammate all-time
     int lifetimeWinsAgainst = 0;   // Matches won against this player as opponent all-time
     int lifetimeLossesAgainst = 0; // Matches lost against this player as opponent all-time
+    int lifetimeUndecided = 0;     // Shared matches without a confirmed result
     bool hasLifetimeData = false;
     bool fetched = false;
     bool fetchFailed = false;

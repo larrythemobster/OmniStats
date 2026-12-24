@@ -82,6 +82,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
                 player.lifetimeLossesWith = encounter->record.lossesWith;
                 player.lifetimeWinsAgainst = encounter->record.winsAgainst;
                 player.lifetimeLossesAgainst = encounter->record.lossesAgainst;
+                player.lifetimeUndecided = encounter->record.undecidedGames;
                 player.hasLifetimeData = true;
             });
         }

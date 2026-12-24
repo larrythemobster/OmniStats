@@ -51,6 +51,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
                 record.lossesWith = p.lifetimeLossesWith;
                 record.winsAgainst = p.lifetimeWinsAgainst;
                 record.lossesAgainst = p.lifetimeLossesAgainst;
+                record.undecidedGames = p.lifetimeUndecided;
                 if (!contextLine.empty()) contextLine += " · ";
                 contextLine += EncounterSummary(record);
             }

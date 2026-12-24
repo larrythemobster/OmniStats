@@ -5,6 +5,7 @@
 #include <limits>
 #include <cmath>
 #include <numeric>
+#include <utility>
 #include <nlohmann/json.hpp>
 
 using namespace database::repository;
@@ -17,6 +18,68 @@ namespace {
     int64_t PreReceipt(const PendingPostMatchRecord& record) {
         const auto& pre = record.attribution.pre;
         return pre.state == RatingSideState::Observed ? pre.evidence->receivedAtMs : record.preReceivedAtMs;
+    }
+
+    // Larger steps happen early in a season, so they only count when nothing smaller fits.
+    constexpr int kTypicalMaxStep = 20;
+
+    // Settles the unknown results between two observed ratings. Returns false when a result stays undecidable.
+    bool InferResults(int openingMmr, int closingMmr, std::span<PendingPostMatchRecord* const> records) {
+        std::vector<size_t> unknown;
+        std::vector<bool> results;
+        results.reserve(records.size());
+        for (size_t i = 0; i < records.size(); ++i) {
+            if (!records[i]->resultKnown) unknown.push_back(i);
+            results.push_back(records[i]->won);
+        }
+        if (unknown.empty()) return true;
+
+        struct Candidates {
+            uint32_t always = ~0u;
+            uint32_t ever = 0;
+            bool any = false;
+        };
+        Candidates typical;
+        Candidates feasible;
+        if (openingMmr > 0 && unknown.size() < 16) {
+            for (uint32_t assignment = 0; assignment < (1u << unknown.size()); ++assignment) {
+                for (size_t bit = 0; bit < unknown.size(); ++bit)
+                    results[unknown[bit]] = (assignment >> bit & 1u) != 0;
+                const auto path = MmrServiceDetail::BuildDirectionalMmrPath(openingMmr, closingMmr, results);
+                if (path.empty()) continue;
+                int previous = openingMmr;
+                const bool typicalSteps = std::ranges::all_of(path, [&](int mmr) {
+                    return std::abs(mmr - std::exchange(previous, mmr)) <= kTypicalMaxStep;
+                });
+                const auto add = [&](Candidates& candidates) {
+                    candidates.always &= assignment;
+                    candidates.ever |= assignment;
+                    candidates.any = true;
+                };
+                add(feasible);
+                if (typicalSteps) add(typical);
+            }
+        }
+
+        const auto& candidates = typical.any ? typical : feasible;
+        bool settled = true;
+        for (size_t bit = 0; bit < unknown.size(); ++bit) {
+            auto& record = *records[unknown[bit]];
+            const bool wins = (candidates.always >> bit & 1u) != 0;
+            const bool canWin = (candidates.ever >> bit & 1u) != 0;
+            if (candidates.any && wins == canWin) {
+                record.won = wins;
+            } else if (record.localPlayerDisappeared) {
+                record.won = false;
+            } else if ((record.localTeam == 0 || record.localTeam == 1) && record.score[0] != record.score[1]) {
+                record.won = record.score[record.localTeam] > record.score[1 - record.localTeam];
+            } else {
+                settled = false;
+                continue;
+            }
+            record.resultKnown = true;
+        }
+        return settled;
     }
 
     RatingSide Observed(int mmr, RatingEvidence evidence) {
@@ -484,135 +547,85 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         return result;
     }
 
-    std::vector<size_t> unknownResultIndexes;
+    std::vector<PendingPostMatchRecord*> covered;
+    covered.reserve(coveredCount);
     for (size_t index = 0; index < coveredCount; ++index) {
-        auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[index]);
-        if (recordIt == m_postMatchRecordsByGuid.end()) continue;
-        auto& record = recordIt->second;
-        if (!record.destroyedMatch || record.resultKnown) continue;
-        if (record.explicitLocalForfeit) {
+        auto& record = m_postMatchRecordsByGuid.at(pendingGuids[index]);
+        if (record.destroyedMatch && !record.resultKnown && record.explicitLocalForfeit) {
             record.won = false;
             record.resultKnown = true;
-        } else {
-            unknownResultIndexes.push_back(index);
         }
+        covered.push_back(&record);
     }
 
-    if (!unknownResultIndexes.empty() &&
-        resolveDestroyedMatches &&
-        ratingBaseline > 0 &&
-        unknownResultIndexes.size() < 16) {
-        std::vector<int> unanimousResults(unknownResultIndexes.size(), -1);
-        size_t feasibleAssignments = 0;
-        const size_t assignmentCount = size_t{1} << unknownResultIndexes.size();
-        for (size_t assignment = 0; assignment < assignmentCount; ++assignment) {
-            std::vector<bool> candidateResults;
-            candidateResults.reserve(coveredCount);
-            size_t unknownOffset = 0;
-            for (size_t index = 0; index < coveredCount; ++index) {
-                const auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[index]);
-                if (recordIt == m_postMatchRecordsByGuid.end()) {
-                    candidateResults.push_back(false);
-                    continue;
-                }
-                if (recordIt->second.resultKnown) {
-                    candidateResults.push_back(recordIt->second.won);
-                } else {
-                    candidateResults.push_back((assignment & (size_t{1} << unknownOffset)) != 0);
-                    ++unknownOffset;
-                }
-            }
-            if (MmrServiceDetail::BuildDirectionalMmrPath(ratingBaseline, fetchedMmr, candidateResults).size() != coveredCount) {
-                continue;
-            }
-
-            ++feasibleAssignments;
-            for (size_t offset = 0; offset < unknownResultIndexes.size(); ++offset) {
-                const int candidate = (assignment & (size_t{1} << offset)) != 0 ? 1 : 0;
-                if (unanimousResults[offset] == -1) {
-                    unanimousResults[offset] = candidate;
-                } else if (unanimousResults[offset] != candidate) {
-                    unanimousResults[offset] = 2;
-                }
-            }
-        }
-
-        if (feasibleAssignments > 0) {
-            for (size_t offset = 0; offset < unknownResultIndexes.size(); ++offset) {
-                if (unanimousResults[offset] != 0 && unanimousResults[offset] != 1) {
-                    continue;
-                }
-                auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[unknownResultIndexes[offset]]);
-                if (recordIt != m_postMatchRecordsByGuid.end()) {
-                    recordIt->second.won = (unanimousResults[offset] == 1);
-                    recordIt->second.resultKnown = true;
-                }
-            }
-        }
+    // Observed rating after each covered match, or 0. A later match's opening rating settles the ones before it.
+    std::vector<int> checkpoints(coveredCount, 0);
+    checkpoints.back() = fetchedMmr;
+    size_t spanStart = 0;
+    int spanMmr = ratingBaseline;
+    for (size_t index = 0; index + 1 < coveredCount; ++index) {
+        const auto& record = *covered[index];
+        const auto& next = *covered[index + 1];
+        const int boundaryCount = publicationBaseline + static_cast<int>(index) + 1;
+        if (!known(next) || next.counterScope != replyScope || !next.preMatchMmrIsPlaylistSpecific || next.preMatchMmr <= 0 ||
+            next.preMatchMatchesPlayed != boundaryCount || next.preReceivedAtMs < record.endedAtUnixMs ||
+            (index == spanStart && next.preMatchMmr == spanMmr) ||
+            (published != m_publishedPostCounts.end() && published->second.contains(boundaryCount))) continue;
+        checkpoints[index] = next.preMatchMmr;
+        spanMmr = next.preMatchMmr;
+        spanStart = index + 1;
     }
 
-    for (const size_t index : unknownResultIndexes) {
-        auto recordIt = m_postMatchRecordsByGuid.find(pendingGuids[index]);
-        if (recordIt == m_postMatchRecordsByGuid.end() || recordIt->second.resultKnown ||
-            !resolveDestroyedMatches) {
-            continue;
+    const auto forEachSpan = [&](const auto& visit) {
+        int openingMmr = ratingBaseline;
+        for (size_t start = 0, index = 0; index < coveredCount; ++index) {
+            if (checkpoints[index] <= 0) continue;
+            visit(start, index + 1 - start, openingMmr, checkpoints[index]);
+            openingMmr = checkpoints[index];
+            start = index + 1;
         }
+    };
 
-        auto& record = recordIt->second;
-        if (record.localPlayerDisappeared) {
-            record.won = false;
-            record.resultKnown = true;
-            continue;
-        }
-        if ((record.localTeam != 0 && record.localTeam != 1) || record.score[0] == record.score[1]) {
-            continue;
-        }
-
-        record.won = record.score[record.localTeam] > record.score[1 - record.localTeam];
-        record.resultKnown = true;
-    }
-
-    const bool allCoveredResultsKnown = std::all_of(
-        pendingGuids.begin(), pendingGuids.begin() + static_cast<std::ptrdiff_t>(coveredCount),
-        [&](const std::string& guid) {
-            const auto recordIt = m_postMatchRecordsByGuid.find(guid);
-            return recordIt != m_postMatchRecordsByGuid.end() && recordIt->second.resultKnown;
+    if (std::ranges::any_of(covered, [](const auto* record) { return !record->resultKnown; })) {
+        if (!resolveDestroyedMatches) return result;
+        bool settled = true;
+        forEachSpan([&](size_t start, size_t size, int openingMmr, int closingMmr) {
+            settled &= InferResults(openingMmr, closingMmr, std::span(covered).subspan(start, size));
         });
-    if (!allCoveredResultsKnown) {
-        return result;
-    }
-
-    const int pathBaselineMmr = ratingBaseline;
-
-    std::vector<int> estimatedPath;
-    estimatedPath.reserve(coveredCount);
-    std::vector<bool> coveredResults;
-    coveredResults.reserve(coveredCount);
-    int lastEstimatedMmr = pathBaselineMmr;
-
-    for (size_t index = 0; index < coveredCount; ++index) {
-        const std::string& guid = pendingGuids[index];
-        const auto recordIt = m_postMatchRecordsByGuid.find(guid);
-        bool won = recordIt != m_postMatchRecordsByGuid.end() ? recordIt->second.won : (index == 0 ? req.won : true);
-        coveredResults.push_back(won);
-
-        const auto point = rawRating ? rawRating(guid) : std::nullopt;
-        if (point && point->mmr > 0 && point->estimated) {
-            estimatedPath.push_back(point->mmr);
-            lastEstimatedMmr = point->mmr;
-        } else {
-            const int step = won ? 9 : -9;
-            int synthesizedMmr = lastEstimatedMmr + step;
-            if (synthesizedMmr <= 0) synthesizedMmr = (std::max)(1, lastEstimatedMmr);
-            estimatedPath.push_back(synthesizedMmr);
-            lastEstimatedMmr = synthesizedMmr;
+        if (!settled) {
+            // No later reply can split this span, so keeping it open would block every newer match.
+            for (auto* record : covered)
+                if (record->destroyedMatch && !record->databaseMatchFinalized) record->resultKnown = false;
+            closePrefix(coveredCount);
+            m_trackerPublicationBaselineByPlaylist.erase(pendingKey);
+            if (pendingGuids.empty()) m_pendingPostMatchesByPlaylist.erase(pendingIt);
+            return result;
         }
     }
 
-    const std::vector<int> reconciledPath =
-        MmrServiceDetail::ReconcileEstimatedPath(pathBaselineMmr, fetchedMmr, estimatedPath, coveredResults);
-    const bool reconciledPathAvailable = reconciledPath.size() == coveredCount;
-    int chainMmr = pathBaselineMmr;
+    std::vector<int> reconciledPath(coveredCount, 0);
+    forEachSpan([&](size_t start, size_t size, int openingMmr, int closingMmr) {
+        std::vector<int> estimatedPath;
+        estimatedPath.reserve(size);
+        std::vector<bool> results;
+        results.reserve(size);
+        int lastEstimatedMmr = openingMmr;
+        for (size_t index = start; index < start + size; ++index) {
+            const bool won = covered[index]->won;
+            results.push_back(won);
+            const auto point = rawRating ? rawRating(pendingGuids[index]) : std::nullopt;
+            if (point && point->mmr > 0 && point->estimated) {
+                lastEstimatedMmr = point->mmr;
+            } else {
+                const int synthesizedMmr = lastEstimatedMmr + (won ? 9 : -9);
+                lastEstimatedMmr = synthesizedMmr > 0 ? synthesizedMmr : (std::max)(1, lastEstimatedMmr);
+            }
+            estimatedPath.push_back(lastEstimatedMmr);
+        }
+        std::ranges::copy(MmrServiceDetail::ReconcileEstimatedPath(openingMmr, closingMmr, estimatedPath, results),
+                          reconciledPath.begin() + static_cast<std::ptrdiff_t>(start));
+    });
+    int chainMmr = ratingBaseline;
     RatingSide previousSide = usesCarried ? carried->second.side : RatingSide{};
     if (!usesCarried && oldestRecord.attribution.pre.state == RatingSideState::Observed)
         previousSide = oldestRecord.attribution.pre;
@@ -632,26 +645,14 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 
         const int boundaryCount = publicationBaseline + static_cast<int>(index) + 1;
         std::optional<RatingEvidence> evidence;
-        int resolvedMmr = 0;
-        if (index + 1 == coveredCount) {
-            evidence = CounterEvidence(replyScope, fetchedMatches, receivedAtMs, record.endedAtUnixMs);
-            resolvedMmr = fetchedMmr;
-        } else {
-            const auto& next = m_postMatchRecordsByGuid.at(pendingGuids[index + 1]);
-            if (!record.destroyedMatch && known(next) && next.counterScope == replyScope &&
-                next.preMatchMmrIsPlaylistSpecific && next.preMatchMmr > 0 &&
-                next.preMatchMmr != previousSide.mmr.value_or(ratingBaseline) &&
-                next.preMatchMatchesPlayed == boundaryCount && next.preReceivedAtMs >= record.endedAtUnixMs &&
-                !published->second.contains(boundaryCount)) {
-                evidence = CounterEvidence(replyScope, boundaryCount, next.preReceivedAtMs, record.endedAtUnixMs);
-                resolvedMmr = next.preMatchMmr;
-            }
-        }
-        if (evidence) published->second.try_emplace(boundaryCount, evidence->receivedAtMs);
-        const bool valueEstimated = !evidence;
-        if (valueEstimated && reconciledPathAvailable) {
+        int resolvedMmr = checkpoints[index];
+        if (resolvedMmr > 0) {
+            const auto observedAtMs = index + 1 == coveredCount ? receivedAtMs : covered[index + 1]->preReceivedAtMs;
+            evidence = CounterEvidence(replyScope, boundaryCount, observedAtMs, record.endedAtUnixMs);
+            published->second.try_emplace(boundaryCount, observedAtMs);
+        } else if (reconciledPath[index] > 0) {
             resolvedMmr = reconciledPath[index];
-        } else if (valueEstimated) {
+        } else {
             const auto point = inSession && rawRating ? rawRating(guid) : std::nullopt;
             resolvedMmr = point && point->mmr > 0 ? point->mmr : EstimatePostMatchMmr(chainMmr, record.won, visibleTail);
         }

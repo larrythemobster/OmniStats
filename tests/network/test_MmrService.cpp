@@ -1556,7 +1556,7 @@ TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
         "score-catch-up-b", false, 680, 254, "1v1", true);
 
     ranks->Reply(
-        "score-catch-up-b", 653, 256);
+        "score-catch-up-b", 671, 256);
 
     ASSERT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(ranks->confirmations[0].first, "score-catch-up-a");

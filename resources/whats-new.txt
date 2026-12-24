@@ -9,6 +9,8 @@ fix: Late wins | Losses are no longer marked as late wins.
 fix: Clearer errors | OmniStats tells you when a match can't be saved or a rank can't be loaded.
 fix: Miles per hour | Playstyle, your season card and Season Wrapped now use the speed unit you chose.
 fix: Backup recovery | If your newest backup is damaged, OmniStats offers the next good one.
+more: Dashboard | Matches you leave early no longer stay on Pending and hold up the matches after them.
+more: Dashboard | Players from a match that is still Pending no longer show as NEW.
 more: Notifications | They have a new look that matches your theme, and stay on top of open windows.
 more: Notifications | Click one to dismiss it, or hover to keep it open.
 more: Notifications | Repeats show a count, and errors stay up longer.

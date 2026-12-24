@@ -278,6 +278,87 @@ TEST(MmrReconcilerTest, AmbiguousDestroyedMatchResolvedByScore) {
     EXPECT_TRUE(recResult.confirmations[0].won);
 }
 
+namespace {
+    const RankCounterScope kDoubles{"ServerA", 11};
+
+    void AddDestroyed(MmrReconciler& reconciler, const std::string& guid, int mmr, int count, int64_t preAt, int64_t endAt,
+                      std::array<int, 2> score) {
+        reconciler.EnqueuePendingDestroyedMatch(
+            {.primaryId = "Steam|123", .matchGuid = guid, .playlist = "2v2", .localTeam = 1, .score = score, .previousMmr = mmr, .previousMatches = count, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = endAt, .validCompetitiveMatch = true, .counterScope = kDoubles, .previousRankAtMs = preAt},
+            1);
+        reconciler.SetCapture(guid, MatchRatingCapture{"session", endAt});
+    }
+
+    MmrReconciler::ReconcileResult ReplyDoubles(MmrReconciler& reconciler, const std::string& guid, int mmr, int count, int64_t at) {
+        return reconciler.ReconcileTrackerResponse(MakeRequest(guid), mmr, count, {}, 1, "Steam|123", false, true, {}, kDoubles, at);
+    }
+}
+
+TEST(MmrReconcilerTest, LargeDropAcrossATiedAndALostMatchSettlesBothAsLosses) {
+    MmrReconciler reconciler;
+    AddDestroyed(reconciler, "behind", 958, 9, 1, 10, {2, 0});
+    AddDestroyed(reconciler, "tied", 958, 9, 11, 20, {1, 1});
+
+    const auto reply = ReplyDoubles(reconciler, "tied", 932, 11, 30);
+    ASSERT_EQ(reply.confirmations.size(), 2u);
+    EXPECT_FALSE(reply.confirmations[0].won);
+    EXPECT_FALSE(reply.confirmations[1].won);
+    EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 0u);
+}
+
+TEST(MmrReconcilerTest, LaterOpeningRatingsSettleABacklogOfDestroyedMatches) {
+    MmrReconciler reconciler;
+    AddDestroyed(reconciler, "2052", 958, 9, 1, 10, {2, 0});
+    AddDestroyed(reconciler, "2053", 958, 9, 11, 20, {1, 1});
+    AddDestroyed(reconciler, "2054", 932, 11, 21, 30, {0, 2});
+    AddDestroyed(reconciler, "2055", 920, 12, 31, 40, {0, 3});
+    AddDestroyed(reconciler, "2056", 907, 13, 41, 50, {0, 2});
+    AddDestroyed(reconciler, "2057", 895, 14, 51, 60, {2, 2});
+    AddDestroyed(reconciler, "2058", 895, 14, 61, 70, {2, 0});
+    const auto win = [&](const std::string& guid, int mmr, int count, int64_t preAt, int64_t endAt) {
+        reconciler.EnqueuePostMatch("Steam|123", guid, "2v2", mmr, count, true, true, 1, kDoubles, preAt, endAt);
+        reconciler.SetCapture(guid, MatchRatingCapture{"session", endAt});
+    };
+    win("2059", 883, 15, 71, 80);
+    win("2060", 883, 17, 81, 90);
+    win("2061", 895, 18, 91, 100);
+    AddDestroyed(reconciler, "2062", 906, 19, 101, 110, {2, 1});
+    win("2063", 894, 20, 111, 120);
+
+    const auto reply = ReplyDoubles(reconciler, "2063", 906, 21, 130);
+    ASSERT_EQ(reply.updates.size(), 12u);
+    ASSERT_EQ(reply.confirmations.size(), 8u);
+    for (const auto& confirmation : reply.confirmations)
+        EXPECT_FALSE(confirmation.won) << confirmation.matchGuid;
+    const std::array<std::pair<size_t, int>, 9> observed{{{1, 932}, {2, 920}, {3, 907}, {4, 895}, {7, 883}, {8, 895}, {9, 906}, {10, 894}, {11, 906}}};
+    for (const auto& [index, mmr] : observed) {
+        const auto& post = reply.updates[index].attribution.post;
+        EXPECT_EQ(post.state, RatingSideState::Observed) << reply.updates[index].matchGuid;
+        EXPECT_EQ(post.mmr, mmr) << reply.updates[index].matchGuid;
+    }
+    EXPECT_EQ(reply.updates[0].attribution.post.state, RatingSideState::Estimated);
+    EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 0u);
+}
+
+TEST(MmrReconcilerTest, UndecidableTiesCloseWithoutBlockingTheNextMatch) {
+    MmrReconciler reconciler;
+    AddDestroyed(reconciler, "tie-a", 1200, 50, 1, 10, {1, 1});
+    AddDestroyed(reconciler, "tie-b", 1200, 50, 11, 20, {0, 0});
+    const auto closed = ReplyDoubles(reconciler, "tie-b", 1201, 52, 30);
+    EXPECT_TRUE(closed.confirmations.empty());
+    ASSERT_EQ(closed.span.size(), 2u);
+    for (const auto& write : closed.span) {
+        EXPECT_EQ(write.attribution.coverage, RatingCoverage::ClosedGap);
+        EXPECT_FALSE(write.outcome);
+    }
+
+    AddDestroyed(reconciler, "next", 1201, 52, 31, 40, {1, 1});
+    const auto next = ReplyDoubles(reconciler, "next", 1192, 53, 50);
+    ASSERT_EQ(next.confirmations.size(), 1u);
+    EXPECT_EQ(next.confirmations.front().matchGuid, "next");
+    EXPECT_FALSE(next.confirmations.front().won);
+}
+
 TEST(MmrReconcilerTest, CounterRollbackResetsBaseline) {
     MmrReconciler reconciler;
     reconciler.EnqueuePostMatch("Steam|123", "match-old", "2v2", 1200, 100, true, true, 1);

@@ -159,7 +159,7 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
                 if (p->hasLifetimeData) {
                     const int withGames = p->lifetimeWinsWith + p->lifetimeLossesWith;
                     const int againstGames = p->lifetimeWinsAgainst + p->lifetimeLossesAgainst;
-                    row.first_encounter = withGames <= 0 && againstGames <= 0;
+                    row.first_encounter = withGames <= 0 && againstGames <= 0 && p->lifetimeUndecided <= 0;
                     if (!row.first_encounter && withGames) {
                         row.with_record = "with " + FormatRecord(p->lifetimeWinsWith, p->lifetimeLossesWith);
                         row.with_tip = "As teammates: " + EncounterDetail(p->lifetimeWinsWith, p->lifetimeLossesWith);

@@ -108,6 +108,15 @@ TEST_F(EncounterRecordsTest, DuplicateRowsAndProvisionalResultsAreNotCounted) {
     EXPECT_EQ(r.winsAgainst, 1);
     EXPECT_EQ(r.lossesAgainst, 0);
     EXPECT_EQ(r.GamesWith(), 0);
+    EXPECT_EQ(r.undecidedGames, 1);
+
+    const std::string onlyPending = "Epic|66666666666666666666666666666666|0";
+    Save("pending-only", kMe, 0, {{kMe, "Me", 0}, {onlyPending, "Rematch", 1}}, true);
+    EXPECT_EQ(Record(onlyPending).undecidedGames, 1);
+    std::vector<PersonRecord> people;
+    db->GetPeopleRecords(kMe, people);
+    ASSERT_EQ(people.size(), 1u);
+    EXPECT_EQ(people.front().primaryId, rival);
 }
 
 TEST_F(EncounterRecordsTest, PlayersWithTheSameNameStaySeparate) {

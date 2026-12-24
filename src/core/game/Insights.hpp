@@ -18,6 +18,7 @@ struct PersonRecord {
     int winsAgainst = 0;
     int lossesAgainst = 0;
     int64_t lastSeenUnix = 0;
+    int undecidedGames = 0; // Shared matches without a confirmed result
 
     int GamesWith() const {
         return winsWith + lossesWith;
