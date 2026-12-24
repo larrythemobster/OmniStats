@@ -758,7 +758,9 @@ button.window-control.danger:hover {
     color: #c8d0dc;
     vertical-align: middle;
 }
-button.window-control:hover .win-icon-min,
+button.window-control:hover .win-icon-min {
+    background-color: #ffffff;
+}
 button.window-control:hover .win-icon-max,
 button.window-control:hover .win-icon-restore .restore-back,
 button.window-control:hover .win-icon-restore .restore-front {

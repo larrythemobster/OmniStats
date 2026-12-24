@@ -139,6 +139,8 @@ namespace {
                                             property.find("background") == std::string_view::npos &&
                                             property.find("border") == std::string_view::npos;
                     const bool shadow = property.find("shadow") != std::string_view::npos;
+                    // Window icons are drawn with borders, so they take text colors.
+                    const bool icon = selector.find(".win-icon") != std::string_view::npos;
                     const bool semantic = selector.find("loss") != std::string_view::npos ||
                                           selector.find("danger") != std::string_view::npos ||
                                           selector.find("error") != std::string_view::npos ||
@@ -173,7 +175,7 @@ namespace {
                         i = end;
                         continue;
                     }
-                    if (prop.find("border") != std::string_view::npos && hi - lo < 0.13f && !semantic) {
+                    if (prop.find("border") != std::string_view::npos && hi - lo < 0.13f && !semantic && !icon) {
                         ColorRGBA mapped = config.themeBorder;
                         if (light) {
                             mapped.a *= c.a;
@@ -652,6 +654,8 @@ void RmlUiController::UpdateThemeProperties() {
 
     rule(".win, .badge.win", "color", win);
     rule(".loss, .badge.loss", "color", loss);
+    rule(".coach-practice-label", "color", win);
+    rule(".coach-challenge", "border-color", scaledColor(m_config.themeWin, 1.0f, 0.25f));
     rule(".metric-value.roll-up", "color", win);
     rule(".metric-value.roll-down", "color", loss);
     rule(".match-win .match-score, .match-win .match-mmr, .history-row .win", "color", CssColor(AccentOn(config.themeWin, config.themeSettingsPanel)));
