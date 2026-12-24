@@ -177,10 +177,13 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
 
 RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRenderSnapshot& snap, const ConfigData& config,
                                                                     MmrCategory selectedCategory) {
-    const PlayerData* self = nullptr;
-    if (!snap.myPrimaryId.empty()) {
-        if (auto it = snap.live->roster.find(snap.myPrimaryId); it != snap.live->roster.end()) self = &it->second;
+    // Keep the last local profile while a new match rebuilds its roster.
+    if (const auto it = snap.live->roster.find(snap.myPrimaryId); it != snap.live->roster.end() && !snap.myPrimaryId.empty()) {
+        const auto& player = it->second;
+        if (player.fetched || player.fetchFailed || player.mmr > 0 || !player.playlists.empty())
+            m_rankProfile = std::shared_ptr<const PlayerData>(snap.live, &player);
     }
+    const auto* self = m_rankProfile.get();
     std::string playlist = MmrCategoryToString(selectedCategory);
     int mmr = 0;
     if (self && playlist == "best") {

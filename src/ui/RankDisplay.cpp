@@ -8,16 +8,12 @@ void UiPresentation::UpdateRankCategories(const ConfigData& config, const LiveMa
     if (!m_rankCategoriesInitialized) {
         if (!m_rosterOverride) rosterMmrCategory = StringToMmrCategory(config.mmr_category);
         if (!m_graphOverride) graphMmrCategory = StringToMmrCategory(config.graph_mmr_category);
-        rankProgressMmrCategory = StringToMmrCategory(config.rank_progress_mmr_category);
         m_rankCategoriesInitialized = true;
     }
 
     if (!config.graph_follow_current_playlist) {
         m_graphOverride.reset();
         graphMmrCategory = StringToMmrCategory(config.graph_mmr_category);
-    }
-    if (!config.rank_progress_follow_current_playlist) {
-        rankProgressMmrCategory = StringToMmrCategory(config.rank_progress_mmr_category);
     }
 
     const auto matchCategory = PlaylistMetadata::Category(match.playlistId);
@@ -26,10 +22,13 @@ void UiPresentation::UpdateRankCategories(const ConfigData& config, const LiveMa
     if (followsMatch) {
         if (config.auto_switch_mmr_category && m_rosterOverride != match.activeMatchGeneration) rosterMmrCategory = matchCategory;
         if (config.graph_follow_current_playlist && m_graphOverride != match.activeMatchGeneration) graphMmrCategory = matchCategory;
-        if (config.rank_progress_follow_current_playlist) rankProgressMmrCategory = matchCategory;
-    } else if (config.rank_progress_follow_current_playlist) {
-        rankProgressMmrCategory = rosterMmrCategory;
+        if (!match.inGoalReplay && !match.matchFinalized && !match.lastPodiumMs) m_lastPlayedCategory = matchCategory;
     }
+    if (!config.show_extra_playlists && m_lastPlayedCategory && IsExtraMmrCategory(*m_lastPlayedCategory))
+        m_lastPlayedCategory.reset();
+    rankProgressMmrCategory = config.rank_progress_follow_current_playlist
+                                  ? m_lastPlayedCategory.value_or(rosterMmrCategory)
+                                  : StringToMmrCategory(config.rank_progress_mmr_category);
 
     if (!config.show_extra_playlists) {
         if (IsExtraMmrCategory(rosterMmrCategory)) rosterMmrCategory = MmrCategory::Best;
@@ -43,6 +42,7 @@ void UiPresentation::UpdateRankCategories(const ConfigData& config, const LiveMa
 void UiPresentation::SelectRosterCategory(MmrCategory category, uint64_t matchGeneration) {
     rosterMmrCategory = category;
     m_rosterOverride = matchGeneration;
+    m_lastPlayedCategory.reset();
 }
 
 void UiPresentation::SelectGraphCategory(MmrCategory category, uint64_t matchGeneration) {

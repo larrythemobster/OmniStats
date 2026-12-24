@@ -236,6 +236,7 @@ void RmlLiveModel::Reset() {
     m_overlayCards.clear();
     m_overlayExpanded = false;
     m_lastRankWidgetsInput.reset();
+    m_rankProfile.reset();
     m_rankSeen = {};
     m_rankNext.reset();
     m_rankLeg.reset();
@@ -587,7 +588,9 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
         !ranksOn && sessionExpired,
         config.second_monitor_mode,
     };
-    if (m_lastRankWidgetsInput == input && m_lastRankWidgetsPrimaryId == snapshot.myPrimaryId) return false;
+    const bool sameAccount = m_lastRankWidgetsPrimaryId == snapshot.myPrimaryId;
+    if (sameAccount && m_lastRankWidgetsInput == input) return false;
+    if (!sameAccount || (m_lastRankWidgetsInput && m_lastRankWidgetsInput->ranks_on != ranksOn)) m_rankProfile.reset();
     m_lastRankWidgetsInput = input;
     m_lastRankWidgetsPrimaryId = snapshot.myPrimaryId;
 

@@ -21,6 +21,7 @@
 #include "ui/rml/controller/NumberMotion.hpp"
 
 struct LiveMatchSnapshot;
+struct PlayerData;
 struct RmlRenderSnapshot;
 struct SessionGraph;
 struct LifetimeMmrSeries;
@@ -415,7 +416,7 @@ class RmlLiveModel {
     static RosterViewModel BuildRoster(const RmlRenderSnapshot& snapshot, const ConfigData& config,
                                        MmrCategory category, bool ranksOn);
     static LobbyRanksViewModel BuildLobbyRanks(const RmlRenderSnapshot& snapshot, const ConfigData& config, bool ranksOn);
-    static RankProgressViewModel BuildRankProgress(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category);
+    RankProgressViewModel BuildRankProgress(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category);
     static std::string RankPosition(float percent);
     void SetRankProgress(RankProgressViewModel next, bool animate);
     static Promotion PromotionBetween(const RankProgressViewModel& before, const RankProgressViewModel& after);
@@ -438,7 +439,7 @@ class RmlLiveModel {
     RankSourceHint m_rankSourceHint;
     LobbyRanksViewModel m_lobbyRanks;
     RankProgressViewModel m_rankProgress;
-    // last view with a position, kept while the roster is empty between matches
+    std::shared_ptr<const PlayerData> m_rankProfile;
     RankProgressViewModel m_rankSeen;
     std::optional<RankProgressViewModel> m_rankNext;
     std::optional<RankLeg> m_rankLeg;

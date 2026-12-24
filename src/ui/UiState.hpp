@@ -53,6 +53,7 @@ struct UiPresentation {
   private:
     std::optional<uint64_t> m_rosterOverride;
     std::optional<uint64_t> m_graphOverride;
+    std::optional<MmrCategory> m_lastPlayedCategory;
     bool m_rankCategoriesInitialized = false;
 };
 

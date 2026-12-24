@@ -104,7 +104,8 @@ TEST_F(RmlUiControllerStateTest, RankBarTravelsOnlyWhenTheSameRatingMoves) {
     // The roster empties between matches, and the new rating arrives with the next one.
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.roster.clear(); });
     frame();
-    EXPECT_FALSE(bar->IsVisible(true));
+    EXPECT_TRUE(bar->IsVisible(true));
+    EXPECT_NEAR(PaintedLeft(*marker), lowAt, 0.5f);
     SetRating(*state, high, "Champion I Div II");
     frame();
     EXPECT_NEAR(PaintedLeft(*marker), lowAt, 4.f);

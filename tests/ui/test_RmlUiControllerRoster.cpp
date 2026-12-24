@@ -1065,6 +1065,76 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksUpdatesAPlaylistRatingWithoutReplacin
     EXPECT_EQ(DirectText(rating), "1115");
 }
 
+TEST_F(RmlUiControllerStateTest, RankProgressKeepsThePlayedPlaylistUntilTheNextMatchLoads) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1200, 900));
+    auto config = RankWidgetsConfig();
+    config.mmr_category = "2v2";
+    config.rank_progress_follow_current_playlist = true;
+    Config::Update([&](ConfigData& c) { c = config; }, false);
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    const auto ctx = MakeReducerContext();
+    const auto send = [&](const TelemetryEvents::TelemetryEvent& event) {
+        LiveMatchStoreTestAccess::ApplyEvent(*state->liveMatch, event, ctx);
+    };
+    const auto frame = [&] {
+        controller.Update(config);
+        controller.Render();
+    };
+    send(TelemetryEvents::MatchCreatedEvent{.matchGuid = "duel"});
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, kSelfId);
+    send(TelemetryEvents::UpdateStateEvent{.matchGuid = "duel", .playlistId = 10, .players = {{.primaryId = kSelfId, .team = 0}}});
+    send(TelemetryEvents::RoundStartedEvent{.matchGuid = "duel"});
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        auto& player = match.roster.at(kSelfId);
+        player.fetched = true;
+        player.playlists = {{"1v1", 821}, {"2v2", 1114}};
+    });
+    frame();
+    auto* widget = DashboardRoot(controller)->QuerySelector("[data-live-widget='rank-progress']");
+    ASSERT_NE(widget, nullptr);
+    const auto expectDuel = [&] {
+        frame();
+        EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::TwoVTwo);
+        EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::OneVOne);
+        EXPECT_TRUE(widget->QuerySelector(".rank-progress")->IsVisible(true));
+        EXPECT_NE(DirectText(widget->QuerySelector(".rank-progress-card-head .value")).find("821 MMR"), std::string::npos);
+    };
+    expectDuel();
+    send(TelemetryEvents::GoalReplayStartEvent{.matchGuid = "duel"});
+    send(TelemetryEvents::UpdateStateEvent{.matchGuid = "duel", .bReplay = true, .bSpectator = true});
+    expectDuel();
+    send(TelemetryEvents::GoalReplayEndEvent{.matchGuid = "duel"});
+    send(TelemetryEvents::UpdateStateEvent{.matchGuid = "duel"});
+    send(TelemetryEvents::MatchEndedEvent{.matchGuid = "duel", .winnerTeam = 0});
+    send(TelemetryEvents::PodiumStartEvent{.matchGuid = "duel"});
+    send(TelemetryEvents::UpdateStateEvent{.matchGuid = "duel", .bSpectator = true});
+    expectDuel();
+    send(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "duel"});
+    expectDuel();
+    send(TelemetryEvents::MatchCreatedEvent{.matchGuid = "next"});
+    expectDuel();
+    send(TelemetryEvents::UpdateStateEvent{.matchGuid = "next", .players = {{.primaryId = kSelfId, .team = 0}}});
+    expectDuel();
+    send(TelemetryEvents::UpdateStateEvent{.matchGuid = "next", .playlistId = 11});
+    frame();
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_TRUE(widget->QuerySelector(".rank-progress")->IsVisible(true));
+    EXPECT_NE(DirectText(widget->QuerySelector(".rank-progress-card-head .value")).find("1114 MMR"), std::string::npos);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        auto& player = match.roster.at(kSelfId);
+        player.fetched = true;
+        player.playlists["2v2"] = 1117;
+    });
+    frame();
+    EXPECT_NE(DirectText(widget->QuerySelector(".rank-progress-card-head .value")).find("1117 MMR"), std::string::npos);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Epic|other");
+    frame();
+    EXPECT_FALSE(widget->QuerySelector(".rank-progress")->IsVisible(true));
+}
+
 TEST_F(RmlUiControllerStateTest, RankProgressUpdatesThePromotionDeltaWithoutReplacingTheBar) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
