@@ -58,10 +58,16 @@ struct ClearLocalIdentity {
 
 struct ResetSession {};
 
+// The user settled a pending match; the database already holds the result.
+struct MatchResultChosen {
+    std::string matchGuid;
+    bool won = false;
+};
+
 struct SessionMessage {
     using Payload = std::variant<TelemetryEvents::TelemetryEvent, TelemetryDisconnected,
                                  PostMatchResult, ProfileResult, RosterFetchFailed, EncounterRecord,
-                                 SelectIdentity, ClearLocalIdentity, ResetSession>;
+                                 SelectIdentity, ClearLocalIdentity, ResetSession, MatchResultChosen>;
 
     Payload payload;
     SessionTimestamp postedAt;

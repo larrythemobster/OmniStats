@@ -34,6 +34,7 @@ struct RestorableRatingMatch {
     int localTeam = -1;
     std::array<int, 2> score{};
     bool disappeared = false;
+    bool finishedBeforeExit = false;
 };
 
 struct MatchSaveData {

@@ -242,6 +242,7 @@ bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
                                        (playlist && playlist->playlistClass == PlaylistMetadata::PlaylistClass::Ranked);
             for (const auto& [id, player] : snapshot.roster) {
                 if (player.primaryId.empty()) continue;
+                m_matchPage.Invalidate(MatchPageAccount{player.primaryId});
                 m_recentMatches.Invalidate(player.primaryId);
                 m_streamingRecentMatches.Invalidate(player.primaryId);
                 m_lifetimeMmr.Invalidate(player.primaryId);
@@ -249,7 +250,6 @@ bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
                 if (!snapshot.resultPending) {
                     m_accountStats.Invalidate(player.primaryId);
                     m_insights.Invalidate(player.primaryId);
-                    m_matchPage.Invalidate(MatchPageAccount{player.primaryId});
                     if (affectsSeason) m_seasonSummaries.Invalidate(player.primaryId);
                 }
             }
@@ -257,12 +257,12 @@ bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
             // Confirmation uses the original saved roster, which can differ from this snapshot.
             m_accountStats.InvalidateAll();
             m_insights.InvalidateAll();
-            m_matchPage.InvalidateAll();
         }
         const bool recorded = (outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed;
         if (recorded) MarkRecordedMatchOnWriter();
         needsBackfill = backfill && recorded;
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
+            m_matchPage.InvalidateAll();
             m_recapMatches.InvalidateAll();
             m_seasonSummaries.InvalidateAll();
             m_recentMatches.InvalidateAll();
@@ -335,15 +335,53 @@ void DatabaseManager::AsyncBackUpIfDue() {
     });
 }
 
-bool DatabaseManager::DeleteMatch(int64_t matchId, const std::string& account, std::string& error) {
+bool DatabaseManager::RunOnWriter(const std::function<bool()>& write, std::string& error) {
     database::RenderThreadGuard::Check();
-    auto deletion = std::make_shared<std::packaged_task<bool()>>([&] { return DeleteMatchOnWriter(matchId, account, error); });
-    auto result = deletion->get_future();
-    if (!m_jobQueue.Enqueue([deletion] { (*deletion)(); }, DbJobPriority::Critical)) {
+    auto task = std::make_shared<std::packaged_task<bool()>>(write);
+    auto result = task->get_future();
+    if (!m_jobQueue.Enqueue([task] { (*task)(); }, DbJobPriority::Critical)) {
         error = "The database is shutting down.";
         return false;
     }
     return result.get();
+}
+
+bool DatabaseManager::DeleteMatch(int64_t matchId, const std::string& account, std::string& error) {
+    return RunOnWriter([&] { return DeleteMatchOnWriter(matchId, account, error); }, error);
+}
+
+bool DatabaseManager::SetMatchResult(int64_t matchId, const std::string& account, bool won, std::string& error) {
+    return RunOnWriter([&] { return SetMatchResultOnWriter(matchId, account, won, error); }, error);
+}
+
+bool DatabaseManager::SetMatchResultOnWriter(int64_t matchId, const std::string& account, bool won, std::string& error) {
+    auto lock = LockWriter();
+    if (!repository::MatchRepository::SetPendingResult(m_db, matchId, account, won)) {
+        error = "It may already have a result.";
+        return false;
+    }
+    MarkRecordedMatchOnWriter();
+    try {
+        database::sqlite::Statement saved(m_db, R"(
+            SELECT m.match_guid, p.id, CAST(ROUND(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER)
+            FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = ?2
+            WHERE m.id = ?1 AND m.rating_generation IS NOT NULL;
+        )");
+        saved.Bind(1, matchId);
+        saved.Bind(2, account);
+        if (saved.Step()) {
+            if (const auto rating = repository::MatchRatingAttributions::Read(m_db, saved.Get<int64_t>(1))) {
+                const auto guid = saved.Get<std::string>(0);
+                database::HistoryOverlayInput settled;
+                settled.ratings.push_back({account, guid, *rating, saved.Get<int64_t>(2), won, won});
+                m_historyOverlay.Accept(settled);
+            }
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "[Database] Couldn't refresh a settled match: " << e.what() << "\n";
+    }
+    InvalidateMatchHistory();
+    return true;
 }
 
 bool DatabaseManager::DeleteMatchOnWriter(int64_t matchId, const std::string& account, std::string& error) {

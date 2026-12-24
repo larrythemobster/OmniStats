@@ -735,6 +735,31 @@ TEST(TelemetryReducerMatchValidation, DestroyedCompetitiveMatchAppearsInHistoryW
     EXPECT_EQ(state->game.sessionTotals.losses, 0);
 }
 
+TEST(TelemetryReducerMatchValidation, ExitAfterTheFinalWhistleIsMarkedFinished) {
+    Storage::InitializeEnvironment();
+    struct Case {
+        int ours;
+        int theirs;
+        float clock;
+        bool overtime;
+        bool finished;
+    };
+    for (const auto& [ours, theirs, clock, overtime, finished] :
+         {Case{3, 2, 0.0f, false, true}, Case{3, 2, 45.0f, false, false}, Case{2, 2, 0.0f, false, false},
+          Case{3, 2, 0.0f, true, true}, Case{2, 2, 0.0f, true, false}}) {
+        SCOPED_TRACE(testing::Message() << ours << "-" << theirs << " at " << clock << (overtime ? " OT" : ""));
+        auto state = std::make_shared<SessionState>();
+        TelemetryReducer reducer(state);
+        StartRankedOnesMatch(reducer, state, "whistle-guid", ours, theirs);
+        state->game.regulationClockStart = 300.0f;
+        state->game.regulationClockLatest = clock;
+        if (overtime) state->game.overtimeStartedAtMs = 1;
+        const auto effects = reducer.Reduce(std::string(Constants::EVT_MATCH_DESTROYED), CurrentMatchEvent(state, nlohmann::json{}));
+        ASSERT_TRUE(effects.pendingDestroyedMatch);
+        EXPECT_EQ(effects.pendingDestroyedMatch->finishedBeforeExit, finished);
+    }
+}
+
 TEST(TelemetryReducerMatchValidation, DuplicateMatchDestroyedKeepsOnePendingRecord) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();

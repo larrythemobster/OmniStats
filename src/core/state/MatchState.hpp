@@ -24,6 +24,8 @@ struct CapturedMatch : MatchSaveData {
     bool localPlayerWasActive = false;
     bool localPlayerWasSpectator = false;
     bool localPlayerDisappeared = false;
+    // The clock had run out, or overtime had started, with the score not level.
+    bool finishedBeforeExit = false;
     bool explicitLocalForfeit = false;
     bool nonLiveReplay = false;
     MatchStats stats;

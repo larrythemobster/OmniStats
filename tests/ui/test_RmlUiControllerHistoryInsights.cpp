@@ -1229,6 +1229,59 @@ TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused
     EXPECT_FALSE(history.Detail());
 }
 
+TEST_F(RmlUiControllerStateTest, HistoryPendingFilterLetsYouSetTheResult) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    for (const bool pending : {false, true}) {
+        MatchSaveSnapshot match;
+        match.matchGuid = pending ? "left-early" : "finished";
+        match.arenaName = "DFH Stadium";
+        match.playlistId = 11;
+        match.myTeam = match.winnerTeam = 0;
+        match.score[0] = 2;
+        match.validResult = true;
+        match.resultPending = pending;
+        match.myPrimaryId = "Steam|pending";
+        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1200};
+        db->SaveMatch(match);
+    }
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|pending");
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto& history = HistoryModel(controller);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading() && history.Rows().size() == 1; }));
+    auto* doc = HistoryDocument(controller);
+    Click(controller, doc->QuerySelector("[data-result='pending']"));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading() && history.Rows().size() == 1 && history.Rows().front().pending; }));
+    EXPECT_EQ(history.Rows().front().result, "Pending");
+    Click(controller, doc->QuerySelector(".history-row.item"));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(history.Detail()); }));
+    controller.Update(Config::Read(), false);
+    EXPECT_EQ(doc->QuerySelector(".history-detail-result")->GetInnerRML(), "PENDING");
+
+    controller.Render();
+    ASSERT_TRUE(doc->QuerySelector("[data-choice='loss']")->IsVisible(true));
+    Click(controller, doc->QuerySelector("[data-choice='loss']"));
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    EXPECT_FALSE(doc->QuerySelector("[data-choice='loss']")->IsVisible(true));
+    auto* save = doc->QuerySelector("[data-action='history-save-result']");
+    ASSERT_NE(save, nullptr);
+    EXPECT_TRUE(save->IsVisible(true));
+    Click(controller, save);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller) == "Saved as a loss."; }));
+    EXPECT_FALSE(history.IsDetailOpen());
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading() && history.Rows().empty(); }));
+    Click(controller, doc->QuerySelector("[data-result='loss']"));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading() && history.Rows().size() == 1; }));
+    EXPECT_EQ(history.Rows().front().result, "Loss");
+}
+
 TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
     for (bool rejectDetail : {false, true}) {
         SCOPED_TRACE(rejectDetail);
@@ -1764,12 +1817,12 @@ TEST_F(RmlUiControllerStateTest, HistoryCompactListAlignsPartialStatsWithoutInve
         }
     }
     auto* all = doc->QuerySelector("[data-playlist='All']");
-    auto* losses = doc->QuerySelector("[data-result='loss']");
+    auto* pending = doc->QuerySelector("[data-result='pending']");
     ASSERT_NE(all, nullptr);
-    ASSERT_NE(losses, nullptr);
-    EXPECT_NEAR(all->GetAbsoluteOffset().y, losses->GetAbsoluteOffset().y, 1.0f);
-    EXPECT_LT(all->GetAbsoluteOffset().x + all->GetOffsetWidth(), losses->GetAbsoluteOffset().x);
-    EXPECT_LE(losses->GetAbsoluteOffset().x + losses->GetOffsetWidth(), 800.0f);
+    ASSERT_NE(pending, nullptr);
+    EXPECT_NEAR(all->GetAbsoluteOffset().y, pending->GetAbsoluteOffset().y, 1.0f);
+    EXPECT_LT(all->GetAbsoluteOffset().x + all->GetOffsetWidth(), pending->GetAbsoluteOffset().x);
+    EXPECT_LE(pending->GetAbsoluteOffset().x + pending->GetOffsetWidth(), 800.0f);
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr) {

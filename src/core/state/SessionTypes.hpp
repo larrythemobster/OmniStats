@@ -178,6 +178,7 @@ struct MatchQuery {
     Sort sort = Sort::Newest;
     std::vector<std::string> teammateIds;
     int lineupPlaylistId = -1;
+    bool pending = false; // Only matches without a confirmed result
 
     bool operator==(const MatchQuery&) const = default;
 };
@@ -214,6 +215,7 @@ struct MatchRow {
     bool endedEarly = false;
     std::optional<ScorelineSummary> scoreline;
     bool hasScore = true;
+    bool pending = false;
     std::string localPlayerName;
 };
 
@@ -273,6 +275,8 @@ struct MatchDetail {
     std::vector<MatchJournalEvent> events;
     std::optional<MatchAnalytics> analytics;
     bool hasScore = true;
+    bool pending = false;
+    bool ratingTracked = false;
 };
 
 struct ReplayUploadStatus {

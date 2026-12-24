@@ -20,6 +20,8 @@ namespace database::repository {
         [[nodiscard]] static SaveOutcome SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot);
         // Also corrects the session the match belonged to.
         [[nodiscard]] static bool DeleteMatch(sqlite::Connection& db, int64_t matchId);
+        // Settles a pending match with the user's answer and counts it in its session.
+        [[nodiscard]] static bool SetPendingResult(sqlite::Connection& db, int64_t matchId, const std::string& account, bool won);
         static bool ApplyRatingSpan(sqlite::Connection& db, std::span<const MatchRatingWrite> span);
         static std::vector<RestorableRatingMatch> LoadOpenRatingWork(sqlite::Connection& db);
 

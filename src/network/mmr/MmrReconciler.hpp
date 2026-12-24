@@ -25,6 +25,7 @@ struct PendingPostMatchRecord {
     bool resultKnown = true;
     bool destroyedMatch = false;
     bool localPlayerDisappeared = false;
+    bool finishedBeforeExit = false;
     bool explicitLocalForfeit = false;
     int localTeam = -1;
     std::array<int, 2> score{};
@@ -117,7 +118,8 @@ class MmrReconciler {
                                              const RawRatingLookup& rawRating = {},
                                              const RankCounterScope& replyScope = {"Tracker", 11},
                                              int64_t receivedAtMs = 1,
-                                             bool resolveDestroyedMatches = true);
+                                             bool resolveDestroyedMatches = true,
+                                             bool splitGaps = true);
 
     ProvisionalResult EnsureProvisionalPoint(const MMRRequest& req,
                                              int baselineMmr,

@@ -34,6 +34,7 @@ struct HistoryMatchRow {
     Rml::String match_id;
     Rml::String result;
     bool win = false;
+    bool pending = false;
     Rml::String playlist;
     Rml::String score;
     Rml::String mmr_delta;
@@ -235,6 +236,10 @@ class HistoryView {
 
     void OpenDetail();
     void SetDeleteConfirm(bool confirm);
+    void ChooseResult(const std::string& result);
+    const Rml::String& ChosenResult() const {
+        return m_chosenResult;
+    }
     void SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading = false);
     void CloseDetail(Rml::ElementDocument* document = nullptr);
     void SetDetailTab(const std::string& tab);
@@ -319,6 +324,8 @@ class HistoryView {
     Rml::String m_detailTab = "overview";
     Rml::String m_detailResult;
     bool m_detailWin = false;
+    bool m_detailPending = false;
+    Rml::String m_chosenResult;
     Rml::String m_detailScore;
     bool m_detailHasScore = false;
     int m_detailPosition = 0;

@@ -338,6 +338,7 @@ class RmlUiController final : public Rml::EventListener {
     void ClearBind(BindCaptureTarget target);
     void MoveDashboardWidget(DashboardLayout::WidgetId widget, DashboardLayout::Zone zone, int order = -1);
     void DeleteLocalHistory();
+    void SaveMatchResult();
     void FinishDatabaseMerge(const DbMergeResult& result);
     enum class StatsApiAction { Check,
                                 ManualRepair,

@@ -1733,6 +1733,31 @@ void RmlUiController::DeleteHistoryMatch() {
     });
 }
 
+void RmlUiController::SaveMatchResult() {
+    const auto detail = m_history.model.Detail();
+    const std::string choice = m_history.model.ChosenResult();
+    m_history.model.ChooseResult({});
+    m_renderDirty = true;
+    if (!detail || !detail->pending || choice.empty() || !m_dbManager) return;
+    const bool won = choice == "win";
+    StartBackgroundTask("Saving result...", [this, db = m_dbManager, mailbox = m_state->mailbox, id = detail->matchId, guid = detail->matchGuid, account = m_history.model.Account(), won](std::stop_token) -> std::function<void()> {
+        std::string error;
+        const bool ok = db->SetMatchResult(id, account, won, error);
+        if (ok && mailbox && !guid.empty()) mailbox->Post(MatchResultChosen{guid, won});
+        return [this, ok, id, won, error = std::move(error)] {
+            if (!ok) {
+                ShowToast("Couldn't save the result: " + error, Toast::Error);
+                return;
+            }
+            if (m_history.model.Detail() && m_history.model.Detail()->matchId == id) m_history.model.CloseDetail(m_history.Document());
+            ObserveHistoryPage(true);
+            RefreshInsights(true);
+            m_renderDirty = true;
+            ShowToast(won ? "Saved as a win." : "Saved as a loss.");
+        };
+    });
+}
+
 void RmlUiController::DeleteLocalHistory() {
     const bool started = StartBackgroundTask("Deleting match history...", [this](std::stop_token /*stop*/) -> std::function<void()> {
         std::string error = m_state && m_dbManager ? m_state->mailbox->DeleteLocalHistory() : "Database is unavailable.";

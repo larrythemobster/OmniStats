@@ -138,7 +138,8 @@ TEST(RatingTransfer, MergeKeepsV14HistoryAndArchivesOpenWork) {
     ASSERT_EQ(after.theirTeam.size(), 1u);
     EXPECT_EQ(after.theirTeam.front().mmr, 1137);
     EXPECT_EQ(after.theirTeam.front().mmrStatus, HistoryRatingStatus::Estimated);
-    EXPECT_FALSE(target.GetMatchDetailByGuid("import-pending", after, account));
+    ASSERT_TRUE(target.GetMatchDetailByGuid("import-pending", after, account));
+    EXPECT_TRUE(after.pending);
 
     const auto recentKey = RecentMatchesKey::View{account, 10};
     for (auto* db : {&source, &target})

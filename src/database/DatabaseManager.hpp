@@ -109,6 +109,8 @@ class DatabaseManager {
     }
     void AsyncRetryUnsavedMatches();
     bool DeleteMatch(int64_t matchId, const std::string& account, std::string& error);
+    // Settles a pending match by hand.
+    bool SetMatchResult(int64_t matchId, const std::string& account, bool won, std::string& error);
     void AsyncBackUpIfDue();
     // Runs on the database queue after any match saves already queued.
     void AsyncAfterQueuedSaves(std::function<void()> job);
@@ -299,6 +301,8 @@ class DatabaseManager {
     int64_t SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill);
     bool DeleteHistoryOnWriter(std::string& error);
     bool DeleteMatchOnWriter(int64_t matchId, const std::string& account, std::string& error);
+    bool SetMatchResultOnWriter(int64_t matchId, const std::string& account, bool won, std::string& error);
+    bool RunOnWriter(const std::function<bool()>& write, std::string& error);
     void RetryUnsavedMatches();
     void InvalidateMatchHistory();
     void MarkRecordedMatchOnWriter();

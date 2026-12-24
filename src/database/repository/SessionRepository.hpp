@@ -23,6 +23,8 @@ namespace database::repository {
         static void RefreshMixedRating(sqlite::Connection& db, int64_t id);
         static bool ResolveRatingMember(sqlite::Connection& db, const std::string& generation, const std::string& guid,
                                         std::optional<bool> won, bool reconstruct);
+        // For a match saved before native ratings, which has no rating member to resolve.
+        static bool CountLegacyResult(sqlite::Connection& db, int64_t id, const std::string& account, const std::string& mode, bool won);
 
         static std::vector<SessionRecap> ListSessions(sqlite::Connection& db, const std::string& account, int offset = 0, int limit = 50);
         static SessionRecap GetSession(sqlite::Connection& db, int64_t id);

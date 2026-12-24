@@ -295,6 +295,8 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         const auto& detail = m_history.model.Detail();
         if (detail && std::ranges::any_of(m_snap.live->sessionMatchGuids, [&](const auto& guid) { return _stricmp(guid.c_str(), detail->matchGuid.c_str()) == 0; }))
             ShowToast("This match is part of your current session. You can delete it once the session ends.", Toast::Info);
+        else if (detail && detail->pending && detail->ratingTracked)
+            ShowToast("Set this match as a win or loss before you delete it.", Toast::Info);
         else
             m_history.model.SetDeleteConfirm(true);
         m_renderDirty = true;
@@ -303,6 +305,11 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         m_renderDirty = true;
     } else if (action == "history-confirm-delete") {
         DeleteHistoryMatch();
+    } else if (action == "history-choose-result") {
+        m_history.model.ChooseResult(Attribute(target, "data-choice"));
+        m_renderDirty = true;
+    } else if (action == "history-save-result") {
+        SaveMatchResult();
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();
         if (detailOpt) {

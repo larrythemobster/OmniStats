@@ -1307,7 +1307,10 @@ namespace database::repository {
         }
         sql += " FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id ";
         if (sortByDelta) sql += kRatingJoin;
-        sql += " WHERE me.primary_id = ?1 AND COALESCE(m.result_pending, 0) = 0" + whereSql +
+        // Results are stored from the recording account's side, so only that side may be asked to settle one.
+        const std::string pendingSql = query.pending ? " AND COALESCE(m.result_pending, 0) = 1 AND COALESCE(me.is_opponent, 0) = 0"
+                                                     : " AND COALESCE(m.result_pending, 0) = 0";
+        sql += " WHERE me.primary_id = ?1" + pendingSql + whereSql +
                "), " + LegacyRatings("?1");
         if (sortByDelta) sql += ", " + LegacyEstimateValues(estimates);
         if (chronological) {
@@ -1351,6 +1354,7 @@ namespace database::repository {
                 row.ourScore = stmt.Get<int>(3);
                 row.theirScore = stmt.Get<int>(4);
                 row.win = stmt.Get<int>(5) != 0;
+                row.pending = query.pending;
                 row.matchGuid = stmt.Get<std::string>(6);
                 row.playlistId = stmt.IsNull(7) ? -1 : stmt.Get<int>(7);
                 row.gamemode = stmt.Get<std::string>(8);
@@ -1376,7 +1380,7 @@ namespace database::repository {
                     if (!parsed.is_discarded()) {
                         if (auto analytics = MatchAnalyticsFromJson(parsed)) {
                             row.endedEarly = analytics->EndedEarly();
-                            row.scoreline = AnalyzeScoreline(*analytics, myTeam, row.win);
+                            if (!row.pending) row.scoreline = AnalyzeScoreline(*analytics, myTeam, row.win);
                             if (!row.overtime && row.scoreline && row.scoreline->overtime) {
                                 row.overtime = true;
                             }
@@ -1393,8 +1397,8 @@ namespace database::repository {
                     "SELECT COUNT(*) FROM ("
                     "    SELECT m.id FROM MatchPlayers me"
                     "    JOIN Matches m ON m.id = me.match_id"
-                    "    WHERE me.primary_id = ?1 AND COALESCE(m.result_pending, 0) = 0" +
-                    whereSql +
+                    "    WHERE me.primary_id = ?1" +
+                    pendingSql + whereSql +
                     ");";
                 sqlite::Statement countStmt(db, countSql);
                 BindParams(countStmt, filterParams);
@@ -1542,15 +1546,26 @@ namespace database::repository {
         return rows;
     }
 
+    std::optional<int> HistoryRepository::EstimateStuckRating(sqlite::Connection& db, const std::string& account, int64_t matchId, bool won) {
+        sqlite::Statement row(db, "SELECT id FROM MatchPlayers WHERE match_id = ?1 AND primary_id = ?2 ORDER BY id LIMIT 1;");
+        row.Bind(1, matchId);
+        row.Bind(2, account);
+        if (!row.Step()) return std::nullopt;
+        const auto estimates = EstimateLegacyRuns(db, account);
+        const auto found = estimates.find(row.Get<int64_t>(0));
+        return found != estimates.end() && found->second.win == won ? found->second.post : std::nullopt;
+    }
+
     bool HistoryRepository::GetMatchDetail(sqlite::Connection& db, int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId) {
         outDetail = {};
         if (matchId <= 0) return false;
 
         const char* matchSql = R"(
         SELECT id, CAST(strftime('%s', timestamp) AS INTEGER), arena,
-               our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, rating_owner
+               our_score, their_score, win, match_guid, playlist_id, gamemode, player_count, rating_owner,
+               COALESCE(result_pending, 0), rating_generation IS NOT NULL
         FROM Matches
-        WHERE id = ?1 AND (COALESCE(result_pending, 0) = 0 OR rating_generation IS NULL);
+        WHERE id = ?1;
     )";
 
         std::string ratingOwner;
@@ -1575,6 +1590,8 @@ namespace database::repository {
             outDetail.gamemode = matchStmt.Get<std::string>(8);
             outDetail.playlist = DescribeMatchPlaylist(matchStmt, 8, 9, 7, outDetail.ranked);
             ratingOwner = matchStmt.Get<std::string>(10);
+            outDetail.pending = matchStmt.Get<bool>(11);
+            outDetail.ratingTracked = matchStmt.Get<bool>(12);
         }
 
         if (!outDetail.matchGuid.empty()) {

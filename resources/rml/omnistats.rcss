@@ -2312,7 +2312,9 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     .history-window .view-body { padding: 8dp 12dp; }
     .history-window .view-header .history-input { width: 100dp; }
     .history-toolbar { padding: 4dp 12dp 6dp; gap: 6dp; }
-    .history-toolbar .tab-button { padding: 0 6dp; font-size: 12dp; min-height: 30dp; line-height: 28dp; }
+    .history-toolbar .tab-button { padding: 0 5dp; font-size: 12dp; min-height: 30dp; line-height: 28dp; }
+    .history-result-options { padding-left: 4dp; }
+    .history-result-options .history-filter-label { width: auto; padding-right: 4dp; }
     .history-filter-label { width: 44dp; }
     .history-row { min-height: 37dp; padding: 2dp 6dp; }
     .history-row.header { min-height: 28dp; }

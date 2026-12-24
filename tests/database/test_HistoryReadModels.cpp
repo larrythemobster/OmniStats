@@ -119,7 +119,7 @@ TEST_F(HistoryReadModels, SupersededPageNeverPublishesWhileLatestQueryIsPaused) 
 
 TEST_F(HistoryReadModels, SupersededDetailDoesNotPublishForPriorMatchOrAccount) {
     auto& detail = db.MatchDetailModel();
-    PauseReads reads(db.GetRawDb(), "WHERE id = ?1 AND (COALESCE(result_pending, 0) = 0 OR rating_generation IS NULL);");
+    PauseReads reads(db.GetRawDb(), "COALESCE(result_pending, 0), rating_generation IS NOT NULL");
     detail.Use({1, "Steam|A"});
     const bool began = reads.gates[0].started.wait_for(3s) == std::future_status::ready;
     detail.Use({2, "Steam|A"});
@@ -243,7 +243,7 @@ TEST_F(HistoryReadModels, ReplayLinksReloadBothSlotsButUploadStatusDoesNot) {
     EXPECT_EQ(detail.Read().value->ballchasingUrl, url);
 }
 
-TEST_F(HistoryReadModels, PendingMatchInsertAndVoidReloadOnlyDetailsUntilConfirmation) {
+TEST_F(HistoryReadModels, PendingMatchStaysOutOfTheMainListUntilConfirmation) {
     auto& page = db.MatchPageModel();
     auto& detail = db.MatchDetailModel();
     const MatchDetailKey detailKey{std::string("pending"), "Steam|A"};
@@ -251,7 +251,6 @@ TEST_F(HistoryReadModels, PendingMatchInsertAndVoidReloadOnlyDetailsUntilConfirm
     detail.Use(detailKey);
     const auto ready = [&] { return page.Read().state == ReadState::Ready && detail.Read().state == ReadState::Ready; };
     ASSERT_TRUE(WaitForTestCondition(ready));
-    const auto initialPage = page.Read().value;
 
     MatchSaveSnapshot match;
     match.matchGuid = "pending";
@@ -265,13 +264,13 @@ TEST_F(HistoryReadModels, PendingMatchInsertAndVoidReloadOnlyDetailsUntilConfirm
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1225};
     db.SaveMatch(match);
     ASSERT_TRUE(WaitForTestCondition(ready));
-    EXPECT_EQ(page.Read().value, initialPage);
-    EXPECT_FALSE(detail.Read().value->found);
+    EXPECT_EQ(page.Read().value->rows.size(), 2u);
+    EXPECT_TRUE(detail.Read().value->pending);
 
     match.resultPending = match.validResult = false;
     db.SaveMatch(match);
     ASSERT_TRUE(WaitForTestCondition(ready));
-    EXPECT_EQ(page.Read().value, initialPage);
+    EXPECT_EQ(page.Read().value->rows.size(), 2u);
     EXPECT_FALSE(detail.Read().value->found);
 
     match.resultPending = match.validResult = true;

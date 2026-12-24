@@ -3,6 +3,7 @@
 #include "core/config/Config.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include "database/repository/HistoryRepository.hpp"
 #include "database/repository/SessionRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
@@ -269,6 +270,56 @@ namespace database::repository {
             return true;
         } catch (const std::exception& e) {
             std::cerr << "[Database] Failed to delete match " << matchId << ": " << e.what() << "\n";
+            return false;
+        }
+    }
+
+    bool MatchRepository::SetPendingResult(sqlite::Connection& db, int64_t matchId, const std::string& account, bool won) {
+        if (!db.IsOpen() || matchId <= 0) return false;
+        try {
+            sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
+            std::string generation, guid, mode;
+            int64_t sessionId = 0;
+            {
+                sqlite::Statement match(db, R"(
+                    SELECT COALESCE(rating_generation, ''), COALESCE(match_guid, ''), COALESCE(gamemode, ''), COALESCE(session_id, 0)
+                    FROM Matches WHERE id = ?1 AND COALESCE(result_pending, 0) = 1;
+                )");
+                match.Bind(1, matchId);
+                if (!match.Step()) return false;
+                generation = match.Get<std::string>(0);
+                guid = match.Get<std::string>(1);
+                mode = match.Get<std::string>(2);
+                sessionId = match.Get<int64_t>(3);
+            }
+            if (generation.empty()) {
+                // Old builds stored the rating from before the match, which would read as no change once it's settled.
+                const auto estimate = HistoryRepository::EstimateStuckRating(db, account, matchId, won);
+                sqlite::Statement rating(db, "UPDATE MatchPlayers SET mmr = ?1, mmr_estimated = 1 WHERE match_id = ?2 AND primary_id = ?3;");
+                rating.Bind(1, estimate);
+                rating.Bind(2, matchId);
+                rating.Bind(3, account);
+                rating.Execute();
+            }
+            sqlite::Statement result(db, "UPDATE Matches SET win = ?1, result_pending = 0 WHERE id = ?2;");
+            result.Bind(1, won ? 1 : 0);
+            result.Bind(2, matchId);
+            result.Execute();
+            sqlite::Statement outcome(db, R"(
+                UPDATE MatchRatingAttributions SET pending_outcome_json = NULL
+                WHERE player_row_id IN (SELECT id FROM MatchPlayers WHERE match_id = ?1);
+            )");
+            outcome.Bind(1, matchId);
+            outcome.Execute();
+            if (!generation.empty()) {
+                if (!SessionRepository::ResolveRatingMember(db, generation, guid, won, false)) return false;
+            } else if (sessionId > 0 && !SessionRepository::CountLegacyResult(db, sessionId, account, mode, won)) {
+                return false;
+            }
+            tx.Commit();
+            return true;
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Failed to set the result of match " << matchId << ": " << e.what() << "\n";
             return false;
         }
     }
@@ -655,11 +706,14 @@ namespace database::repository {
             auto win = stmt.Get<std::optional<bool>>(7);
             if (pending != row->pendingOutcomeJson.has_value() || pending == win.has_value()) continue;
             bool disappeared = false;
+            bool finished = false;
             if (pending) {
                 const auto outcome = nlohmann::json::parse(*row->pendingOutcomeJson, nullptr, false);
                 if (!outcome.is_object() || !outcome.contains("v") || outcome["v"] != 1 ||
                     !outcome.contains("disappeared") || !outcome["disappeared"].is_boolean()) continue;
                 disappeared = outcome["disappeared"].get<bool>();
+                const auto finishedEntry = outcome.find("finished");
+                finished = finishedEntry != outcome.end() && finishedEntry->is_boolean() && finishedEntry->get<bool>();
             }
             const int team = stmt.Get<int>(9);
             if (team != 0 && team != 1) continue;
@@ -674,7 +728,8 @@ namespace database::repository {
                             win,
                             team,
                             score,
-                            disappeared});
+                            disappeared,
+                            finished});
         }
         return rows;
     }

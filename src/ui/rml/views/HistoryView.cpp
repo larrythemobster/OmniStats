@@ -296,6 +296,7 @@ bool HistoryView::Create(Rml::Context* context) {
         row.RegisterMember("match_id", &HistoryMatchRow::match_id);
         row.RegisterMember("result", &HistoryMatchRow::result);
         row.RegisterMember("win", &HistoryMatchRow::win);
+        row.RegisterMember("pending", &HistoryMatchRow::pending);
         row.RegisterMember("playlist", &HistoryMatchRow::playlist);
         row.RegisterMember("score", &HistoryMatchRow::score);
         row.RegisterMember("has_score", &HistoryMatchRow::has_score);
@@ -468,6 +469,8 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("detail_tab", &m_detailTab);
     constructor.Bind("detail_result", &m_detailResult);
     constructor.Bind("detail_win", &m_detailWin);
+    constructor.Bind("detail_pending", &m_detailPending);
+    constructor.Bind("chosen_result", &m_chosenResult);
     constructor.Bind("detail_score", &m_detailScore);
     constructor.Bind("detail_has_score", &m_detailHasScore);
     constructor.Bind("detail_position", &m_detailPosition);
@@ -773,6 +776,8 @@ MatchQuery HistoryView::BuildQuery(int offset, int limit, int64_t nowUnix) const
         q.win = true;
     } else if (m_resultFilter == "loss") {
         q.win = false;
+    } else if (m_resultFilter == "pending") {
+        q.pending = true;
     }
 
     if (nowUnix <= 0) {
@@ -844,9 +849,15 @@ void HistoryView::OpenDetail() {
     m_eventFilter = "all";
     m_eventTeamFilter = "all";
     SetDeleteConfirm(false);
+    ChooseResult({});
     Dirty("event_filter");
     Dirty("event_team_filter");
     SetDetail({}, true);
+}
+
+void HistoryView::ChooseResult(const std::string& result) {
+    m_chosenResult = result == "win" || result == "loss" ? result : std::string{};
+    Dirty("chosen_result");
 }
 
 void HistoryView::SetDeleteConfirm(bool confirm) {
@@ -974,18 +985,24 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
     for (const auto& src : rows) {
         HistoryMatchRow row;
         row.match_id = std::to_string(src.matchId);
-        row.result = src.win ? "Win" : "Loss";
-        row.win = src.win;
+        row.result = src.pending ? "Pending" : src.win ? "Win"
+                                                       : "Loss";
+        row.win = src.win && !src.pending;
+        row.pending = src.pending;
         row.playlist = ShortPlaylistBadge(src);
         row.has_score = src.hasScore;
         row.score = src.hasScore ? std::to_string(src.ourScore) + "-" + std::to_string(src.theirScore) : "No score";
-        row.mmr_delta = FormatRatingDelta(src);
-        if (src.mmrDelta && src.mmrDeltaStatus == HistoryRatingStatus::Estimated) m_hasEstimates = true;
-        if (src.mmrDelta) row.mmr_tone = DeltaTone(*src.mmrDelta);
-        const bool legacy = src.mmrAfterStatus == HistoryRatingStatus::Legacy;
-        if (legacy && src.mmrAfter) row.mmr_tooltip = kLegacyRatingTooltip;
-        if (!legacy && (src.mmrBefore || src.mmrAfter)) {
-            row.mmr_tooltip = FormatRatingSides(src);
+        if (src.pending) {
+            row.mmr_delta = DisplayText::kNoValue;
+        } else {
+            row.mmr_delta = FormatRatingDelta(src);
+            if (src.mmrDelta && src.mmrDeltaStatus == HistoryRatingStatus::Estimated) m_hasEstimates = true;
+            if (src.mmrDelta) row.mmr_tone = DeltaTone(*src.mmrDelta);
+            const bool legacy = src.mmrAfterStatus == HistoryRatingStatus::Legacy;
+            if (legacy && src.mmrAfter) row.mmr_tooltip = kLegacyRatingTooltip;
+            if (!legacy && (src.mmrBefore || src.mmrAfter)) {
+                row.mmr_tooltip = FormatRatingSides(src);
+            }
         }
         row.upgrade_divider = previousBeforeUpgrade != src.beforeRatingUpgrade;
         previousBeforeUpgrade = src.beforeRatingUpgrade;
@@ -1046,6 +1063,8 @@ void HistoryView::UpdatePageBindings() {
         m_emptyMessage = "Play a match so OmniStats can identify your account.";
     } else if (m_loading) {
         m_emptyMessage = "Loading match history...";
+    } else if (m_resultFilter == "pending") {
+        m_emptyMessage = "No pending matches here.";
     } else {
         m_emptyMessage = m_playlistFilter != "All" || m_resultFilter != "all" || m_dateFilter != "all" ||
                                  !m_withPlayer.empty() || !m_againstPlayer.empty() || !m_arenaFilter.empty() || !m_nameSearch.empty()
@@ -1107,6 +1126,7 @@ void HistoryView::RebuildDetail() {
     if (!m_detailSource) {
         m_detailResult.clear();
         m_detailWin = false;
+        m_detailPending = false;
         m_detailScore.clear();
         m_detailHasScore = false;
         m_detailPlaylist.clear();
@@ -1121,8 +1141,10 @@ void HistoryView::RebuildDetail() {
         m_detailBallchasingUrl.clear();
     } else {
         const MatchDetail& d = *m_detailSource;
-        m_detailResult = d.win ? "WIN" : "LOSS";
-        m_detailWin = d.win;
+        m_detailResult = d.pending ? "PENDING" : d.win ? "WIN"
+                                                       : "LOSS";
+        m_detailWin = d.win && !d.pending;
+        m_detailPending = d.pending;
         m_detailHasScore = d.hasScore;
         m_detailScore = d.hasScore ? std::to_string(d.ourScore) + " - " + std::to_string(d.theirScore) : "No score";
         m_detailPlaylist = (d.ranked ? "Ranked " : "") + (d.playlist.empty() ? std::string("Match") : d.playlist);
@@ -1130,9 +1152,9 @@ void HistoryView::RebuildDetail() {
         m_detailArena = d.arena.empty() ? "Unknown Arena" : d.arena;
         m_detailTime = FormatDateTime(d.timestampUnix);
 
-        m_detailMmrChange = FormatRatingSides(d);
-        if (d.mmrDelta) m_detailMmrChange += " (" + FormatRatingDelta(d) + ")";
-        m_detailMmrTone = d.mmrDelta ? DeltaTone(*d.mmrDelta) : 0;
+        m_detailMmrChange = d.pending ? std::string{} : FormatRatingSides(d);
+        if (d.mmrDelta && !d.pending) m_detailMmrChange += " (" + FormatRatingDelta(d) + ")";
+        m_detailMmrTone = d.mmrDelta && !d.pending ? DeltaTone(*d.mmrDelta) : 0;
         m_detailLegacyMmr = !m_detailMmrChange.empty() && d.mmrAfterStatus == HistoryRatingStatus::Legacy;
 
         m_detailDuration = FormatDurationAndOvertime(d.durationSeconds, d.overtimeSeconds);
@@ -1141,9 +1163,9 @@ void HistoryView::RebuildDetail() {
         m_detailBallchasingUrl = d.ballchasingUrl;
 
         // 1. Match Story
-        const auto story = MatchStory::BuildMatchStory(d);
-        for (const auto& line : story) {
-            m_detailStoryLines.push_back(line);
+        if (!d.pending) {
+            for (const auto& line : MatchStory::BuildMatchStory(d))
+                m_detailStoryLines.push_back(line);
         }
 
         const bool imperial = Config::ReadFlag(&ConfigData::imperial_units);
@@ -1666,7 +1688,7 @@ void HistoryView::RebuildDetail() {
 
     for (const char* name : {
              "boost_map_has_data", "boost_map_pads", "boost_map_taken", "boost_map_top_pad",
-             "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_score", "detail_has_score",
+             "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_pending", "detail_score", "detail_has_score",
              "detail_playlist", "detail_arena", "detail_time", "detail_mmr_change", "detail_mmr_tone", "detail_legacy_mmr",
              "detail_duration", "detail_v1_note", "detail_our_team", "detail_their_team",
              "has_v1_note",
@@ -1691,7 +1713,8 @@ void HistoryView::RebuildDetail() {
 std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
     if (!detail.found) return {};
     std::ostringstream out;
-    out << (detail.win ? "WIN " : "LOSS ");
+    out << (detail.pending ? "PENDING " : detail.win ? "WIN "
+                                                     : "LOSS ");
     if (detail.hasScore)
         out << detail.ourScore << "-" << detail.theirScore;
     else

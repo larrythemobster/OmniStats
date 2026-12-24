@@ -97,6 +97,76 @@ TEST(HistorySafety, DeletingAMatchKeepsWinsThatWereNeverSaved) {
     EXPECT_EQ(Count(db, "SELECT losses FROM Sessions;"), 2);
 }
 
+TEST(HistorySafety, SettingAPendingMatchCountsItInHistoryAndItsSession) {
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    db.SaveMatch(Match("before", true, 1'700'000'000));
+    auto pending = Match("left", true, 1'700'000'600);
+    pending.resultPending = true;
+    pending.ratingCapture = MatchRatingCapture{"generation", 1};
+    pending.localRating = database::repository::MatchRatingAttribution{
+        .ratingKey = "2v2", .segment = "generation:1", .ordinal = 1, .coverage = database::repository::RatingCoverage::ClosedGap, .pendingOutcomeJson = R"({"v":1,"disappeared":false})"};
+    db.SaveMatch(pending);
+    while (db.BackfillSessions({.preferredAccount = kSelf}) > 0) {
+    }
+
+    const MatchQuery query{.account = kSelf, .pending = true};
+    std::vector<MatchRow> rows;
+    int total = 0;
+    db.QueryMatches(query, rows, total);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_TRUE(rows.front().pending);
+    const auto id = rows.front().matchId;
+    db.QueryMatches({.account = "Epic|foe", .pending = true}, rows, total);
+    EXPECT_TRUE(rows.empty()) << "the other side would answer the wrong way round";
+    MatchDetail detail;
+    ASSERT_TRUE(db.GetMatchDetail(id, detail, kSelf));
+    EXPECT_TRUE(detail.pending);
+    EXPECT_TRUE(detail.ratingTracked);
+
+    std::string error;
+    ASSERT_TRUE(db.SetMatchResult(id, kSelf, false, error)) << error;
+    EXPECT_FALSE(db.SetMatchResult(id, kSelf, true, error)) << "a settled match can't be changed";
+    EXPECT_FALSE(error.empty());
+    db.QueryMatches(query, rows, total);
+    EXPECT_TRUE(rows.empty());
+    db.QueryMatches({.account = kSelf, .win = false}, rows, total);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows.front().matchId, id);
+    EXPECT_FALSE(rows.front().pending);
+    EXPECT_EQ(Count(db, "SELECT COUNT(*) FROM MatchRatingAttributions WHERE pending_outcome_json IS NOT NULL;"), 0);
+    while (db.BackfillSessions({.preferredAccount = kSelf}) > 0) {
+    }
+    EXPECT_EQ(Count(db, "SELECT SUM(wins) FROM Sessions;"), 1);
+    EXPECT_EQ(Count(db, "SELECT SUM(losses) FROM Sessions;"), 1);
+}
+
+TEST(HistorySafety, SettingAnOldPendingMatchKeepsAnEstimateOnlyWhenItAgrees) {
+    for (const bool won : {false, true}) {
+        SCOPED_TRACE(won);
+        DatabaseManager db;
+        ASSERT_TRUE(db.Initialize(":memory:"));
+        database::sqlite::Connection connection(db.GetRawDb(), false);
+        connection.Execute(R"(
+            INSERT INTO Sessions(id, account, started_at, ended_at, wins, losses, mmr_change_json, totals_json, source)
+            VALUES (1, 'Steam|self', 1767225600, 1767484800, 1, 2, '{}', '{}', 'live');
+            INSERT INTO Matches(id, timestamp, match_guid, gamemode, win, result_pending, session_id)
+            VALUES (1, '2026-01-01 00:00:00', 'a', '2v2', 1, 0, 1), (2, '2026-01-02 00:00:00', 'b', '2v2', 0, 0, 1),
+                   (3, '2026-01-03 00:00:00', 'stuck', '2v2', 0, 1, 1), (4, '2026-01-04 00:00:00', 'c', '2v2', 0, 0, 1);
+            INSERT INTO MatchPlayers(match_id, primary_id, name, team, mmr, mmr_estimated)
+            VALUES (1, 'Steam|self', 'Self', 0, 1200, 0), (2, 'Steam|self', 'Self', 0, 1190, 0),
+                   (3, 'Steam|self', 'Self', 0, 1190, 1), (4, 'Steam|self', 'Self', 0, 1170, 0);
+        )");
+        std::string error;
+        ASSERT_TRUE(db.SetMatchResult(3, kSelf, won, error)) << error;
+        EXPECT_EQ(Count(db, "SELECT win FROM Matches WHERE id = 3 AND result_pending = 0;"), won ? 1 : 0);
+        EXPECT_EQ(Count(db, "SELECT COALESCE(mmr, -5) FROM MatchPlayers WHERE match_id = 3;"), won ? -5 : 1180);
+        EXPECT_EQ(Count(db, "SELECT wins FROM Sessions;"), won ? 2 : 1);
+        EXPECT_EQ(Count(db, "SELECT losses FROM Sessions;"), won ? 2 : 3);
+        EXPECT_EQ(Count(db, "SELECT json_extract(totals_json, '$.gamemodes.2v2.total') FROM Sessions;"), 1);
+    }
+}
+
 TEST(HistorySafety, WeeklyBackupRunsOnceAndRestoreCanBeUndone) {
     TempDirectory temp;
     const auto path = (temp.path / "omnistats.db").string();

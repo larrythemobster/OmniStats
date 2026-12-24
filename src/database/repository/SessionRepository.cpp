@@ -603,6 +603,39 @@ namespace database::repository {
         }
     }
 
+    namespace {
+        void AddModeResult(Json& totals, const std::string& mode, bool won) {
+            if (!GamemodeUtils::IsSessionBreakdownMode(mode)) return;
+            auto& data = totals["gamemodes"][mode];
+            if (!data.is_object()) data = Json::object();
+            const char* field = won ? "wins" : "losses";
+            data[field] = data.value(field, 0) + 1;
+            data["total"] = data.value("total", 0) + 1;
+        }
+    }
+
+    bool SessionRepository::CountLegacyResult(sqlite::Connection& db, int64_t id, const std::string& account, const std::string& mode, bool won) {
+        sqlite::Statement saved(db, "SELECT COALESCE(NULLIF(account, ''), ?2), totals_json, source FROM Sessions WHERE id = ?1;");
+        saved.Bind(1, id);
+        saved.Bind(2, account);
+        if (!saved.Step()) return true;
+        const auto owner = saved.Get<std::string>(0);
+        auto totals = Json::parse(saved.Get<std::string>(1), nullptr, false);
+        const bool backfill = saved.Get<std::string>(2) == "backfill";
+        saved.Reset();
+        if (backfill) return RecomputeBackfillSession(db, id, owner);
+        if (!totals.is_object()) totals = Json::object();
+        AddModeResult(totals, mode, won);
+        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = wins + ?3, losses = losses + ?4 WHERE id = ?2;");
+        update.Bind(1, totals.dump());
+        update.Bind(2, id);
+        update.Bind(3, won ? 1 : 0);
+        update.Bind(4, won ? 0 : 1);
+        update.Execute();
+        RefreshMixedRating(db, id);
+        return true;
+    }
+
     bool SessionRepository::ResolveRatingMember(sqlite::Connection& db, const std::string& generation,
                                                 const std::string& guid, std::optional<bool> won, bool reconstruct) {
         if (generation.empty()) return true;
@@ -650,14 +683,7 @@ namespace database::repository {
             match.Bind(1, id);
             match.Bind(2, guid);
             if (!match.Step()) return false;
-            const auto mode = match.Get<std::string>(0);
-            if (GamemodeUtils::IsSessionBreakdownMode(mode)) {
-                auto& data = totals["gamemodes"][mode];
-                if (!data.is_object()) data = Json::object();
-                const char* field = *won ? "wins" : "losses";
-                data[field] = data.value(field, 0) + 1;
-                data["total"] = data.value("total", 0) + 1;
-            }
+            AddModeResult(totals, match.Get<std::string>(0), *won);
         }
         sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = wins + ?3, losses = losses + ?4 WHERE id = ?2;");
         update.Bind(1, totals.dump());

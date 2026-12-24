@@ -385,6 +385,7 @@ namespace TelemetryReducerDetail {
                         .previousMatches = refresh.previousMatches,
                         .previousMmrIsPlaylistSpecific = refresh.previousMmrIsPlaylistSpecific,
                         .localPlayerDisappeared = disappeared,
+                        .finishedBeforeExit = pendingMatch.finishedBeforeExit,
                         .explicitLocalForfeit = pendingMatch.explicitLocalForfeit,
                         .destroyedAtUnixMs = destroyedAtMs,
                         .validCompetitiveMatch = true,

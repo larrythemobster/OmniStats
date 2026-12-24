@@ -36,6 +36,7 @@
                         <button class="tab-button" data-action="history-filter" data-result="all" data-class-active="result_filter == 'all'">All</button>
                         <button class="tab-button" data-action="history-filter" data-result="win" data-class-active="result_filter == 'win'">Wins</button>
                         <button class="tab-button" data-action="history-filter" data-result="loss" data-class-active="result_filter == 'loss'">Losses</button>
+                        <button class="tab-button" data-action="history-filter" data-result="pending" data-class-active="result_filter == 'pending'">Pending</button>
                     </div>
                 </div>
                 <div class="row wrap gap-sm history-active-filters" data-if="!filters_open && (date_filter != 'all' || sort_filter != 'newest' || with_player != '' || against_player != '' || arena_filter != '')">
@@ -113,7 +114,7 @@
                     <div class="history-match" data-for="row : rows">
                         <div class="label history-upgrade-divider" data-if="row.upgrade_divider">{{sort_filter == 'oldest' ? 'New rating history starts here' : 'Older rating history'}}</div>
                         <button class="history-row item ghost" data-action="history-open" data-attr-data-match-id="row.match_id">
-                            <div class="history-cell-result" data-class-win="row.win" data-class-loss="!row.win">{{row.result}}</div>
+                            <div class="history-cell-result" data-class-win="row.win" data-class-loss="!row.win && !row.pending" data-class-label="row.pending">{{row.result}}</div>
                             <div class="history-cell-score" data-class-mono="row.has_score" data-class-value="row.has_score" data-class-label="!row.has_score">{{row.score}}</div>
                             <div class="history-cell-mmr mono" data-class-win="row.mmr_tone == 1" data-class-loss="row.mmr_tone == -1" data-class-label="row.mmr_delta == '--'" data-class-tooltip-host="row.mmr_tooltip != ''">{{row.mmr_delta}}<div class="tooltip-bubble" data-if="row.mmr_tooltip != ''">{{row.mmr_tooltip}}</div></div>
                             <div class="history-cell-playlist tooltip-host"><span class="history-cell-text">{{row.playlist}}</span><div class="tooltip-bubble">{{row.playlist}}</div></div>
@@ -145,7 +146,7 @@
                         <div class="grow">
                             <div class="value" data-if="detail_result == ''">Match details</div>
                             <div class="row wrap gap-md" data-if="detail_result != ''">
-                                <span class="history-detail-result" data-class-win="detail_win" data-class-loss="!detail_win">{{detail_result}}</span>
+                                <span class="history-detail-result" data-class-win="detail_win" data-class-loss="!detail_win && !detail_pending">{{detail_result}}</span>
                                 <span class="history-detail-score" data-class-mono="detail_has_score" data-class-label="!detail_has_score">{{detail_score}}</span>
                                 <span class="badge">{{detail_playlist}}</span>
                                 <span class="mono" data-if="detail_mmr_change != ''" data-class-win="detail_mmr_tone == 1" data-class-loss="detail_mmr_tone == -1" data-class-tooltip-host="detail_legacy_mmr">MMR: {{detail_mmr_change}}<span class="tooltip-bubble" data-if="detail_legacy_mmr">Recorded by older versions</span></span>
@@ -169,8 +170,18 @@
                             <div class="row gap-sm" data-if="detail_result != ''">
                                 <button class="ghost compact" data-if="detail_ballchasing_url != ''" data-action="open-ballchasing-url" data-attr-data-url="detail_ballchasing_url">Open on ballchasing</button>
                                 <button class="ghost compact tooltip-host" data-action="history-copy">Copy summary<span class="tooltip-bubble align-right">Includes player names and stats</span></button>
-                                <button class="ghost compact tooltip-host" data-if="detail_has_score" data-action="history-share-card">Share card<span class="tooltip-bubble align-right">Open in your browser and copy the link</span></button>
+                                <button class="ghost compact tooltip-host" data-if="detail_has_score && !detail_pending" data-action="history-share-card">Share card<span class="tooltip-bubble align-right">Open in your browser and copy the link</span></button>
                                 <button class="ghost compact" data-if="!detail_confirm_delete" data-action="history-delete-match">Delete match</button>
+                            </div>
+                            <div class="row gap-sm history-delete-confirm" data-if="detail_pending && !detail_confirm_delete && chosen_result == ''">
+                                <span class="label">How did this match end?</span>
+                                <button class="compact" data-action="history-choose-result" data-choice="win">I won</button>
+                                <button class="compact" data-action="history-choose-result" data-choice="loss">I lost</button>
+                            </div>
+                            <div class="row gap-sm history-delete-confirm" data-if="detail_pending && !detail_confirm_delete && chosen_result != ''">
+                                <span class="label">Save as a {{chosen_result}}? You can't change it later.</span>
+                                <button class="compact" data-action="history-save-result">Save</button>
+                                <button class="ghost compact" data-action="history-choose-result" data-choice="">Cancel</button>
                             </div>
                             <div class="row gap-sm history-delete-confirm" data-if="detail_result != '' && detail_confirm_delete">
                                 <span class="label">Delete this match for good?</span>

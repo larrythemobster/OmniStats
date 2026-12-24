@@ -29,6 +29,8 @@ CapturedMatch TelemetryReducer::CaptureMatch(const MatchState& state) {
     match.localPlayerWasSpectator = state.localPlayerWasSpectator;
     match.localPlayerDisappeared =
         state.localPlayerPresenceObserved && !state.localPlayerPresentInLatestUpdate;
+    match.finishedBeforeExit = state.score[0] != state.score[1] &&
+                               (state.overtimeStartedAtMs || (state.regulationClockStart && state.regulationClockLatest <= 0.0f));
     match.explicitLocalForfeit = state.explicitLocalForfeit;
     match.nonLiveReplay = state.nonLiveReplayActive;
     match.stats = state.currentMatch;

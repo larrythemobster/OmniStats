@@ -1545,7 +1545,7 @@ TEST_F(MmrServiceTest, CumulativeCatchUpPreservesDestroyedThenNormalMatch) {
             "catch-up-a"));
 }
 
-TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
+TEST_F(MmrServiceTest, LeavingWhileAheadIsALossWhenTheRatingFitsBoth) {
     EnqueueDestroyedMatch(
         "score-catch-up-a",
         680,
@@ -1560,7 +1560,7 @@ TEST_F(MmrServiceTest, ScoreResolvesAmbiguousDestroyedMatchCatchUp) {
 
     ASSERT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(ranks->confirmations[0].first, "score-catch-up-a");
-    EXPECT_TRUE(ranks->confirmations[0].second);
+    EXPECT_FALSE(ranks->confirmations[0].second);
     EXPECT_FALSE(
         HasPendingDestroyedMatch(
             "score-catch-up-a"));

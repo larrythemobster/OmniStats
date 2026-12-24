@@ -34,6 +34,7 @@ struct PendingDestroyedMatchMmrRefresh {
     int previousMatches = -1;
     bool previousMmrIsPlaylistSpecific = false;
     bool localPlayerDisappeared = false;
+    bool finishedBeforeExit = false;
     bool explicitLocalForfeit = false;
     int64_t destroyedAtUnixMs = 0;
     bool validCompetitiveMatch = false;

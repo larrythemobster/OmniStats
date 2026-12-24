@@ -48,6 +48,8 @@ namespace database::repository {
         static std::vector<MatchRow> GetRecapMatches(sqlite::Connection& db, const RecapMatchesKey& key);
         static void QueryMatches(sqlite::Connection& db, const MatchQuery& query, std::vector<MatchRow>& outRows, int& outTotalCount);
         static bool GetMatchDetail(sqlite::Connection& db, int64_t matchId, MatchDetail& outDetail, const std::string& accountPrimaryId);
+        // Rating after a stuck match from an old build, when the surrounding ratings agree with `won`.
+        static std::optional<int> EstimateStuckRating(sqlite::Connection& db, const std::string& account, int64_t matchId, bool won);
         static bool GetMatchDetailByGuid(sqlite::Connection& db, const std::string& matchGuid, MatchDetail& outDetail, const std::string& accountPrimaryId);
         static std::optional<std::vector<PersonRecord>> QueryEncounterRecords(sqlite::Connection& db, const std::string& account, const std::string& onlyPlayer = {}, int64_t excludeMatchId = 0);
     };

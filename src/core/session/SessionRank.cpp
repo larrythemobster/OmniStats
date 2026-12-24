@@ -302,10 +302,10 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
         bool changedRecap = false;
         bool changedLive = false;
         const auto updateMember = [&](std::string_view account, const std::string& guid,
-                                      const database::repository::MatchRatingAttribution& facts) {
+                                      const database::repository::MatchRatingAttribution& facts, bool confirmed = false) {
             const auto update = [&](SessionRating::Member& member) {
                 member.attribution = facts;
-                if (facts.coverage == database::repository::RatingCoverage::Covered) member.outcomePending = false;
+                if (confirmed || facts.coverage == database::repository::RatingCoverage::Covered) member.outcomePending = false;
             };
             if (auto* member = RatingMember(match.ratingMembers, account, guid)) {
                 update(*member);
@@ -322,7 +322,7 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
             updateMember(req.primaryId, update.matchGuid, update.attribution);
         for (const auto& write : result.span) {
             if (write.attribution.coverage != database::repository::RatingCoverage::Covered)
-                updateMember(write.account, write.matchGuid, write.attribution);
+                updateMember(write.account, write.matchGuid, write.attribution, write.confirmedWin.has_value());
         }
         if (result.applied) {
             SelectGraphOwnerForResult(match, req.primaryId);

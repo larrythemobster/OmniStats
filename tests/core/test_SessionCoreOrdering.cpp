@@ -310,6 +310,27 @@ TEST_F(SessionCoreOrdering, LateDestroyedResultUpdatesOnlyTheInactiveAccountAfte
     EXPECT_EQ(archived.front().NetMmrChange(), 9);
 }
 
+TEST_F(SessionCoreOrdering, ChosenResultCountsOnceAndLaterRatingOnlyAddsTheMmr) {
+    StartMatch();
+    Route(Destroy());
+    db->StopAndDrain();
+    auto chosen = Process(MatchResultChosen{kGuid, true});
+    ASSERT_TRUE(chosen.saveMatch);
+    EXPECT_EQ(chosen.saveSnapshot.winnerTeam, 0);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 1);
+    EXPECT_FALSE(Process(MatchResultChosen{kGuid, true}).saveMatch);
+
+    const auto rated = Confirm();
+    EXPECT_FALSE(rated.saveMatch);
+    ASSERT_EQ(rated.ratingSpans.size(), 1u);
+    EXPECT_EQ(rated.ratingSpans.front().front().attribution.post.mmr, 1209);
+    EXPECT_FALSE(rated.ratingSpans.front().front().confirmedWin);
+    const auto live = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(live->sessionTotals.wins, 1);
+    EXPECT_EQ(live->sessionTotals.losses, 0);
+    EXPECT_EQ(live->sessionTotals.totalMmrChange, 9);
+}
+
 TEST_F(SessionCoreOrdering, PendingEndWhileViewingAnotherAccountDoesNotCountAgainstIt) {
     StartMatch();
     Route(Destroy());

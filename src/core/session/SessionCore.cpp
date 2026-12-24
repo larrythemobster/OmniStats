@@ -126,6 +126,21 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         return effects;
     }
 
+    if (const auto* chosen = std::get_if<MatchResultChosen>(&message.payload)) {
+        auto& match = live.m_state;
+        const auto pending = match.pendingDestroyedMatches.find(chosen->matchGuid);
+        if (pending == match.pendingDestroyedMatches.end()) {
+            m_reconciler.ResolvePendingDestroyedMatch(chosen->matchGuid, chosen->won);
+            return {};
+        }
+        ResolvedDestroyedMatch resolved{chosen->matchGuid, chosen->won, pending->second.myPrimaryId, pending->second.endedAtUnixMs};
+        auto effects = TelemetryReducer::ConfirmPendingDestroyedMatch(match, chosen->matchGuid, chosen->won, context);
+        if (effects.saveMatch) effects.resolvedDestroyedMatch = std::move(resolved);
+        PrepareEffects(match, effects);
+        live.PublishSnapshot();
+        return effects;
+    }
+
     m_waitForNewMatch = false;
     const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
     if (m_disconnectCount < 5) ++m_disconnectCount;

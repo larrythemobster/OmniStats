@@ -1219,6 +1219,24 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     EXPECT_NE(unused->GetInnerRML().find("Not taken"), std::string::npos);
     find(".boost-pad")->GetParentNode()->ScrollIntoView();
     capture("history-boost-map.png");
+
+    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), "UPDATE Matches SET result_pending = 1 WHERE id IN (3, 5);", nullptr, nullptr, nullptr), SQLITE_OK);
+    find("[data-action='history-close-detail']")->Click();
+    find("[data-result='pending']")->Click();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto* result = find(".history-row.item .history-cell-result");
+        return result && result->GetInnerRML() == "Pending";
+    }));
+    capture("history-pending.png");
+    find(".history-row.item")->DispatchEvent("click", {});
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        const auto* result = find(".history-detail-result");
+        return result && result->GetInnerRML() == "PENDING";
+    }));
+    capture("history-pending-detail.png");
+    find("[data-choice='win']")->Click();
+    ASSERT_NE(find("[data-action='history-save-result']"), nullptr);
+    capture("history-pending-confirm.png");
 }
 
 TEST(UiCapture, HistoryMatchReviewWithReplay) {
