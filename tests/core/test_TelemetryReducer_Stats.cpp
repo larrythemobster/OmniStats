@@ -1031,49 +1031,41 @@ TEST(TelemetryReducerStats, KickoffFirstHitKeepsMatchMinimumAcrossCountdowns) {
     };
     StartTimedMatch(reducer, *state, "kickoff-timing");
     SendClock(reducer, 300.0f, false);
-    EXPECT_FALSE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
+    const auto& stats = state->game.currentMatch;
+    EXPECT_FALSE(stats.kickoffFirstTouchSecondsSelf);
+    EXPECT_FALSE(stats.kickoffFirstTouchSecondsOthers);
 
     now += std::chrono::milliseconds(1000);
     hit("other-match", "Epic|2", 1);
-    EXPECT_FALSE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
+    EXPECT_FALSE(stats.kickoffFirstTouchSecondsOthers);
     now += std::chrono::milliseconds(950);
     hit("kickoff-timing", "Epic|2", 1);
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.95f);
+    EXPECT_EQ(stats.kickoffFirstTouchSecondsOthers, 1.95f);
     now += std::chrono::milliseconds(100);
     hit("kickoff-timing", "Steam|1", 0);
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.95f);
+    EXPECT_FALSE(stats.kickoffFirstTouchSecondsSelf);
 
     reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED),
                    nlohmann::json{{"MatchGuid", "kickoff-timing"},
                                   {"Scorer", {{"PrimaryId", "Steam|1"}, {"TeamNum", 0}}}});
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), {{"MatchGuid", "kickoff-timing"}});
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.95f);
     now += std::chrono::seconds(1);
     hit("kickoff-timing", "Epic|2", 1);
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.95f);
+    EXPECT_EQ(stats.kickoffFirstTouchSecondsOthers, 1.95f);
     now += std::chrono::seconds(2);
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), {{"MatchGuid", "kickoff-timing"}});
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.95f);
     now += std::chrono::milliseconds(1200);
     hit("kickoff-timing", "Steam|1", 0);
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.2f);
+    EXPECT_EQ(stats.kickoffFirstTouchSecondsSelf, 1.2f);
+    EXPECT_EQ(stats.kickoffFirstTouchSecondsOthers, 1.95f);
 
     reducer.Reduce(std::string(Constants::EVT_COUNTDOWN_BEGIN), {{"MatchGuid", "kickoff-timing"}});
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.2f);
     now += std::chrono::seconds(3);
     reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), {{"MatchGuid", "kickoff-timing"}});
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.2f);
     now += std::chrono::milliseconds(2340);
     hit("kickoff-timing", "Epic|2", 1);
-    ASSERT_TRUE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
-    EXPECT_FLOAT_EQ(*state->game.currentMatch.kickoffFirstTouchSeconds, 1.2f);
+    EXPECT_EQ(stats.kickoffFirstTouchSecondsSelf, 1.2f);
+    EXPECT_EQ(stats.kickoffFirstTouchSecondsOthers, 1.95f);
 
     const auto end = reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED),
                                     nlohmann::json{{"MatchGuid", "kickoff-timing"}, {"WinnerTeamNum", 0}});
@@ -1088,7 +1080,23 @@ TEST(TelemetryReducerStats, KickoffFirstHitKeepsMatchMinimumAcrossCountdowns) {
     ASSERT_TRUE(kickoffs[2].firstTouchSeconds.has_value());
     EXPECT_FLOAT_EQ(*kickoffs[2].firstTouchSeconds, 2.34f);
     StartTimedMatch(reducer, *state, "next-kickoff-match");
-    EXPECT_FALSE(state->game.currentMatch.kickoffFirstTouchSeconds.has_value());
+    EXPECT_FALSE(stats.kickoffFirstTouchSecondsSelf);
+    EXPECT_FALSE(stats.kickoffFirstTouchSecondsOthers);
+}
+
+TEST(TelemetryReducerStats, KickoffTimesFollowTheIdentifiedPlayer) {
+    MatchState state;
+    state.analytics.OnRoundStarted(1.0);
+    state.analytics.OnBallHit({.hitters = {{.primaryId = "Steam|1"}}}, 2.25);
+    state.analytics.OnRoundStarted(10.0);
+    state.analytics.OnBallHit({.hitters = {{.primaryId = "Epic|2"}}}, 11.5);
+    state.analytics.OnRoundStarted(20.0);
+    state.SelectLocalIdentity("Steam|1");
+    EXPECT_EQ(state.currentMatch.kickoffFirstTouchSecondsSelf, 1.25f);
+    EXPECT_EQ(state.currentMatch.kickoffFirstTouchSecondsOthers, 1.5f);
+    state.SelectLocalIdentity("Epic|2");
+    EXPECT_EQ(state.currentMatch.kickoffFirstTouchSecondsSelf, 1.5f);
+    EXPECT_EQ(state.currentMatch.kickoffFirstTouchSecondsOthers, 1.25f);
 }
 
 TEST(TelemetryReducerStats, GoalReplayEchoOutsideReplayIsNotASecondGoal) {

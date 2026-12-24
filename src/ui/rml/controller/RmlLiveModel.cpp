@@ -120,7 +120,8 @@ namespace {
         stats.crossbars = count(match.crossbarsSelf, match.crossbars);
         stats.hardest_crossbar = crossbar(match.maxImpactForceSelf, match.maxImpactForce);
         stats.fastest_goal = {Time(match.fastestGoalTimeSelf, 1), Time(match.fastestGoalTime, 1)};
-        stats.kickoff_touch = {DisplayText::kNoValue, Time(match.kickoffFirstTouchSeconds.value_or(0.0f), 2)};
+        stats.kickoff_touch = {Time(match.kickoffFirstTouchSecondsSelf.value_or(0.0f), 2),
+                               Time(match.kickoffFirstTouchSecondsOthers.value_or(0.0f), 2)};
         stats.show_own_goals = hasMatch && match.ownGoals > 0;
         if (stats.show_own_goals) stats.own_goals = count(match.ownGoalsSelf, match.ownGoals);
         return stats;

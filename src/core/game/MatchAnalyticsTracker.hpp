@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -16,7 +17,8 @@ class MatchAnalyticsTracker {
     void OnUpdateState(const TelemetryEvents::UpdateStateEvent& ev, double nowSeconds);
     void OnCountdownBegin();
     void OnRoundStarted(double nowSeconds);
-    void OnBallHit(const TelemetryEvents::BallHitEvent& ev, double nowSeconds);
+    // Returns the newly timed kickoff only on its first contact frame.
+    const KickoffRecord* OnBallHit(const TelemetryEvents::BallHitEvent& ev, double nowSeconds);
     void OnBoostPickup(const TelemetryEvents::BoostPickupEvent& ev);
     void OnGoalScored(const TelemetryEvents::GoalScoredEvent& ev);
     void OnStatfeed(const TelemetryEvents::StatfeedEvent& ev);
@@ -26,7 +28,9 @@ class MatchAnalyticsTracker {
     void OnMatchEnded();
 
     MatchAnalytics Snapshot() const;
-    std::optional<float> LatestKickoffFirstTouchSeconds() const;
+    std::span<const KickoffRecord> Kickoffs() const {
+        return m_data.kickoffs;
+    }
 
   private:
     struct SpeedSample {
@@ -61,12 +65,10 @@ class MatchAnalyticsTracker {
     std::unordered_map<std::string, LastHit> m_lastHit;
     std::optional<double> m_pausedAt;
     std::optional<double> m_kickoffStartedAt;
-    std::optional<float> m_latestKickoffFirstTouchSeconds;
     std::optional<float> m_lastClock;
     bool m_lastOvertime = false;
     bool m_roundActive = false;
     bool m_paused = false;
-    bool m_awaitingFirstTouch = false;
     bool m_kickoffPossessionPending = false;
     std::array<int, 2> m_score{};
     std::array<int, 2> m_scoreboard{};

@@ -174,9 +174,7 @@ void MatchAnalyticsTracker::OnUpdateState(const TelemetryEvents::UpdateStateEven
 
 void MatchAnalyticsTracker::OnCountdownBegin() {
     m_roundActive = false;
-    m_awaitingFirstTouch = false;
     m_kickoffStartedAt.reset();
-    m_latestKickoffFirstTouchSeconds.reset();
     for (auto& [id, raw] : m_rawCar) {
         raw.lastBoost.reset();
         raw.respawning = false;
@@ -191,27 +189,23 @@ void MatchAnalyticsTracker::OnRoundStarted(double nowSeconds) {
     // Catches up on goals missed before we connected; a lagging scoreboard must not undo observed goals.
     for (size_t t = 0; t < 2; ++t)
         m_score[t] = std::max(m_score[t], m_scoreboard[t]);
-    m_awaitingFirstTouch = true;
     m_kickoffStartedAt = nowSeconds;
-    m_latestKickoffFirstTouchSeconds.reset();
     m_kickoffPossessionPending = true;
     KickoffRecord k;
     k.playSeconds = m_data.playSeconds;
     m_data.kickoffs.push_back(std::move(k));
 }
 
-void MatchAnalyticsTracker::OnBallHit(const TelemetryEvents::BallHitEvent& ev, double nowSeconds) {
-    if (ev.hitters.empty() || m_paused) return;
+const KickoffRecord* MatchAnalyticsTracker::OnBallHit(const TelemetryEvents::BallHitEvent& ev, double nowSeconds) {
+    if (ev.hitters.empty() || m_paused) return nullptr;
     const float speed = ev.postHitSpeed;
     const std::optional<FieldPoint>& location = ev.location;
-    if (!m_paused) m_roundActive = true;
+    m_roundActive = true;
 
-    const bool first = m_awaitingFirstTouch;
-    m_awaitingFirstTouch = false;
-    if (m_kickoffStartedAt && !m_data.kickoffs.empty()) {
-        const float seconds = static_cast<float>(std::max(0.0, nowSeconds - *m_kickoffStartedAt));
-        m_data.kickoffs.back().firstTouchSeconds = seconds;
-        m_latestKickoffFirstTouchSeconds = seconds;
+    KickoffRecord* kickoff = nullptr;
+    if (m_kickoffStartedAt) {
+        kickoff = &m_data.kickoffs.back();
+        kickoff->firstTouchSeconds = static_cast<float>(std::max(0.0, nowSeconds - *m_kickoffStartedAt));
         m_kickoffStartedAt.reset();
     }
     for (const auto& h : ev.hitters) {
@@ -251,15 +245,16 @@ void MatchAnalyticsTracker::OnBallHit(const TelemetryEvents::BallHitEvent& ev, d
             if (m_data.hits.size() < MatchAnalytics::kMaxHits)
                 m_data.hits.push_back({m_data.playSeconds, id, team, *location, speed});
         }
-        if (first) {
-            p.firstTouches++;
-            if (!m_data.kickoffs.empty() && m_data.kickoffs.back().firstTouchId.empty()) {
-                m_data.kickoffs.back().firstTouchId = id;
-                m_data.kickoffs.back().firstTouchTeam = team;
+        if (kickoff) {
+            ++p.firstTouches;
+            if (kickoff->firstTouchId.empty()) {
+                kickoff->firstTouchId = id;
+                kickoff->firstTouchTeam = team;
             }
         }
     }
     m_data.maxBallSpeed = std::max(m_data.maxBallSpeed, speed);
+    return kickoff;
 }
 
 void MatchAnalyticsTracker::OnBoostPickup(const TelemetryEvents::BoostPickupEvent& ev) {
@@ -296,7 +291,6 @@ void MatchAnalyticsTracker::OnGoalScored(const TelemetryEvents::GoalScoredEvent&
         return;
     }
     m_roundActive = false;
-    m_awaitingFirstTouch = false;
     m_kickoffStartedAt.reset();
     GoalRecord g;
     g.playSeconds = m_data.playSeconds;
@@ -376,14 +370,9 @@ void MatchAnalyticsTracker::OnUnpaused(double nowSeconds) {
 
 void MatchAnalyticsTracker::OnMatchEnded() {
     m_roundActive = false;
-    m_awaitingFirstTouch = false;
     m_kickoffStartedAt.reset();
     m_data.endClockSeconds = m_lastClock;
     m_data.endedInOvertime = m_lastOvertime;
-}
-
-std::optional<float> MatchAnalyticsTracker::LatestKickoffFirstTouchSeconds() const {
-    return m_latestKickoffFirstTouchSeconds;
 }
 
 MatchAnalytics MatchAnalyticsTracker::Snapshot() const {

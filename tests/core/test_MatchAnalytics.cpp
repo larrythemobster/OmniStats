@@ -55,8 +55,8 @@ namespace {
         void OnCountdownBegin() {
             m_tracker.OnCountdownBegin();
         }
-        void OnBallHit(const json& j, double now) {
-            m_tracker.OnBallHit(Parse<TelemetryEvents::BallHitEvent>(Constants::EVT_BALL_HIT, j), now);
+        const KickoffRecord* OnBallHit(const json& j, double now) {
+            return m_tracker.OnBallHit(Parse<TelemetryEvents::BallHitEvent>(Constants::EVT_BALL_HIT, j), now);
         }
         void OnGoalScored(const json& j) {
             m_tracker.OnGoalScored(Parse<TelemetryEvents::GoalScoredEvent>(Constants::EVT_GOAL_SCORED, j));
@@ -81,9 +81,6 @@ namespace {
         }
         MatchAnalytics Snapshot() const {
             return m_tracker.Snapshot();
-        }
-        std::optional<float> LatestKickoffFirstTouchSeconds() const {
-            return m_tracker.LatestKickoffFirstTouchSeconds();
         }
 
       private:
@@ -293,34 +290,31 @@ TEST(MatchAnalyticsTest, KickoffFirstTouchUsesEventTimeAndLatchesAcrossContactFr
     t.OnUpdateState(State({Remote("Steam|1", "Me", 0, 1), Remote("Epic|2", "Opp", 1, 2)}, 300.0f), 1.0);
     t.OnCountdownBegin();
     t.OnRoundStarted(10.0);
-    t.OnBallHit(Hit("Opp", 1, 2, 0, 0, 93, 50), 11.237);
-    ASSERT_TRUE(t.LatestKickoffFirstTouchSeconds());
-    EXPECT_NEAR(*t.LatestKickoffFirstTouchSeconds(), 1.237f, 0.0001f);
-    t.OnBallHit(Hit("Opp", 1, 2, 0, 0, 93, 60), 11.250);
-    t.OnBallHit(Hit("Me", 0, 1, 0, 0, 93, 50), 12.0);
+    const auto* kickoff = t.OnBallHit(Hit("Opp", 1, 2, 0, 0, 93, 50), 11.237);
+    ASSERT_NE(kickoff, nullptr);
+    EXPECT_EQ(kickoff->firstTouchId, "Epic|2");
+    ASSERT_TRUE(kickoff->firstTouchSeconds);
+    EXPECT_NEAR(*kickoff->firstTouchSeconds, 1.237f, 0.0001f);
+    EXPECT_EQ(t.OnBallHit(Hit("Opp", 1, 2, 0, 0, 93, 60), 11.250), nullptr);
+    EXPECT_EQ(t.OnBallHit(Hit("Me", 0, 1, 0, 0, 93, 50), 12.0), nullptr);
     const auto a = t.Snapshot();
     ASSERT_EQ(a.kickoffs.size(), 1u);
     ASSERT_TRUE(a.kickoffs[0].firstTouchSeconds);
     EXPECT_NEAR(*a.kickoffs[0].firstTouchSeconds, 1.237f, 0.0001f);
     EXPECT_EQ(a.kickoffs[0].firstTouchId, "Epic|2");
-    EXPECT_NEAR(*t.LatestKickoffFirstTouchSeconds(), 1.237f, 0.0001f);
 }
 
 TEST(MatchAnalyticsTest, KickoffFirstTouchResetsAndRequiresRoundStart) {
     JsonTracker t;
     const auto hit = Hit("Me", 0, 1, 0, 0, 93, 50);
-    t.OnBallHit(hit, 2.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(hit, 2.0), nullptr);
     EXPECT_TRUE(t.Snapshot().kickoffs.empty());
     t.OnRoundStarted(10.0);
-    t.OnBallHit(hit, 11.0);
+    EXPECT_NE(t.OnBallHit(hit, 11.0), nullptr);
     t.OnCountdownBegin();
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
-    t.OnBallHit(hit, 12.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(hit, 12.0), nullptr);
     t.OnRoundStarted(20.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
-    t.OnBallHit(hit, 22.5);
+    EXPECT_NE(t.OnBallHit(hit, 22.5), nullptr);
     const auto a = t.Snapshot();
     ASSERT_EQ(a.kickoffs.size(), 2u);
     ASSERT_TRUE(a.kickoffs[0].firstTouchSeconds);
@@ -333,12 +327,9 @@ TEST(MatchAnalyticsTest, KickoffFirstTouchDoesNotRequireKnownPlayer) {
     MatchAnalyticsTracker t;
     t.OnRoundStarted(4.0);
     TelemetryEvents::BallHitEvent empty;
-    t.OnBallHit(empty, 4.5);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(empty, 4.5), nullptr);
     empty.hitters.emplace_back();
-    t.OnBallHit(empty, 5.75);
-    ASSERT_TRUE(t.LatestKickoffFirstTouchSeconds());
-    EXPECT_FLOAT_EQ(*t.LatestKickoffFirstTouchSeconds(), 1.75f);
+    EXPECT_NE(t.OnBallHit(empty, 5.75), nullptr);
     const auto a = t.Snapshot();
     ASSERT_TRUE(a.kickoffs[0].firstTouchSeconds);
     EXPECT_FLOAT_EQ(*a.kickoffs[0].firstTouchSeconds, 1.75f);
@@ -350,14 +341,14 @@ TEST(MatchAnalyticsTest, KickoffFirstTouchExcludesPausesAndIgnoresPausedHits) {
     const auto hit = Hit("Me", 0, 1, 0, 0, 93, 50);
     t.OnRoundStarted(10.0);
     t.OnPaused(11.0);
-    t.OnBallHit(hit, 12.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(hit, 12.0), nullptr);
     t.OnUnpaused(16.0);
     t.OnPaused(16.5);
     t.OnUnpaused(18.5);
-    t.OnBallHit(hit, 19.0);
-    ASSERT_TRUE(t.LatestKickoffFirstTouchSeconds());
-    EXPECT_FLOAT_EQ(*t.LatestKickoffFirstTouchSeconds(), 2.0f);
+    const auto* kickoff = t.OnBallHit(hit, 19.0);
+    ASSERT_NE(kickoff, nullptr);
+    ASSERT_TRUE(kickoff->firstTouchSeconds);
+    EXPECT_FLOAT_EQ(*kickoff->firstTouchSeconds, 2.0f);
 }
 
 TEST(MatchAnalyticsTest, KickoffFirstTouchIsCancelledByGoalAndMatchEnd) {
@@ -365,20 +356,17 @@ TEST(MatchAnalyticsTest, KickoffFirstTouchIsCancelledByGoalAndMatchEnd) {
     const auto hit = Hit("Me", 0, 1, 0, 0, 93, 50);
     t.OnRoundStarted(1.0);
     t.OnGoalScored(Goal("Me", 0, 1));
-    t.OnBallHit(hit, 2.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(hit, 2.0), nullptr);
     t.OnRoundStarted(3.0);
     t.OnMatchEnded();
-    t.OnBallHit(hit, 4.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(hit, 4.0), nullptr);
     const auto a = t.Snapshot();
     ASSERT_EQ(a.kickoffs.size(), 2u);
     EXPECT_FALSE(a.kickoffs[0].firstTouchSeconds);
     EXPECT_FALSE(a.kickoffs[1].firstTouchSeconds);
     t.OnRoundStarted(5.0);
     t.OnCountdownBegin();
-    t.OnBallHit(hit, 6.0);
-    EXPECT_FALSE(t.LatestKickoffFirstTouchSeconds());
+    EXPECT_EQ(t.OnBallHit(hit, 6.0), nullptr);
     const auto afterCountdown = t.Snapshot();
     ASSERT_EQ(afterCountdown.kickoffs.size(), 3u);
     EXPECT_FALSE(afterCountdown.kickoffs[2].firstTouchSeconds);

@@ -54,6 +54,14 @@ void MatchState::RefreshInactiveMatchGuids() {
     inactiveSessionMatchGuids = std::move(guids);
 }
 
+void MatchState::RecordKickoffTouch(const KickoffRecord& kickoff) {
+    if (!kickoff.firstTouchSeconds) return;
+    auto& fastest = !myPrimaryId.empty() && kickoff.firstTouchId == myPrimaryId
+                        ? currentMatch.kickoffFirstTouchSecondsSelf
+                        : currentMatch.kickoffFirstTouchSecondsOthers;
+    if (!fastest || *kickoff.firstTouchSeconds < *fastest) fastest = kickoff.firstTouchSeconds;
+}
+
 void MatchState::SelectLocalIdentity(const std::string& primaryId) {
     const auto local = roster.find(primaryId);
     const bool known = !primaryId.empty() && local != roster.end();
@@ -85,10 +93,14 @@ void MatchState::SelectLocalIdentity(const std::string& primaryId) {
         currentMatch.maxGoalSpeedSelf = known ? local->second.maxGoalSpeed : 0;
         currentMatch.fastestGoalTimeSelf = known ? local->second.fastestGoalTime : 0;
         currentMatch.maxBallSpeedSelf = currentMatch.maxImpactForceSelf = 0.0f;
+        myPrimaryId = primaryId;
+        currentMatch.kickoffFirstTouchSecondsSelf.reset();
+        currentMatch.kickoffFirstTouchSecondsOthers.reset();
+        for (const auto& kickoff : analytics.Kickoffs())
+            RecordKickoffTouch(kickoff);
         currentMatch.demoedSelf = currentMatch.crossbarsSelf = currentMatch.ownGoalsSelf = currentMatch.boostPickedUpSelf = 0;
     }
     mmrOwnerPrimaryId = primaryId;
-    myPrimaryId = primaryId;
     myTeam = known ? local->second.team : -1;
     SyncSessionMmrChange();
 }

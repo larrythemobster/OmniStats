@@ -168,7 +168,7 @@ namespace {
         match.currentMatch.shotsSelf = 4;
         match.currentMatch.demosSelf = 2;
         match.currentMatch.demoedSelf = 1;
-        match.currentMatch.kickoffFirstTouchSeconds = 1.95f;
+        match.currentMatch.kickoffFirstTouchSecondsOthers = 1.95f;
         match.sessionTotals.wins = 5;
         match.sessionTotals.losses = 2;
         match.sessionTotals.goals = 12;

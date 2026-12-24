@@ -739,7 +739,9 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
     ASSERT_NE(value, nullptr);
     EXPECT_FALSE(value->IsVisible(true));
     EXPECT_EQ(value->GetInnerRML(), "–");
-    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.95f; });
+    auto* self = value->GetParentNode()->QuerySelector(".match-stat-self");
+    ASSERT_NE(self, nullptr);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSecondsOthers = 1.95f; });
     controller.Update(Config::Read(), false);
     controller.Render();
     EXPECT_EQ(valueElement(), value);
@@ -751,17 +753,25 @@ TEST_F(RmlUiControllerStateTest, FastestKickoffLiveValueImprovesAndResetsForNewM
     for (auto* row : rows)
         if (row->IsVisible(true)) visible.push_back(DirectText(row->QuerySelector(".metric-label")));
     EXPECT_EQ(visible, (std::vector<std::string>{"Match highlights", "Quickest kickoff touch"}));
-    CaptureKickoffView(warp, controller, "kickoff-live.png");
-    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSeconds = 1.2f; });
+    EXPECT_EQ(self->GetInnerRML(), "–");
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSecondsSelf = 1.2f; });
     controller.Update(Config::Read(), false);
     controller.Render();
-    EXPECT_EQ(value->GetInnerRML(), "1.20 s");
+    EXPECT_EQ(self->GetInnerRML(), "1.20 s");
+    EXPECT_EQ(value->GetInnerRML(), "1.95 s");
+    CaptureKickoffView(warp, controller, "kickoff-live.png");
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.currentMatch.kickoffFirstTouchSecondsOthers = 1.1f; });
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    EXPECT_EQ(value->GetInnerRML(), "1.10 s");
+    EXPECT_EQ(self->GetInnerRML(), "1.20 s");
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) { ms.ResetMatch("Stadium_P"); });
     controller.Update(Config::Read(), false);
     controller.Render();
     value = valueElement();
     ASSERT_NE(value, nullptr);
     EXPECT_EQ(value->GetInnerRML(), "–");
+    EXPECT_EQ(value->GetParentNode()->QuerySelector(".match-stat-self")->GetInnerRML(), "–");
 }
 
 TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMissingData) {
@@ -833,7 +843,7 @@ TEST_F(RmlUiControllerStateTest, LiveStatsDistinguishPlayerAndLobbyValuesFromMis
     const float height = stats->GetOffsetHeight();
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.spectating = true;
-        ms.currentMatch.kickoffFirstTouchSeconds = 1.95f;
+        ms.currentMatch.kickoffFirstTouchSecondsOthers = 1.95f;
         ms.currentMatch.maxGoalSpeed = 120.0f;
     });
     controller.Update(config, false);

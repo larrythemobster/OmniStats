@@ -98,6 +98,7 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     std::optional<GraphRating> PublishedGraphRating(const std::string& account, const std::string& playlist,
                                                     std::string_view guid) const;
     void ProjectSessionGraph();
+    void RecordKickoffTouch(const KickoffRecord& kickoff);
     void SelectLocalIdentity(const std::string& primaryId);
     void ClearLocalHistory();
     MatchSessionState& SessionFor(const std::string& account);
