@@ -1,3 +1,3 @@
 2.6.4
 fix: Rank Progress | The card keeps your playlist during goal replays and after the match, and stays visible while the next match loads.
-fix: Quickest kickoff touch | Live Match Stats compares your best time with the rest of the lobby and credits both players if they touch the ball at the same time.
+fix: Fastest kickoff | Live Match Stats compares your best time with the rest of the lobby and credits both players if they touch the ball at the same time.
