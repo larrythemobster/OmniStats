@@ -350,7 +350,7 @@
                             <div class="reward-row" data-if="season_reward_available">
                                 <div class="reward-tier season-badge">{{season_reward_next}}</div>
                                 <div class="reward-track"><div class="reward-fill season-progress" data-style-width="season_reward_width"></div></div>
-                                <div class="reward-count">{{season_reward_wins}}</div>
+                                <div class="reward-count mono">{{season_reward_wins}}</div>
                                 <div class="label" style="width:170dp;text-align:right">{{season_reward_earned}} <span class="badge win season-badge" data-if="season_reward_earned_available">Earned</span></div>
                             </div>
 
@@ -372,8 +372,8 @@
                             <div class="past-row item" data-for="prev : season_previous" data-action="season-select" data-attr-data-season="prev.season">
                                 <div class="past-name">{{prev.name}}</div>
                                 <div class="past-dates">{{prev.dates}}</div>
-                                <div class="past-cell">{{prev.games}}</div>
-                                <div class="past-cell">{{prev.rate}}</div>
+                                <div class="past-cell mono">{{prev.games}}</div>
+                                <div class="past-cell mono">{{prev.rate}}</div>
                                 <div class="past-peak"><span data-if="prev.peak_rank != ''" data-attr-data-rank-color="prev.peak_color">{{prev.peak_rank}}</span>{{prev.peak_mmr}}</div>
                             </div>
                         </div>

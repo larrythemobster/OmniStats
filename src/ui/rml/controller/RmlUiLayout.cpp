@@ -116,10 +116,10 @@ namespace {
     constexpr auto kStreaksStatsRml =
         R"(<div class='label' data-if="streaks_stats.current == ''">No streak history available.</div>)"
         R"(<div class='metric-list glance-metrics' data-if="streaks_stats.current != ''"><div class='metric-row'><div class='metric-label'>Current streak</div>)"
-        R"(<div class='metric-value' data-class-win='streaks_stats.current_tone == 1' data-class-loss='streaks_stats.current_tone == -1'>{{streaks_stats.current}}</div></div>)"
-        R"(<div class='metric-row'><div class='metric-label'>Longest win</div><div class='metric-value'>{{streaks_stats.longest_win}}</div></div>)"
+        R"(<div class='metric-value mono' data-class-win='streaks_stats.current_tone == 1' data-class-loss='streaks_stats.current_tone == -1'>{{streaks_stats.current}}</div></div>)"
+        R"(<div class='metric-row'><div class='metric-label'>Longest win</div><div class='metric-value mono'>{{streaks_stats.longest_win}}</div></div>)"
         R"(<div data-if='streaks_stats.show_longest_loss' data-class-metric-row='streaks_stats.show_longest_loss'>)"
-        R"(<div class='metric-label'>Longest loss</div><div class='metric-value' data-class-loss='streaks_stats.longest_loss > 0'>{{streaks_stats.longest_loss}}</div></div></div>)";
+        R"(<div class='metric-label'>Longest loss</div><div class='metric-value mono' data-class-loss='streaks_stats.longest_loss > 0'>{{streaks_stats.longest_loss}}</div></div></div>)";
 }
 
 std::string RmlUiController::RenderDashboardControls(DashboardLayout::WidgetId id) const {

@@ -2517,7 +2517,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .pitch-dot:hover .pitch-tooltip, .pitch-goal-event:hover .pitch-goal-tooltip { display: block; }
 .pitch-goal-tooltip { left: 100%; top: 68dp; bottom: auto; width: 320dp; max-width: 320dp; margin-left: 24dp; margin-bottom: 0; background-color: #090909; }
 .pitch-tooltip-title { display: block; font-size: 13dp; font-weight: 700; margin-bottom: 3dp; overflow-wrap: break-word; }
-.pitch-tooltip-stat { display: block; font-family: "JetBrains Mono"; font-size: 13dp; margin: 8dp 0 4dp; }
+.pitch-tooltip-stat { display: block; font-size: 13dp; margin: 8dp 0 4dp; }
 .pitch-tooltip-note { margin-top: 6dp; }
 .pitch-side-panel { flex-grow: 1; flex-basis: 200dp; min-width: 180dp; max-width: 320dp; padding: 4dp 0; }
 .pitch-summary { display: block; }
@@ -3051,7 +3051,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .reward-tier { display: block; width: 120dp; font-weight: 700; color: #eef1f5; font-size: 13dp; }
 .reward-track { flex-grow: 1; height: 6dp; border-radius: 3dp; background-color: #eef1f51a; overflow: hidden; }
 .reward-fill { display: block; height: 100%; background-color: #4a96ff; }
-.reward-count { display: block; width: 70dp; text-align: right; font-family: "JetBrains Mono"; color: #eef1f5; font-size: 13dp; }
+.reward-count { display: block; width: 70dp; text-align: right; color: #eef1f5; font-size: 13dp; }
 .past-row { display: flex; flex-direction: row; align-items: center; min-height: 28dp; border-top: 1dp #eef1f50f; font-size: 12dp; color: #eef1f5; }
 .past-row.header { color: #a6b3bf; font-size: 11dp; font-weight: 700; border-top: 0; }
 .past-row.item { cursor: pointer; }
@@ -3059,7 +3059,6 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .past-name { width: 92dp; font-weight: 700; }
 .past-dates { flex-grow: 1; color: #a6b3bf; }
 .past-cell { width: 70dp; text-align: right; }
-.past-row.item .past-cell { font-family: "JetBrains Mono"; }
 .past-peak { width: 180dp; text-align: right; white-space: nowrap; }
 
 .card.appearance-preview { display: flex; flex-wrap: wrap; gap: 24dp; padding: 16dp; border-radius: 8dp; pointer-events: none; }

@@ -612,7 +612,7 @@
                                         <div data-attr-class="d.tooltip_class">
                                             <div class="pitch-tooltip-title">{{d.player}}</div>
                                             <div class="label">Touch / {{d.timing}}</div>
-                                            <div class="pitch-tooltip-stat">{{d.speed}}</div>
+                                            <div class="pitch-tooltip-stat mono">{{d.speed}}</div>
                                             <div class="label">{{d.position}}</div>
                                         </div>
                                     </div>
@@ -625,7 +625,7 @@
                                         <div class="tooltip-bubble pitch-tooltip pitch-goal-tooltip">
                                             <div class="pitch-tooltip-title">{{g.scorer}}</div>
                                             <div class="label">Goal / {{g.timing}}</div>
-                                            <div class="pitch-tooltip-stat">{{g.speed}}</div>
+                                            <div class="pitch-tooltip-stat mono">{{g.speed}}</div>
                                             <div class="value">{{g.score}}</div>
                                             <div class="label" data-if="g.assist != ''">{{g.assist}}</div>
                                             <div class="label pitch-tooltip-note" data-if="g.path_points == ''">Scoring touch not recorded</div>
