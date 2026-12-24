@@ -1535,7 +1535,8 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-widget .glance-columns > .match-group { flex: 2 1 12.8em; min-width: 0; }
 .dashboard-widget .glance-columns > .highlights { flex: 3 1 18em; }
 .dashboard-widget .match-group .match-stat-value { flex: 0 0 23%; min-width: 0; max-width: none; font-size: 12dp; }
-.dashboard-widget .highlights .match-stat-value { flex-basis: 20%; }
+.dashboard-widget .highlights .match-stat-value { flex-basis: 20%; min-width: 4.6em; }
+.dashboard-widget .highlights .match-stat-value:last-child { min-width: 5.1em; }
 .dashboard-widget .glance-metrics > .metric-row {
     flex: 0 0 33.33%;
     min-width: 10em;
@@ -3147,6 +3148,7 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .weekly-playlist { width: 96dp; overflow-wrap: break-word; }
 .weekly-period { flex: 1; min-width: 0; }
 .weekly-period .label { margin-top: 4dp; }
+.weekly-note { margin-bottom: 14dp; }
 .weekly-delta { width: 112dp; text-align: right; }
 .pro-summary { padding: 14dp 0; border-top: 1dp #eef1f51f; }
 .pro-summary .row { gap: 12dp; }
