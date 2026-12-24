@@ -371,7 +371,6 @@ class RmlLiveModel {
     struct PreviousGamesViewModel {
         Rml::String heading = "Previous Games";
         Rml::String empty_text;
-        int limit = 0;
         std::vector<PreviousGameCard> cards;
         bool operator==(const PreviousGamesViewModel&) const = default;
     };

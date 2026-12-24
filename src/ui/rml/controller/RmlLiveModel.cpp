@@ -440,7 +440,6 @@ bool RmlLiveModel::BindHistoryWidgets(Rml::DataModelConstructor& constructor) {
     if (!previous ||
         !previous.RegisterMember("heading", &PreviousGamesViewModel::heading) ||
         !previous.RegisterMember("empty_text", &PreviousGamesViewModel::empty_text) ||
-        !previous.RegisterMember("limit", &PreviousGamesViewModel::limit) ||
         !previous.RegisterMember("cards", &PreviousGamesViewModel::cards) ||
         !constructor.Bind("previous_games", &m_previousGames)) return false;
 

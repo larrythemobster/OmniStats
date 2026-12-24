@@ -98,7 +98,7 @@ namespace {
         R"(<div class='label rank-progress-note' data-if="rank_progress.note != ''">{{rank_progress.note}}</div></div>)";
 
     constexpr auto kPreviousGamesControlsRml =
-        R"(<div class='label' data-if='previous_games.cards.size != 0'>last {{previous_games.limit}} games</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button>)";
+        R"(<div class='label' data-if='previous_games.cards.size != 0'>{{previous_games.cards.size == 1 ? 'last game' : 'last ' + previous_games.cards.size + ' games'}}</div><button class='ghost compact previous-games-view-all' data-action='history-open'>View all</button>)";
 
     constexpr auto kPreviousGamesBodyRml =
         R"(<div class='muted label' data-if="previous_games.empty_text != ''">{{previous_games.empty_text}}</div>)"

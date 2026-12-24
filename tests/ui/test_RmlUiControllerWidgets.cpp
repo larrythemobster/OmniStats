@@ -221,6 +221,7 @@ TEST_F(RmlUiControllerStateTest, RecentCardsUseMatchOwnedDeltas) {
     Rml::ElementList ratings;
     widget->QuerySelectorAll(ratings, ".match-data .match-mmr");
     ASSERT_EQ(ratings.size(), 7u);
+    EXPECT_EQ(DirectText(widget->GetParentNode()->QuerySelector(".dashboard-widget-title .label")), "last 7 games");
     EXPECT_EQ(DirectText(ratings[0]), "1230 (+10)");
     EXPECT_EQ(DirectText(ratings[1]), "~1239 (+9)");
     EXPECT_EQ(DirectText(ratings[2]), "1300");
@@ -284,7 +285,7 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesShowsNewSavedMatchWithoutReplacing
     context->Update();
     ASSERT_EQ(widget(), before);
     ASSERT_EQ(title(), header);
-    EXPECT_EQ(DirectText(header->QuerySelector(".label")), "last 20 games");
+    EXPECT_EQ(DirectText(header->QuerySelector(".label")), "last game");
 }
 
 TEST_F(RmlUiControllerStateTest, PreviousGamesFillsTheDashboardColumn) {

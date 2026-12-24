@@ -14,7 +14,6 @@ bool RmlLiveModel::RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int c
     m_lastPreviousGamesInput = input;
 
     PreviousGamesViewModel next;
-    next.limit = limit;
     if (!snapshot.recentSavedMatchesLoaded) {
         next.empty_text = "Loading saved match history...";
     } else if (snapshot.recentSavedMatches.empty()) {
