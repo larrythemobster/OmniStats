@@ -295,7 +295,7 @@ namespace Playstyle {
             for (const auto& ko : a.kickoffs) {
                 if (ko.firstTouchId.empty()) continue;
                 ++known;
-                won += ko.firstTouchId == localPlayer->primaryId;
+                won += ko.HasFirstTouchBy(localPlayer->primaryId);
             }
             if (known) {
                 s.hasFirstTouch = true;

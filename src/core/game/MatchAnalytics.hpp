@@ -139,6 +139,15 @@ struct KickoffRecord {
     int possessionTeam = -1;
     // Team that scored within ten seconds of play after kickoff, if any.
     int goalTeam = -1;
+
+    struct Toucher {
+        std::string id;
+        int team;
+    };
+    std::vector<Toucher> additionalFirstTouches;
+
+    bool HasFirstTouchBy(const std::string& id) const;
+    bool HasFirstTouchForTeam(int team) const;
 };
 
 struct KickoffStats {

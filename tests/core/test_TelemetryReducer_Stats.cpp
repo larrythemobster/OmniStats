@@ -1084,6 +1084,59 @@ TEST(TelemetryReducerStats, KickoffFirstHitKeepsMatchMinimumAcrossCountdowns) {
     EXPECT_FALSE(stats.kickoffFirstTouchSecondsOthers);
 }
 
+TEST(TelemetryReducerStats, SharedKickoffCreditsBothPlayersInEitherOrder) {
+    Storage::InitializeEnvironment();
+    for (bool localFirst : {false, true}) {
+        SCOPED_TRACE(localFirst);
+        auto state = std::make_shared<SessionState>();
+        TelemetryReducer reducer(state);
+        auto now = std::chrono::steady_clock::time_point{std::chrono::seconds(6000)};
+        reducer.SetClockForTests([&]() { return now; });
+        StartTimedMatch(reducer, *state, "shared");
+        SendClock(reducer, 300.0f, false);
+        auto hitters = nlohmann::json::array({{{"Name", "Me"}, {"Shortcut", 1}, {"TeamNum", 0}},
+                                              {{"Name", "Opp"}, {"Shortcut", 5}, {"TeamNum", 1}}});
+        if (!localFirst) std::swap(hitters[0], hitters[1]);
+        now += std::chrono::milliseconds(2540);
+        reducer.Reduce(std::string(Constants::EVT_BALL_HIT), {{"MatchGuid", "shared"}, {"Players", hitters}});
+        const auto& stats = state->game.currentMatch;
+        EXPECT_EQ(stats.kickoffFirstTouchSecondsSelf, 2.54f);
+        EXPECT_EQ(stats.kickoffFirstTouchSecondsOthers, 2.54f);
+        state->game.SelectLocalIdentity("Epic|2");
+        EXPECT_EQ(stats.kickoffFirstTouchSecondsSelf, 2.54f);
+        EXPECT_EQ(stats.kickoffFirstTouchSecondsOthers, 2.54f);
+
+        now += std::chrono::milliseconds(16);
+        reducer.Reduce(std::string(Constants::EVT_BALL_HIT), {{"MatchGuid", "shared"}, {"Players", hitters}});
+        const auto saved = MatchAnalyticsFromJson(MatchAnalyticsToJson(state->game.analytics.Snapshot()));
+        ASSERT_TRUE(saved);
+        ASSERT_EQ(saved->kickoffs.size(), 1u);
+        EXPECT_EQ(saved->kickoffs.front().firstTouchSeconds, 2.54f);
+        for (const auto* id : {"Steam|1", "Epic|2"}) {
+            ASSERT_NE(saved->FindPlayer(id), nullptr);
+            EXPECT_EQ(saved->FindPlayer(id)->firstTouches, 1);
+            EXPECT_TRUE(saved->kickoffs.front().HasFirstTouchBy(id));
+        }
+        for (int team : {0, 1}) {
+            const auto counts = saved->KickoffsFor(team);
+            EXPECT_EQ(counts.firstTouches, 1);
+            EXPECT_EQ(counts.firstTouchesWon, 1);
+        }
+    }
+}
+
+TEST(TelemetryReducerStats, RepeatedLocalHitterIsNotALobbyFirstTouch) {
+    MatchState state;
+    state.myPrimaryId = "Steam|1";
+    state.analytics.OnRoundStarted(10.0);
+    const auto* kickoff = state.analytics.OnBallHit({.hitters = {{.primaryId = "Steam|1"}, {.primaryId = "Steam|1"}}}, 11.5);
+    ASSERT_NE(kickoff, nullptr);
+    state.RecordKickoffTouch(*kickoff);
+    EXPECT_EQ(state.currentMatch.kickoffFirstTouchSecondsSelf, 1.5f);
+    EXPECT_FALSE(state.currentMatch.kickoffFirstTouchSecondsOthers);
+    EXPECT_EQ(state.analytics.Snapshot().FindPlayer("Steam|1")->firstTouches, 1);
+}
+
 TEST(TelemetryReducerStats, KickoffTimesFollowTheIdentifiedPlayer) {
     MatchState state;
     state.analytics.OnRoundStarted(1.0);

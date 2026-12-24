@@ -216,6 +216,15 @@ const KickoffRecord* MatchAnalyticsTracker::OnBallHit(const TelemetryEvents::Bal
         const int team = h.team != -1 ? h.team : p.team;
         if (p.team == -1) p.team = team;
         if (team == 0 || team == 1) m_possessionTeam = team;
+        if (kickoff && !kickoff->HasFirstTouchBy(id)) {
+            ++p.firstTouches;
+            if (kickoff->firstTouchId.empty()) {
+                kickoff->firstTouchId = id;
+                kickoff->firstTouchTeam = team;
+            } else {
+                kickoff->additionalFirstTouches.push_back({id, team});
+            }
+        }
         // BallHit fires on every physics frame a car stays in contact with the ball; the game's Touches
         // stat counts one per contact. Frames of one contact arrive back to back, so each hit chains to
         // the previous one when it arrives within kTouchMergeSeconds.
@@ -244,13 +253,6 @@ const KickoffRecord* MatchAnalyticsTracker::OnBallHit(const TelemetryEvents::Bal
             }
             if (m_data.hits.size() < MatchAnalytics::kMaxHits)
                 m_data.hits.push_back({m_data.playSeconds, id, team, *location, speed});
-        }
-        if (kickoff) {
-            ++p.firstTouches;
-            if (kickoff->firstTouchId.empty()) {
-                kickoff->firstTouchId = id;
-                kickoff->firstTouchTeam = team;
-            }
         }
     }
     m_data.maxBallSpeed = std::max(m_data.maxBallSpeed, speed);

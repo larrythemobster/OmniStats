@@ -1280,10 +1280,11 @@ void HistoryView::RebuildDetail() {
             int ourFirstHitCount = 0, theirFirstHitCount = 0;
             for (const auto& k : a.kickoffs) {
                 if (!k.firstTouchSeconds) continue;
-                if (k.firstTouchTeam == ourTeam) {
+                if (k.HasFirstTouchForTeam(ourTeam)) {
                     ourFirstHitSum += *k.firstTouchSeconds;
                     ++ourFirstHitCount;
-                } else if (k.firstTouchTeam == theirTeam) {
+                }
+                if (k.HasFirstTouchForTeam(theirTeam)) {
                     theirFirstHitSum += *k.firstTouchSeconds;
                     ++theirFirstHitCount;
                 }

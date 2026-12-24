@@ -909,6 +909,17 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     EXPECT_EQ(theirValue->GetInnerRML(), "2.50 s");
     EXPECT_FALSE(ourValue->IsClassSet("loss"));
     EXPECT_FALSE(theirValue->IsClassSet("win"));
+
+    theirs.firstTouchId = "opponent";
+    theirs.additionalFirstTouches.push_back({"local", 1});
+    detail.analytics->kickoffs = {theirs};
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
+    controller.Render();
+    row = compareRow();
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->QuerySelector(".history-cmp-our")->GetInnerRML(), "2.50 s");
+    EXPECT_EQ(row->QuerySelector(".history-cmp-their")->GetInnerRML(), "2.50 s");
+    CaptureKickoffView(warp, controller, "kickoff-shared.png");
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryTeamStatsDoNotTreatMissingShotsAsZero) {

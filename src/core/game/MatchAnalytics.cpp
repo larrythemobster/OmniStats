@@ -125,14 +125,21 @@ float MatchAnalytics::AverageBallSpeed() const {
     return playSeconds > 0.0f ? ballSpeedIntegral / playSeconds : 0.0f;
 }
 
+bool KickoffRecord::HasFirstTouchBy(const std::string& id) const {
+    return !id.empty() && (firstTouchId == id || std::ranges::find(additionalFirstTouches, id, &Toucher::id) != additionalFirstTouches.end());
+}
+
+bool KickoffRecord::HasFirstTouchForTeam(int team) const {
+    return firstTouchTeam == team || std::ranges::find(additionalFirstTouches, team, &Toucher::team) != additionalFirstTouches.end();
+}
+
 KickoffStats MatchAnalytics::KickoffsFor(int team) const {
     KickoffStats stats;
     if (team != 0 && team != 1) return stats;
     for (const auto& k : kickoffs) {
-        if (k.firstTouchTeam == 0 || k.firstTouchTeam == 1) {
-            ++stats.firstTouches;
-            stats.firstTouchesWon += k.firstTouchTeam == team;
-        }
+        const bool touched = k.HasFirstTouchForTeam(team);
+        if (touched || k.HasFirstTouchForTeam(1 - team)) ++stats.firstTouches;
+        stats.firstTouchesWon += touched;
         if (k.possessionTeam == 0 || k.possessionTeam == 1) {
             ++stats.possessions;
             stats.possessionsWon += k.possessionTeam == team;
@@ -310,6 +317,8 @@ nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
                           {"possessionTeam", k.possessionTeam},
                           {"goalTeam", k.goalTeam}};
         if (k.firstTouchSeconds) kj["firstTouchSeconds"] = std::round(*k.firstTouchSeconds * 100.0f) / 100.0f;
+        for (const auto& touch : k.additionalFirstTouches)
+            kj["additionalFirstTouches"].push_back({touch.id, touch.team});
         kickoffs.push_back(std::move(kj));
     }
 
@@ -457,6 +466,13 @@ std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& j) {
             Read(kj, "t", k.playSeconds);
             Read(kj, "firstTouchId", k.firstTouchId);
             Read(kj, "firstTouchTeam", k.firstTouchTeam);
+            if (const auto* touches = Child(kj, "additionalFirstTouches"); touches && touches->is_array()) {
+                for (const auto& touch : *touches) {
+                    if (!touch.is_array() || touch.size() != 2 || !touch[0].is_string() || !touch[1].is_number_integer()) continue;
+                    const auto& id = touch[0].get_ref<const std::string&>();
+                    if (!id.empty() && !k.HasFirstTouchBy(id)) k.additionalFirstTouches.push_back({id, touch[1].get<int>()});
+                }
+            }
             ReadOpt(kj, "firstTouchSeconds", k.firstTouchSeconds);
             Read(kj, "possessionTeam", k.possessionTeam);
             Read(kj, "goalTeam", k.goalTeam);

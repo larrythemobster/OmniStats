@@ -207,6 +207,18 @@ TEST(PlaystyleInsightsTest, MissingReadingsCannotBecomeZeroesOrQualifyAWinSplit)
     EXPECT_EQ(std::ranges::find(report.topSplits, "possession", &Playstyle::WinSplit::metricKey), report.topSplits.end());
 }
 
+TEST(PlaystyleInsightsTest, SharedFirstTouchCountsWhenLocalPlayerIsListedSecond) {
+    auto match = CreateMatchSample(true, 400, 20, 60, 30);
+    auto& kickoffs = match.analytics->kickoffs;
+    kickoffs[0].firstTouchId = "opponent";
+    kickoffs[0].additionalFirstTouches.push_back({"local_player", 0});
+    kickoffs[1].firstTouchId = "opponent";
+    const auto report = Playstyle::ComputePlaystyle({match}, "local_player");
+    const auto touch = std::ranges::find(report.metrics, "first_touch", &Playstyle::MetricSummary::key);
+    ASSERT_NE(touch, report.metrics.end());
+    EXPECT_EQ(touch->formattedValue, "50%");
+}
+
 TEST(PlaystyleInsightsTest, KickoffGoalAveragesRequireAnObservedKickoffAndKnownTeam) {
     auto scored = CreateMatchSample(true, 400, 20, 60, 30);
     scored.analytics->kickoffs[0].goalTeam = 0;

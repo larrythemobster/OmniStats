@@ -56,10 +56,12 @@ void MatchState::RefreshInactiveMatchGuids() {
 
 void MatchState::RecordKickoffTouch(const KickoffRecord& kickoff) {
     if (!kickoff.firstTouchSeconds) return;
-    auto& fastest = !myPrimaryId.empty() && kickoff.firstTouchId == myPrimaryId
-                        ? currentMatch.kickoffFirstTouchSecondsSelf
-                        : currentMatch.kickoffFirstTouchSecondsOthers;
-    if (!fastest || *kickoff.firstTouchSeconds < *fastest) fastest = kickoff.firstTouchSeconds;
+    const auto record = [&](std::optional<float>& fastest) {
+        if (!fastest || *kickoff.firstTouchSeconds < *fastest) fastest = kickoff.firstTouchSeconds;
+    };
+    const bool self = kickoff.HasFirstTouchBy(myPrimaryId);
+    if (self) record(currentMatch.kickoffFirstTouchSecondsSelf);
+    if (!self || !kickoff.additionalFirstTouches.empty()) record(currentMatch.kickoffFirstTouchSecondsOthers);
 }
 
 void MatchState::SelectLocalIdentity(const std::string& primaryId) {
