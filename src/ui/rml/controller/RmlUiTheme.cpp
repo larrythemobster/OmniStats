@@ -580,9 +580,9 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".tab-button:hover, .tab-button.active", "color", text);
     rule(".tab-button.active", "border-bottom-color", accentBright);
     rule(".tab-ink", "background-color", accentBright);
-    rule(".tab-button.pill", "border-color", line);
-    rule(".tab-button.pill.active", "border-color", accentBright);
-    rule(".tab-button.pill.active", "background-color", accentDark);
+    rule(".tab-button.pill, .profile-playlist", "border-color", line);
+    rule(".tab-button.pill.active, button.profile-playlist.active", "border-color", accentBright);
+    rule(".tab-button.pill.active, button.profile-playlist.active", "background-color", accentDark);
     rule(".recap-card", "background-color", scaledColor(m_config.themeBg, 1.0f, 1.0f));
     rule(".recap-card", "border-color", line);
     const auto plotBg = config.themeBg;
@@ -593,6 +593,7 @@ void RmlUiController::UpdateThemeProperties() {
         return CssColor(AccentOn(MixThemeColor(color, Themes::ReadableText(plotBg), tint), plotBg));
     };
     const auto chartLine = chartColor(config.themeGraphLine, 1.25f, 0.32f);
+    m_chartLineColor = chartLine;
     const auto chartWin = chartColor(config.themeWin, 1.f, 0.13f);
     const auto chartLoss = chartColor(config.themeLoss, 1.f, 0.13f);
     rule(".review-axis", "background-color", line);

@@ -129,8 +129,10 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             }
             if (config.show_account_wins_overlay && p->totalWins >= 0) row.wins = std::to_string(p->totalWins) + " wins";
 
-            row.tracker_url = TrackerUrlForPlayer(p->primaryId, p->name);
-            if (!row.tracker_url.empty()) row.tracker_action = "open-player-tracker";
+            if (CanOpenPlayerProfile(p->primaryId, p->name)) {
+                row.profile_id = SanitizeRmlText(p->primaryId);
+                row.profile_action = "player-profile-open";
+            }
             if (const auto pos = p->primaryId.find('|'); pos != std::string::npos && pos > 0) {
                 const auto platform = p->primaryId.substr(0, pos);
                 const auto kind = PlatformKindFor(platform);

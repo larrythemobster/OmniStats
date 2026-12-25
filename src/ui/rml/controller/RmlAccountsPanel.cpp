@@ -56,6 +56,7 @@ void RmlUiController::RefreshAccounts(bool force) {
 
     auto snapshot = m_accountsService->GetSnapshot();
     auto candidates = m_accountsService->ImportCandidates();
+    m_accounts.model.SetRomanNumerals(m_config.use_roman_numerals);
     m_accounts.model.UpdateSnapshot(snapshot, canonicalActive, candidates.size());
     m_accountsService->RequestHistory(m_accounts.model.HistoryAccountIds(),
                                       m_accounts.model.HistoryPlaylist(), m_accounts.model.HistoryWindow());

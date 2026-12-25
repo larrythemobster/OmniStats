@@ -811,10 +811,15 @@ TEST(AccountsViewHistory, BuildsDistinctAccountSeriesAndSeparatesUnobservedGaps)
     EXPECT_EQ(view.HistoryPlots()[0].label, "Main");
     EXPECT_EQ(view.HistoryPlots()[0].change, "+70");
     EXPECT_EQ(view.HistoryPlots()[0].high, "1270");
-    ASSERT_EQ(view.HistoryPlots()[0].segments.size(), 1u); // 23-day gap is not connected
     EXPECT_EQ(view.HistoryPlots()[1].label, "Alt");
     EXPECT_TRUE(view.HistoryPlots()[1].has_points);
-    EXPECT_TRUE(view.HistoryPlots()[1].segments.empty()); // one actual sample is a dot, not a fake line
+    const auto& lines = view.Chart().lines;
+    const auto count = [&](const std::string& color, const char* style) {
+        return std::count_if(lines.begin(), lines.end(), [&](const auto& line) { return line.color == color && line.css_class == style; });
+    };
+    // The 23-day gap and the 11 days since the last reading are faded, not drawn as if observed.
+    EXPECT_EQ(count(view.HistoryPlots()[0].color, "graph-polyline"), 1);
+    EXPECT_EQ(count(view.HistoryPlots()[0].color, "graph-polyline held"), 2);
     EXPECT_TRUE(view.ToggleHistoryAccount(b));
     ASSERT_EQ(view.HistoryAccountIds().size(), 1u);
     EXPECT_EQ(view.HistoryAccountIds().front(), a);

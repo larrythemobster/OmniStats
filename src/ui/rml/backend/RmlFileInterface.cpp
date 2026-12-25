@@ -35,6 +35,8 @@ std::string RmlFileInterface::ResourceNameForPath(const std::string& rawPath) {
     if (path == "pro_wrapped.rml") return "RML_PRO_WRAPPED";
     if (path == "history.rml") return "RML_HISTORY";
     if (path == "accounts.rml") return "RML_ACCOUNTS";
+    if (path == "player_profile.rml") return "RML_PLAYER_PROFILE";
+    if (path == "rank_chart.rml") return "RML_RANK_CHART";
     if (path == "player_note.rml") return "RML_PLAYER_NOTE";
     return {};
 }

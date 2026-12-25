@@ -1,4 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
+#include "core/accounts/TrackedAccounts.hpp"
 #include "utils/DisplayText.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include <shobjidl.h>
@@ -276,6 +277,10 @@ namespace RmlUiDetail {
 
         return "https://rocketleague.tracker.network/rocket-league/profile/" + trackerPlatform + "/" +
                Format::SimpleUrlEncode(identifier) + "/overview";
+    }
+
+    bool CanOpenPlayerProfile(std::string_view primaryId, std::string_view name) {
+        return TrackedAccounts::FromPrimaryId(primaryId).has_value() || (name != primaryId && !TrackerUrlForPlayer(primaryId, name).empty());
     }
 
     std::string Attribute(Rml::Element* element, const char* name) {

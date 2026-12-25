@@ -192,6 +192,7 @@ bool RmlUiController::HandlePlayerNoteAction(const std::string& action, Rml::Ele
                 const int64_t id = std::stoll(idText);
                 if (id > 0) {
                     HidePlayerNote();
+                    HidePlayerProfile();
                     ShowHistory(id);
                 }
             } catch (const std::exception&) {

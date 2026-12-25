@@ -11,7 +11,7 @@
 
 bool RmlUiController::HasExplicitUi() const {
     return (m_insights.IsVisible() && !m_sessionRecapDismissAtMs) || m_proPanel.IsVisible() ||
-           m_history.IsVisible() || m_accounts.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
+           m_history.IsVisible() || m_accounts.IsVisible() || m_playerProfile.IsVisible() || m_playerNote.IsVisible() || m_onboarding.IsVisible() ||
            (m_state && (m_state->ui.dashboardLayoutEditMode || (m_state->ui.showMenu && !m_accountOfferOpenedMenu)));
 }
 
@@ -74,6 +74,7 @@ void RmlUiController::SnapshotNotes() {
 }
 
 bool RmlUiController::HandleViewAction(const std::string& action, Rml::Element* target) {
+    if (action.starts_with("player-profile-")) return HandlePlayerProfileAction(action, target);
     if (action.starts_with("player-note-") || action.starts_with("player-scout-"))
         return HandlePlayerNoteAction(action, target);
     if (action.starts_with("history-")) return HandleHistoryAction(action, target);

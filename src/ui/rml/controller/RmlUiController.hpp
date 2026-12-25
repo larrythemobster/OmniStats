@@ -47,6 +47,7 @@ class AccountClient;
 #include "ui/rml/views/OnboardingView.hpp"
 #include "ui/rml/views/AccountsView.hpp"
 #include "ui/rml/views/PlayerNoteView.hpp"
+#include "ui/rml/views/PlayerProfileView.hpp"
 #include "ui/rml/views/PollView.hpp"
 #include "ui/rml/backend/RmlSystemInterfaceWin32.hpp"
 #include "ui/rml/controller/RmlRenderSnapshot.hpp"
@@ -388,8 +389,8 @@ class RmlUiController final : public Rml::EventListener {
     // Insights and onboarding documents (RmlUiViews.cpp).
     void LoadViewDocuments();
     void CloseViewDocuments();
-    std::array<ModalDocument*, 6> ModalDocuments() {
-        return {&m_insights, &m_proPanel, &m_onboarding, &m_history, &m_accounts, &m_playerNote};
+    std::array<ModalDocument*, 7> ModalDocuments() {
+        return {&m_insights, &m_proPanel, &m_onboarding, &m_history, &m_accounts, &m_playerProfile, &m_playerNote};
     }
     void ShowProPanel();
     void SelectProPage(const std::string& page, bool opening = false);
@@ -407,6 +408,9 @@ class RmlUiController final : public Rml::EventListener {
     void HideAccounts();
     void RefreshAccounts(bool force);
     void RefreshAccountRow(const std::string& primaryId);
+    void ShowPlayerProfile(const std::string& primaryId, const std::string& name);
+    void HidePlayerProfile();
+    void RefreshPlayerProfile();
     void ShowPlayerNote(const std::string& primaryId, const std::string& name, const std::string& context);
     void HidePlayerNote();
     // Closes immediately, or asks to confirm when the draft has unsaved edits.
@@ -424,6 +428,7 @@ class RmlUiController final : public Rml::EventListener {
     void RefreshOnboarding();
     void CheckAccountLinkPrompt();
     bool HandleViewAction(const std::string& action, Rml::Element* target);
+    bool HandlePlayerProfileAction(const std::string& action, Rml::Element* target);
     bool HandlePlayerNoteAction(const std::string& action, Rml::Element* target);
     bool HandleInsightsAction(const std::string& action, Rml::Element* target);
     bool HandleHistoryAction(const std::string& action, Rml::Element* target);
@@ -465,6 +470,11 @@ class RmlUiController final : public Rml::EventListener {
     ModalView<OnboardingView> m_onboarding{"res://onboarding.rml"};
     ModalView<HistoryView> m_history{"res://history.rml"};
     ModalView<AccountsView> m_accounts{"res://accounts.rml"};
+    ModalView<PlayerProfileView> m_playerProfile{"res://player_profile.rml"};
+    std::string m_chartLineColor;
+    std::shared_ptr<const LiveMatchSnapshot> m_lastProfileRoster;
+    uint64_t m_lastProfileVersion = 0;
+    uint64_t m_lastProfileScout = 0;
     ModalView<PlayerNoteView> m_playerNote{"res://player_note.rml"};
     uint64_t m_nextPlayerNoteRequestId = 0;
     uint64_t m_nextPlayerTagRequestId = 0;

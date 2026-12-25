@@ -180,7 +180,47 @@ TEST_F(RmlUiControllerStateTest, RosterKeepsLegacyPlatformLabelsAndBotsNonClicka
     auto* row = RosterRow(DashboardRoot(controller), "Merlin");
     ASSERT_NE(row, nullptr);
     EXPECT_EQ(DirectText(row->QuerySelector(".player-meta .platform")), "BOT");
-    EXPECT_EQ(row->QuerySelector("[data-action='open-player-tracker']"), nullptr);
+    EXPECT_EQ(row->QuerySelector("[data-action='player-profile-open']"), nullptr);
+}
+
+TEST_F(RmlUiControllerStateTest, ClickingAPlayerOpensTheirRankHistory) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
+        PlayerData player;
+        player.primaryId = "Steam|76561198000000007";
+        player.name = "Zylo";
+        player.team = 0;
+        player.fetched = true;
+        player.playlists["2v2"] = 1108;
+        player.playlistTiers["2v2"] = "Champion I Div III";
+        ms.roster[player.primaryId] = player;
+    });
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+    auto* row = RosterRow(DashboardRoot(controller), "Zylo");
+    ASSERT_NE(row, nullptr);
+    auto* name = row->QuerySelector("[data-action='player-profile-open']");
+    ASSERT_NE(name, nullptr);
+    Click(controller, name);
+    controller.Update(RankWidgetsConfig());
+    RmlContext(controller)->Update();
+
+    ASSERT_TRUE(ProfileVisible(controller));
+    EXPECT_TRUE(controller.WantsInteraction());
+    ASSERT_EQ(ProfileModel(controller).Cards().size(), 1u);
+    EXPECT_EQ(ProfileModel(controller).Cards()[0].mmr, "1108");
+    auto* tracker = ProfileDocument(controller)->QuerySelector("[data-action='open-player-tracker']");
+    ASSERT_NE(tracker, nullptr);
+    EXPECT_EQ(tracker->GetAttribute<Rml::String>("data-url", ""),
+              "https://rocketleague.tracker.network/rocket-league/profile/steam/76561198000000007/overview");
+    EXPECT_NE(ProfileDocument(controller)->QuerySelector(".rank-chart-column"), nullptr);
+
+    EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+    EXPECT_FALSE(ProfileVisible(controller));
 }
 
 TEST_F(RmlUiControllerStateTest, RosterSeparatesUnloadedFirstMeetingAndBothEncounterRecords) {

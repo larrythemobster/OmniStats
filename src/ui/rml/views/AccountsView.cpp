@@ -7,8 +7,6 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
-#include <climits>
-#include <iomanip>
 #include <set>
 #include <sstream>
 
@@ -174,10 +172,6 @@ bool AccountsView::Create(Rml::Context* context) {
         choice.RegisterMember("selected", &AccountHistoryChoice::selected);
     }
     constructor.RegisterArray<std::vector<AccountHistoryChoice>>();
-    if (auto seg = constructor.RegisterStruct<AccountHistorySegment>()) {
-        seg.RegisterMember("points", &AccountHistorySegment::points);
-    }
-    constructor.RegisterArray<std::vector<AccountHistorySegment>>();
     if (auto plot = constructor.RegisterStruct<AccountHistoryPlot>()) {
         plot.RegisterMember("label", &AccountHistoryPlot::label);
         plot.RegisterMember("color", &AccountHistoryPlot::color);
@@ -185,14 +179,13 @@ bool AccountsView::Create(Rml::Context* context) {
         plot.RegisterMember("high", &AccountHistoryPlot::high);
         plot.RegisterMember("change", &AccountHistoryPlot::change);
         plot.RegisterMember("last_seen", &AccountHistoryPlot::last_seen);
-        plot.RegisterMember("sample_count", &AccountHistoryPlot::sample_count);
-        plot.RegisterMember("dot_x", &AccountHistoryPlot::dot_x);
-        plot.RegisterMember("dot_y", &AccountHistoryPlot::dot_y);
+        plot.RegisterMember("icon", &AccountHistoryPlot::icon);
+        plot.RegisterMember("rank", &AccountHistoryPlot::rank);
+        plot.RegisterMember("rank_color", &AccountHistoryPlot::rank_color);
         plot.RegisterMember("has_points", &AccountHistoryPlot::has_points);
         plot.RegisterMember("rising", &AccountHistoryPlot::rising);
         plot.RegisterMember("falling", &AccountHistoryPlot::falling);
         plot.RegisterMember("stale", &AccountHistoryPlot::stale);
-        plot.RegisterMember("segments", &AccountHistoryPlot::segments);
     }
     constructor.RegisterArray<std::vector<AccountHistoryPlot>>();
 
@@ -225,13 +218,8 @@ bool AccountsView::Create(Rml::Context* context) {
     constructor.Bind("history_window", &m_historyWindow);
     constructor.Bind("history_choices", &m_historyChoices);
     constructor.Bind("history_plots", &m_historyPlots);
-    constructor.Bind("history_y_top", &m_historyTopLabel);
-    constructor.Bind("history_y_mid", &m_historyMidLabel);
-    constructor.Bind("history_y_bottom", &m_historyBottomLabel);
-    constructor.Bind("history_start", &m_historyStartLabel);
-    constructor.Bind("history_end", &m_historyEndLabel);
     constructor.Bind("history_status", &m_historyStatus);
-    constructor.Bind("history_has_data", &m_historyHasData);
+    constructor.Bind("chart", &m_chart);
 
     constructor.Bind("detail_open", &m_detailOpen);
     constructor.Bind("detail_primary_id", &m_detailPrimaryId);
@@ -297,13 +285,8 @@ void AccountsView::Reset() {
     m_historyPlaylists.clear();
     m_historyChoices.clear();
     m_historyPlots.clear();
-    m_historyTopLabel.clear();
-    m_historyMidLabel.clear();
-    m_historyBottomLabel.clear();
-    m_historyStartLabel.clear();
-    m_historyEndLabel.clear();
+    m_chart = {};
     m_historyStatus = "Choose accounts to compare observed MMR.";
-    m_historyHasData = false;
 
     m_detailOpen = false;
     m_detailPrimaryId.clear();
@@ -386,9 +369,7 @@ void AccountsView::SetHistoryWindow(const std::string& window) {
 
 void AccountsView::RebuildHistory() {
     BuildHistory();
-    for (const char* field : {"history_playlist", "history_window", "history_choices", "history_plots", "history_y_top",
-                              "history_y_mid", "history_y_bottom", "history_start", "history_end", "history_status",
-                              "history_has_data"})
+    for (const char* field : {"history_playlist", "history_window", "history_choices", "history_plots", "history_status", "chart"})
         Dirty(field);
 }
 
@@ -423,12 +404,7 @@ void AccountsView::BuildHistory() {
     }
 
     m_historyPlots.clear();
-    m_historyHasData = false;
-    m_historyTopLabel.clear();
-    m_historyMidLabel.clear();
-    m_historyBottomLabel.clear();
-    m_historyStartLabel.clear();
-    m_historyEndLabel.clear();
+    m_chart = {};
     if (m_historyAccountIds.empty()) {
         m_historyStatus = "Select an account to plot its MMR.";
         return;
@@ -439,56 +415,13 @@ void AccountsView::BuildHistory() {
         m_historyStatus = "Loading rank history...";
         return;
     }
-    int minMmr = INT_MAX, maxMmr = 0;
-    int64_t minTime = INT64_MAX, maxTime = 0;
-    for (const auto& series : h.series) {
-        for (const auto& obs : series.observations) {
-            minMmr = (std::min)(minMmr, obs.mmr);
-            maxMmr = (std::max)(maxMmr, obs.mmr);
-            minTime = (std::min)(minTime, obs.observedAtUnix);
-            maxTime = (std::max)(maxTime, obs.observedAtUnix);
-        }
-    }
-    if (minMmr == INT_MAX) {
+    if (std::all_of(h.series.begin(), h.series.end(), [](const auto& series) { return series.observations.empty(); })) {
         m_historyStatus = "No rank readings in this period. Refresh an account to start tracking it.";
         return;
     }
-    m_historyHasData = true;
 
-    // Gridlines sit at fixed heights in accounts.rml (10%, 45%, 80%); round the scale to tens so their labels are clean.
-    const int pad = (std::max)(10, (maxMmr - minMmr) / 8);
-    const int lo = (std::max)(0, (minMmr - pad) / 10 * 10);
-    int hi = (maxMmr + pad + 9) / 10 * 10;
-    if ((hi - lo) / 10 % 2 != 0) hi += 10;
-    m_historyTopLabel = std::to_string(hi);
-    m_historyMidLabel = std::to_string((hi + lo) / 2);
-    m_historyBottomLabel = std::to_string(lo);
-
-    const bool singleTimestamp = maxTime == minTime;
-    const char* timeFormat = maxTime - minTime < 30 * 86400 ? "%d %b, %H:%M" : "%d %b %Y";
-    const auto axisTime = [&](int64_t unixSeconds) {
-        const std::time_t time = static_cast<std::time_t>(unixSeconds);
-        std::tm local{};
-        char buffer[32]{};
-        if (localtime_s(&local, &time) == 0) std::strftime(buffer, sizeof(buffer), timeFormat, &local);
-        return std::string(buffer);
-    };
-    m_historyStartLabel = axisTime(minTime);
-    if (!singleTimestamp) m_historyEndLabel = axisTime(maxTime);
-
-    const auto pctX = [&](int64_t t) {
-        return singleTimestamp ? 0.455 : 0.03 + 0.85 * (double(t - minTime) / double(maxTime - minTime));
-    };
-    const auto pctY = [&](int mmr) { return 0.10 + 0.70 * (double(hi - mmr) / double(hi - lo)); };
-    const auto fmt = [](double v) {
-        std::ostringstream out;
-        out << std::fixed << std::setprecision(5) << v;
-        return out.str();
-    };
-    const int64_t gapSeconds = m_historyWindow == "day"     ? 4 * 3600
-                               : m_historyWindow == "week"  ? 2 * 86400
-                               : m_historyWindow == "month" ? 7 * 86400
-                                                            : 14 * 86400;
+    std::vector<RankChartSeries> lines;
+    lines.reserve(h.series.size());
     for (const auto& s : h.series) {
         AccountHistoryPlot plot;
         plot.color = colorFor(s.primaryId);
@@ -500,7 +433,6 @@ void AccountsView::BuildHistory() {
             break;
         }
         plot.high = s.highestObservedMmr ? std::to_string(*s.highestObservedMmr) : DisplayText::kNoValue;
-        plot.sample_count = std::to_string(s.totalObservations);
         plot.mmr = DisplayText::kNoValue;
         plot.change = DisplayText::kNoValue;
         plot.last_seen = "None in range";
@@ -508,7 +440,11 @@ void AccountsView::BuildHistory() {
             plot.has_points = true;
             const auto& first = s.observations.front();
             const auto& last = s.observations.back();
+            const std::string rank = ObservedRank(last);
             plot.mmr = std::to_string(last.mmr);
+            plot.icon = "res://images/Tiers/" + std::to_string(RmlUiDetail::TierResourceIndex(rank)) + ".png";
+            plot.rank = Format::RankTier(rank, m_romanNumerals);
+            plot.rank_color = RmlUiDetail::CssColor(Format::RankColor(rank));
             if (s.observations.size() >= 2) {
                 const int delta = last.mmr - first.mmr;
                 plot.change = (delta > 0 ? "+" : "") + std::to_string(delta);
@@ -516,26 +452,12 @@ void AccountsView::BuildHistory() {
                 plot.falling = delta < 0;
             }
             plot.last_seen = FormatRelativeTime(last.observedAtUnix, m_lastNowUnix);
-            plot.dot_x = fmt(pctX(last.observedAtUnix) * 100.0) + "%";
-            plot.dot_y = fmt(pctY(last.mmr) * 100.0) + "%";
-            std::ostringstream points;
-            size_t segmentCount = 0;
-            int64_t previous = 0;
-            for (const auto& o : s.observations) {
-                if (previous != 0 && o.observedAtUnix - previous > gapSeconds) {
-                    if (segmentCount >= 2) plot.segments.push_back({points.str()});
-                    points.str("");
-                    points.clear();
-                    segmentCount = 0;
-                }
-                if (segmentCount++) points << ';';
-                points << fmt(pctX(o.observedAtUnix)) << ',' << fmt(pctY(o.mmr));
-                previous = o.observedAtUnix;
-            }
-            if (segmentCount >= 2) plot.segments.push_back({points.str()});
         }
+        lines.push_back({plot.label, plot.color, s.observations});
         m_historyPlots.push_back(std::move(plot));
     }
+    constexpr float kChartHeight = 270.0f;
+    m_chart = BuildRankChart(lines, m_historyPlaylist, m_lastNowUnix, kChartHeight, m_romanNumerals);
 }
 
 void AccountsView::UpdateSnapshot(const AccountManagerService::Snapshot& snapshot,

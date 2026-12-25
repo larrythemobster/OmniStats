@@ -1,6 +1,5 @@
 #include "ui/rml/RmlUiPch.hpp"
 
-#include <charconv>
 #include <span>
 
 #include "core/game/RankProgress.hpp"
@@ -12,8 +11,10 @@
 #include "ui/window/KeyNames.hpp"
 #include "ui/rml/controller/RatingCellFormat.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/widgets/RankGraphBands.hpp"
 
 using namespace RmlUiDetail;
+using RankGraphBands::Percent;
 
 namespace {
     constexpr int kVisibleGraphMatches = kVisibleLifetimeGraphMatches;
@@ -68,13 +69,6 @@ namespace {
             if (data.session) data.baseline = static_cast<float>(data.session->OpeningMmr());
         }
         return data;
-    }
-
-    std::string Percent(float value) {
-        char buffer[32];
-        const auto result = std::to_chars(buffer, buffer + sizeof(buffer) - 1, value, std::chars_format::general, 6);
-        *result.ptr = '%';
-        return std::string(buffer, result.ptr + 1);
     }
 
     constexpr auto kGraphPanRml =
@@ -181,77 +175,17 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
         maxV += padding;
         minV -= padding;
     }
-    constexpr float kBoundaryReach = 60.0f;
-    if (!rankTable.empty()) RankProgress::ExpandRangeForBoundaries(rankTable, plotted.back(), kBoundaryReach, minV, maxV);
-
     constexpr float xMax = 100.0f;
     constexpr float yMin = 0.0f;
     constexpr float yMax = 100.0f;
     const bool numbered = plotted.size() >= 10;
     const float plotHeight = std::max(1.0f, height - 2.0f - (numbered ? 18.0f : 0.0f));
-    constexpr float labelRoom = 17.0f;
-    // Give a partially visible upper division enough room for its entry label.
-    if (!rankTable.empty() && plotHeight > labelRoom) {
-        for (auto it = rankTable.rbegin(); it != rankTable.rend(); ++it) {
-            if (it->minMmr > maxV) continue;
-            const float needed = (static_cast<float>(it->minMmr) - minV) * labelRoom / (plotHeight - labelRoom);
-            maxV = std::max(maxV, static_cast<float>(it->minMmr) + needed);
-            break;
-        }
-    }
+    RankGraphBands::FitRange(rankTable, plotted.back(), plotHeight, minV, maxV);
     auto yPct = [&](float value) { return yMax - ((value - minV) / (maxV - minV)) * (yMax - yMin); };
     auto xPct = [&](size_t index) { return plotted.size() <= 1 ? xMax : static_cast<float>(index) / static_cast<float>(plotted.size() - 1) * xMax; };
 
-    const auto bands = RankProgress::LayoutGraphBands(rankTable, minV, maxV, yMin, yMax);
-    struct TierSpan {
-        std::string_view tier;
-        float topPct = 0.0f;
-        float bottomPct = 0.0f;
-        size_t lowest = 0;
-        bool labelled = false;
-    };
-    std::vector<TierSpan> tiers;
-    const auto fitsLabel = [&](float topPct, float bottomPct) { return (bottomPct - topPct) * plotHeight / 100.0f >= labelRoom - 0.01f; };
-    view.bands.reserve(bands.size());
-    for (const auto& band : bands) {
-        ColorRGBA tint = Format::RankColor(band.label);
-        tint.a = band.index % 2 == 0 ? 0.10f : 0.17f;
-        auto& bandView = view.bands.emplace_back();
-        if (&band == &bands.front()) bandView.css_class += " top";
-        if (&band == &bands.back()) bandView.css_class += " bottom";
-        bandView.top = Percent(band.topPct);
-        bandView.height = Percent(band.bottomPct - band.topPct);
-        bandView.tint = CssColor(tint);
-        const bool fits = fitsLabel(band.topPct, band.bottomPct);
-        if (fits) {
-            bandView.color = CssColor(Format::RankColor(band.label));
-            bandView.name = Format::RankTier(band.label, input.roman_numerals);
-            const int floor = rankTable[band.index].minMmr;
-            if (band.index > 0 && floor >= minV && floor <= maxV)
-                bandView.floor = std::to_string(floor);
-        }
-        const std::string_view tier = rankTable[band.index].tier;
-        if (tiers.empty() || tiers.back().tier != tier) tiers.push_back({tier, band.topPct, band.bottomPct, band.index, fits});
-        auto& span = tiers.back();
-        span.bottomPct = band.bottomPct;
-        span.lowest = band.index;
-        span.labelled = span.labelled || fits;
-    }
-    // Divisions too thin to name get one label for their whole tier instead.
-    for (const auto& span : tiers) {
-        if (span.labelled || !fitsLabel(span.topPct, span.bottomPct)) continue;
-        const std::string tier(span.tier);
-        auto& bandView = view.bands.emplace_back();
-        bandView.top = Percent(span.topPct);
-        bandView.height = Percent(span.bottomPct - span.topPct);
-        bandView.color = CssColor(Format::RankColor(tier));
-        bandView.name = Format::RankTier(tier, input.roman_numerals);
-        const auto& lowest = rankTable[span.lowest];
-        const bool tierStart = !lowest.division || lowest.division[0] == '\0' || std::string_view(lowest.division) == "Div I";
-        if (span.lowest > 0 && tierStart && lowest.minMmr >= minV && lowest.minMmr <= maxV)
-            bandView.floor = std::to_string(lowest.minMmr);
-    }
-    if (bands.empty()) {
+    view.bands = RankGraphBands::Bands(rankTable, minV, maxV, plotHeight, input.roman_numerals);
+    if (view.bands.empty()) {
         const float midV = (minV + maxV) * 0.5f;
         view.grid_mid = Percent(yPct(midV));
         view.grid_mid_label = Percent(yPct(midV) + 0.5f);
@@ -260,20 +194,7 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
         view.grid_lower = static_cast<int>(minV);
     }
 
-    RankProgress::GraphLayoutOptions boundaryLayout;
-    boundaryLayout.plotTopPct = yMin;
-    boundaryLayout.plotBottomPct = yMax;
-    const auto boundaries = RankProgress::LayoutGraphBoundaries(rankTable, minV, maxV, plotted.back(), boundaryLayout);
-    view.boundaries.reserve(boundaries.size());
-    for (const auto& b : boundaries) {
-        view.boundaries.push_back({
-            b.boundary.tierStart ? "graph-rank-line tooltip-host tier-start" : "graph-rank-line tooltip-host",
-            Percent(b.topPct),
-            CssColor(Format::RankColor(b.boundary.label)),
-            Format::RankTier(b.boundary.label, input.roman_numerals) + " starts at " + std::to_string(b.boundary.mmr) + " MMR",
-            b.topPct < 25.0f,
-        });
-    }
+    view.boundaries = RankGraphBands::Boundaries(rankTable, minV, maxV, plotted.back(), input.roman_numerals);
     // Anchor the dashed line to the named first point, including after a pan.
     view.baseline = Percent(yPct(plotted.front()));
     const auto breakAt = [&](size_t index) {

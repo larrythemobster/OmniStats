@@ -54,7 +54,7 @@ namespace {
         R"(<div class='player-crest' data-if="player.rank_icon != ''"><span class='rank-badge tooltip-host'><img class='rank-icon' data-attr-src='player.rank_icon'/>)"
         R"(<span class='division-stack' data-if="player.divisions[0] != ''"><img class='division-pill' data-for='pill : player.divisions' data-attr-src='pill'/></span>)"
         R"(<span class='tooltip-bubble' data-if="player.rank_tip != ''">{{player.rank_tip}}</span></span></div>)"
-        R"(<div class='player-identity'><div class='player-headline'><span class='value player-name-text' data-class-player-link="player.tracker_url != ''" data-attr-data-action='player.tracker_action' data-attr-data-url='player.tracker_url'>{{player.name}}</span>)";
+        R"(<div class='player-identity'><div class='player-headline'><span class='value player-name-text' data-class-player-link="player.profile_action != ''" data-attr-data-action='player.profile_action' data-attr-data-pid='player.profile_id' data-attr-data-name='player.name'>{{player.name}}</span>)";
 
     constexpr auto kPlatformAndScoutRml =
         R"(<span data-attr-class='player.platform_class' data-if="player.platform_class != ''">{{player.platform}}</span>)"

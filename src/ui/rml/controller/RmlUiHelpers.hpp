@@ -75,6 +75,8 @@ namespace RmlUiDetail {
     Rml::Span<const Rml::byte> EmbeddedResource(const char* name);
     std::vector<Rml::byte> ReadFontFile(const char* fileName);
     std::string TrackerUrlForPlayer(std::string_view primaryId, std::string_view name);
+    // Bots and unidentified players have no profile to open.
+    bool CanOpenPlayerProfile(std::string_view primaryId, std::string_view name);
     std::string Attribute(Rml::Element* element, const char* name);
     const char* GamepadButtonName(int button);
     std::string GamepadBindName(int mappedButton, bool raw, int rawButton);

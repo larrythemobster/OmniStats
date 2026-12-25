@@ -351,7 +351,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         if (cur->HasAttribute("data-setting")) return;
         const std::string curAction = Attribute(cur, "data-action");
         if (curAction == "overlay-remove-widget" || curAction == "overlay-remove-container" ||
-            curAction == "player-note-open" || curAction == "open-player-tracker") {
+            curAction == "player-note-open" || curAction == "player-profile-open") {
             return;
         }
     }

@@ -11,6 +11,7 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "core/accounts/TrackedAccounts.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/MatchStory.hpp"
 #include "core/game/PlaylistMetadata.hpp"
@@ -320,7 +321,7 @@ bool HistoryView::Create(Rml::Context* context) {
 
     if (auto player = constructor.RegisterStruct<HistoryDetailPlayerRow>()) {
         player.RegisterMember("name", &HistoryDetailPlayerRow::name);
-        player.RegisterMember("tracker_url", &HistoryDetailPlayerRow::tracker_url);
+        player.RegisterMember("can_open", &HistoryDetailPlayerRow::can_open);
         player.RegisterMember("platform", &HistoryDetailPlayerRow::platform);
         player.RegisterMember("platform_class", &HistoryDetailPlayerRow::platform_class);
         player.RegisterMember("is_me", &HistoryDetailPlayerRow::is_me);
@@ -1178,7 +1179,7 @@ void HistoryView::RebuildDetail() {
             rows.reserve(players.size());
             for (const auto& p : players) {
                 auto row = FormatDetailPlayer(d, p, &m_notedKeys, m_notesLoaded, imperial);
-                if (!p.name.empty() && p.name != p.primaryId) row.tracker_url = TrackerUrlForPlayer(p.primaryId, p.name);
+                if (!p.name.empty() && p.name != p.primaryId) row.can_open = CanOpenPlayerProfile(p.primaryId, p.name);
                 rows.push_back(std::move(row));
             }
         };

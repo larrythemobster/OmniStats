@@ -12,6 +12,7 @@
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
 #include "ui/rml/controller/RatingCellFormat.hpp"
+#include "ui/rml/widgets/RankHistoryChart.hpp"
 
 namespace {
     struct StringField {
@@ -321,6 +322,8 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
            graph.RegisterMember("boundaries", &Graph::boundaries) &&
            graph.RegisterMember("segments", &Graph::segments) &&
            graph.RegisterMember("points", &Graph::points) &&
+           // Registered here because the documents that bind a chart share these types.
+           RegisterRankChart(constructor) &&
            constructor.Bind("mmr_graph", &m_mmrGraph);
 }
 
@@ -476,8 +479,8 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
     if (!player ||
         !player.RegisterMember("name", &RosterPlayer::name) ||
         !player.RegisterMember("primary_id", &RosterPlayer::primary_id) ||
-        !player.RegisterMember("tracker_url", &RosterPlayer::tracker_url) ||
-        !player.RegisterMember("tracker_action", &RosterPlayer::tracker_action) ||
+        !player.RegisterMember("profile_id", &RosterPlayer::profile_id) ||
+        !player.RegisterMember("profile_action", &RosterPlayer::profile_action) ||
         !player.RegisterMember("platform", &RosterPlayer::platform) ||
         !player.RegisterMember("platform_class", &RosterPlayer::platform_class) ||
         !player.RegisterMember("rank_label", &RosterPlayer::rank_label) ||

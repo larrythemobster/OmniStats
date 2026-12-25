@@ -1,3 +1,4 @@
+#include "core/accounts/AccountManager.hpp"
 #include "../SessionTestState.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
 #include "../database/TempDirectory.hpp"
@@ -1272,6 +1273,128 @@ TEST(UiCapture, EmitPopulatedOverlayScreenshot) {
 }
 
 // Uses the version in the notes, so the window can be checked before the version bump.
+static void CaptureRankHistory(int width, int height, const std::string& suffix) {
+    const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR");
+    if (!dir || !*dir) GTEST_SKIP() << "Set OMNISTATS_CAPTURE_DIR to export images.";
+    std::filesystem::create_directories(dir);
+    WarpCaptureDevice warp;
+    if (!warp.Create(width, height)) GTEST_SKIP() << "WARP not available.";
+    Storage::InitializeEnvironment();
+    const ConfigData original = Config::Read();
+    struct RestoreConfig {
+        const ConfigData& original;
+        ~RestoreConfig() {
+            Config::Update([&](ConfigData& c) { c = original; }, true);
+        }
+    } restore{original};
+    Config::Update([](ConfigData& c) {
+        c = ConfigData{};
+        c.second_monitor_mode = true;
+        c.onboarding_completed = true;
+        c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+        c.terms_accepted_version = Config::CurrentTermsVersion;
+        c.account_link_prompt_shown = true;
+    },
+                   true);
+
+    class SampleHistory : public IRankHistorySource {
+      public:
+        bool Available() const override {
+            return true;
+        }
+        std::optional<Histories> Fetch(const std::vector<std::string>& ids, const std::function<bool()>&) override {
+            const int64_t now = std::time(nullptr);
+            Histories out;
+            for (size_t account = 0; account < ids.size(); ++account) {
+                int mmr = 1040 + static_cast<int>(account) * 90;
+                for (int i = 40; i > 0; --i) {
+                    mmr += (i * 7 + static_cast<int>(account) * 3) % 11 - 4;
+                    for (const auto& playlist : TrackedAccounts::SupportedPlaylists())
+                        out[ids[account]][playlist.key].push_back({ids[account], playlist.key, mmr, {}, {}, "OmniStats history", now - i * 61200});
+                }
+            }
+            return out;
+        }
+    };
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    auto worker = std::make_shared<WorkQueue>();
+    auto network = std::make_shared<WorkQueue>();
+    auto service = std::make_shared<AccountManagerService>(db, nullptr, nullptr, worker, std::make_shared<SampleHistory>(), network);
+    service->Start();
+    worker->Drain();
+    service->AddManual(TrackedAccounts::Platform::Steam, "76561198000000001", "Main");
+    service->AddManual(TrackedAccounts::Platform::Steam, "76561198000000002", "Alt");
+    worker->Drain();
+
+    auto state = std::make_shared<UiState>();
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
+        PlayerData player;
+        player.primaryId = "Steam|76561198000000009";
+        player.name = "Zylo";
+        player.team = 1;
+        player.fetched = true;
+        player.playlists["2v2"] = 1108;
+        ms.roster[player.primaryId] = player;
+    });
+    RmlUiController controller(state, db, service);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
+    controller.OpenAccounts();
+    for (int i = 0; i < 3; ++i) {
+        controller.Update(Config::Read(), false);
+        network->Drain();
+        worker->Drain();
+    }
+    const auto capture = [&](const std::string& name) {
+        controller.Update(Config::Read(), false);
+        controller.RequestRender();
+        warp.context->OMSetRenderTargets(1, warp.target.GetAddressOf(), nullptr);
+        Settle(controller);
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        warp.context->ClearRenderTargetView(warp.target.Get(), clear);
+        controller.Render();
+        std::string error;
+        EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, width, height, 0.0f,
+                                                            (std::filesystem::path(dir) / (name + suffix + ".png")).wstring(), error))
+            << error;
+    };
+    auto* context = Rml::GetContext("omnistats");
+    ASSERT_NE(context, nullptr);
+    const auto find = [&](const char* selector) -> Rml::Element* {
+        for (int i = 0; i < context->GetNumDocuments(); ++i)
+            if (auto* element = context->GetDocument(i)->QuerySelector(selector)) return element;
+        return nullptr;
+    };
+    if (auto* graph = find(".accounts-history-panel")) graph->ScrollIntoView(false);
+    capture("accounts-history");
+    if (auto* legend = find(".accounts-history-chips.accounts")) legend->ScrollIntoView(false);
+    capture("accounts-history-legend");
+
+    auto* player = find("[data-action='player-profile-open']");
+    ASSERT_NE(player, nullptr);
+    player->Click();
+    for (int i = 0; i < 3; ++i) {
+        controller.Update(Config::Read(), false);
+        network->Drain();
+        worker->Drain();
+    }
+    capture("player-profile");
+    if (auto* window = find(".profile-window")) {
+        const auto at = window->GetAbsoluteOffset();
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, MAKELPARAM(static_cast<int>(at.x + window->GetOffsetWidth() * 0.62f), static_cast<int>(at.y + 330.0f)));
+        capture("player-profile-hover");
+    }
+    service->Stop();
+}
+
+TEST(UiCapture, EmitRankHistoryScreenshots) {
+    CaptureRankHistory(1280, 900, "");
+}
+
+TEST(UiCapture, EmitNarrowRankHistoryScreenshots) {
+    CaptureRankHistory(640, 760, "-narrow");
+}
+
 TEST(UiCapture, EmitWhatsNewScreenshots) {
     const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR");
     if (!dir || !*dir) GTEST_SKIP() << "Set OMNISTATS_CAPTURE_DIR to export images.";

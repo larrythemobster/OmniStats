@@ -334,6 +334,15 @@ class RmlUiControllerStateTest : public ::testing::Test {
     bool IsHistoryVisible(const RmlUiController& controller) const {
         return controller.m_history.IsVisible();
     }
+    PlayerProfileView& ProfileModel(RmlUiController& controller) {
+        return controller.m_playerProfile.model;
+    }
+    bool ProfileVisible(const RmlUiController& controller) const {
+        return controller.m_playerProfile.IsVisible();
+    }
+    Rml::ElementDocument* ProfileDocument(RmlUiController& controller) {
+        return controller.m_playerProfile.Document();
+    }
     void Click(RmlUiController& controller, Rml::Element* element) {
         controller.HandleClick(element);
     }

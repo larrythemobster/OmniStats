@@ -155,7 +155,7 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
     m_config = Config::Read();
     UpdateMotionPreference();
     if (!m_liveModel.Create(m_context) ||
-        !m_insights.model.Create(m_context) || !m_history.model.Create(m_context) || !m_accounts.model.Create(m_context) || !m_playerNote.model.Create(m_context) || !m_onboarding.model.Create(m_context)) {
+        !m_insights.model.Create(m_context) || !m_history.model.Create(m_context) || !m_accounts.model.Create(m_context) || !m_playerProfile.model.Create(m_context) || !m_playerNote.model.Create(m_context) || !m_onboarding.model.Create(m_context)) {
         Shutdown();
         return false;
     }
@@ -233,11 +233,13 @@ void RmlUiController::Shutdown() {
         m_onboarding.Hide();
         m_history.Hide();
         m_accounts.Hide();
+        m_playerProfile.Hide();
         m_playerNote.Hide();
         m_liveModel.Reset();
         m_insights.model.Reset();
         m_history.model.Reset();
         m_accounts.model.Reset();
+        m_playerProfile.model.Reset();
         m_playerNote.model.Reset();
         m_onboarding.model.Reset();
         CloseViewDocuments();
@@ -337,7 +339,7 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         if (m_insights.IsVisible()) m_renderDirty |= m_insights.model.Review().Hover(-1);
     }
     if (message == WM_KEYDOWN && m_insights.IsVisible() && m_insights.model.CurrentTab() == InsightsView::Tab::Recap &&
-        !m_onboarding.IsVisible() && !m_playerNote.IsVisible() && !m_proPanel.IsVisible() && !m_history.IsVisible() && !m_accounts.IsVisible() &&
+        !m_onboarding.IsVisible() && !m_playerNote.IsVisible() && !m_playerProfile.IsVisible() && !m_proPanel.IsVisible() && !m_history.IsVisible() && !m_accounts.IsVisible() &&
         (wParam == VK_LEFT || wParam == VK_RIGHT || wParam == VK_HOME || wParam == VK_END)) {
         auto& review = m_insights.model.Review();
         if (review.Count()) {
@@ -375,6 +377,10 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_inputCaptureService.IsCapturing()) return false;
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_playerNote.IsVisible() && !m_onboarding.IsVisible()) {
         RequestClosePlayerNote();
+        return true;
+    }
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_playerProfile.IsVisible() && !m_onboarding.IsVisible()) {
+        HidePlayerProfile();
         return true;
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && m_proPanel.IsVisible() && !m_onboarding.IsVisible()) {
@@ -750,6 +756,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     if (m_insights.IsVisible() || m_proPanel.IsVisible()) RefreshInsights(false);
     if (m_history.IsVisible()) RefreshHistory(false);
     if (m_accounts.IsVisible()) RefreshAccounts(false);
+    if (m_playerProfile.IsVisible()) RefreshPlayerProfile();
     RefreshPlayerNote();
     if (m_onboarding.IsVisible()) RefreshOnboarding();
 }

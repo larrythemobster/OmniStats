@@ -892,22 +892,21 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     controller.Render();
     Rml::ElementList playerNames;
     HistoryDocument(controller)->QuerySelectorAll(playerNames, ".history-sb-name");
-    const auto expectProfile = [&](const char* name, const char* url) {
+    const auto expectProfile = [&](const char* name, bool opens) {
         SCOPED_TRACE(name);
         const auto it = std::find_if(playerNames.begin(), playerNames.end(), [=](auto* element) {
             return element->GetInnerRML() == name;
         });
         ASSERT_NE(it, playerNames.end());
         EXPECT_NE((*it)->GetComputedValues().display(), Rml::Style::Display::None);
-        EXPECT_EQ((*it)->IsClassSet("player-link"), *url != '\0');
-        EXPECT_EQ((*it)->GetAttribute<Rml::String>("data-action", ""), *url ? "open-player-tracker" : "");
-        EXPECT_EQ((*it)->GetAttribute<Rml::String>("data-url", ""), url);
+        EXPECT_EQ((*it)->IsClassSet("player-link"), opens);
+        EXPECT_EQ((*it)->GetAttribute<Rml::String>("data-action", ""), opens ? "player-profile-open" : "");
     };
-    expectProfile("Me", "https://rocketleague.tracker.network/rocket-league/profile/steam/76561198000000001/overview");
-    expectProfile("Zylo", "https://rocketleague.tracker.network/rocket-league/profile/epic/Zylo/overview");
-    expectProfile("Opp Two+X", "https://rocketleague.tracker.network/rocket-league/profile/xbl/Opp%20Two%2BX/overview");
-    expectProfile("Bot", "");
-    expectProfile("Opponent 1", "");
+    expectProfile("Me", true);
+    expectProfile("Zylo", true);
+    expectProfile("Opp Two+X", true);
+    expectProfile("Bot", false);
+    expectProfile("Opponent 1", false);
     EXPECT_EQ(summaryText.find("Epic|nameless"), std::string::npos);
 
     // 4. First Escape closes detail modal; a later filter query must not reopen it; second Escape closes History view

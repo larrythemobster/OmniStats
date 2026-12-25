@@ -11,6 +11,7 @@
 
 #include "core/accounts/AccountManager.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
+#include "ui/rml/widgets/RankHistoryChart.hpp"
 
 namespace Rml {
     class Context;
@@ -62,9 +63,6 @@ struct AccountHistoryChoice {
     Rml::String color;
     bool selected = false;
 };
-struct AccountHistorySegment {
-    Rml::String points;
-};
 struct AccountHistoryPlot {
     Rml::String label;
     Rml::String color;
@@ -72,14 +70,13 @@ struct AccountHistoryPlot {
     Rml::String high;
     Rml::String change;
     Rml::String last_seen;
-    Rml::String sample_count;
-    Rml::String dot_x;
-    Rml::String dot_y;
+    Rml::String icon;
+    Rml::String rank;
+    Rml::String rank_color;
     bool has_points = false;
     bool rising = false;
     bool falling = false;
     bool stale = false;
-    std::vector<AccountHistorySegment> segments;
 };
 
 struct AccountImportCandidateRow {
@@ -100,6 +97,9 @@ class AccountsView {
                         int64_t nowUnix = 0);
     void SetUnavailable(bool unavailable);
     bool ToggleHistoryAccount(const std::string& primaryId);
+    void SetRomanNumerals(bool romanNumerals) {
+        m_romanNumerals = romanNumerals;
+    }
     void SetHistoryPlaylist(const std::string& playlist);
     void SetHistoryWindow(const std::string& window);
     const std::string& HistoryPlaylist() const {
@@ -113,6 +113,9 @@ class AccountsView {
     }
     const std::vector<AccountHistoryPlot>& HistoryPlots() const {
         return m_historyPlots;
+    }
+    const RankChartView& Chart() const {
+        return m_chart;
     }
 
     void SetColumnSet(const std::string& columnSet);
@@ -228,13 +231,9 @@ class AccountsView {
     std::vector<AccountsPlaylistColumn> m_historyPlaylists;
     std::vector<AccountHistoryChoice> m_historyChoices;
     std::vector<AccountHistoryPlot> m_historyPlots;
-    Rml::String m_historyTopLabel;
-    Rml::String m_historyMidLabel;
-    Rml::String m_historyBottomLabel;
-    Rml::String m_historyStartLabel;
-    Rml::String m_historyEndLabel;
+    RankChartView m_chart;
+    bool m_romanNumerals = false;
     Rml::String m_historyStatus = "Choose accounts to compare observed MMR.";
-    bool m_historyHasData = false;
 
     bool m_detailOpen = false;
     std::string m_detailPrimaryId;
