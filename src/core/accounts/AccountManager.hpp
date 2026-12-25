@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "utils/WorkQueue.hpp"
+#include "core/accounts/RankHistorySource.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "network/mmr/IRankProvider.hpp"
 
@@ -47,6 +48,18 @@ class AccountManagerService {
         std::vector<TrackedAccounts::RankHistorySeries> series;
         bool loading = false;
         bool loaded = false;
+    };
+
+    struct PlayerHistory {
+        enum class State {
+            Loading,
+            Ready,
+            Unavailable, // saved history needs a signed-in OmniStats account
+            Failed
+        };
+        std::string primaryId;
+        State state = State::Unavailable;
+        TrackedAccounts::RankHistoryByPlaylist playlists;
     };
 
     struct Snapshot {
@@ -85,11 +98,14 @@ class AccountManagerService {
     static constexpr int64_t kStaleAfterSeconds = 30 * 60;
     static constexpr int64_t kManualRefreshCooldownSeconds = 60;
     static constexpr int64_t kAutoRefreshRetrySeconds = 5 * 60;
+    static constexpr int64_t kSavedHistorySeconds = 5 * 60;
 
     AccountManagerService(std::shared_ptr<DatabaseManager> dbManager,
                           std::shared_ptr<MmrService> mmrFetcher,
                           std::function<int64_t()> clock = nullptr,
-                          std::shared_ptr<WorkQueue> worker = nullptr);
+                          std::shared_ptr<WorkQueue> worker = nullptr,
+                          std::shared_ptr<IRankHistorySource> historySource = nullptr,
+                          std::shared_ptr<WorkQueue> historyWorker = nullptr);
     ~AccountManagerService();
     AccountManagerService(const AccountManagerService&) = delete;
     AccountManagerService& operator=(const AccountManagerService&) = delete;
@@ -113,8 +129,12 @@ class AccountManagerService {
     size_t RefreshStale();
     // Worker-owned, nonblocking historical graph query. Repeated requests for
     // the same selection use cache until a successful rank save invalidates it.
+    // Local readings appear first; saved server history joins them when it arrives.
     void RequestHistory(std::vector<std::string> accountIds,
                         std::string playlistKey, std::string window);
+    // Loads one player's history in every playlist, tracked or not. Only the latest player is kept.
+    void RequestPlayerHistory(const std::string& primaryId);
+    PlayerHistory GetPlayerHistory() const;
     // Runs RefreshStale on the worker after Start's initial load.
     void QueueStartupRefresh();
 
@@ -136,6 +156,8 @@ class AccountManagerService {
     void ApplyFetchEvent(const TrackedAccountFetchEvent& event);
     RefreshRequest RefreshLocked(AccountView& account, int64_t now, bool manual);
     AccountView* FindLocked(const std::string& primaryId);
+    void RequestSavedHistoryLocked(const std::vector<std::string>& primaryIds, int64_t now);
+    std::vector<TrackedAccounts::RankHistorySeries> MergedHistoryLocked() const;
     AddResult RegisterLocked(const TrackedAccounts::Identity& identity,
                              std::string_view nickname,
                              std::string_view lastKnownName,
@@ -158,6 +180,15 @@ class AccountManagerService {
     bool m_historyDirty = true;
     uint64_t m_historyGeneration = 0;
     int64_t m_historyRequestedAtUnix = 0;
+    int64_t m_historySinceUnix = 0;
+    std::vector<TrackedAccounts::RankHistorySeries> m_localHistory;
+    std::unordered_map<std::string, std::vector<TrackedAccounts::RankObservation>> m_everyLocalReading;
+    // Memory only: a player can delete saved history, so it must not outlive the server's copy for long.
+    IRankHistorySource::Histories m_savedHistory;
+    std::unordered_map<std::string, int64_t> m_savedHistoryRequestedAt;
+    PlayerHistory m_playerHistory;
+    int64_t m_playerHistoryRequestedAtUnix = 0;
+    std::atomic<uint64_t> m_playerHistoryGeneration{0};
     std::vector<std::pair<std::string, std::string>> m_pendingObservations;
     std::unordered_set<std::string> m_pending;
     std::unordered_set<std::string> m_seenThisRun;
@@ -168,6 +199,10 @@ class AccountManagerService {
     std::atomic<uint64_t> m_version{1};
 
     std::shared_ptr<WorkQueue> m_worker;
+    std::shared_ptr<IRankHistorySource> m_historySource;
+    std::atomic<bool> m_stopping{false};
+    // Separate from m_worker so a slow request never delays database work.
+    std::shared_ptr<WorkQueue> m_historyWorker;
 };
 
 const char* RefreshStateKey(AccountManagerService::RefreshState state);

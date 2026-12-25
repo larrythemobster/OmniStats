@@ -104,6 +104,7 @@ class AccountClient {
     std::string AccessToken();
     std::string DevicePublicId();
     enum class AuthenticatedRequestPolicy { Ranks,
+                                            RankHistory,
                                             Schedule,
                                             Entitlements,
                                             Benchmarks,

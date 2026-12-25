@@ -95,6 +95,15 @@ namespace TrackedAccounts {
         std::optional<int> highestObservedMmr;
         int64_t totalObservations = 0;
     };
+
+    // Oldest first within each playlist.
+    using RankHistoryByPlaylist = std::map<std::string, std::vector<RankObservation>>;
+
+    // Adds saved observations to a series that covers sinceUnix onwards. everyLocal spans all time, so
+    // a saved copy of a local reading is dropped whatever the range.
+    void MergeSavedHistory(RankHistorySeries& series, const std::vector<RankObservation>& everyLocal,
+                           const std::vector<RankObservation>& saved, int64_t sinceUnix);
+
     struct SeasonReward {
         int season = 0;
         int level = 0;

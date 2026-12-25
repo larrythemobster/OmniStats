@@ -14,6 +14,7 @@
 #include "MmrTestTimings.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/mmr/MmrServiceDetail.hpp"
+#include "network/mmr/OmniNetRankHistory.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -334,6 +335,56 @@ class TrackedAccountRefreshTest : public ::testing::Test {
     std::mutex eventsMutex;
     std::vector<TrackedAccountFetchEvent> events;
 };
+
+TEST_F(TrackedAccountRefreshTest, SavedHistoryNeedsOmniStatsRanksAndParsesDefensively) {
+    long status = 200;
+    std::string body;
+    std::vector<OmniNet::Request> sent;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) {
+        sent.push_back(request);
+        OmniNet::Response response;
+        response.status = status;
+        response.body = body;
+        return response;
+    });
+    OmniNetRankHistory history(accountClient);
+    const auto fetch = [&] { return history.Fetch({kEpic, kSteam}, [] { return false; }); };
+
+    ASSERT_TRUE(history.Available());
+    body = R"({"players":[
+        {"platform":"Epic","account_id":"0123456789abcdef0123456789abcdef","playlists":[
+            {"playlist":11,"points":[{"at_ms":1710000000500,"mmr":1100,"tier":16,"division":1},{"at_ms":"x","mmr":1},{"mmr":5},7,{"at_ms":1710000100000,"mmr":-4},{"at_ms":1710000200000,"mmr":1120}]},
+            {"playlist":999,"points":[{"at_ms":1710000000000,"mmr":1100}]},{"playlist":"11"},null]},
+        {"platform":"Steam","account_id":"76561198000000001","playlists":[]},
+        {"platform":"Epic","account_id":"someone-else","playlists":[{"playlist":11,"points":[{"at_ms":1710000000000,"mmr":1}]}]},
+        "bad"]})";
+    const auto result = fetch();
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->size(), 1u);
+    ASSERT_EQ(result->at(kEpic).size(), 1u);
+    const auto& points = result->at(kEpic).at("2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_EQ(points[0].observedAtUnix, 1710000000);
+    EXPECT_EQ(points[1].mmr, 1120);
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].op, OmniNet::Op::RankHistory);
+    EXPECT_EQ(sent[0].accessToken, "bearer_token_abc");
+    EXPECT_EQ(nlohmann::json::parse(sent[0].payload),
+              nlohmann::json::parse(R"({"players":[{"platform":"Epic","account_id":"0123456789abcdef0123456789abcdef"},{"platform":"Steam","account_id":"76561198000000001"}]})"));
+
+    for (const char* bad : {"", "[]", "{}", R"({"players":{}})"}) {
+        body = bad;
+        EXPECT_FALSE(fetch().has_value()) << bad;
+    }
+    for (const long code : {404L, 429L, 503L}) {
+        status = code;
+        EXPECT_FALSE(fetch().has_value()) << code;
+    }
+    EXPECT_TRUE(accountClient->IsSignedIn());
+
+    UseTrackerOnly();
+    EXPECT_FALSE(history.Available());
+}
 
 TEST_F(TrackedAccountRefreshTest, SingleAccountBatchSucceedsAndReportsProfile) {
     g_apiBody = Players({Player("Epic", "0123456789abcdef0123456789abcdef", {Skill(11, 1502.4, 16, 2, 120), Skill(10, 1100)})});

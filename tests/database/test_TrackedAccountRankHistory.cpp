@@ -206,6 +206,210 @@ TEST(TrackedAccountRankHistory, AsyncAccountHistoryQueryKeepsDataOffTheRenderPat
     service->Stop();
 }
 
+namespace {
+    TrackedAccounts::RankObservation Saved(int mmr, int64_t when) {
+        return {kIdA, "2v2", mmr, {}, {}, "OmniStats history", when};
+    }
+
+    class FakeHistorySource : public IRankHistorySource {
+      public:
+        bool available = true;
+        std::optional<Histories> response = Histories{};
+        std::vector<std::vector<std::string>> requests;
+        std::function<void()> onFetch;
+
+        bool Available() const override {
+            return available;
+        }
+        std::optional<Histories> Fetch(const std::vector<std::string>& ids, const std::function<bool()>&) override {
+            requests.push_back(ids);
+            if (onFetch) onFetch();
+            return response;
+        }
+    };
+
+    std::vector<int> Ratings(const TrackedAccounts::RankHistorySeries& series) {
+        std::vector<int> out;
+        for (const auto& observation : series.observations)
+            out.push_back(observation.mmr);
+        return out;
+    }
+}
+
+TEST(TrackedAccountRankHistory, MergeSavedHistoryDropsCopiesAndKeepsTheRange) {
+    TrackedAccounts::RankHistorySeries series;
+    series.primaryId = kIdA;
+    series.observations = {Saved(1210, 10000)};
+    series.highestObservedMmr = 1210;
+    series.totalObservations = 2;
+    const std::vector<TrackedAccounts::RankObservation> everyLocal = {Saved(1300, 2000), Saved(1210, 10000)};
+    // Copies of both local readings, an old change outside the range, and two new changes.
+    TrackedAccounts::MergeSavedHistory(series, everyLocal, {Saved(1300, 1995), Saved(1450, 5000), Saved(1190, 9500), Saved(1210, 9400), Saved(1230, 12000)}, 9000);
+    EXPECT_EQ(Ratings(series), (std::vector<int>{1190, 1210, 1230}));
+    EXPECT_EQ(series.highestObservedMmr, std::optional<int>{1450});
+    EXPECT_EQ(series.totalObservations, 5);
+
+    std::vector<TrackedAccounts::RankObservation> many;
+    for (int i = 0; i < 2000; ++i)
+        many.push_back(Saved(1000 + i, 20000 + i));
+    TrackedAccounts::MergeSavedHistory(series, {}, many, 0);
+    EXPECT_LE(series.observations.size(), 480u);
+    EXPECT_EQ(series.observations.front().mmr, 1190);
+    EXPECT_EQ(series.observations.back().mmr, 2999);
+}
+
+TEST(TrackedAccountRankHistory, SavedHistoryJoinsLocalReadingsWithoutRefetching) {
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(Add(*db, kIdA));
+    ASSERT_TRUE(Add(*db, kIdB));
+    ASSERT_TRUE(db->SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1210, 1710000000)}, 1710000000));
+    auto source = std::make_shared<FakeHistorySource>();
+    source->response = IRankHistorySource::Histories{
+        {kIdA, {{"2v2", {Saved(1210, 1709999998), Saved(1180, 1709900000)}}, {"1v1", {Saved(800, 1709900000)}}}}};
+    int64_t now = 1710000200;
+    auto worker = std::make_shared<WorkQueue>();
+    auto network = std::make_shared<WorkQueue>();
+    auto service = std::make_shared<AccountManagerService>(db, nullptr, [&] { return now; }, worker, source, network);
+    service->Start();
+    worker->Drain();
+
+    // Local readings are already visible while the request is running.
+    source->onFetch = [&] {
+        worker->Drain();
+        const auto snap = service->GetSnapshot();
+        ASSERT_TRUE(snap.history.loaded);
+        EXPECT_EQ(Ratings(snap.history.series[0]), std::vector<int>{1210});
+    };
+    const auto request = [&](std::vector<std::string> ids, const char* playlist, const char* window) {
+        service->RequestHistory(std::move(ids), playlist, window);
+        worker->Drain();
+        network->Drain();
+        return service->GetSnapshot().history;
+    };
+    auto history = request({kIdA}, "2v2", "all");
+    ASSERT_EQ(history.series.size(), 1u);
+    EXPECT_EQ(Ratings(history.series[0]), (std::vector<int>{1180, 1210}));
+    EXPECT_EQ(history.series[0].totalObservations, 2);
+    source->onFetch = {};
+
+    EXPECT_EQ(Ratings(request({kIdA}, "2v2", "day").series[0]), std::vector<int>{1210});
+    EXPECT_EQ(Ratings(request({kIdA}, "1v1", "all").series[0]), std::vector<int>{800});
+    EXPECT_EQ(source->requests.size(), 1u);
+    EXPECT_TRUE(Ratings(request({kIdA, kIdB}, "1v1", "all").series[1]).empty());
+    ASSERT_EQ(source->requests.size(), 2u);
+    EXPECT_EQ(source->requests[1], std::vector<std::string>{kIdB});
+
+    // A failure keeps what is shown and waits before the next attempt.
+    now += AccountManagerService::kSavedHistorySeconds;
+    source->response = std::nullopt;
+    EXPECT_EQ(Ratings(request({kIdA}, "2v2", "all").series[0]), (std::vector<int>{1180, 1210}));
+    EXPECT_EQ(Ratings(request({kIdA}, "2v2", "week").series[0]), (std::vector<int>{1180, 1210}));
+    EXPECT_EQ(source->requests.size(), 3u);
+
+    // The player opted out, so the server no longer returns them.
+    now += AccountManagerService::kSavedHistorySeconds;
+    source->response = IRankHistorySource::Histories{};
+    EXPECT_EQ(Ratings(request({kIdA}, "2v2", "all").series[0]), std::vector<int>{1210});
+    service->Stop();
+}
+
+TEST(TrackedAccountRankHistory, LateSavedHistoryFollowsTheCurrentSelection) {
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(Add(*db, kIdA));
+    ASSERT_TRUE(Add(*db, kIdB));
+    auto source = std::make_shared<FakeHistorySource>();
+    source->response = IRankHistorySource::Histories{{kIdA, {{"2v2", {Saved(1180, 1709900000)}}, {"1v1", {Saved(800, 1709900000)}}}}};
+    auto worker = std::make_shared<WorkQueue>();
+    auto network = std::make_shared<WorkQueue>();
+    auto service = std::make_shared<AccountManagerService>(db, nullptr, [] { return 1710000200; }, worker, source, network);
+    service->Start();
+    worker->Drain();
+
+    source->onFetch = [&] {
+        source->onFetch = {};
+        service->RequestHistory({kIdA}, "1v1", "all");
+        worker->Drain();
+    };
+    service->RequestHistory({kIdA}, "2v2", "all");
+    network->Drain();
+    worker->Drain();
+    auto history = service->GetSnapshot().history;
+    EXPECT_EQ(history.playlistKey, "1v1");
+    ASSERT_EQ(history.series.size(), 1u);
+    EXPECT_EQ(Ratings(history.series[0]), std::vector<int>{800});
+
+    source->response = IRankHistorySource::Histories{{kIdB, {{"1v1", {Saved(900, 1709900000)}}}}};
+    source->onFetch = [&] { service->Remove(kIdB); };
+    service->RequestHistory({kIdB}, "1v1", "all");
+    network->Drain();
+    worker->Drain();
+    EXPECT_TRUE(service->GetSnapshot().history.series.empty());
+
+    // Signed out, or OmniStats ranks turned off.
+    source->available = false;
+    const size_t requests = source->requests.size();
+    service->RequestHistory({kIdA}, "2v2", "all");
+    network->Drain();
+    worker->Drain();
+    EXPECT_EQ(source->requests.size(), requests);
+    EXPECT_TRUE(service->GetSnapshot().history.series[0].observations.empty());
+    service->Stop();
+}
+
+TEST(TrackedAccountRankHistory, PlayerHistoryCoversUntrackedPlayersAndKeepsOnlyTheLatestRequest) {
+    using State = AccountManagerService::PlayerHistory::State;
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(Add(*db, kIdA));
+    ASSERT_TRUE(db->SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1210, 1710000000)}, 1710000000));
+    auto source = std::make_shared<FakeHistorySource>();
+    source->response = IRankHistorySource::Histories{{kIdA, {{"2v2", {Saved(1180, 1709900000)}}}}, {kIdB, {{"1v1", {Saved(800, 1709900000)}}}}};
+    int64_t now = 1710000200;
+    auto worker = std::make_shared<WorkQueue>();
+    auto network = std::make_shared<WorkQueue>();
+    auto service = std::make_shared<AccountManagerService>(db, nullptr, [&] { return now; }, worker, source, network);
+    service->Start();
+    worker->Drain();
+    const auto request = [&](const char* id) {
+        service->RequestPlayerHistory(id);
+        network->Drain();
+        worker->Drain();
+        return service->GetPlayerHistory();
+    };
+
+    auto history = request(kIdB);
+    EXPECT_EQ(history.state, State::Ready);
+    EXPECT_EQ(history.primaryId, kIdB);
+    ASSERT_EQ(history.playlists["1v1"].size(), 1u);
+    request(kIdB);
+    EXPECT_EQ(source->requests.size(), 1u);
+
+    // A tracked account also uses the readings on this PC.
+    history = request(kIdA);
+    ASSERT_EQ(history.playlists["2v2"].size(), 2u);
+    EXPECT_EQ(history.playlists["2v2"].back().mmr, 1210);
+
+    // The player is changed while the first request runs.
+    source->onFetch = [&] {
+        source->onFetch = {};
+        service->RequestPlayerHistory(kIdA);
+    };
+    history = request(kIdB);
+    EXPECT_EQ(history.primaryId, kIdA);
+    EXPECT_EQ(history.state, State::Ready);
+
+    source->response = std::nullopt;
+    EXPECT_EQ(request(kIdB).state, State::Failed);
+    source->available = false;
+    EXPECT_EQ(request(kIdB).state, State::Unavailable);
+    history = request(kIdA);
+    EXPECT_EQ(history.state, State::Unavailable);
+    EXPECT_EQ(history.playlists["2v2"].size(), 1u);
+    service->Stop();
+}
+
 TEST(SeasonDatabase, UpgradesVersionElevenWithoutLosingAccounts) {
     TempDirectory tempDir;
     const std::string path = (tempDir.path / "test_season_upgrade.db").string();

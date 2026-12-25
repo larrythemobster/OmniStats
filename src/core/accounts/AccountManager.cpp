@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <optional>
 #include <set>
 
 using TrackedAccounts::AccountRecord;
@@ -62,9 +63,13 @@ const char* RefreshStateKey(AccountManagerService::RefreshState state) {
 AccountManagerService::AccountManagerService(std::shared_ptr<DatabaseManager> dbManager,
                                              std::shared_ptr<MmrService> mmrFetcher,
                                              std::function<int64_t()> clock,
-                                             std::shared_ptr<WorkQueue> worker)
+                                             std::shared_ptr<WorkQueue> worker,
+                                             std::shared_ptr<IRankHistorySource> historySource,
+                                             std::shared_ptr<WorkQueue> historyWorker)
     : m_db(std::move(dbManager)), m_fetcher(std::move(mmrFetcher)), m_sinkGuard(std::make_shared<SinkGuard>()),
-      m_clock(std::move(clock)), m_worker(worker ? std::move(worker) : std::make_shared<WorkQueue>()) {
+      m_clock(std::move(clock)), m_worker(worker ? std::move(worker) : std::make_shared<WorkQueue>()),
+      m_historySource(std::move(historySource)), m_historyWorker(std::move(historyWorker)) {
+    if (m_historySource && !m_historyWorker) m_historyWorker = std::make_shared<WorkQueue>();
     m_sinkGuard->owner = this;
 }
 
@@ -155,6 +160,8 @@ void AccountManagerService::Stop() {
         started = m_started;
     }
     if (started && m_fetcher) m_fetcher->SetTrackedAccountSink(nullptr);
+    m_stopping = true;
+    if (m_historyWorker) m_historyWorker->Stop();
     m_worker->Stop();
 }
 
@@ -191,9 +198,14 @@ void AccountManagerService::RequestHistory(std::vector<std::string> accountIds,
     if (!TrackedAccounts::IsSupportedPlaylistKey(playlistKey)) return;
     if (window != "day" && window != "week" && window != "month" && window != "all") return;
     std::vector<std::string> canonicalIds;
+    const bool savedAvailable = m_historySource && m_historySource->Available();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (!m_loaded) return;
+        if (!savedAvailable) {
+            m_savedHistory.clear();
+            m_savedHistoryRequestedAt.clear();
+        }
         for (const auto& rawId : accountIds) {
             const std::string id = TrackedAccounts::CanonicalPrimaryId(rawId);
             if (id.empty() || !FindLocked(id)) continue;
@@ -220,21 +232,128 @@ void AccountManagerService::RequestHistory(std::vector<std::string> accountIds,
                               : window == "week"  ? now - 604800
                               : window == "month" ? now - 2592000
                                                   : 0;
-        m_worker->Enqueue([this, request, ids = std::move(canonicalIds), playlistKey, since]() {
+        m_historySinceUnix = since;
+        if (savedAvailable) RequestSavedHistoryLocked(canonicalIds, now);
+        m_worker->Enqueue([this, request, ids = std::move(canonicalIds), playlistKey, since, savedAvailable]() {
             auto results = m_db ? m_db->GetTrackedAccountRankHistory(ids, playlistKey, since)
                                 : std::vector<TrackedAccounts::RankHistorySeries>{};
+            std::unordered_map<std::string, std::vector<TrackedAccounts::RankObservation>> everyReading;
+            if (savedAvailable && m_db) {
+                for (auto& series : since > 0 ? m_db->GetTrackedAccountRankHistory(ids, playlistKey, 0) : results)
+                    everyReading[series.primaryId] = series.observations;
+            }
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 if (request != m_historyGeneration) return;
-                // An account removed while this query ran must not reappear in the graph.
-                std::erase_if(results, [&](const auto& series) { return !FindLocked(series.primaryId); });
-                m_history.series = std::move(results);
+                m_localHistory = std::move(results);
+                m_everyLocalReading = std::move(everyReading);
+                m_history.series = MergedHistoryLocked();
                 m_history.loading = false;
                 m_history.loaded = true;
             }
             Publish();
         },
                           true);
+    }
+    Publish();
+}
+
+void AccountManagerService::RequestSavedHistoryLocked(const std::vector<std::string>& primaryIds, int64_t now) {
+    std::vector<std::string> due;
+    for (const auto& id : primaryIds) {
+        // Failed requests also wait, so an outage is not retried on every UI refresh.
+        const auto requested = m_savedHistoryRequestedAt.find(id);
+        if (requested != m_savedHistoryRequestedAt.end() && now - requested->second < kSavedHistorySeconds) continue;
+        m_savedHistoryRequestedAt[id] = now;
+        due.push_back(id);
+    }
+    if (due.empty()) return;
+    m_historyWorker->Enqueue([this, due = std::move(due)]() {
+        auto histories = m_historySource->Fetch(due, [this] { return m_stopping.load(); });
+        if (!histories || m_stopping) return;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            for (const auto& id : due) {
+                if (const auto found = histories->find(id); found != histories->end())
+                    m_savedHistory[id] = std::move(found->second);
+                else
+                    m_savedHistory.erase(id);
+            }
+            if (!m_history.loaded) return;
+            m_history.series = MergedHistoryLocked();
+        }
+        Publish();
+    });
+}
+
+std::vector<TrackedAccounts::RankHistorySeries> AccountManagerService::MergedHistoryLocked() const {
+    std::vector<TrackedAccounts::RankHistorySeries> merged;
+    merged.reserve(m_localHistory.size());
+    for (const auto& local : m_localHistory) {
+        // An account removed while a query ran must not reappear in the graph.
+        const bool tracked = std::any_of(m_accounts.begin(), m_accounts.end(), [&](const AccountView& view) {
+            return view.record.primaryId == local.primaryId;
+        });
+        if (!tracked) continue;
+        merged.push_back(local);
+        const auto saved = m_savedHistory.find(local.primaryId);
+        const auto every = m_everyLocalReading.find(local.primaryId);
+        if (saved == m_savedHistory.end() || every == m_everyLocalReading.end()) continue;
+        const auto playlist = saved->second.find(m_history.playlistKey);
+        if (playlist == saved->second.end()) continue;
+        TrackedAccounts::MergeSavedHistory(merged.back(), every->second, playlist->second, m_historySinceUnix);
+    }
+    return merged;
+}
+
+AccountManagerService::PlayerHistory AccountManagerService::GetPlayerHistory() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_playerHistory;
+}
+
+void AccountManagerService::RequestPlayerHistory(const std::string& primaryId) {
+    using State = PlayerHistory::State;
+    const std::string id = TrackedAccounts::CanonicalPrimaryId(primaryId);
+    const bool savedAvailable = !id.empty() && m_historySource && m_historySource->Available();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const int64_t now = NowUnix();
+        const bool current = m_playerHistory.primaryId == id && now - m_playerHistoryRequestedAtUnix < kSavedHistorySeconds;
+        if (current && savedAvailable && (m_playerHistory.state == State::Loading || m_playerHistory.state == State::Ready)) return;
+        const uint64_t request = ++m_playerHistoryGeneration;
+        const bool tracked = !id.empty() && FindLocked(id);
+        m_playerHistory = {id, savedAvailable || tracked ? State::Loading : State::Unavailable, {}};
+        m_playerHistoryRequestedAtUnix = now;
+        if (savedAvailable || tracked) {
+            (savedAvailable ? m_historyWorker : m_worker)->Enqueue([this, request, id, tracked, savedAvailable]() {
+                const auto stale = [this, request] { return m_stopping || request != m_playerHistoryGeneration; };
+                if (stale()) return;
+                TrackedAccounts::RankHistoryByPlaylist playlists;
+                if (tracked && m_db) {
+                    for (const auto& playlist : TrackedAccounts::SupportedPlaylists()) {
+                        for (auto& series : m_db->GetTrackedAccountRankHistory({id}, playlist.key, 0))
+                            if (!series.observations.empty()) playlists[playlist.key] = std::move(series.observations);
+                    }
+                }
+                std::optional<IRankHistorySource::Histories> saved;
+                if (savedAvailable) saved = m_historySource->Fetch({id}, stale);
+                if (saved) {
+                    for (const auto& [playlist, observations] : (*saved)[id]) {
+                        TrackedAccounts::RankHistorySeries series{id, playlists[playlist], {}, 0};
+                        TrackedAccounts::MergeSavedHistory(series, playlists[playlist], observations, 0);
+                        playlists[playlist] = std::move(series.observations);
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (stale()) return;
+                    m_playerHistory.playlists = std::move(playlists);
+                    m_playerHistory.state = saved ? State::Ready : savedAvailable ? State::Failed
+                                                                                  : State::Unavailable;
+                }
+                Publish();
+            });
+        }
     }
     Publish();
 }
@@ -328,6 +447,8 @@ bool AccountManagerService::Remove(const std::string& primaryId) {
         m_pending.erase(primaryId);
         m_lastManualRefresh.erase(primaryId);
         m_seenThisRun.erase(primaryId);
+        m_savedHistory.erase(primaryId);
+        m_savedHistoryRequestedAt.erase(primaryId);
         if (m_fetcher) m_fetcher->CancelTrackedAccount(primaryId);
         PostDb([primaryId](DatabaseManager& db) { (void)db.DeleteTrackedAccount(primaryId); });
     }

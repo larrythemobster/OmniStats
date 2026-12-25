@@ -397,6 +397,35 @@ namespace TrackedAccounts {
         return std::any_of(columns.begin(), columns.end(), [key](const PlaylistColumn& column) { return column.key == key; });
     }
 
+    void MergeSavedHistory(RankHistorySeries& series, const std::vector<RankObservation>& everyLocal,
+                           const std::vector<RankObservation>& saved, int64_t sinceUnix) {
+        // The server stamps the lookup that produced a local reading moments before this PC stores it.
+        constexpr int64_t kSameLookupSeconds = 600;
+        constexpr size_t kMaxPlotted = 480;
+        for (const auto& observation : saved) {
+            const bool alreadyLocal = std::any_of(everyLocal.begin(), everyLocal.end(), [&](const RankObservation& local) {
+                return local.mmr == observation.mmr &&
+                       std::abs(local.observedAtUnix - observation.observedAtUnix) <= kSameLookupSeconds;
+            });
+            if (alreadyLocal) continue;
+            ++series.totalObservations;
+            series.highestObservedMmr = (std::max)(series.highestObservedMmr.value_or(0), observation.mmr);
+            if (observation.observedAtUnix >= sinceUnix) series.observations.push_back(observation);
+        }
+        auto& points = series.observations;
+        std::stable_sort(points.begin(), points.end(), [](const RankObservation& a, const RankObservation& b) {
+            return a.observedAtUnix < b.observedAtUnix;
+        });
+        if (points.size() <= kMaxPlotted) return;
+        const size_t stride = (points.size() + kMaxPlotted - 3) / (kMaxPlotted - 2);
+        std::vector<RankObservation> kept;
+        kept.reserve(kMaxPlotted);
+        for (size_t i = 0; i + 1 < points.size(); i += stride)
+            kept.push_back(std::move(points[i]));
+        kept.push_back(std::move(points.back()));
+        points = std::move(kept);
+    }
+
     std::string RankSourceLabel(std::string_view verificationSource) {
         if (verificationSource == "ServerA") return "OmniStats API";
         return std::string(verificationSource);

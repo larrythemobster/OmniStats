@@ -20,6 +20,7 @@
 #include "network/api/ReplayUploader.hpp"
 #include "network/api/StatsClient.hpp"
 #include "network/mmr/MmrService.hpp"
+#include "network/mmr/OmniNetRankHistory.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "network/http/CurlImpersonate.hpp"
 #include "platform/InputManager.hpp"
@@ -167,7 +168,8 @@ int App::Run() {
     m_curlImpersonate = std::make_shared<CurlImpersonate>();
     m_mmrFetcher = std::make_shared<MmrService>(m_state->liveMatch, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
 
-    m_accountManager = std::make_shared<AccountManagerService>(m_dbManager, m_mmrFetcher);
+    m_accountManager = std::make_shared<AccountManagerService>(m_dbManager, m_mmrFetcher, nullptr, nullptr,
+                                                               std::make_shared<OmniNetRankHistory>(m_accountClient));
     m_accountManager->Start();
     m_accountManager->QueueStartupRefresh();
 
