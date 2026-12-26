@@ -76,6 +76,7 @@ struct RmlUiController::ProJobResult {
 struct RmlUiController::ProSetupResult {
     std::string key;
     ReplayCoverage replays;
+    std::optional<FreeCoachReport> freeCoach;
 };
 
 void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bool force) {
@@ -90,6 +91,7 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
         const auto result = m_proSetupJob.get();
         if (active && result->key == key) {
             m_replayCoverage = result->replays;
+            if (result->freeCoach) pro.SetFreeCoach(*result->freeCoach);
             m_renderDirty = true;
         } else {
             force = true;
@@ -100,14 +102,16 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
         m_renderDirty = true;
     if (!active || m_proSetupJob.valid() || (!force && key == m_proSetupKey)) return;
     m_proSetupKey = key;
-    m_proSetupJob = std::async(std::launch::async, [db = m_dbManager, account, key] {
+    const bool free = mode == ProInsightsView::Mode::Preview && ProEngine::Available() && !entitlement.IsPro();
+    m_proSetupJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, key, free] {
         auto out = std::make_shared<ProSetupResult>();
         out->key = key;
         try {
             out->replays = ProInputs::Replays(*db, account);
+            if (free) out->freeCoach = ProInputs::FreeCoach(*db, entitlement, account, std::time(nullptr));
         } catch (const std::exception& e) {
-            // Free players reach this too, so an unreadable database only hides the card.
-            std::cerr << "[Pro] Couldn't read replay coverage: " << e.what() << "\n";
+            // Free players reach this too, so an unreadable database only hides the cards.
+            std::cerr << "[Pro] Couldn't read replay coverage or the free report: " << e.what() << "\n";
         }
         return out;
     });

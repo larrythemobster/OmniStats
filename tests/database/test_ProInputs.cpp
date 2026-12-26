@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <format>
 
 #include <nlohmann/json.hpp>
 
@@ -70,6 +71,77 @@ namespace {
         ASSERT_NE(analytics.FindPlayer(account), nullptr);
         EXPECT_EQ(analytics.FindPlayer(account)->padsTaken, std::vector<int>{4});
         EXPECT_EQ(ProInputs::FieldMaps(db, account, 11, 90).matches.size(), 4u);
+    }
+
+    class FreeCoachTest : public ProInputsTest {
+      protected:
+        static constexpr int64_t now = 1800000000;
+        static constexpr int64_t day = 86400;
+        const EntitlementSnapshot free{.state = EntitlementSnapshot::State::Inactive, .offerEnabled = true};
+        int nextId = 500;
+
+        void Games(int count, int64_t from, int zeroBoost, int session = 0) {
+            database::sqlite::Connection raw(db.GetRawDb(), false);
+            if (session) raw.Execute(std::format("INSERT INTO Sessions(id,account,started_at,ended_at) VALUES ({0},'Steam|hero',{1},{1}+7200);", session, from));
+            for (int i = 0; i < count; ++i, ++nextId) {
+                raw.Execute(std::format(R"(
+                    INSERT INTO Matches(id,timestamp,match_guid,win,playlist_id,gamemode,our_score,their_score,session_id,result_pending)
+                        VALUES ({0},datetime({1},'unixepoch'),'free-{0}',{0}%2,11,'2v2',{0}%2*2,1,{2},0);
+                    INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES ({0},'Steam|hero','Hero',0);
+                    INSERT INTO MatchAnalytics(match_id,format_version,data) VALUES ({0},1,'{{"v":1,"playSeconds":300,"players":[{{"id":"Steam|hero","team":0,"car":{{"sampledSeconds":300,"zeroBoostSeconds":{3}}}}}]}}');
+                )",
+                                        nextId, from + i * 600, session ? std::to_string(session) : "NULL", zeroBoost + i % 3));
+            }
+        }
+    };
+
+    TEST_F(FreeCoachTest, KeepsOneReportForAWeekThenMovesToANewSession) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(5, now - day, 90, 50);
+        const auto first = ProInputs::FreeCoach(db, free, account, now);
+        ASSERT_FALSE(first.report.findings.empty());
+        EXPECT_EQ(first.report.findings.front().id, "zero_boost");
+        EXPECT_EQ(first.report.sessionMatches, 5);
+        EXPECT_EQ(first.nextAtUnix, now + 7 * day);
+        EXPECT_TRUE(first.report.recurring.empty());
+        EXPECT_TRUE(first.report.practice.empty());
+
+        Games(6, now + 2 * day, 150, 51);
+        const auto same = ProInputs::FreeCoach(db, free, account, now + 7 * day - 1);
+        EXPECT_EQ(same.report.sessionMatches, 5);
+        EXPECT_EQ(same.sessionAtUnix, first.sessionAtUnix);
+        const auto next = ProInputs::FreeCoach(db, free, account, now + 7 * day);
+        ASSERT_FALSE(next.report.findings.empty());
+        EXPECT_EQ(next.report.sessionMatches, 6);
+
+        const auto idle = ProInputs::FreeCoach(db, free, account, now + 15 * day);
+        EXPECT_TRUE(idle.report.findings.empty());
+        EXPECT_FALSE(idle.hasSession);
+    }
+
+    TEST_F(FreeCoachTest, DoesNotSpendTheWeekWithoutFindings) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(4, now - 2 * day, 90, 50);
+        const auto small = ProInputs::FreeCoach(db, free, account, now);
+        EXPECT_TRUE(small.report.findings.empty());
+        EXPECT_TRUE(small.hasSession);
+        EXPECT_EQ(small.sessionMatches, 4);
+        EXPECT_EQ(small.baselineMatches, 20);
+        Games(5, now - day, 90, 51);
+        EXPECT_FALSE(ProInputs::FreeCoach(db, free, account, now).report.findings.empty());
+    }
+
+    TEST_F(FreeCoachTest, NeedsTheOfferAndSurvivesAClockSetBack) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(5, now - 2 * day, 90, 50);
+        for (const EntitlementSnapshot blocked : {EntitlementSnapshot{.state = EntitlementSnapshot::State::Inactive},
+                                                  EntitlementSnapshot{.state = EntitlementSnapshot::State::Active, .offerEnabled = true}})
+            EXPECT_TRUE(ProInputs::FreeCoach(db, blocked, account, now).report.findings.empty());
+        EXPECT_EQ(ProInputs::FreeCoach(db, free, account, now).nextAtUnix, now + 7 * day);
+        EXPECT_EQ(ProInputs::FreeCoach(db, free, account, now - day).nextAtUnix, now + 6 * day);
     }
 
     TEST_F(ProInputsTest, ReplayCoverageCountsRecentRankedGamesOnTheAccount) {

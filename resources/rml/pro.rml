@@ -15,7 +15,8 @@
             <div class="view-header row">
                 <div class="brand-title grow">OmniStats Pro</div>
                 <span class="label pro-trial" data-if="pro_trial != ''">{{pro_trial}}</span>
-                <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
+                <span class="pro-preview-label" data-if="pro_mode == 'preview' && !(free_coach_ready && pro_page == 'coach')">Preview with sample data</span>
+                <span class="label" data-if="free_coach_ready && pro_page == 'coach'">Your free weekly report</span>
                 <button class="primary compact" data-if="pro_mode == 'preview' && pro_signed_out" data-action="account-sign-in">Sign in</button>
                 <button class="primary compact" data-if="pro_mode == 'preview' && !pro_signed_out && pro_locked_message == ''" data-action="pro-open-pricing">See plans</button>
                 <button class="ghost compact" data-action="pro-close">Close</button>
@@ -50,6 +51,10 @@
                     <div class="muted pro-empty" data-if="!pro_loading && pro_page != 'maps' && pro_page != 'replays' && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
                     <div data-if="!pro_loading && week_playlist != ''">
                         <div class="pro-overview" data-if="pro_page == 'overview'">
+                            <div class="coach-top row free-coach" data-if="free_coach_ready">
+                                <div class="grow"><div class="value">Your free Coach report is ready</div><div class="pro-note">{{coach_top}}</div></div>
+                                <button class="primary compact" data-action="pro-page" data-page="coach">Open report</button>
+                            </div>
                             <div class="coach-top row replay-setup" data-if="replay_setup_note != ''">
                                 <div class="grow"><div class="value">Get more from your replays</div><div class="pro-note">{{replay_setup_count}}</div><div class="pro-note">{{replay_setup_note}}</div></div>
                                 <button class="ghost compact" data-if="replay_setup_action" data-action="open-replay-settings">Set up replays</button>

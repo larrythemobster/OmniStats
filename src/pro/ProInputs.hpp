@@ -14,6 +14,15 @@ struct ProChallengeState {
     int recorded = 0;
 };
 
+struct FreeCoachReport {
+    // Has findings only while a free report is available.
+    ProEngine::CoachReport report;
+    int64_t sessionAtUnix = 0, nextAtUnix = 0;
+    // The latest finished session this week, when it couldn't produce a report.
+    bool hasSession = false;
+    int sessionMatches = 0, baselineMatches = 0;
+};
+
 // Ranked 1v1, 2v2 and 3v3 games from the last 30 days.
 struct ReplayCoverage {
     int games = 0, analyzed = 0;
@@ -30,6 +39,8 @@ class ProInputs {
     static ProEngine::ReviewInput Review(const MatchDetail& detail, const std::string& account);
     static std::wstring LocalReplay(DatabaseManager& db, const std::string& matchGuid);
     static ProEngine::CoachInput Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId);
+    // Issues at most one report per account a week, for the newest finished session with something to report.
+    static FreeCoachReport FreeCoach(DatabaseManager& db, const EntitlementSnapshot& entitlement, const std::string& primaryId, int64_t nowUnix);
     static ReplayCoverage Replays(DatabaseManager& db, const std::string& primaryId);
     static void LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& input);
     static void LoadWeeklyHistory(DatabaseManager& db, ProEngine::TrendsInput& input);

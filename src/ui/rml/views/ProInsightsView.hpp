@@ -144,6 +144,11 @@ class ProInsightsView {
     bool SelectCoachPlaylist(const std::string& id);
     int SelectedCoachPlaylist() const;
     void SetCoach(const ProEngine::CoachReport& report);
+    // Preview only: replaces the sample Coach report while a free weekly report is available.
+    void SetFreeCoach(const FreeCoachReport& free);
+    bool FreeCoachReady() const {
+        return m_freeReady;
+    }
     const std::vector<ProFindingRow>& CoachFindings() const {
         return m_findings;
     }
@@ -218,6 +223,7 @@ class ProInsightsView {
     }
 
   private:
+    void ShowCoach(const ProEngine::CoachReport& report);
     const ProEngine::PlaylistSeries* SelectedTrendSeries() const;
     void RebuildWrapped();
     void RebuildTrendPlaylist();
@@ -242,6 +248,8 @@ class ProInsightsView {
     std::vector<ProFindingRow> m_findings;
     std::vector<ProCoachNote> m_recurring, m_practice;
     Rml::String m_topFinding;
+    bool m_freeReady = false;
+    Rml::String m_freeTitle, m_freeStatus;
 
     bool m_challengeActive = false;
     ProChallengeRow m_challenge;

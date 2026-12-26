@@ -16,7 +16,8 @@
                     <div class="label" data-if="tab == 'sessions' && sessions.size > 0">Select a session to open its recap.</div>
                     <div class="label" data-if="tab == 'trends' && !pro_weekly_trends && subtitle != ''">{{subtitle}}</div>
                     <div class="label" data-if="tab == 'trends' && pro_weekly_trends">Weekly and season trends<span data-if="pro_mode == 'preview'"> · Preview with sample data</span></div>
-                    <div class="label" data-if="tab == 'coach' && pro_mode == 'preview'">Coach preview with sample data</div>
+                    <div class="label" data-if="tab == 'coach' && pro_mode == 'preview' && !free_coach_ready">Coach preview with sample data</div>
+                    <div class="label" data-if="tab == 'coach' && free_coach_ready">Your free weekly report. The rank roadmap uses sample data.</div>
                     <div class="label" data-if="tab == 'people' && pro_mode == 'preview'">Duos and trios use sample data. The player list is yours.</div>
                     <div class="label" data-if="tab == 'season' && pro_mode == 'preview' && season_available && season_has_games">Season Wrapped uses sample data. The season summary is yours.</div>
                 </div>
@@ -178,6 +179,10 @@
                 <div class="coach-top row" data-if="pro_mode == 'pro' && coach_top != ''">
                     <div class="coach-summary grow">{{coach_top}}</div>
                     <button class="ghost compact" data-action="insights-tab" data-tab="coach">Open Coach</button>
+                </div>
+                <div class="coach-top row" data-if="free_coach_ready">
+                    <div class="coach-summary grow">Your free weekly Coach report: {{coach_top}}</div>
+                    <button class="ghost compact" data-action="insights-tab" data-tab="coach">Open report</button>
                 </div>
             </div>
 

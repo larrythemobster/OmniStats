@@ -849,6 +849,9 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("coach_playlists", &m_coachPlaylists);
     c.Bind("coach_playlist", &m_coachPlaylist);
     c.Bind("coach_meta", &m_coachMeta);
+    c.Bind("free_coach_ready", &m_freeReady);
+    c.Bind("free_coach_title", &m_freeTitle);
+    c.Bind("free_coach_status", &m_freeStatus);
     c.Bind("coach_progress", &m_coachProgress);
     c.Bind("coach_empty", &m_coachEmpty);
     c.Bind("coach_findings", &m_findings);
@@ -937,6 +940,9 @@ bool ProInsightsView::SetMode(Mode mode) {
     m_modeName = mode == Mode::Pro ? "pro" : mode == Mode::Preview ? "preview"
                                                                    : "hidden";
     m_lockedMessage.clear();
+    m_freeReady = false;
+    m_freeTitle.clear();
+    m_freeStatus.clear();
     m_loading = false;
     m_weeklyTrends = mode == Mode::Pro;
     m_trendDetails = false;
@@ -999,8 +1005,48 @@ int ProInsightsView::SelectedCoachPlaylist() const {
     return m_coachPlaylist.empty() ? -1 : std::stoi(m_coachPlaylist);
 }
 
+void ProInsightsView::SetFreeCoach(const FreeCoachReport& free) {
+    if (m_mode != Mode::Preview) return;
+    const auto day = [](int64_t unix) -> std::string {
+        std::tm local{};
+        char text[16]{};
+        if (localtime_s(&local, &unix) != 0) return {};
+        std::strftime(text, sizeof(text), "%d %b", &local);
+        return text;
+    };
+    using Report = ProEngine::CoachReport;
+    const bool ready = !free.report.findings.empty();
+    m_freeTitle.clear();
+    m_freeStatus.clear();
+    if (ready) {
+        m_freeTitle = std::format("{} session from {} · Next free report from {}", free.report.playlist, day(free.sessionAtUnix), day(free.nextAtUnix));
+    } else {
+        m_freeStatus = "You get one free Coach report a week from your own games. ";
+        if (free.hasSession && free.sessionMatches >= Report::MinSessionGames && free.baselineMatches >= Report::MinBaselineGames) {
+            m_freeStatus += "Your latest session had no clear change to report, so this week's is still waiting for you.";
+        } else {
+            m_freeStatus += std::format("It needs a finished session with {} games in one playlist, and {} earlier games there from the 30 days before.",
+                                        Report::MinSessionGames, Report::MinBaselineGames);
+            if (free.hasSession) m_freeStatus += std::format(" Your latest session has {} and {}.", free.sessionMatches, free.baselineMatches);
+        }
+    }
+    // The overview keeps its sample report, so sample and real findings never mix there.
+    if (ready)
+        ShowCoach(free.report);
+    else if (m_freeReady)
+        ShowCoach(ProEngine::Samples::Coach());
+    m_freeReady = ready;
+    Dirty("free_coach_ready");
+    Dirty("free_coach_title");
+    Dirty("free_coach_status");
+}
+
 void ProInsightsView::SetCoach(const ProEngine::CoachReport& report) {
     m_overview.SetCoach(report);
+    ShowCoach(report);
+}
+
+void ProInsightsView::ShowCoach(const ProEngine::CoachReport& report) {
     m_findings.clear();
     for (const auto& f : report.findings)
         m_findings.push_back(Row(f));

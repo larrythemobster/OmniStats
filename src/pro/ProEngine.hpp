@@ -440,6 +440,8 @@ namespace ProEngine {
 
     bool Available();
     CoachReport BuildCoachReport(const EntitlementSnapshot&, const CoachInput&);
+    // The weekly report for players without Pro: this session's findings, without recurring problems or goal checks.
+    CoachReport BuildFreeCoachReport(const EntitlementSnapshot&, const CoachInput&);
     ProTrendsReport BuildTrends(const EntitlementSnapshot&, const TrendsInput&);
     DuoReport BuildDuo(const EntitlementSnapshot&, const DuoInput&);
     WrappedFull BuildWrappedFull(const EntitlementSnapshot&, const WrappedInput&);

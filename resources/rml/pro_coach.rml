@@ -7,9 +7,11 @@
             <div class="label mono" data-if="pro_mode == 'pro' && recap_can_step">{{recap_step_label}}</div>
             <button class="ghost compact" data-if="pro_mode == 'pro' && recap_can_step" data-action="coach-prev-session" data-attrif-disabled="!recap_can_prev">Newer</button>
             <div class="label grow" data-if="pro_mode == 'pro'">{{recap_title}}</div>
-            <div class="label grow" data-if="pro_mode == 'preview'">Sample session</div>
+            <div class="label grow" data-if="pro_mode == 'preview' && !free_coach_ready">Sample session</div>
+            <div class="label grow" data-if="free_coach_ready">{{free_coach_title}}</div>
             <button class="ghost compact" data-action="pro-open-trends">Long-range trends</button>
         </div>
+        <div class="callout free-coach-status" data-if="free_coach_status != ''">{{free_coach_status}}</div>
         <div class="row gap-sm view-filters wrap" data-if="coach_playlists.size > 1">
             <span class="label">Playlist</span>
             <button class="tab-button pill" data-for="pl : coach_playlists" data-action="coach-playlist" data-attr-data-playlist="pl.id" data-class-active="coach_playlist == pl.id">{{pl.label}}</button>
@@ -36,10 +38,14 @@
                 <button class="ghost compact" data-action="challenge-start" data-attr-data-finding="f.id" data-games="10">10-game challenge</button>
             </div>
         </div>
+        <div class="row gap-sm free-coach-more" data-if="free_coach_ready">
+            <div class="label grow">Pro reports on every session, tracks problems that keep coming back and checks whether your practice is working.</div>
+            <button class="ghost compact" data-action="pro-open-pricing">See plans</button>
+        </div>
         <div class="muted view-empty coach-empty" data-if="coach_findings.size == 0 && coach_observation == '' && coach_empty != '' && !pro_loading">{{coach_empty}}</div>
         <div class="muted view-empty" data-if="pro_mode == 'pro' && coach_meta == '' && coach_empty == '' && !pro_loading">Play a game to see your first session stats.</div>
     </div>
-    <div class="coach-finding coach-challenge" data-if="pro_page != 'roadmap' && challenge_active">
+    <div class="coach-finding coach-challenge" data-if="pro_page != 'roadmap' && challenge_active && (!free_coach_ready || pro_page == 'challenges')">
         <div class="coach-headline"><span class="coach-practice-label">ACTIVE CHALLENGE</span> {{challenge.headline}}</div>
         <div class="label">{{challenge.detail}}</div>
         <div class="coach-progress row">

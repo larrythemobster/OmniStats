@@ -7,6 +7,9 @@ namespace ProEngine {
     CoachReport BuildCoachReport(const EntitlementSnapshot&, const CoachInput&) {
         return {};
     }
+    CoachReport BuildFreeCoachReport(const EntitlementSnapshot&, const CoachInput&) {
+        return {};
+    }
     ProTrendsReport BuildTrends(const EntitlementSnapshot&, const TrendsInput&) {
         return {};
     }

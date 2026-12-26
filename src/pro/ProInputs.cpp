@@ -7,6 +7,8 @@
 #include "database/repository/SeasonRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <ctime>
 #include <filesystem>
@@ -28,6 +30,24 @@ namespace {
     constexpr int64_t kEarlierSeconds = 150 * 86400;
     constexpr int kSavedReports = 30;
     constexpr int64_t kRoadmapSeconds = 90 * 86400;
+    constexpr const char* kFreeCoachSetting = "free_coach_report|";
+
+    struct IssuedReport {
+        int64_t session = 0, sessionAt = 0, issuedAt = 0;
+    };
+
+    IssuedReport ReadIssued(const std::string& text) {
+        const auto j = nlohmann::json::parse(text, nullptr, false);
+        IssuedReport issued;
+        if (!j.is_object()) return issued;
+        const auto read = [&](const char* key, int64_t& out) {
+            if (const auto it = j.find(key); it != j.end() && it->is_number_integer()) out = it->get<int64_t>();
+        };
+        read("session", issued.session);
+        read("session_at", issued.sessionAt);
+        read("issued_at", issued.issuedAt);
+        return issued;
+    }
 
     std::vector<ProEngine::Match> History(Connection& db, const std::string& account, const AnalyticsWindow& window,
                                           int* currentSeason = nullptr) {
@@ -149,6 +169,56 @@ ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const S
             input.earlier.push_back(std::move(m));
     }
     return input;
+}
+
+FreeCoachReport ProInputs::FreeCoach(DatabaseManager& db, const EntitlementSnapshot& entitlement, const std::string& primaryId, int64_t nowUnix) {
+    FreeCoachReport out;
+    if (primaryId.empty()) return out;
+    const std::string setting = kFreeCoachSetting + primaryId;
+    auto issued = ReadIssued(db.GetSetting(setting));
+    // A clock that moved backwards must not hold the next report.
+    if (issued.issuedAt > nowUnix) issued = {};
+    std::vector<ProEngine::Match> history;
+    {
+        auto read = db.ReadConnection();
+        // An issued session can be two weeks old, and its baseline reaches 30 days further back.
+        history = History(read.Get(), primaryId, {nowUnix - 2 * ProEngine::WeekSeconds - kBaselineSeconds - 86400, nowUnix + 1});
+    }
+    std::map<int64_t, int64_t> ended;
+    for (const auto& m : history)
+        if (m.sessionId > 0) ended[m.sessionId] = m.row.timestampUnix;
+    const auto build = [&](int64_t session) {
+        const auto input = Coach({.primaryId = primaryId, .matches = history}, {.id = session}, -1);
+        return ProEngine::BuildFreeCoachReport(entitlement, input);
+    };
+    if (nowUnix < issued.issuedAt + ProEngine::WeekSeconds && ended.contains(issued.session)) {
+        out.report = build(issued.session);
+        if (!out.report.findings.empty()) {
+            out.sessionAtUnix = ended.at(issued.session);
+            out.nextAtUnix = issued.issuedAt + ProEngine::WeekSeconds;
+            return out;
+        }
+    }
+    std::vector<std::pair<int64_t, int64_t>> sessions;
+    for (const auto& [id, at] : ended)
+        if (at > issued.sessionAt && at >= nowUnix - ProEngine::WeekSeconds) sessions.emplace_back(at, id);
+    std::ranges::sort(sessions, std::greater{});
+    for (const auto& [at, id] : sessions) {
+        out.report = build(id);
+        if (out.report.locked) return out;
+        if (!out.hasSession) {
+            out.hasSession = true;
+            out.sessionMatches = out.report.sessionMatches;
+            out.baselineMatches = out.report.baselineMatches;
+        }
+        if (out.report.findings.empty()) continue;
+        if (!db.SetSetting(setting, nlohmann::json{{"session", id}, {"session_at", at}, {"issued_at", nowUnix}}.dump())) break;
+        out.sessionAtUnix = at;
+        out.nextAtUnix = nowUnix + ProEngine::WeekSeconds;
+        return out;
+    }
+    out.report = {};
+    return out;
 }
 
 ReplayCoverage ProInputs::Replays(DatabaseManager& db, const std::string& primaryId) {
