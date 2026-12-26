@@ -90,6 +90,7 @@ void ProReplayHabitsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("habit_goal_moments", &m_goals);
     c.Bind("habit_matches", &m_matches);
     c.Bind("habit_replays", &m_replays);
+    c.Bind("habit_empty_note", &m_emptyNote);
     c.Bind("habit_sample", &m_sample);
     c.Bind("habit_wins", &m_wins);
     c.Bind("habit_losses", &m_losses);
@@ -106,6 +107,26 @@ void ProReplayHabitsView::Bind(Rml::DataModelConstructor& c) {
 
 void ProReplayHabitsView::Reset(bool preview) {
     SetReport(preview ? ProEngine::Samples::ReplayHabits() : ProEngine::ReplayHabitsReport{});
+}
+
+bool ProReplayHabitsView::SetSetup(Setup setup) {
+    if (m_setup == setup) return false;
+    m_setup = std::move(setup);
+    if (!m_setup->analyze)
+        m_emptyNote = "None of these games have replay data yet. Turn on Analyze saved replays. Replays never leave your PC unless you upload them.";
+    else if (m_setup->files.waiting)
+        m_emptyNote = "OmniStats is still reading your saved replays. It does this between matches, so check back in a few minutes.";
+    else if (m_setup->files.saved)
+        m_emptyNote = "OmniStats couldn't read the saved replays for these games.";
+    else if (!m_setup->autoSave)
+        m_emptyNote = "This account has no saved replays for these games. Turn on Auto-save replays, or save each replay yourself.";
+    else if (m_setup->saveKey.empty())
+        m_emptyNote = "This account has no saved replays for these games. Set your save-replay key so OmniStats can save them.";
+    else
+        m_emptyNote = "This account has no saved replays for these games. Auto-save presses " + m_setup->saveKey +
+                      ", so check that Save Replay in Rocket League uses that key on this account too.";
+    if (m_handle) m_handle->DirtyVariable("habit_empty_note");
+    return true;
 }
 
 bool ProReplayHabitsView::SelectMoments(const std::string& kind) {

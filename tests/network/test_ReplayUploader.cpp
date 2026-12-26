@@ -69,6 +69,10 @@ class ReplayUploaderTestAccess {
         uploader.AnalyzeSavedReplaysForTests(now);
     }
 
+    static void SaveReplayTick(ReplayUploader& uploader, std::chrono::steady_clock::time_point now) {
+        uploader.SaveReplayTickForTests(now);
+    }
+
     static void SetDirectory(ReplayUploader& uploader, const TempDirectory& dir) {
         uploader.SetReplayDirectoryForTests(dir.path.string());
     }
@@ -271,6 +275,57 @@ TEST_F(ReplayUploadQueueTest, WinsOnlyUsesFileInsteadOfExpectedSaveAndLinksManua
     EXPECT_EQ(db->GetReplayUploadByPath(manual)->matchGuid, "WIN");
     EXPECT_EQ(status->lastBallchasingMatchGuid, "WIN");
     EXPECT_EQ(db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 10).size(), 2u);
+}
+
+TEST_F(ReplayUploadQueueTest, ReportsASaveKeyRocketLeagueIgnored) {
+    using namespace std::chrono_literals;
+    Config::Update([](ConfigData& c) {
+        c.auto_save_replays = true;
+        c.key_save_replay = VK_F6;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    ReplayUploader uploader(state->liveMatch, state->status, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    int presses = 0;
+    ReplayUploaderTestAccess::SetTasks(uploader, {}, [&](int, int) { ++presses; return true; });
+    const auto old = dir.path / "old.replay";
+    WriteReplay(old, "old");
+    std::filesystem::last_write_time(old, std::filesystem::file_time_type::clock::now() - 1h);
+
+    auto now = std::chrono::steady_clock::now();
+    const auto tick = [&](std::chrono::seconds later) { ReplayUploaderTestAccess::SaveReplayTick(uploader, now += later); };
+    const auto play = [&](const std::string& guid, bool finished) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
+            match.inMatch = true;
+            match.myTeam = 0;
+            match.matchGuid = guid;
+        });
+        tick(0s);
+        tick(kSaveReplayDelay);
+        if (finished) SaveMatch(guid, true);
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inMatch = false; });
+        tick(1s);
+    };
+
+    play("left-early", false);
+    tick(kSavedReplayWait);
+    EXPECT_EQ(presses, 1);
+    EXPECT_EQ(state->status->replaySaveMissedKey.load(), 0);
+
+    play("not-saved", true);
+    tick(kSavedReplayWait - 1s);
+    EXPECT_EQ(state->status->replaySaveMissedKey.load(), 0);
+    tick(1s);
+    EXPECT_EQ(state->status->replaySaveMissedKey.load(), VK_F6);
+
+    play("saved", true);
+    const auto written = dir.path / "new.replay";
+    WriteReplay(written, "saved");
+    std::filesystem::last_write_time(written, std::filesystem::file_time_type::clock::now() + 1s);
+    tick(kSavedReplayWait);
+    EXPECT_EQ(presses, 3);
+    EXPECT_EQ(state->status->replaySaveMissedKey.load(), 0);
 }
 
 TEST_F(ReplayUploadQueueTest, RankedOnlyRejectsCasualReplayEvenWhenQueuePointsAtRankedMatch) {

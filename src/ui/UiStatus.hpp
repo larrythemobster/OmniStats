@@ -40,4 +40,6 @@ struct UiStatus {
     std::string lastBallchasingMatchGuid;
     std::string lastBallchasingUrl;
     std::atomic<uint64_t> replayUploadVersion{0};
+    // The save-replay key that was pressed when Rocket League last saved nothing; 0 once a save works.
+    std::atomic<int> replaySaveMissedKey{0};
 };

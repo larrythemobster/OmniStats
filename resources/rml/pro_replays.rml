@@ -16,7 +16,7 @@
     </div>
     <div class="muted pro-empty habit-empty" data-if="habit_matches == 0 && pro_locked_message == ''">No ranked games in this range. Try another playlist or date range.</div>
     <div class="habit-empty" data-if="habit_matches > 0 && habit_replays == 0">
-        <div class="pro-note">None of these games have been analyzed from a replay yet. Save a replay after a match and turn on Analyze saved replays in Settings > Replays. Replays never leave your PC unless you upload them.</div>
+        <div class="pro-note">{{habit_empty_note}}</div>
         <button class="ghost compact" data-action="open-replay-settings">Replay settings</button>
     </div>
     <div data-if="habit_replays > 0">

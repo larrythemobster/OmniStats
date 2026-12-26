@@ -29,6 +29,22 @@ struct ProMomentRow {
 
 class ProReplayHabitsView {
   public:
+    struct ReplayFiles {
+        bool saved = false;   // at least one game in the range has its replay on this PC
+        bool waiting = false; // replays are still queued for analysis
+        bool operator==(const ReplayFiles&) const = default;
+    };
+    struct Setup {
+        ReplayFiles files;
+        bool analyze = false, autoSave = false;
+        std::string saveKey; // empty when no key is set
+        bool operator==(const Setup&) const = default;
+    };
+    // Explains an empty page. Returns true when the text changed.
+    bool SetSetup(Setup setup);
+    const Rml::String& EmptyNote() const {
+        return m_emptyNote;
+    }
     void Bind(Rml::DataModelConstructor& constructor);
     void Attach(std::optional<Rml::DataModelHandle> handle) {
         m_handle = handle;
@@ -42,6 +58,8 @@ class ProReplayHabitsView {
   private:
     void RefreshMoments();
     std::optional<Rml::DataModelHandle> m_handle;
+    std::optional<Setup> m_setup;
+    Rml::String m_emptyNote;
     int m_matches = 0, m_replays = 0;
     Rml::String m_sample, m_wins, m_losses, m_takeaway, m_practice, m_goalSample;
     std::vector<ProHabitRow> m_decisions, m_mechanics;

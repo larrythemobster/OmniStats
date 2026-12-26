@@ -508,6 +508,7 @@ class RmlUiController final : public Rml::EventListener {
     std::future<std::shared_ptr<ProSetupResult>> m_proSetupJob;
     std::string m_proSetupKey;
     ReplayCoverage m_replayCoverage;
+    ProReplayHabitsView::ReplayFiles m_habitFiles;
     ProEngine::RoadmapReport m_proRoadmap;
     uint64_t m_proTargetRevision = 0;
     // Runs on the next Pro job, off the UI thread.
@@ -523,6 +524,8 @@ class RmlUiController final : public Rml::EventListener {
     std::optional<ProRankGoalCommand> m_proRankGoal;
     int m_proChallengeRevision = 0;
     void RefreshChallengeNote();
+    void RefreshReplaySaveNote();
+    int m_replaySaveNotedKey = 0;
     std::optional<uint64_t> m_challengeNoteSequence;
     std::future<std::string> m_challengeNote;
     int64_t m_proStatusChecked = -1;

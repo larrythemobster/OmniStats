@@ -198,7 +198,9 @@ struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     void UploadLoop(std::stop_token stopToken);
     void PublishUploadState();
     Config::RevisionSubscription WatchConfig();
-    void CheckAndSaveReplay();
+    void CheckAndSaveReplay(std::chrono::steady_clock::time_point now);
+    // Reports a save key that Rocket League ignored.
+    void CheckReplayWasSaved(std::chrono::steady_clock::time_point now);
     const std::vector<fs::path>& ReplayDirectories();
     void ScanReplayDirectories(bool initialScan, bool uploadEnabled);
     void ProcessPendingUploads(Http::IHttpClient& client, std::stop_token stopToken);
@@ -224,6 +226,13 @@ struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     std::string m_lastSavedGuid;
     std::string m_pendingSaveGuid;
     std::chrono::steady_clock::time_point m_pendingSaveSince{};
+    struct SaveCheck {
+        std::string guid;
+        int key = 0;
+        fs::file_time_type pressedAt;
+        std::optional<std::chrono::steady_clock::time_point> endedAt;
+    };
+    std::optional<SaveCheck> m_saveCheck;
     std::once_flag m_directoryInit;
     std::vector<fs::path> m_directories;
     int64_t m_analysisBeforeId = 0;
@@ -263,6 +272,11 @@ void ReplayUploader::AnalyzeSavedReplaysForTests(std::chrono::steady_clock::time
     m_state->m_running = true;
     m_state->AnalyzeSavedReplays(now);
     m_state->m_running = false;
+}
+
+void ReplayUploader::SaveReplayTickForTests(std::chrono::steady_clock::time_point now) {
+    m_state->CheckAndSaveReplay(now);
+    m_state->CheckReplayWasSaved(now);
 }
 
 void ReplayUploader::SetReplayDirectoryForTests(const std::string& directory) {
@@ -318,7 +332,7 @@ const std::vector<fs::path>& ReplayUploader::WorkerState::ReplayDirectories() {
     return m_directories;
 }
 
-void ReplayUploader::WorkerState::CheckAndSaveReplay() {
+void ReplayUploader::WorkerState::CheckAndSaveReplay(std::chrono::steady_clock::time_point now) {
     if (!m_live) return;
     const ConfigData conf = Config::Read();
 
@@ -326,7 +340,6 @@ void ReplayUploader::WorkerState::CheckAndSaveReplay() {
     const bool inMatch = liveSnap->inMatch;
     const int myTeam = liveSnap->myTeam;
     const auto& guid = liveSnap->matchGuid;
-    const auto now = std::chrono::steady_clock::now();
 
     if (!conf.auto_save_replays || !IsValidSaveReplayKey(conf.key_save_replay) || !inMatch || guid.empty() || myTeam == -1 ||
         guid == m_lastSavedGuid) {
@@ -343,6 +356,7 @@ void ReplayUploader::WorkerState::CheckAndSaveReplay() {
 
     // RL's in-match save replay requires holding the bind. A focused-away player gets
     // another attempt each tick until the match ends.
+    const auto pressedAt = fs::file_time_type::clock::now();
     const bool saved = m_saveReplayKeyForTests
                            ? m_saveReplayKeyForTests(conf.key_save_replay, 1500)
                            : ::SimulateSaveReplayKeyPress(conf.key_save_replay, 1500);
@@ -351,8 +365,38 @@ void ReplayUploader::WorkerState::CheckAndSaveReplay() {
     }
     m_lastSavedGuid = guid;
     m_pendingSaveGuid.clear();
+    if (!m_saveCheck) m_saveCheck = SaveCheck{guid, conf.key_save_replay, pressedAt, {}};
     std::cout << "[ReplayUploader] Executed Save Replay keystroke (VK: " << conf.key_save_replay
               << ") for match " << PrivacyLog::Sensitive(guid, "match GUID") << "\n";
+}
+
+void ReplayUploader::WorkerState::CheckReplayWasSaved(std::chrono::steady_clock::time_point now) {
+    if (!m_saveCheck || !m_live || !m_status || !m_db) return;
+    const auto live = m_live->GetSnapshot();
+    if (!m_saveCheck->endedAt) {
+        if (live->inMatch && live->matchGuid == m_saveCheck->guid) return;
+        m_saveCheck->endedAt = now;
+    }
+    if (now - *m_saveCheck->endedAt < kSavedReplayWait) return;
+    const auto check = *std::exchange(m_saveCheck, std::nullopt);
+
+    bool readable = false;
+    for (const auto& dir : ReplayDirectories()) {
+        std::error_code ec;
+        readable = readable || fs::is_directory(dir.parent_path(), ec);
+        for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            std::error_code fileError;
+            if (_wcsicmp(it->path().extension().c_str(), L".replay") != 0) continue;
+            if (const auto written = it->last_write_time(fileError); fileError || written < check.pressedAt) continue;
+            m_status->replaySaveMissedKey.store(0);
+            return;
+        }
+    }
+    // A match left early has no result, and Rocket League saves no replay for it.
+    const auto match = m_db->QueryMatchReplayInfo(check.guid);
+    if (!readable || !match || !match->win) return;
+    m_status->replaySaveMissedKey.store(check.key);
+    std::cout << "[ReplayUploader] Rocket League saved no replay after the Save Replay keystroke\n";
 }
 
 void ReplayUploader::WorkerState::ScanReplayDirectories(bool initialScan, bool uploadEnabled) {
@@ -624,7 +668,10 @@ void ReplayUploader::WorkerState::WorkerLoop() {
             m_analysisBeforeId = 0;
             m_analysisRetries.clear();
         }
-        if (!save) m_pendingSaveGuid.clear();
+        if (!save) {
+            m_pendingSaveGuid.clear();
+            m_saveCheck.reset();
+        }
         if (!upload) uploadWasEnabled = false;
         if (!analyze && !upload && !save) {
             gameWasRunning = false;
@@ -635,7 +682,11 @@ void ReplayUploader::WorkerState::WorkerLoop() {
 
         const bool gameRunning = m_gameRunning();
         try {
-            if (save && gameRunning) CheckAndSaveReplay();
+            if (save && gameRunning) {
+                const auto now = std::chrono::steady_clock::now();
+                CheckAndSaveReplay(now);
+                CheckReplayWasSaved(now);
+            }
             if ((analyze || upload) && (gameRunning || gameWasRunning || (analyze && !analysisWasEnabled))) {
                 const bool initialScan = upload ? !uploadWasEnabled : !analysisWasEnabled;
                 ScanReplayDirectories(initialScan, upload);
@@ -649,7 +700,10 @@ void ReplayUploader::WorkerState::WorkerLoop() {
         } catch (const std::exception& e) {
             std::cout << "[ReplayUploader] Worker loop error: " << e.what() << "\n";
         }
-        if (!gameRunning) m_pendingSaveGuid.clear();
+        if (!gameRunning) {
+            m_pendingSaveGuid.clear();
+            m_saveCheck.reset();
+        }
         gameWasRunning = gameRunning;
 
         std::unique_lock lock(m_mutex);

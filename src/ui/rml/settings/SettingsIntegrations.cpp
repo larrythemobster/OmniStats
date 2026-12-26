@@ -160,6 +160,8 @@ std::string SettingsPages::RenderReplays(
             << "' data-bind='" << bindTarget << "'>" << (active ? "Cancel" : "Clear") << "</button></div></div>";
         if (!active && !IsValidSaveReplayKey(config.key_save_replay)) {
             out << "<div class='setting-help loss'>Set your save-replay key to start saving replays.</div>";
+        } else if (!active && state && state->status->replaySaveMissedKey.load() == config.key_save_replay) {
+            out << "<div class='setting-help loss'>Rocket League didn't save your last replay. Check that Save Replay in its controls uses this key.</div>";
         }
     }
     out << SectionEnd();

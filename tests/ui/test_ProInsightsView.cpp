@@ -396,6 +396,21 @@ namespace {
         EXPECT_TRUE(early.width.empty());
     }
 
+    TEST(ProReplayHabitsView, EmptyPageNamesTheStepThatIsMissing) {
+        ProReplayHabitsView view;
+        const auto note = [&](ProReplayHabitsView::Setup setup) {
+            view.SetSetup(std::move(setup));
+            return view.EmptyNote();
+        };
+        EXPECT_NE(note({{}, false, true, "Backspace"}).find("Turn on Analyze saved replays"), std::string::npos);
+        EXPECT_NE(note({{.waiting = true}, true, true, "Backspace"}).find("still reading"), std::string::npos);
+        EXPECT_NE(note({{.saved = true}, true, true, "Backspace"}).find("couldn't read"), std::string::npos);
+        EXPECT_NE(note({{}, true, false, "Backspace"}).find("Turn on Auto-save"), std::string::npos);
+        EXPECT_NE(note({{}, true, true, ""}).find("Set your save-replay key"), std::string::npos);
+        EXPECT_NE(note({{}, true, true, "Backspace"}).find("presses Backspace"), std::string::npos);
+        EXPECT_FALSE(view.SetSetup({{}, true, true, "Backspace"}));
+    }
+
     TEST(ProInsightsView, RankEstimatesNeedMeasuredGamesNotKickoffOrRankGroupCounts) {
         ProInsightsView view;
         ProComparisonInput in{.state = ProComparisonInput::State::Ready, .matches = 4200};

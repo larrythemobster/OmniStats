@@ -2194,6 +2194,27 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
             controller.Update(config, false);
             capture("weekly-empty");
+            conn.Execute(R"(
+                UPDATE ReplayUploads SET analysis_version=1000;
+                INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+                    VALUES (900,datetime('now','-1 hour'),'DFH Stadium',1,'no-replay',11,'2v2',2,1);
+                INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES (900,'Steam|new_account','Local',0);
+                INSERT INTO MatchAnalytics(match_id,format_version,data) VALUES (900,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|new_account","team":0}]}');
+            )");
+            auto saving = config;
+            saving.analyze_saved_replays = saving.auto_save_replays = true;
+            saving.key_save_replay = VK_BACK;
+            controller.Update(saving, true);
+            click(".pro-window [data-page='replays']");
+            state->status->replaySaveMissedKey.store(VK_BACK);
+            const bool explained = WaitForTestCondition([&] {
+                controller.Update(saving, false);
+                auto* note = find(".habit-empty .pro-note");
+                return note && note->GetInnerRML().find("Auto-save presses") != std::string::npos;
+            });
+            capture("replay-habits-empty");
+            ASSERT_TRUE(explained);
+            controller.Update(config, true);
             click("[data-action='pro-close']");
             ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-window") == nullptr; }));
             click("[data-action='insights-open']");

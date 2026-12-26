@@ -753,6 +753,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     }
     if (m_sessionRecapDismissAtMs && (m_snap.live->inMatch || nowMs >= *m_sessionRecapDismissAtMs)) HideInsights();
     RefreshChallengeNote();
+    RefreshReplaySaveNote();
     if (m_insights.IsVisible() || m_proPanel.IsVisible()) RefreshInsights(false);
     if (m_history.IsVisible()) RefreshHistory(false);
     if (m_accounts.IsVisible()) RefreshAccounts(false);
@@ -1194,6 +1195,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     if (m_settingsPage == SettingsPage::Replays && m_state) {
         HashAppend(settingsHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
         HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->ballchasingTokenRejected.load(std::memory_order_relaxed)));
+        HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->replaySaveMissedKey.load(std::memory_order_relaxed)));
     }
     if (m_settingsPage == SettingsPage::Accounts || m_settingsPage == SettingsPage::Ranks) {
         HashAppend(settingsHash, m_accountsService ? m_accountsService->Version() : 0);

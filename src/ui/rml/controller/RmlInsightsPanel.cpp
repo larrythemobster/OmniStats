@@ -14,6 +14,7 @@
 #include <span>
 
 #include "core/config/StatsApiConfig.hpp"
+#include "core/game/ReplayBoost.hpp"
 #include "core/pro/EntitlementService.hpp"
 #include "core/session/SessionCore.hpp"
 #include "database/DatabaseManager.hpp"
@@ -27,6 +28,7 @@
 #include "ui/rml/backend/RecapExport.hpp"
 #include "ui/WrappedCardImage.hpp"
 #include "ui/window/ForegroundDetector.hpp"
+#include "ui/window/KeyNames.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "ui/rml/controller/UiMotion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
@@ -57,6 +59,7 @@ struct RmlUiController::ProJobResult {
     std::optional<ProEngine::FieldMapsReport> fieldMaps;
     ProEngine::ReplayHabitsReport replayHabits;
     ProEngine::DuoReport duo;
+    ProReplayHabitsView::ReplayFiles habitFiles;
     ProEngine::WrappedFull wrapped;
     std::map<int, std::string> playlistNames;
     std::optional<ProChallengeState> challenge;
@@ -100,6 +103,9 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
         }
     }
     const bool saveKey = IsValidSaveReplayKey(m_config.key_save_replay);
+    if (pro.ReplayHabits().SetSetup({m_habitFiles, m_config.analyze_saved_replays, m_config.auto_save_replays,
+                                     saveKey ? GetKeyDisplayName(m_config.key_save_replay) : std::string{}}))
+        m_renderDirty = true;
     if (pro.Overview().SetReplaySetup({active ? m_replayCoverage : ReplayCoverage{}, m_config.analyze_saved_replays, m_config.auto_save_replays, saveKey}))
         m_renderDirty = true;
     if (!active || m_proSetupJob.valid() || (!force && key == m_proSetupKey)) return;
@@ -224,6 +230,7 @@ void RmlUiController::RefreshPro(bool force) {
             if (showMaps && result->key == mapsKey) {
                 maps.SetReport(*result->fieldMaps);
                 pro.ReplayHabits().SetReport(result->replayHabits);
+                m_habitFiles = result->habitFiles;
                 m_proMapsKey = mapsKey;
                 pro.SetLockedMessage(result->fieldMaps->locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
             }
@@ -252,6 +259,9 @@ void RmlUiController::RefreshPro(bool force) {
             const auto input = ProInputs::FieldMaps(*db, account, id, days);
             out->fieldMaps = ProEngine::BuildFieldMaps(entitlement, input);
             out->replayHabits = ProEngine::BuildReplayHabits(entitlement, input);
+            // input.replays covers every account on this PC.
+            out->habitFiles.saved = std::ranges::any_of(input.matches, [&](const auto& match) { return input.replays.contains(match.matchId); });
+            out->habitFiles.waiting = !db->ListReplaysNeedingAnalysis(kReplayAnalysisVersion, 1).empty();
             return out;
         });
         return;
@@ -387,6 +397,15 @@ void RmlUiController::RefreshChallengeNote() {
     } catch (const std::future_error&) {
         // The queue dropped the job during shutdown.
     }
+}
+
+void RmlUiController::RefreshReplaySaveNote() {
+    if (!m_state || m_snap.live->inMatch) return;
+    const int missed = m_state->status->replaySaveMissedKey.load(std::memory_order_relaxed);
+    if (missed == m_replaySaveNotedKey) return;
+    m_replaySaveNotedKey = missed;
+    if (missed != 0 && missed == m_config.key_save_replay)
+        ShowToast("Rocket League didn't save the replay. Set Save Replay in its controls to " + GetKeyDisplayName(missed) + ", or change the key in Settings > Replays.", Toast::Error);
 }
 
 void RmlUiController::WatchPlay(const ProEngine::HabitMoment& moment) {

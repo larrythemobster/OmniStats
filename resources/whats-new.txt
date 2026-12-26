@@ -5,3 +5,4 @@ new: Watch your plays in Pro | Press Watch next to a double commit, whiff or goa
 new: A free Coach report every week | OmniStats picks one of your sessions and shows what changed and what to practice. Open Insights > Coach.
 new: Better MMR graph in Accounts | It now shows rank divisions, details when you hover, and rank changes OmniStats saved that this PC never saw.
 more: Insights | The Pro overview shows how many of your recent ranked games have replay data and helps you set up the rest.
+more: Replays | If auto-save is on and Rocket League doesn't save the replay, OmniStats now tells you to check your save-replay key.

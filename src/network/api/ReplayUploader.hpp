@@ -54,6 +54,8 @@ ReplayUploadResponseDecision EvaluateUploadResponse(
 ReplayFilterResult EvaluateReplayFilter(const ReplayFilterContext& ctx);
 
 inline constexpr auto kSaveReplayDelay = std::chrono::seconds(3);
+// Rocket League writes the file when the match ends, usually within 15 seconds.
+inline constexpr auto kSavedReplayWait = std::chrono::seconds(60);
 
 class ReplayUploader {
   public:
@@ -71,6 +73,7 @@ class ReplayUploader {
     void SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey);
     void ProcessPendingUploadsForTests(Http::IHttpClient& client);
     void AnalyzeSavedReplaysForTests(std::chrono::steady_clock::time_point now);
+    void SaveReplayTickForTests(std::chrono::steady_clock::time_point now);
     void SetReplayDirectoryForTests(const std::string& directory);
     void SetScanForTests(std::function<bool()> gameRunning, std::function<void(bool)> scan,
                          std::chrono::milliseconds scanInterval);
