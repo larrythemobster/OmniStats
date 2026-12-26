@@ -384,6 +384,21 @@ namespace StatsApiConfig {
         return DetectConfigPath();
     }
 
+    static std::optional<std::vector<std::string>> ReadLines(const std::filesystem::path& path) {
+        std::ifstream file{path};
+        if (!file.is_open()) return std::nullopt;
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(file, line);)
+            lines.push_back(std::move(line));
+        return lines;
+    }
+
+    int WebPort(const std::string& savedPath) {
+        constexpr int gameDefault = 49124;
+        const auto lines = ReadLines(StatsApiIni::EffectiveConfigPath(ResolveConfigPath(savedPath)));
+        return lines ? StatsApiIni::ReadExporterValues(*lines).webPort.value_or(gameDefault) : gameDefault;
+    }
+
     CheckResult VerifyConfig(const std::string& requestedPath, int expectedPort) {
         CheckResult result;
         result.expectedPort = expectedPort;
@@ -402,18 +417,14 @@ namespace StatsApiConfig {
             return result;
         }
 
-        std::ifstream file{std::filesystem::path(filePath)};
-        if (!file.is_open()) {
+        const auto lines = ReadLines(filePath);
+        if (!lines) {
             result.status = Status::ReadError;
             result.message = "Could not open Stats API config file for reading.";
             return result;
         }
-        std::vector<std::string> lines;
-        for (std::string line; std::getline(file, line);)
-            lines.push_back(std::move(line));
-        file.close();
 
-        const StatsApiIni::ExporterValues values = StatsApiIni::ReadExporterValues(lines);
+        const StatsApiIni::ExporterValues values = StatsApiIni::ReadExporterValues(*lines);
         const bool hasPacketSendRate = values.packetSendRate.has_value();
         const bool hasPort = values.port.has_value();
         if (hasPacketSendRate) result.packetSendRate = *values.packetSendRate;

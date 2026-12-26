@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
 #include <format>
+#include <fstream>
 
 #include <nlohmann/json.hpp>
 
@@ -71,6 +73,22 @@ namespace {
         ASSERT_NE(analytics.FindPlayer(account), nullptr);
         EXPECT_EQ(analytics.FindPlayer(account)->padsTaken, std::vector<int>{4});
         EXPECT_EQ(ProInputs::FieldMaps(db, account, 11, 90).matches.size(), 4u);
+    }
+
+    TEST_F(ProInputsTest, FieldMapsListOnlyReplaysStillOnThisPc) {
+        const auto kept = std::filesystem::temp_directory_path() / "omnistats-kept.replay";
+        std::ofstream(kept) << "replay";
+        database::sqlite::Connection raw(db.GetRawDb(), false);
+        raw.Execute("UPDATE Matches SET timestamp=datetime('now','-1 day');");
+        for (const auto& [guid, path] : {std::pair<const char*, std::string>{"first", kept.string()}, {"second", kept.string() + ".gone.replay"}, {"baseline", "\\\\server\\share\\a.replay"}, {"other-playlist", kept.parent_path().string() + "\\.\\" + kept.filename().string()}}) {
+            database::sqlite::Statement add(raw, "INSERT INTO ReplayUploads(file_path,file_name,match_guid,created_at,updated_at) VALUES (?1,'r',?2,0,0);");
+            add.Bind(1, path);
+            add.Bind(2, std::string(guid));
+            add.Execute();
+        }
+        EXPECT_EQ(ProInputs::FieldMaps(db, account, 11, 30).replays, (std::unordered_map<int64_t, std::string>{{4, "first"}}));
+        std::filesystem::remove(kept);
+        EXPECT_TRUE(ProInputs::FieldMaps(db, account, 11, 30).replays.empty());
     }
 
     class FreeCoachTest : public ProInputsTest {

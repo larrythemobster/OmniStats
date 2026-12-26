@@ -1,14 +1,12 @@
 #include "ui/window/ForegroundDetector.hpp"
 #include "platform/KeyPressSimulator.hpp"
 
-namespace {
-    HWND FindRocketLeagueWindow() {
-        if (HWND hwnd = FindWindowA("LaunchUnrealUWindowsClient", nullptr); IsRocketLeagueWindow(hwnd)) return hwnd;
-        for (const char* title : {"Rocket League (64-bit, DX11)", "Rocket League (32-bit, DX11)", "Rocket League"}) {
-            if (HWND hwnd = FindWindowA(nullptr, title); IsRocketLeagueWindow(hwnd)) return hwnd;
-        }
-        return nullptr;
+HWND FindRocketLeagueWindow() {
+    if (HWND hwnd = FindWindowA("LaunchUnrealUWindowsClient", nullptr); IsRocketLeagueWindow(hwnd)) return hwnd;
+    for (const char* title : {"Rocket League (64-bit, DX11)", "Rocket League (32-bit, DX11)", "Rocket League"}) {
+        if (HWND hwnd = FindWindowA(nullptr, title); IsRocketLeagueWindow(hwnd)) return hwnd;
     }
+    return nullptr;
 }
 
 bool IsRocketLeagueWindow(std::string_view className, std::string_view windowTitle) {

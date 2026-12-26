@@ -110,6 +110,44 @@ impl Totals {
     }
 }
 
+const MOMENT_LEAD_SECONDS: f32 = 4.0;
+
+// Seconds, game clock and overtime for every replay frame.
+struct Timeline(Vec<(f32, i32, bool)>);
+
+impl Timeline {
+    fn new(replay: &Replay) -> Self {
+        let object = |name: &str| replay.objects.iter().position(|o| o == name);
+        let clock_id = object("TAGame.GameEvent_Soccar_TA:SecondsRemaining");
+        let overtime_id = object("TAGame.GameEvent_Soccar_TA:bOverTime");
+        let (mut clock, mut overtime) = (300, false);
+        let frames = replay.network_frames.as_ref().map_or(&[][..], |n| &n.frames);
+        Self(frames.iter().map(|frame| {
+            for update in &frame.updated_actors {
+                let id = Some(usize::from(update.object_id));
+                match update.attribute {
+                    Attribute::Int(value) if id == clock_id => clock = value,
+                    Attribute::Boolean(value) if id == overtime_id => overtime = value,
+                    _ => {}
+                }
+            }
+            (frame.time, clock, overtime)
+        }).collect())
+    }
+
+    // Adds the clock at `frame` and the frame to start watching from.
+    fn mark(&self, frame: usize, mut play: Value) -> Value {
+        if let Some(&(time, clock, overtime)) = self.0.get(frame) {
+            play["f"] = json!(self.0.partition_point(|f| f.0 < time - MOMENT_LEAD_SECONDS));
+            play["c"] = json!(clock);
+            if overtime {
+                play["ot"] = json!(true);
+            }
+        }
+        play
+    }
+}
+
 const COMMIT_WINDOW_SECONDS: f32 = 0.5;
 const COMMIT_MERGE_SECONDS: f32 = 1.0;
 
@@ -118,11 +156,12 @@ struct Commit<'a> {
     player: &'a RemoteId,
     blue: bool,
     time: f32,
+    frame: usize,
     touch: bool,
 }
 
 struct CommitCount {
-    count: u32,
+    plays: Vec<(usize, &'static str)>,
     last: f32,
 }
 
@@ -147,10 +186,11 @@ fn double_commits<'a>(
             if miss.blue != other.blue || miss.player == other.player {
                 continue;
             }
-            for player in [miss.player, other.player] {
-                let tally = counts.entry(player).or_insert(CommitCount { count: 0, last: f32::NEG_INFINITY });
+            let roles = if other.touch { ["commit_missed", "commit_touched"] } else { ["commit_both_missed"; 2] };
+            for (player, role) in [miss.player, other.player].into_iter().zip(roles) {
+                let tally = counts.entry(player).or_insert(CommitCount { plays: Vec::new(), last: f32::NEG_INFINITY });
                 if miss.time - tally.last > COMMIT_MERGE_SECONDS {
-                    tally.count += 1;
+                    tally.plays.push((miss.frame, role));
                 }
                 tally.last = miss.time;
             }
@@ -165,9 +205,9 @@ fn team_commits(graph: &AnalysisGraph) -> Option<TeamCommits<'_>> {
     let kickoffs = graph.state::<KickoffCalculator>()?.events();
     let mut events = Vec::with_capacity(misses.len() + touches.len());
     events.extend(misses.iter().filter(|e| matches!(e.kind, WhiffEventKind::Whiff | WhiffEventKind::DisruptedAttempt))
-        .map(|e| Commit { player: &e.player, blue: e.is_team_0, time: e.time, touch: false }));
+        .map(|e| Commit { player: &e.player, blue: e.is_team_0, time: e.time, frame: e.frame, touch: false }));
     events.extend(touches.iter().map(|e| Commit {
-        player: &e.player, blue: e.is_team_0, time: e.time, touch: true,
+        player: &e.player, blue: e.is_team_0, time: e.time, frame: e.frame, touch: true,
     }));
     Some(double_commits(events, |time| kickoffs.iter().any(|k| (k.start_time..=k.end_time).contains(&time))))
 }
@@ -212,26 +252,33 @@ fn defender_snapshot(
     Some(result)
 }
 
-fn goal_against(goal: &GoalContextEvent, id: &RemoteId, blue: bool) -> Option<Value> {
+fn goal_against(goal: &GoalContextEvent, id: &RemoteId, blue: bool, timeline: &Timeline) -> Option<Value> {
     if goal.scoring_team_is_team_0 == blue {
         return None;
     }
     if let Some(shot) = &goal.scorer_last_touch {
-        defender_snapshot(shot.time, shot.ball_position?, &shot.players, id, blue)
+        Some(timeline.mark(shot.frame, defender_snapshot(shot.time, shot.ball_position?, &shot.players, id, blue)?))
     } else {
-        defender_snapshot(goal.time, goal.ball_position?, &goal.players, id, blue)
+        Some(timeline.mark(goal.frame, defender_snapshot(goal.time, goal.ball_position?, &goal.players, id, blue)?))
     }
 }
 
 fn plays(graph: &AnalysisGraph, id: &RemoteId, blue: bool, position: &PositioningStats,
-         commits: Option<&TeamCommits<'_>>) -> Value {
+         commits: Option<&TeamCommits<'_>>, timeline: &Timeline) -> Value {
     let mut result = json!({});
+    let mut moments = Vec::new();
     if let Some(counts) = commits.filter(|_| position.tracked_time > position.time_no_teammates) {
-        result["doubleCommits"] = json!(counts.get(id).map_or(0, |tally| tally.count));
+        let commits = counts.get(id).map_or(&[][..], |tally| &tally.plays);
+        result["doubleCommits"] = json!(commits.len());
+        moments.extend(commits.iter().map(|&(frame, role)| timeline.mark(frame, json!({"k": role}))));
     }
     if let Some(calc) = graph.state::<WhiffCalculator>() {
-        result["whiffs"] = json!(calc.events().iter().filter(|e| &e.player == id && e.kind == WhiffEventKind::Whiff).count());
+        let before = moments.len();
+        moments.extend(calc.events().iter().filter(|e| &e.player == id && e.kind == WhiffEventKind::Whiff)
+            .map(|e| timeline.mark(e.frame, json!({"k": "whiff"}))));
+        result["whiffs"] = json!(moments.len() - before);
     }
+    result["moments"] = Value::Array(moments);
     if let Some(calc) = graph.state::<FiftyFiftyCalculator>() {
         let mut counts = [0u32; 3];
         for event in calc.events().iter().filter(|e| !e.is_kickoff) {
@@ -253,7 +300,7 @@ fn plays(graph: &AnalysisGraph, id: &RemoteId, blue: bool, position: &Positionin
         result["kickoffs"] = calc.events().iter().filter_map(|e| kickoff(e, id, blue)).collect();
     }
     if let Some(calc) = graph.state::<MatchStatsCalculator>() {
-        result["goalsAgainst"] = calc.goal_context_events().iter().filter_map(|g| goal_against(g, id, blue)).collect();
+        result["goalsAgainst"] = calc.goal_context_events().iter().filter_map(|g| goal_against(g, id, blue, timeline)).collect();
     }
     if let Some(calc) = graph.state::<BeatenToBallCalculator>() {
         result["beatenToBall"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
@@ -336,6 +383,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .map(|(position, size)| Pad { x: position.x, y: position.y, big: *size == BoostPadSize::Big })
         .collect();
     let graph = stats.graph();
+    let timeline = Timeline::new(&replay);
     let projection = stats.projection().map_err(|e| format!("projection: {e:?}"))?;
     let events = graph.state::<BoostCalculator>().ok_or("missing boost pickups")?.pickup_events();
     let positioning_stats = projection.positioning.player_stats();
@@ -375,7 +423,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         if let Some(position) = positioning_stats.get(&p.remote_id) {
             let rotation = projection.rotation.player_stats().get(&p.remote_id);
             if let Some(data) = positioning(position, rotation) {
-                player["plays"] = plays(graph, &p.remote_id, team == 0, position, commits.as_ref());
+                player["plays"] = plays(graph, &p.remote_id, team == 0, position, commits.as_ref(), &timeline);
                 player["positioning"] = data;
             }
         }
@@ -515,21 +563,31 @@ mod tests {
     fn double_commit_credits_both_players_once_per_play() {
         let a = RemoteId::Steam(1);
         let b = RemoteId::Steam(2);
-        let miss = Commit { player: &a, blue: true, time: 10.0, touch: false };
-        let touch = Commit { player: &b, time: 10.2, touch: true, ..miss };
+        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 100, touch: false };
+        let touch = Commit { player: &b, time: 10.2, frame: 102, touch: true, ..miss };
         let events = vec![
             touch, miss, Commit { time: 10.3, ..touch },
-            Commit { time: 15.0, ..miss }, Commit { player: &b, time: 14.8, ..miss },
+            Commit { time: 15.0, frame: 150, ..miss }, Commit { player: &b, time: 14.8, frame: 148, ..miss },
         ];
         let counts = double_commits(events, |_| false);
-        assert_eq!((counts[&a].count, counts[&b].count), (2, 2));
+        assert_eq!(counts[&a].plays, [(100, "commit_missed"), (148, "commit_both_missed")]);
+        assert_eq!(counts[&b].plays, [(100, "commit_touched"), (148, "commit_both_missed")]);
+    }
+
+    #[test]
+    fn moments_start_before_the_play_and_keep_its_clock() {
+        let timeline = Timeline((0..100).map(|i| (3.5 + i as f32 * 0.5, 300 - i, i >= 90)).collect());
+        assert_eq!(timeline.mark(50, json!({"k": "whiff"})), json!({"k": "whiff", "f": 42, "c": 250}));
+        assert_eq!(timeline.mark(2, json!({})), json!({"f": 0, "c": 298}));
+        assert_eq!(timeline.mark(95, json!({}))["ot"], true);
+        assert_eq!(timeline.mark(100, json!({})), json!({}));
     }
 
     #[test]
     fn double_commit_excludes_separate_attempts_passes_opponents_and_kickoffs() {
         let a = RemoteId::Steam(1);
         let b = RemoteId::Steam(2);
-        let miss = Commit { player: &a, blue: true, time: 10.0, touch: false };
+        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 0, touch: false };
         let touch = Commit { player: &b, time: 10.2, touch: true, ..miss };
         let pass = Commit { time: 9.95, touch: true, ..miss };
         for events in [
@@ -548,14 +606,15 @@ mod tests {
         let graph = AnalysisGraph::new();
         let id = RemoteId::Steam(1);
         let counts = TeamCommits::new();
+        let timeline = Timeline(Vec::new());
         let mut p = PositioningStats { tracked_time: 30.0, time_no_teammates: 30.0, ..Default::default() };
-        let solo = plays(&graph, &id, true, &p, Some(&counts));
+        let solo = plays(&graph, &id, true, &p, Some(&counts), &timeline);
         assert!(solo.get("doubleCommits").is_none());
         p.time_no_teammates = 0.0;
-        let team = plays(&graph, &id, true, &p, Some(&counts));
+        let team = plays(&graph, &id, true, &p, Some(&counts), &timeline);
         assert_eq!(team["doubleCommits"], 0);
         assert!(team.get("whiffs").is_none());
-        assert!(plays(&graph, &id, true, &p, None).get("doubleCommits").is_none());
+        assert!(plays(&graph, &id, true, &p, None, &timeline).get("doubleCommits").is_none());
     }
 
     #[test]

@@ -7,6 +7,8 @@
 // Pure function determining whether a window's class and title match Rocket League.
 bool IsRocketLeagueWindow(std::string_view className, std::string_view windowTitle);
 
+HWND FindRocketLeagueWindow();
+
 // Pure function classifying a non-null foreground window.
 ForegroundKind ClassifyForegroundWindow(
     std::string_view className,

@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace ProEngine {
@@ -326,6 +327,8 @@ namespace ProEngine {
         int days = 30;
         int64_t nowUnix = 0;
         std::vector<AnalyticsMatchRow> matches;
+        // Match GUIDs by match id, for matches whose replay file is on this PC.
+        std::unordered_map<int64_t, std::string> replays;
     };
 
     struct PadRate {
@@ -394,14 +397,31 @@ namespace ProEngine {
         std::vector<ConcededSpot> spots;
     };
 
+    // A play that can be watched in its replay.
+    struct HabitMoment {
+        enum class Kind { DoubleCommit,
+                          Whiff,
+                          Conceded };
+        Kind kind = Kind::DoubleCommit;
+        std::string matchGuid;
+        int64_t playedAtUnix = 0;
+        bool win = false;
+        int ourScore = 0, theirScore = 0;
+        ReplayClock at;
+        std::string text;
+    };
+
     struct ReplayHabitsReport {
         static constexpr int MinSplitGames = 8;
+        // Per kind.
+        static constexpr int MaxMoments = 8;
         bool locked = true;
         int matches = 0, winGames = 0, lossGames = 0;
         bool duel = false;
         std::vector<HabitRow> decisions, mechanics;
         std::vector<KickoffRow> spawns, approaches;
         ConcededReport conceded;
+        std::vector<HabitMoment> moments;
         std::string takeaway, practice;
     };
 

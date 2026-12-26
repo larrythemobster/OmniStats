@@ -2,9 +2,21 @@
 #include "utils/DisplayText.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <format>
+#include <utility>
 
 namespace {
+    using Kind = ProEngine::HabitMoment::Kind;
+    constexpr std::pair<const char*, Kind> kMomentKinds[] = {{"commits", Kind::DoubleCommit}, {"whiffs", Kind::Whiff}, {"goals", Kind::Conceded}};
+
+    std::string ShortDate(int64_t unixSeconds) {
+        const std::time_t time = unixSeconds;
+        std::tm local{};
+        char buffer[16]{};
+        if (localtime_s(&local, &time) == 0) std::strftime(buffer, sizeof(buffer), "%d %b", &local);
+        return buffer;
+    }
     constexpr int kMinKickoffs = 5;
 
     std::string Count(int n, const char* noun) {
@@ -62,6 +74,20 @@ void ProReplayHabitsView::Bind(Rml::DataModelConstructor& c) {
         spot.RegisterMember("style", &ProConcededSpot::style);
     }
     c.RegisterArray<std::vector<ProConcededSpot>>();
+    if (auto row = c.RegisterStruct<ProMomentRow>()) {
+        row.RegisterMember("date", &ProMomentRow::date);
+        row.RegisterMember("result", &ProMomentRow::result);
+        row.RegisterMember("clock", &ProMomentRow::clock);
+        row.RegisterMember("text", &ProMomentRow::text);
+        row.RegisterMember("win", &ProMomentRow::win);
+        row.RegisterMember("index", &ProMomentRow::index);
+    }
+    c.RegisterArray<std::vector<ProMomentRow>>();
+    c.Bind("habit_moments", &m_momentRows);
+    c.Bind("habit_moment_kind", &m_momentKind);
+    c.Bind("habit_commit_moments", &m_commits);
+    c.Bind("habit_whiff_moments", &m_whiffs);
+    c.Bind("habit_goal_moments", &m_goals);
     c.Bind("habit_matches", &m_matches);
     c.Bind("habit_replays", &m_replays);
     c.Bind("habit_sample", &m_sample);
@@ -82,6 +108,33 @@ void ProReplayHabitsView::Reset(bool preview) {
     SetReport(preview ? ProEngine::Samples::ReplayHabits() : ProEngine::ReplayHabitsReport{});
 }
 
+bool ProReplayHabitsView::SelectMoments(const std::string& kind) {
+    if (kind == m_momentKind || std::ranges::find(kMomentKinds, kind, [](const auto& k) { return std::string_view(k.first); }) == std::end(kMomentKinds)) return false;
+    m_momentKind = kind;
+    RefreshMoments();
+    return true;
+}
+
+const ProEngine::HabitMoment* ProReplayHabitsView::Moment(int index) const {
+    return index >= 0 && index < static_cast<int>(m_moments.size()) ? &m_moments[index] : nullptr;
+}
+
+void ProReplayHabitsView::RefreshMoments() {
+    m_momentRows.clear();
+    for (size_t i = 0; i < m_moments.size(); ++i) {
+        const auto& m = m_moments[i];
+        if (std::ranges::find(kMomentKinds, m.kind, &std::pair<const char*, Kind>::second)->first != m_momentKind) continue;
+        std::string result = m.win ? "Win" : "Loss";
+        // A forfeit can leave the loser ahead.
+        if (m.win == (m.ourScore > m.theirScore)) result += std::format(" {}-{}", m.ourScore, m.theirScore);
+        m_momentRows.push_back({ShortDate(m.playedAtUnix), std::move(result),
+                                std::format("{}{}:{:02}", m.at.overtime ? "+" : "", m.at.seconds / 60, m.at.seconds % 60), m.text, m.win, static_cast<int>(i)});
+    }
+    if (!m_handle) return;
+    for (const char* name : {"habit_moments", "habit_moment_kind", "habit_commit_moments", "habit_whiff_moments", "habit_goal_moments"})
+        m_handle->DirtyVariable(name);
+}
+
 void ProReplayHabitsView::SetReport(const ProEngine::ReplayHabitsReport& report) {
     m_matches = report.matches;
     m_replays = report.winGames + report.lossGames;
@@ -94,6 +147,16 @@ void ProReplayHabitsView::SetReport(const ProEngine::ReplayHabitsReport& report)
     m_mechanics = HabitRows(report.mechanics);
     m_spawns = KickoffRows(report.spawns);
     m_approaches = KickoffRows(report.approaches);
+    m_moments = report.moments;
+    const auto count = [&](Kind kind) { return static_cast<int>(std::ranges::count(m_moments, kind, &ProEngine::HabitMoment::kind)); };
+    m_commits = count(Kind::DoubleCommit);
+    m_whiffs = count(Kind::Whiff);
+    m_goals = count(Kind::Conceded);
+    if (!(m_momentKind == "commits" ? m_commits : m_momentKind == "whiffs" ? m_whiffs
+                                                                           : m_goals))
+        m_momentKind = m_commits ? "commits" : m_whiffs ? "whiffs"
+                                                        : "goals";
+    RefreshMoments();
 
     const auto& conceded = report.conceded;
     m_conceded.clear();

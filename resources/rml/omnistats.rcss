@@ -3245,7 +3245,11 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .free-coach .value, .replay-setup .value { display: block; }
 .free-coach-more { align-items: center; margin: 12dp 0; }
 .habit-tables { margin-top: 12dp; }
-.habit-goals { display: block; margin-top: 12dp; }
+.habit-goals, .habit-moments { display: block; margin-top: 12dp; }
+.habit-moments .party-row { min-height: 30dp; font-size: 13dp; }
+.habit-moment-date { width: 48dp; flex-shrink: 0; }
+.habit-moment-result { width: 64dp; flex-shrink: 0; }
+.habit-moment-clock { width: 44dp; flex-shrink: 0; }
 .habit-goals .field-column { padding-top: 0; border-top-width: 0; }
 .habit-goals .party-cell.habit-goal-count { width: 140dp; }
 

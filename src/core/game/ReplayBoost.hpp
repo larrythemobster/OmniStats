@@ -30,7 +30,7 @@ struct ReplayBoostReport {
 };
 
 // Bumped when replay analysis gains new outputs, so saved replays are analyzed again.
-inline constexpr int kReplayAnalysisVersion = 5;
+inline constexpr int kReplayAnalysisVersion = 6;
 
 std::optional<ReplayBoostReport> AnalyzeReplayBoost(std::span<const unsigned char> replay, std::string& error);
 std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& json, std::string& error);

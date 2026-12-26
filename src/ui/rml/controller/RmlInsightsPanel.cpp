@@ -13,10 +13,12 @@
 #include <iostream>
 #include <span>
 
+#include "core/config/StatsApiConfig.hpp"
 #include "core/pro/EntitlementService.hpp"
 #include "core/session/SessionCore.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/api/RemoteConfig.hpp"
+#include "network/api/ReplayWatcher.hpp"
 #include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/SummaryService.hpp"
 #include "platform/KeyPressSimulator.hpp"
@@ -385,6 +387,43 @@ void RmlUiController::RefreshChallengeNote() {
     } catch (const std::future_error&) {
         // The queue dropped the job during shutdown.
     }
+}
+
+void RmlUiController::WatchPlay(const ProEngine::HabitMoment& moment) {
+    if (m_snap.live->inMatch && !m_snap.live->nonLiveReplayActive) {
+        ShowToast("Finish your match first, then press Watch.");
+        return;
+    }
+    ReplayWatcher::Target target{.matchGuid = moment.matchGuid, .primaryId = EffectivePrimaryId(), .frame = moment.at.frame};
+    StartBackgroundTask("Opening the replay in Rocket League...", [this, db = m_dbManager, target = std::move(target), host = m_config.host, iniPath = m_config.rocket_league_stats_api_config_path](std::stop_token stop) mutable -> std::function<void()> {
+        const auto fail = [this](const char* message) {
+            return [this, message] { ShowToast(message, Toast::Error); };
+        };
+        target.file = ProInputs::LocalReplay(*db, target.matchGuid);
+        if (target.file.empty()) return fail("That replay is no longer on this PC.");
+        if (!StatsApiConfig::IsRocketLeagueRunning()) return fail("Open Rocket League first, then press Watch.");
+        const int port = StatsApiConfig::WebPort(iniPath);
+        if (port <= 0) return fail("Rocket League's WebPort is turned off. Set WebPort=49124 in TAStatsAPI.ini and restart the game.");
+        switch (ReplayWatcher::Watch(target, host, port, stop)) {
+        case ReplayWatcher::Result::Unreachable:
+            return fail("Couldn't reach Rocket League. Restart the game and try again.");
+        case ReplayWatcher::Result::InMatch:
+            return fail("Finish your match first, then press Watch.");
+        case ReplayWatcher::Result::NotOpened:
+            return fail("Rocket League didn't open the replay. Go to the main menu and try again.");
+        case ReplayWatcher::Result::Cancelled:
+            return {};
+        case ReplayWatcher::Result::Playing:
+            break;
+        }
+        return [this] {
+            if (!m_config.second_monitor_mode) m_state->ui.showMenu = false;
+            if (const HWND game = FindRocketLeagueWindow()) {
+                if (IsIconic(game)) ShowWindow(game, SW_RESTORE);
+                SetForegroundWindow(game);
+            }
+        };
+    });
 }
 
 void RmlUiController::OpenProPricing() {
@@ -760,6 +799,12 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         const int id = action == "field-playlist" ? std::atoi(Attribute(target, "data-playlist").c_str()) : maps.Playlist();
         const int days = action == "field-days" ? std::atoi(Attribute(target, "data-days").c_str()) : maps.Days();
         if (maps.Select(id, days)) RefreshPro(false);
+    } else if (action == "habit-moments") {
+        if (m_insights.model.Pro().ReplayHabits().SelectMoments(Attribute(target, "data-kind"))) m_renderDirty = true;
+    } else if (action == "watch-play") {
+        auto& pro = m_insights.model.Pro();
+        if (pro.GetMode() != ProInsightsView::Mode::Pro || m_insightsAccount != EffectivePrimaryId()) return true;
+        if (const auto* moment = pro.ReplayHabits().Moment(std::atoi(Attribute(target, "data-index").c_str()))) WatchPlay(*moment);
     } else if (action == "pro-party-toggle") {
         const int index = std::atoi(Attribute(target, "data-index").c_str());
         const bool method = Attribute(target, "data-section") == "party-method";

@@ -21,6 +21,12 @@ struct ProConcededSpot {
     Rml::String left, top, style;
 };
 
+struct ProMomentRow {
+    Rml::String date, result, clock, text;
+    bool win = false;
+    int index = 0;
+};
+
 class ProReplayHabitsView {
   public:
     void Bind(Rml::DataModelConstructor& constructor);
@@ -29,8 +35,12 @@ class ProReplayHabitsView {
     }
     void Reset(bool preview);
     void SetReport(const ProEngine::ReplayHabitsReport& report);
+    // Accepts "commits", "whiffs" or "goals".
+    bool SelectMoments(const std::string& kind);
+    const ProEngine::HabitMoment* Moment(int index) const;
 
   private:
+    void RefreshMoments();
     std::optional<Rml::DataModelHandle> m_handle;
     int m_matches = 0, m_replays = 0;
     Rml::String m_sample, m_wins, m_losses, m_takeaway, m_practice, m_goalSample;
@@ -38,4 +48,8 @@ class ProReplayHabitsView {
     std::vector<ProKickoffRow> m_spawns, m_approaches;
     std::vector<ProConcededRow> m_conceded;
     std::vector<ProConcededSpot> m_spots;
+    std::vector<ProEngine::HabitMoment> m_moments;
+    Rml::String m_momentKind = "commits";
+    int m_commits = 0, m_whiffs = 0, m_goals = 0;
+    std::vector<ProMomentRow> m_momentRows;
 };

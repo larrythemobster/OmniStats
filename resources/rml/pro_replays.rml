@@ -48,6 +48,22 @@
                 </div>
             </div>
         </div>
+        <div class="habit-moments" data-if="habit_moments.size > 0">
+            <div class="row wrap gap-sm party-columns">
+                <div class="pro-heading grow">Watch your plays</div>
+                <button class="tab-button pill" data-if="habit_commit_moments > 0" data-action="habit-moments" data-kind="commits" data-class-active="habit_moment_kind == 'commits'">Double commits</button>
+                <button class="tab-button pill" data-if="habit_whiff_moments > 0" data-action="habit-moments" data-kind="whiffs" data-class-active="habit_moment_kind == 'whiffs'">Whiffs</button>
+                <button class="tab-button pill" data-if="habit_goal_moments > 0" data-action="habit-moments" data-kind="goals" data-class-active="habit_moment_kind == 'goals'">Goals against</button>
+            </div>
+            <div class="party-row" data-for="row : habit_moments">
+                <div class="habit-moment-date label">{{row.date}}</div>
+                <div class="habit-moment-result" data-class-win="row.win" data-class-loss="!row.win">{{row.result}}</div>
+                <div class="habit-moment-clock mono">{{row.clock}}</div>
+                <div class="party-name">{{row.text}}</div>
+                <button class="ghost compact" data-if="pro_mode == 'pro'" data-action="watch-play" data-attr-data-index="row.index">Watch</button>
+            </div>
+            <div class="field-key label">Watch opens the replay in Rocket League, 4 seconds before the play. Only games with a replay saved on this PC are listed.</div>
+        </div>
         <div class="row wrap field-results habit-tables" data-if="habit_spawns.size > 0">
             <div class="field-column">
                 <div class="party-row header">

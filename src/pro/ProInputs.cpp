@@ -115,9 +115,19 @@ ProEngine::ReviewInput ProInputs::Review(const MatchDetail& detail, const std::s
     return {&*detail.analytics, detail.events, account, team};
 }
 
+static std::filesystem::path ReplayOnThisPc(const std::string& path) {
+    // Imported history may contain paths from another machine. Never probe network shares.
+    if (path.size() < 3 || path[1] != ':' || path.find('"') != std::string::npos || path.find('\0') != std::string::npos) return {};
+    std::filesystem::path file(std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size()));
+    if (!file.is_absolute() || _wcsicmp(file.extension().c_str(), L".replay") != 0) return {};
+    std::error_code error;
+    return std::filesystem::is_regular_file(file, error) ? file : std::filesystem::path{};
+}
+
 std::wstring ProInputs::LocalReplay(DatabaseManager& db, const std::string& matchGuid) {
     if (matchGuid.empty()) return {};
     std::vector<std::string> paths;
+    // Files are checked after the read connection closes.
     {
         auto read = db.ReadConnection();
         Statement files(read.Get(), "SELECT file_path FROM ReplayUploads WHERE match_guid = ?1 COLLATE NOCASE ORDER BY id DESC;");
@@ -125,14 +135,8 @@ std::wstring ProInputs::LocalReplay(DatabaseManager& db, const std::string& matc
         while (files.Step())
             paths.push_back(files.Get<std::string>(0));
     }
-    for (const auto& path : paths) {
-        // Imported history may contain paths from another machine. Never probe network shares.
-        if (path.size() < 3 || path[1] != ':' || path.find('"') != std::string::npos || path.find('\0') != std::string::npos) continue;
-        const std::filesystem::path file(std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size()));
-        if (!file.is_absolute() || _wcsicmp(file.extension().c_str(), L".replay") != 0) continue;
-        std::error_code error;
-        if (std::filesystem::is_regular_file(file, error)) return file.wstring();
-    }
+    for (const auto& path : paths)
+        if (auto file = ReplayOnThisPc(path); !file.empty()) return file.wstring();
     return {};
 }
 
@@ -387,9 +391,27 @@ ProEngine::TrendsInput ProInputs::Trends(DatabaseManager& db, const std::string&
 
 ProEngine::FieldMapsInput ProInputs::FieldMaps(DatabaseManager& db, const std::string& primaryId, int playlistId, int days) {
     const int64_t now = std::time(nullptr);
-    auto read = db.ReadConnection();
-    return {primaryId, playlistId, days, now,
-            HistoryRepository::GetAnalysisHistory(read.Get(), primaryId, {now - days * 86400LL, now + 1, playlistId, true})};
+    struct SavedReplay {
+        int64_t matchId;
+        std::string guid, path;
+    };
+    std::vector<SavedReplay> saved;
+    ProEngine::FieldMapsInput input{primaryId, playlistId, days, now};
+    {
+        auto read = db.ReadConnection();
+        input.matches = HistoryRepository::GetAnalysisHistory(read.Get(), primaryId, {now - days * 86400LL, now + 1, playlistId, true});
+        Statement files(read.Get(), R"(
+            SELECT m.id, m.match_guid, r.file_path FROM ReplayUploads r JOIN Matches m ON m.match_guid = r.match_guid
+            WHERE r.match_guid <> '' AND m.playlist_id = ?1 AND m.timestamp >= datetime(?2,'unixepoch');
+        )");
+        files.Bind(1, playlistId);
+        files.Bind(2, now - days * 86400LL);
+        while (files.Step())
+            saved.push_back({files.Get<int64_t>(0), files.Get<std::string>(1), files.Get<std::string>(2)});
+    }
+    for (auto& replay : saved)
+        if (!ReplayOnThisPc(replay.path).empty()) input.replays.emplace(replay.matchId, std::move(replay.guid));
+    return input;
 }
 
 ProEngine::DuoInput ProInputs::Duo(DatabaseManager& db, const std::string& primaryId) {

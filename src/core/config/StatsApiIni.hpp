@@ -19,7 +19,7 @@ namespace StatsApiIni {
 
     struct ExporterValues {
         std::optional<float> packetSendRate;
-        std::optional<int> port;
+        std::optional<int> port, webPort;
     };
 
     inline std::string Trim(std::string_view text) {
@@ -95,6 +95,8 @@ namespace StatsApiIni {
                 if (const auto rate = ParseNumber<float>(value)) values.packetSendRate = *rate;
             } else if (key == "port") {
                 if (const auto port = ParseNumber<int>(value)) values.port = *port;
+            } else if (key == "webport") {
+                if (const auto port = ParseNumber<int>(value)) values.webPort = *port;
             }
         }
         return values;

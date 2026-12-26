@@ -150,8 +150,9 @@ TEST(ReplayBoost, StoresPlaysAndKeepsMissingCountsDistinctFromZero) {
     const auto report = ParseReplayBoostJson(R"({"players":[
         {"name":"Me","team":1,"plays":{"whiffs":0,"beatenToBall":3,"fiftyWins":4,"fiftyLosses":2,
             "kickoffs":[{"spawn":"diagonal","approach":"speed_flip","outcome":"win"}],
-            "goalsAgainst":[{"t":61.24,"x":-812,"y":4100,"ballX":300,"ballY":2900,"lastBack":true,"aheadOfBall":false,"teamAhead":false,"boost":12},
-                            {"t":90,"x":1,"y":2,"ballX":3,"ballY":4,"lastBack":false,"aheadOfBall":true,"teamAhead":true}]}},
+            "goalsAgainst":[{"t":61.24,"x":-812,"y":4100,"ballX":300,"ballY":2900,"lastBack":true,"aheadOfBall":false,"teamAhead":false,"boost":12,"f":1500,"c":239},
+                            {"t":90,"x":1,"y":2,"ballX":3,"ballY":4,"lastBack":false,"aheadOfBall":true,"teamAhead":true}],
+            "moments":[{"k":"whiff","f":2806,"c":220},{"k":"commit_missed","f":9000,"c":14,"ot":true},{"k":"no clock"}]}},
         {"name":"Old","team":0}]})",
                                              error);
     ASSERT_TRUE(report) << error;
@@ -180,6 +181,11 @@ TEST(ReplayBoost, StoresPlaysAndKeepsMissingCountsDistinctFromZero) {
     EXPECT_EQ(goal.boost, 12.0f);
     EXPECT_FALSE(plays.goalsAgainst->back().boost);
     EXPECT_TRUE(plays.goalsAgainst->back().teamAhead);
+    EXPECT_EQ(goal.at, (ReplayClock{1500, 239}));
+    EXPECT_FALSE(plays.goalsAgainst->back().at);
+    ASSERT_EQ(plays.moments.size(), 2u);
+    EXPECT_EQ(plays.moments[0].kind, "whiff");
+    EXPECT_EQ(plays.moments[1].at, (ReplayClock{9000, 14, true}));
 }
 
 TEST(ReplayBoost, LoadsPrePositioningAnalytics) {

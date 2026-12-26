@@ -1852,7 +1852,8 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                     ReplayPositioning pos{.trackedSeconds = 300, .avgTeammateDistance = sam ? 2200.0f : 2700.0f, .mostBackSeconds = sam ? 126.0f : 150.0f, .thirdSeconds = win ? std::array{96.0f, 99.0f, 105.0f} : std::array{126.0f, 99.0f, 75.0f}, .rotationSeconds = 300, .firstManSeconds = win ? 144.0f : 126.0f, .secondManSeconds = win ? 132.0f : 150.0f, .ambiguousRoleSeconds = 24};
                     ReplayPlays plays{.whiffs = win ? 2 : 4, .beatenToBall = 3, .doubleCommits = win ? 0 : 2, .fiftyWins = win ? 6 : 4, .fiftyLosses = 5, .fiftyNeutral = 1, .speedFlips = 3, .halfFlips = 2, .wavedashes = 1, .flicks = win, .flipResets = 0, .airDribbles = 0, .ceilingShots = 0};
                     plays.kickoffs = {{"diagonal", "speed_flip", win ? "win" : "loss"}, {"center", "front_flip", "neutral"}};
-                    plays.goalsAgainst = {{.seconds = 60, .x = sam ? 700.0f : -900.0f, .y = win ? -4300.0f : 1200.0f, .ballY = -2500, .lastBack = win == 1, .aheadOfBall = win == 0, .boost = 15.0f}};
+                    plays.goalsAgainst = {{.seconds = 60, .x = sam ? 700.0f : -900.0f, .y = win ? -4300.0f : 1200.0f, .ballY = -2500, .lastBack = win == 1, .aheadOfBall = win == 0, .boost = 15.0f, .at = ReplayClock{1500, 240}}};
+                    if (!win) plays.moments = {{"commit_missed", {2806, 220}}, {"commit_both_missed", {9000, 14, true}}, {"whiff", {4000, 180}}};
                     replay.players.push_back({.primaryId = account, .team = 0, .positioning = pos, .plays = std::move(plays)});
                     std::swap(pos.firstManSeconds, pos.secondManSeconds);
                     pos.mostBackSeconds = 300 - pos.mostBackSeconds;
@@ -1869,6 +1870,18 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                     positions.Bind(3, static_cast<int>(sam));
                     positions.Execute();
                 }
+            }
+            const auto replayDir = std::filesystem::temp_directory_path() / "omnistats-capture-replays";
+            std::filesystem::create_directories(replayDir);
+            database::sqlite::Statement recent(conn, "SELECT match_guid FROM Matches WHERE id BETWEEN 201 AND 220 AND match_guid<>'';");
+            while (recent.Step()) {
+                const auto guid = recent.Get<std::string>(0);
+                const auto file = replayDir / (guid + ".replay");
+                std::ofstream(file) << "replay";
+                database::sqlite::Statement saved(conn, "INSERT INTO ReplayUploads(file_path,file_name,match_guid,created_at,updated_at) VALUES (?1,?2,?2,0,0);");
+                saved.Bind(1, file.string());
+                saved.Bind(2, guid);
+                saved.Execute();
             }
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
                 match.sessionTotals.wins = 2;
@@ -2070,6 +2083,14 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         controller.Update(config, false);
         capture("replay-habits");
+        auto* watch = find("#pro-body .habit-moments");
+        ASSERT_NE(watch, nullptr);
+        EXPECT_EQ(find("#pro-body [data-action='watch-play']") != nullptr, entitlement.IsPro());
+        watch->ScrollIntoView(true);
+        controller.Update(config, false);
+        capture("replay-habits-watch");
+        click("#pro-body [data-kind='goals']");
+        EXPECT_NE(find("#pro-body .habit-moments")->GetInnerRML().find("You were ahead of the ball"), std::string::npos);
         mapsBody->SetScrollTop(mapsBody->GetScrollHeight());
         controller.Update(config, false);
         capture("replay-habits-goals");

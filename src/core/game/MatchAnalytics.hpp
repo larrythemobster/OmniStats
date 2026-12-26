@@ -83,12 +83,26 @@ struct ReplayKickoff {
     std::string spawn, approach, outcome;
 };
 
+// Where a play sits in its replay. `frame` starts a few seconds before it; the clock is the play itself.
+struct ReplayClock {
+    int frame = 0, seconds = 0;
+    bool overtime = false;
+    bool operator==(const ReplayClock&) const = default;
+};
+
+struct ReplayMoment {
+    // "whiff", "commit_missed", "commit_touched" or "commit_both_missed".
+    std::string kind;
+    ReplayClock at;
+};
+
 // Where the player was when a conceded shot was taken. Raw field uu; team 0 defends negative y.
 struct ReplayConceded {
     float seconds = 0.0f;
     float x = 0.0f, y = 0.0f, ballX = 0.0f, ballY = 0.0f;
     bool lastBack = false, aheadOfBall = false, teamAhead = false;
     std::optional<float> boost;
+    std::optional<ReplayClock> at;
 };
 
 // Plays detected in a saved replay. An empty field was not measured, which differs from zero.
@@ -98,6 +112,7 @@ struct ReplayPlays {
     std::optional<int> speedFlips, halfFlips, wavedashes, flicks, flipResets, airDribbles, ceilingShots;
     std::optional<std::vector<ReplayKickoff>> kickoffs;
     std::optional<std::vector<ReplayConceded>> goalsAgainst;
+    std::vector<ReplayMoment> moments;
 };
 
 struct PlayerAnalytics {

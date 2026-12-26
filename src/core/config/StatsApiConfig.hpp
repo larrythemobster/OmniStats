@@ -47,5 +47,7 @@ namespace StatsApiConfig {
     std::string FindConfigPathInLegendaryInstalled(const std::filesystem::path& installedJson);
     bool IsRocketLeagueRunning();
     CheckResult VerifyConfig(const std::string& filePath, int expectedPort);
+    // The WebSocket port the game takes commands on. 0 means it is turned off.
+    int WebPort(const std::string& savedPath);
 
 } // namespace StatsApiConfig

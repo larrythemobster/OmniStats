@@ -37,6 +37,7 @@ namespace ProEngine::Samples {
 class ProInputs {
   public:
     static ProEngine::ReviewInput Review(const MatchDetail& detail, const std::string& account);
+    // The saved replay file, or an empty path when it isn't on this PC.
     static std::wstring LocalReplay(DatabaseManager& db, const std::string& matchGuid);
     static ProEngine::CoachInput Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId);
     // Issues at most one report per account a week, for the newest finished session with something to report.

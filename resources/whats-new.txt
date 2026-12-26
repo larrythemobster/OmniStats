@@ -1,6 +1,7 @@
 2.6.5
 new: Player rank history | Click a player's name in the roster or in a saved match to see their ranks over time, plus your record with and against them.
 new: Replay habits in Pro | See your whiffs, double commits, 50/50s, mechanics and kickoffs in wins and losses, and where you were on goals against. Open Pro > Replay habits.
+new: Watch your plays in Pro | Press Watch next to a double commit, whiff or goal against to see it in Rocket League. Open Pro > Replay habits.
 new: A free Coach report every week | OmniStats picks one of your sessions and shows what changed and what to practice. Open Insights > Coach.
 new: Better MMR graph in Accounts | It now shows rank divisions, details when you hover, and rank changes OmniStats saved that this PC never saw.
 more: Insights | The Pro overview shows how many of your recent ranked games have replay data and helps you set up the rest.

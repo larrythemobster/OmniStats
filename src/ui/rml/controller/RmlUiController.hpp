@@ -351,6 +351,7 @@ class RmlUiController final : public Rml::EventListener {
     void BrowseStatsApiPath();
     // Runs `work` off the render thread; the returned callback runs on the render thread during Update().
     bool StartBackgroundTask(std::string startedToast, std::function<std::function<void()>(std::stop_token)> work);
+    void WatchPlay(const ProEngine::HabitMoment& moment);
     void PublishBackgroundTaskCompletion();
     enum class Toast { Success,
                        Info,

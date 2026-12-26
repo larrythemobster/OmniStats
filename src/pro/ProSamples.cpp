@@ -39,6 +39,18 @@ namespace ProEngine::Samples {
         report.conceded = {.goals = 118, .games = 56, .lastBack = 61, .aheadOfBall = 37, .teamAhead = 14, .lowBoost = 49, .boostGoals = 118};
         constexpr ConcededSpot spots[] = {{-300, -4700}, {250, -4550}, {-900, -4100}, {1100, -3900}, {600, -4300}, {-1600, -3300}, {1900, -3000}, {-400, -3500}, {2700, -2300, true}, {-2500, -1900, true}, {300, -2600}, {-3100, -700, true}, {1500, -1200, true}, {3200, 400, true}, {-900, 900, true}, {700, 2100, true}, {-2000, 2800, true}, {-600, -4900}, {900, -4800}, {-1300, -4600}};
         report.conceded.spots.assign(std::begin(spots), std::end(spots));
+        using Kind = HabitMoment::Kind;
+        const int64_t today = std::time(nullptr);
+        const auto moment = [&](Kind kind, int daysAgo, bool win, int ours, int theirs, int clock, const char* text) {
+            report.moments.push_back({kind, {}, today - daysAgo * 86400LL, win, ours, theirs, {0, clock}, text});
+        };
+        moment(Kind::DoubleCommit, 1, false, 3, 5, 220, "Your teammate got the touch, you missed");
+        moment(Kind::DoubleCommit, 1, false, 3, 5, 47, "You both went and both missed");
+        moment(Kind::DoubleCommit, 2, true, 4, 2, 131, "You got the touch, your teammate missed");
+        moment(Kind::Whiff, 1, false, 3, 5, 188, "You missed the ball");
+        moment(Kind::Whiff, 2, true, 4, 2, 64, "You missed the ball");
+        moment(Kind::Conceded, 1, false, 3, 5, 205, "You were ahead of the ball, 8 boost");
+        moment(Kind::Conceded, 1, false, 3, 5, 32, "You were last back, 34 boost");
         report.takeaway = "Whiffs: 3.4 per game in 24 losses vs 2.1 in 32 wins. This is the clearest difference in your replays.";
         report.practice = "Line your car up earlier and only jump or flip when you know you will reach the ball.";
         return report;

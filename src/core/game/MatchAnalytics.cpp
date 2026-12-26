@@ -103,6 +103,22 @@ namespace {
         {"ceilingShots", &ReplayPlays::ceilingShots},
     };
 
+    void WriteClock(nlohmann::json& j, const ReplayClock& at) {
+        j["f"] = at.frame;
+        j["c"] = at.seconds;
+        if (at.overtime) j["ot"] = true;
+    }
+
+    std::optional<ReplayClock> ReadClock(const nlohmann::json& j) {
+        std::optional<int> frame;
+        ReadOpt(j, "f", frame);
+        if (!frame) return std::nullopt;
+        ReplayClock at{*frame};
+        Read(j, "c", at.seconds);
+        Read(j, "ot", at.overtime);
+        return at;
+    }
+
     nlohmann::json PlaysJson(const ReplayPlays& plays) {
         auto j = nlohmann::json::object();
         for (const auto& [key, member] : kPlayCounts)
@@ -124,8 +140,14 @@ namespace {
                                     {"aheadOfBall", g.aheadOfBall},
                                     {"teamAhead", g.teamAhead}};
                 if (g.boost) goal["boost"] = std::round(*g.boost);
+                if (g.at) WriteClock(goal, *g.at);
                 goals.push_back(std::move(goal));
             }
+        }
+        if (!plays.moments.empty()) {
+            auto& moments = j["moments"] = nlohmann::json::array();
+            for (const auto& m : plays.moments)
+                WriteClock(moments.emplace_back(nlohmann::json{{"k", m.kind}}), m.at);
         }
         return j;
     }
@@ -259,7 +281,13 @@ std::optional<ReplayPlays> ReplayPlaysFromJson(const nlohmann::json& player) {
             Read(row, "aheadOfBall", g.aheadOfBall);
             Read(row, "teamAhead", g.teamAhead);
             ReadOpt(row, "boost", g.boost);
+            g.at = ReadClock(row);
         }
+    }
+    if (const auto* rows = Child(*j, "moments"); rows && rows->is_array()) {
+        plays.moments.reserve(rows->size());
+        for (const auto& row : *rows)
+            if (const auto at = row.is_object() ? ReadClock(row) : std::nullopt) plays.moments.push_back({String(row, "k"), *at});
     }
     return plays;
 }
