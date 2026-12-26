@@ -37,6 +37,9 @@ namespace ProEngine {
     FieldMapsReport BuildFieldMaps(const EntitlementSnapshot&, const FieldMapsInput&) {
         return {};
     }
+    ReplayHabitsReport BuildReplayHabits(const EntitlementSnapshot&, const FieldMapsInput&) {
+        return {};
+    }
     MatchReview BuildMatchReview(const EntitlementSnapshot&, const ReviewInput&) {
         return {};
     }

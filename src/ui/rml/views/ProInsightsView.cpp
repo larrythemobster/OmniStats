@@ -841,6 +841,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
 
     m_overview.Bind(c);
     m_fieldMaps.Bind(c);
+    m_replayHabits.Bind(c);
     c.Bind("pro_mode", &m_modeName);
     c.Bind("pro_loading", &m_loading);
     c.Bind("pro_locked_message", &m_lockedMessage);
@@ -910,6 +911,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
 void ProInsightsView::Attach(Rml::DataModelHandle handle) {
     m_overview.Attach(handle);
     m_fieldMaps.Attach(handle);
+    m_replayHabits.Attach(handle);
     m_handle = handle;
     m_bound = true;
 }
@@ -917,6 +919,7 @@ void ProInsightsView::Attach(Rml::DataModelHandle handle) {
 void ProInsightsView::Detach() {
     m_overview.Attach({});
     m_fieldMaps.Attach({});
+    m_replayHabits.Attach({});
     m_bound = false;
 }
 
@@ -938,6 +941,7 @@ bool ProInsightsView::SetMode(Mode mode) {
     m_weeklyTrends = mode == Mode::Pro;
     m_trendDetails = false;
     m_fieldMaps.Reset(mode == Mode::Preview);
+    m_replayHabits.Reset(mode == Mode::Preview);
     SetChallenges(std::nullopt, {}, {}, "");
     SetRoadmap({}, -1);
     if (mode == Mode::Preview) {

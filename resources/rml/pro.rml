@@ -4,6 +4,7 @@
     <link type="text/rcss" href="res://omnistats.rcss" />
     <link type="text/template" href="res://pro_duo.rml" />
     <link type="text/template" href="res://pro_field_maps.rml" />
+    <link type="text/template" href="res://pro_replays.rml" />
     <link type="text/template" href="res://pro_trends.rml" />
     <link type="text/template" href="res://pro_wrapped.rml" />
     <link type="text/template" href="res://pro_coach.rml" />
@@ -34,6 +35,7 @@
                         <button data-action="pro-page" data-page="trends" data-class-active="pro_page == 'trends'">Long-range trends</button>
                         <button data-action="pro-page" data-page="duo" data-class-active="pro_page == 'duo'">Duos and trios</button>
                         <button data-action="pro-page" data-page="maps" data-class-active="pro_page == 'maps'">Field maps</button>
+                        <button data-action="pro-page" data-page="replays" data-class-active="pro_page == 'replays'">Replay habits</button>
                     </div>
                 </div>
                 <div class="view-body" id="pro-body">
@@ -42,7 +44,10 @@
                     <div data-if="!pro_loading && pro_page == 'maps'">
                         <template src="pro_field_maps" />
                     </div>
-                    <div class="muted pro-empty" data-if="!pro_loading && pro_page != 'maps' && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
+                    <div data-if="!pro_loading && pro_page == 'replays'">
+                        <template src="pro_replays" />
+                    </div>
+                    <div class="muted pro-empty" data-if="!pro_loading && pro_page != 'maps' && pro_page != 'replays' && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
                     <div data-if="!pro_loading && week_playlist != ''">
                         <div class="pro-overview" data-if="pro_page == 'overview'">
                             <div class="row gap-sm">

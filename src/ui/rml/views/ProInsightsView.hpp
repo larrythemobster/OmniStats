@@ -4,6 +4,7 @@
 #include "pro/ProEngine.hpp"
 #include "pro/ProInputs.hpp"
 #include "ui/rml/views/ProFieldMapsView.hpp"
+#include "ui/rml/views/ProReplayHabitsView.hpp"
 #include "ui/rml/views/ProOverviewView.hpp"
 
 #include <RmlUi/Core/DataModelHandle.h>
@@ -133,6 +134,9 @@ class ProInsightsView {
     ProFieldMapsView& FieldMaps() {
         return m_fieldMaps;
     }
+    ProReplayHabitsView& ReplayHabits() {
+        return m_replayHabits;
+    }
     void SetLoading(bool loading);
     void SetLockedMessage(const std::string& message);
 
@@ -223,6 +227,7 @@ class ProInsightsView {
 
     ProOverviewView m_overview;
     ProFieldMapsView m_fieldMaps;
+    ProReplayHabitsView m_replayHabits;
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
     Mode m_mode = Mode::Hidden;

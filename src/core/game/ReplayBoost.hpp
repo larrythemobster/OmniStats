@@ -20,6 +20,7 @@ struct ReplayBoostPlayer {
     // Per entry of ReplayBoostReport::pads.
     std::vector<int> padsTaken;
     std::optional<ReplayPositioning> positioning;
+    std::optional<ReplayPlays> plays;
 };
 
 struct ReplayBoostReport {
@@ -29,12 +30,12 @@ struct ReplayBoostReport {
 };
 
 // Bumped when replay analysis gains new outputs, so saved replays are analyzed again.
-inline constexpr int kReplayAnalysisVersion = 4;
+inline constexpr int kReplayAnalysisVersion = 5;
 
 std::optional<ReplayBoostReport> AnalyzeReplayBoost(std::span<const unsigned char> replay, std::string& error);
 std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& json, std::string& error);
 // Falls back to replicated match metadata when the header omits the GUID.
 std::optional<std::string> ReadReplayMatchGuid(std::span<const unsigned char> replay, std::string& error);
 
-// Only players with car telemetry have estimated pad counts. Any matched player can have a pad map and positioning.
+// Only players with car telemetry have estimated pad counts. Any matched player can have a pad map, positioning and plays.
 int ApplyReplayBoost(MatchAnalytics& analytics, const ReplayBoostReport& report);

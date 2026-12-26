@@ -361,6 +361,50 @@ namespace ProEngine {
         std::string positioningTakeaway;
     };
 
+    // One side of a win/loss comparison: a per-game average, or a pooled share when the row is a share.
+    struct HabitSample {
+        int games = 0;
+        std::optional<float> value;
+    };
+
+    struct HabitRow {
+        std::string label;
+        bool share = false;
+        HabitSample wins, losses;
+    };
+
+    struct KickoffRow {
+        std::string label;
+        int won = 0, lost = 0, neutral = 0;
+    };
+
+    struct ConcededSpot {
+        // Rotated so the player attacks positive y.
+        float x = 0, y = 0;
+        bool aheadOfBall = false;
+    };
+
+    struct ConcededReport {
+        static constexpr int MaxSpots = 60;
+        static constexpr int LowBoost = 20;
+        int goals = 0, games = 0;
+        int lastBack = 0, aheadOfBall = 0, teamAhead = 0;
+        int lowBoost = 0, boostGoals = 0;
+        // Most recent goals only.
+        std::vector<ConcededSpot> spots;
+    };
+
+    struct ReplayHabitsReport {
+        static constexpr int MinSplitGames = 8;
+        bool locked = true;
+        int matches = 0, winGames = 0, lossGames = 0;
+        bool duel = false;
+        std::vector<HabitRow> decisions, mechanics;
+        std::vector<KickoffRow> spawns, approaches;
+        ConcededReport conceded;
+        std::string takeaway, practice;
+    };
+
     struct ReviewInput {
         const MatchAnalytics* analytics = nullptr;
         std::span<const MatchJournalEvent> events;
@@ -409,6 +453,7 @@ namespace ProEngine {
     RoadmapReport BuildRoadmap(const EntitlementSnapshot&, const RoadmapInput&);
     void CompareRoadmap(const EntitlementSnapshot&, RoadmapReport&, const RankBenchmark&);
     FieldMapsReport BuildFieldMaps(const EntitlementSnapshot&, const FieldMapsInput&);
+    ReplayHabitsReport BuildReplayHabits(const EntitlementSnapshot&, const FieldMapsInput&);
     MatchReview BuildMatchReview(const EntitlementSnapshot&, const ReviewInput&);
 
     namespace Samples {
@@ -418,6 +463,7 @@ namespace ProEngine {
         WrappedFull Wrapped();
         RoadmapReport Roadmap();
         FieldMapsReport FieldMaps();
+        ReplayHabitsReport ReplayHabits();
         MatchReview Review();
     }
 }

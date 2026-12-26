@@ -78,6 +78,28 @@ struct ReplayPositioning {
     int becameFirstManCount = 0;
 };
 
+struct ReplayKickoff {
+    // subtr-actor labels, e.g. "diagonal", "speed_flip", "win".
+    std::string spawn, approach, outcome;
+};
+
+// Where the player was when a conceded shot was taken. Raw field uu; team 0 defends negative y.
+struct ReplayConceded {
+    float seconds = 0.0f;
+    float x = 0.0f, y = 0.0f, ballX = 0.0f, ballY = 0.0f;
+    bool lastBack = false, aheadOfBall = false, teamAhead = false;
+    std::optional<float> boost;
+};
+
+// Plays detected in a saved replay. An empty field was not measured, which differs from zero.
+struct ReplayPlays {
+    std::optional<int> whiffs, beatenToBall, doubleCommits;
+    std::optional<int> fiftyWins, fiftyLosses, fiftyNeutral;
+    std::optional<int> speedFlips, halfFlips, wavedashes, flicks, flipResets, airDribbles, ceilingShots;
+    std::optional<std::vector<ReplayKickoff>> kickoffs;
+    std::optional<std::vector<ReplayConceded>> goalsAgainst;
+};
+
 struct PlayerAnalytics {
     std::string primaryId;
     std::string name;
@@ -100,6 +122,7 @@ struct PlayerAnalytics {
     std::vector<int> padsTaken;
     // Empty unless a saved replay was analyzed.
     std::optional<ReplayPositioning> positioning;
+    std::optional<ReplayPlays> plays;
 
     float AverageHitSpeed() const;
     int StatEvent(const std::string& eventName) const;
@@ -209,6 +232,7 @@ struct MatchAnalytics {
 };
 
 std::optional<ReplayPositioning> ReplayPositioningFromJson(const nlohmann::json& player);
+std::optional<ReplayPlays> ReplayPlaysFromJson(const nlohmann::json& player);
 nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& analytics);
 std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& json);
 

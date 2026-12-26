@@ -51,6 +51,7 @@ struct RmlUiController::ProJobResult {
     int coachPlaylist = -1;
     ProEngine::ProTrendsReport trends;
     std::optional<ProEngine::FieldMapsReport> fieldMaps;
+    ProEngine::ReplayHabitsReport replayHabits;
     ProEngine::DuoReport duo;
     ProEngine::WrappedFull wrapped;
     std::map<int, std::string> playlistNames;
@@ -150,7 +151,7 @@ void RmlUiController::RefreshPro(bool force) {
     if (!active && !m_proJob.valid()) return;
     const std::string key = active ? reportKey(playlist, roadmapPlaylist) : "";
     auto& maps = pro.FieldMaps();
-    const bool showMaps = active && pro.Overview().Page() == "maps";
+    const bool showMaps = active && pro.Overview().ShowsFieldReports();
     const std::string mapsKey = showMaps ? account + "|maps|" + std::to_string(m_lastInsightsRevision) + "|" +
                                                std::to_string(entitlement.checkedAtUnix) + "|" + std::to_string(maps.Playlist()) +
                                                "|" + std::to_string(maps.Days()) + "|" + std::to_string(std::time(nullptr) / 3600)
@@ -163,6 +164,7 @@ void RmlUiController::RefreshPro(bool force) {
         if (result && result->fieldMaps) {
             if (showMaps && result->key == mapsKey) {
                 maps.SetReport(*result->fieldMaps);
+                pro.ReplayHabits().SetReport(result->replayHabits);
                 m_proMapsKey = mapsKey;
                 pro.SetLockedMessage(result->fieldMaps->locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
             }
@@ -188,7 +190,9 @@ void RmlUiController::RefreshPro(bool force) {
         m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, id = maps.Playlist(), days = maps.Days(), mapsKey] {
             auto out = std::make_shared<ProJobResult>();
             out->key = mapsKey;
-            out->fieldMaps = ProEngine::BuildFieldMaps(entitlement, ProInputs::FieldMaps(*db, account, id, days));
+            const auto input = ProInputs::FieldMaps(*db, account, id, days);
+            out->fieldMaps = ProEngine::BuildFieldMaps(entitlement, input);
+            out->replayHabits = ProEngine::BuildReplayHabits(entitlement, input);
             return out;
         });
         return;
@@ -695,7 +699,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         }
     } else if (action == "field-playlist" || action == "field-days") {
         auto& pro = m_insights.model.Pro();
-        if (pro.GetMode() != ProInsightsView::Mode::Pro || pro.Overview().Page() != "maps") return true;
+        if (pro.GetMode() != ProInsightsView::Mode::Pro || !pro.Overview().ShowsFieldReports()) return true;
         auto& maps = pro.FieldMaps();
         const int id = action == "field-playlist" ? std::atoi(Attribute(target, "data-playlist").c_str()) : maps.Playlist();
         const int days = action == "field-days" ? std::atoi(Attribute(target, "data-days").c_str()) : maps.Days();

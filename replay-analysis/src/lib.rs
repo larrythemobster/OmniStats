@@ -1,10 +1,20 @@
+use std::collections::HashMap;
 use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use boxcars::{Attribute, Frame, HeaderProp, ParserBuilder, RemoteId, Replay};
 use serde_json::{json, Value};
 use subtr_actor::boost_pad_locations::boost_pad_layout_for_arena;
-use subtr_actor::{ArenaGeometry, BoostPadSize, PositioningStats, RotationPlayerStats, StatsCollector};
+use subtr_actor::stats::analysis_graph::AnalysisGraph;
+use subtr_actor::{
+    boost_amount_to_percent, AirDribbleCalculator, ArenaGeometry, BeatenToBallCalculator,
+    BoostCalculator, BoostPadSize, BoostPickupActivity, BoostPickupDetection, BoostPickupPadType,
+    CeilingShotCalculator, DodgeResetCalculator, FiftyFiftyCalculator, FlickCalculator,
+    GoalContextEvent, GoalContextPosition, GoalPlayerContext, HalfFlipCalculator, KickoffCalculator,
+    KickoffEvent, KickoffOutcome, KickoffSpawnPosition, MatchStatsCalculator, PositioningStats,
+    RotationPlayerStats, SpeedFlipCalculator, StatsCollector, StatsFrameResolution, TouchCalculator,
+    WavedashCalculator, WhiffCalculator, WhiffEventKind,
+};
 
 const SNAP_MAX_DISTANCE: f32 = 600.0;
 
@@ -78,19 +88,18 @@ fn nearest_pad(pads: &[Pad], x: f32, y: f32, big: bool) -> Option<usize> {
 }
 
 impl Totals {
-    fn record(&mut self, pads: &[Pad], event: &Value) {
-        let big = event["pad_type"] == "big";
-        let position = &event["player_position"];
-        let pad = position[0].as_f64().zip(position[1].as_f64())
-            .and_then(|(x, y)| nearest_pad(pads, x as f32, y as f32, big));
+    fn record(&mut self, pads: &[Pad], position: Option<[f32; 3]>, kind: BoostPickupPadType,
+              detection: BoostPickupDetection, steal: bool) {
+        let big = kind == BoostPickupPadType::Big;
+        let pad = position.and_then(|[x, y, _]| nearest_pad(pads, x, y, big));
         // A boost jump alone can be a delayed state correction far from any pickup.
-        if pad.is_none() && event["detection"] == "inferred_only" {
+        if pad.is_none() && detection == BoostPickupDetection::InferredOnly {
             return;
         }
         if let Some(index) = pad {
             self.pad_taken[index] += 1;
         }
-        let stolen = u32::from(event["is_steal"] == true);
+        let stolen = u32::from(steal);
         if big {
             self.big += 1;
             self.stolen_big += stolen;
@@ -101,13 +110,179 @@ impl Totals {
     }
 }
 
-fn take_player_stats(module: &mut Value, id: &Value) -> Option<Value> {
-    let entry = module.get_mut("player_stats")?.as_array_mut()?.iter_mut()
-        .find(|entry| entry.get("player_id") == Some(id))?;
-    Some(entry.get_mut("stats")?.take())
+const COMMIT_WINDOW_SECONDS: f32 = 0.5;
+const COMMIT_MERGE_SECONDS: f32 = 1.0;
+
+#[derive(Clone, Copy)]
+struct Commit<'a> {
+    player: &'a RemoteId,
+    blue: bool,
+    time: f32,
+    touch: bool,
 }
 
-fn positioning(p: PositioningStats, rotation: Option<RotationPlayerStats>) -> Option<Value> {
+struct CommitCount {
+    count: u32,
+    last: f32,
+}
+
+type TeamCommits<'a> = HashMap<&'a RemoteId, CommitCount>;
+
+fn double_commits<'a>(
+    mut events: Vec<Commit<'a>>,
+    is_kickoff: impl Fn(f32) -> bool,
+) -> TeamCommits<'a> {
+    events.retain(|e| !is_kickoff(e.time));
+    events.sort_unstable_by(|a, b| a.time.total_cmp(&b.time));
+    let mut counts = TeamCommits::new();
+    for miss in events.iter().filter(|e| !e.touch) {
+        let start = events.partition_point(|e| e.time < miss.time - COMMIT_WINDOW_SECONDS);
+        let end = events.partition_point(|e| e.time <= miss.time + COMMIT_WINDOW_SECONDS);
+        let nearby = &events[start..end];
+        // A late miss marker can belong to a successful pass or follow-up.
+        if nearby.iter().any(|e| e.touch && e.player == miss.player) {
+            continue;
+        }
+        for other in nearby {
+            if miss.blue != other.blue || miss.player == other.player {
+                continue;
+            }
+            for player in [miss.player, other.player] {
+                let tally = counts.entry(player).or_insert(CommitCount { count: 0, last: f32::NEG_INFINITY });
+                if miss.time - tally.last > COMMIT_MERGE_SECONDS {
+                    tally.count += 1;
+                }
+                tally.last = miss.time;
+            }
+        }
+    }
+    counts
+}
+
+fn team_commits(graph: &AnalysisGraph) -> Option<TeamCommits<'_>> {
+    let misses = graph.state::<WhiffCalculator>()?.events();
+    let touches = graph.state::<TouchCalculator>()?.events();
+    let kickoffs = graph.state::<KickoffCalculator>()?.events();
+    let mut events = Vec::with_capacity(misses.len() + touches.len());
+    events.extend(misses.iter().filter(|e| matches!(e.kind, WhiffEventKind::Whiff | WhiffEventKind::DisruptedAttempt))
+        .map(|e| Commit { player: &e.player, blue: e.is_team_0, time: e.time, touch: false }));
+    events.extend(touches.iter().map(|e| Commit {
+        player: &e.player, blue: e.is_team_0, time: e.time, touch: true,
+    }));
+    Some(double_commits(events, |time| kickoffs.iter().any(|k| (k.start_time..=k.end_time).contains(&time))))
+}
+
+fn kickoff(event: &KickoffEvent, id: &RemoteId, blue: bool) -> Option<Value> {
+    let taker = if blue { &event.team_zero_taker } else { &event.team_one_taker }.as_ref()?;
+    if &taker.player != id {
+        return None;
+    }
+    use KickoffSpawnPosition::*;
+    let spawn = match taker.spawn_position {
+        Center => "center",
+        OffCenterLeft | OffCenterRight => "off_center",
+        DiagonalLeft | DiagonalRight => "diagonal",
+        Unknown => return None,
+    };
+    let outcome = match event.outcome {
+        KickoffOutcome::Unknown => return None,
+        KickoffOutcome::Neutral => "neutral",
+        KickoffOutcome::TeamZeroWin if blue => "win",
+        KickoffOutcome::TeamOneWin if !blue => "win",
+        _ => "loss",
+    };
+    Some(json!({"spawn": spawn, "approach": taker.approach.as_label_value(), "outcome": outcome}))
+}
+
+fn defender_snapshot(
+    time: f32, ball: GoalContextPosition, players: &[GoalPlayerContext], id: &RemoteId, blue: bool,
+) -> Option<Value> {
+    let defender = players.iter().find(|p| &p.player == id && p.is_team_0 == blue)?;
+    let position = defender.position?;
+    let ahead = |p: GoalContextPosition| if blue { p.y > ball.y } else { p.y < ball.y };
+    let team_ahead = players.iter().filter(|p| p.is_team_0 == blue).filter_map(|p| p.position).all(ahead);
+    let mut result = json!({
+        "t": time, "x": position.x.round() as i32, "y": position.y.round() as i32,
+        "ballX": ball.x.round() as i32, "ballY": ball.y.round() as i32,
+        "lastBack": defender.is_most_back, "aheadOfBall": ahead(position), "teamAhead": team_ahead,
+    });
+    if let Some(amount) = defender.boost_amount {
+        result["boost"] = json!(boost_amount_to_percent(amount).clamp(0.0, 100.0).round() as u8);
+    }
+    Some(result)
+}
+
+fn goal_against(goal: &GoalContextEvent, id: &RemoteId, blue: bool) -> Option<Value> {
+    if goal.scoring_team_is_team_0 == blue {
+        return None;
+    }
+    if let Some(shot) = &goal.scorer_last_touch {
+        defender_snapshot(shot.time, shot.ball_position?, &shot.players, id, blue)
+    } else {
+        defender_snapshot(goal.time, goal.ball_position?, &goal.players, id, blue)
+    }
+}
+
+fn plays(graph: &AnalysisGraph, id: &RemoteId, blue: bool, position: &PositioningStats,
+         commits: Option<&TeamCommits<'_>>) -> Value {
+    let mut result = json!({});
+    if let Some(counts) = commits.filter(|_| position.tracked_time > position.time_no_teammates) {
+        result["doubleCommits"] = json!(counts.get(id).map_or(0, |tally| tally.count));
+    }
+    if let Some(calc) = graph.state::<WhiffCalculator>() {
+        result["whiffs"] = json!(calc.events().iter().filter(|e| &e.player == id && e.kind == WhiffEventKind::Whiff).count());
+    }
+    if let Some(calc) = graph.state::<FiftyFiftyCalculator>() {
+        let mut counts = [0u32; 3];
+        for event in calc.events().iter().filter(|e| !e.is_kickoff) {
+            let player = if blue { &event.team_zero_player } else { &event.team_one_player };
+            if player.as_ref() == Some(id) {
+                let index = match event.winning_team_is_team_0 {
+                    Some(winner) if winner == blue => 0,
+                    Some(_) => 1,
+                    None => 2,
+                };
+                counts[index] += 1;
+            }
+        }
+        for (key, count) in ["fiftyWins", "fiftyLosses", "fiftyNeutral"].into_iter().zip(counts) {
+            result[key] = json!(count);
+        }
+    }
+    if let Some(calc) = graph.state::<KickoffCalculator>() {
+        result["kickoffs"] = calc.events().iter().filter_map(|e| kickoff(e, id, blue)).collect();
+    }
+    if let Some(calc) = graph.state::<MatchStatsCalculator>() {
+        result["goalsAgainst"] = calc.goal_context_events().iter().filter_map(|g| goal_against(g, id, blue)).collect();
+    }
+    if let Some(calc) = graph.state::<BeatenToBallCalculator>() {
+        result["beatenToBall"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
+    }
+    if let Some(calc) = graph.state::<SpeedFlipCalculator>() {
+        result["speedFlips"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
+    }
+    if let Some(calc) = graph.state::<HalfFlipCalculator>() {
+        result["halfFlips"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
+    }
+    if let Some(calc) = graph.state::<WavedashCalculator>() {
+        result["wavedashes"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
+    }
+    if let Some(calc) = graph.state::<FlickCalculator>() {
+        result["flicks"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
+    }
+    if let Some(calc) = graph.state::<DodgeResetCalculator>() {
+        result["flipResets"] = json!(calc.confirmed_flip_reset_events().iter().filter(|e| &e.player == id).count());
+    }
+    if let Some(calc) = graph.state::<AirDribbleCalculator>() {
+        result["airDribbles"] = json!(calc.events().iter().filter(|e| &e.player_id == id).count());
+    }
+    if let Some(calc) = graph.state::<CeilingShotCalculator>() {
+        result["ceilingShots"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
+    }
+    result
+}
+
+fn positioning(p: &PositioningStats, rotation: Option<&RotationPlayerStats>) -> Option<Value> {
     if p.tracked_time <= 0.0 {
         return None;
     }
@@ -145,8 +320,14 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .on_error_check_crc()
         .parse()
         .map_err(|e| format!("parse: {e}"))?;
-    let stats = StatsCollector::with_builtin_module_names(["boost", "positioning", "rotation"])
-        .and_then(|c| c.get_stats(&replay))
+    let stats = StatsCollector::with_builtin_module_names([
+        "boost", "positioning", "rotation", "whiff", "beaten_to_ball", "fifty_fifty", "kickoff",
+        "speed_flip", "half_flip", "wavedash", "flick", "flip_reset", "air_dribble",
+        "ceiling_shot", "core", "touch",
+    ])
+        // Only the final typed state is needed, not periodic snapshots or module JSON.
+        .and_then(|c| c.with_frame_resolution(StatsFrameResolution::TimeStep { seconds: f32::MAX })
+            .get_sampled_data(&replay, |_| Ok(())))
         .map_err(|e| format!("analyze: {e:?}"))?;
     let meta = &stats.replay_meta;
     let arena = ArenaGeometry::for_replay_headers(&meta.all_headers);
@@ -154,18 +335,18 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .iter()
         .map(|(position, size)| Pad { x: position.x, y: position.y, big: *size == BoostPadSize::Big })
         .collect();
-    let mut value = serde_json::to_value(&stats).map_err(|e| format!("serialize: {e}"))?;
-    let events = value
-        .pointer("/modules/boost/pickup_events")
-        .and_then(Value::as_array)
-        .ok_or("missing boost pickups")?;
+    let graph = stats.graph();
+    let projection = stats.projection().map_err(|e| format!("projection: {e:?}"))?;
+    let events = graph.state::<BoostCalculator>().ok_or("missing boost pickups")?.pickup_events();
+    let positioning_stats = projection.positioning.player_stats();
+    let commits = positioning_stats.values().any(|p| p.tracked_time > p.time_no_teammates)
+        .then(|| team_commits(graph)).flatten();
 
     let roster: Vec<_> = meta
         .team_zero
         .iter()
         .map(|p| (p, 0))
         .chain(meta.team_one.iter().map(|p| (p, 1)))
-        .map(|(p, team)| (p, team, json!(p.remote_id)))
         .collect();
     let mut totals: Vec<Totals> = roster
         .iter()
@@ -173,18 +354,17 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .collect();
     for event in events {
         // Kickoff countdowns and dead-ball refills are not real collections.
-        if event.get("activity").and_then(Value::as_str) != Some("active") {
+        if event.activity != BoostPickupActivity::Active {
             continue;
         }
-        let Some(index) = roster.iter().position(|(_, _, id)| event.get("player_id") == Some(id)) else {
+        let Some(index) = roster.iter().position(|(p, _)| p.remote_id == event.player_id) else {
             continue;
         };
-        totals[index].record(&pads, event);
+        totals[index].record(&pads, event.player_position, event.pad_type, event.detection, event.is_steal);
     }
 
-    let modules = &mut value["modules"];
     let mut players = Vec::with_capacity(roster.len());
-    for ((p, team, remote_id), t) in roster.into_iter().zip(totals) {
+    for ((p, team), t) in roster.into_iter().zip(totals) {
         let (platform, id) = platform_id(&p.remote_id).unwrap_or_default();
         let mut player = json!({
             "name": p.name, "team": team, "platform": platform, "id": id,
@@ -192,13 +372,10 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
             "stolen_big": t.stolen_big, "stolen_small": t.stolen_small,
             "pad_taken": t.pad_taken,
         });
-        if let Some(stats) = take_player_stats(&mut modules["positioning"], &remote_id) {
-            let position = serde_json::from_value(stats).map_err(|e| format!("positioning: {e}"))?;
-            let rotation = take_player_stats(&mut modules["rotation"], &remote_id)
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|e| format!("rotation: {e}"))?;
+        if let Some(position) = positioning_stats.get(&p.remote_id) {
+            let rotation = projection.rotation.player_stats().get(&p.remote_id);
             if let Some(data) = positioning(position, rotation) {
+                player["plays"] = plays(graph, &p.remote_id, team == 0, position, commits.as_ref());
                 player["positioning"] = data;
             }
         }
@@ -208,11 +385,10 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
         .iter()
         .map(|p| json!([p.x.round() as i32, p.y.round() as i32, u8::from(p.big)]))
         .collect();
-    Ok(json!({
-        "match_guid": replay_guid(&replay),
-        "pads": pad_layout,
-        "players": players,
-    }))
+    let mut result = json!({"match_guid": replay_guid(&replay)});
+    result["pads"] = Value::Array(pad_layout);
+    result["players"] = Value::Array(players);
+    Ok(result)
 }
 
 pub fn match_guid(bytes: &[u8]) -> Result<String, String> {
@@ -323,37 +499,110 @@ mod tests {
     fn boost_jumps_need_a_nearby_pad_of_the_right_size() {
         let pads = [Pad { x: 0.0, y: 0.0, big: false }, Pad { x: 1500.0, y: 0.0, big: true }];
         let mut counts = Totals { pad_taken: vec![0, 0], ..Totals::default() };
-        let mut pickup = json!({"pad_type":"big", "detection":"inferred_only", "is_steal":true, "player_position":[0,0,0]});
-        counts.record(&pads, &pickup);
-        pickup["player_position"] = json!([1530, 20, 0]);
-        counts.record(&pads, &pickup);
+        use BoostPickupDetection::{InferredOnly, ReportedOnly};
+        use BoostPickupPadType::Big;
+        counts.record(&pads, Some([0.0; 3]), Big, InferredOnly, true);
+        counts.record(&pads, Some([1530.0, 20.0, 0.0]), Big, InferredOnly, true);
         assert_eq!((counts.big, counts.stolen_big), (1, 1));
         assert_eq!(counts.pad_taken, [0, 1]);
 
-        pickup["detection"] = json!("reported_only");
-        pickup["player_position"] = Value::Null;
-        counts.record(&pads, &pickup);
+        counts.record(&pads, None, Big, ReportedOnly, true);
         assert_eq!(counts.big, 2);
         assert_eq!(counts.pad_taken, [0, 1]);
     }
 
     #[test]
+    fn double_commit_credits_both_players_once_per_play() {
+        let a = RemoteId::Steam(1);
+        let b = RemoteId::Steam(2);
+        let miss = Commit { player: &a, blue: true, time: 10.0, touch: false };
+        let touch = Commit { player: &b, time: 10.2, touch: true, ..miss };
+        let events = vec![
+            touch, miss, Commit { time: 10.3, ..touch },
+            Commit { time: 15.0, ..miss }, Commit { player: &b, time: 14.8, ..miss },
+        ];
+        let counts = double_commits(events, |_| false);
+        assert_eq!((counts[&a].count, counts[&b].count), (2, 2));
+    }
+
+    #[test]
+    fn double_commit_excludes_separate_attempts_passes_opponents_and_kickoffs() {
+        let a = RemoteId::Steam(1);
+        let b = RemoteId::Steam(2);
+        let miss = Commit { player: &a, blue: true, time: 10.0, touch: false };
+        let touch = Commit { player: &b, time: 10.2, touch: true, ..miss };
+        let pass = Commit { time: 9.95, touch: true, ..miss };
+        for events in [
+            vec![miss, Commit { time: 11.0, ..touch }],
+            vec![pass, touch],
+            vec![pass, miss, touch],
+            vec![miss, Commit { blue: false, ..touch }],
+        ] {
+            assert!(double_commits(events, |_| false).is_empty());
+        }
+        assert!(double_commits(vec![miss, touch], |t| (8.0..=10.5).contains(&t)).is_empty());
+    }
+
+    #[test]
+    fn solo_omits_double_commits_and_missing_detectors_are_not_zero() {
+        let graph = AnalysisGraph::new();
+        let id = RemoteId::Steam(1);
+        let counts = TeamCommits::new();
+        let mut p = PositioningStats { tracked_time: 30.0, time_no_teammates: 30.0, ..Default::default() };
+        let solo = plays(&graph, &id, true, &p, Some(&counts));
+        assert!(solo.get("doubleCommits").is_none());
+        p.time_no_teammates = 0.0;
+        let team = plays(&graph, &id, true, &p, Some(&counts));
+        assert_eq!(team["doubleCommits"], 0);
+        assert!(team.get("whiffs").is_none());
+        assert!(plays(&graph, &id, true, &p, None).get("doubleCommits").is_none());
+    }
+
+    #[test]
+    fn defenders_compare_depth_from_their_own_goal() {
+        for blue in [true, false] {
+            let direction = if blue { 1.0 } else { -1.0 };
+            let ball = GoalContextPosition { x: 25.6, y: 300.0 * direction, z: 0.0 };
+            let defender = |id, y| GoalPlayerContext {
+                player: RemoteId::Steam(id), is_team_0: blue,
+                position: Some(GoalContextPosition { y: y * direction, ..ball }),
+                boost_amount: Some(153.0), average_boost_in_leadup: None, min_boost_in_leadup: None,
+                is_most_back: id == 2,
+            };
+            let mut players = [defender(1, 500.0), defender(2, 250.0)];
+            let snapshot = |ps: &[GoalPlayerContext], id| {
+                defender_snapshot(1.0, ball, ps, &RemoteId::Steam(id), blue).unwrap()
+            };
+            let first = snapshot(&players, 1);
+            assert_eq!(first["aheadOfBall"], true);
+            assert_eq!(first["teamAhead"], false);
+            assert_eq!(first["boost"], 60);
+            assert_eq!(first["y"], (500.0 * direction) as i32);
+            assert_eq!(snapshot(&players, 2)["aheadOfBall"], false);
+            players[1] = defender(2, 400.0);
+            assert_eq!(snapshot(&players, 1)["teamAhead"], true);
+            players[1].position = None;
+            assert_eq!(snapshot(&players, 1)["teamAhead"], true);
+        }
+    }
+
+    #[test]
     fn spacing_uses_only_time_with_teammates() {
-        assert!(positioning(PositioningStats::default(), None).is_none());
+        assert!(positioning(&PositioningStats::default(), None).is_none());
         let mut stats = PositioningStats {
             tracked_time: 12.0,
             time_no_teammates: 12.0,
             sum_distance_to_ball: 12000.0,
             ..Default::default()
         };
-        let solo = positioning(stats.clone(), None).unwrap();
+        let solo = positioning(&stats, None).unwrap();
         assert!(solo.get("avgTeammateDistance").is_none());
         assert!(solo.get("rotationSeconds").is_none());
         assert_eq!(solo["avgBallDistance"], 1000.0);
 
         stats.time_no_teammates = 4.0;
         stats.sum_distance_to_teammates = 20000.0;
-        let team = positioning(stats, None).unwrap();
+        let team = positioning(&stats, None).unwrap();
         assert_eq!(team["avgTeammateDistance"], 2500.0);
     }
 }

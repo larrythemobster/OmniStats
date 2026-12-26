@@ -21,9 +21,9 @@ void RmlUiController::SelectProPage(const std::string& page, bool opening) {
         model.ClearArchivedSelection();
         m_insightsShowsEndedSession = false;
     }
-    model.SetTab(page == "season" ? Tab::Season : page == "trends" || page == "maps" ? Tab::Trends
-                                              : page == "duo"                        ? Tab::People
-                                                                                     : Tab::Coach);
+    model.SetTab(page == "season" ? Tab::Season : page == "trends" || model.Pro().Overview().ShowsFieldReports() ? Tab::Trends
+                                              : page == "duo"                                                    ? Tab::People
+                                                                                                                 : Tab::Coach);
     RefreshInsights(latest || page == "weekly");
     m_insightsMotion.OpenPro(page);
     if (auto* body = m_proPanel.Document()->GetElementById("pro-body")) body->SetScrollTop(0);

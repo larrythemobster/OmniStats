@@ -25,6 +25,25 @@ namespace ProEngine::Samples {
         return report;
     }
 
+    ReplayHabitsReport ReplayHabits() {
+        ReplayHabitsReport report{.locked = false, .matches = 72, .winGames = 32, .lossGames = 24};
+        const auto row = [](const char* label, float wins, float losses, bool share = false) {
+            return HabitRow{label, share, {32, wins}, {24, losses}};
+        };
+        report.decisions = {row("Whiffs", 2.1f, 3.4f), row("Beaten to the ball", 3.6f, 4.2f),
+                            row("Double commits", 0.9f, 1.5f), row("50/50s won", 0.56f, 0.47f, true), row("Opponent big pads", 5.2f, 4.1f)};
+        report.mechanics = {row("Speed flips", 4.3f, 3.9f), row("Half flips", 2.6f, 2.4f), row("Wavedashes", 1.7f, 1.4f), row("Flicks", 0.6f, 0.4f),
+                            row("Air dribbles", 0.3f, 0.2f), row("Flip resets", 0.09f, 0.04f), row("Ceiling shots", 0.03f, 0.0f)};
+        report.spawns = {{"Diagonal", 58, 41, 12}, {"Off-center", 29, 33, 7}, {"Straight back", 17, 14, 4}};
+        report.approaches = {{"Speed flip", 71, 52, 14}, {"Diagonal flip", 24, 25, 6}, {"Front flip", 9, 11, 3}};
+        report.conceded = {.goals = 118, .games = 56, .lastBack = 61, .aheadOfBall = 37, .teamAhead = 14, .lowBoost = 49, .boostGoals = 118};
+        constexpr ConcededSpot spots[] = {{-300, -4700}, {250, -4550}, {-900, -4100}, {1100, -3900}, {600, -4300}, {-1600, -3300}, {1900, -3000}, {-400, -3500}, {2700, -2300, true}, {-2500, -1900, true}, {300, -2600}, {-3100, -700, true}, {1500, -1200, true}, {3200, 400, true}, {-900, 900, true}, {700, 2100, true}, {-2000, 2800, true}, {-600, -4900}, {900, -4800}, {-1300, -4600}};
+        report.conceded.spots.assign(std::begin(spots), std::end(spots));
+        report.takeaway = "Whiffs: 3.4 per game in 24 losses vs 2.1 in 32 wins. This is the clearest difference in your replays.";
+        report.practice = "Line your car up earlier and only jump or flip when you know you will reach the ball.";
+        return report;
+    }
+
     MatchReview Review() {
         return {.locked = false,
                 .moments = {

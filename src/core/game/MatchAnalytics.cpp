@@ -86,6 +86,49 @@ namespace {
         for (size_t i = 0; i < N; ++i)
             if ((*v)[i].is_number()) out[i] = (*v)[i].get<T>();
     }
+
+    constexpr std::pair<const char*, std::optional<int> ReplayPlays::*> kPlayCounts[] = {
+        {"whiffs", &ReplayPlays::whiffs},
+        {"beatenToBall", &ReplayPlays::beatenToBall},
+        {"doubleCommits", &ReplayPlays::doubleCommits},
+        {"fiftyWins", &ReplayPlays::fiftyWins},
+        {"fiftyLosses", &ReplayPlays::fiftyLosses},
+        {"fiftyNeutral", &ReplayPlays::fiftyNeutral},
+        {"speedFlips", &ReplayPlays::speedFlips},
+        {"halfFlips", &ReplayPlays::halfFlips},
+        {"wavedashes", &ReplayPlays::wavedashes},
+        {"flicks", &ReplayPlays::flicks},
+        {"flipResets", &ReplayPlays::flipResets},
+        {"airDribbles", &ReplayPlays::airDribbles},
+        {"ceilingShots", &ReplayPlays::ceilingShots},
+    };
+
+    nlohmann::json PlaysJson(const ReplayPlays& plays) {
+        auto j = nlohmann::json::object();
+        for (const auto& [key, member] : kPlayCounts)
+            if (plays.*member) j[key] = *(plays.*member);
+        if (plays.kickoffs) {
+            auto& kickoffs = j["kickoffs"] = nlohmann::json::array();
+            for (const auto& k : *plays.kickoffs)
+                kickoffs.push_back({{"spawn", k.spawn}, {"approach", k.approach}, {"outcome", k.outcome}});
+        }
+        if (plays.goalsAgainst) {
+            auto& goals = j["goalsAgainst"] = nlohmann::json::array();
+            for (const auto& g : *plays.goalsAgainst) {
+                nlohmann::json goal{{"t", Round1(g.seconds)},
+                                    {"x", std::round(g.x)},
+                                    {"y", std::round(g.y)},
+                                    {"ballX", std::round(g.ballX)},
+                                    {"ballY", std::round(g.ballY)},
+                                    {"lastBack", g.lastBack},
+                                    {"aheadOfBall", g.aheadOfBall},
+                                    {"teamAhead", g.teamAhead}};
+                if (g.boost) goal["boost"] = std::round(*g.boost);
+                goals.push_back(std::move(goal));
+            }
+        }
+        return j;
+    }
 } // namespace
 
 float CarTelemetry::AverageSpeed() const {
@@ -189,6 +232,38 @@ std::optional<ReplayPositioning> ReplayPositioningFromJson(const nlohmann::json&
     return p;
 }
 
+std::optional<ReplayPlays> ReplayPlaysFromJson(const nlohmann::json& player) {
+    const auto* j = Child(player, "plays");
+    if (!j || !j->is_object()) return std::nullopt;
+    ReplayPlays plays;
+    for (const auto& [key, member] : kPlayCounts)
+        ReadOpt(*j, key, plays.*member);
+    if (const auto* rows = Child(*j, "kickoffs"); rows && rows->is_array()) {
+        auto& kickoffs = plays.kickoffs.emplace();
+        kickoffs.reserve(rows->size());
+        for (const auto& row : *rows)
+            if (row.is_object()) kickoffs.push_back({String(row, "spawn"), String(row, "approach"), String(row, "outcome")});
+    }
+    if (const auto* rows = Child(*j, "goalsAgainst"); rows && rows->is_array()) {
+        auto& goals = plays.goalsAgainst.emplace();
+        goals.reserve(rows->size());
+        for (const auto& row : *rows) {
+            if (!row.is_object()) continue;
+            auto& g = goals.emplace_back();
+            Read(row, "t", g.seconds);
+            Read(row, "x", g.x);
+            Read(row, "y", g.y);
+            Read(row, "ballX", g.ballX);
+            Read(row, "ballY", g.ballY);
+            Read(row, "lastBack", g.lastBack);
+            Read(row, "aheadOfBall", g.aheadOfBall);
+            Read(row, "teamAhead", g.teamAhead);
+            ReadOpt(row, "boost", g.boost);
+        }
+    }
+    return plays;
+}
+
 nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
     nlohmann::json j;
     j["v"] = a.formatVersion;
@@ -269,6 +344,7 @@ nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
                 data["becameFirstManCount"] = pos.becameFirstManCount;
             }
         }
+        if (p.plays) pj["plays"] = PlaysJson(*p.plays);
         players.push_back(std::move(pj));
     }
     if (!a.boostPads.empty()) {
@@ -415,6 +491,7 @@ std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& j) {
             }
             if (!a.boostPads.empty()) p.padsTaken = ReadCounts(pj, "padsTaken", a.boostPads.size());
             p.positioning = ReplayPositioningFromJson(pj);
+            p.plays = ReplayPlaysFromJson(pj);
             a.players.push_back(std::move(p));
         }
     }

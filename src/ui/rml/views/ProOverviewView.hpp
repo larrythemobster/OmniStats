@@ -17,6 +17,10 @@ class ProOverviewView {
     const Rml::String& Page() const {
         return m_page;
     }
+    // Field maps and Replay habits share one report job, playlist and date range.
+    bool ShowsFieldReports() const {
+        return m_page == "maps" || m_page == "replays";
+    }
     bool SetAccount(const EntitlementSnapshot& entitlement, int64_t now);
     void SetWeek(const ProEngine::WeekSummary& week);
     void SetRoadmap(const ProEngine::RoadmapReport& roadmap, int playlistId);

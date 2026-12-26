@@ -145,6 +145,43 @@ TEST(ReplayBoost, MatchesPositioningWithoutCarTelemetryAndPreservesMissingMeasur
     EXPECT_EQ(p.becameFirstManCount, 7);
 }
 
+TEST(ReplayBoost, StoresPlaysAndKeepsMissingCountsDistinctFromZero) {
+    std::string error;
+    const auto report = ParseReplayBoostJson(R"({"players":[
+        {"name":"Me","team":1,"plays":{"whiffs":0,"beatenToBall":3,"fiftyWins":4,"fiftyLosses":2,
+            "kickoffs":[{"spawn":"diagonal","approach":"speed_flip","outcome":"win"}],
+            "goalsAgainst":[{"t":61.24,"x":-812,"y":4100,"ballX":300,"ballY":2900,"lastBack":true,"aheadOfBall":false,"teamAhead":false,"boost":12},
+                            {"t":90,"x":1,"y":2,"ballX":3,"ballY":4,"lastBack":false,"aheadOfBall":true,"teamAhead":true}]}},
+        {"name":"Old","team":0}]})",
+                                             error);
+    ASSERT_TRUE(report) << error;
+    MatchAnalytics a;
+    a.players = {Player("Epic|1|0", "Me", 1, false), Player("Epic|2|0", "Old", 0, false)};
+    EXPECT_EQ(ApplyReplayBoost(a, *report), 1);
+    const auto restored = MatchAnalyticsFromJson(MatchAnalyticsToJson(a));
+    ASSERT_TRUE(restored);
+    EXPECT_FALSE(restored->players[1].plays);
+    ASSERT_TRUE(restored->players[0].plays);
+    const auto& plays = *restored->players[0].plays;
+    EXPECT_EQ(plays.whiffs, 0);
+    EXPECT_EQ(plays.beatenToBall, 3);
+    EXPECT_EQ(plays.fiftyWins, 4);
+    EXPECT_FALSE(plays.doubleCommits);
+    EXPECT_FALSE(plays.flicks);
+    ASSERT_TRUE(plays.kickoffs);
+    ASSERT_EQ(plays.kickoffs->size(), 1u);
+    EXPECT_EQ(plays.kickoffs->front().approach, "speed_flip");
+    ASSERT_TRUE(plays.goalsAgainst);
+    ASSERT_EQ(plays.goalsAgainst->size(), 2u);
+    const auto& goal = plays.goalsAgainst->front();
+    EXPECT_FLOAT_EQ(goal.seconds, 61.2f);
+    EXPECT_FLOAT_EQ(goal.y, 4100);
+    EXPECT_TRUE(goal.lastBack);
+    EXPECT_EQ(goal.boost, 12.0f);
+    EXPECT_FALSE(plays.goalsAgainst->back().boost);
+    EXPECT_TRUE(plays.goalsAgainst->back().teamAhead);
+}
+
 TEST(ReplayBoost, LoadsPrePositioningAnalytics) {
     const auto restored = MatchAnalyticsFromJson(nlohmann::json::parse(R"({"v":1,"players":[{"id":"old","hits":4}]})"));
     ASSERT_TRUE(restored);

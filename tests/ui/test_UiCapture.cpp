@@ -1850,13 +1850,17 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                 for (const bool sam : {false, true}) {
                     MatchAnalytics replay;
                     ReplayPositioning pos{.trackedSeconds = 300, .avgTeammateDistance = sam ? 2200.0f : 2700.0f, .mostBackSeconds = sam ? 126.0f : 150.0f, .thirdSeconds = win ? std::array{96.0f, 99.0f, 105.0f} : std::array{126.0f, 99.0f, 75.0f}, .rotationSeconds = 300, .firstManSeconds = win ? 144.0f : 126.0f, .secondManSeconds = win ? 132.0f : 150.0f, .ambiguousRoleSeconds = 24};
-                    replay.players.push_back({.primaryId = account, .team = 0, .positioning = pos});
+                    ReplayPlays plays{.whiffs = win ? 2 : 4, .beatenToBall = 3, .doubleCommits = win ? 0 : 2, .fiftyWins = win ? 6 : 4, .fiftyLosses = 5, .fiftyNeutral = 1, .speedFlips = 3, .halfFlips = 2, .wavedashes = 1, .flicks = win, .flipResets = 0, .airDribbles = 0, .ceilingShots = 0};
+                    plays.kickoffs = {{"diagonal", "speed_flip", win ? "win" : "loss"}, {"center", "front_flip", "neutral"}};
+                    plays.goalsAgainst = {{.seconds = 60, .x = sam ? 700.0f : -900.0f, .y = win ? -4300.0f : 1200.0f, .ballY = -2500, .lastBack = win == 1, .aheadOfBall = win == 0, .boost = 15.0f}};
+                    replay.players.push_back({.primaryId = account, .team = 0, .positioning = pos, .plays = std::move(plays)});
                     std::swap(pos.firstManSeconds, pos.secondManSeconds);
                     pos.mostBackSeconds = 300 - pos.mostBackSeconds;
                     replay.players.push_back({.primaryId = sam ? "Steam|sam" : "Steam|pine", .team = 0, .positioning = pos});
                     database::sqlite::Statement positions(conn, R"(
                         UPDATE MatchAnalytics SET data=json_set(data,
                             '$.players[0].positioning',json_extract(?1,'$.players[0].positioning'),
+                            '$.players[0].plays',json_extract(?1,'$.players[0].plays'),
                             '$.players[1]',json_extract(?1,'$.players[1]'))
                         WHERE match_id>200 AND match_id%2=?2 AND (match_id BETWEEN 202 AND 211)=?3;
                     )");
@@ -2057,6 +2061,20 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         capture("field-positioning");
         mapsBody->SetScrollTop(0);
         controller.Update(config, false);
+        click(".pro-window [data-page='replays']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .habit-goals .pitch-dot") != nullptr; }));
+        const auto habits = find("#pro-body")->GetInnerRML();
+        EXPECT_NE(habits.find("Double commits"), std::string::npos);
+        EXPECT_NE(habits.find("Speed flip"), std::string::npos);
+        EXPECT_NE(habits.find(entitlement.IsPro() ? "2.0" : "2.1"), std::string::npos);
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        controller.Update(config, false);
+        capture("replay-habits");
+        mapsBody->SetScrollTop(mapsBody->GetScrollHeight());
+        controller.Update(config, false);
+        capture("replay-habits-goals");
+        click(".pro-window [data-page='maps']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .field-cell") != nullptr; }));
         if (entitlement.IsPro()) {
             const auto maps = find("#pro-body .field-results")->GetInnerRML();
             EXPECT_NE(maps.find("9 of 10 with pad data"), std::string::npos);

@@ -1,3 +1,4 @@
 2.6.5
 new: Player rank history | Click a player's name in the roster or in a saved match to see their ranks over time, plus your record with and against them.
+new: Replay habits in Pro | See your whiffs, double commits, 50/50s, mechanics and kickoffs in wins and losses, and where you were on goals against. Open Pro > Replay habits.
 new: Better MMR graph in Accounts | It now shows rank divisions, details when you hover, and rank changes OmniStats saved that this PC never saw.
