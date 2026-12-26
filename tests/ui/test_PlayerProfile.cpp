@@ -3,6 +3,8 @@
 #include "ui/rml/views/PlayerProfileView.hpp"
 #include "ui/rml/widgets/RankHistoryChart.hpp"
 
+#include <sstream>
+
 namespace {
     constexpr const char* kPlayer = "Steam|76561198000000007";
     constexpr int64_t kNow = 1713000000;
@@ -28,12 +30,45 @@ namespace {
         return view;
     }
 
-    size_t CountLines(const RankChartView& chart, std::string_view style) {
-        return std::count_if(chart.lines.begin(), chart.lines.end(), [&](const auto& line) { return line.css_class == style; });
+    std::vector<float> LineX(const RankChartView::Line& line) {
+        std::vector<float> xs;
+        std::istringstream points(line.points);
+        for (std::string point; std::getline(points, point, ';');)
+            xs.push_back(std::stof(point));
+        return xs;
     }
 }
 
-TEST(RankHistoryChart, FadesTimeWithoutReadingsAndReportsEveryAccountInTheHoverDetails) {
+TEST(RankHistoryChart, ShortensTimeWithoutReadings) {
+    const auto build = [](const std::vector<TrackedAccounts::RankObservation>& readings) {
+        const RankChartSeries series{"Main", "#111111", readings};
+        return BuildRankChart(std::span(&series, 1), "2v2", kNow, 250.0f, false);
+    };
+    // Daily readings, two months untracked, daily readings, then ten days untracked.
+    std::vector<TrackedAccounts::RankObservation> readings;
+    for (int i = 0; i < 6; ++i)
+        readings.push_back(At(1000 + i * 9, kNow - (80 - i) * kDay));
+    for (int i = 0; i < 6; ++i)
+        readings.push_back(At(1100 + i * 9, kNow - (15 - i) * kDay));
+    const auto chart = build(readings);
+    EXPECT_TRUE(chart.shortened);
+    ASSERT_EQ(chart.lines.size(), 1u);
+    const auto xs = LineX(chart.lines[0]);
+    ASSERT_EQ(xs.size(), readings.size() + 1);
+    EXPECT_FLOAT_EQ(xs.front(), 0.0f);
+    EXPECT_FLOAT_EQ(xs.back(), 1.0f);
+    for (size_t i = 1; i < xs.size(); ++i) {
+        EXPECT_GT(xs[i], xs[i - 1]);
+        EXPECT_LT(xs[i] - xs[i - 1], 0.13f);
+    }
+
+    std::vector<TrackedAccounts::RankObservation> steady;
+    for (int i = 0; i < 10; ++i)
+        steady.push_back(At(1000 + i, kNow - (10 - i) * kDay));
+    EXPECT_FALSE(build(steady).shortened);
+}
+
+TEST(RankHistoryChart, ReportsEveryAccountInTheHoverDetails) {
     const std::vector<TrackedAccounts::RankObservation> first = {At(1000, kNow - 40 * kDay), At(1020, kNow - 39 * kDay), At(1020, kNow - 38 * kDay), At(990, kNow - 3600)};
     const std::vector<TrackedAccounts::RankObservation> second = {At(1100, kNow - 39 * kDay)};
     const std::vector<RankChartSeries> series = {{"Main", "#111111", first}, {"Alt", "#222222", second}};
@@ -41,7 +76,7 @@ TEST(RankHistoryChart, FadesTimeWithoutReadingsAndReportsEveryAccountInTheHoverD
     ASSERT_TRUE(chart.has_points);
     EXPECT_FALSE(chart.bands.empty());
     EXPECT_EQ(chart.ends.size(), 2u);
-    EXPECT_EQ(CountLines(chart, "graph-polyline held"), 2u); // 38 days for Main, 39 for Alt
+    EXPECT_EQ(chart.lines.size(), 2u);
 
     ASSERT_EQ(chart.columns.size(), 3u); // the repeated 1020 is not a change
     EXPECT_EQ(chart.columns[0].rows.size(), 1u);
@@ -50,6 +85,9 @@ TEST(RankHistoryChart, FadesTimeWithoutReadingsAndReportsEveryAccountInTheHoverD
     EXPECT_EQ(chart.columns[2].rows[0].change, "-30");
     EXPECT_EQ(chart.columns[2].rows[1].mmr, "1100");
     EXPECT_EQ(chart.columns[2].rows[1].change, "");
+    // Only an account read at that moment gets a dot on its line.
+    EXPECT_EQ(chart.columns[2].rows[0].dot_class, "rank-chart-dot");
+    EXPECT_EQ(chart.columns[2].rows[1].dot_class, "rank-chart-dot off");
 }
 
 TEST(RankHistoryChart, HandlesNoReadingsOneReadingAndVeryLongHistories) {

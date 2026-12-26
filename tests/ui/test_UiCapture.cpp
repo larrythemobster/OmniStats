@@ -1309,8 +1309,10 @@ static void CaptureRankHistory(int width, int height, const std::string& suffix)
                 int mmr = 1040 + static_cast<int>(account) * 90;
                 for (int i = 40; i > 0; --i) {
                     mmr += (i * 7 + static_cast<int>(account) * 3) % 11 - 4;
+                    // Two weeks go by without a lookup halfway through.
+                    const int64_t at = now - i * 40000 - (i > 12 ? 14 * 86400 : 0);
                     for (const auto& playlist : TrackedAccounts::SupportedPlaylists())
-                        out[ids[account]][playlist.key].push_back({ids[account], playlist.key, mmr, {}, {}, "OmniStats history", now - i * 61200});
+                        out[ids[account]][playlist.key].push_back({ids[account], playlist.key, mmr, {}, {}, "OmniStats history", at});
                 }
             }
             return out;

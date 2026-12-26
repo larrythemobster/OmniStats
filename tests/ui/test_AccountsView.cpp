@@ -817,9 +817,8 @@ TEST(AccountsViewHistory, BuildsDistinctAccountSeriesAndSeparatesUnobservedGaps)
     const auto count = [&](const std::string& color, const char* style) {
         return std::count_if(lines.begin(), lines.end(), [&](const auto& line) { return line.color == color && line.css_class == style; });
     };
-    // The 23-day gap and the 11 days since the last reading are faded, not drawn as if observed.
     EXPECT_EQ(count(view.HistoryPlots()[0].color, "graph-polyline"), 1);
-    EXPECT_EQ(count(view.HistoryPlots()[0].color, "graph-polyline held"), 2);
+    EXPECT_EQ(count(view.HistoryPlots()[1].color, "graph-polyline"), 1);
     EXPECT_TRUE(view.ToggleHistoryAccount(b));
     ASSERT_EQ(view.HistoryAccountIds().size(), 1u);
     EXPECT_EQ(view.HistoryAccountIds().front(), a);

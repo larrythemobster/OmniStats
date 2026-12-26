@@ -92,7 +92,7 @@
                     <div class="row accounts-history-heading">
                         <div class="grow">
                             <div class="stat-section-title">MMR HISTORY</div>
-                            <div class="label">Readings from this PC, plus rank changes OmniStats saved from lookups. Compare up to five accounts.</div>
+                            <div class="label">Readings from this PC, plus rank changes OmniStats saved from lookups. Compare up to five accounts.<span data-if="chart.shortened"> Long stretches without a reading are shortened.</span></div>
                         </div>
                         <div class="row gap-xs">
                             <button class="tab-button pill" data-action="accounts-history-range" data-window="day" data-class-active="history_window == 'day'">Day</button>

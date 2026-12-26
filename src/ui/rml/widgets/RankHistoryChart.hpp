@@ -30,15 +30,17 @@ struct RankChartView {
         Rml::String x, y, color;
     };
     struct Row {
-        Rml::String color, label, mmr, rank, rank_color, change, change_class, y;
+        Rml::String color, label, mmr, rank, rank_color, change, change_class, dot_class, y;
     };
-    // The stretch of time one reading held, with every account's rating at that time.
+    // The hover area around one reading, with every account's rating at that time.
     struct Column {
-        Rml::String css_class, left, width, time;
+        Rml::String css_class, left, width, at, time;
         std::vector<Row> rows;
     };
 
     bool has_points = false;
+    // True when a long stretch without readings takes less room than its real length.
+    bool shortened = false;
     std::vector<MmrGraphView::Band> bands;
     std::vector<MmrGraphView::Boundary> boundaries;
     std::vector<GridLine> grid;
@@ -54,8 +56,8 @@ struct RankChartSeries {
     std::span<const TrackedAccounts::RankObservation> observations; // oldest first
 };
 
-// Readings are changes, so each one holds until the next. A stretch with no reading for a long
-// time is drawn faded, because the rating may have moved in between.
+// Draws a smooth line through the readings. Time between readings is evened out, so a player who
+// wasn't looked up for weeks doesn't leave a long empty stretch.
 RankChartView BuildRankChart(std::span<const RankChartSeries> series, const std::string& playlist, int64_t nowUnix,
                              float height, bool romanNumerals);
 

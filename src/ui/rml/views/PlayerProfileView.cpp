@@ -275,11 +275,10 @@ void PlayerProfileView::Rebuild() {
         m_note = "Couldn't load saved rank history. Close this window and open the player again to retry.";
         break;
     case State::Ready:
-        m_note = readings.empty() ? "No rank history yet. It starts the next time OmniStats looks this player up."
-                 : !grows         ? "Only one rank saved so far. The line will grow as their MMR changes."
-                 : std::any_of(m_chart.lines.begin(), m_chart.lines.end(), [](const auto& line) { return line.css_class.ends_with("held"); })
-                     ? "Rank changes OmniStats has seen. The faded line covers time without a reading."
-                     : "Rank changes OmniStats has seen. Hover the graph for details.";
+        m_note = readings.empty()    ? "No rank history yet. It starts the next time OmniStats looks this player up."
+                 : !grows            ? "Only one rank saved so far. The line will grow as their MMR changes."
+                 : m_chart.shortened ? "Rank changes OmniStats has seen. Long stretches without a reading are shortened."
+                                     : "Rank changes OmniStats has seen. Hover the graph for details.";
         break;
     }
     for (const char* name : {"cards", "playlist_label", "rank_icon", "rank", "rank_color", "mmr", "change", "change_class",

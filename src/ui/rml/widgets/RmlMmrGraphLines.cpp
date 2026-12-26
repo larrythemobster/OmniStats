@@ -18,7 +18,6 @@
 #include <cstdlib>
 #include <span>
 #include <string>
-#include <tuple>
 
 namespace {
     void AddLineQuad(Rml::Mesh& mesh, Rml::Vector2f a, Rml::Vector2f b, float thickness, Rml::ColourbPremultiplied colour) {
@@ -46,45 +45,23 @@ namespace {
         mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
     }
 
-    // Each value holds until the next point, then moves straight up or down to it.
-    void AddSteps(Rml::Mesh& mesh, std::span<const Rml::Vector2f> points, Rml::Vector2f size, float thickness,
-                  Rml::ColourbPremultiplied colour, Rml::ColourbPremultiplied fill, float bottom) {
-        mesh.vertices.reserve(points.size() * 12);
-        mesh.indices.reserve(points.size() * 18);
-        const auto rect = [&](float left, float top, float right, float base, Rml::ColourbPremultiplied upper, Rml::ColourbPremultiplied lower) {
-            if (!(right > left) || !(base > top)) return;
-            const int first = static_cast<int>(mesh.vertices.size());
-            for (const auto& [x, y, tone] : {std::tuple{left, top, upper}, {right, top, upper}, {right, base, lower}, {left, base, lower}}) {
-                Rml::Vertex v;
-                v.position = {x, y};
-                v.colour = tone;
-                v.tex_coord = {};
-                mesh.vertices.push_back(v);
-            }
-            mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-        };
-        const auto at = [&](size_t i) { return Rml::Vector2f{points[i].x * size.x, std::round(points[i].y * size.y)}; };
-        if (bottom > 0.0f)
-            for (size_t i = 1; i < points.size(); ++i)
-                rect(at(i - 1).x, at(i - 1).y, at(i).x, bottom, fill, Rml::ColourbPremultiplied(0, 0, 0, 0));
-        const float half = thickness * 0.5f;
-        for (size_t i = 1; i < points.size(); ++i) {
-            const auto a = at(i - 1), b = at(i);
-            rect(a.x - half, a.y - half, b.x + half, a.y + half, colour, colour);
-            rect(b.x - half, std::min(a.y, b.y) + half, b.x + half, std::max(a.y, b.y) - half, colour, colour);
-        }
-    }
-
     void AddRatingCurve(Rml::Mesh& mesh, Rml::Mesh& area, std::span<const Rml::Vector2f> points, Rml::Vector2f size, float bottom,
                         float thickness, Rml::ColourbPremultiplied colour, Rml::ColourbPremultiplied fill) {
         const auto at = [&](size_t i) { return points[i] * size; };
-        // Games are equally spaced. Limit the tangent so the curve cannot invent a rating extremum.
+        const auto steepness = [&](size_t i) {
+            const auto delta = at(i + 1) - at(i);
+            return delta.y / delta.x;
+        };
+        // Limit the tangent so the curve cannot invent a rating extremum. Points may be unevenly spaced.
         const auto tangent = [&](size_t i) {
-            if (i == 0) return at(1).y - at(0).y;
-            if (i + 1 == points.size()) return at(i).y - at(i - 1).y;
-            const float left = at(i).y - at(i - 1).y;
-            const float right = at(i + 1).y - at(i).y;
-            return left * right > 0.0f ? 2.0f * left * right / (left + right) : 0.0f;
+            if (i == 0) return steepness(0);
+            if (i + 1 == points.size()) return steepness(i - 1);
+            const float left = steepness(i - 1);
+            const float right = steepness(i);
+            if (!(left * right > 0.0f)) return 0.0f;
+            const float before = at(i).x - at(i - 1).x;
+            const float after = at(i + 1).x - at(i).x;
+            return 3.0f * (before + after) / ((2.0f * after + before) / left + (after + 2.0f * before) / right);
         };
 
         const bool split = &area != &mesh;
@@ -106,16 +83,19 @@ namespace {
             mesh.vertices.push_back({p + normal * outer, clear, {}});
         };
 
-        float startSlope = tangent(0);
-        sample(at(0), at(1).x - at(0).x, startSlope);
+        float startTangent = tangent(0);
+        sample(at(0), 1.0f, startTangent);
         for (size_t i = 1; i < points.size(); ++i) {
             const auto a = at(i - 1);
             const auto b = at(i);
             const auto delta = b - a;
-            const float endSlope = tangent(i);
+            const float endTangent = tangent(i);
+            const float startSlope = startTangent * delta.x;
+            const float endSlope = endTangent * delta.x;
             const float quadratic = 3.0f * delta.y - 2.0f * startSlope - endSlope;
             const float cubic = startSlope + endSlope - 2.0f * delta.y;
-            const int steps = startSlope == delta.y && endSlope == delta.y ? 1 : subdivisions;
+            const bool straight = std::abs(startSlope - delta.y) < 0.01f && std::abs(endSlope - delta.y) < 0.01f;
+            const int steps = straight ? 1 : subdivisions;
             for (int j = 1; j < steps; ++j) {
                 const float t = static_cast<float>(j) / steps;
                 const float y = a.y + t * (startSlope + t * (quadratic + t * cubic));
@@ -123,7 +103,7 @@ namespace {
                 sample({a.x + t * delta.x, y}, delta.x, slope);
             }
             sample(b, delta.x, endSlope);
-            startSlope = endSlope;
+            startTangent = endTangent;
         }
 
         // Draw the entire fill before the stroke and its one-pixel antialiasing fringes.
@@ -595,23 +575,15 @@ void RmlMmrGraphLines::RebuildGeometry() {
         return;
     }
     if (m_points.size() < 2) return;
-    if (HasAttribute("steps")) {
-        const auto& computed = GetComputedValues();
-        Rml::Mesh mesh;
-        AddSteps(mesh, m_points, size, std::max(2.0f, std::round(2.0f * dpRatio)), computed.color().ToPremultiplied(computed.opacity()),
-                 computed.color().ToPremultiplied(computed.opacity() * 0.20f), GetAttribute<float>("fill-to", 0.0f) * size.y);
-        m_geometry = GetRenderManager()->MakeGeometry(std::move(mesh));
-        return;
-    }
 
     const float thickness = 2.5f * std::max(dpRatio, 0.5f);
     const auto& computed = GetComputedValues();
     const Rml::ColourbPremultiplied colour = computed.color().ToPremultiplied(computed.opacity() * 0.95f);
-    const Rml::ColourbPremultiplied fillColour = computed.color().ToPremultiplied(computed.opacity() * 0.22f);
     const float fillTo = GetAttribute<float>("fill-to", -1.0f);
+    const Rml::ColourbPremultiplied fillColour = computed.color().ToPremultiplied(fillTo > 0.0f ? computed.opacity() * 0.22f : 0.0f);
 
     Rml::Mesh mesh;
-    if (fillTo > 0.0f && std::isfinite(fillTo)) {
+    if (std::isfinite(fillTo) && (fillTo > 0.0f || HasAttribute("smooth"))) {
         if (fill) {
             Rml::Mesh area;
             AddRatingCurve(mesh, area, m_points, size, fillTo * size.y, thickness, colour, fillColour);
