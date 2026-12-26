@@ -120,6 +120,10 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
 void RmlUiController::ApplyProResult(ProJobResult& result) {
     auto& pro = m_insights.model.Pro();
     pro.SetLockedMessage(result.trends.locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
+    if (m_telemetry && std::ranges::any_of(result.pastChallenges, [](const auto& past) {
+            return past.challenge.status == ProProgress::ChallengeStatus::Completed || past.challenge.status == ProProgress::ChallengeStatus::Failed;
+        }))
+        m_telemetry->RecordMilestone(TelemetryManager::Milestone::ChallengeFinished);
     pro.SetCoachPlaylists(std::move(result.coachPlaylists), std::to_string(result.coachPlaylist));
     pro.SetCoach(result.coach);
     pro.SetTrends(result.trends);
@@ -175,6 +179,11 @@ void RmlUiController::RefreshPro(bool force) {
     if (mode == ProInsightsView::Mode::Preview)
         pro.SetLockedMessage(entitlement.IsPro() ? "This build doesn't include the Pro engine. Install OmniStats from omnistats.org to use Pro." : "");
     RefreshProSetup(entitlement, force);
+    if (const bool coachShown = m_proPanel.IsVisible() ? pro.Overview().Page() == "coach" : m_insights.IsVisible() && m_insights.model.CurrentTab() == InsightsView::Tab::Coach;
+        coachShown && m_telemetry && (pro.FreeCoachReady() || (mode == ProInsightsView::Mode::Pro && !pro.CoachFindings().empty()))) {
+        const auto milestone = pro.FreeCoachReady() ? TelemetryManager::Milestone::FreeCoachReport : TelemetryManager::Milestone::ProCoachReport;
+        if (!m_telemetry->HasMilestone(milestone)) m_telemetry->RecordMilestone(milestone);
+    }
 
     if (mode == ProInsightsView::Mode::Pro && m_insights.model.CurrentTab() == InsightsView::Tab::Coach &&
         !m_insights.model.RecapHasGames() && m_insights.model.OpenSession(0)) {

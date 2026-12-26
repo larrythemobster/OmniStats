@@ -60,6 +60,9 @@ class TelemetryManager {
         SetupStatsApiInvalid,
         SetupStatsApiRepairFailed,
         SetupStatsApiRestartNeeded,
+        FreeCoachReport,
+        ProCoachReport,
+        ChallengeFinished,
         Count
     };
 
@@ -108,6 +111,12 @@ class TelemetryManager {
             return {"feature", "setup_stats_api_repair_failed"};
         case Milestone::SetupStatsApiRestartNeeded:
             return {"feature", "setup_stats_api_restart_needed"};
+        case Milestone::FreeCoachReport:
+            return {"feature", "free_coach_report"};
+        case Milestone::ProCoachReport:
+            return {"feature", "pro_coach_report"};
+        case Milestone::ChallengeFinished:
+            return {"feature", "challenge_finished"};
         default:
             return {"", ""};
         }
