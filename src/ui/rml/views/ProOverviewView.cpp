@@ -12,6 +12,9 @@ void ProOverviewView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("pro_page", &m_page);
     c.Bind("pro_trial", &m_trial);
     c.Bind("pro_signed_out", &m_signedOut);
+    c.Bind("replay_setup_count", &m_replayCount);
+    c.Bind("replay_setup_note", &m_replayNote);
+    c.Bind("replay_setup_action", &m_replayAction);
     c.Bind("week_playlist", &m_playlist);
     c.Bind("week_rank", &m_rank);
     c.Bind("week_change", &m_mmrChange);
@@ -57,6 +60,36 @@ bool ProOverviewView::SetAccount(const EntitlementSnapshot& entitlement, int64_t
     m_trial = std::move(trial);
     Dirty("pro_signed_out");
     Dirty("pro_trial");
+    return true;
+}
+
+bool ProOverviewView::SetReplaySetup(const ReplaySetup& setup) {
+    if (setup == m_replaySetup) return false;
+    m_replaySetup = setup;
+    m_replayCount.clear();
+    m_replayNote.clear();
+    m_replayAction = true;
+    const auto& [games, analyzed] = setup.coverage;
+    if (games > 0) {
+        if (!setup.analyze && !setup.autoSave)
+            m_replayNote = "Turn on Analyze saved replays and Auto-save replays.";
+        else if (!setup.analyze)
+            m_replayNote = "Turn on Analyze saved replays.";
+        else if (setup.autoSave && !setup.saveKey)
+            m_replayNote = "Auto-save is on, but it needs your save-replay key.";
+        else if (!setup.autoSave && analyzed * 2 < games)
+            m_replayNote = "Turn on Auto-save replays, or save the replay yourself after each match.";
+        else if (setup.autoSave && analyzed == 0) {
+            m_replayNote = "You're set up. Your next ranked game will add the first one.";
+            m_replayAction = false;
+        }
+        if (!m_replayNote.empty())
+            m_replayCount = std::format("{} of your {} ranked game{} from the last 30 days {} replay data. Field maps and Replay habits need it.",
+                                        analyzed, games, games == 1 ? "" : "s", analyzed == 1 ? "has" : "have");
+    }
+    Dirty("replay_setup_count");
+    Dirty("replay_setup_note");
+    Dirty("replay_setup_action");
     return true;
 }
 

@@ -14,6 +14,12 @@ struct ProChallengeState {
     int recorded = 0;
 };
 
+// Ranked 1v1, 2v2 and 3v3 games from the last 30 days.
+struct ReplayCoverage {
+    int games = 0, analyzed = 0;
+    bool operator==(const ReplayCoverage&) const = default;
+};
+
 namespace ProEngine::Samples {
     ProChallengeState Challenge();
 }
@@ -24,6 +30,7 @@ class ProInputs {
     static ProEngine::ReviewInput Review(const MatchDetail& detail, const std::string& account);
     static std::wstring LocalReplay(DatabaseManager& db, const std::string& matchGuid);
     static ProEngine::CoachInput Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId);
+    static ReplayCoverage Replays(DatabaseManager& db, const std::string& primaryId);
     static void LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& input);
     static void LoadWeeklyHistory(DatabaseManager& db, ProEngine::TrendsInput& input);
     static void SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& input, const ProEngine::CoachReport& report);

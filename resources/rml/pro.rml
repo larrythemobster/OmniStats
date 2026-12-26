@@ -50,6 +50,10 @@
                     <div class="muted pro-empty" data-if="!pro_loading && pro_page != 'maps' && pro_page != 'replays' && week_playlist == '' && pro_locked_message == ''">Play a ranked game with OmniStats running to start your reports.</div>
                     <div data-if="!pro_loading && week_playlist != ''">
                         <div class="pro-overview" data-if="pro_page == 'overview'">
+                            <div class="coach-top row replay-setup" data-if="replay_setup_note != ''">
+                                <div class="grow"><div class="value">Get more from your replays</div><div class="pro-note">{{replay_setup_count}}</div><div class="pro-note">{{replay_setup_note}}</div></div>
+                                <button class="ghost compact" data-if="replay_setup_action" data-action="open-replay-settings">Set up replays</button>
+                            </div>
                             <div class="row gap-sm">
                                 <div class="pro-heading grow">Last 7 days · {{week_playlist}}</div>
                                 <button class="ghost compact" data-action="pro-page" data-page="weekly">Weekly report</button>

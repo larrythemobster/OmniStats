@@ -5,8 +5,13 @@
 #include "database/repository/ProProgressRepository.hpp"
 #include "pro/ProInputs.hpp"
 
+#include "core/game/MatchAnalytics.hpp"
+#include "database/sqlite/Statement.hpp"
+
 #include <algorithm>
 #include <ctime>
+
+#include <nlohmann/json.hpp>
 
 namespace {
     constexpr const char* account = "Steam|hero";
@@ -65,6 +70,22 @@ namespace {
         ASSERT_NE(analytics.FindPlayer(account), nullptr);
         EXPECT_EQ(analytics.FindPlayer(account)->padsTaken, std::vector<int>{4});
         EXPECT_EQ(ProInputs::FieldMaps(db, account, 11, 90).matches.size(), 4u);
+    }
+
+    TEST_F(ProInputsTest, ReplayCoverageCountsRecentRankedGamesOnTheAccount) {
+        database::sqlite::Connection(db.GetRawDb(), false).Execute(R"(
+            UPDATE Matches SET timestamp=datetime('now','-1 day');
+            UPDATE Matches SET timestamp=datetime('now','-31 days') WHERE id=1;
+            UPDATE Matches SET playlist_id=2 WHERE id=2;
+        )");
+        EXPECT_EQ(ProInputs::Replays(db, account), (ReplayCoverage{4, 0}));
+        MatchAnalytics analytics;
+        analytics.players.push_back({.primaryId = account, .plays = ReplayPlays{.whiffs = 0}});
+        database::sqlite::Connection connection(db.GetRawDb(), false);
+        database::sqlite::Statement update(connection, "UPDATE MatchAnalytics SET data=?1 WHERE match_id=5;");
+        update.Bind(1, MatchAnalyticsToJson(analytics).dump());
+        update.Execute();
+        EXPECT_EQ(ProInputs::Replays(db, account), (ReplayCoverage{4, 1}));
     }
 
     TEST_F(ProInputsTest, SessionAndBaselineUseConfirmedSamePlaylistMatchesInOrder) {

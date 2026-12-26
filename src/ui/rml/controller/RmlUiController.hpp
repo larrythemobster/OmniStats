@@ -502,6 +502,11 @@ class RmlUiController final : public Rml::EventListener {
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
     std::string m_proKey;
     std::string m_proMapsKey;
+    struct ProSetupResult;
+    void RefreshProSetup(const EntitlementSnapshot& entitlement, bool force);
+    std::future<std::shared_ptr<ProSetupResult>> m_proSetupJob;
+    std::string m_proSetupKey;
+    ReplayCoverage m_replayCoverage;
     ProEngine::RoadmapReport m_proRoadmap;
     uint64_t m_proTargetRevision = 0;
     // Runs on the next Pro job, off the UI thread.

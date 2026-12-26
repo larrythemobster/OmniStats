@@ -2095,6 +2095,21 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         }
         if (!entitlement.IsPro()) {
             click(".pro-window [data-page='overview']");
+            EXPECT_EQ(find(".pro-overview .replay-setup"), nullptr);
+            conn.Execute(R"(
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20)
+                INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+                    SELECT 450+i,datetime('now','-'||(48+i)||' hours'),'DFH Stadium',i%2,'earlier-'||i,11,'2v2',i%2*2,1 FROM n;
+                INSERT INTO MatchPlayers(match_id,primary_id,name,team) SELECT id,'Steam|capture_self','Local',0 FROM Matches WHERE id>450;
+                INSERT INTO MatchAnalytics(match_id,format_version,data)
+                    SELECT id,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|capture_self","team":0,"car":{"sampledSeconds":300,"zeroBoostSeconds":'||(30+id%5)||'}'||
+                                CASE WHEN id<454 THEN ',"plays":{"whiffs":1}' ELSE '' END||'}]}' FROM Matches WHERE id>450;
+            )");
+            click("[data-action='pro-close']");
+            click(".topbar-actions [data-action='pro-open']");
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-overview .replay-setup [data-action='open-replay-settings']") != nullptr; }));
+            EXPECT_NE(find(".replay-setup")->GetInnerRML().find("3 of your 20 ranked games"), std::string::npos);
+            capture("replay-setup");
             state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::SignedOut, .offerEnabled = true});
             ASSERT_NE(find(".pro-window [data-action='account-sign-in']"), nullptr);
             capture("signed-out");

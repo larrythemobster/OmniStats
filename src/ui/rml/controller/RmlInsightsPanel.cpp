@@ -10,6 +10,7 @@
 #include <shellapi.h>
 
 #include <ctime>
+#include <iostream>
 #include <span>
 
 #include "core/pro/EntitlementService.hpp"
@@ -18,6 +19,7 @@
 #include "network/api/RemoteConfig.hpp"
 #include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/SummaryService.hpp"
+#include "platform/KeyPressSimulator.hpp"
 #include "pro/ProInputs.hpp"
 #include "ui/rml/backend/RmlCapture.hpp"
 #include "ui/rml/backend/RecapExport.hpp"
@@ -71,6 +73,46 @@ struct RmlUiController::ProJobResult {
     }
 };
 
+struct RmlUiController::ProSetupResult {
+    std::string key;
+    ReplayCoverage replays;
+};
+
+void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bool force) {
+    auto& pro = m_insights.model.Pro();
+    const auto mode = pro.GetMode();
+    const std::string account = EffectivePrimaryId();
+    const bool active = mode != ProInsightsView::Mode::Hidden && m_dbManager && !account.empty();
+    const std::string key = active ? account + "|" + std::to_string(static_cast<int>(mode)) + "|" + std::to_string(entitlement.offerEnabled) + "|" +
+                                         std::to_string(m_lastInsightsRevision) + "|" + std::to_string(std::time(nullptr) / 3600)
+                                   : "";
+    if (m_proSetupJob.valid() && m_proSetupJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto result = m_proSetupJob.get();
+        if (active && result->key == key) {
+            m_replayCoverage = result->replays;
+            m_renderDirty = true;
+        } else {
+            force = true;
+        }
+    }
+    const bool saveKey = IsValidSaveReplayKey(m_config.key_save_replay);
+    if (pro.Overview().SetReplaySetup({active ? m_replayCoverage : ReplayCoverage{}, m_config.analyze_saved_replays, m_config.auto_save_replays, saveKey}))
+        m_renderDirty = true;
+    if (!active || m_proSetupJob.valid() || (!force && key == m_proSetupKey)) return;
+    m_proSetupKey = key;
+    m_proSetupJob = std::async(std::launch::async, [db = m_dbManager, account, key] {
+        auto out = std::make_shared<ProSetupResult>();
+        out->key = key;
+        try {
+            out->replays = ProInputs::Replays(*db, account);
+        } catch (const std::exception& e) {
+            // Free players reach this too, so an unreadable database only hides the card.
+            std::cerr << "[Pro] Couldn't read replay coverage: " << e.what() << "\n";
+        }
+        return out;
+    });
+}
+
 void RmlUiController::ApplyProResult(ProJobResult& result) {
     auto& pro = m_insights.model.Pro();
     pro.SetLockedMessage(result.trends.locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
@@ -121,12 +163,14 @@ void RmlUiController::RefreshPro(bool force) {
         force = true;
         m_proKey.clear();
         m_proMapsKey.clear();
+        m_replayCoverage = {};
         m_renderDirty = true;
     }
     if (mode == ProInsightsView::Mode::Hidden && m_insights.model.CurrentTab() == InsightsView::Tab::Coach)
         m_insights.model.SetTab(InsightsView::Tab::Recap);
     if (mode == ProInsightsView::Mode::Preview)
         pro.SetLockedMessage(entitlement.IsPro() ? "This build doesn't include the Pro engine. Install OmniStats from omnistats.org to use Pro." : "");
+    RefreshProSetup(entitlement, force);
 
     if (mode == ProInsightsView::Mode::Pro && m_insights.model.CurrentTab() == InsightsView::Tab::Coach &&
         !m_insights.model.RecapHasGames() && m_insights.model.OpenSession(0)) {
@@ -424,8 +468,7 @@ void RmlUiController::RefreshInsights(bool force) {
     if (accountChanged) {
         m_insightsAccount = account;
         m_proKey.clear();
-        if (auto& pro = m_insights.model.Pro(); pro.GetMode() == ProInsightsView::Mode::Pro)
-            pro.SetMode(ProInsightsView::Mode::Hidden);
+        m_insights.model.Pro().SetMode(ProInsightsView::Mode::Hidden);
         m_insights.model.ClearArchivedSelection();
         m_insightsShowsEndedSession = m_snap.live->lastSessionRecap.valid &&
                                       m_snap.live->sessionTotals.wins + m_snap.live->sessionTotals.losses == 0;

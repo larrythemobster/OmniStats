@@ -151,6 +151,20 @@ ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const S
     return input;
 }
 
+ReplayCoverage ProInputs::Replays(DatabaseManager& db, const std::string& primaryId) {
+    auto read = db.ReadConnection();
+    Statement count(read.Get(), R"(
+        SELECT COUNT(*), COALESCE(SUM(instr(ma.data,'"plays":{')>0),0)
+        FROM Matches m LEFT JOIN MatchAnalytics ma ON ma.match_id=m.id
+        WHERE m.playlist_id IN (10,11,13) AND COALESCE(m.result_pending,0)=0 AND m.win IS NOT NULL
+          AND m.timestamp>=datetime('now','-30 days')
+          AND EXISTS(SELECT 1 FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1);
+    )");
+    count.Bind(1, primaryId);
+    if (!count.Step()) return {};
+    return {count.Get<int>(0), count.Get<int>(1)};
+}
+
 void ProInputs::LoadWeeklyHistory(DatabaseManager& db, ProEngine::TrendsInput& input) {
     auto read = db.ReadConnection();
     const auto since = input.nowUnix - ProEngine::WeekSeconds;
