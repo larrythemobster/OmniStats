@@ -252,6 +252,9 @@ void PlayerProfileView::Rebuild() {
         m_changeClass = ToneClass(change);
         const RankChartSeries line{m_playlistLabel, m_request.lineColor, visible};
         m_chart = BuildRankChart(std::span(&line, 1), m_playlist, now, kChartHeight, m_request.romanNumerals);
+        // The header shows the all-time peak, so a lower high in this period gets another name.
+        for (auto& peak : m_chart.peaks)
+            if (peak.text != "Peak " + m_peak) peak.text.replace(0, 4, "High");
 
         for (size_t i = series.size(); i-- > 0 && m_changes.size() < kMaxChanges;) {
             const auto& reading = series[i];

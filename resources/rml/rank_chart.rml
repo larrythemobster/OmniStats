@@ -17,11 +17,24 @@
             <mmrgraphlines data-for="line : chart.lines" data-attr-class="line.css_class" smooth="1" data-attr-fill-to="line.fill" data-attr-points="line.points" data-style-color="line.color"></mmrgraphlines>
             <div data-for="end : chart.ends" data-attr-class="'graph-point-halo'" data-style-left="end.x" data-style-top="end.y" data-style-background-color="end.color"></div>
             <div data-for="end : chart.ends" data-attr-class="'graph-point current'" data-style-left="end.x" data-style-top="end.y" data-style-background-color="end.color"></div>
+            <img data-for="mark : chart.rank_ups" data-attr-class="mark.css_class" data-attr-src="mark.icon" data-style-left="mark.x" data-style-top="mark.y" />
+            <div data-for="mark : chart.peaks" data-attr-class="mark.css_class" data-style-left="mark.x" data-style-top="mark.y">{{mark.text}}</div>
             <div data-for="column : chart.columns" data-attr-class="column.css_class" data-style-left="column.left" data-style-width="column.width">
                 <div class="rank-chart-anchor" data-style-left="column.at">
                     <div class="rank-chart-cursor"></div>
                     <div data-for="row : column.rows" data-attr-class="row.dot_class" data-style-top="row.y" data-style-background-color="row.color"></div>
-                    <div class="rank-chart-tip">
+                    <div class="rank-chart-tip" data-if="chart.single">
+                        <div data-for="row : column.rows">
+                            <div class="rank-chart-row-head">
+                                <span class="mono value rank-chart-lead">{{row.mmr}}</span>
+                                <span class="label grow">MMR</span>
+                                <span data-attr-class="row.change_class">{{row.change}}</span>
+                            </div>
+                            <div data-attr-data-rank-color="row.rank_color">{{row.rank}}</div>
+                        </div>
+                        <div class="label">{{column.time}}</div>
+                    </div>
+                    <div class="rank-chart-tip" data-if="!chart.single">
                         <div class="label rank-chart-time">{{column.time}}</div>
                         <div data-for="row : column.rows" data-attr-class="'rank-chart-row'">
                             <div class="rank-chart-row-head">

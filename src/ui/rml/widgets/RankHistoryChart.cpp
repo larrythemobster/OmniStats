@@ -82,6 +82,37 @@ namespace {
         return steps;
     }
 
+    // Puts each marker above the line, or below it near the top edge or next to the peak label.
+    void AddMarks(RankChartView& view, std::span<const Step> line, const auto& xAt, const auto& yAt) {
+        constexpr float kTopRoom = 0.16f;
+        constexpr float kPeakRoom = 0.12f;
+        constexpr float kIconRoom = 0.06f;
+        if (line.size() < 2) return;
+        const auto peak = std::max_element(line.begin(), line.end(), [](const Step& a, const Step& b) { return a.observation->mmr < b.observation->mmr; });
+        const float peakX = xAt(peak->at), peakY = yAt(peak->observation->mmr);
+        const bool peakBelow = peakY < kTopRoom;
+        view.peaks.push_back({std::string("rank-chart-peak") + (peakBelow ? " below" : "") + (peakX > 0.9f ? " end" : peakX < 0.1f ? " start"
+                                                                                                                                   : ""),
+                              Percent(peakX * 100.0f),
+                              Percent(peakY * 100.0f),
+                              {},
+                              "Peak " + std::to_string(peak->observation->mmr)});
+
+        int best = 0;
+        float lastX = -1.0f;
+        for (const auto& step : line) {
+            const int tier = RmlUiDetail::TierResourceIndex(ObservedRank(*step.observation));
+            const bool reached = best > 0 && tier > best;
+            best = std::max(best, tier);
+            if (!reached) continue;
+            const float x = xAt(step.at), y = yAt(step.observation->mmr);
+            const bool below = std::abs(x - peakX) < kPeakRoom ? !peakBelow : y < kTopRoom;
+            if (lastX >= 0.0f && x - lastX < kIconRoom) view.rank_ups.pop_back();
+            lastX = x;
+            view.rank_ups.push_back({below ? "rank-chart-up below" : "rank-chart-up", Percent(x * 100.0f), Percent(y * 100.0f), "res://images/Tiers/" + std::to_string(tier) + ".png", {}});
+        }
+    }
+
     std::string LocalTime(int64_t unixSeconds, const char* format) {
         const std::time_t time = static_cast<std::time_t>(unixSeconds);
         std::tm local{};
@@ -170,6 +201,8 @@ RankChartView BuildRankChart(std::span<const RankChartSeries> series, const std:
             view.lines.push_back({"graph-polyline", series[s].color, points.str(), filled == 1 ? "1" : "0"});
         view.ends.push_back({"100%", Percent(lastY * 100.0f), series[s].color});
     }
+    view.single = series.size() == 1;
+    if (view.single) AddMarks(view, steps.front(), [&](int64_t at) { return axis.X(at); }, yAt);
     if (times.size() > kMaxColumns) {
         std::vector<int64_t> kept;
         kept.reserve(kMaxColumns);
@@ -222,10 +255,17 @@ bool RegisterRankChart(Rml::DataModelConstructor& constructor) {
     auto grid = constructor.RegisterStruct<Chart::GridLine>();
     auto line = constructor.RegisterStruct<Chart::Line>();
     auto end = constructor.RegisterStruct<Chart::End>();
+    auto mark = constructor.RegisterStruct<Chart::Mark>();
     auto row = constructor.RegisterStruct<Chart::Row>();
     auto column = constructor.RegisterStruct<Chart::Column>();
     auto chart = constructor.RegisterStruct<Chart>();
-    return tick && grid && line && end && row && column && chart &&
+    return tick && grid && line && end && mark && row && column && chart &&
+           mark.RegisterMember("css_class", &Chart::Mark::css_class) &&
+           mark.RegisterMember("x", &Chart::Mark::x) &&
+           mark.RegisterMember("y", &Chart::Mark::y) &&
+           mark.RegisterMember("icon", &Chart::Mark::icon) &&
+           mark.RegisterMember("text", &Chart::Mark::text) &&
+           constructor.RegisterArray<std::vector<Chart::Mark>>() &&
            tick.RegisterMember("css_class", &Chart::Tick::css_class) &&
            tick.RegisterMember("x", &Chart::Tick::x) &&
            tick.RegisterMember("text", &Chart::Tick::text) &&
@@ -261,6 +301,9 @@ bool RegisterRankChart(Rml::DataModelConstructor& constructor) {
            constructor.RegisterArray<decltype(Chart::columns)>() &&
            chart.RegisterMember("has_points", &Chart::has_points) &&
            chart.RegisterMember("shortened", &Chart::shortened) &&
+           chart.RegisterMember("single", &Chart::single) &&
+           chart.RegisterMember("peaks", &Chart::peaks) &&
+           chart.RegisterMember("rank_ups", &Chart::rank_ups) &&
            chart.RegisterMember("bands", &Chart::bands) &&
            chart.RegisterMember("boundaries", &Chart::boundaries) &&
            chart.RegisterMember("grid", &Chart::grid) &&

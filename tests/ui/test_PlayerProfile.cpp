@@ -130,6 +130,22 @@ TEST(PlayerProfileView, AddsTheLiveRatingAndStartsEachPeriodFromTheRatingHeldAtT
     EXPECT_EQ(view.SelectedPlaylist(), "1v1");
 }
 
+TEST(PlayerProfileView, MarksThePeakAndNewRanksOnTheGraph) {
+    auto view = Opened();
+    auto reached = At(1090, kNow - 5 * kDay);
+    reached.rankTier = "Champion I Div I";
+    auto before = At(1060, kNow - 9 * kDay);
+    before.rankTier = "Diamond III Div IV";
+    view.SetHistory(History({before, reached}), kNow);
+    ASSERT_EQ(view.Chart().peaks.size(), 1u);
+    EXPECT_EQ(view.Chart().peaks[0].text, "Peak 1090");
+    EXPECT_EQ(view.Chart().rank_ups.size(), 1u);
+    view.SetHistory(History({At(1200, kNow - 60 * kDay), At(1000, kNow - 10 * kDay), At(1050, kNow - 5 * kDay), At(1020, kNow - kDay)}), kNow);
+    view.SelectWindow("week");
+    ASSERT_EQ(view.Chart().peaks.size(), 1u);
+    EXPECT_EQ(view.Chart().peaks[0].text, "High 1050");
+}
+
 TEST(PlayerProfileView, ExplainsWhyThereIsNoHistory) {
     using State = AccountManagerService::PlayerHistory::State;
     auto view = Opened();

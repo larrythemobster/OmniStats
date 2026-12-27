@@ -29,6 +29,9 @@ struct RankChartView {
     struct End {
         Rml::String x, y, color;
     };
+    struct Mark {
+        Rml::String css_class, x, y, icon, text;
+    };
     struct Row {
         Rml::String color, label, mmr, rank, rank_color, change, change_class, dot_class, y;
     };
@@ -48,6 +51,10 @@ struct RankChartView {
     std::vector<Line> lines;
     std::vector<End> ends;
     std::vector<Column> columns;
+    // Only for a chart with one line: its highest reading, and each new best rank.
+    bool single = false;
+    std::vector<Mark> peaks;
+    std::vector<Mark> rank_ups;
 };
 
 struct RankChartSeries {

@@ -2720,6 +2720,13 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .rank-chart-name { flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-chart-change { margin: 0 8dp; }
 .rank-chart-rank { margin-left: 14dp; font-size: 11dp; }
+.rank-chart-lead { margin-right: 5dp; font-size: 17dp; }
+.rank-chart-up { position: absolute; z-index: 3; width: 30dp; height: 20dp; margin-left: -15dp; margin-top: -28dp; pointer-events: none; }
+.rank-chart-up.below { margin-top: 8dp; }
+.rank-chart-peak { position: absolute; z-index: 3; width: 90dp; margin-left: -45dp; margin-top: -26dp; line-height: 16dp; color: #eef1f5; font-size: 11dp; font-weight: 700; text-align: center; white-space: nowrap; pointer-events: none; }
+.rank-chart-peak.below { margin-top: 10dp; }
+.rank-chart-peak.start { margin-left: 0; text-align: left; }
+.rank-chart-peak.end { margin-left: -84dp; text-align: right; }
 
 .profile-window { width: 860dp; height: 800dp; }
 .profile-identity { min-width: 0; }
