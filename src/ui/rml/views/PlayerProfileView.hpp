@@ -18,7 +18,8 @@ namespace Rml {
 }
 
 struct ProfilePlaylistCard {
-    Rml::String key, label, icon, mmr, tooltip;
+    // change and points cover the chosen period.
+    Rml::String key, label, icon, mmr, change, change_class, points;
     bool active = false;
 };
 
@@ -66,8 +67,12 @@ class PlayerProfileView {
     void SelectPlaylist(const std::string& playlist);
     void SelectWindow(const std::string& window);
 
+    // 1v1, 2v2 and 3v3.
     const std::vector<ProfilePlaylistCard>& Cards() const {
         return m_cards;
+    }
+    const std::vector<ProfilePlaylistCard>& ExtraCards() const {
+        return m_extraCards;
     }
     const RankChartView& Chart() const {
         return m_chart;
@@ -99,7 +104,7 @@ class PlayerProfileView {
     bool m_self = false;
     bool m_canNote = false;
     Rml::String m_playerName, m_platformLabel, m_platformClass, m_accountLabel, m_trackerUrl;
-    std::vector<ProfilePlaylistCard> m_cards;
+    std::vector<ProfilePlaylistCard> m_cards, m_extraCards;
     std::string m_playlist;
     std::string m_window = "month";
     Rml::String m_playlistLabel, m_rankIcon, m_rank, m_rankColor, m_mmr, m_change, m_changeClass, m_peak;

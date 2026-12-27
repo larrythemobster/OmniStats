@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <sstream>
 
 #include "core/accounts/TrackedAccounts.hpp"
 #include "ui/Formatting.hpp"
@@ -16,6 +17,7 @@ using TrackedAccounts::RankObservation;
 
 namespace {
     constexpr size_t kMaxChanges = 30;
+    constexpr size_t kTrendPoints = 24;
     constexpr float kChartHeight = 250.0f;
 
     std::string LocalTime(int64_t unixSeconds, const char* format) {
@@ -32,6 +34,31 @@ namespace {
 
     std::string Signed(int value) {
         return (value > 0 ? "+" : "") + std::to_string(value);
+    }
+
+    // The part of the history inside the period, starting from the rating held when it began.
+    std::vector<RankObservation> Since(const std::vector<RankObservation>& series, int64_t since) {
+        std::vector<RankObservation> visible;
+        const auto first = std::find_if(series.begin(), series.end(), [&](const auto& reading) { return reading.observedAtUnix >= since; });
+        if (first != series.begin()) {
+            visible.push_back(*std::prev(first));
+            visible.back().observedAtUnix = since;
+        }
+        visible.insert(visible.end(), first, series.end());
+        return visible;
+    }
+
+    std::string TrendPoints(const std::vector<RankObservation>& visible) {
+        const auto [low, high] = std::minmax_element(visible.begin(), visible.end(), [](const auto& a, const auto& b) { return a.mmr < b.mmr; });
+        if (low->mmr == high->mmr) return "0,0.5;1,0.5";
+        const size_t count = std::min(visible.size(), kTrendPoints);
+        std::ostringstream points;
+        for (size_t i = 0; i < count; ++i) {
+            const int mmr = visible[i * (visible.size() - 1) / (count - 1)].mmr;
+            points << (i ? ";" : "") << static_cast<float>(i) / static_cast<float>(count - 1) << ','
+                   << 0.9f - 0.8f * static_cast<float>(mmr - low->mmr) / static_cast<float>(high->mmr - low->mmr);
+        }
+        return points.str();
     }
 
     const char* ToneClass(int value) {
@@ -51,7 +78,9 @@ bool PlayerProfileView::Create(Rml::Context* context) {
         card.RegisterMember("label", &ProfilePlaylistCard::label);
         card.RegisterMember("icon", &ProfilePlaylistCard::icon);
         card.RegisterMember("mmr", &ProfilePlaylistCard::mmr);
-        card.RegisterMember("tooltip", &ProfilePlaylistCard::tooltip);
+        card.RegisterMember("change", &ProfilePlaylistCard::change);
+        card.RegisterMember("change_class", &ProfilePlaylistCard::change_class);
+        card.RegisterMember("points", &ProfilePlaylistCard::points);
         card.RegisterMember("active", &ProfilePlaylistCard::active);
     }
     constructor.RegisterArray<std::vector<ProfilePlaylistCard>>();
@@ -76,6 +105,8 @@ bool PlayerProfileView::Create(Rml::Context* context) {
     constructor.Bind("account_label", &m_accountLabel);
     constructor.Bind("tracker_url", &m_trackerUrl);
     constructor.Bind("cards", &m_cards);
+    constructor.Bind("extra_cards", &m_extraCards);
+    constructor.Bind("line_color", &m_request.lineColor);
     constructor.Bind("window", &m_window);
     constructor.Bind("playlist_label", &m_playlistLabel);
     constructor.Bind("rank_icon", &m_rankIcon);
@@ -133,7 +164,7 @@ void PlayerProfileView::Open(PlayerProfileRequest request) {
         m_accountLabel = "Account " + TrackedAccounts::MaskedAccountId(identity->accountId);
     m_playerName = m_request.name.empty() ? "Unknown player" : m_request.name;
     for (const char* name : {"open", "self", "can_note", "primary_id", "player_name", "platform_label", "platform_class",
-                             "account_label", "tracker_url", "window", "scout_state"})
+                             "account_label", "tracker_url", "window", "line_color", "scout_state"})
         Dirty(name);
     Rebuild();
 }
@@ -160,7 +191,8 @@ void PlayerProfileView::SetHistory(AccountManagerService::PlayerHistory history,
 }
 
 void PlayerProfileView::SelectPlaylist(const std::string& playlist) {
-    if (!std::any_of(m_cards.begin(), m_cards.end(), [&](const auto& card) { return card.key == playlist; })) return;
+    const auto matches = [&](const auto& card) { return card.key == playlist; };
+    if (std::none_of(m_cards.begin(), m_cards.end(), matches) && std::none_of(m_extraCards.begin(), m_extraCards.end(), matches)) return;
     m_playlist = playlist;
     m_playlistChosen = true;
     Rebuild();
@@ -188,7 +220,10 @@ void PlayerProfileView::SetScout(const std::optional<PlayerScoutProfile>& profil
 
 void PlayerProfileView::Rebuild() {
     const int64_t now = m_nowUnix > 0 ? m_nowUnix : static_cast<int64_t>(std::time(nullptr));
+    const int64_t since = m_window == "week" ? now - 7 * 86400 : m_window == "month" ? now - 30 * 86400
+                                                                                     : 0;
     m_cards.clear();
+    m_extraCards.clear();
     std::map<std::string, std::vector<RankObservation>> readings;
     for (const auto& playlist : TrackedAccounts::SupportedPlaylists()) {
         std::vector<RankObservation> series;
@@ -203,16 +238,27 @@ void PlayerProfileView::Rebuild() {
             series.push_back(std::move(observation));
         }
         if (series.empty()) continue;
-        const std::string rank = ObservedRank(series.back());
-        m_cards.push_back({playlist.key, playlist.shortLabel, TierIcon(rank), std::to_string(series.back().mmr),
-                           Format::RankTier(rank, m_request.romanNumerals), false});
+        ProfilePlaylistCard card;
+        card.key = playlist.key;
+        card.label = playlist.shortLabel == "Tournament Match" ? "Tournament" : playlist.shortLabel;
+        card.icon = TierIcon(ObservedRank(series.back()));
+        card.mmr = std::to_string(series.back().mmr);
+        if (playlist.standard) {
+            const auto visible = Since(series, since);
+            const int change = visible.back().mmr - visible.front().mmr;
+            card.change = series.size() > 1 ? Signed(change) : DisplayText::kNoValue;
+            card.change_class = ToneClass(change);
+            card.points = TrendPoints(visible);
+        }
+        (playlist.standard ? m_cards : m_extraCards).push_back(std::move(card));
         readings.emplace(playlist.key, std::move(series));
     }
 
     if (!m_playlistChosen || !readings.contains(m_playlist)) {
         m_playlist = readings.contains(m_request.playlist) ? m_request.playlist : readings.contains("2v2") ? "2v2"
-                                                                              : m_cards.empty()            ? ""
-                                                                                                           : m_cards.front().key;
+                                                                              : !m_cards.empty()           ? m_cards.front().key
+                                                                              : !m_extraCards.empty()      ? m_extraCards.front().key
+                                                                                                           : "";
     }
     m_changes.clear();
     m_chart = {};
@@ -224,8 +270,9 @@ void PlayerProfileView::Rebuild() {
     bool grows = false;
     if (const auto selected = readings.find(m_playlist); selected != readings.end()) {
         const auto& series = selected->second;
-        for (auto& card : m_cards)
-            card.active = card.key == m_playlist;
+        for (auto* cards : {&m_cards, &m_extraCards})
+            for (auto& card : *cards)
+                card.active = card.key == m_playlist;
         for (const auto& playlist : TrackedAccounts::SupportedPlaylists())
             if (playlist.key == m_playlist) m_playlistLabel = playlist.label;
 
@@ -236,16 +283,7 @@ void PlayerProfileView::Rebuild() {
         m_mmr = std::to_string(series.back().mmr);
         m_peak = std::to_string(std::max_element(series.begin(), series.end(), [](const auto& a, const auto& b) { return a.mmr < b.mmr; })->mmr);
 
-        const int64_t since = m_window == "week" ? now - 7 * 86400 : m_window == "month" ? now - 30 * 86400
-                                                                                         : 0;
-        std::vector<RankObservation> visible;
-        auto first = std::find_if(series.begin(), series.end(), [&](const auto& reading) { return reading.observedAtUnix >= since; });
-        // The rating the player already had when this period began.
-        if (first != series.begin()) {
-            visible.push_back(*std::prev(first));
-            visible.back().observedAtUnix = since;
-        }
-        visible.insert(visible.end(), first, series.end());
+        const auto visible = Since(series, since);
         grows = series.size() > 1;
         const int change = visible.back().mmr - visible.front().mmr;
         m_change = grows ? Signed(change) : DisplayText::kNoValue;
@@ -284,7 +322,7 @@ void PlayerProfileView::Rebuild() {
                                      : "Rank changes OmniStats has seen. Hover the graph for details.";
         break;
     }
-    for (const char* name : {"cards", "playlist_label", "rank_icon", "rank", "rank_color", "mmr", "change", "change_class",
+    for (const char* name : {"cards", "extra_cards", "playlist_label", "rank_icon", "rank", "rank_color", "mmr", "change", "change_class",
                              "peak", "chart", "note", "changes"})
         Dirty(name);
 }

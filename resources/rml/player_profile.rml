@@ -27,6 +27,17 @@
                             <span class="label">{{card.label}}</span>
                             <span class="mono value profile-playlist-mmr">{{card.mmr}}</span>
                         </span>
+                        <span class="profile-playlist-trend">
+                            <mmrgraphlines class="profile-spark" smooth="1" fill-to="1" data-attr-points="card.points" data-style-color="line_color"></mmrgraphlines>
+                            <span data-attr-class="card.change_class">{{card.change}}</span>
+                        </span>
+                    </button>
+                </div>
+                <div class="profile-playlists profile-extras">
+                    <button class="profile-playlist extra" data-for="card : extra_cards" data-class-active="card.active" data-action="player-profile-playlist" data-attr-data-playlist="card.key">
+                        <img class="profile-extra-icon" data-attr-src="card.icon" />
+                        <span class="label">{{card.label}}</span>
+                        <span class="mono value profile-extra-mmr">{{card.mmr}}</span>
                     </button>
                 </div>
 

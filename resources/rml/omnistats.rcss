@@ -2731,14 +2731,21 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .profile-window { width: 860dp; height: 800dp; }
 .profile-identity { min-width: 0; }
 .profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-playlists { display: flex; flex-wrap: wrap; gap: 6dp; margin-bottom: 14dp; }
-button.profile-playlist { display: flex; align-items: center; width: 158dp; box-sizing: border-box; min-height: 46dp; padding: 5dp 6dp; border: 1dp #eef1f51a; border-radius: 8dp; background-color: #eef1f508; text-align: left; }
+.profile-playlists { display: flex; flex-wrap: wrap; gap: 6dp; margin-bottom: 6dp; }
+.profile-extras { margin-bottom: 14dp; }
+button.profile-playlist { display: flex; align-items: center; flex: 1 1 0; min-width: 150dp; max-width: 270dp; height: 62dp; box-sizing: border-box; padding: 6dp 10dp; border: 1dp #eef1f51a; border-radius: 8dp; background-color: #eef1f508; text-align: left; }
+button.profile-playlist.extra { flex: none; min-width: 0; height: 30dp; padding: 3dp 7dp 3dp 3dp; font-size: 12dp; }
 button.profile-playlist:hover { background-color: #eef1f512; }
 button.profile-playlist.active { border-color: #eef1f5; background-color: #eef1f514; }
-.profile-playlist-icon { width: 36dp; height: 24dp; margin-right: 6dp; flex-shrink: 0; }
-.profile-playlist-text { display: flex; flex-direction: column; }
+.profile-playlist-icon { width: 48dp; height: 32dp; margin-right: 8dp; flex-shrink: 0; }
+.profile-playlist-text { display: flex; flex-direction: column; flex-shrink: 0; }
 .profile-playlist-text .label { font-size: 11dp; line-height: 1.2; white-space: nowrap; }
-.profile-playlist-mmr { font-size: 14dp; line-height: 1.3; }
+.profile-playlist-mmr { font-size: 18dp; line-height: 1.25; }
+.profile-playlist-trend { display: flex; flex-direction: column; align-items: flex-end; flex: 1 1 0; min-width: 0; margin-left: 12dp; }
+.profile-spark { display: block; width: 100%; max-width: 110dp; height: 24dp; }
+.profile-playlist-trend .value { font-size: 11dp; line-height: 1.3; }
+.profile-extra-icon { width: 27dp; height: 18dp; margin-right: 3dp; flex-shrink: 0; }
+.profile-extra-mmr { margin-left: 5dp; }
 .profile-summary { align-items: center; margin-bottom: 12dp; }
 .profile-rank-icon { width: 78dp; height: 52dp; margin-left: -8dp; margin-right: 8dp; flex-shrink: 0; }
 .profile-rank { min-width: 0; }
@@ -2769,6 +2776,9 @@ button.profile-playlist.active { border-color: #eef1f5; background-color: #eef1f
     .profile-columns { flex-direction: column; }
     .profile-column { flex: none; }
     .profile-figure { margin-left: 14dp; }
+    button.profile-playlist { padding: 6dp; }
+    .profile-playlist-icon { width: 36dp; height: 24dp; margin-right: 6dp; }
+    .profile-playlist-trend { margin-left: 6dp; }
 }
 
 .tournament-countdown { gap: 10dp; min-height: 24dp; font-size: 16dp; font-weight: 700; }

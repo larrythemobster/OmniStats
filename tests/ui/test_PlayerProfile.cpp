@@ -119,10 +119,12 @@ TEST(PlayerProfileView, AddsTheLiveRatingAndStartsEachPeriodFromTheRatingHeldAtT
     EXPECT_EQ(view.Changes()[0].mmr, "1050");
     EXPECT_EQ(view.Changes()[0].change, "+20");
     EXPECT_EQ(view.Changes()[3].change, "First");
+    EXPECT_EQ(view.Cards()[1].change, "+50");
 
     view.SelectWindow("week");
     ASSERT_FALSE(view.Chart().columns.empty());
     EXPECT_EQ(view.Chart().columns.front().rows[0].mmr, "1040");
+    EXPECT_EQ(view.Cards()[1].change, "+10");
 
     view.SelectPlaylist("1v1");
     EXPECT_EQ(view.SelectedPlaylist(), "1v1");
