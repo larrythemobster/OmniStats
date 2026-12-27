@@ -106,6 +106,8 @@ bool RmlUiController::HandlePlayerProfileAction(const std::string& action, Rml::
         m_playerProfile.model.SelectPlaylist(Attribute(target, "data-playlist"));
     else if (action == "player-profile-range")
         m_playerProfile.model.SelectWindow(Attribute(target, "data-window"));
+    else if (action == "player-profile-day")
+        m_playerProfile.model.ToggleDay(Attribute(target, "data-day"));
     else
         return false;
     m_renderDirty = true;

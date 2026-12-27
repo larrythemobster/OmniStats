@@ -2731,6 +2731,8 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .profile-window { width: 860dp; height: 800dp; }
 .profile-identity { min-width: 0; }
 .profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-together { display: flex; flex-wrap: wrap; gap: 3dp 15dp; margin-top: 5dp; font-size: 12dp; }
+.profile-fact { display: flex; align-items: baseline; gap: 5dp; white-space: nowrap; }
 .profile-playlists { display: flex; flex-wrap: wrap; gap: 6dp; margin-bottom: 6dp; }
 .profile-extras { margin-bottom: 14dp; }
 button.profile-playlist { display: flex; align-items: center; flex: 1 1 0; min-width: 150dp; max-width: 270dp; height: 62dp; box-sizing: border-box; padding: 6dp 10dp; border: 1dp #eef1f51a; border-radius: 8dp; background-color: #eef1f508; text-align: left; }
@@ -2759,26 +2761,31 @@ button.profile-playlist.active { border-color: #eef1f5; background-color: #eef1f
 .profile-graph-foot .label { min-width: 0; }
 .profile-graph-foot .tab-button { flex-shrink: 0; }
 .profile-graph-foot .row { flex-shrink: 0; }
-.profile-columns { display: flex; gap: 16dp; margin-top: 18dp; }
-.profile-column { display: block; flex: 1 1 0; min-width: 0; }
-.profile-column .stat-section-title { margin-bottom: 8dp; }
-.profile-column .muted { font-size: 12dp; line-height: 1.4; }
-.profile-changes { display: block; max-height: 190dp; overflow-y: auto; border: 1dp #eef1f51a; border-radius: 6dp; }
-.profile-change { align-items: center; min-height: 30dp; padding: 3dp 10dp; border-top: 1dp #eef1f50f; font-size: 12dp; }
-.profile-change:first-child { border-top: 0; }
+.profile-changes-title { margin: 18dp 0 8dp; }
+.profile-changes { display: block; border: 1dp #eef1f51a; border-radius: 6dp; }
+.profile-day { display: block; border-top: 1dp #eef1f50f; }
+.profile-day:first-child { border-top: 0; }
+button.profile-day-head { display: flex; align-items: center; width: 100%; box-sizing: border-box; min-height: 32dp; padding: 3dp 10dp; border-width: 0; border-radius: 0; background-color: transparent; font-size: 12dp; font-weight: 400; text-align: left; }
+button.profile-day-head.can-open:hover { background-color: #eef1f50d; }
+.profile-day-toggle { width: 18dp; height: 10dp; flex-shrink: 0; }
+.profile-day-toggle img { display: block; width: 10dp; height: 10dp; transform: rotate(-90deg); }
+.profile-day.open .profile-day-toggle img { transform: rotate(0deg); }
+.profile-day-date { width: 82dp; flex-shrink: 0; font-weight: 600; white-space: nowrap; }
+.profile-day-count { width: 76dp; flex-shrink: 0; white-space: nowrap; }
+.profile-day-from { flex-shrink: 0; margin-left: 7dp; white-space: nowrap; }
+.profile-change { display: flex; align-items: center; min-height: 26dp; padding: 2dp 10dp 2dp 110dp; background-color: #eef1f506; font-size: 12dp; }
+.profile-change-time { width: 114dp; flex-shrink: 0; }
 .profile-change-icon { width: 30dp; height: 20dp; margin-right: 8dp; flex-shrink: 0; }
 .profile-change-rank { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-change-mmr { width: 40dp; flex-shrink: 0; text-align: right; }
 .profile-change-delta { width: 42dp; flex-shrink: 0; text-align: right; }
-.profile-change-when { width: 88dp; flex-shrink: 0; text-align: right; }
-.profile-together { display: flex; gap: 6dp; }
 @media (max-width: 720dp) {
-    .profile-columns { flex-direction: column; }
-    .profile-column { flex: none; }
     .profile-figure { margin-left: 14dp; }
     button.profile-playlist { padding: 6dp; }
     .profile-playlist-icon { width: 36dp; height: 24dp; margin-right: 6dp; }
     .profile-playlist-trend { margin-left: 6dp; }
+    .profile-day-date { width: 58dp; }
+    .profile-change { padding-left: 86dp; }
 }
 
 .tournament-countdown { gap: 10dp; min-height: 24dp; font-size: 16dp; font-weight: 700; }

@@ -16,7 +16,7 @@ using State = AccountManagerService::PlayerHistory::State;
 using TrackedAccounts::RankObservation;
 
 namespace {
-    constexpr size_t kMaxChanges = 30;
+    constexpr size_t kMaxDays = 60;
     constexpr size_t kTrendPoints = 24;
     constexpr float kChartHeight = 250.0f;
 
@@ -61,6 +61,10 @@ namespace {
         return points.str();
     }
 
+    std::string WithoutDivision(const std::string& rank) {
+        return rank.substr(0, rank.find(" Div "));
+    }
+
     const char* ToneClass(int value) {
         return value > 0 ? "mono value win" : value < 0 ? "mono value loss"
                                                         : "mono value";
@@ -86,7 +90,6 @@ bool PlayerProfileView::Create(Rml::Context* context) {
     constructor.RegisterArray<std::vector<ProfilePlaylistCard>>();
     if (auto row = constructor.RegisterStruct<ProfileChangeRow>()) {
         row.RegisterMember("when", &ProfileChangeRow::when);
-        row.RegisterMember("icon", &ProfileChangeRow::icon);
         row.RegisterMember("rank", &ProfileChangeRow::rank);
         row.RegisterMember("rank_color", &ProfileChangeRow::rank_color);
         row.RegisterMember("mmr", &ProfileChangeRow::mmr);
@@ -94,9 +97,24 @@ bool PlayerProfileView::Create(Rml::Context* context) {
         row.RegisterMember("change_class", &ProfileChangeRow::change_class);
     }
     constructor.RegisterArray<std::vector<ProfileChangeRow>>();
+    if (auto day = constructor.RegisterStruct<ProfileDay>()) {
+        day.RegisterMember("key", &ProfileDay::key);
+        day.RegisterMember("date", &ProfileDay::date);
+        day.RegisterMember("summary", &ProfileDay::summary);
+        day.RegisterMember("icon", &ProfileDay::icon);
+        day.RegisterMember("rank", &ProfileDay::rank);
+        day.RegisterMember("rank_color", &ProfileDay::rank_color);
+        day.RegisterMember("moved_from", &ProfileDay::moved_from);
+        day.RegisterMember("mmr", &ProfileDay::mmr);
+        day.RegisterMember("change", &ProfileDay::change);
+        day.RegisterMember("change_class", &ProfileDay::change_class);
+        day.RegisterMember("action", &ProfileDay::action);
+        day.RegisterMember("can_open", &ProfileDay::can_open);
+        day.RegisterMember("rows", &ProfileDay::rows);
+    }
+    constructor.RegisterArray<std::vector<ProfileDay>>();
 
     constructor.Bind("open", &m_open);
-    constructor.Bind("self", &m_self);
     constructor.Bind("can_note", &m_canNote);
     constructor.Bind("primary_id", &m_request.primaryId);
     constructor.Bind("player_name", &m_playerName);
@@ -118,9 +136,8 @@ bool PlayerProfileView::Create(Rml::Context* context) {
     constructor.Bind("peak", &m_peak);
     constructor.Bind("chart", &m_chart);
     constructor.Bind("note", &m_note);
-    constructor.Bind("changes", &m_changes);
-    constructor.Bind("scout_state", &m_scoutState);
-    constructor.Bind("scout_games", &m_scoutGames);
+    constructor.Bind("days", &m_days);
+    constructor.Bind("together", &m_together);
     constructor.Bind("scout_with", &m_scoutWith);
     constructor.Bind("scout_against", &m_scoutAgainst);
     constructor.Bind("scout_last", &m_scoutLast);
@@ -144,13 +161,13 @@ void PlayerProfileView::Open(PlayerProfileRequest request) {
     m_history = {m_request.primaryId, State::Loading, {}};
     m_ratings.clear();
     m_open = true;
-    m_self = m_request.self;
     m_canNote = m_request.canNote;
     m_trackerUrl = m_request.trackerUrl;
     m_playlist.clear();
     m_playlistChosen = false;
     m_window = "month";
-    m_scoutState = m_self ? "self" : "loading";
+    m_openDay.clear();
+    m_together = false;
 
     m_platformLabel.clear();
     m_accountLabel.clear();
@@ -163,8 +180,8 @@ void PlayerProfileView::Open(PlayerProfileRequest request) {
     if (const auto identity = TrackedAccounts::FromPrimaryId(m_request.primaryId))
         m_accountLabel = "Account " + TrackedAccounts::MaskedAccountId(identity->accountId);
     m_playerName = m_request.name.empty() ? "Unknown player" : m_request.name;
-    for (const char* name : {"open", "self", "can_note", "primary_id", "player_name", "platform_label", "platform_class",
-                             "account_label", "tracker_url", "window", "line_color", "scout_state"})
+    for (const char* name : {"open", "can_note", "primary_id", "player_name", "platform_label", "platform_class",
+                             "account_label", "tracker_url", "window", "line_color", "together"})
         Dirty(name);
     Rebuild();
 }
@@ -195,6 +212,7 @@ void PlayerProfileView::SelectPlaylist(const std::string& playlist) {
     if (std::none_of(m_cards.begin(), m_cards.end(), matches) && std::none_of(m_extraCards.begin(), m_extraCards.end(), matches)) return;
     m_playlist = playlist;
     m_playlistChosen = true;
+    m_openDay.clear();
     Rebuild();
 }
 
@@ -205,17 +223,67 @@ void PlayerProfileView::SelectWindow(const std::string& window) {
     Rebuild();
 }
 
+void PlayerProfileView::ToggleDay(const std::string& day) {
+    m_openDay = m_openDay == day ? std::string{} : day;
+    Rebuild();
+}
+
 void PlayerProfileView::SetScout(const std::optional<PlayerScoutProfile>& profile) {
-    m_scoutState = profile ? "ready" : "failed";
-    if (profile) {
+    m_together = profile && profile->record.GamesWith() + profile->record.GamesAgainst() > 0;
+    if (m_together) {
         const auto& record = profile->record;
-        m_scoutGames = std::to_string(record.GamesWith() + record.GamesAgainst());
         m_scoutWith = std::to_string(record.winsWith) + "-" + std::to_string(record.lossesWith);
         m_scoutAgainst = std::to_string(record.winsAgainst) + "-" + std::to_string(record.lossesAgainst);
         m_scoutLast = record.lastSeenUnix > 0 ? LocalTime(record.lastSeenUnix, "%d %b %Y") : DisplayText::kNoValue;
     }
-    for (const char* name : {"scout_state", "scout_games", "scout_with", "scout_against", "scout_last"})
+    for (const char* name : {"together", "scout_with", "scout_against", "scout_last"})
         Dirty(name);
+}
+
+void PlayerProfileView::RebuildDays(const std::vector<RankObservation>& series, int64_t now) {
+    m_days.clear();
+    const std::string today = LocalTime(now, "%Y-%m-%d");
+    const auto deltaAt = [&](size_t i) { return i > 0 ? series[i].mmr - series[i - 1].mmr : 0; };
+    for (size_t end = series.size(); end > 0 && m_days.size() < kMaxDays;) {
+        const std::string key = LocalTime(series[end - 1].observedAtUnix, "%Y-%m-%d");
+        size_t begin = end;
+        std::vector<size_t> changes; // newest first
+        while (begin > 0 && LocalTime(series[begin - 1].observedAtUnix, "%Y-%m-%d") == key) {
+            --begin;
+            if (begin == 0 || deltaAt(begin) != 0) changes.push_back(begin);
+        }
+        const auto& last = series[end - 1];
+        const int64_t at = last.observedAtUnix;
+        end = begin;
+        if (changes.empty()) continue;
+
+        auto& day = m_days.emplace_back();
+        const std::string rank = ObservedRank(last);
+        const auto& before = series[begin > 0 ? begin - 1 : 0];
+        const int change = last.mmr - before.mmr;
+        const bool firstOnly = begin == 0 && changes.size() == 1;
+        day.key = key;
+        day.date = key == today ? "Today" : LocalTime(at, now - at > 300 * 86400 ? "%d %b %Y" : "%d %b");
+        day.can_open = changes.size() > 1;
+        day.action = day.can_open ? "player-profile-day" : "";
+        day.summary = day.can_open ? std::to_string(changes.size()) + " changes" : LocalTime(series[changes.front()].observedAtUnix, "%H:%M");
+        day.icon = TierIcon(rank);
+        day.rank = Format::RankTier(rank, m_request.romanNumerals);
+        day.rank_color = CssColor(Format::RankColor(rank));
+        day.mmr = std::to_string(last.mmr);
+        day.change = firstOnly ? "First" : Signed(change);
+        day.change_class = ToneClass(change);
+        const std::string rankBefore = ObservedRank(before);
+        const int tier = TierResourceIndex(rank), tierBefore = TierResourceIndex(rankBefore);
+        if (tier > 0 && tierBefore > 0 && tier != tierBefore) day.moved_from = "from " + WithoutDivision(rankBefore);
+        if (!day.can_open || key != m_openDay) continue;
+        for (const size_t i : changes) {
+            const std::string at_rank = ObservedRank(series[i]);
+            day.rows.push_back({LocalTime(series[i].observedAtUnix, "%H:%M"), Format::RankTier(at_rank, m_request.romanNumerals),
+                                CssColor(Format::RankColor(at_rank)), std::to_string(series[i].mmr),
+                                i > 0 ? Signed(deltaAt(i)) : "First", ToneClass(deltaAt(i))});
+        }
+    }
 }
 
 void PlayerProfileView::Rebuild() {
@@ -260,7 +328,7 @@ void PlayerProfileView::Rebuild() {
                                                                               : !m_extraCards.empty()      ? m_extraCards.front().key
                                                                                                            : "";
     }
-    m_changes.clear();
+    m_days.clear();
     m_chart = {};
     m_playlistLabel.clear();
     m_rank.clear();
@@ -293,16 +361,7 @@ void PlayerProfileView::Rebuild() {
         // The header shows the all-time peak, so a lower high in this period gets another name.
         for (auto& peak : m_chart.peaks)
             if (peak.text != "Peak " + m_peak) peak.text.replace(0, 4, "High");
-
-        for (size_t i = series.size(); i-- > 0 && m_changes.size() < kMaxChanges;) {
-            const auto& reading = series[i];
-            const int delta = i > 0 ? reading.mmr - series[i - 1].mmr : 0;
-            if (i > 0 && delta == 0) continue;
-            const std::string tier = ObservedRank(reading);
-            m_changes.push_back({LocalTime(reading.observedAtUnix, "%d %b, %H:%M"), TierIcon(tier),
-                                 Format::RankTier(tier, m_request.romanNumerals), CssColor(Format::RankColor(tier)),
-                                 std::to_string(reading.mmr), i > 0 ? Signed(delta) : "First", ToneClass(delta)});
-        }
+        RebuildDays(series, now);
     }
 
     switch (m_history.state) {
@@ -323,6 +382,6 @@ void PlayerProfileView::Rebuild() {
         break;
     }
     for (const char* name : {"cards", "extra_cards", "playlist_label", "rank_icon", "rank", "rank_color", "mmr", "change", "change_class",
-                             "peak", "chart", "note", "changes"})
+                             "peak", "chart", "note", "days"})
         Dirty(name);
 }

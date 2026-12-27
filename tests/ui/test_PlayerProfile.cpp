@@ -115,10 +115,11 @@ TEST(PlayerProfileView, AddsTheLiveRatingAndStartsEachPeriodFromTheRatingHeldAtT
     view.SetRatings({{"2v2", {1050, "Champion I Div I"}}, {"1v1", {800, {}}}}, kNow);
     ASSERT_EQ(view.Cards().size(), 2u);
     EXPECT_EQ(view.SelectedPlaylist(), "2v2");
-    ASSERT_EQ(view.Changes().size(), 4u);
-    EXPECT_EQ(view.Changes()[0].mmr, "1050");
-    EXPECT_EQ(view.Changes()[0].change, "+20");
-    EXPECT_EQ(view.Changes()[3].change, "First");
+    ASSERT_EQ(view.Days().size(), 4u);
+    EXPECT_EQ(view.Days()[0].date, "Today");
+    EXPECT_EQ(view.Days()[0].mmr, "1050");
+    EXPECT_EQ(view.Days()[0].change, "+20");
+    EXPECT_EQ(view.Days()[3].change, "First");
     EXPECT_EQ(view.Cards()[1].change, "+50");
 
     view.SelectWindow("week");
@@ -130,6 +131,37 @@ TEST(PlayerProfileView, AddsTheLiveRatingAndStartsEachPeriodFromTheRatingHeldAtT
     EXPECT_EQ(view.SelectedPlaylist(), "1v1");
     view.SelectPlaylist("3v3"); // nothing to show there
     EXPECT_EQ(view.SelectedPlaylist(), "1v1");
+}
+
+TEST(PlayerProfileView, GroupsChangesByDayAndNamesRankMoves) {
+    const auto ranked = [](int mmr, int64_t when, const char* rank) {
+        auto reading = At(mmr, when);
+        reading.rankTier = rank;
+        return reading;
+    };
+    auto view = Opened();
+    view.SetHistory(History({ranked(1060, kNow - 9 * kDay, "Diamond III Div IV"),
+                             ranked(1070, kNow - 5 * kDay, "Diamond III Div IV"),
+                             ranked(1082, kNow - 5 * kDay + 60, "Champion I Div I"),
+                             ranked(1090, kNow - 5 * kDay + 120, "Champion I Div I"),
+                             ranked(1066, kNow - 2 * kDay, "Diamond III Div IV")}),
+                    kNow);
+    ASSERT_EQ(view.Days().size(), 3u);
+    EXPECT_EQ(view.Days()[0].moved_from, "from Champion I");
+    EXPECT_FALSE(view.Days()[0].can_open);
+    const auto busy = view.Days()[1];
+    EXPECT_EQ(busy.summary, "3 changes");
+    EXPECT_EQ(busy.change, "+30");
+    EXPECT_EQ(busy.moved_from, "from Diamond III");
+    EXPECT_TRUE(busy.rows.empty());
+    EXPECT_EQ(view.Days()[2].moved_from, "");
+
+    view.ToggleDay(busy.key);
+    ASSERT_EQ(view.Days()[1].rows.size(), 3u);
+    EXPECT_EQ(view.Days()[1].rows[0].change, "+8");
+    EXPECT_EQ(view.Days()[1].rows[2].change, "+10");
+    view.ToggleDay(busy.key);
+    EXPECT_TRUE(view.Days()[1].rows.empty());
 }
 
 TEST(PlayerProfileView, MarksThePeakAndNewRanksOnTheGraph) {
@@ -146,6 +178,18 @@ TEST(PlayerProfileView, MarksThePeakAndNewRanksOnTheGraph) {
     view.SelectWindow("week");
     ASSERT_EQ(view.Chart().peaks.size(), 1u);
     EXPECT_EQ(view.Chart().peaks[0].text, "High 1050");
+}
+
+TEST(PlayerProfileView, ShowsTheSharedRecordOnlyAfterGamesTogether) {
+    auto view = Opened();
+    view.SetScout(std::nullopt);
+    EXPECT_FALSE(view.ShowsTogether());
+    PlayerScoutProfile profile;
+    view.SetScout(profile);
+    EXPECT_FALSE(view.ShowsTogether());
+    profile.record.winsWith = 1;
+    view.SetScout(profile);
+    EXPECT_TRUE(view.ShowsTogether());
 }
 
 TEST(PlayerProfileView, ExplainsWhyThereIsNoHistory) {

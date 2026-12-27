@@ -14,6 +14,11 @@
                         <span data-attr-class="platform_class" data-if="platform_label != ''">{{platform_label}}</span>
                     </div>
                     <div class="label">{{account_label}}</div>
+                    <div class="profile-together" data-if="together">
+                        <div class="profile-fact"><span class="label">With you</span><span class="value mono">{{scout_with}}</span></div>
+                        <div class="profile-fact"><span class="label">Against you</span><span class="value mono">{{scout_against}}</span></div>
+                        <div class="profile-fact"><span class="label">Last seen</span><span class="value">{{scout_last}}</span></div>
+                    </div>
                 </div>
                 <button class="ghost compact" data-action="open-player-tracker" data-attr-data-url="tracker_url" data-if="tracker_url != ''">Tracker Network</button>
                 <button class="ghost compact" data-action="player-note-open" data-attr-data-pid="primary_id" data-attr-data-name="player_name" data-if="can_note">Scout notes</button>
@@ -67,28 +72,27 @@
                     </div>
                 </div>
 
-                <div class="profile-columns">
-                    <div class="profile-column" data-if="changes.size > 0">
-                        <div class="stat-section-title">RANK CHANGES</div>
-                        <div class="profile-changes">
-                            <div class="row profile-change" data-for="row : changes">
-                                <img class="profile-change-icon" data-attr-src="row.icon" />
+                <div data-if="days.size > 0">
+                    <div class="stat-section-title profile-changes-title">RANK CHANGES</div>
+                    <div class="profile-changes">
+                        <div class="profile-day" data-for="day : days" data-class-open="day.rows.size > 0">
+                            <button class="profile-day-head" data-class-can-open="day.can_open" data-attr-data-action="day.action" data-attr-data-day="day.key">
+                                <span class="profile-day-toggle"><img data-if="day.can_open" src="res://images/chevron.png" /></span>
+                                <span class="profile-day-date">{{day.date}}</span>
+                                <span class="label profile-day-count">{{day.summary}}</span>
+                                <img class="profile-change-icon" data-attr-src="day.icon" />
+                                <span class="profile-change-rank" data-attr-data-rank-color="day.rank_color">{{day.rank}}</span>
+                                <span class="label profile-day-from">{{day.moved_from}}</span>
+                                <span class="grow"></span>
+                                <span class="mono value profile-change-mmr">{{day.mmr}}</span>
+                                <span class="profile-change-delta"><span data-attr-class="day.change_class">{{day.change}}</span></span>
+                            </button>
+                            <div class="profile-change" data-for="row : day.rows">
+                                <span class="label profile-change-time">{{row.when}}</span>
                                 <span class="grow profile-change-rank" data-attr-data-rank-color="row.rank_color">{{row.rank}}</span>
                                 <span class="mono value profile-change-mmr">{{row.mmr}}</span>
                                 <span class="profile-change-delta"><span data-attr-class="row.change_class">{{row.change}}</span></span>
-                                <span class="label profile-change-when">{{row.when}}</span>
                             </div>
-                        </div>
-                    </div>
-                    <div class="profile-column" data-if="!self">
-                        <div class="stat-section-title">YOUR GAMES TOGETHER</div>
-                        <div class="muted" data-if="scout_state == 'loading'">Loading saved matches...</div>
-                        <div class="muted" data-if="scout_state == 'failed'">No saved matches to show for this player.</div>
-                        <div class="muted" data-if="scout_state == 'ready' && scout_games == '0'">You haven't finished a saved match with this player yet.</div>
-                        <div class="profile-together" data-if="scout_state == 'ready' && scout_games != '0'">
-                            <div class="scout-stat"><span class="label">With them</span><span class="value mono">{{scout_with}}</span></div>
-                            <div class="scout-stat"><span class="label">Against them</span><span class="value mono">{{scout_against}}</span></div>
-                            <div class="scout-stat"><span class="label">Last seen</span><span class="value">{{scout_last}}</span></div>
                         </div>
                     </div>
                 </div>

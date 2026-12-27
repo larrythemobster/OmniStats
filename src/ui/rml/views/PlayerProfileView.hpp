@@ -24,7 +24,13 @@ struct ProfilePlaylistCard {
 };
 
 struct ProfileChangeRow {
-    Rml::String when, icon, rank, rank_color, mmr, change, change_class;
+    Rml::String when, rank, rank_color, mmr, change, change_class;
+};
+
+struct ProfileDay {
+    Rml::String key, date, summary, icon, rank, rank_color, moved_from, mmr, change, change_class, action;
+    bool can_open = false;
+    std::vector<ProfileChangeRow> rows; // filled only while the day is open
 };
 
 struct ProfileRating {
@@ -66,6 +72,7 @@ class PlayerProfileView {
     void SetScout(const std::optional<PlayerScoutProfile>& profile);
     void SelectPlaylist(const std::string& playlist);
     void SelectWindow(const std::string& window);
+    void ToggleDay(const std::string& day);
 
     // 1v1, 2v2 and 3v3.
     const std::vector<ProfilePlaylistCard>& Cards() const {
@@ -77,8 +84,12 @@ class PlayerProfileView {
     const RankChartView& Chart() const {
         return m_chart;
     }
-    const std::vector<ProfileChangeRow>& Changes() const {
-        return m_changes;
+    // Newest first.
+    const std::vector<ProfileDay>& Days() const {
+        return m_days;
+    }
+    bool ShowsTogether() const {
+        return m_together;
     }
     const std::string& Note() const {
         return m_note;
@@ -90,6 +101,7 @@ class PlayerProfileView {
   private:
     void Dirty(const char* name);
     void Rebuild();
+    void RebuildDays(const std::vector<TrackedAccounts::RankObservation>& series, int64_t now);
 
     Rml::DataModelHandle m_handle;
     bool m_bound = false;
@@ -101,7 +113,6 @@ class PlayerProfileView {
     bool m_playlistChosen = false;
 
     bool m_open = false;
-    bool m_self = false;
     bool m_canNote = false;
     Rml::String m_playerName, m_platformLabel, m_platformClass, m_accountLabel, m_trackerUrl;
     std::vector<ProfilePlaylistCard> m_cards, m_extraCards;
@@ -110,7 +121,8 @@ class PlayerProfileView {
     Rml::String m_playlistLabel, m_rankIcon, m_rank, m_rankColor, m_mmr, m_change, m_changeClass, m_peak;
     RankChartView m_chart;
     Rml::String m_note;
-    std::vector<ProfileChangeRow> m_changes;
-    Rml::String m_scoutState = "loading";
-    Rml::String m_scoutGames, m_scoutWith, m_scoutAgainst, m_scoutLast;
+    std::vector<ProfileDay> m_days;
+    std::string m_openDay;
+    bool m_together = false;
+    Rml::String m_scoutWith, m_scoutAgainst, m_scoutLast;
 };

@@ -1338,7 +1338,16 @@ static void CaptureRankHistory(int width, int height, const std::string& suffix)
         player.fetched = true;
         player.playlists["2v2"] = 1108;
         ms.roster[player.primaryId] = player;
+        ms.myPrimaryId = "Steam|76561198000000001";
     });
+    database::sqlite::Connection shared(db->GetRawDb(), false);
+    shared.Execute(R"(
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5)
+        INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
+            SELECT i,datetime('now','-'||i||' days'),'DFH Stadium',i%2,'shared-'||i,11,'2v2',2,1 FROM n;
+        INSERT INTO MatchPlayers(match_id,primary_id,name,team) SELECT id,'Steam|76561198000000001','Main',0 FROM Matches;
+        INSERT INTO MatchPlayers(match_id,primary_id,name,team) SELECT id,'Steam|76561198000000009','Zylo',id>3 FROM Matches;
+    )");
     RmlUiController controller(state, db, service);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
     controller.OpenAccounts();
@@ -1380,7 +1389,17 @@ static void CaptureRankHistory(int width, int height, const std::string& suffix)
         network->Drain();
         worker->Drain();
     }
+    EXPECT_TRUE(WaitForTestCondition([&] {
+        controller.Update(Config::Read(), false);
+        Settle(controller);
+        auto* together = find(".profile-together");
+        return together && together->IsVisible();
+    }));
     capture("player-profile");
+    auto* day = find("[data-action='player-profile-day']");
+    ASSERT_NE(day, nullptr);
+    day->Click();
+    capture("player-profile-day");
     if (auto* window = find(".profile-window")) {
         const auto at = window->GetAbsoluteOffset();
         controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, MAKELPARAM(static_cast<int>(at.x + window->GetOffsetWidth() * 0.62f), static_cast<int>(at.y + 330.0f)));
