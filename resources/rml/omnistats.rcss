@@ -3239,11 +3239,17 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .weekly-period { flex: 1; min-width: 0; }
 .weekly-period .label { margin-top: 4dp; }
 .weekly-note { margin-bottom: 14dp; }
-.weekly-delta { width: 112dp; text-align: right; }
+.weekly-delta { width: 100dp; flex-shrink: 0; text-align: right; }
 .pro-summary { padding: 14dp 0; border-top: 1dp #eef1f51f; }
 .pro-summary .row { gap: 12dp; }
 .pro-summary .coach-progress { margin-top: 8dp; }
 .pro-summary .label, .pro-note { margin-top: 5dp; line-height: 1.45; }
+.weekly-focus { padding: 0 0 14dp; border-top: 0; }
+.weekly-trend { width: 84dp; flex-shrink: 0; }
+.weekly-spark { display: block; width: 100%; height: 26dp; color: #7f9fe6; }
+@media (max-width: 860dp) {
+    .weekly-trend { display: none; }
+}
 .pro-note { font-size: 13dp; overflow-wrap: break-word; }
 .pro-note .value { margin-right: 8dp; }
 

@@ -111,10 +111,12 @@ namespace ProEngine::Samples {
             point(1789516800, 24, 201, 0.557f, 2.9f, 0.54f, 0.50f, 0.52f, 0.13f, 0.16f, 0.15f, 1.6f)};
         ProTrendsReport report{.locked = false};
         report.playlists.push_back(std::move(doubles));
-        report.week = {11, 19, 11.0f / 19, 1262, 32, 19, 11, 1230};
+        report.week = {11, 19, 11.0f / 19, 1262, 32, 19, 11, 1230, {1230, 1239, 1230, 1221, 1230, 1239, 1248, 1239, 1230, 1239, 1248, 1257, 1248, 1239, 1248, 1257, 1248, 1253, 1262}};
         report.weekly.playlists = {
             {"Doubles", report.week, {11, 15, 0.6f, 1230, 24, 15, 9, 1206}},
-            {"Standard", {13, 12, 7.0f / 12, 1148, 17, 12, 7, 1131}, {13, 10, 0.5f, 1131, -2, 10, 5, 1133}}};
+            {"Standard",
+             {13, 12, 7.0f / 12, 1148, 17, 12, 7, 1131, {1131, 1140, 1131, 1122, 1131, 1140, 1131, 1140, 1149, 1140, 1139, 1148}},
+             {13, 10, 0.5f, 1131, -2, 10, 5, 1133}}};
         report.weekly.improvements = {"Doubles · Time on zero boost fell from 16% in 15 games to 12% in 19 games (-4.0 pp)."};
         report.weekly.savedSessions = 4;
         report.weekly.recurring = {"Doubles · Coach flagged touches in your own third in 3 of 4 saved sessions."};

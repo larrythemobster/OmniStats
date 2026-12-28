@@ -157,6 +157,8 @@ namespace RmlUiDetail {
     Hsv RgbToHsv(const ColorRGBA& color);
     ColorRGBA HsvToRgb(const Hsv& hsv, float alpha);
     int QuantizedPickerHue(float hue);
+    // Evenly spaced points for a small <mmrgraphlines>. Needs at least two values.
+    std::string SparklinePoints(const std::vector<int>& values);
     inline std::string CssColor(const ColorRGBA& color) {
         auto byte = [](float v) {
             if (!std::isfinite(v)) return 0;

@@ -60,7 +60,7 @@ struct ProTrendOverview {
 };
 
 struct ProWeeklyRow {
-    Rml::String playlist, current, previous, change, mmr, previousMmr;
+    Rml::String playlist, current, previous, change, mmr, previousMmr, points;
     int tone = 0;
 };
 

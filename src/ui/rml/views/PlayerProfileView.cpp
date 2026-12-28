@@ -17,7 +17,6 @@ using TrackedAccounts::RankObservation;
 
 namespace {
     constexpr size_t kMaxDays = 60;
-    constexpr size_t kTrendPoints = 24;
     constexpr float kChartHeight = 250.0f;
 
     std::string LocalTime(int64_t unixSeconds, const char* format) {
@@ -46,19 +45,6 @@ namespace {
         }
         visible.insert(visible.end(), first, series.end());
         return visible;
-    }
-
-    std::string TrendPoints(const std::vector<RankObservation>& visible) {
-        const auto [low, high] = std::minmax_element(visible.begin(), visible.end(), [](const auto& a, const auto& b) { return a.mmr < b.mmr; });
-        if (low->mmr == high->mmr) return "0,0.5;1,0.5";
-        const size_t count = std::min(visible.size(), kTrendPoints);
-        std::ostringstream points;
-        for (size_t i = 0; i < count; ++i) {
-            const int mmr = visible[i * (visible.size() - 1) / (count - 1)].mmr;
-            points << (i ? ";" : "") << static_cast<float>(i) / static_cast<float>(count - 1) << ','
-                   << 0.9f - 0.8f * static_cast<float>(mmr - low->mmr) / static_cast<float>(high->mmr - low->mmr);
-        }
-        return points.str();
     }
 
     std::string WithoutDivision(const std::string& rank) {
@@ -316,7 +302,11 @@ void PlayerProfileView::Rebuild() {
             const int change = visible.back().mmr - visible.front().mmr;
             card.change = series.size() > 1 ? Signed(change) : DisplayText::kNoValue;
             card.change_class = ToneClass(change);
-            card.points = TrendPoints(visible);
+            std::vector<int> ratings;
+            ratings.reserve(visible.size());
+            for (const auto& reading : visible)
+                ratings.push_back(reading.mmr);
+            card.points = SparklinePoints(ratings);
         }
         (playlist.standard ? m_cards : m_extraCards).push_back(std::move(card));
         readings.emplace(playlist.key, std::move(series));

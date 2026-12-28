@@ -172,6 +172,8 @@ namespace ProEngine {
         int ratings = 0;
         int wins = 0;
         std::optional<int> startMmr;
+        // Every rating counted in ratings, oldest first.
+        std::vector<int> mmrPoints;
     };
 
     struct WeeklyPlaylist {

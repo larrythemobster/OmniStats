@@ -842,6 +842,20 @@ namespace RmlUiDetail {
         return ColorRGBA{r, g, b, std::clamp(alpha, 0.0f, 1.0f)};
     }
 
+    std::string SparklinePoints(const std::vector<int>& values) {
+        constexpr size_t kMaxPoints = 24;
+        const auto [low, high] = std::ranges::minmax(values);
+        if (low == high) return "0,0.5;1,0.5";
+        const size_t count = std::min(values.size(), kMaxPoints);
+        std::ostringstream points;
+        for (size_t i = 0; i < count; ++i) {
+            const int value = values[i * (values.size() - 1) / (count - 1)];
+            points << (i ? ";" : "") << static_cast<float>(i) / static_cast<float>(count - 1) << ','
+                   << 0.9f - 0.8f * static_cast<float>(value - low) / static_cast<float>(high - low);
+        }
+        return points.str();
+    }
+
     int QuantizedPickerHue(float hue) {
         constexpr int kHueStep = 6;
         int gradientHue = static_cast<int>(std::lround(hue / static_cast<float>(kHueStep))) * kHueStep;

@@ -781,6 +781,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("tone", &ProWeeklyRow::tone);
         s.RegisterMember("mmr", &ProWeeklyRow::mmr);
         s.RegisterMember("previous_mmr", &ProWeeklyRow::previousMmr);
+        s.RegisterMember("points", &ProWeeklyRow::points);
     }
     c.RegisterArray<std::vector<ProWeeklyRow>>();
     if (auto s = c.RegisterStruct<ProPartyMetric>()) {
@@ -1110,6 +1111,7 @@ void ProInsightsView::SetTrends(const ProEngine::ProTrendsReport& report) {
         row.previous = record(p.previous);
         row.mmr = rating(p.current);
         row.previousMmr = rating(p.previous);
+        if (p.current.mmrPoints.size() > 1) row.points = RmlUiDetail::SparklinePoints(p.current.mmrPoints);
         if (p.current.winRate && p.previous.winRate) {
             const float change = (*p.current.winRate - *p.previous.winRate) * 100;
             row.change = std::format("{:+.1f} pp", change);
