@@ -414,6 +414,50 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksKeepsEnabledPlaylistColumnHeaders) {
     EXPECT_EQ(names, (std::vector<std::string>{"Name", "1v1", "2v2", "Casual", "Tourney"}));
 }
 
+TEST_F(RmlUiControllerStateTest, LobbyRanksDropsUnratedPlaylistsOnceEveryRankHasLoaded) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    SeedRankPlayer(*state);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        PlayerData rival;
+        rival.primaryId = kRivalId;
+        rival.name = "Rival";
+        rival.team = 1;
+        match.roster[kRivalId] = std::move(rival);
+    });
+    auto config = RankWidgetsConfig();
+    config.show_extra_playlists = false;
+    config.lobby_rank_columns.fill(false);
+    config.LobbyRankColumn(MmrCategory::OneVOne) = true;
+    config.LobbyRankColumn(MmrCategory::TwoVTwo) = true;
+    config.LobbyRankColumn(MmrCategory::ThreeVThree) = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    const auto headings = [&] {
+        controller.Update(config);
+        RmlContext(controller)->Update();
+        std::vector<std::string> names;
+        for (auto* heading : Elements(DashboardRoot(controller), ".lobby-rank-header .lobby-rank-heading"))
+            names.push_back(DirectText(heading));
+        return names;
+    };
+    EXPECT_EQ(headings(), (std::vector<std::string>{"Name", "1v1", "2v2", "3v3"}));
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        auto& rival = match.roster.at(kRivalId);
+        rival.fetched = true;
+        rival.playlists["3v3"] = 900;
+    });
+    EXPECT_EQ(headings(), (std::vector<std::string>{"Name", "2v2", "3v3"}));
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        for (auto& [_, player] : match.roster)
+            player.playlists.clear();
+    });
+    EXPECT_EQ(headings(), (std::vector<std::string>{"Name", "1v1", "2v2", "3v3"}));
+}
+
 TEST_F(RmlUiControllerStateTest, RankWidgetsExplainMissingRankSourceUntilOneIsEnabled) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
