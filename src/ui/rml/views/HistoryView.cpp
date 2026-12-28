@@ -315,6 +315,10 @@ bool HistoryView::Create(Rml::Context* context) {
         row.RegisterMember("teammates", &HistoryMatchRow::teammates);
         row.RegisterMember("date", &HistoryMatchRow::date);
         row.RegisterMember("time", &HistoryMatchRow::time);
+        row.RegisterMember("day", &HistoryMatchRow::day);
+        row.RegisterMember("day_record", &HistoryMatchRow::day_record);
+        row.RegisterMember("day_mmr", &HistoryMatchRow::day_mmr);
+        row.RegisterMember("day_tone", &HistoryMatchRow::day_tone);
         row.RegisterMember("has_replay", &HistoryMatchRow::has_replay);
     }
     constructor.RegisterArray<std::vector<HistoryMatchRow>>();
@@ -459,6 +463,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("arena_filter", &m_arenaFilter);
     constructor.Bind("name_search", &m_nameSearch);
     constructor.Bind("rows", &m_rows);
+    constructor.Bind("by_day", &m_byDay);
     constructor.Bind("loading", &m_loading);
     constructor.Bind("has_more", &m_hasMore);
     constructor.Bind("has_highlights", &m_hasHighlights);
@@ -621,6 +626,7 @@ void HistoryView::Reset() {
     m_arenaFilter.clear();
     m_nameSearch.clear();
     m_rows.clear();
+    m_byDay = false;
     m_loading = false;
     m_hasMore = false;
     m_hasHighlights = false;
@@ -1051,6 +1057,41 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         if (!row.badges.empty() || row.has_replay) m_hasHighlights = true;
         m_rows.push_back(std::move(row));
     }
+
+    m_byDay = m_sortFilter == "newest" || m_sortFilter == "oldest";
+    if (m_byDay) {
+        const int64_t now = std::time(nullptr);
+        Rml::String today, yesterday;
+        FormatDateTime(now, &today);
+        FormatDateTime(now - 86400, &yesterday);
+        for (size_t begin = 0; begin < rows.size();) {
+            auto& first = m_rows[begin];
+            int wins = 0, losses = 0, change = 0;
+            bool rated = false, estimated = false;
+            size_t end = begin;
+            for (; end < rows.size() && m_rows[end].date == first.date; ++end) {
+                const auto& match = rows[end];
+                if (match.pending) continue;
+                ++(match.win ? wins : losses);
+                if (!match.mmrDelta) continue;
+                rated = true;
+                change += *match.mmrDelta;
+                estimated |= match.mmrDeltaStatus == HistoryRatingStatus::Estimated;
+            }
+            first.day = first.date.empty() ? "Unknown date" : first.date == today   ? "Today"
+                                                          : first.date == yesterday ? "Yesterday"
+                                                                                    : first.date;
+            // The next page can hold more of the last day, so its totals wait until every match is loaded.
+            if (end < rows.size() || totalCount <= static_cast<int>(rows.size())) {
+                if (wins + losses > 0) first.day_record = std::to_string(wins) + "W " + std::to_string(losses) + "L";
+                if (rated) {
+                    first.day_mmr = std::string(estimated ? "~" : "") + (change > 0 ? "+" : "") + std::to_string(change) + " MMR";
+                    first.day_tone = DeltaTone(change);
+                }
+            }
+            begin = end;
+        }
+    }
     UpdatePageBindings();
 }
 
@@ -1073,7 +1114,7 @@ void HistoryView::UpdatePageBindings() {
                              : "No matches saved for this account yet.";
     }
 
-    for (const char* name : {"rows", "loading", "has_more", "has_highlights", "has_estimates",
+    for (const char* name : {"rows", "by_day", "loading", "has_more", "has_highlights", "has_estimates",
                              "total_count", "subtitle", "empty_message"}) {
         Dirty(name);
     }

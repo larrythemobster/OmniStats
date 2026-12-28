@@ -91,7 +91,7 @@
             </div>
 
             <div id="history-list" class="view-body">
-                <div id="history-table" class="history-table" data-if="rows.size > 0">
+                <div id="history-table" class="history-table" data-class-by-day="by_day" data-if="rows.size > 0">
                     <div class="history-row header muted">
                         <div class="history-cell-result">Result</div>
                         <div class="history-cell-score">Score</div>
@@ -113,6 +113,11 @@
                     </div>
                     <div class="history-match" data-for="row : rows">
                         <div class="label history-upgrade-divider" data-if="row.upgrade_divider">{{sort_filter == 'oldest' ? 'New rating history starts here' : 'Older rating history'}}</div>
+                        <div class="history-day" data-if="row.day != ''">
+                            <span class="value">{{row.day}}</span>
+                            <span class="label">{{row.day_record}}</span>
+                            <span class="mono history-day-mmr" data-class-win="row.day_tone == 1" data-class-loss="row.day_tone == -1">{{row.day_mmr}}</span>
+                        </div>
                         <button class="history-row item ghost" data-action="history-open" data-attr-data-match-id="row.match_id">
                             <div class="history-cell-result" data-class-win="row.win" data-class-loss="!row.win && !row.pending" data-class-label="row.pending">{{row.result}}</div>
                             <div class="history-cell-score" data-class-mono="row.has_score" data-class-value="row.has_score" data-class-label="!row.has_score">{{row.score}}</div>
@@ -130,7 +135,7 @@
                             </div>
                             <div class="history-cell-arena tooltip-host"><span class="history-cell-text">{{row.arena}}</span><div class="tooltip-bubble">{{row.arena}}</div></div>
                             <div class="history-cell-teammates label tooltip-host"><span class="history-cell-text">{{row.teammates}}</span><div class="tooltip-bubble">{{row.teammates}}</div></div>
-                            <div class="history-cell-time"><div class="mono">{{row.time}}</div><div class="label">{{row.date}}</div></div>
+                            <div class="history-cell-time"><div class="mono">{{row.time}}</div><div class="label" data-if="!by_day">{{row.date}}</div></div>
                         </button>
                     </div>
                 </div>

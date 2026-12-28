@@ -2253,6 +2253,9 @@ body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top
 .history-active-filters button { display: flex; align-items: center; gap: 6dp; max-width: 186dp; }
 .history-active-filters .history-cell-text { max-width: 144dp; min-width: 0; }
 .history-upgrade-divider { padding: 8dp 8dp 5dp; font-weight: 600; }
+.history-day { display: flex; align-items: center; gap: 12dp; padding: 9dp 8dp 7dp; border-top: 1dp #eef1f50f; background-color: #eef1f508; font-size: 13dp; }
+.history-day-mmr { margin-left: auto; font-weight: 600; }
+.history-table.by-day button.history-row.item { min-height: 37dp; }
 .history-table { display: block; border: 1dp #eef1f51a; border-radius: 6dp; }
 .history-row {
     display: flex;

@@ -51,6 +51,11 @@ struct HistoryMatchRow {
     Rml::String teammates;
     Rml::String date;
     Rml::String time;
+    // Set on the first match of each day while the list is in time order.
+    Rml::String day;
+    Rml::String day_record;
+    Rml::String day_mmr;
+    int day_tone = 0;
     bool has_replay = false;
     bool has_score = false;
 };
@@ -313,6 +318,7 @@ class HistoryView {
     Rml::String m_nameSearch;
 
     std::vector<HistoryMatchRow> m_rows;
+    bool m_byDay = false;
     bool m_loading = false;
     bool m_hasMore = false;
     bool m_hasHighlights = false;

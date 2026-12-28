@@ -15,6 +15,41 @@ TEST_F(RmlUiControllerStateTest, PendingSessionRecapKeepsOverlayDrawn) {
     EXPECT_TRUE(controller.WantsAttention());
 }
 
+TEST(HistoryView, GroupsTimeOrderedMatchesByDayAndHoldsTotalsForAnUnfinishedDay) {
+    const auto noon = [](int day) {
+        std::tm local{.tm_hour = 12, .tm_mday = day, .tm_mon = 0, .tm_year = 124, .tm_isdst = -1};
+        return static_cast<int64_t>(std::mktime(&local));
+    };
+    const MatchRow rows[] = {
+        {.matchId = 5, .timestampUnix = noon(3), .pending = true},
+        {.matchId = 4, .timestampUnix = noon(2) + 60, .win = true, .mmrDelta = 9},
+        {.matchId = 3, .timestampUnix = noon(2), .win = false, .mmrDelta = -12, .mmrDeltaStatus = HistoryRatingStatus::Estimated},
+        {.matchId = 2, .timestampUnix = noon(1), .win = true},
+    };
+    HistoryView view;
+    view.SetPage(rows, 9);
+    const auto& list = view.Rows();
+    ASSERT_EQ(list.size(), 4u);
+    EXPECT_EQ(list[0].day, "03 Jan 2024");
+    EXPECT_EQ(list[0].day_record, "");
+    EXPECT_EQ(list[1].day, "02 Jan 2024");
+    EXPECT_EQ(list[1].day_record, "1W 1L");
+    EXPECT_EQ(list[1].day_mmr, "~-3 MMR");
+    EXPECT_EQ(list[1].day_tone, -1);
+    EXPECT_EQ(list[2].day, "");
+    EXPECT_EQ(list[3].day, "01 Jan 2024");
+    EXPECT_EQ(list[3].day_record, "");
+
+    view.SetPage(rows, 4);
+    EXPECT_EQ(view.Rows()[3].day_record, "1W 0L");
+    EXPECT_EQ(view.Rows()[3].day_mmr, "");
+
+    view.SetSortFilter("biggest_win");
+    view.SetPage(rows, 4);
+    for (const auto& row : view.Rows())
+        EXPECT_EQ(row.day, "");
+}
+
 TEST_F(RmlUiControllerStateTest, MissedRecapSnapshotsShowOnlyLatestWhileBothSessionsPersist) {
     using namespace std::chrono_literals;
     WarpDevice warp;
