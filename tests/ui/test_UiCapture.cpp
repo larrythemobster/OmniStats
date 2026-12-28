@@ -1981,6 +1981,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             EXPECT_NE(content.find("50%"), std::string::npos);
             EXPECT_NE(content.find("6 of 10 games"), std::string::npos);
             EXPECT_NE(content.find("Pine"), std::string::npos);
+            EXPECT_NE(content.find("All 20 of your ranked games"), std::string::npos);
             EXPECT_NE(find(".pro-window .pro-trial"), nullptr);
         } else {
             EXPECT_NE(content.find("Sam"), std::string::npos);

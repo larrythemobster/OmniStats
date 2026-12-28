@@ -3244,6 +3244,10 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .pro-summary .row { gap: 12dp; }
 .pro-summary .coach-progress { margin-top: 8dp; }
 .pro-summary .label, .pro-note { margin-top: 5dp; line-height: 1.45; }
+.pro-overview .pro-week-value { font-size: 22dp; }
+.pro-overview .pro-summary .pro-heading { font-size: 14dp; }
+.pro-overview .coach-top { margin: 0 0 14dp; }
+.pro-practice { display: block; }
 .weekly-focus { padding: 0 0 14dp; border-top: 0; }
 .weekly-trend { width: 84dp; flex-shrink: 0; }
 .weekly-spark { display: block; width: 100%; height: 26dp; color: #7f9fe6; }

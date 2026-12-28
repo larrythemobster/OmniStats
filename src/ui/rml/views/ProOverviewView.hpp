@@ -40,7 +40,7 @@ class ProOverviewView {
     Rml::String m_page, m_trial;
     bool m_signedOut = false;
     ReplaySetup m_replaySetup;
-    Rml::String m_replayCount, m_replayNote;
+    Rml::String m_replayTitle, m_replayCount, m_replayNote;
     bool m_replayAction = false;
     Rml::String m_playlist, m_rank, m_mmrChange, m_mmrSample, m_winRate;
     int m_matches = 0, m_tone = 0;

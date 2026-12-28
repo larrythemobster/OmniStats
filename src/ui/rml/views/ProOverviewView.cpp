@@ -12,6 +12,7 @@ void ProOverviewView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("pro_page", &m_page);
     c.Bind("pro_trial", &m_trial);
     c.Bind("pro_signed_out", &m_signedOut);
+    c.Bind("replay_setup_title", &m_replayTitle);
     c.Bind("replay_setup_count", &m_replayCount);
     c.Bind("replay_setup_note", &m_replayNote);
     c.Bind("replay_setup_action", &m_replayAction);
@@ -83,10 +84,17 @@ bool ProOverviewView::SetReplaySetup(const ReplaySetup& setup) {
             m_replayNote = "You're set up. Your next ranked game will add the first one.";
             m_replayAction = false;
         }
-        if (!m_replayNote.empty())
+        m_replayTitle = "Get more from your replays";
+        if (analyzed >= games) {
+            m_replayTitle = setup.analyze ? "Auto-save isn't working yet" : "New games won't get replay data";
+            m_replayCount = std::format("{} from the last 30 days {} replay data for Field maps and Replay habits.",
+                                        games == 1 ? "Your ranked game" : std::format("All {} of your ranked games", games), games == 1 ? "has" : "have");
+        } else {
             m_replayCount = std::format("{} of your {} ranked game{} from the last 30 days {} replay data. Field maps and Replay habits need it.",
                                         analyzed, games, games == 1 ? "" : "s", analyzed == 1 ? "has" : "have");
+        }
     }
+    Dirty("replay_setup_title");
     Dirty("replay_setup_count");
     Dirty("replay_setup_note");
     Dirty("replay_setup_action");
