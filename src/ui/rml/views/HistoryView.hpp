@@ -116,11 +116,20 @@ struct HistoryTimelineGoal {
     bool is_our_team = false;
 };
 
+struct HistoryDetailStat {
+    Rml::String label;
+    Rml::String value;
+};
+
 struct HistoryTeamCompareRow {
     Rml::String label;
     Rml::String our_val;
     Rml::String their_val;
     int tone = 0; // 1 = ours better, -1 = theirs better, 0 = neutral
+    // Each side's share of the two values added together.
+    bool has_bars = false;
+    Rml::String our_width = "0%";
+    Rml::String their_width = "0%";
 };
 
 struct HistoryCarRow {
@@ -362,6 +371,7 @@ class HistoryView {
     std::vector<HistoryDetailPlayerRow> m_detailTheirTeam;
 
     // Overview tab
+    std::vector<HistoryDetailStat> m_detailStats;
     std::vector<Rml::String> m_detailStoryLines;
     bool m_timelineHasData = false;
     std::vector<HistoryTimelineWindow> m_timelineWindows;

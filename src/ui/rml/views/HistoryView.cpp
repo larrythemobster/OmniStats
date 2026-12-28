@@ -376,11 +376,20 @@ bool HistoryView::Create(Rml::Context* context) {
     }
     constructor.RegisterArray<std::vector<HistoryTimelineGoal>>();
 
+    if (auto stat = constructor.RegisterStruct<HistoryDetailStat>()) {
+        stat.RegisterMember("label", &HistoryDetailStat::label);
+        stat.RegisterMember("value", &HistoryDetailStat::value);
+    }
+    constructor.RegisterArray<std::vector<HistoryDetailStat>>();
+
     if (auto cmp = constructor.RegisterStruct<HistoryTeamCompareRow>()) {
         cmp.RegisterMember("label", &HistoryTeamCompareRow::label);
         cmp.RegisterMember("our_val", &HistoryTeamCompareRow::our_val);
         cmp.RegisterMember("their_val", &HistoryTeamCompareRow::their_val);
         cmp.RegisterMember("tone", &HistoryTeamCompareRow::tone);
+        cmp.RegisterMember("has_bars", &HistoryTeamCompareRow::has_bars);
+        cmp.RegisterMember("our_width", &HistoryTeamCompareRow::our_width);
+        cmp.RegisterMember("their_width", &HistoryTeamCompareRow::their_width);
     }
     constructor.RegisterArray<std::vector<HistoryTeamCompareRow>>();
 
@@ -510,6 +519,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("review_replay", &m_hasReviewReplay);
 
     // Overview
+    constructor.Bind("detail_stats", &m_detailStats);
     constructor.Bind("detail_story_lines", &m_detailStoryLines);
     constructor.Bind("timeline_has_data", &m_timelineHasData);
     constructor.Bind("timeline_windows", &m_timelineWindows);
@@ -643,6 +653,7 @@ void HistoryView::Reset() {
     m_detailOurTeam.clear();
     m_hasV1Note = false;
     m_detailTheirTeam.clear();
+    m_detailStats.clear();
     m_detailStoryLines.clear();
     m_timelineHasData = false;
     m_timelineWindows.clear();
@@ -1144,6 +1155,7 @@ void HistoryView::RebuildDetail() {
     m_detailTheirTeam.clear();
     m_detailEvents.clear();
     m_eventTeamAvailable = false;
+    m_detailStats.clear();
     m_detailStoryLines.clear();
     m_timelineHasData = false;
     m_timelineWindows.clear();
@@ -1242,24 +1254,47 @@ void HistoryView::RebuildDetail() {
             return "Unknown player";
         };
 
-        // 3. Team comparison table
+        // 3. Own stats and team comparison
+        const auto self = std::ranges::find_if(d.ourTeam, [](const auto& p) { return p.isMe && p.hasStats; });
+        if (self != d.ourTeam.end()) {
+            const auto addStat = [&](const char* label, const std::optional<int>& value) {
+                if (value) m_detailStats.push_back({label, std::to_string(*value)});
+            };
+            addStat("Score", self->score);
+            addStat("Goals", self->goals);
+            addStat("Assists", self->assists);
+            addStat("Saves", self->saves);
+            addStat("Shots", self->shots);
+            addStat("Touches", self->touches);
+            addStat("Demos", self->demos);
+        }
 
-        auto addCompare = [&](std::string label, std::string ourVal, std::string theirVal, int tone) {
-            m_teamCompareRows.push_back({std::move(label), std::move(ourVal), std::move(theirVal), tone});
+        const auto addCompare = [&](const char* label, std::optional<float> ours, std::optional<float> theirs, const auto& format, bool lowerIsBetter = false) {
+            if (!ours && !theirs) return;
+            auto& row = m_teamCompareRows.emplace_back();
+            row.label = label;
+            row.our_val = ours ? format(*ours) : DisplayText::kNoValue;
+            row.their_val = theirs ? format(*theirs) : DisplayText::kNoValue;
+            if (!ours || !theirs) return;
+            row.tone = (*ours > *theirs) - (*ours < *theirs);
+            if (lowerIsBetter) {
+                row.tone = -row.tone;
+                return;
+            }
+            const float total = *ours + *theirs;
+            row.has_bars = total > 0.0f;
+            row.our_width = PctStr(*ours, total);
+            row.their_width = PctStr(*theirs, total);
         };
 
         const auto addCount = [&](const char* label, std::optional<int> ours, std::optional<int> theirs, const char* suffix = "") {
-            const auto text = [&](std::optional<int> value) { return value ? std::to_string(*value) + suffix : DisplayText::kNoValue; };
-            const int tone = ours && theirs ? (*ours > *theirs) - (*ours < *theirs) : 0;
-            addCompare(label, text(ours), text(theirs), tone);
+            const auto number = [](std::optional<int> value) { return value ? std::optional{static_cast<float>(*value)} : std::nullopt; };
+            addCompare(label, number(ours), number(theirs), [&](float value) { return std::to_string(static_cast<int>(value)) + suffix; });
         };
 
         const auto ourShots = TeamCount(d.ourTeam, &MatchDetailPlayer::shots);
         const auto theirShots = TeamCount(d.theirTeam, &MatchDetailPlayer::shots);
-        if (d.hasScore)
-            addCount("Goals", d.ourScore, d.theirScore);
-        else
-            addCount("Goals", std::nullopt, std::nullopt);
+        if (d.hasScore) addCount("Goals", d.ourScore, d.theirScore);
         addCount("Shots", ourShots, theirShots);
         addCount("Shooting %", ShootingPercent(d.ourTeam, ourShots), ShootingPercent(d.theirTeam, theirShots), "%");
         addCount("Assists", TeamCount(d.ourTeam, &MatchDetailPlayer::assists), TeamCount(d.theirTeam, &MatchDetailPlayer::assists));
@@ -1309,12 +1344,9 @@ void HistoryView::RebuildDetail() {
             playerCount("Aerial hits", ourAerials, theirAerials);
             playerCount("Demos inflicted", ourDemos, theirDemos);
 
-            const float ourAvgSpd = ourHits > 0 ? (ourSpeedSum / static_cast<float>(ourHits)) : 0.0f;
-            const float theirAvgSpd = theirHits > 0 ? (theirSpeedSum / static_cast<float>(theirHits)) : 0.0f;
-            addCompare("Avg hit speed",
-                       ourHits > 0 ? DisplayText::Speed(ourAvgSpd, imperial) : DisplayText::kNoValue,
-                       theirHits > 0 ? DisplayText::Speed(theirAvgSpd, imperial) : DisplayText::kNoValue,
-                       !ourHits || !theirHits ? 0 : (ourAvgSpd > theirAvgSpd) - (ourAvgSpd < theirAvgSpd));
+            const auto average = [](float sum, int count) { return count > 0 ? std::optional{sum / static_cast<float>(count)} : std::nullopt; };
+            addCompare("Avg hit speed", average(ourSpeedSum, ourHits), average(theirSpeedSum, theirHits),
+                       [&](float value) { return DisplayText::Speed(value, imperial); });
 
             playerCount("Kickoff first touches", ourFirstTouches, theirFirstTouches);
 
@@ -1331,14 +1363,7 @@ void HistoryView::RebuildDetail() {
                     ++theirFirstHitCount;
                 }
             }
-            const float ourFirstHitAvg = ourFirstHitCount ? ourFirstHitSum / ourFirstHitCount : 0.0f;
-            const float theirFirstHitAvg = theirFirstHitCount ? theirFirstHitSum / theirFirstHitCount : 0.0f;
-            addCompare("Avg kickoff first hit",
-                       ourFirstHitCount ? FormatNumber(ourFirstHitAvg, 2) + " s" : DisplayText::kNoValue,
-                       theirFirstHitCount ? FormatNumber(theirFirstHitAvg, 2) + " s" : DisplayText::kNoValue,
-                       !ourFirstHitCount || !theirFirstHitCount ? 0 : ourFirstHitAvg < theirFirstHitAvg ? 1
-                                                                  : ourFirstHitAvg > theirFirstHitAvg   ? -1
-                                                                                                        : 0);
+            addCompare("Avg kickoff first hit", average(ourFirstHitSum, ourFirstHitCount), average(theirFirstHitSum, theirFirstHitCount), [](float value) { return FormatNumber(value, 2) + " s"; }, true);
 
             int ourKoGoals = 0, theirKoGoals = 0;
             for (const auto& k : a.kickoffs) {
@@ -1736,7 +1761,7 @@ void HistoryView::RebuildDetail() {
              "detail_duration", "detail_v1_note", "detail_our_team", "detail_their_team",
              "has_v1_note",
              "detail_ballchasing_url", "detail_story_lines", "timeline_has_data", "timeline_windows",
-             "timeline_goals", "team_compare_rows", "has_car_telemetry", "has_legacy_stats",
+             "timeline_goals", "detail_stats", "team_compare_rows", "has_car_telemetry", "has_legacy_stats",
              "telemetry_note", "car_has_steals", "car_rows", "car_bpm", "car_avg_boost", "car_zero_boost", "car_full_boost",
              "car_boost_collected", "car_boost_used", "car_big_pads", "car_small_pads", "car_pad_source",
              "car_stolen_pads", "car_avg_speed", "car_max_speed", "car_powerslides", "car_demo_time",

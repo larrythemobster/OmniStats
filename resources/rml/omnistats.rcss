@@ -2444,9 +2444,20 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .history-compare-table { display: block; border: 1dp #eef1f51a; border-radius: 6dp; overflow: hidden; }
 .history-compare-row { display: flex; flex-direction: row; align-items: center; justify-content: center; min-height: 31dp; padding: 4dp 10dp; border-top: 1dp #eef1f50f; font-size: 13dp; }
 .history-compare-row.header { border-top: 0; background-color: #eef1f508; font-size: 12dp; font-weight: 700; }
-.history-cmp-our { width: 140dp; text-align: right; font-weight: 600; }
-.history-cmp-label { width: 260dp; text-align: center; font-weight: 600; }
-.history-cmp-their { width: 140dp; text-align: left; font-weight: 600; }
+.history-cmp-side { display: flex; flex: 1; align-items: center; }
+.history-cmp-side.their { justify-content: flex-end; }
+.history-cmp-our, .history-cmp-their { width: 72dp; flex-shrink: 0; font-size: 13dp; font-weight: 600; white-space: nowrap; }
+.history-cmp-their { text-align: right; }
+.history-cmp-label { width: 164dp; flex-shrink: 0; text-align: center; }
+.history-cmp-track { display: flex; flex: 1; min-width: 0; height: 6dp; border-radius: 3dp; background-color: #eef1f512; }
+.history-cmp-track.our { justify-content: flex-end; }
+.history-cmp-track.empty { background-color: transparent; }
+.history-cmp-track > div { height: 6dp; border-radius: 3dp; }
+.history-own { display: flex; flex-wrap: wrap; align-items: center; gap: 8dp 26dp; margin-bottom: 14dp; }
+.history-own-title { font-size: 15dp; margin-right: 6dp; }
+.history-own-stat { display: block; }
+.history-own-stat .label { display: block; }
+.history-own-value { display: block; font-size: 20dp; font-weight: 700; }
 .telemetry-section-card { display: block; background-color: #0f0f0ffa; border: 1dp #26262680; border-radius: 8dp; padding: 10dp 12dp; margin-top: 12dp; }
 .telemetry-grid { flex-wrap: wrap; align-items: stretch; margin-top: 8dp; gap: 8dp; }
 .telemetry-card { width: 175dp; padding: 10dp 12dp; display: flex; flex-direction: column; gap: 4dp; }

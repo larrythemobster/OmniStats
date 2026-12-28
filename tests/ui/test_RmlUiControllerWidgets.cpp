@@ -895,8 +895,8 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     ASSERT_NE(theirValue, nullptr);
     EXPECT_EQ(ourValue->GetInnerRML(), "1.95 s");
     EXPECT_EQ(theirValue->GetInnerRML(), "2.50 s");
-    EXPECT_TRUE(ourValue->IsClassSet("win"));
-    EXPECT_TRUE(theirValue->IsClassSet("loss"));
+    EXPECT_FALSE(ourValue->IsClassSet("label"));
+    EXPECT_TRUE(theirValue->IsClassSet("label"));
     CaptureKickoffView(warp, controller, "kickoff-history.png");
     detail.analytics->kickoffs = {theirs, missing};
     view.SetDetail(std::make_shared<MatchDetail>(detail));
@@ -909,8 +909,8 @@ TEST_F(RmlUiControllerStateTest, HistoryKickoffFirstHitAveragesMeasuredTeams) {
     ASSERT_NE(theirValue, nullptr);
     EXPECT_EQ(ourValue->GetInnerRML(), "–");
     EXPECT_EQ(theirValue->GetInnerRML(), "2.50 s");
-    EXPECT_FALSE(ourValue->IsClassSet("loss"));
-    EXPECT_FALSE(theirValue->IsClassSet("win"));
+    EXPECT_FALSE(ourValue->IsClassSet("label"));
+    EXPECT_FALSE(theirValue->IsClassSet("label"));
 
     theirs.firstTouchId = "opponent";
     theirs.additionalFirstTouches.push_back({"local", 1});
@@ -963,6 +963,10 @@ TEST_F(RmlUiControllerStateTest, HistoryTeamStatsDoNotTreatMissingShotsAsZero) {
     render();
     expectRow("Shots", "4", "0");
     expectRow("Shooting %", "50%", "–");
+
+    detail.ourTeam[0].shots = 0;
+    render();
+    EXPECT_EQ(FindLabeledRow(HistoryDocument(controller), ".history-compare-row", ".history-cmp-label", "Shooting %"), nullptr);
 }
 
 TEST_F(RmlUiControllerStateTest, DemoTrackerHonorsItsOwnRuleInMainMenuAndMatches) {

@@ -1058,8 +1058,8 @@ TEST_F(RmlUiControllerStateTest, HistoryStepsThroughMissingAndRecordedScoresInFi
         EXPECT_EQ(doc->QuerySelector("[data-action='history-share-card']")->IsVisible(), hasScore);
         EXPECT_TRUE(view.FormatScoreboardText().starts_with(std::string(win ? "WIN " : "LOSS ") + (hasScore ? "0-0" : "No score")));
         auto* goals = doc->QuerySelector(".history-compare-row .history-cmp-our.mono");
-        ASSERT_NE(goals, nullptr);
-        EXPECT_EQ(goals->GetInnerRML(), hasScore ? "0" : "–");
+        ASSERT_EQ(goals != nullptr, hasScore);
+        if (goals) EXPECT_EQ(goals->GetInnerRML(), "0");
         auto* next = doc->GetElementById("history-next");
         ASSERT_NE(next, nullptr);
         EXPECT_EQ(next->HasAttribute("disabled"), id == 5);

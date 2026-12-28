@@ -235,6 +235,13 @@
 
                         <!-- 1. OVERVIEW TAB -->
                         <div data-if="detail_tab == 'overview'">
+                            <div class="history-own" data-if="detail_stats.size > 0">
+                                <div class="history-own-title value">Your game</div>
+                                <div class="history-own-stat" data-for="stat : detail_stats">
+                                    <div class="history-own-value mono">{{stat.value}}</div>
+                                    <div class="label">{{stat.label}}</div>
+                                </div>
+                            </div>
                             <div class="history-story-card" data-if="detail_story_lines.size > 0">
                                 <div class="history-story-line" data-for="line : detail_story_lines">{{line}}</div>
                             </div>
@@ -264,17 +271,18 @@
 
                             <div class="history-compare-table" data-if="team_compare_rows.size > 0">
                                 <div class="history-compare-row header muted">
-                                    <div class="history-cmp-our">Our team</div>
-                                    <div class="history-cmp-label muted">Team comparison</div>
-                                    <div class="history-cmp-their">Opponents</div>
+                                    <div class="history-cmp-side"><div class="legend-swatch our"></div><span>Our team</span></div>
+                                    <div class="history-cmp-side their"><div class="legend-swatch their"></div><span>Opponents</span></div>
                                 </div>
                                 <div class="history-compare-row" data-for="row : team_compare_rows">
-                                    <div class="history-cmp-our mono" data-class-win="row.tone == 1" data-class-loss="row.tone == -1">{{row.our_val}}</div>
+                                    <div class="history-cmp-our mono" data-class-label="row.tone == -1">{{row.our_val}}</div>
+                                    <div class="history-cmp-track our" data-class-empty="!row.has_bars"><div class="history-timeline-bar-our" data-style-width="row.our_width"></div></div>
                                     <div class="history-cmp-label muted">{{row.label}}</div>
-                                    <div class="history-cmp-their mono" data-class-win="row.tone == -1" data-class-loss="row.tone == 1">{{row.their_val}}</div>
+                                    <div class="history-cmp-track" data-class-empty="!row.has_bars"><div class="history-timeline-bar-their" data-style-width="row.their_width"></div></div>
+                                    <div class="history-cmp-their mono" data-class-label="row.tone == 1">{{row.their_val}}</div>
                                 </div>
                             </div>
-                            <div class="muted view-empty" data-if="detail_story_lines.size == 0 && !timeline_has_data && team_compare_rows.size == 0">No overview data was recorded for this match.</div>
+                            <div class="muted view-empty" data-if="detail_stats.size == 0 && detail_story_lines.size == 0 && !timeline_has_data && team_compare_rows.size == 0">No overview data was recorded for this match.</div>
                         </div>
 
                         <!-- 2. SCOREBOARD TAB -->
