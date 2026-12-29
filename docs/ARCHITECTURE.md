@@ -51,7 +51,7 @@ The session thread owns mutable match and session state. The render thread reads
 
 `MatchRatingAttributions` stores a player's rating before and after an individual match. Each side can be pending, estimated, or observed. An observed side carries evidence that ties a provider sample to that point in the match sequence. If a sample covers several matches but does not establish every intermediate rating, the reconciler can estimate those points without marking them as observed. A match's rating change comes from its own two sides.
 
-A match can be saved while its outcome or rating is still pending. Pending outcomes do not count as wins or losses. Later evidence can confirm an outcome or update a rating. At startup, `SessionCore` reloads open rating work from SQLite and requests fresh rank data so reconciliation can continue after a restart.
+A match can be saved while its outcome or rating is still pending. Pending outcomes do not count as wins or losses. Later evidence can confirm an outcome or update a rating. A match keeps running after the player leaves it, so `SessionCore` asks for its rating once a minute for up to ten minutes. At startup, `SessionCore` reloads open rating work from SQLite and requests fresh rank data so reconciliation can continue after a restart.
 
 ## Storage and worker ownership
 

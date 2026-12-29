@@ -36,6 +36,7 @@ TEST(MmrTimingsTest, DefaultsUseProductionDurations) {
     const MmrTimings timings;
     EXPECT_EQ(timings.postMatchInitialDelay, std::chrono::milliseconds(2500));
     EXPECT_EQ(timings.stalePostMatchRetryDelay, std::chrono::seconds(3));
+    EXPECT_EQ(timings.leftMatchPollDelay, std::chrono::minutes(1));
     EXPECT_EQ(timings.transientRetryDelay, std::chrono::seconds(3));
     EXPECT_EQ(timings.queueSpacing, std::chrono::milliseconds(1500));
     EXPECT_EQ(timings.rateLimitLockoutMinimum, std::chrono::seconds(120));

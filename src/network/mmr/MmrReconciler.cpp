@@ -25,6 +25,21 @@ namespace {
     // Ratings move further while a season's first games are played.
     constexpr int kEarlySeasonGames = 15;
     constexpr int kEarlySeasonMaxStep = 65;
+    constexpr int64_t kLevelRatingSettleMs = 5'000;
+
+    bool FinishedBeforeExit(const PendingPostMatchRecord& record) {
+        return record.finishedBeforeExit && (record.localTeam == 0 || record.localTeam == 1);
+    }
+
+    bool Ahead(const PendingPostMatchRecord& record) {
+        return record.score[record.localTeam] > record.score[1 - record.localTeam];
+    }
+
+    // The game reports a winner when the other team quits, so an unreported result means the local player left:
+    // a loss, unless the final whistle had already gone.
+    bool ExpectedWin(const PendingPostMatchRecord& record) {
+        return record.resultKnown ? record.won : FinishedBeforeExit(record) && Ahead(record);
+    }
 
     // Settles the unknown results between two observed ratings, or leaves them all unknown and returns false.
     // `unrecorded` counts games the provider saw in between that were never captured.
@@ -74,19 +89,11 @@ namespace {
         }
         if (unrecorded != 0) return false;
 
-        // The game reports a winner when the other team quits, so an unreported result means the local player left:
-        // a loss, unless the final whistle had already gone.
-        const auto finished = [](const PendingPostMatchRecord& record) {
-            return record.finishedBeforeExit && (record.localTeam == 0 || record.localTeam == 1);
-        };
-        const auto ahead = [](const PendingPostMatchRecord& record) {
-            return record.score[record.localTeam] > record.score[1 - record.localTeam];
-        };
         int finishedWins = 0;
         int open = 0;
         for (const auto* record : unknown) {
-            if (finished(*record))
-                finishedWins += ahead(*record) ? 1 : 0;
+            if (FinishedBeforeExit(*record))
+                finishedWins += Ahead(*record) ? 1 : 0;
             else if (!record->localPlayerDisappeared)
                 ++open;
         }
@@ -94,7 +101,7 @@ namespace {
         const int mostOpen = most - finishedWins;
         if (mostOpen < 0 || fewestOpen > open || (fewestOpen > 0 && fewestOpen != open)) return false;
         for (auto* record : unknown) {
-            const bool won = finished(*record) ? ahead(*record) : !record->localPlayerDisappeared && fewestOpen > 0;
+            const bool won = FinishedBeforeExit(*record) ? Ahead(*record) : !record->localPlayerDisappeared && fewestOpen > 0;
             settle(*record, won);
         }
         return true;
@@ -630,15 +637,24 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     }
     const size_t coveredCount = static_cast<size_t>(advanced);
 
-    const auto& targetRecord = m_postMatchRecordsByGuid.at(pendingGuids[coveredCount - 1]);
-    if ((ratingBaseline > 0 && fetchedMmr == ratingBaseline) ||
-        (known(targetRecord) && targetRecord.preMatchMmrIsPlaylistSpecific &&
-         targetRecord.counterScope == replyScope &&
-         targetRecord.preMatchMatchesPlayed == fetchedMatches - 1 && fetchedMmr == targetRecord.preMatchMmr)) {
+    const auto covered = collect(coveredCount);
+    const auto& targetRecord = *covered.back();
+    if (known(targetRecord) && targetRecord.preMatchMmrIsPlaylistSpecific &&
+        targetRecord.counterScope == replyScope &&
+        targetRecord.preMatchMatchesPlayed == fetchedMatches - 1 && fetchedMmr == targetRecord.preMatchMmr) {
         return result;
     }
-
-    const auto covered = collect(coveredCount);
+    if (ratingBaseline > 0 && fetchedMmr == ratingBaseline) {
+        // The count can be published before the rating, so a level rating counts only when a win and a loss
+        // cancel out and a later reply still shows it.
+        if (oldestRecord.levelCount != fetchedMatches) {
+            oldestRecord.levelCount = fetchedMatches;
+            oldestRecord.levelSinceMs = receivedAtMs;
+        }
+        const auto wins = std::ranges::count_if(covered, [](const auto* record) { return ExpectedWin(*record); });
+        if (wins == 0 || wins == static_cast<std::ptrdiff_t>(coveredCount) ||
+            receivedAtMs - oldestRecord.levelSinceMs < kLevelRatingSettleMs) return result;
+    }
 
     // Observed rating after each covered match, or 0. A later match's opening rating settles the ones before it.
     std::vector<int> checkpoints(coveredCount, 0);

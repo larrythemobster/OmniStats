@@ -38,6 +38,9 @@ struct PendingPostMatchRecord {
     RankCounterScope counterScope;
     int64_t preReceivedAtMs = 0;
     int64_t endedAtUnixMs = 0;
+    // First reply that raised the count to levelCount without moving the rating.
+    int levelCount = -1;
+    int64_t levelSinceMs = 0;
     std::optional<MatchRatingCapture> capture;
     database::repository::MatchRatingAttribution attribution;
 };

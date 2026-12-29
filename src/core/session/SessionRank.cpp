@@ -9,6 +9,8 @@
 #include <limits>
 
 namespace {
+    constexpr int kLeftMatchFollowUps = 10;
+
     void SelectGraphOwnerForResult(MatchState& match, const std::string& account) {
         if (match.myPrimaryId.empty() && match.PreviousSessionFor(account)) return;
         if (match.myPrimaryId.empty() || match.mmrOwnerPrimaryId.empty())
@@ -173,6 +175,11 @@ void SessionCore::ResumeRatingWork(std::vector<RestorableRatingMatch> matches, M
     }
 }
 
+bool SessionCore::AwaitsQuickReply(const std::string& matchGuid) const {
+    const auto poll = m_postMatchPolls.find(matchGuid);
+    return poll != m_postMatchPolls.end() && poll->second.followUps == 0;
+}
+
 SideEffects SessionCore::PrepareEffects(SideEffects effects) {
     auto& live = *m_state.liveMatch;
     if (PrepareEffects(live.m_state, effects)) live.PublishSnapshot();
@@ -216,7 +223,7 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
             return true;
         }
         const auto pending = m_reconciler.PendingGuidsForPlayer(id);
-        return std::any_of(pending.begin(), pending.end(), [&](const auto& guid) { return m_postMatchRetries.contains(guid); });
+        return std::any_of(pending.begin(), pending.end(), [&](const auto& guid) { return AwaitsQuickReply(guid); });
     });
 
     const auto admit = [&](const auto& refresh) {
@@ -231,7 +238,7 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
         if (save && save->ratingCapture) m_reconciler.SetCapture(refresh.matchGuid, save->ratingCapture);
         auto request = FromRecord(*m_reconciler.GetRecord(refresh.matchGuid));
         request.name = refresh.name;
-        m_postMatchRetries.emplace(request.matchGuid, request.retriesRemaining);
+        m_postMatchPolls.emplace(request.matchGuid, PostMatchPoll{.retriesRemaining = request.retriesRemaining});
         const auto* record = m_reconciler.GetRecord(refresh.matchGuid);
         AppendMember(match, record->capture, refresh.primaryId, refresh.matchGuid,
                      refresh.playlist, !record->resultKnown, record->attribution);
@@ -380,8 +387,8 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
 
 SideEffects SessionCore::ApplyPostMatchResult(PostMatchResult result, const ReducerContext& context, bool draining) {
     auto& req = result.request;
-    const auto attempt = m_postMatchRetries.find(req.matchGuid);
-    if (attempt == m_postMatchRetries.end() || req.retriesRemaining > attempt->second) return {};
+    const auto poll = m_postMatchPolls.find(req.matchGuid);
+    if (poll == m_postMatchPolls.end() || req.retriesRemaining > poll->second.retriesRemaining) return {};
 
     SideEffects effects;
     const auto record = m_reconciler.GetRecord(req.matchGuid);
@@ -391,15 +398,22 @@ SideEffects SessionCore::ApplyPostMatchResult(PostMatchResult result, const Redu
         const bool finalPass = req.retriesRemaining == 0 || (!result.profile && result.fetchedMmr <= 0);
         const bool confirmed = Reconcile(*record, result.fetchedMmr, result.fetchedMatches,
                                          result.counterScope, finalPass, context, effects);
-        if (!confirmed && !finalPass && !draining && m_reconciler.GetRecord(req.matchGuid)) {
-            attempt->second = req.retriesRemaining - 1;
+        const auto* open = confirmed || draining ? nullptr : m_reconciler.GetRecord(req.matchGuid);
+        if (open && !finalPass) {
+            poll->second.retriesRemaining = req.retriesRemaining - 1;
             effects.retryPostMatch = RetryPostMatch{req, m_rankTimings.stalePostMatchRetryDelay};
+        } else if (open && open->destroyedMatch && !open->resultKnown && poll->second.followUps < kLeftMatchFollowUps) {
+            // The match plays on without the player, so its rating can arrive minutes after they leave.
+            ++poll->second.followUps;
+            poll->second.retriesRemaining = 0;
+            req.retriesRemaining = 1;
+            effects.retryPostMatch = RetryPostMatch{req, m_rankTimings.leftMatchPollDelay};
         }
     } else if (!m_reconciler.IsCompletedPostMatch(req.matchGuid)) {
         return {};
     }
 
-    if (!effects.retryPostMatch) m_postMatchRetries.erase(attempt);
+    if (!effects.retryPostMatch) m_postMatchPolls.erase(poll);
     if (result.profile && !draining) {
         req.sessionGeneration = req.dispatchSessionGeneration;
         ApplyProfileResult(std::move(req), std::move(*result.profile), context, effects);
@@ -418,7 +432,7 @@ void SessionCore::ApplyProfileResult(MMRRequest req, NormalizedProfileResult pro
             if (mmr == profile.playlistMMRs.end()) continue;
             if (const auto* record = m_reconciler.GetRecord(pending.matchGuid))
                 Reconcile(*record, mmr->second, Rating(profile.playlistMatches, pending.playlist, -1),
-                          profile.CounterScope(pending.playlist), !m_postMatchRetries.contains(pending.matchGuid), context, effects);
+                          profile.CounterScope(pending.playlist), !AwaitsQuickReply(pending.matchGuid), context, effects);
         }
     }
 

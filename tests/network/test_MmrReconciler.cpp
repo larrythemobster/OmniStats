@@ -359,6 +359,49 @@ TEST(MmrReconcilerTest, UndecidableTiesCloseWithoutBlockingTheNextMatch) {
     EXPECT_FALSE(next.confirmations.front().won);
 }
 
+TEST(MmrReconcilerTest, LevelRatingSettlesALossAndAWinThatCancelOut) {
+    for (const bool finished : {false, true}) {
+        SCOPED_TRACE(finished);
+        MmrReconciler reconciler;
+        AddDestroyed(reconciler, "left", 1189, 87, 1, 10, {5, 4}, finished);
+        reconciler.EnqueuePostMatch("Steam|123", "won", "2v2", 1189, 87, true, true, 1, kDoubles, 11, 20);
+        EXPECT_TRUE(ReplyDoubles(reconciler, "won", 1189, 89, 30).span.empty());
+        EXPECT_TRUE(ReplyDoubles(reconciler, "won", 1189, 89, 5029).span.empty());
+        EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 2u);
+        const auto reply = ReplyDoubles(reconciler, "won", 1189, 89, 5030);
+        ASSERT_EQ(reply.confirmations.size(), 1u);
+        EXPECT_EQ(reply.confirmations.front().matchGuid, "left");
+        EXPECT_FALSE(reply.confirmations.front().won);
+        ASSERT_EQ(reply.updates.size(), 2u);
+        EXPECT_EQ(reply.updates[0].attribution.post.mmr, 1180);
+        EXPECT_EQ(reply.updates[1].attribution.post.mmr, 1189);
+        EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 0u);
+    }
+}
+
+TEST(MmrReconcilerTest, LevelRatingWaitsWhenTheResultsCannotCancelOut) {
+    for (const std::optional<bool> second : {std::optional<bool>{}, std::optional{false}}) {
+        SCOPED_TRACE(second.has_value());
+        MmrReconciler reconciler;
+        AddDestroyed(reconciler, "left", 1200, 50, 1, 10, {2, 0});
+        if (second)
+            reconciler.EnqueuePostMatch("Steam|123", "second", "2v2", 1200, 50, true, *second, 1, kDoubles, 11, 20);
+        else
+            AddDestroyed(reconciler, "second", 1200, 50, 11, 20, {3, 1});
+        for (const int64_t at : {30, 60'030}) {
+            const auto stale = ReplyDoubles(reconciler, "second", 1200, 52, at);
+            EXPECT_TRUE(stale.confirmations.empty());
+            EXPECT_TRUE(stale.span.empty());
+        }
+        EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 2u);
+
+        const auto fresh = ReplyDoubles(reconciler, "second", 1182, 52, 60'031);
+        ASSERT_EQ(fresh.confirmations.size(), second ? 1u : 2u);
+        for (const auto& confirmation : fresh.confirmations)
+            EXPECT_FALSE(confirmation.won) << confirmation.matchGuid;
+    }
+}
+
 TEST(MmrReconcilerTest, OnlyAFinishedMatchKeepsItsScoreWhenTheRatingFitsBoth) {
     for (const bool finished : {false, true}) {
         SCOPED_TRACE(finished);

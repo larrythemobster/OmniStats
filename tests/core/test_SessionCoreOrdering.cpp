@@ -85,6 +85,17 @@ namespace {
         SideEffects Confirm() {
             return ranks.Reply(kGuid, 1209, 51);
         }
+        SideEffects ReplyStale(MMRRequest& request) {
+            auto result = Process(Rank(request, 1200, 50));
+            if (result.retryPostMatch) {
+                request = result.retryPostMatch->request;
+                --request.retriesRemaining;
+            }
+            return result;
+        }
+        bool FetchesOpeningRating() {
+            return !core.PrepareEffects(SideEffects{.fetchMmrQueue = {{kLocalId, "Hero"}}}).fetchMmrQueue.empty();
+        }
 
         void ExpectSavedRating(int rating) {
             db->StopAndDrain();
@@ -606,6 +617,58 @@ TEST_F(SessionCoreOrdering, RetryBudgetWaitsForConfirmationAndThenEstimates) {
         ASSERT_TRUE(result.retryPostMatch);
         EXPECT_TRUE(result.ratingSpans.empty());
     } while (exhausted.retriesRemaining-- > 0);
+}
+
+TEST_F(SessionCoreOrdering, LeftMatchSettlesFromALaterPollAfterTheGameCloses) {
+    StartMatch();
+    auto left = Destroy();
+    ASSERT_TRUE(left.fetchPostMatch);
+    auto request = *left.fetchPostMatch;
+    Route(std::move(left));
+    while (request.retriesRemaining > 0) {
+        const auto quick = ReplyStale(request);
+        ASSERT_TRUE(quick.retryPostMatch);
+        EXPECT_EQ(quick.retryPostMatch->delay, MmrTimings{}.stalePostMatchRetryDelay);
+    }
+    EXPECT_FALSE(FetchesOpeningRating());
+
+    const auto followUp = ReplyStale(request);
+    ASSERT_TRUE(followUp.retryPostMatch);
+    EXPECT_EQ(followUp.retryPostMatch->delay, MmrTimings{}.leftMatchPollDelay);
+    EXPECT_TRUE(FetchesOpeningRating());
+
+    Route(Process(TelemetryDisconnected{false}));
+    auto settled = Process(Rank(request, 1191, 51));
+    ASSERT_EQ(settled.ratingSpans.size(), 1u);
+    EXPECT_EQ(settled.ratingSpans.front().front().confirmedWin, false);
+    EXPECT_FALSE(settled.retryPostMatch);
+    Route(std::move(settled));
+    ExpectSavedRating(1191);
+}
+
+TEST_F(SessionCoreOrdering, LeftMatchPollingStopsAfterItsBudget) {
+    StartMatch();
+    auto left = Destroy();
+    ASSERT_TRUE(left.fetchPostMatch);
+    auto request = *left.fetchPostMatch;
+    while (request.retriesRemaining > 0)
+        ASSERT_TRUE(ReplyStale(request).retryPostMatch);
+    int polls = 0;
+    while (ReplyStale(request).retryPostMatch)
+        ASSERT_LT(++polls, 100);
+    EXPECT_EQ(polls, 10);
+}
+
+TEST_F(SessionCoreOrdering, ChoosingAResultStopsLeftMatchPolling) {
+    StartMatch();
+    auto left = Destroy();
+    ASSERT_TRUE(left.fetchPostMatch);
+    auto request = *left.fetchPostMatch;
+    while (request.retriesRemaining > 0)
+        ASSERT_TRUE(ReplyStale(request).retryPostMatch);
+    ASSERT_TRUE(ReplyStale(request).retryPostMatch);
+    Process(MatchResultChosen{kGuid, false});
+    EXPECT_FALSE(ReplyStale(request).retryPostMatch);
 }
 
 TEST_F(SessionCoreOrdering, RankResultAndNextMatchCreatedCanPostTogether) {

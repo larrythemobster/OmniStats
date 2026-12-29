@@ -5,6 +5,7 @@
 struct MmrTimings {
     std::chrono::milliseconds postMatchInitialDelay{2500};
     std::chrono::milliseconds stalePostMatchRetryDelay{3000};
+    std::chrono::milliseconds leftMatchPollDelay{std::chrono::minutes(1)};
     std::chrono::milliseconds transientRetryDelay{3000};
     std::chrono::milliseconds queueSpacing{1500};
     std::chrono::milliseconds rateLimitLockoutMinimum{std::chrono::seconds(120)};

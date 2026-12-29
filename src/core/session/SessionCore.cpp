@@ -109,7 +109,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
             m_historyFloor = match.sessionGeneration;
         });
         m_reconciler.Clear();
-        m_postMatchRetries.clear();
+        m_postMatchPolls.clear();
         m_localProfile = {};
         m_cachedAccount.clear();
         m_cacheValid = false;

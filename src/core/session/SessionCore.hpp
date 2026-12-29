@@ -27,11 +27,17 @@ class SessionCore {
     bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches,
                    const RankCounterScope& scope, bool finalPass, const ReducerContext& context, SideEffects& effects);
     bool PrepareEffects(MatchState& match, SideEffects& effects);
+    bool AwaitsQuickReply(const std::string& matchGuid) const;
+
+    struct PostMatchPoll {
+        int retriesRemaining = 0;
+        int followUps = 0;
+    };
 
     SessionState& m_state;
     MmrTimings m_rankTimings;
     MmrReconciler m_reconciler;
-    std::unordered_map<std::string, int> m_postMatchRetries;
+    std::unordered_map<std::string, PostMatchPoll> m_postMatchPolls;
     NormalizedProfileResult m_localProfile;
     std::string m_cachedAccount;
     uint64_t m_cachedSession = 0;
