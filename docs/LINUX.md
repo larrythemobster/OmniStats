@@ -44,7 +44,7 @@ export WINEDLLOVERRIDES='d3d11,dxgi=n'
 "$PROTON/files/bin/wine" 'C:\users\steamuser\AppData\Local\OmniStats\OmniStats.exe'
 ```
 
-During setup, choose **Second-monitor dashboard**. Then open Settings > General and turn off **Only show while Rocket League is active**. OmniStats can't see the game window from a separate prefix, so it would otherwise stay hidden.
+During setup, choose **Second-monitor dashboard**. Then open Settings > More settings and turn off **Hide the dashboard when the game closes**. OmniStats can't see the game window from a separate prefix, so it would otherwise stay hidden.
 
 If OmniStats can't find your Stats API file, set `rocket_league_stats_api_config_path` in `~/Games/OmniStats/prefix/drive_c/users/steamuser/AppData/Roaming/omnistats/config.json`. Use a `Z:` path, for example `Z:\\home\\you\\Games\\Heroic\\RocketLeague\\TAGame\\Config\\DefaultStatsAPI.ini`.
 

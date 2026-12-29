@@ -4,7 +4,7 @@ OmniStats can serve independent browser-source widgets without displaying them i
 
 ## Setup
 
-1. Open Settings > Streaming and enable streaming integration.
+1. Open Settings > More settings > Streaming and turn on **Enable streaming integration**.
 2. Select the widget, playlist, layout, font, text size, background opacity and visible fields.
 3. Optionally override individual colours. Theme colours remain live unless explicitly overridden in a copied URL.
 4. Copy the same-PC URL into a new OBS Browser Source. For a second PC, enable LAN access and copy the URL for the gaming PC's private IPv4 address.
