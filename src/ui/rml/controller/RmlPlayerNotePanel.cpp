@@ -44,7 +44,7 @@ void RmlUiController::ShowPlayerNote(const std::string& primaryId, const std::st
     if (contextLine.empty()) {
         if (auto it = m_snap.live->roster.find(primaryId); it != m_snap.live->roster.end()) {
             const PlayerData& p = it->second;
-            if (!p.rankTier.empty() && p.rankTier != "Unranked") contextLine = Format::RankTier(p.rankTier, m_config.use_roman_numerals);
+            if (const std::string tier = BestRankTier(p); !tier.empty()) contextLine = Format::RankTier(tier, m_config.use_roman_numerals);
             if (p.hasLifetimeData) {
                 PersonRecord record;
                 record.winsWith = p.lifetimeWinsWith;

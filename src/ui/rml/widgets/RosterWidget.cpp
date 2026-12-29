@@ -8,19 +8,45 @@
 using namespace RmlUiDetail;
 
 namespace {
-    // `best` is a presentation bucket, not a Rocket League playlist: name the
-    // real playlist that supplied the rating, or "best" when none matches.
-    std::string BestRankSource(const PlayerData& p, int mmr, bool extraPlaylists) {
-        const auto matchesMmr = [&](const char* key) {
-            auto it = p.playlists.find(key);
-            return it != p.playlists.end() && it->second == mmr;
-        };
-        for (const char* key : {"2v2", "3v3", "1v1"})
-            if (matchesMmr(key)) return key;
-        if (extraPlaylists)
-            for (const char* key : {"hoops", "rumble", "dropshot", "snowday", "heatseeker"})
-                if (matchesMmr(key)) return key;
-        return "best";
+    int RankOrder(const std::string& tier) {
+        return TierResourceIndex(tier) * 5 + DivisionLevel(tier);
+    }
+
+    struct BestRank {
+        std::string playlist = "best";
+        std::string tier = "Unranked";
+        int mmr = 0;
+        int order = 0;
+    };
+
+    // Playlists reach the same rank at different MMR, so ranks are compared before MMR.
+    BestRank FindBestRank(const PlayerData& p, bool extraPlaylists) {
+        BestRank best;
+        if (p.playlists.empty()) {
+            best.mmr = p.mmr;
+            best.tier = p.rankTier;
+            if (p.mmr > 0 && (best.tier.empty() || best.tier == "Unranked"))
+                best.tier = RankTiers::GetRankTierForPlaylistMmr(best.playlist, p.mmr);
+            best.order = RankOrder(best.tier);
+            return best;
+        }
+        bool bestReported = false;
+        for (const auto& mode : PlaylistMetadata::kRatingModes) {
+            if (mode.teamSize == 0 || (mode.extra && !extraPlaylists)) continue;
+            const auto rating = p.playlists.find(mode.key);
+            if (rating == p.playlists.end() || rating->second <= 0) continue;
+            const int mmr = rating->second;
+            const auto reportedTier = p.playlistTiers.find(mode.key);
+            // An unplayed playlist still has a starting MMR, so an implied rank never beats a reported one.
+            const bool reported = reportedTier != p.playlistTiers.end() && RankOrder(reportedTier->second) > 0;
+            if (bestReported && !reported) continue;
+            std::string tier = reported ? reportedTier->second : RankTiers::GetRankTierForPlaylistMmr(mode.key, mmr);
+            const int order = RankOrder(tier);
+            if (reported == bestReported && std::pair(order, mmr) <= std::pair(best.order, best.mmr)) continue;
+            best = {mode.key, std::move(tier), mmr, order};
+            bestReported = reported;
+        }
+        return best;
     }
 
     RankProgress::Progress RankProgressFor(const PlayerData* player, const std::string& playlist, int mmr) {
@@ -40,9 +66,8 @@ namespace {
 }
 
 std::string RmlUiController::BestRankTier(const PlayerData& p) const {
-    if (!p.rankTier.empty() && p.rankTier != "Unranked") return p.rankTier;
-    if (p.mmr <= 0) return {};
-    return RankTiers::GetRankTierForPlaylistMmr(BestRankSource(p, p.mmr, m_config.show_extra_playlists), p.mmr);
+    auto best = FindBestRank(p, m_config.show_extra_playlists);
+    return best.order > 0 ? std::move(best.tier) : std::string{};
 }
 
 RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot& snap, const ConfigData& config,
@@ -52,47 +77,53 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
     view.category_label = "MMR · " + MmrLabel(selectedCategory);
     if (config.use_rank_icons) view.playlist_icon = PlaylistImageForName(view.category);
     const auto& category = view.category;
-    const auto mmrFor = [&](const PlayerData& p) {
-        if (category == "best") return p.mmr;
-        const auto it = p.playlists.find(category);
-        return it != p.playlists.end() ? it->second : 0;
+    const bool showsBest = category == "best";
+    struct Entry {
+        const PlayerData* player;
+        BestRank best;
+        int mmr;
+        int sortMmr;
     };
-    const auto sortMmrFor = [&](const PlayerData& p) {
-        const int selected = mmrFor(p);
-        return selected > 0 ? selected : p.mmr;
-    };
-    std::array<std::vector<const PlayerData*>, 2> teams;
-    for (const auto& [_, p] : snap.live->roster)
-        if (p.team == 0 || p.team == 1) teams[p.team].push_back(&p);
+    std::array<std::vector<Entry>, 2> teams;
+    for (const auto& [_, p] : snap.live->roster) {
+        if (p.team != 0 && p.team != 1) continue;
+        auto& entry = teams[p.team].emplace_back(Entry{.player = &p});
+        if (showsBest) {
+            entry.best = FindBestRank(p, config.show_extra_playlists);
+            entry.mmr = entry.sortMmr = entry.best.mmr;
+        } else {
+            const auto it = p.playlists.find(category);
+            entry.mmr = it != p.playlists.end() ? it->second : 0;
+            entry.sortMmr = entry.mmr > 0 ? entry.mmr : p.mmr;
+        }
+    }
 
     for (size_t index = 0; index < teams.size(); ++index) {
         auto& players = teams[index];
-        std::sort(players.begin(), players.end(), [&](const PlayerData* a, const PlayerData* b) {
-            const int ma = sortMmrFor(*a), mb = sortMmrFor(*b);
-            if (ma != mb) return ma > mb;
-            return a->name < b->name;
+        std::sort(players.begin(), players.end(), [](const Entry& a, const Entry& b) {
+            if (a.best.order != b.best.order) return a.best.order > b.best.order;
+            if (a.sortMmr != b.sortMmr) return a.sortMmr > b.sortMmr;
+            return a.player->name < b.player->name;
         });
         auto& team = view.teams[index];
         team.label = index == 0 ? "BLUE" : "ORANGE";
         team.css_class = index == 0 ? "team-block blue" : "team-block orange";
         team.players.reserve(players.size());
 
-        for (const auto* p : players) {
+        for (const auto& entry : players) {
+            const auto* p = entry.player;
             auto& row = team.players.emplace_back();
             row.name = SanitizeRmlText(p->name);
             row.self = !snap.myPrimaryId.empty() && p->primaryId == snap.myPrimaryId;
             const bool settled = p->fetched || !ranksOn;
-            const int mmr = mmrFor(*p);
-            std::string tier = p->rankTier;
-            std::string rankSource = category;
-            if (category != "best") {
-                const auto it = p->playlistTiers.find(category);
-                tier = it != p->playlistTiers.end() ? it->second : "Unranked";
-            } else if (mmr > 0) {
-                rankSource = BestRankSource(*p, mmr, config.show_extra_playlists);
+            const int mmr = entry.mmr;
+            const std::string& rankSource = showsBest ? entry.best.playlist : category;
+            std::string tier = entry.best.tier;
+            if (!showsBest) {
+                if (const auto it = p->playlistTiers.find(category); it != p->playlistTiers.end()) tier = it->second;
+                if (category != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0)
+                    tier = RankTiers::GetRankTierForPlaylistMmr(category, mmr);
             }
-            if (category != "casual" && (tier.empty() || tier == "Unranked") && mmr > 0)
-                tier = RankTiers::GetRankTierForPlaylistMmr(rankSource, mmr);
 
             const bool showRank = ranksOn || p->fetched || mmr > 0;
             const bool showRankName = !config.use_rank_icons && mmr > 0 && rankSource != "casual" &&
@@ -120,8 +151,7 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
                 }
             }
             if (mmr > 0) {
-                auto matchesIt = p->playlistMatches.find(rankSource);
-                if (matchesIt == p->playlistMatches.end() && category == "best") matchesIt = p->playlistMatches.find("best");
+                const auto matchesIt = p->playlistMatches.find(rankSource);
                 if (matchesIt != p->playlistMatches.end() && matchesIt->second > 0) {
                     const int count = matchesIt->second;
                     row.match_count = std::to_string(count) + (count == 1 ? " match" : " matches");
@@ -189,8 +219,9 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
     std::string playlist = MmrCategoryToString(selectedCategory);
     int mmr = 0;
     if (self && playlist == "best") {
-        mmr = self->mmr;
-        if (mmr > 0) playlist = BestRankSource(*self, mmr, config.show_extra_playlists);
+        auto best = FindBestRank(*self, config.show_extra_playlists);
+        mmr = best.mmr;
+        playlist = std::move(best.playlist);
     } else if (self) {
         if (auto rating = self->playlists.find(playlist); rating != self->playlists.end()) mmr = rating->second;
     }

@@ -566,6 +566,67 @@ TEST_F(RmlUiControllerStateTest, RosterBestUsesUnderlyingPlaylistMatchCountWhenS
     EXPECT_TRUE(std::any_of(matches.begin(), matches.end(), [](auto* cell) { return DirectText(cell) == "(45)"; }));
 }
 
+TEST_F(RmlUiControllerStateTest, RosterBestComparesRanksAcrossVisiblePlaylists) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    state->ui.SelectRosterCategory(MmrCategory::Best, 0);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
+        const auto add = [&](const char* id, const char* name, const char* extra, int extraMmr, const char* extraTier) {
+            PlayerData player;
+            player.primaryId = id;
+            player.name = name;
+            player.team = 0;
+            player.mmr = 1000;
+            player.rankTier = "Diamond III Div I";
+            player.playlists = {{"2v2", 1000}, {extra, extraMmr}, {"best", 1000}};
+            player.playlistTiers = {{"2v2", "Diamond III Div I"}, {extra, extraTier}, {"best", "Diamond III Div I"}};
+            player.playlistMatches = {{"2v2", 45}, {extra, 12}, {"best", 45}};
+            player.fetched = true;
+            ms.roster[player.primaryId] = player;
+        };
+        add("Epic|hoops", "HoopsPlayer", "hoops", 980, "Champion I Div IV");
+        add("Epic|rumble", "RumblePlayer", "rumble", 940, "Champion I Div II");
+        add("Epic|dropshot", "DropshotPlayer", "dropshot", 960, "Champion I Div III");
+        add("Epic|snowday", "SnowDayPlayer", "snowday", 925, "Champion I Div I");
+        add("Epic|unplayed", "UnplayedPlayer", "hoops", 1300, "Unranked");
+    });
+
+    auto config = RankWidgetsConfig();
+    config.use_rank_icons = false;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    const auto expect = [&](const char* name, const char* mmr, const char* tier, const char* matches) {
+        SCOPED_TRACE(name);
+        auto* row = RosterRow(DashboardRoot(controller), name);
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), mmr);
+        EXPECT_EQ(DirectText(row->QuerySelector(".roster-tier")), tier);
+        const auto chips = Elements(row, ".chip");
+        EXPECT_TRUE(std::any_of(chips.begin(), chips.end(), [&](auto* chip) { return DirectText(chip) == matches; }));
+    };
+
+    config.use_roman_numerals = true;
+    config.show_extra_playlists = true;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    expect("HoopsPlayer", "980", "Champion I Div IV", "12 matches");
+    expect("RumblePlayer", "940", "Champion I Div II", "12 matches");
+    expect("DropshotPlayer", "960", "Champion I Div III", "12 matches");
+    expect("SnowDayPlayer", "925", "Champion I Div I", "12 matches");
+    expect("UnplayedPlayer", "1000", "Diamond III Div I", "45 matches");
+    std::vector<std::string> names;
+    for (auto* name : Elements(DashboardRoot(controller), "[data-live-widget='live-roster'] .player-name-text"))
+        names.push_back(DirectText(name));
+    EXPECT_EQ(names, (std::vector<std::string>{"HoopsPlayer", "DropshotPlayer", "RumblePlayer", "SnowDayPlayer", "UnplayedPlayer"}));
+
+    config.show_extra_playlists = false;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    for (const char* name : {"HoopsPlayer", "RumblePlayer", "DropshotPlayer", "SnowDayPlayer", "UnplayedPlayer"})
+        expect(name, "1000", "Diamond III Div I", "45 matches");
+}
+
 TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnrankedPlacementPlayers) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
@@ -1105,7 +1166,10 @@ TEST_F(RmlUiControllerStateTest, RosterUpdatesRatingWithoutReplacingThePlayerRow
     ASSERT_NE(chip, nullptr);
     EXPECT_EQ(DirectText(chip), "1114");
 
-    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.roster.at(kSelfId).mmr = 1115; });
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        auto& player = match.roster.at(kSelfId);
+        player.mmr = player.playlists["2v2"] = 1115;
+    });
     controller.Update(config, false);
     context->Update();
 

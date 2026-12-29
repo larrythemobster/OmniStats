@@ -4,6 +4,7 @@ new: Replay habits in Pro | See your whiffs, double commits, 50/50s, mechanics a
 new: Watch your plays in Pro | Press Watch next to a double commit, whiff or goal against to see it in Rocket League. Open Pro > Replay habits.
 new: A free Coach report every week | OmniStats picks one of your sessions and shows what changed and what to practice. Open Insights > Coach.
 new: Better MMR graph in Accounts | It now shows rank divisions, details when you hover, and rank changes OmniStats saved that this PC never saw.
+fix: Best Rank counts extra playlists | It now picks your highest rank instead of your highest MMR, so Hoops, Rumble, Dropshot, Snow Day and Heatseeker can win. Turn on Settings > Ranks & MMR > Show extra playlists.
 more: Match history | Matches are grouped by day with your record and MMR change. Match details open with your own stats, then compare the teams side by side.
 more: Dashboard | Lobby Ranks hides playlists that nobody in the lobby has a rating in.
 more: Insights | The Pro overview shows how many of your recent ranked games have replay data and helps you set up the rest.

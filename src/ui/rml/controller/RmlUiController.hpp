@@ -379,7 +379,7 @@ class RmlUiController final : public Rml::EventListener {
     static bool ValidateStatsApiPath(std::string input, std::string& normalized, std::string& error);
     static const char* SettingsPageName(SettingsPage page);
     static const char* ZoneName(DashboardLayout::Zone zone);
-    // The roster's "best" rank: the reported tier, else the tier implied by the player's best MMR.
+    // The roster's "best" rank, or empty when the player has none.
     std::string BestRankTier(const PlayerData& player) const;
 
     Rml::Element* Root(const char* id) const;
