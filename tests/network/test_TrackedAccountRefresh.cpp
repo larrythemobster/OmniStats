@@ -386,6 +386,56 @@ TEST_F(TrackedAccountRefreshTest, SavedHistoryNeedsOmniStatsRanksAndParsesDefens
     EXPECT_FALSE(history.Available());
 }
 
+TEST_F(TrackedAccountRefreshTest, AccountRefreshReplacesTheEstimateInHistoryAndTheLiveGraph) {
+    const auto owner = kEpic + "|0";
+    RegisterInDb(kEpic);
+    StartService(1'700'000'100);
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, owner);
+    SessionCore core(*state);
+    ScriptedRanks ranks(core, *state);
+    auto mailbox = std::make_shared<SessionMailbox>();
+    fetcher->SetMailbox(mailbox);
+    SideEffects terminal;
+    terminal.saveMatch = true;
+    auto& saved = terminal.saveSnapshot;
+    saved.matchGuid = "tracked-loss";
+    saved.arenaName = "DFH Stadium";
+    saved.myPrimaryId = owner;
+    saved.playlistId = 11;
+    saved.myTeam = 0;
+    saved.winnerTeam = 1;
+    saved.score[1] = 1;
+    saved.validResult = true;
+    saved.endedAtUnixMs = 1'700'000'010'000;
+    saved.ratingCapture = MatchRatingCapture{"generation", 1};
+    saved.roster[owner] = PlayerData{.primaryId = owner, .team = 0, .playlists = {{"2v2", 1180}}};
+    terminal.postMatchMmrRefresh = PostMatchMmrRefresh{
+        .primaryId = owner, .matchGuid = saved.matchGuid, .playlist = "2v2", .previousMmr = 1180, .previousMatches = 106, .previousMmrIsPlaylistSpecific = true, .won = false, .provisionalImmediately = true, .counterScope = {"ServerA", 11}, .previousRankAtMs = 1'700'000'000'000, .endedAtUnixMs = saved.endedAtUnixMs};
+    const auto prepared = core.PrepareEffects(std::move(terminal));
+    ASSERT_TRUE(db->SaveMatch(prepared.saveSnapshot, std::nullopt));
+    const auto before = PlaylistMatchPoints(*state, "2v2");
+    ASSERT_EQ(before.size(), 1u);
+    EXPECT_TRUE(before.front().valueEstimated);
+    auto player = Player("Epic", "0123456789abcdef0123456789abcdef", {Skill(11, 1169, 16, 1, 107)});
+    player["observed_at_unix_ms"] = 1'700'000'015'500;
+    g_apiBody = Players({player});
+    ASSERT_EQ(service->Refresh(kEpic), AccountManagerService::RefreshRequest::Queued);
+    ProcessNextBatch();
+    worker->Drain();
+    ranks.PumpEffects(*mailbox, [&](const SideEffects& corrections) {
+        for (const auto& span : corrections.ratingSpans)
+            EXPECT_TRUE(db->ApplyRatingSpan(span));
+    });
+    ASSERT_TRUE(db->LoadOpenRatingWork().empty());
+    const auto points = PlaylistMatchPoints(*state, "2v2");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points.front().mmr, 1169);
+    EXPECT_EQ(points.front().matchDelta, -11);
+    EXPECT_FALSE(points.front().valueEstimated);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.mmrChangeByPlaylist.at("2v2"), -11);
+    EXPECT_EQ(db->GetTrackedAccountRanks(kEpic).at("2v2").fetchedAtUnix, 1'700'000'015);
+}
+
 TEST_F(TrackedAccountRefreshTest, SingleAccountBatchSucceedsAndReportsProfile) {
     g_apiBody = Players({Player("Epic", "0123456789abcdef0123456789abcdef", {Skill(11, 1502.4, 16, 2, 120), Skill(10, 1100)})});
     ASSERT_EQ(fetcher->EnqueueTrackedAccount(kEpic, ""), TrackedEnqueueResult::Queued);

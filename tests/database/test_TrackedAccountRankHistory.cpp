@@ -14,6 +14,7 @@
 #include "database/DatabaseManager.hpp"
 #include "database/repository/Migrations.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
+#include "database/repository/TrackedAccountsRepository.hpp"
 #include "database/sqlite/Connection.hpp"
 
 namespace {
@@ -136,6 +137,101 @@ TEST(TrackedAccountRankHistory, DownsamplingPreservesRealEndpointsAndAllTimePeak
     EXPECT_EQ(result[0].observations.front().mmr, 800);
     EXPECT_EQ(result[0].observations.back().mmr, 1549);
     EXPECT_EQ(result[0].highestObservedMmr, std::optional<int>{1549});
+
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    const auto samples = database::repository::TrackedAccountsRepository::LoadRatingObservations(conn, kIdA, "3v3", 1710000400);
+    ASSERT_EQ(samples.size(), 749u);
+    for (int i = 1; i < 750; ++i) {
+        EXPECT_EQ(samples[i - 1].mmr, 800 + i);
+        EXPECT_EQ(samples[i - 1].observedAtUnix, 1710000000 + i * 400);
+    }
+}
+
+TEST(TrackedAccountRankHistory, RatingObservationsKeepCountAdvancesButNotRepeatedPolls) {
+    using database::repository::TrackedAccountsRepository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdA));
+    ASSERT_TRUE(Add(db, kIdB));
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    auto rank = Rank("2v2", 1170, 100, "OmniStats API");
+    rank.matchesPlayed = 0;
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {rank}, 120));
+    rank.matchesPlayed = 2;
+    rank.fetchedAtUnix = 200;
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {rank}, 220));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {rank}, 230));
+    rank.fetchedAtUnix = 240;
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {rank}, 250));
+    EXPECT_EQ(Count(db.GetRawDb()), 2);
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("1v1", 1300, 130)}, 140));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdB, {Rank("2v2", 1500, 140)}, 150));
+
+    auto samples = TrackedAccountsRepository::LoadRatingObservations(conn, kIdA, "2v2", 0);
+    ASSERT_EQ(samples.size(), 2u);
+    EXPECT_EQ(samples[0].matchesPlayed, 0);
+    EXPECT_EQ(samples[0].observedAtUnix, 100);
+    EXPECT_EQ(samples[1].primaryId, kIdA);
+    EXPECT_EQ(samples[1].playlistKey, "2v2");
+    EXPECT_EQ(samples[1].source, "OmniStats API");
+    EXPECT_EQ(samples[1].mmr, 1170);
+    EXPECT_EQ(samples[1].matchesPlayed, 2);
+    EXPECT_EQ(samples[1].observedAtUnix, 200);
+    EXPECT_TRUE(TrackedAccountsRepository::LoadRatingObservations(conn, kIdA, "2v2", 201).empty());
+}
+
+TEST(TrackedAccountRankHistory, RatingObservationsRetainAnOlderSnapshotOnlyCountBeforeRefresh) {
+    using database::repository::TrackedAccountsRepository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdC));
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdC, {Rank("2v2", 1150, 100)}, 100));
+    // Simulate an older client that updated only the snapshot when the count changed.
+    conn.Execute("UPDATE TrackedAccountRanks SET matches_played=22, fetched_at=200;");
+    auto samples = TrackedAccountsRepository::LoadRatingObservations(conn, kIdC, "2v2", 100);
+    ASSERT_EQ(samples.size(), 2u);
+    EXPECT_EQ(samples[1].matchesPlayed, 22);
+    EXPECT_EQ(samples[1].observedAtUnix, 200);
+
+    auto next = Rank("2v2", 1160, 0);
+    next.matchesPlayed = 23;
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdC, {next}, 300));
+    samples = TrackedAccountsRepository::LoadRatingObservations(conn, kIdC, "2v2", 200);
+    ASSERT_EQ(samples.size(), 2u);
+    EXPECT_EQ(samples[0].observedAtUnix, 200);
+    EXPECT_EQ(samples[0].matchesPlayed, 22);
+    EXPECT_EQ(samples[1].observedAtUnix, 300);
+    EXPECT_EQ(samples[1].matchesPlayed, 23);
+    EXPECT_EQ(samples[1].source, "Tracker");
+}
+
+TEST(TrackedAccountRankHistory, RatingObservationsExcludeUndatedUnverifiedAndConflictingSamples) {
+    using database::repository::TrackedAccountsRepository;
+    DatabaseManager db;
+    ASSERT_TRUE(db.Initialize(":memory:"));
+    ASSERT_TRUE(Add(db, kIdA));
+    database::sqlite::Connection conn(db.GetRawDb(), false);
+    const auto load = [&] { return TrackedAccountsRepository::LoadRatingObservations(conn, kIdA, "2v2", 0); };
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1000, 0)}, 0));
+    ASSERT_TRUE(load().empty());
+    auto sparse = Rank("2v2", 1100, 100);
+    sparse.matchesPlayed.reset();
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {sparse}, 100));
+    sparse.fetchedAtUnix = 101;
+    sparse.matchesPlayed = -1;
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {sparse}, 101));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1105, 102, "OmniStats history")}, 102));
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1110, 103), Rank("2v2", 1111, 103)}, 103));
+    auto conflicting = Rank("2v2", 1120, 104);
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {conflicting}, 104));
+    conflicting.matchesPlayed = 21;
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {conflicting}, 105));
+    EXPECT_TRUE(load().empty());
+    ASSERT_TRUE(db.SaveTrackedAccountRanks(kIdA, {Rank("2v2", 1130, 106)}, 106));
+    const auto samples = load();
+    ASSERT_EQ(samples.size(), 1u);
+    EXPECT_EQ(samples[0].mmr, 1130);
 }
 
 TEST(TrackedAccountRankHistory, VersionEightUpgradeSeedsOnlyActualFetchedSnapshotsAndSurvivesRestart) {
@@ -256,6 +352,64 @@ TEST(TrackedAccountRankHistory, MergeSavedHistoryDropsCopiesAndKeepsTheRange) {
     EXPECT_LE(series.observations.size(), 480u);
     EXPECT_EQ(series.observations.front().mmr, 1190);
     EXPECT_EQ(series.observations.back().mmr, 2999);
+}
+
+TEST(TrackedAccountRankHistory, RecoversEstimatedMatchesUsingTheOwnersSavedHistoryWithoutOpeningAChart) {
+    using namespace database::repository;
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    ASSERT_TRUE(Add(*db, kIdA));
+    ASSERT_TRUE(Add(*db, kIdB));
+    const std::string owner = std::string(kIdA) + "|0";
+    constexpr int64_t start = 1'710'000'000;
+    ASSERT_TRUE(db->UpdateTrackedAccountLastSeen(kIdA, {}, start));
+    ASSERT_TRUE(db->UpdateTrackedAccountLastSeen(kIdB, {}, start));
+    const auto measured = [](int mmr, int count, int64_t at) {
+        return RatingSide{RatingSideState::Observed, mmr,
+                          RatingEvidence{.source = "ServerA", .receivedAtMs = at, .count = count, .scope = "11", .effectiveFromMs = at, .effectiveToMs = at}};
+    };
+    const RatingSide estimate{RatingSideState::Estimated, 1169};
+    for (int i = 1; i <= 2; ++i) {
+        MatchSaveSnapshot match;
+        match.myPrimaryId = owner;
+        match.matchGuid = "history-" + std::to_string(i);
+        match.ratingCapture = MatchRatingCapture{"history", i};
+        match.playlistId = 11;
+        match.arenaName = "DFH Stadium";
+        match.endedAtUnixMs = (start + i * 400) * 1000;
+        match.durationSeconds = 300;
+        match.validResult = true;
+        match.winnerTeam = match.myTeam = 0;
+        match.score[0] = 1;
+        match.roster[owner] = PlayerData{.primaryId = owner, .team = 0, .playlists = {{"2v2", i == 1 ? 1160 : 1170}}};
+        match.localRating = MatchRatingAttribution{
+            .ratingKey = "2v2", .segment = "history:1", .ordinal = i, .coverage = RatingCoverage::Covered, .pre = i == 1 ? measured(1160, 112, start * 1000) : estimate, .post = i == 1 ? estimate : measured(1179, 114, match.endedAtUnixMs)};
+        ASSERT_TRUE(db->SaveMatch(match, std::nullopt));
+    }
+    ASSERT_TRUE(db->HasRankHistoryEstimates(kIdA));
+    auto history = std::make_shared<FakeHistorySource>();
+    history->response = IRankHistorySource::Histories{{kIdA, {{"2v2", {Saved(1170, start + 411)}}}}};
+    auto worker = std::make_shared<WorkQueue>();
+    auto network = std::make_shared<WorkQueue>();
+    AccountManagerService service(db, nullptr, [] { return start + 900; }, worker, history, network);
+    service.Start();
+    service.RequestRatingRecovery();
+    worker->Drain();
+    network->Drain();
+    EXPECT_EQ(history->requests, (std::vector<std::vector<std::string>>{{kIdA}}));
+    EXPECT_FALSE(db->HasRankHistoryEstimates(kIdA));
+    database::sqlite::Connection raw(db->GetRawDb(), false);
+    database::sqlite::Statement rows(raw, "SELECT player_row_id FROM MatchRatingAttributions ORDER BY ordinal;");
+    for (int step : {10, 9}) {
+        ASSERT_TRUE(rows.Step());
+        const auto rating = MatchRatingAttributions::Read(raw, rows.Get<int64_t>(0));
+        ASSERT_TRUE(rating);
+        const auto delta = MatchRatingDelta(*rating);
+        ASSERT_TRUE(delta);
+        EXPECT_FALSE(delta->estimated);
+        EXPECT_EQ(delta->value, step);
+    }
+    service.Stop();
 }
 
 TEST(TrackedAccountRankHistory, SavedHistoryJoinsLocalReadingsWithoutRefetching) {

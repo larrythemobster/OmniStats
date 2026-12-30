@@ -22,6 +22,8 @@
 namespace {
     constexpr const char* kMe = "Steam|1001";
     constexpr const char* kAlt = "Epic|2002";
+    const std::string kTracked = "Epic|0123456789abcdef0123456789abcdef";
+    const std::string kOwner = kTracked + "|0";
     constexpr int64_t kRankBase = 1'800'000'000'000;
 
     SessionTimestamp AtMs(int64_t ms) {
@@ -91,12 +93,17 @@ namespace {
             ranks->Reply(guid, post.mmr, post.matches);
         }
 
-        SideEffects EndServerGame(const char* guid, bool won, int order) {
+        SideEffects TrackedRank(NormalizedProfileResult profile, int64_t arrival, const std::string& account = kTracked) {
+            MMRRequest request{.primaryId = account, .reason = MMRRequestReason::TrackedAccount};
+            return core->Process({ProfileResult{std::move(request), std::move(profile)}, AtMs(arrival)});
+        }
+
+        SideEffects EndServerGame(const char* guid, bool won, int order, const std::string& account = kMe) {
             SideEffects effects;
             effects.saveMatch = true;
             effects.saveSnapshot.ratingCapture = MatchRatingCapture{"session", order};
             effects.postMatchMmrRefresh = PostMatchMmrRefresh{
-                .primaryId = kMe, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .won = won, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase, .endedAtUnixMs = kRankBase + order * 1000};
+                .primaryId = account, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .won = won, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase, .endedAtUnixMs = kRankBase + order * 1000};
             return core->PrepareEffects(std::move(effects));
         }
 
@@ -152,6 +159,199 @@ namespace {
         ConfigData originalConfig;
     };
 } // namespace
+
+TEST_F(SessionMmrLifecycleTest, SavedTrackedCountCoversSixRestoredGamesWithoutInventingIntermediateObservations) {
+    using namespace database::repository;
+    const bool won[] = {true, true, false, true, true, false};
+    std::vector<RestorableRatingMatch> pending;
+    for (int i = 0; i < 6; ++i) {
+        MatchRatingAttribution facts{.ratingKey = "2v2", .segment = "old:1", .ordinal = i + 3, .coverage = RatingCoverage::Open};
+        if (i == 0) {
+            facts.pre = {.state = RatingSideState::Observed, .mmr = 1150, .evidence = RatingEvidence{.source = "ServerA", .receivedAtMs = kRankBase, .count = 109, .scope = "11", .effectiveFromMs = kRankBase - 100, .effectiveToMs = kRankBase - 100}};
+        }
+        if (i != 3) facts.post = {.state = RatingSideState::Estimated, .mmr = 1150 + (i + 1) * 9};
+        pending.push_back({{{"old", i + 3}, "game" + std::to_string(i), kOwner, std::move(facts)},
+                           "Player",
+                           kRankBase + 1000 * (i + 1),
+                           won[i]});
+    }
+    core->ResumeRatingWork(std::move(pending));
+    auto profile = ServerRank(1170, 115, 0);
+    profile.receivedAtMs = kRankBase + 7'000;
+    const ReducerContext context{.nowUnixMs = kRankBase + 60'000};
+    const auto effects = core->ApplyTrackedRank(kTracked, profile, context);
+    ASSERT_EQ(effects.ratingSpans.size(), 1u);
+    const auto& span = effects.ratingSpans.front();
+    ASSERT_EQ(span.size(), 6u);
+    EXPECT_EQ(span.front().attribution.pre.mmr, 1150);
+    EXPECT_EQ(span.front().attribution.pre.state, RatingSideState::Observed);
+    for (size_t i = 0; i < span.size(); ++i) {
+        SCOPED_TRACE(i);
+        const auto& write = span[i];
+        EXPECT_EQ(write.account, kOwner);
+        EXPECT_EQ(write.matchGuid, "game" + std::to_string(i));
+        EXPECT_TRUE(write.restored);
+        EXPECT_EQ(write.outcome, won[i]);
+        EXPECT_EQ(write.attribution.coverage, RatingCoverage::Covered);
+        ASSERT_TRUE(write.attribution.pre.mmr);
+        ASSERT_TRUE(write.attribution.post.mmr);
+        EXPECT_EQ(*write.attribution.post.mmr > *write.attribution.pre.mmr, won[i]);
+        if (i + 1 == span.size()) break;
+        EXPECT_EQ(write.attribution.post.state, RatingSideState::Estimated);
+        EXPECT_FALSE(write.attribution.post.evidence);
+        EXPECT_EQ(write.attribution.post, span[i + 1].attribution.pre);
+    }
+    const auto& last = span.back().attribution.post;
+    EXPECT_EQ(last.state, RatingSideState::Observed);
+    EXPECT_EQ(last.mmr, 1170);
+    ASSERT_TRUE(last.evidence);
+    EXPECT_EQ(last.evidence->count, 115);
+    EXPECT_EQ(last.evidence->receivedAtMs, profile.receivedAtMs);
+    EXPECT_TRUE(core->ApplyTrackedRank(kTracked, profile, context).ratingSpans.empty());
+    EXPECT_TRUE(Graph("2v2").empty());
+    EXPECT_TRUE(state->liveMatch->GetSnapshot()->roster.empty());
+}
+
+TEST_F(SessionMmrLifecycleTest, TrackedRefreshNeedsTheExactOwnerCounterAndAnEndedGame) {
+    EndServerGame("win", true, 1, kOwner);
+    EndServerGame("split", true, 1, kTracked + "|1");
+    EndServerGame("other-platform", true, 1, "Switch|0123456789abcdef0123456789abcdef|0");
+    const auto current = ServerRank(1210, 51, kRankBase + 4'000);
+    EXPECT_TRUE(TrackedRank(current, 5'000, "Epic|0123456789abcdef0123456789abcdeff").ratingSpans.empty());
+    auto missing = current;
+    missing.counterBuckets.clear();
+    EXPECT_TRUE(TrackedRank(missing, 5'000).ratingSpans.empty());
+    missing = current;
+    missing.playlistMatches.clear();
+    EXPECT_TRUE(TrackedRank(missing, 5'000).ratingSpans.empty());
+    missing = current;
+    missing.playlistMMRs = {{"3v3", 1210}, {"best", 1210}};
+    EXPECT_TRUE(TrackedRank(missing, 5'000).ratingSpans.empty());
+    auto wrong = current;
+    wrong.rankVerificationSource = "Tracker";
+    EXPECT_TRUE(TrackedRank(wrong, 5'000).ratingSpans.empty());
+    wrong = current;
+    wrong.counterBuckets.at("2v2") = 13;
+    EXPECT_TRUE(TrackedRank(wrong, 5'000).ratingSpans.empty());
+    EXPECT_TRUE(TrackedRank(current, 3'000).ratingSpans.empty());
+    EXPECT_TRUE(TrackedRank(ServerRank(1210, 51, kRankBase + 1'000), 5'000).ratingSpans.empty());
+    for (int count : {0, 49, 50, 52}) {
+        EXPECT_TRUE(TrackedRank(ServerRank(1210, count, kRankBase + 4'000), 5'000).ratingSpans.empty());
+    }
+    EXPECT_TRUE(TrackedRank(ServerRank(1190, 51, kRankBase + 4'000), 5'000).ratingSpans.empty());
+    EXPECT_TRUE(TrackedRank(ServerRank(1200, 51, kRankBase + 4'000), 5'000).ratingSpans.empty());
+    const auto valid = TrackedRank(ServerRank(1210, 51, kRankBase + 3'000), 6'000);
+    ASSERT_EQ(valid.ratingSpans.size(), 1u);
+    ASSERT_EQ(valid.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(valid.ratingSpans.front().front().matchGuid, "win");
+    EXPECT_TRUE(state->liveMatch->GetSnapshot()->roster.empty());
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
+}
+
+TEST_F(SessionMmrLifecycleTest, TrackedPrefixUpdatesLiveGraphAndLeavesTheNextPollAvailable) {
+    SwitchAccount(kOwner);
+    const auto win = EndServerGame("win", true, 1, kOwner);
+    const auto loss = EndServerGame("loss", false, 2, kOwner);
+    ASSERT_TRUE(win.fetchPostMatch);
+    ASSERT_TRUE(loss.fetchPostMatch);
+    const auto prefix = TrackedRank(ServerRank(1210, 51, kRankBase + 1'500), 3'000);
+    ASSERT_EQ(prefix.ratingSpans.size(), 1u);
+    ASSERT_EQ(prefix.ratingSpans.front().size(), 2u);
+    const auto& next = prefix.ratingSpans.front().back();
+    EXPECT_EQ(next.matchGuid, "loss");
+    EXPECT_EQ(next.attribution.coverage, database::repository::RatingCoverage::Open);
+    EXPECT_EQ(next.attribution.pre.mmr, 1210);
+    EXPECT_FALSE(next.attribution.post.mmr);
+    EXPECT_EQ(SessionChange("2v2"), 10);
+    EXPECT_EQ(Baseline("2v2"), 1200);
+    EXPECT_EQ(Graph("2v2"), (std::vector<float>{1210}));
+    const auto stale = core->Process({PostMatchResult{*win.fetchPostMatch, 1200, 50, ServerRank(1200, 50, 0), {"ServerA", 11}},
+                                      AtMs(4'000)});
+    EXPECT_FALSE(stale.retryPostMatch);
+    EXPECT_FALSE(state->liveMatch->GetSnapshot()->roster.contains(kOwner));
+    const auto pending = core->Process({PostMatchResult{*loss.fetchPostMatch, 1210, 51, ServerRank(1210, 51, kRankBase + 2'500), {"ServerA", 11}},
+                                        AtMs(5'000)});
+    EXPECT_TRUE(pending.retryPostMatch);
+    EXPECT_TRUE(TrackedRank(ServerRank(1201, 52, kRankBase + 2'100), 6'000).ratingSpans.empty());
+    const auto fresh = TrackedRank(ServerRank(1201, 52, kRankBase + 5'500), 7'000);
+    ASSERT_EQ(fresh.ratingSpans.size(), 1u);
+    ASSERT_EQ(fresh.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(fresh.ratingSpans.front().front().matchGuid, "loss");
+    EXPECT_EQ(SessionChange("2v2"), 1);
+    EXPECT_EQ(Baseline("2v2"), 1200);
+    EXPECT_EQ(Graph("2v2"), (std::vector<float>{1210, 1201}));
+}
+
+TEST_F(SessionMmrLifecycleTest, TrackedObservationBeforeALaterOpeningStillSettlesItsOwnGame) {
+    EndServerGame("first", true, 1, kOwner);
+    SideEffects second;
+    second.saveMatch = true;
+    second.saveSnapshot.ratingCapture = MatchRatingCapture{"session", 2};
+    second.postMatchMmrRefresh = PostMatchMmrRefresh{
+        .primaryId = kOwner, .matchGuid = "second", .playlist = "2v2", .previousMmr = 1210, .previousMatches = 51, .previousMmrIsPlaylistSpecific = true, .won = false, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase + 1'750, .endedAtUnixMs = kRankBase + 2'000};
+    core->PrepareEffects(std::move(second));
+    const auto prefix = TrackedRank(ServerRank(1210, 51, kRankBase + 1'500), 3'000);
+    ASSERT_EQ(prefix.ratingSpans.size(), 1u);
+    ASSERT_EQ(prefix.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(prefix.ratingSpans.front().front().matchGuid, "first");
+    const auto suffix = TrackedRank(ServerRank(1200, 52, kRankBase + 2'500), 4'000);
+    ASSERT_EQ(suffix.ratingSpans.size(), 1u);
+    ASSERT_EQ(suffix.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(suffix.ratingSpans.front().front().matchGuid, "second");
+}
+
+TEST_F(SessionMmrLifecycleTest, DelayedTrackedCountUpdatesRecapOnlyAfterTheServerCacheExpires) {
+    SwitchAccount(kTracked);
+    EndServerGame("win", true, 1, kTracked);
+    EndServerGame("loss", false, 2, kTracked);
+    RecordCountedGames(2);
+    StartNewSession();
+    const auto reply = [&](int64_t at) { return TrackedRank(ServerRank(1200, 52, 0), at); };
+    EXPECT_TRUE(reply(4'000).ratingSpans.empty());
+    EXPECT_TRUE(reply(23'999).ratingSpans.empty());
+    EXPECT_EQ(RecapChange("2v2"), std::nullopt);
+    const auto settled = reply(24'000);
+    ASSERT_TRUE(settled.updateSession);
+    EXPECT_EQ(settled.updateSession->account, kTracked);
+    EXPECT_EQ(RecapChange("2v2"), 0);
+    EXPECT_EQ(Baseline("2v2"), 1200);
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
+    EXPECT_TRUE(reply(45'000).ratingSpans.empty());
+}
+
+TEST_F(SessionMmrLifecycleTest, TrackedRefreshRespectsTrackerCountsAndDoesNotPrimeTheRosterCache) {
+    SwitchAccount(kTracked);
+    EnqueueMatch("tracker", "2v2", true, {1200, 50}, kTracked);
+    auto reply = ServerRank(1210, 51, 0);
+    EXPECT_TRUE(TrackedRank(reply, 1'000).ratingSpans.empty());
+    EXPECT_EQ(SessionChange("2v2"), std::nullopt);
+    reply.rankVerificationSource = "Tracker";
+    TrackedRank(reply, 2'000);
+    EXPECT_EQ(SessionChange("2v2"), 10);
+    EXPECT_EQ(Baseline("2v2"), 1200);
+    EXPECT_EQ(Graph("2v2"), (std::vector<float>{1210}));
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.roster[kTracked].primaryId = kTracked;
+    });
+    const auto fetch = core->PrepareEffects(SideEffects{.fetchMmrQueue = {{kTracked, "Player"}}});
+    ASSERT_EQ(fetch.fetchMmrQueue.size(), 1u);
+    EXPECT_EQ(fetch.fetchMmrQueue.front().first, kTracked);
+}
+
+TEST_F(SessionMmrLifecycleTest, TrackedRankNeverClosesAnUnknownOutcomeOrBlocksTheRegularRoster) {
+    SideEffects left;
+    left.pendingDestroyedMatch = PendingDestroyedMatchMmrRefresh{
+        .primaryId = kOwner, .matchGuid = "left", .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = kRankBase + 1'000, .validCompetitiveMatch = true, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase};
+    left.provisionalSaveSnapshot.emplace().ratingCapture = MatchRatingCapture{"session", 1};
+    core->PrepareEffects(std::move(left));
+    const auto tracked = TrackedRank(ServerRank(1190, 51, kRankBase + 4'000), 5'000);
+    EXPECT_TRUE(tracked.ratingSpans.empty());
+    EXPECT_FALSE(tracked.saveMatch);
+    const auto roster = core->Process({ProfileResult{{.primaryId = kOwner}, ServerRank(1190, 51, kRankBase + 3'000)}, AtMs(6'000)});
+    ASSERT_EQ(roster.ratingSpans.size(), 1u);
+    ASSERT_EQ(roster.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(roster.ratingSpans.front().front().confirmedWin, false);
+}
 
 TEST_F(SessionMmrLifecycleTest, UntimedServerRosterNeedsAnAdvancedScopedCount) {
     const auto loss = EndServerGame("loss", false, 1);

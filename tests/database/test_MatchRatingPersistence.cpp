@@ -9,6 +9,7 @@
 #include "database/repository/SessionRepository.hpp"
 #include "core/effects/EffectRouter.hpp"
 #include "TempDirectory.hpp"
+#include "../TestWait.hpp"
 
 namespace {
     using namespace std::chrono_literals;
@@ -243,6 +244,62 @@ TEST(MatchRatingPersistence, ClosingBeforeTheFirstRankReplyKeepsAnEstimateThatCa
     ASSERT_TRUE(MatchRepository::ApplyRatingSpan(db, fresh.ratingSpans.front()));
     EXPECT_TRUE(MatchRepository::LoadOpenRatingWork(db).empty());
     EXPECT_TRUE(Statement(db, "SELECT 1 FROM MatchRatingAttributions WHERE post_state=2 AND post_mmr=1189 AND coverage=1;").Step());
+}
+
+TEST(MatchRatingPersistence, StartupUsesTheTrackedCounterToCloseSixUnverifiedGamesWithoutANetworkRequest) {
+    const std::string id = "Epic|0123456789abcdef0123456789abcdef";
+    const auto owner = id + "|0";
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    const auto account = TrackedAccounts::FromPrimaryId(id);
+    ASSERT_TRUE(account);
+    ASSERT_EQ(db->RegisterTrackedAccount(TrackedAccounts::MakeRecord(*account, {}, {}, TrackedAccounts::DiscoverySource::Auto)),
+              TrackedAccountInsertResult::Inserted);
+    constexpr std::array ratings{1150, 1159, 1169, 1160, 1170, 1179, 1170};
+    for (int i = 1; i <= 6; ++i) {
+        auto match = Snapshot("restore-" + std::to_string(i));
+        match.myPrimaryId = owner;
+        match.roster.erase(kLocal);
+        match.roster[owner] = PlayerData{.primaryId = owner, .team = 0, .playlists = {{"2v2", ratings[i - 1]}}};
+        match.playlistId = 11;
+        match.winnerTeam = ratings[i] > ratings[i - 1] ? 0 : 1;
+        match.score[0] = match.winnerTeam == 0 ? 2 : 0;
+        match.endedAtUnixMs = kReceiptTime + i * 300'000;
+        match.ratingCapture->order = i;
+        match.localRating = MatchRatingAttribution{
+            .ratingKey = "2v2", .segment = "generation:" + std::to_string(i), .ordinal = 1, .coverage = RatingCoverage::Open, .pre = {RatingSideState::Estimated, ratings[i - 1]}, .post = {RatingSideState::Estimated, ratings[i]}};
+        if (i == 1) {
+            match.localRating->pre = {RatingSideState::Observed, ratings[0],
+                                      RatingEvidence{.source = "ServerA", .receivedAtMs = kReceiptTime, .count = 109, .scope = "11", .effectiveFromMs = kReceiptTime, .effectiveToMs = kReceiptTime}};
+        }
+        ASSERT_TRUE(db->SaveMatch(match, std::nullopt));
+    }
+    ASSERT_EQ(db->BackfillSessions({.preferredAccount = owner}), 1);
+    const auto sessions = db->ListSessions(owner, 0, 10);
+    ASSERT_EQ(sessions.size(), 1u);
+    EXPECT_FALSE(sessions.front().HasKnownMmrChange());
+    ASSERT_TRUE(db->SaveTrackedAccountRanks(id, {{"2v2", 1170, {}, 115, "OmniStats API"}}, kReceiptTime / 1000 + 1900));
+    auto state = std::make_shared<SessionState>(owner);
+    SessionCoreThread thread(state, db);
+    thread.Start();
+    EXPECT_TRUE(WaitForTestCondition([&] { return db->LoadOpenRatingWork().empty(); }));
+    thread.Stop();
+    db->StopAndDrain();
+    const auto updated = db->GetSession(sessions.front().id);
+    ASSERT_TRUE(updated.HasKnownMmrChange());
+    EXPECT_EQ(updated.NetMmrChange(), 20);
+    EXPECT_EQ(updated.totals.wins, 4);
+    EXPECT_EQ(updated.totals.losses, 2);
+    ASSERT_EQ(updated.ratingMembers.size(), 6u);
+    for (size_t i = 0; i < updated.ratingMembers.size(); ++i) {
+        const auto& facts = updated.ratingMembers[i].attribution;
+        ASSERT_TRUE(facts);
+        EXPECT_EQ(facts->pre.mmr, ratings[i]);
+        EXPECT_EQ(facts->post.mmr, ratings[i + 1]);
+        EXPECT_EQ(facts->post.state, i == 5 ? RatingSideState::Observed : RatingSideState::Estimated);
+    }
+    EXPECT_EQ(updated.ratingMembers.back().attribution->post.evidence->count, 115);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
 }
 
 TEST(MatchRepositoryRating, DelayedCounterKeepsEachLossOnItsOwnBoundary) {
