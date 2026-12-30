@@ -826,13 +826,7 @@ void RmlUiController::SetRootRml(const char* id, const std::string& rml) {
 void RmlUiController::SnapshotState() {
     m_snap.accountSignedIn = m_accountClient && m_accountClient->IsSignedIn();
     if (!m_state) return;
-    const bool displayOpen = m_state->ui.showMenu && m_settingsPage == SettingsPage::Display;
-    if (m_lastShowMenu && !displayOpen) m_onboarding.model.ShowFirstMatchSaved(false);
-    if (m_config.onboarding_checklist_pending && m_dbManager && m_dbManager->HasRecordedMatch()) {
-        Config::Update([](ConfigData& c) { c.onboarding_checklist_pending = false; });
-        m_config.onboarding_checklist_pending = false;
-        m_onboarding.model.ShowFirstMatchSaved(true);
-    }
+    m_onboarding.model.ShowFirstMatchSaved(m_config.onboarding_checklist_pending && m_dbManager && m_dbManager->HasRecordedMatch());
     if (m_state->liveMatch) {
         auto liveSnap = m_state->liveMatch->GetSnapshot();
         if (liveSnap && liveSnap->version != m_lastGameVersion) {
@@ -1146,6 +1140,9 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
 uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     uint64_t settingsHash = kFnvOffset;
     HashAppend(settingsHash, static_cast<uint64_t>(m_settingsPage));
+    HashAppend(settingsHash, static_cast<uint64_t>(Config::GetSaveState()));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_config.onboarding_checklist_pending));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_onboarding.model.FirstMatchSaved()));
     HashAppend(settingsHash, m_settingsSearch);
     HashAppend(settingsHash, static_cast<uint64_t>(m_config.motion_level));
     HashAppend(settingsHash, static_cast<uint64_t>(m_config.raised_cards));
@@ -1182,8 +1179,6 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
             HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastControllerButtonPressed.load())));
             HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->status->lastRawControllerButtonPressed.load())));
         }
-        if (m_settingsPage == SettingsPage::Display)
-            HashAppend(settingsHash, static_cast<uint64_t>(m_config.onboarding_checklist_pending));
         if (updateAvailable) {
             std::lock_guard lock(m_state->status->updateMutex);
             HashAppend(settingsHash, m_state->status->updateAvailableVersion);
@@ -1191,8 +1186,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
         if (controllerConnected) {
             HashAppend(settingsHash, m_state->ui.controllerDebugName);
         }
-        if (m_settingsPage == SettingsPage::Troubleshooting ||
-            (m_settingsPage == SettingsPage::Display && m_config.onboarding_checklist_pending)) {
+        if (m_settingsPage == SettingsPage::Troubleshooting || m_config.onboarding_checklist_pending) {
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiChecked.load(std::memory_order_relaxed)));
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiConnection.load(std::memory_order_relaxed)));
             if (m_settingsPage == SettingsPage::Troubleshooting)

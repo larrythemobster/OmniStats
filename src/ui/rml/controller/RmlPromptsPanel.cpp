@@ -32,6 +32,7 @@ void RmlUiController::OpenStatsApiFixIfNeeded() {
     if (!m_state || m_config.stats_api_startup_behavior == "never") return;
     auto& status = *m_state->status;
     bool hasPath;
+    bool automatic;
     {
         std::lock_guard lock(status.statsApiMutex);
         if (!status.statsApiChecked.load() || status.statsApiResult.status == StatsApiConfig::Status::Valid) return;
@@ -39,13 +40,16 @@ void RmlUiController::OpenStatsApiFixIfNeeded() {
             m_statsApiStartupPending = true;
             return;
         }
-        hasPath = status.statsApiResult.CanRepair();
-        if (m_config.stats_api_startup_behavior == "auto_fix") {
+        const auto& result = status.statsApiResult;
+        hasPath = result.CanRepair();
+        automatic = m_config.stats_api_startup_behavior == "auto_fix" && !OnboardingView::DifferentInstallationRunning(result) &&
+                    !(result.path.empty() && result.installations.size() > 1);
+        if (automatic) {
             if (status.statsApiAutoRepairAttempted) return;
             status.statsApiAutoRepairAttempted = true;
         }
     }
-    if (m_config.stats_api_startup_behavior == "auto_fix") {
+    if (automatic) {
         if (!hasPath || !CheckStatsApi(StatsApiAction::Automatic))
             ShowToast("Can't fix the Stats API. Check Settings > Troubleshooting.", Toast::Error);
         return;
@@ -142,8 +146,7 @@ void RmlUiController::RebuildPromptRoot() {
         if (m_statsApiPrompt == StatsApiPrompt::Asking)
             actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Not now", "ghost") + Button("statsapi-prompt-fix", "Set up live stats", "primary");
         else
-            actions = Button("statsapi-prompt-troubleshoot", "Troubleshooting", "ghost") + "<div class='grow'></div>" +
-                      Button("statsapi-prompt-close", "Close", "ghost") + Button("statsapi-prompt-fix", "Try again", "primary");
+            actions = "<div class='grow'></div>" + Button("statsapi-prompt-close", "Close", "ghost") + Button("statsapi-prompt-fix", "Try again", "primary");
         break;
     }
     case StatsApiPrompt::Repairing:
@@ -170,7 +173,12 @@ void RmlUiController::RebuildPromptRoot() {
                        "<div class='row prompt-head'><img class='brand-logo' src='res://images/Logo.png'/><div class='prompt-title grow'>" +
                        Escape(title) + "</div></div><div class='prompt-body'>" + Escape(body) + "</div>";
     if (m_statsApiPrompt == StatsApiPrompt::Asking || m_statsApiPrompt == StatsApiPrompt::Failed) {
-        html += "<div class='prompt-path mono'>" + Escape(StatsApiFileName(result.path)) + "</div>";
+        if (OnboardingView::DifferentInstallationRunning(result))
+            html += "<div class='setting-notice'>A different copy is running. This fix only changes the selected file.</div>";
+        html += "<div class='prompt-path mono'>Selected: " + Escape(OnboardingView::InstallationLabel(result.path, result.launcher)) + "</div>"
+                                                                                                                                       "<div id='prompt-full-path' class='label mono status-path'></div><div class='row wrap gap-sm'>" +
+                Button("statsapi-prompt-path", "Show full path", "ghost compact") +
+                Button("statsapi-prompt-troubleshoot", "Change installation", "ghost compact") + "</div>";
         html += ToggleControl("remember_stats_api_repair", "Allow automatic fixes at startup",
                               "Leave this off to ask before each repair.", false);
     }
@@ -402,8 +410,20 @@ void RmlUiController::CheckAccountLinkPrompt() {
     m_renderDirty = true;
 }
 
-bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Element*) {
-    if (action == "statsapi-prompt-fix") {
+bool RmlUiController::HandlePromptsAction(const std::string& action, Rml::Element* target) {
+    if (action == "statsapi-prompt-path") {
+        auto* path = Root("prompt-full-path");
+        if (!path || !m_state) return true;
+        const bool reveal = !path->HasChildNodes();
+        std::string text;
+        if (reveal) {
+            std::lock_guard lock(m_state->status->statsApiMutex);
+            text = m_state->status->statsApiResult.path;
+        }
+        SetElementRml(path, Escape(text));
+        SetElementText(target, reveal ? "Hide path" : "Show full path");
+        return true;
+    } else if (action == "statsapi-prompt-fix") {
         if (CheckStatsApi(StatsApiAction::Setup, false)) SetStatsApiPrompt(StatsApiPrompt::Repairing);
         return true;
     } else if (action == "statsapi-prompt-close") {

@@ -1,16 +1,21 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../database/TempDirectory.hpp"
 #include "core/session/SessionCore.hpp"
 
-TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
+TEST_F(RmlUiControllerStateTest, FirstRunSkipOpensChecklistWithCurrentShortcutAndMissingFileHelp) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) {
         c.onboarding_completed = false;
         c.onboarding_layout_chosen = false;
+        c.key_menu = VK_F11;
+        c.key_menu_global = -1;
     });
 
     auto state = std::make_shared<UiState>();
+    state->status->statsApiChecked = true;
+    state->status->statsApiResult.status = StatsApiConfig::Status::NotFound;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
     controller.Update(Config::Read(), false);
@@ -18,15 +23,28 @@ TEST_F(RmlUiControllerStateTest, FirstRunWizardShowsUntilFinished) {
     EXPECT_TRUE(controller.WantsAttention());
     EXPECT_TRUE(controller.WantsInteraction());
 
-    Rml::ElementList buttons;
-    OnboardingDocument(controller)->QuerySelectorAll(buttons, "[data-action='onboarding-finish']");
-    ASSERT_FALSE(buttons.empty());
-    Click(controller, buttons.front());
+    auto* skip = OnboardingDocument(controller)->QuerySelector("[data-action='onboarding-skip']");
+    ASSERT_NE(skip, nullptr);
+    Click(controller, skip);
 
     EXPECT_TRUE(Config::Read().onboarding_completed);
+    EXPECT_TRUE(Config::Read().onboarding_skipped);
     EXPECT_TRUE(Config::Read().onboarding_checklist_pending);
     EXPECT_FALSE(Config::Read().onboarding_layout_chosen);
-    EXPECT_FALSE(controller.WantsAttention());
+    EXPECT_FALSE(controller.IsOnboardingVisible());
+    EXPECT_TRUE(controller.WantsAttention());
+    auto* checklist = SettingsRoot(controller)->QuerySelector(".first-match-checklist");
+    ASSERT_NE(checklist, nullptr);
+    const auto help = checklist->GetInnerRML();
+    EXPECT_NE(help.find("Setup skipped"), std::string::npos);
+    EXPECT_NE(help.find("F11"), std::string::npos);
+    EXPECT_NE(help.find("system tray"), std::string::npos);
+    EXPECT_NE(help.find("file not found"), std::string::npos);
+    EXPECT_NE(checklist->QuerySelector("[data-action='statsapi-browse']"), nullptr);
+    state->status->statsApiConnection = StatsApiConfig::Connection::Receiving;
+    controller.Update(Config::Read(), false);
+    EXPECT_NE(SettingsRoot(controller)->GetInnerRML().find("Finish this match"), std::string::npos);
+    EXPECT_EQ(SettingsRoot(controller)->QuerySelector(".first-match-checklist [data-action='statsapi-browse']"), nullptr);
 }
 
 TEST_F(RmlUiControllerStateTest, FirstMatchChecklistLinksToRepairAndCardLayouts) {
@@ -68,13 +86,14 @@ TEST_F(RmlUiControllerStateTest, FirstMatchChecklistLinksToRepairAndCardLayouts)
     EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_layout_chosen));
 }
 
-TEST_F(RmlUiControllerStateTest, FirstMatchChecklistTracksLiveDataAndOnlyRetiresOnASavedResult) {
+TEST_F(RmlUiControllerStateTest, FirstMatchChecklistPersistsAcrossPagesUntilConfirmedDetailIsShown) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
     Config::Update([](ConfigData& c) {
         c.onboarding_checklist_pending = true;
         c.onboarding_layout_chosen = true;
         c.onboarding_connection_verified = false;
+        c.last_primary_id = "Steam|local";
         c.account_refresh_token.clear();
         c.optin_summaries = false;
     },
@@ -101,7 +120,7 @@ TEST_F(RmlUiControllerStateTest, FirstMatchChecklistTracksLiveDataAndOnlyRetires
     };
     expectProgress(Connection::Disconnected, "3 of 5 complete", "Start Rocket League");
     expectProgress(Connection::WaitingForData, "3 of 5 complete", "first game event");
-    expectProgress(Connection::Receiving, "4 of 5 complete", "Receiving Rocket League data");
+    expectProgress(Connection::Receiving, "4 of 5 complete", "Finish this match");
 
     MatchSaveSnapshot match;
     match.arenaName = "DFH Stadium";
@@ -114,16 +133,159 @@ TEST_F(RmlUiControllerStateTest, FirstMatchChecklistTracksLiveDataAndOnlyRetires
     match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0};
     match.resultPending = true;
     db->SaveMatch(match);
-    expectProgress(Connection::Receiving, "4 of 5 complete", "Finish a match");
+    expectProgress(Connection::Receiving, "4 of 5 complete", "Finish this match");
+    auto* troubleshooting = root->QuerySelector(".settings-support [data-page='10']");
+    ASSERT_NE(troubleshooting, nullptr);
+    Click(controller, troubleshooting);
+    EXPECT_NE(root->GetInnerRML().find("Receiving game data"), std::string::npos);
+    EXPECT_EQ(root->QuerySelector("[data-action='onboarding-first-result']"), nullptr);
     match.resultPending = false;
-    db->SaveMatch(match);
+    ASSERT_TRUE(db->SaveMatch(match));
     controller.Update(Config::Read(), false);
-    EXPECT_EQ(root->QuerySelector(".first-match-checklist"), nullptr);
     EXPECT_NE(root->GetInnerRML().find("First match saved"), std::string::npos);
+    EXPECT_TRUE(Config::ReadFlag(&ConfigData::onboarding_checklist_pending));
+    auto* display = root->QuerySelector(".settings-nav [data-page='0']");
+    ASSERT_NE(display, nullptr);
+    Click(controller, display);
+    EXPECT_EQ(root->QuerySelector(".first-match-checklist"), nullptr);
+    EXPECT_NE(root->QuerySelector("[data-action='onboarding-first-result']"), nullptr);
+    controller.Shutdown();
+    match.matchGuid = "later-game";
+    ASSERT_TRUE(db->SaveMatch(match));
+    RmlUiController reopened(state, db);
+    ASSERT_TRUE(reopened.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* open = SettingsRoot(reopened)->QuerySelector("[data-action='onboarding-first-result']");
+    ASSERT_NE(open, nullptr);
+    Click(reopened, open);
+    ASSERT_TRUE(IsHistoryVisible(reopened));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        reopened.Update(Config::Read(), false);
+        return HistoryModel(reopened).Detail() != nullptr;
+    }));
+    EXPECT_EQ(HistoryModel(reopened).Detail()->matchGuid, "local-game");
     EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_checklist_pending));
-    state->ui.showMenu = false;
+    reopened.Update(Config::Read(), false);
+    EXPECT_EQ(SettingsRoot(reopened)->QuerySelector("[data-action='onboarding-first-result']"), nullptr);
+}
+
+TEST_F(RmlUiControllerStateTest, FirstMatchDismissalLeavesTheSavedGameInHistory) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.last_primary_id = "Steam|local";
+        c.onboarding_checklist_pending = true;
+    },
+                   false);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    MatchSaveSnapshot match;
+    match.matchGuid = "saved-game";
+    match.arenaName = "DFH Stadium";
+    match.playlistId = 11;
+    match.myTeam = 0;
+    match.winnerTeam = 0;
+    match.validResult = true;
+    match.myPrimaryId = "Steam|local";
+    match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0};
+    ASSERT_TRUE(db->SaveMatch(match));
+    ASSERT_GT(db->FirstRecordedMatchId(), 0);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* dismiss = SettingsRoot(controller)->QuerySelector("[data-action='onboarding-dismiss-result']");
+    ASSERT_NE(dismiss, nullptr);
+    Click(controller, dismiss);
     controller.Update(Config::Read(), false);
-    EXPECT_FALSE(controller.WantsAttention());
+    EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_checklist_pending));
+    EXPECT_FALSE(IsHistoryVisible(controller));
+    EXPECT_EQ(SettingsRoot(controller)->QuerySelector("[data-action='onboarding-first-result']"), nullptr);
+    controller.OpenHistory();
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(Config::Read(), false);
+        return HistoryModel(controller).TotalCount() == 1;
+    }));
+}
+
+TEST_F(RmlUiControllerStateTest, SettingsShowsSessionOnlyChangesAndRetriesAfterWriteFailure) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    TempDirectory dir;
+    struct RestoreDirectory {
+        std::string previous = Storage::GetDataDirectory();
+        ~RestoreDirectory() {
+            if (Config::GetSaveState() == Config::SaveState::Blocked) Config::Load();
+            Storage::SetDataDirectoryOverride(previous);
+        }
+    } restore;
+    Storage::SetDataDirectoryOverride(dir.path.string() + "\\");
+    Config::Update([](ConfigData& c) {
+        c.optin_summaries = true;
+        c.optin_prompt_shown = true;
+    });
+    ASSERT_TRUE(Config::Save());
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* root = SettingsRoot(controller);
+    const auto status = [&] {
+        controller.Update(Config::Read(), false);
+        auto* label = root->GetElementById("settings-save-status");
+        return label ? label->GetInnerRML() : std::string{};
+    };
+    const auto path = dir.path / "config.json";
+    {
+        std::ifstream locked(path);
+        ASSERT_TRUE(locked);
+        Config::Update([](ConfigData& c) { c.optin_summaries = false; });
+        EXPECT_FALSE(Config::Save());
+        EXPECT_NE(status().find("Only changed for this session"), std::string::npos);
+    }
+    auto* retry = root->QuerySelector("[data-action='retry-settings-save']");
+    ASSERT_NE(retry, nullptr);
+    Click(controller, retry);
+    EXPECT_NE(status().find("Saving"), std::string::npos);
+    ASSERT_TRUE(Config::Save());
+    EXPECT_NE(status().find("Saved"), std::string::npos);
+    EXPECT_EQ(root->QuerySelector("[data-action='retry-settings-save']"), nullptr);
+    HANDLE locked = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(locked, INVALID_HANDLE_VALUE);
+    Config::Load();
+    CloseHandle(locked);
+    EXPECT_NE(status().find("Settings file unavailable"), std::string::npos);
+    EXPECT_EQ(root->QuerySelector("[data-action='retry-settings-save']"), nullptr);
+    Config::Load();
+    EXPECT_FALSE(Config::Read().optin_summaries);
+}
+
+TEST_F(RmlUiControllerStateTest, SettingsRanksExplainsAndEnablesHiddenPlaylistsAtThePicker) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) { c.show_extra_playlists = false; }, false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    auto* root = SettingsRoot(controller);
+    auto* ranks = root->QuerySelector(".settings-nav [data-page='8']");
+    ASSERT_NE(ranks, nullptr);
+    Click(controller, ranks);
+    auto* picker = root->QuerySelector("[data-setting='mmr_category']");
+    ASSERT_NE(picker, nullptr);
+    auto* section = picker->Closest(".setting-section");
+    ASSERT_NE(section, nullptr);
+    EXPECT_NE(section->GetInnerRML().find("Want Hoops or Rumble?"), std::string::npos);
+    auto* extras = section->QuerySelector("[data-setting='show_extra_playlists']");
+    ASSERT_NE(extras, nullptr);
+    extras->Click();
+    controller.Update(Config::Read(), true);
+    auto* updated = dynamic_cast<Rml::ElementFormControlSelect*>(root->QuerySelector("[data-setting='mmr_category']"));
+    ASSERT_NE(updated, nullptr);
+    bool hoops = false;
+    for (int i = 0; i < updated->GetNumOptions(); ++i)
+        hoops |= updated->GetOption(i)->GetInnerRML().find("Hoops") != std::string::npos;
+    EXPECT_TRUE(hoops);
 }
 
 TEST_F(RmlUiControllerStateTest, FirstRunRequiresConsentBeforeSetupCanFinish) {
@@ -148,6 +310,12 @@ TEST_F(RmlUiControllerStateTest, FirstRunRequiresConsentBeforeSetupCanFinish) {
     OnboardingDocument(controller)->QuerySelectorAll(finishButtons, "[data-action='onboarding-finish']");
     ASSERT_FALSE(finishButtons.empty());
     Click(controller, finishButtons.front());
+    auto* skip = OnboardingDocument(controller)->QuerySelector("[data-action='onboarding-skip']");
+    auto* next = OnboardingDocument(controller)->QuerySelector("[data-action='onboarding-next']");
+    ASSERT_TRUE(skip && next);
+    Click(controller, skip);
+    Click(controller, next);
+    EXPECT_EQ(OnboardingModel(controller).Step(), 0);
     EXPECT_FALSE(Config::Read().onboarding_completed);
     EXPECT_TRUE(controller.IsOnboardingVisible());
 
@@ -505,6 +673,7 @@ TEST_F(RmlUiControllerStateTest, OnboardingWizard_StepsTransitionAndSkip) {
     ASSERT_FALSE(finishButtons.empty());
     Click(controller, finishButtons.front());
     EXPECT_TRUE(Config::Read().onboarding_completed);
+    EXPECT_FALSE(Config::Read().onboarding_skipped);
     EXPECT_FALSE(controller.WantsAttention());
     OmniNet::SetTransportForTesting({});
 }

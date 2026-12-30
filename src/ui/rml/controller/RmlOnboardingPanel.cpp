@@ -27,17 +27,25 @@ void RmlUiController::ShowOnboarding() {
     m_renderDirty = true;
 }
 
-void RmlUiController::FinishOnboarding() {
-    if (!Config::HasCurrentConsent(Config::Read())) return;
-    if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::OnboardingCompleted);
-    const bool recorded = m_dbManager && m_dbManager->HasRecordedMatch();
-    Config::Update([recorded](ConfigData& c) {
-        if (!c.onboarding_completed) c.onboarding_checklist_pending = !recorded;
+void RmlUiController::FinishOnboarding(bool skipped) {
+    if (!m_onboarding.IsVisible() || !Config::HasCurrentConsent(Config::Read())) return;
+    if (!skipped && m_onboarding.model.Step() != OnboardingView::StepCount() - 1) return;
+    if (m_telemetry)
+        m_telemetry->RecordMilestone(skipped ? TelemetryManager::Milestone::OnboardingSkipped : TelemetryManager::Milestone::OnboardingCompleted);
+    Config::Update([skipped](ConfigData& c) {
+        c.onboarding_checklist_pending = true;
+        c.onboarding_skipped = skipped;
         c.onboarding_completed = true;
         c.account_link_prompt_shown = true;
     });
     m_config = Config::Read();
+    m_onboarding.model.ShowFirstMatchSaved(m_dbManager && m_dbManager->HasRecordedMatch());
     m_onboarding.Dismiss();
+    if (skipped) {
+        m_settingsPage = SettingsPage::Display;
+        m_settingsSearch.clear();
+        OpenSettings();
+    }
     RebuildVisibleUi(true);
 }
 
@@ -72,7 +80,38 @@ void RmlUiController::RefreshOnboarding() {
 }
 
 bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Element* target) {
-    if (action == "onboarding-next") {
+    if (!Config::HasCurrentConsent(m_config) && action != "onboarding-accept-terms" && action != "onboarding-exit" && action != "open-legal-link")
+        return true;
+    if (action == "onboarding-first-result") {
+        if (m_onboarding.model.FirstMatchSaved() && !m_historyDeleteInProgress && m_dbManager)
+            ShowHistory(m_dbManager->FirstRecordedMatchId());
+    } else if (action == "onboarding-dismiss-result") {
+        if (!m_onboarding.model.FirstMatchSaved()) return true;
+        Config::Update([](ConfigData& c) { c.onboarding_checklist_pending = false; });
+        m_config.onboarding_checklist_pending = false;
+        m_onboarding.model.ShowFirstMatchSaved(false);
+        RebuildSettings();
+    } else if (action == "onboarding-toggle-path") {
+        m_onboarding.model.ToggleStatsPath();
+        RefreshOnboarding();
+    } else if (action == "onboarding-choose-installation") {
+        if (!m_state) return true;
+        const auto index = target->GetAttribute<int>("data-index", -1);
+        std::string path;
+        {
+            std::lock_guard lock(m_state->status->statsApiMutex);
+            const auto& result = m_state->status->statsApiResult;
+            if (result.repair == StatsApiConfig::RepairState::InProgress || index < 0 || static_cast<size_t>(index) >= result.installations.size())
+                return true;
+            path = result.installations[index].path;
+        }
+        m_statsApiPathError.clear();
+        Config::Update([&](ConfigData& c) { c.rocket_league_stats_api_config_path = path; });
+        m_config = Config::Read();
+        CheckStatsApi(StatsApiAction::Check, false);
+        if (m_onboarding.IsVisible()) RefreshOnboarding();
+        if (m_state->ui.showMenu) RebuildSettings();
+    } else if (action == "onboarding-next") {
         if (m_onboarding.model.Step() == OnboardingView::kLayoutStep && !m_config.onboarding_layout_chosen) {
             Config::Update([](ConfigData& c) { c.onboarding_layout_chosen = true; });
             m_config.onboarding_layout_chosen = true;
@@ -84,8 +123,8 @@ bool RmlUiController::HandleOnboardingAction(const std::string& action, Rml::Ele
         m_onboarding.model.SetStep(m_onboarding.model.Step() - 1);
         m_wizardDirection = -1;
         RefreshOnboarding();
-    } else if (action == "onboarding-finish") {
-        FinishOnboarding();
+    } else if (action == "onboarding-finish" || action == "onboarding-skip") {
+        FinishOnboarding(action == "onboarding-skip");
     } else if (action == "onboarding-accept-terms") {
         const std::string acceptedAt = std::to_string(std::time(nullptr));
         Config::Update([&acceptedAt](ConfigData& c) {

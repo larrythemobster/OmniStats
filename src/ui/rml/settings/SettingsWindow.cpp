@@ -256,13 +256,40 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
 
     std::ostringstream out;
     const bool preview = m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty();
+    const auto saveState = Config::GetSaveState();
+    const bool firstResult = m_config.onboarding_checklist_pending && m_onboarding.model.FirstMatchSaved();
     out << "<div class='settings-window' style='left:" << settingsLeftDp << "dp;top:" << settingsTopDp << "dp'>"
         << "<div class='settings-header row' data-action='settings-drag'>"
         << "<div class='settings-identity row'><img class='brand-logo' src='res://images/Logo.png'/><div class='brand-title'>Settings</div></div>"
         << "<div class='grow'><div class='settings-page-title'>" << Escape(SettingsPageName(m_settingsPage)) << "</div>"
-        << "<div class='label'>" << (preview ? "Color preview. Apply to keep it. Other changes save automatically." : m_settingsPage == SettingsPage::Appearance ? "Preview colors before saving. Sizes save automatically."
-                                                                                                                                                                 : "Changes save automatically.")
-        << "</div></div>";
+        << "<div class='label' id='settings-save-status' data-save-state='" << static_cast<int>(saveState) << "'>";
+    switch (saveState) {
+    case Config::SaveState::Saving:
+        out << "Saving...";
+        break;
+    case Config::SaveState::Saved:
+        out << "Saved";
+        break;
+    case Config::SaveState::Failed:
+        out << "<span class='loss'>Only changed for this session.</span>";
+        break;
+    case Config::SaveState::Blocked:
+        out << "<span class='loss'>Settings file unavailable. Restart to retry.</span>";
+        break;
+    }
+    if (preview) out << " · Apply to keep preview colors.";
+    if (m_state) {
+        using Connection = StatsApiConfig::Connection;
+        const auto connection = m_state->status->statsApiConnection.load(std::memory_order_relaxed);
+        if (connection == Connection::Receiving)
+            out << (m_config.onboarding_checklist_pending && !firstResult ? " · Receiving game data. Finish this match." : " · Receiving game data");
+        else if (connection == Connection::WaitingForData)
+            out << " · Connected. Waiting for game data.";
+        else
+            out << " · Waiting for Rocket League";
+    }
+    out << "</div></div>";
+    if (saveState == Config::SaveState::Failed) out << Button("retry-settings-save", "Retry", "primary compact");
     if (m_state && m_state->status->updateAvailable.load()) {
         std::string ver;
         {
@@ -275,6 +302,16 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
                             : failed    ? (ver.empty() ? "Retry update" : "Retry update v" + ver)
                                         : (ver.empty() ? "Update available" : "Update to v" + ver);
         out << Button("update-app", label, "primary");
+    }
+    out << "</div><div id='first-match-result'>";
+    if (firstResult) {
+        out << "<div class='row wrap gap-sm' style='padding:6dp 12dp'>"
+            << "<div class='grow'><div class='setting-name'>First match saved</div>";
+        if (m_config.onboarding_skipped)
+            out << "<div class='setting-help'>Setup skipped. " << Escape(OnboardingView::SettingsHint(m_config)) << "</div>";
+        out << "</div>"
+            << Button("onboarding-first-result", m_dbManager && m_dbManager->FirstRecordedMatchId() > 0 ? "Open result" : "View history", "primary")
+            << Button("onboarding-dismiss-result", "Dismiss", "ghost") << "</div>";
     }
     out << "</div><div class='settings-body'><div class='settings-sidebar'>"
         << "<div class='settings-search-row'><input class='text settings-search' type='text' data-setting='settings_search' placeholder='Find a setting   Ctrl+F' value='"

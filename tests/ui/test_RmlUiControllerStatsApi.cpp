@@ -32,6 +32,7 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
         state->status->statsApiResult.rlRunning = true;
     }
     state->status->statsApiChecked.store(true);
+    state->status->statsApiLastEventUnix = 1735689600;
 
     controller.Update(config);
     controller.Render();
@@ -42,6 +43,12 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
     EXPECT_EQ(rendered.find("PrivatePlayer"), std::string::npos);
     EXPECT_EQ(rendered.find("Port does not match OmniStats."), std::string::npos);
     ASSERT_NE(SettingsRoot(controller)->QuerySelector("[data-action='statsapi-fix']"), nullptr);
+    EXPECT_NE(rendered.find("2025-01-01 00:00 UTC"), std::string::npos);
+    EXPECT_NE(rendered.find("Change installation"), std::string::npos);
+    auto* expand = SettingsRoot(controller)->QuerySelector("[data-action='settings-group:statsapi']");
+    ASSERT_NE(expand, nullptr);
+    Click(controller, expand);
+    EXPECT_NE(SettingsRoot(controller)->GetInnerRML().find("PrivatePlayer"), std::string::npos);
 
     {
         std::lock_guard lock(state->status->statsApiMutex);
@@ -54,6 +61,106 @@ TEST_F(RmlUiControllerStateTest, StatsApiBackgroundStateParticipatesInUiInvalida
         ASSERT_NE(control, nullptr);
         EXPECT_TRUE(control->HasAttribute("disabled")) << selector;
     }
+}
+
+TEST_F(RmlUiControllerStateTest, StatsApiWizardOffersBothInstallationsWithoutExposingPathsOrRepairingOnSelection) {
+    WarpDevice warp;
+    if (!warp.Create(680, 540)) GTEST_SKIP() << "WARP not available.";
+    TempDirectory dir;
+    const auto epic = dir.path / "TAStatsAPI.ini";
+    const std::string disabled = "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=0\nPort=49123\n";
+    ASSERT_TRUE(std::ofstream(epic, std::ios::binary) << disabled);
+    Config::Update([](ConfigData& c) {
+        c.onboarding_completed = false;
+        c.rocket_league_stats_api_config_path.clear();
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    auto& result = state->status->statsApiResult;
+    state->status->statsApiChecked = true;
+    result.installations = {{"Steam", "D:/PrivateLibrary/SteamApps/common/rocketleague/TAGame/Config/DefaultStatsAPI.ini"},
+                            {"Epic Games", epic.string()}};
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 680, 540, 1.f));
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    auto* doc = OnboardingDocument(controller);
+    auto* choices = doc->GetElementById("onboarding-installations");
+    ASSERT_NE(choices, nullptr);
+    const auto collapsed = choices->GetInnerRML();
+    EXPECT_NE(collapsed.find("Steam"), std::string::npos);
+    EXPECT_NE(collapsed.find("D:"), std::string::npos);
+    EXPECT_NE(collapsed.find("Epic Games"), std::string::npos);
+    EXPECT_EQ(collapsed.find("PrivateLibrary"), std::string::npos);
+    auto* reveal = doc->QuerySelector("[data-action='onboarding-toggle-path']");
+    ASSERT_NE(reveal, nullptr);
+    Click(controller, reveal);
+    EXPECT_NE(choices->GetInnerRML().find("PrivateLibrary"), std::string::npos);
+    auto* useEpic = choices->QuerySelector("[data-index='1']");
+    ASSERT_NE(useEpic, nullptr);
+    Click(controller, useEpic);
+    EXPECT_EQ(Config::Read().rocket_league_stats_api_config_path, epic.string());
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(Config::Read(), false);
+        return state->status->statsApiChecked.load() && result.path == epic.string();
+    }));
+    controller.Render();
+    auto* fix = doc->QuerySelector("[data-action='onboarding-statsapi-fix']");
+    ASSERT_NE(fix, nullptr);
+    EXPECT_TRUE(fix->IsVisible(true));
+    std::ifstream file(epic, std::ios::binary);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), disabled);
+}
+
+TEST_F(RmlUiControllerStateTest, StatsApiWizardCanChangeAValidInstallation) {
+    WarpDevice warp;
+    if (!warp.Create(680, 540)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) { c.onboarding_completed = false; }, false);
+    auto state = std::make_shared<UiState>();
+    state->status->statsApiChecked = true;
+    auto& result = state->status->statsApiResult;
+    result.status = StatsApiConfig::Status::Valid;
+    result.path = "E:/PrivateLibrary/TAGame/Config/TAStatsAPI.ini";
+    result.launcher = "Epic Games";
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 680, 540, 1.f));
+    controller.Update(Config::Read(), false);
+    controller.Render();
+    auto* doc = OnboardingDocument(controller);
+    auto* browse = doc->QuerySelector("[data-action='onboarding-statsapi-browse']");
+    ASSERT_NE(browse, nullptr);
+    EXPECT_TRUE(browse->IsVisible(true));
+    EXPECT_NE(browse->GetInnerRML().find("Change installation"), std::string::npos);
+    auto* label = doc->GetElementById("onboarding-selected-installation");
+    ASSERT_NE(label, nullptr);
+    EXPECT_NE(label->GetInnerRML().find("Epic Games"), std::string::npos);
+    EXPECT_NE(label->GetInnerRML().find("E:"), std::string::npos);
+    EXPECT_NE(label->GetInnerRML().find("TAStatsAPI.ini"), std::string::npos);
+    EXPECT_EQ(label->GetInnerRML().find("PrivateLibrary"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, StatsApiAutoRepairAsksWhenAnotherInstallationIsRunning) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) { c.stats_api_startup_behavior = "auto_fix"; }, false);
+    auto state = std::make_shared<UiState>();
+    state->status->statsApiChecked = true;
+    auto& result = state->status->statsApiResult;
+    result.status = StatsApiConfig::Status::WrongPort;
+    result.path = "D:/PrivateLibrary/SteamApps/common/rocketleague/TAGame/Config/DefaultStatsAPI.ini";
+    result.runningPath = "E:/Epic Games/rocketleague/TAGame/Config/DefaultStatsAPI.ini";
+    result.rlRunning = true;
+    result.expectedPort = 49123;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.f));
+    EXPECT_FALSE(StatsApiRepairRunning(controller));
+    auto* prompt = PromptRoot(controller);
+    ASSERT_NE(prompt->QuerySelector("[data-action='statsapi-prompt-troubleshoot']"), nullptr);
+    const auto rendered = prompt->GetInnerRML();
+    EXPECT_NE(rendered.find("different copy is running"), std::string::npos);
+    EXPECT_NE(rendered.find("Steam"), std::string::npos);
+    EXPECT_NE(rendered.find("D:"), std::string::npos);
+    EXPECT_EQ(rendered.find("PrivateLibrary"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, ManualStatsApiPathAcceptsOnlyStatsApiIniFiles) {
@@ -95,6 +202,31 @@ TEST_F(RmlUiControllerStateTest, LatestStatsApiCheckWinsWhileThePreviousDiscover
     }));
     EXPECT_EQ(state->status->statsApiResult.status, StatsApiConfig::Status::Valid);
     EXPECT_EQ(state->status->statsApiResult.expectedPort, 49123);
+}
+
+TEST_F(RmlUiControllerStateTest, InterruptedRepairRechecksTheSelectedInstallationAfterRecovery) {
+    TempDirectory dir;
+    const auto ini = dir.path / "TAStatsAPI.ini";
+    ASSERT_TRUE(std::ofstream(ini) << "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=30\nPort=49123\n");
+    auto config = Config::Read();
+    config.rocket_league_stats_api_config_path = ini.string();
+    config.port = 49123;
+    auto state = std::make_shared<UiState>();
+    state->status->statsApiChecked = true;
+    state->status->statsApiResult.repair = StatsApiConfig::RepairState::InProgress;
+    state->status->statsApiResult.path = "stale-installation";
+    RmlUiController controller(state, nullptr);
+    controller.Update(config, true);
+    controller.RecheckInterruptedSetup();
+    EXPECT_FALSE(state->status->statsApiChecked.load());
+    EXPECT_TRUE(state->status->statsApiResult.path.empty());
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(config, false);
+        return state->status->statsApiChecked.load();
+    }));
+    EXPECT_EQ(state->status->statsApiResult.path, ini.string());
+    EXPECT_EQ(state->status->statsApiResult.status, StatsApiConfig::Status::Valid);
+    EXPECT_EQ(state->status->statsApiResult.repair, StatsApiConfig::RepairState::Idle);
 }
 
 TEST_F(RmlUiControllerStateTest, StatsApiRepairRunsOffRenderThreadAndPublishesResult) {
@@ -163,6 +295,14 @@ TEST_F(RmlUiControllerStateTest, StartupStatsApiPromptAsksBeforeRepairingAndRepo
     EXPECT_FALSE(state->ui.showMenu);
     EXPECT_TRUE(controller.WantsAttention());
 
+    auto* path = PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-path']");
+    ASSERT_NE(path, nullptr);
+    ASSERT_NE(PromptRoot(controller)->QuerySelector("[data-action='statsapi-prompt-troubleshoot']"), nullptr);
+    EXPECT_EQ(PromptRoot(controller)->GetInnerRML().find("OmniStatsStartupPromptTest"), std::string::npos);
+    Click(controller, path);
+    EXPECT_NE(PromptRoot(controller)->GetInnerRML().find("OmniStatsStartupPromptTest"), std::string::npos);
+    Click(controller, path);
+    EXPECT_EQ(PromptRoot(controller)->GetInnerRML().find("OmniStatsStartupPromptTest"), std::string::npos);
     auto* remember = PromptRoot(controller)->QuerySelector("[data-setting='remember_stats_api_repair']");
     ASSERT_NE(remember, nullptr);
     EXPECT_FALSE(remember->HasAttribute("checked"));

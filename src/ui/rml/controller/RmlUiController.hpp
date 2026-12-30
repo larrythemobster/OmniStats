@@ -430,7 +430,7 @@ class RmlUiController final : public Rml::EventListener {
     void OpenHistoryDetail(int64_t matchId, const std::string& matchGuid = "");
     void ExportRecapPng();
     void ShowOnboarding();
-    void FinishOnboarding();
+    void FinishOnboarding(bool skipped);
     void RefreshOnboarding();
     void CheckAccountLinkPrompt();
     bool HandleViewAction(const std::string& action, Rml::Element* target);

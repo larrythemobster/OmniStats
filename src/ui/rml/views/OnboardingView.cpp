@@ -233,9 +233,7 @@ void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::Che
     std::string shortcuts;
     if (!config.second_monitor_mode && config.key_overlay > 0)
         shortcuts = "Hold " + GetKeyDisplayName(config.key_overlay) + " in a match to see the overlay. ";
-    shortcuts += "Open Settings from the system tray";
-    if (config.key_menu > 0) shortcuts += " or press " + GetKeyDisplayName(config.key_menu);
-    shortcuts += " to check your progress before your first match.";
+    shortcuts += SettingsHint(config);
     Set(m_shortcuts, std::move(shortcuts), "shortcuts");
 
     Set(m_consentRequired, !Config::HasCurrentConsent(config), "consent_required");

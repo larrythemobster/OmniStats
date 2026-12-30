@@ -12,7 +12,7 @@
                     <div class="brand-title">OmniStats <span class="dim">Setup</span></div>
                     <div class="label" data-if="!consent_required">Step {{step + 1}} of {{total_steps}} · {{step_title}}</div>
                 </div>
-                <button class="ghost" data-if="!consent_required && step < total_steps - 1" data-action="onboarding-finish">Skip setup</button>
+                <button class="ghost" data-if="!consent_required && step < total_steps - 1" data-action="onboarding-skip">Skip setup</button>
             </div>
 
             <div class="wizard-main" data-if="consent_required">
@@ -175,7 +175,7 @@
             </div>
 
             <div class="view-body" data-if="step == total_steps - 1">
-                <div class="wizard-lead">Leave Auto-detect on to match your first result to your Rocket League account.</div>
+                <div class="wizard-lead">Finish a match to save your result in History on this PC. Leave Auto-detect on to match it to your Rocket League account.</div>
                 <div id="onboarding-identity"></div>
                 <div class="setting-help">{{identity_hint}}</div>
                 <div class="setting-notice">{{shortcuts}}</div>
