@@ -82,13 +82,15 @@ namespace {
         R"(<mmrgraphlines class='graph-baseline' dashed='1'></mmrgraphlines><span class='graph-first'>{{mmr_graph.first_label}}</span></div>)"
         R"(<div class='row graph-reading' data-if="mmr_graph.last_label != ''">)"
         R"(<span class='mono'>&#x2192;</span><span class='graph-last'>{{mmr_graph.last_label}}</span></div>)"
+        R"(<span class='graph-change mono' data-if="mmr_graph.latest_delta != ''">{{mmr_graph.latest_delta}}</span>)"
         R"(<div class='row graph-reading muted' data-if="mmr_graph.neutral_label != ''">)"
         R"(<span class='graph-point neutral'></span><span class='graph-neutral-label'>{{mmr_graph.neutral_label}}</span></div>)"
         R"(<span class='label graph-interaction' data-if="mmr_graph.last_label != ''">Hover a point for details</span>)";
 
     constexpr auto kGraphWrapRml =
         R"(<div data-if='!mmr_graph.has_points' data-class-graph-empty='!mmr_graph.has_points' data-style-height='mmr_graph.height'>)"
-        R"(<div class='muted'>{{mmr_graph.empty_text}}</div><div class='label'>{{mmr_graph.empty_hint}}</div></div>)"
+        R"(<div class='muted'>{{mmr_graph.empty_text}}</div><div class='label' data-if="mmr_graph.alternate_category == ''">{{mmr_graph.empty_hint}}</div>)"
+        R"(<button class='ghost compact' data-if="mmr_graph.alternate_category != ''" data-action='graph-other-playlist'>{{mmr_graph.empty_hint}}</button></div>)"
         R"(<div data-if='mmr_graph.has_points' data-class-graph-wrap='mmr_graph.has_points' data-class-numbered='mmr_graph.ticks.size > 0' data-style-height='mmr_graph.height'>)";
 
     constexpr auto kGraphPlotRml =
@@ -137,11 +139,24 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
     view.height = std::to_string(static_cast<int>(std::lround(height))) + "dp";
     if (window.count == 0) {
         if (input.lifetime) {
-            view.empty_text = "No lifetime MMR history in database yet.";
-            view.empty_hint = "Play matches to populate database records!";
+            view.empty_text = "No saved MMR for " + view.category_label + " yet.";
+            view.empty_hint = "Recorded ratings for this playlist will appear here.";
         } else {
             view.empty_text = "No MMR data for " + view.category_label + " this session.";
-            view.empty_hint = "Play a match to start plotting!";
+            view.empty_hint = "Play a match in this playlist to start your graph.";
+            if (const auto* account = input.projection->SelectAccount(snap.graphAccount)) {
+                size_t mostGames = 0;
+                for (const auto& [playlist, other] : account->playlists) {
+                    const auto* mode = PlaylistMetadata::FindRatingMode(playlist);
+                    if (!mode || mode->category == MmrCategory::Best || (mode->extra && !input.show_extras) ||
+                        !other->HasVisibleMatchSamples()) continue;
+                    const auto count = other->visible.size() - other->OpeningInRawSamples();
+                    if (count <= mostGames) continue;
+                    mostGames = count;
+                    view.alternate_category = playlist;
+                    view.empty_hint = std::string("View your ") + mode->label + " session";
+                }
+            }
         }
         return view;
     }
@@ -282,6 +297,11 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
                 delta = series.lifetime->deltas[timeIdx].value;
                 estimatedDelta = series.lifetime->deltas[timeIdx].status == HistoryRatingStatus::Estimated;
             }
+            if (current && !window.canPanNewer && delta) {
+                if (estimatedDelta) view.latest_delta = "~";
+                if (*delta > 0) view.latest_delta += '+';
+                view.latest_delta += std::to_string(*delta) + " last game";
+            }
             hasFlat |= delta == 0;
             hasMissingDelta |= !delta;
             estimatedValue = sample ? sample->valueEstimated
@@ -334,7 +354,7 @@ bool RmlLiveModel::RefreshMmrGraph(const RmlRenderSnapshot& snap, const ConfigDa
     }
     MmrGraphInput input{snap.showLifetimeGraph ? nullptr : snap.live->sessionGraph,
                         snap.showLifetimeGraph ? snap.lifetimeMmr.value : nullptr, category, offset,
-                        config.key_lifetime_graph, height, snap.showLifetimeGraph, config.use_roman_numerals};
+                        config.key_lifetime_graph, height, snap.showLifetimeGraph, config.use_roman_numerals, config.show_extra_playlists};
     const auto& defaultOwner = input.lifetime ? snap.myPrimaryId : input.projection->mmrOwnerPrimaryId;
     const auto& owner = snap.graphAccount.empty() ? defaultOwner : snap.graphAccount;
     if (m_lastMmrGraphInput == input && m_mmrGraphAccount == owner && m_mmrGraphAccountLabel == snap.graphAccountLabel) return false;

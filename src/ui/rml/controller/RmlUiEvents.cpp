@@ -20,6 +20,7 @@
 #include "ui/streaming/StreamingUrls.hpp"
 #include "database/DatabaseManager.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
+#include <bit>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -36,6 +37,94 @@
 using namespace RmlUiDetail;
 
 namespace {
+    enum class DashboardFit { Fits,
+                              Moved,
+                              Folded,
+                              TooSmall };
+
+    DashboardFit FitColumns(Rml::Element& content, DashboardLayout::LayoutConfig& layout, int previousGamesLimit) {
+        using namespace DashboardLayout;
+        const float overflow = content.GetScrollHeight() - content.GetClientHeight();
+        if (overflow <= 1.f) return DashboardFit::Fits;
+        auto* columns = content.QuerySelector(".dashboard-columns");
+        if (columns->GetFirstChild()->GetAbsoluteLeft() == columns->GetLastChild()->GetAbsoluteLeft())
+            return DashboardFit::TooSmall;
+        const float budget = columns->GetOffsetHeight() - overflow - 2.f;
+        Sanitize(layout);
+        struct Card {
+            WidgetPlacement* placement;
+            float height, body;
+        };
+        std::vector<Card> cards;
+        Rml::ElementList visible;
+        content.QuerySelectorAll(visible, ".dashboard-column .dashboard-widget");
+        cards.reserve(visible.size());
+        for (auto* widget : visible) {
+            const auto id = WidgetIdFromDomString(Attribute(widget, "data-widget"));
+            auto it = std::ranges::find(layout.widgets, id, &WidgetPlacement::id);
+            float height = widget->GetBox().GetSize(Rml::BoxArea::Margin).y;
+            auto* body = widget->QuerySelector(".live-widget");
+            if (id == WidgetId::PreviousGames && body) {
+                Rml::ElementList rows;
+                body->QuerySelectorAll(rows, ".match-data");
+                // Rows added to fill spare space will be measured again in the new column.
+                const int extra = static_cast<int>(rows.size()) - std::max(10, previousGamesLimit);
+                if (extra > 0) height -= static_cast<float>(extra) * (rows[1]->GetAbsoluteTop() - rows[0]->GetAbsoluteTop());
+            }
+            cards.push_back({&*it, height, body ? body->GetOffsetHeight() : 0.f});
+        }
+
+        // At most ten cards. Prefer the fewest moves and keep the order within each column.
+        constexpr WidgetId foldOrder[]{WidgetId::LobbyRanks, WidgetId::GamemodeBreakdown, WidgetId::DemoTracker, WidgetId::StreaksStats};
+        const unsigned combinations = 1u << cards.size();
+        for (size_t folded = 0;; ++folded) {
+            unsigned best = combinations;
+            int fewest = static_cast<int>(cards.size()) + 1;
+            float peak = budget;
+            for (unsigned mask = 0; mask < combinations; ++mask) {
+                const int moves = std::popcount(mask);
+                if (moves > fewest) continue;
+                float left = 0.f, right = 0.f;
+                for (size_t i = 0; i < cards.size(); ++i) {
+                    const auto& card = cards[i];
+                    const bool onLeft = card.placement->zone == Zone::Left;
+                    const bool move = (mask & (1u << i)) != 0;
+                    (onLeft != move ? left : right) += card.height;
+                }
+                const float tallest = std::max(left, right);
+                if (tallest > budget || (moves == fewest && tallest >= peak)) continue;
+                best = mask;
+                fewest = moves;
+                peak = tallest;
+            }
+            if (best != combinations) {
+                for (size_t i = 0; i < cards.size(); ++i) {
+                    if (!(best & (1u << i))) continue;
+                    auto& card = *cards[i].placement;
+                    card.zone = card.zone == Zone::Left ? Zone::Right : Zone::Left;
+                    card.order += static_cast<int>(layout.widgets.size());
+                }
+                Sanitize(layout);
+                return folded ? DashboardFit::Folded : DashboardFit::Moved;
+            }
+            if (folded == std::size(foldOrder)) return DashboardFit::TooSmall;
+            for (auto& card : cards) {
+                if (card.placement->id == foldOrder[folded] && !card.placement->collapsed) {
+                    card.height -= card.body;
+                    card.placement->collapsed = true;
+                }
+            }
+        }
+    }
+
+    void SelectGraphPlaylist(UiState& state, ConfigData& config, const std::string& playlist) {
+        state.ui.SelectGraphCategory(StringToMmrCategory(playlist), state.liveMatch->GetSnapshot()->activeMatchGeneration);
+        if (!config.graph_follow_current_playlist) {
+            Config::Update([&](ConfigData& c) { c.graph_mmr_category = playlist; });
+            config = Config::Read();
+        }
+    }
+
     void ApplyVisibilityControl(OverlayLayout::ContainerConfig::Visibility& vis, std::string_view field, const std::string& value, bool checked) {
         if (field == "mode") {
             vis.mode = OverlayLayout::VisibilityModeFromConfigString(value);
@@ -510,21 +599,44 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             if (!enabling) Config::RequestSave();
         }
         RebuildVisibleUi();
-    } else if (action == "reset-dashboard") {
-        auto undo = [this, layout = m_config.dashboard_layout, hideNames = m_config.streaming_hide_names] {
+    } else if (action == "fit-dashboard" || action == "reset-dashboard") {
+        const bool fit = action == "fit-dashboard";
+        DashboardLayout::LayoutConfig next;
+        auto result = DashboardFit::Fits;
+        if (fit) {
+            auto* content = Root("dashboard-content");
+            if (!content || !m_state || m_state->ui.dashboardLayoutEditMode) {
+                ShowToast("Finish editing the dashboard first.", Toast::Info);
+                return;
+            }
+            next = m_config.dashboard_layout;
+            result = FitColumns(*content, next, m_config.previous_games_limit);
+            if (result == DashboardFit::Fits || result == DashboardFit::TooSmall) {
+                ShowToast(result == DashboardFit::Fits ? "All cards already fit." : "Widen the dashboard or collapse a card in Edit layout.", Toast::Info);
+                return;
+            }
+        }
+        auto undo = [this, layout = m_config.dashboard_layout, hideNames = m_config.streaming_hide_names, fit] {
             Config::Update([&](ConfigData& c) {
                 c.dashboard_layout = layout;
-                c.streaming_hide_names = hideNames;
+                if (!fit) c.streaming_hide_names = hideNames;
             });
             m_config = Config::Read();
             RebuildDashboard();
             if (m_state->ui.showMenu) RebuildSettings();
         };
-        Config::Update([this](ConfigData& c) { LayoutPresets::Reset(c, true, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale); });
+        Config::Update([&](ConfigData& c) {
+            if (fit)
+                c.dashboard_layout = std::move(next);
+            else
+                LayoutPresets::Reset(c, true, static_cast<float>(m_width), static_cast<float>(m_height), m_dpiScale);
+        });
         m_config = Config::Read();
         RebuildDashboard();
         if (m_state->ui.showMenu) RebuildSettings();
-        ShowUndoToast("Dashboard layout reset.", std::move(undo));
+        ShowUndoToast(!fit ? "Dashboard layout reset." : result == DashboardFit::Folded ? "Balanced the dashboard and collapsed extra cards."
+                                                                                        : "Balanced the dashboard columns.",
+                      std::move(undo));
     } else if (action == "overlay-toggle-toolbox") {
         Config::Update([](ConfigData& c) { c.overlay_layout.toolboxOpen = !c.overlay_layout.toolboxOpen; }, true);
         m_config = Config::Read();
@@ -565,6 +677,12 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         Config::Update([](ConfigData& c) { c.ResetFonts(); });
         refresh();
         ShowUndoToast("Fonts reset to default.", std::move(undo));
+    } else if (action == "graph-other-playlist") {
+        const auto& playlist = m_liveModel.MmrGraph().alternate_category;
+        if (m_state && !playlist.empty()) {
+            SelectGraphPlaylist(*m_state, m_config, playlist);
+            RebuildVisibleUi(false);
+        }
     } else if (action == "graph-pan-older") {
         PanGraph(-1);
     } else if (action == "graph-pan-newer") {
@@ -964,13 +1082,8 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     }
     if (key == "graph_playlist") {
         if (!m_state) return;
-        const auto category = StringToMmrCategory(value);
-        if (target->HasAttribute("data-attr-value") && category == m_state->ui.graphMmrCategory) return;
-        m_state->ui.SelectGraphCategory(category, m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
-        if (!m_config.graph_follow_current_playlist) {
-            Config::Update([&](ConfigData& c) { c.graph_mmr_category = value; });
-            m_config = Config::Read();
-        }
+        if (target->HasAttribute("data-attr-value") && StringToMmrCategory(value) == m_state->ui.graphMmrCategory) return;
+        SelectGraphPlaylist(*m_state, m_config, value);
         m_deferredSelectRebuild = true;
         return;
     }

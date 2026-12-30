@@ -51,6 +51,58 @@ TEST_F(RmlUiControllerStateTest, ResettingTheDashboardCanBeUndone) {
     EXPECT_FLOAT_EQ(Config::Read().dashboard_layout.leftColumnWeight, 0.7f);
 }
 
+TEST_F(RmlUiControllerStateTest, FitDashboardRebalancesVisibleCardsAndUndoesTheMove) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 720));
+    Config::Update([](ConfigData& c) {
+        c.ResetLayouts();
+        c.second_monitor_mode = true;
+        c.dashboard_layout.leftColumnWeight = 0.53f;
+        int order = 0;
+        for (auto& card : c.dashboard_layout.widgets) {
+            card.zone = card.id == DashboardLayout::WidgetId::GamemodeBreakdown ? DashboardLayout::Zone::Hidden : DashboardLayout::Zone::Right;
+            card.order = order++;
+            if (card.id == DashboardLayout::WidgetId::MmrGraph) card.height = 395.f;
+        }
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.f));
+    SetSettingsPage(controller, 6);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* before = DashboardRoot(controller)->QuerySelector(".dashboard-content");
+    ASSERT_GT(before->GetScrollHeight(), before->GetClientHeight());
+    auto* button = SettingsRoot(controller)->QuerySelector("[data-action='fit-dashboard']");
+    ASSERT_TRUE(button && button->IsVisible(true));
+    CaptureKickoffView(warp, controller, "fit-dashboard-settings.png");
+    Click(controller, button);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* after = DashboardRoot(controller)->QuerySelector(".dashboard-content");
+    EXPECT_LE(after->GetScrollHeight(), after->GetClientHeight() + 1.f);
+    EXPECT_NE(after->QuerySelector(".dashboard-zone-left .dashboard-widget"), nullptr);
+    EXPECT_EQ(after->QuerySelector("[data-widget='gamemodes']"), nullptr);
+    EXPECT_FLOAT_EQ(Config::Read().dashboard_layout.leftColumnWeight, 0.53f);
+    state->ui.showMenu = false;
+    controller.Update(Config::Read(), true);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Render();
+        return !SettingsRoot(controller)->HasChildNodes();
+    }));
+    CaptureKickoffView(warp, controller, "fit-dashboard-result.png");
+    auto* undo = ToastRoot(controller)->QuerySelector(".toast-undo");
+    ASSERT_NE(undo, nullptr);
+    undo->Click();
+    const auto restored = Config::Read().dashboard_layout;
+    for (const auto& card : restored.widgets) {
+        EXPECT_EQ(card.zone, card.id == DashboardLayout::WidgetId::GamemodeBreakdown ? DashboardLayout::Zone::Hidden : DashboardLayout::Zone::Right);
+        EXPECT_FALSE(card.collapsed);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, TabReachesButtonsAndStaysInFrontOfTheDashboard) {
     WarpDevice warp;
     if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";

@@ -302,6 +302,8 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
            graph.RegisterMember("height", &Graph::height) &&
            graph.RegisterMember("empty_text", &Graph::empty_text) &&
            graph.RegisterMember("empty_hint", &Graph::empty_hint) &&
+           graph.RegisterMember("alternate_category", &Graph::alternate_category) &&
+           graph.RegisterMember("latest_delta", &Graph::latest_delta) &&
            graph.RegisterMember("baseline", &Graph::baseline) &&
            graph.RegisterMember("first_label", &Graph::first_label) &&
            graph.RegisterMember("last_label", &Graph::last_label) &&

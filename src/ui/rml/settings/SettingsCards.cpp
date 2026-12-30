@@ -301,11 +301,14 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
         << (!showDetails ? "Active cards" : dashboard ? "Dashboard cards"
                                                       : "Cards and visibility")
         << "</div>";
+    if (dashboard && !showDetails) out << Button("fit-dashboard", "Fit on one screen", "ghost compact");
     if (showDetails) out << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost");
     out << Button("toggle-card-details", showDetails ? "Back to layout" : dashboard ? "Manage cards"
                                                                                     : "Cards and visibility")
         << "</div>";
     if (!showDetails) {
+        if (dashboard)
+            out << "<div class='setting-help'>Fit moves cards between columns and collapses extra stats only if needed. You can undo it.</div>";
         std::ostringstream list;
         const auto legend = RenderCardLegend(list, config, signedIn, true);
         out << "<div id='card-layout' class='card-workspace'><div class='card-list'>" << list.view() << "</div>"

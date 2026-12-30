@@ -145,7 +145,7 @@ struct MmrGraphView {
     };
 
     Rml::String category, category_label, mode, session_title, viewing_account, height;
-    Rml::String empty_text, empty_hint;
+    Rml::String empty_text, empty_hint, alternate_category, latest_delta;
     Rml::String baseline, upgrade_x;
     Rml::String first_label, last_label, neutral_label;
     Rml::String halo_class, halo_x, halo_y;
@@ -405,7 +405,7 @@ class RmlLiveModel {
         MmrCategory category;
         int offset, lifetime_key;
         float height;
-        bool lifetime, roman_numerals;
+        bool lifetime, roman_numerals, show_extras;
         bool operator==(const MmrGraphInput&) const = default;
     };
 

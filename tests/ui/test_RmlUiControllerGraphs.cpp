@@ -332,7 +332,7 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
     EXPECT_FALSE(session.has_points);
     EXPECT_EQ(session.pan.size(), 0u);
     EXPECT_EQ(session.empty_text, "No MMR data for 2v2 this session.");
-    EXPECT_EQ(session.empty_hint, "Play a match to start plotting!");
+    EXPECT_TRUE(session.alternate_category.empty());
 
     // Lifetime Graph empty state
     state->ui.showLifetimeGraph = true;
@@ -340,8 +340,39 @@ TEST_F(RmlUiControllerStateTest, EmptyGraphShowsAppropriateGuidanceWithoutNaviga
     const auto& lifetime = GraphView(controller);
     EXPECT_FALSE(lifetime.has_points);
     EXPECT_EQ(lifetime.pan.size(), 0u);
-    EXPECT_EQ(lifetime.empty_text, "No lifetime MMR history in database yet.");
-    EXPECT_EQ(lifetime.empty_hint, "Play matches to populate database records!");
+    EXPECT_EQ(lifetime.empty_text, "No saved MMR for 2v2 yet.");
+    EXPECT_TRUE(lifetime.alternate_category.empty());
+}
+
+TEST_F(RmlUiControllerStateTest, EmptyDashboardGraphOffersOnlyPlayedModesWithoutMixingTheirRatings) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<UiState>();
+    SeedGraph(*state, "2v2", {1100.0f, 1110.0f}, 1110, "");
+    Config::Update([](ConfigData& config) {
+        config.second_monitor_mode = true;
+        config.graph_mmr_category = "3v3";
+        config.graph_follow_current_playlist = false;
+        config.dashboard_layout = DashboardLayout::DefaultLayout();
+    },
+                   false);
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    ASSERT_FALSE(GraphView(controller).has_points);
+    EXPECT_EQ(GraphView(controller).alternate_category, "2v2");
+    auto* button = DashboardRoot(controller)->QuerySelector("[data-action='graph-other-playlist']");
+    ASSERT_TRUE(button && button->IsVisible(true));
+    Click(controller, button);
+    controller.Update(Config::Read());
+    controller.Render();
+    EXPECT_EQ(Config::Read().graph_mmr_category, "2v2");
+    EXPECT_EQ(GraphView(controller).category, "2v2");
+    EXPECT_EQ(GraphView(controller).last_label, "Latest 1110");
+    EXPECT_TRUE(GraphView(controller).alternate_category.empty());
+    auto* alternate = DashboardRoot(controller)->QuerySelector("[data-action='graph-other-playlist']");
+    EXPECT_FALSE(alternate && alternate->IsVisible(true));
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphKeepsLatestTwentyFiveDottedMatchesWithPanButtonsOnly) {

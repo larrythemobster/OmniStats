@@ -1277,6 +1277,8 @@ scrollbarvertical sliderbar:active { background-color: #ff0021cc; }
 .graph-reading { flex: 0 0 auto; gap: 5dp; font-size: 12dp; font-weight: 600; white-space: nowrap; }
 .graph-reading.muted { font-weight: 400; }
 .graph-interaction { font-size: 11dp; }
+.graph-change { display: none; }
+.graph-empty button { align-self: flex-start; }
 .overlay-card .graph-interaction { display: none; }
 .graph-reading .graph-baseline { position: static; flex: 0 0 24dp; width: 24dp; height: 2dp; opacity: 0.8; }
 .graph-reading .graph-point { position: static; flex: 0 0 8dp; margin: 0; }
@@ -1556,6 +1558,8 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-widget .rank-progress-card-head .value { font-size: 13dp; }
 .dashboard-widget .rank-progress { margin-bottom: 0; }
 .dashboard-widget .graph-header { margin-bottom: 2dp; min-height: 18dp; }
+.dashboard-widget .graph-last { font-size: 16dp; font-weight: 700; }
+.dashboard-widget .graph-change { display: block; font-size: 12dp; }
 .dashboard-widget .mini-metric { flex-direction: row; gap: 8dp; min-height: 26dp; padding: 2dp 4dp; }
 .dashboard-widget .mini-metric .label { margin-bottom: 0; }
 
