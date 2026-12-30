@@ -1617,6 +1617,10 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .settings-window .layout-options select { font-size: 12dp; margin-top: 5dp; }
     .layout-options .setting-row + .setting-row { margin-top: 12dp; }
     .layout-map { height: 124dp; }
+    .layout-preview .layout-map.select-only { display: flex; flex-wrap: wrap; height: auto; padding: 0; }
+    .layout-map.select-only .layout-stack { position: static; flex-direction: row; flex-wrap: wrap; padding: 2dp; }
+    .layout-map.select-only .layout-block { flex: 1 0 30%; height: 32dp; margin: 0; cursor: pointer; font-size: 11dp; }
+    .layout-map.select-only + .layout-caption .layout-hint { line-height: 1.35; }
     .card-workspace { gap: 12dp; }
     .card-workspace .layout-map { height: 156dp; }
     .settings-page .card-member button.card-open { padding: 4dp; font-size: 12dp; }

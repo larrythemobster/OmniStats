@@ -1149,6 +1149,53 @@ TEST_F(RmlUiControllerStateTest, QuickSetupHidesAndRestoresOnlyOnTheCurrentDispl
     }
 }
 
+TEST_F(RmlUiControllerStateTest, QuickSetupCompactCardSelectionNeverMovesTheLayout) {
+    using Id = DashboardLayout::WidgetId;
+    for (bool dashboard : {false, true}) {
+        SCOPED_TRACE(dashboard);
+        QuickSetupPreview ui;
+        ASSERT_NO_FATAL_FAILURE(ui.Open(dashboard));
+        if (!dashboard) {
+            Config::Update([](ConfigData& c) {
+                c.overlay_layout.containers.front().widgets = {Id::DemoTracker, Id::StreaksStats};
+                c.show_demo_tracker_overlay = true;
+                c.show_streaks_stats = true;
+            },
+                           false);
+        }
+        ui.controller.Resize(800, 600, 1.25f);
+        ui.controller.Update(Config::Read(), true);
+        ui.controller.Render();
+
+        auto* root = SettingsRoot(ui.controller);
+        auto* hint = root->QuerySelector(".quick-setup .layout-hint");
+        ASSERT_TRUE(hint && hint->IsVisible(true));
+        EXPECT_NE(hint->GetInnerRML().find("Position cards"), std::string::npos);
+        auto* position = root->QuerySelector(dashboard ? ".layout-tools [data-action='dashboard-edit']"
+                                                       : ".layout-tools [data-action='overlay-edit-toggle']");
+        ASSERT_TRUE(position && position->IsVisible(true));
+        const auto revision = Config::Revision();
+        const auto first = [&] { return root->QuerySelector(dashboard ? ".desk [data-card='live-roster']" : ".game [data-card='demos']"); };
+        const auto second = [&] { return root->QuerySelector(dashboard ? ".desk [data-card='session']" : ".game [data-card='streaks']"); };
+        ASSERT_NE(first(), nullptr);
+        ASSERT_NE(second(), nullptr);
+        for (auto* card : {first(), second()}) {
+            EXPECT_GE(card->GetOffsetHeight(), 39);
+            EXPECT_GE(card->GetOffsetWidth(), 39);
+        }
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(first(), ui.Point(first()) + Rml::Vector2f(3, 0)));
+        EXPECT_EQ(Config::Revision(), revision);
+        EXPECT_EQ(root->QuerySelector(".layout-block.selected"), first());
+        EXPECT_NE(root->QuerySelector(".layout-selection [data-action='edit-card']"), nullptr);
+        if (!dashboard) EXPECT_NE(root->QuerySelector(".layout-selection [data-action='preview-undock']"), nullptr);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(first(), ui.Point(second())));
+        EXPECT_EQ(Config::Revision(), revision);
+        ASSERT_NO_FATAL_FAILURE(ui.Gesture(second()));
+        EXPECT_EQ(root->QuerySelector(".layout-block.selected"), second());
+        EXPECT_EQ(Config::Revision(), revision);
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, QuickSetupScalesOverlayDragAndKeepsTheStackTogether) {
     QuickSetupPreview ui;
     ASSERT_NO_FATAL_FAILURE(ui.Open(false));

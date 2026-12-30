@@ -88,7 +88,7 @@ namespace {
 
 void RmlUiController::LayoutDrag::BeginPreviewDrag(Rml::Element* block, Rml::Event& event) {
     auto* map = block->Closest(".layout-map");
-    if (!map || map->GetClientWidth() <= 0 || map->GetClientHeight() <= 0) return;
+    if (!map || map->IsClassSet("select-only") || map->GetClientWidth() <= 0 || map->GetClientHeight() <= 0) return;
     if (UiMotion::Full(map->GetContext())) UiMotion::Finish(*map);
 
     m_drag = {};

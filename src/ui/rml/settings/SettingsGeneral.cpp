@@ -44,6 +44,7 @@ namespace {
     }
 
     struct LayoutPreview {
+        bool selectOnly;
         std::ostringstream map;
         int count = 0;
         void Block(Id id, char groupKey, int order = -1) {
@@ -54,14 +55,23 @@ namespace {
                 << "</span></div><div class='tooltip-bubble'>" << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</div></div>";
         }
 
+        // Keep each stack together for selection and Undock, without shrinking its buttons to screen coordinates.
+        void SelectorStack(size_t cards) {
+            map << "class='layout-stack lower' style='flex:1 0 " << std::min<size_t>(cards, 3) * 33 << "%;'>";
+        }
+
         void Dashboard(const ConfigData& config, const SettingsPages::CardLegend& legend) {
             const auto groupKey = [&](Id id) { return legend.keys[static_cast<size_t>(id)]; };
             const auto rows = [&](Zone zone) {
                 return std::ranges::count_if(config.dashboard_layout.widgets, [&](const auto& item) { return item.zone == zone && groupKey(item.id); });
             };
-            const auto stack = [&](Zone zone, float width, float height, bool populated) {
-                map << "<div class='layout-stack" << (populated ? "" : " empty") << "' data-zone='" << DashboardLayout::ToConfigString(zone)
-                    << "' style='width:" << width << "%;height:" << height << "%;'>";
+            const auto stack = [&](Zone zone, float width, float height, size_t cards) {
+                if (selectOnly && !cards) return;
+                map << "<div data-zone='" << DashboardLayout::ToConfigString(zone) << "' ";
+                if (selectOnly)
+                    SelectorStack(cards);
+                else
+                    map << "class='layout-stack" << (cards ? "" : " empty") << "' style='width:" << width << "%;height:" << height << "%;'>";
                 for (const auto& item : config.dashboard_layout.widgets)
                     if (item.zone == zone && groupKey(item.id)) Block(item.id, groupKey(item.id), item.order);
                 map << "</div>";
@@ -73,13 +83,13 @@ namespace {
                                                                             : 100 * config.dashboard_layout.leftColumnWeight;
             const auto weight = [](auto items) { return items ? static_cast<float>(items) : 0.5f; };
             const float unit = 100 / (weight(top) + weight(std::max(left, right)) + weight(bottom));
-            map << "<div class='layout-map desk'>";
-            stack(Zone::Top, 100, weight(top) * unit, top != 0);
-            map << "<div class='layout-columns' style='height:" << weight(std::max(left, right)) * unit << "%;'>";
-            stack(Zone::Left, leftWidth, 100, left != 0);
-            stack(Zone::Right, 100 - leftWidth, 100, right != 0);
-            map << "</div>";
-            stack(Zone::Bottom, 100, weight(bottom) * unit, bottom != 0);
+            map << "<div class='layout-map desk" << (selectOnly ? " select-only" : "") << "'>";
+            stack(Zone::Top, 100, weight(top) * unit, top);
+            if (!selectOnly) map << "<div class='layout-columns' style='height:" << weight(std::max(left, right)) * unit << "%;'>";
+            stack(Zone::Left, leftWidth, 100, left);
+            stack(Zone::Right, 100 - leftWidth, 100, right);
+            if (!selectOnly) map << "</div>";
+            stack(Zone::Bottom, 100, weight(bottom) * unit, bottom);
             map << "</div>";
         }
 
@@ -89,10 +99,11 @@ namespace {
             const float zoom = std::min({1.0f, width / (1280.0f * scale), height / (720.0f * scale)});
             const float playWidth = width / zoom;
             const float playHeight = height / zoom;
-            map << "<div class='layout-map game' data-width='" << width << "' data-height='" << height << "'>"
-                << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
-                   "<div class='box home'></div><div class='box away'></div></div>"
-                   "<div class='overlay-snap-guide vertical'></div><div class='overlay-snap-guide horizontal'></div>";
+            map << "<div class='layout-map game" << (selectOnly ? " select-only" : "") << "' data-width='" << width << "' data-height='" << height << "'>";
+            if (!selectOnly)
+                map << "<div class='pitch'><div class='halfway'></div><div class='circle'></div>"
+                       "<div class='box home'></div><div class='box away'></div></div>"
+                       "<div class='overlay-snap-guide vertical'></div><div class='overlay-snap-guide horizontal'></div>";
             const float sx = 100 / width, sy = 100 / height;
             OverlayLayout::ContainerConfig enabled;
             const auto groupKey = [&](Id id) { return legend.keys[static_cast<size_t>(id)]; };
@@ -116,11 +127,13 @@ namespace {
                 }
                 x = stack.alignRight ? width - w : std::clamp(x, 0.0f, width - w);
                 y = stack.alignBottom ? height - h : std::clamp(y, 0.0f, height - h);
-                map << "<div class='layout-stack" << (y + h > height * 0.5f ? " lower" : "")
-                    << "' data-container='" << Escape(stack.id) << "' data-width='" << w << "' data-height='" << h
-                    << "' data-x='" << x << "' data-y='" << y
-                    << "' style='left:" << x * sx << "%;top:" << y * sy
-                    << "%;width:" << w * sx << "%;height:" << h * sy << "%;'>";
+                map << "<div data-container='" << Escape(stack.id) << "' data-width='" << w << "' data-height='" << h
+                    << "' data-x='" << x << "' data-y='" << y << "' ";
+                if (selectOnly)
+                    SelectorStack(enabled.widgets.size());
+                else
+                    map << "class='layout-stack" << (y + h > height * 0.5f ? " lower" : "") << "' style='left:" << x * sx << "%;top:" << y * sy
+                        << "%;width:" << w * sx << "%;height:" << h * sy << "%;'>";
                 for (auto id : stack.widgets)
                     if (const char key = groupKey(id)) Block(id, key);
                 map << "</div>";
@@ -140,8 +153,10 @@ namespace {
                         << Escape(DashboardLayout::GetWidgetDisplayName(id)) << "</button>";
             }
             out << "<div class='layout-caption'><div class='layout-hint setting-help'>"
-                << (!count ? "Open Hidden to show a card." : dashboard ? "Drag to reorder. Click for options."
-                                                                       : "Drag to snap. Shift + drag to dock.")
+                << (!count       ? "Open Hidden to show a card."
+                    : selectOnly ? "Select a card here. Use Position cards to move it at full size."
+                    : dashboard  ? "Drag to reorder. Click for options."
+                                 : "Drag to snap. Shift + drag to dock.")
                 << "</div><div class='layout-selection'></div>"
                 << "<div class='row wrap gap-sm layout-tools'><div class='setting-name grow layout-count'>" << count << (count == 1 ? " card" : " cards") << "</div>"
                 << Button(dashboard ? "dashboard-edit" : "overlay-edit-toggle", "Position cards", "ghost");
@@ -154,7 +169,8 @@ namespace {
 }
 
 std::string SettingsPages::RenderLayoutMap(const ConfigData& config, const CardLegend& legend, int width, int height, float dpiScale, bool signedIn) {
-    LayoutPreview preview;
+    const float density = SanitizedScale(dpiScale) * SanitizedUiScale(config.ui_scale);
+    LayoutPreview preview{.selectOnly = width <= 850.0f * density};
     if (config.second_monitor_mode)
         preview.Dashboard(config, legend);
     else
