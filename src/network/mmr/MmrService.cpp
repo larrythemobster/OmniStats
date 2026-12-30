@@ -99,6 +99,11 @@ MmrService::MmrService(std::shared_ptr<const LiveMatchStore> live,
 void MmrService::SetMailbox(const std::shared_ptr<SessionMailbox>& mailbox) {
     m_state->m_mailbox = mailbox;
 }
+
+void MmrService::PublishRecoveredRatings(std::vector<MatchRatingWrite> writes) {
+    if (const auto mailbox = m_state->m_mailbox.lock()) mailbox->Post(RecoveredMatchRatings{std::move(writes)});
+}
+
 const MmrTimings& MmrService::Timings() const {
     return m_state->m_timings;
 }
@@ -338,6 +343,10 @@ void MmrService::WorkerState::NotifyTracked(const MMRRequest& req, TrackedAccoun
         sink = m_trackedSink;
     }
     if (sink) sink(event);
+    if (event.status == TrackedAccountFetchStatus::Success && !event.profile.playlistMatches.empty() &&
+        m_queue.IsCurrent(req)) {
+        if (const auto mailbox = m_mailbox.lock()) mailbox->Post(ProfileResult{req, std::move(event.profile)});
+    }
 }
 
 void MmrService::WorkerState::StampDispatch(MMRRequest& req) const {
@@ -362,8 +371,15 @@ void MmrService::WorkerState::PublishProfileResult(const MMRRequest& req, Normal
                                              [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
         TrackedAccountFetchEvent event;
         event.primaryId = req.primaryId;
-        event.status = hasPlaylist || profile.seasonRewards ? TrackedAccountFetchStatus::Success : TrackedAccountFetchStatus::NoRankedData;
-        event.profile = std::move(profile);
+        profile.receivedAtMs = UnixNowMs();
+        if (profile.rankVerificationSource == "ServerA" &&
+            (profile.observedAtUnixMs < 0 || profile.observedAtUnixMs > profile.receivedAtMs)) {
+            event.status = TrackedAccountFetchStatus::Failed;
+            event.detail = "The rank service returned an invalid update time.";
+        } else {
+            event.status = hasPlaylist || profile.seasonRewards ? TrackedAccountFetchStatus::Success : TrackedAccountFetchStatus::NoRankedData;
+            event.profile = std::move(profile);
+        }
         NotifyTracked(req, std::move(event));
         m_queue.Finish(req);
         return;

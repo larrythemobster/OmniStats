@@ -1,5 +1,6 @@
 #include "core/session/SessionCore.hpp"
 
+#include "core/accounts/TrackedAccounts.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
 #include "network/mmr/MmrService.hpp"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace {
     constexpr int kLeftMatchFollowUps = 10;
@@ -193,28 +195,38 @@ namespace {
     }
 }
 
-void SessionCore::ResumeRatingWork(std::vector<RestorableRatingMatch> matches, MmrService* service) {
-    struct Recovery {
-        std::string name;
-        int64_t observedMs = 0;
-    };
-    std::unordered_map<std::string, Recovery> requests;
-    const auto provider = service ? service->CurrentRankProvider() : RankProvider::Unavailable;
+void SessionCore::ResumeRatingWork(std::vector<RestorableRatingMatch> matches) {
     for (auto& match : matches) {
-        auto name = std::move(match.name);
-        const auto& record = m_reconciler.Restore(std::move(match));
-        if (provider == RankProvider::Unavailable || !record.HasCounterOrigin()) continue;
-        const bool server = record.counterScope.source == "ServerA";
-        if (server ? provider == RankProvider::Tracker : provider == RankProvider::OmniStatsApi) continue;
-        auto& request = requests[record.primaryId];
-        if (request.name.empty()) request.name = std::move(name);
-        if (server) {
-            const auto& pre = record.attribution.pre;
-            const auto observed = pre.evidence ? pre.evidence->receivedAtMs : record.preReceivedAtMs;
-            request.observedMs = (std::max)(request.observedMs, observed);
-        }
+        auto& account = m_restoredAccounts[match.match.account];
+        if (account.name.empty()) account.name = std::move(match.name);
+        m_reconciler.Restore(std::move(match));
     }
+    auto& live = *m_state.liveMatch;
+    if (UpdatePendingRankChecks(live.m_state)) live.PublishSnapshot(false);
+}
+
+void SessionCore::RequestRestoredRatings(MmrService* service) {
+    auto requests = std::exchange(m_restoredAccounts, {});
+    const auto provider = service ? service->CurrentRankProvider() : RankProvider::Unavailable;
+    if (provider == RankProvider::Unavailable || requests.empty()) return;
+
+    // Replaying a saved observation may have settled the whole queue or advanced its opening.
+    m_reconciler.ForEachPendingPlaylist([&](const auto& first, const auto& guids) {
+        auto request = requests.find(first.primaryId);
+        if (request == requests.end()) return;
+        for (const auto& guid : guids) {
+            const auto& record = *m_reconciler.GetRecord(guid);
+            if (!record.HasCounterOrigin()) continue;
+            const bool server = record.counterScope.source == "ServerA";
+            if (server ? provider == RankProvider::Tracker : provider == RankProvider::OmniStatsApi) continue;
+            const auto& pre = record.attribution.pre;
+            const auto observed = server ? (pre.evidence ? pre.evidence->receivedAtMs : record.preReceivedAtMs) : 0;
+            auto& latest = request->second.observedMs;
+            latest = (std::max)(latest, observed);
+        }
+    });
     for (const auto& [account, request] : requests) {
+        if (request.observedMs < 0) continue;
         m_pendingRosterChecks.insert(account);
         service->Enqueue(account, request.name, request.observedMs);
     }
@@ -369,10 +381,52 @@ bool SessionCore::PrepareEffects(MatchState& match, SideEffects& effects) {
     return changed;
 }
 
+SideEffects SessionCore::ApplyTrackedRank(const std::string& primaryId, const NormalizedProfileResult& profile,
+                                          const ReducerContext& context) {
+    SideEffects effects;
+    if (primaryId.empty() || profile.receivedAtMs <= 0 || profile.receivedAtMs > context.nowUnixMs ||
+        profile.EvidenceTimeMs() <= 0 ||
+        (profile.rankVerificationSource != "ServerA" && profile.rankVerificationSource != "Tracker")) return effects;
+
+    // Reconciliation removes queue entries. Resolve owners first and don't spend one count on two aliases.
+    std::map<std::string_view, const PendingPostMatchRecord*> candidates;
+    m_reconciler.ForEachPendingPlaylist([&](const auto& first, const auto&) {
+        const auto rating = profile.playlistMMRs.find(first.playlist);
+        if (rating == profile.playlistMMRs.end() || rating->second <= 0 ||
+            !TrackedAccounts::IsSupportedPlaylistKey(first.playlist) ||
+            TrackedAccounts::CanonicalRatingOwner(first.primaryId) != primaryId) return;
+        auto [it, unique] = candidates.emplace(rating->first, &first);
+        if (!unique) it->second = nullptr;
+    });
+
+    for (const auto& [key, record] : candidates) {
+        if (!record) continue;
+        const auto& owner = record->primaryId;
+        const auto scope = profile.CounterScope(record->playlist);
+        const auto count = Rating(profile.playlistMatches, record->playlist, -1);
+        if (!record->HasCounterOrigin() || record->counterScope != scope || count <= record->preMatchMatchesPlayed ||
+            profile.EvidenceTimeMs() <= record->endedAtUnixMs) continue;
+        const auto* cached = owner == m_cachedAccount ? &m_localProfile : nullptr;
+        const auto& live = m_state.liveMatch->m_state;
+        if (OutdatedServerProfile(profile, owner, live, cached)) continue;
+        if (scope.source == "Tracker") {
+            if (cached && cached->rankVerificationSource == scope.source && cached->receivedAtMs > profile.receivedAtMs)
+                continue;
+            const auto player = live.roster.find(owner);
+            if (player != live.roster.end() && player->second.rankVerificationSource == scope.source &&
+                player->second.rankReceivedAtMs > profile.receivedAtMs) continue;
+        }
+        Reconcile(*record, profile.playlistMMRs.at(record->playlist), count, scope, &profile,
+                  RankPass::Tracked, context, effects);
+    }
+    return effects;
+}
+
 bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches,
-                            const RankCounterScope& scope, const NormalizedProfileResult* profile, bool finalPass,
+                            const RankCounterScope& scope, const NormalizedProfileResult* profile, RankPass pass,
                             const ReducerContext& context, SideEffects& effects) {
-    const auto req = FromRecord(record);
+    auto req = FromRecord(record);
+    if (pass == RankPass::Tracked) req.reason = MMRRequestReason::TrackedAccount;
     const bool receiptOnly = profile && profile->UsesServerReceipt();
     auto evidenceMs = profile ? profile->EvidenceTimeMs() : scope.source == "ServerA" ? 0
                                                                                       : context.nowUnixMs;
@@ -381,7 +435,7 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
                          (scope != record.counterScope || fetchedMatches <= record.preMatchMatchesPlayed))))
         evidenceMs = 0;
     bool confirmed = false;
-    m_state.liveMatch->Update([&](MatchState& match) {
+    const auto apply = [&](MatchState& match) {
         std::array<float, MatchState::GraphTailCapacity> buffer;
         const auto tail = match.VisibleGraphTail(req.primaryId, req.playlist, buffer);
         const auto rawRating = [&](std::string_view guid) {
@@ -393,7 +447,7 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
                                                             receiptOnly ? m_rankTimings.apiObservationTtl.count() : 0);
         confirmed = result.requestConfirmed;
         MmrReconciler::ProvisionalResult provisional;
-        if (!confirmed && finalPass && req.sessionGeneration == match.sessionGeneration &&
+        if (!confirmed && pass == RankPass::Final && req.sessionGeneration == match.sessionGeneration &&
             !match.HasGraphSlot(req.primaryId, req.playlist, req.matchGuid)) {
             int baseline = req.previousMmr;
             if (baseline <= 0) {
@@ -423,13 +477,19 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
                 }
             }
         };
-        for (const auto& update : result.updates)
+        for (const auto& update : result.updates) {
+            if (pass == RankPass::Tracked) m_postMatchPolls.erase(update.matchGuid);
             updateMember(req.primaryId, update.matchGuid, update.attribution);
+        }
         for (const auto& write : result.span) {
             if (write.attribution.coverage != database::repository::RatingCoverage::Covered)
                 updateMember(write.account, write.matchGuid, write.attribution, write.confirmedWin.has_value());
         }
-        if (result.applied) {
+        if (result.applied && pass == RankPass::Tracked) {
+            if (m_cachedAccount == req.primaryId) m_cacheValid = false;
+            UpdatePendingRankChecks(match);
+        }
+        if (result.applied && (pass != RankPass::Tracked || changedLive || changedRecap)) {
             SelectGraphOwnerForResult(match, req.primaryId);
             match.EnsureGraphKey(req.primaryId, req.playlist);
             for (const auto& update : result.updates) {
@@ -486,7 +546,14 @@ bool SessionCore::Reconcile(const PendingPostMatchRecord& record, int fetchedMmr
             effects.updateSession = *recap;
         }
         if (!result.span.empty()) effects.ratingSpans.push_back(std::move(result.span));
-    });
+    };
+    auto& live = *m_state.liveMatch;
+    if (pass == RankPass::Tracked) {
+        apply(live.m_state);
+        if (confirmed) live.PublishSnapshot(false);
+    } else {
+        live.Update(apply);
+    }
     return confirmed;
 }
 
@@ -511,7 +578,8 @@ SideEffects SessionCore::ApplyPostMatchResult(PostMatchResult result, const Redu
             record->sessionGeneration != req.sessionGeneration) return {};
         const bool finalPass = req.retriesRemaining == 0 || (!result.profile && result.fetchedMmr <= 0);
         const bool confirmed = Reconcile(*record, server && !result.profile ? 0 : result.fetchedMmr, result.fetchedMatches,
-                                         result.counterScope, result.profile ? &*result.profile : nullptr, finalPass, context, effects);
+                                         result.counterScope, result.profile ? &*result.profile : nullptr,
+                                         finalPass ? RankPass::Final : RankPass::Poll, context, effects);
         const auto* open = confirmed || draining ? nullptr : m_reconciler.GetRecord(req.matchGuid);
         if (open) {
             const auto delay = server ? ServerRetryDelay(req, observed, context.nowUnixMs)
@@ -563,7 +631,7 @@ void SessionCore::ApplyProfileResult(MMRRequest req, NormalizedProfileResult pro
             if (const auto* record = m_reconciler.GetRecord(pending.matchGuid); record && !outdated) {
                 Reconcile(*record, mmr->second, Rating(profile.playlistMatches, pending.playlist, -1),
                           profile.CounterScope(pending.playlist), &profile,
-                          !AwaitsQuickReply(pending.matchGuid), context, effects);
+                          AwaitsQuickReply(pending.matchGuid) ? RankPass::Poll : RankPass::Final, context, effects);
                 updateChecks = true;
             }
         }

@@ -1552,6 +1552,11 @@ TEST_F(MmrServiceTest, UniqueCountPrefixConfirmsDestroyedMatchBeforeLaterPublica
 
     EXPECT_EQ(ranks->confirmations.size(), 1u);
     ranks->Reply("partial-publication-b", 1201, 52);
+    const auto conflicting = PlaylistMatchPoints(*sessionState, "2v2");
+    ASSERT_EQ(conflicting.size(), 2u);
+    EXPECT_FALSE(conflicting[1].trackerCovered);
+    EXPECT_GT(conflicting[1].mmr, conflicting[0].mmr);
+    ranks->Reply("partial-publication-b", 1219, 52);
 
     ASSERT_EQ(ranks->confirmations.size(), 1u);
     EXPECT_EQ(
@@ -1565,7 +1570,8 @@ TEST_F(MmrServiceTest, UniqueCountPrefixConfirmsDestroyedMatchBeforeLaterPublica
         PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(confirmedPoints.size(), 2u);
     EXPECT_EQ(confirmedPoints[0].mmr, 1209);
-    EXPECT_EQ(confirmedPoints[1].mmr, 1201);
+    EXPECT_EQ(confirmedPoints[1].mmr, 1219);
+    EXPECT_EQ(confirmedPoints[1].matchDelta, 10);
     EXPECT_TRUE(confirmedPoints[0].trackerCovered);
     EXPECT_TRUE(confirmedPoints[1].trackerCovered);
 }
@@ -2645,7 +2651,8 @@ TEST_F(MmrServiceTest, RecentServerOpeningDefersRecoveryAndPostMatchUntilCacheEx
         ASSERT_NE(saved, nullptr);
         restored.push_back({{*saved->capture, guid, saved->primaryId, saved->attribution}, "Hero", nowMs, {}, 0});
     }
-    core->ResumeRatingWork(std::move(restored), fetcher.get());
+    core->ResumeRatingWork(std::move(restored));
+    core->RequestRestoredRatings(fetcher.get());
     ASSERT_EQ(fetcher->PendingRequestCount(), 1u);
     EXPECT_EQ(sessionState->liveMatch->GetSnapshot()->PendingRankStatus(player, "restored-1"),
               PendingRankCheck::Checking);

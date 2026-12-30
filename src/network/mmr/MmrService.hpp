@@ -14,6 +14,7 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+struct MatchRatingWrite;
 class LiveMatchStore;
 class SessionMailbox;
 class AccountClient;
@@ -55,6 +56,7 @@ class MmrService {
     static MMRProfileTotals ExtractProfileTotals(const nlohmann::json& jsonResp);
 
     void PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile);
+    void PublishRecoveredRatings(std::vector<MatchRatingWrite> writes);
 
     bool FetchProfile(MMRRequest req);
     void FetchTrackedAccount(const std::string& primaryId, const std::string& name);

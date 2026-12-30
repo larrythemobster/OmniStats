@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <iostream>
+#include <map>
 #include <objbase.h>
 #include <stdexcept>
 #include <syncstream>
 #include <type_traits>
 #include "database/DatabaseManager.hpp"
 
+#include "core/accounts/AccountManager.hpp"
+#include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "core/state/SessionState.hpp"
@@ -109,6 +112,10 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         return ApplyPostMatchResult(std::move(*rank), context, draining);
     }
     if (auto* profile = std::get_if<ProfileResult>(&message.payload)) {
+        if (profile->request.reason == MMRRequestReason::TrackedAccount) {
+            if (!profile->result.receivedAtMs) profile->result.receivedAtMs = context.nowUnixMs;
+            return ApplyTrackedRank(profile->request.primaryId, profile->result, context);
+        }
         SideEffects effects;
         ApplyProfileResult(std::move(profile->request), std::move(profile->result), context, effects);
         return effects;
@@ -172,6 +179,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
             m_historyFloor = match.sessionGeneration;
         });
         m_reconciler.Clear();
+        m_restoredAccounts.clear();
         m_postMatchPolls.clear();
         m_pendingRosterChecks.clear();
         m_localProfile = {};
@@ -189,6 +197,27 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         });
         effects.pushDiscord = true;
         return effects;
+    }
+
+    if (auto* recovered = std::get_if<RecoveredMatchRatings>(&message.payload)) {
+        auto& match = live.m_state;
+        bool changed = false;
+        for (auto& write : recovered->writes) {
+            const bool current = match.RatingGeneration(write.account) == write.capture.generation;
+            auto* recap = current ? nullptr : match.PreviousSessionFor(write.account);
+            if (!current && (!recap || recap->ratingGeneration != write.capture.generation)) continue;
+            auto& members = current ? match.ratingMembers : recap->ratingMembers;
+            const auto it = std::ranges::lower_bound(members, write.capture.order, {}, &SessionRating::Member::order);
+            if (it == members.end() || it->order != write.capture.order || it->account != write.account ||
+                it->guid != write.matchGuid || it->key != write.attribution.ratingKey || it->outcomePending)
+                continue;
+            it->attribution = std::move(write.attribution);
+            if (current && match.HasGraphSlot(write.account, it->key, write.matchGuid))
+                match.RecordGraphSlot(write.account, it->key, write.matchGuid, 0);
+            changed = true;
+        }
+        if (changed) live.PublishSnapshot(false);
+        return {};
     }
 
     if (const auto* chosen = std::get_if<MatchResultChosen>(&message.payload)) {
@@ -293,6 +322,8 @@ namespace {
             if (event.profile) bytes += ProfileBytes(*event.profile);
         } else if constexpr (std::is_same_v<Event, ProfileResult>) {
             bytes += PayloadBytes(event.request) + ProfileBytes(event.result);
+        } else if constexpr (std::is_same_v<Event, RecoveredMatchRatings>) {
+            bytes += event.writes.capacity() * sizeof(MatchRatingWrite);
         }
         return bytes;
     }
@@ -443,7 +474,36 @@ void SessionCoreThread::Run() {
     SessionCore core(*m_state, m_mmr ? m_mmr->Timings() : MmrTimings{});
     if (m_db && !m_mailbox->IsClosed()) {
         try {
-            core.ResumeRatingWork(m_db->LoadOpenRatingWork(), m_mmr.get());
+            auto matches = m_db->LoadOpenRatingWork();
+            std::map<std::pair<std::string, std::string>, int64_t> streams;
+            for (const auto& saved : matches) {
+                const auto& key = saved.match.attribution.ratingKey;
+                if (PlaylistMetadata::UniqueRankBucket(key) < 0) continue;
+                auto owner = TrackedAccounts::CanonicalRatingOwner(saved.match.account);
+                if (owner.empty()) continue;
+                auto [it, inserted] = streams.try_emplace(std::pair{std::move(owner), key}, saved.endedAtMs / 1000);
+                if (!inserted) it->second = (std::min)(it->second, saved.endedAtMs / 1000);
+            }
+            core.ResumeRatingWork(std::move(matches));
+            const auto context = MakeReducerContext();
+            for (const auto& [stream, since] : streams) {
+                const auto& [owner, key] = stream;
+                const int bucket = PlaylistMetadata::UniqueRankBucket(key);
+                for (const auto& sample : m_db->LoadRatingObservations(owner, key, since)) {
+                    if (sample.observedAtUnix > context.nowUnix) continue;
+                    NormalizedProfileResult profile{
+                        .playlistMMRs = {{key, sample.mmr}}, .playlistMatches = {{key, *sample.matchesPlayed}}, .rankVerificationSource = sample.source == "Tracker" ? "Tracker" : "ServerA", .counterBuckets = {{key, bucket}}, .receivedAtMs = sample.observedAtUnix * 1000};
+                    auto recovered = core.ApplyTrackedRank(owner, profile, context);
+                    if (!recovered.ratingSpans.empty())
+                        EffectRouter::Route(std::move(recovered), m_db, nullptr, nullptr, nullptr, m_state, true);
+                }
+            }
+            core.RequestRestoredRatings(m_mmr.get());
+            if (m_accounts) {
+                m_db->AsyncAfterQueuedSaves([weak = std::weak_ptr(m_accounts)] {
+                    if (const auto accounts = weak.lock()) accounts->RequestRatingRecovery();
+                });
+            }
         } catch (const std::exception& e) {
             std::cerr << "[SessionCore] Could not resume rating work: " << e.what() << "\n";
         }

@@ -19,14 +19,20 @@ class SessionCore {
     explicit SessionCore(SessionState& state, MmrTimings timings = {});
     SideEffects Process(SessionMessage&& message, bool draining = false);
     SideEffects PrepareEffects(SideEffects effects);
-    void ResumeRatingWork(std::vector<RestorableRatingMatch> matches, MmrService* service = nullptr);
+    void ResumeRatingWork(std::vector<RestorableRatingMatch> matches);
+    void RequestRestoredRatings(MmrService* service);
+    SideEffects ApplyTrackedRank(const std::string& primaryId, const NormalizedProfileResult& profile,
+                                 const ReducerContext& context);
 
   private:
     SideEffects ApplyPostMatchResult(PostMatchResult result, const ReducerContext& context, bool draining);
     void ApplyProfileResult(MMRRequest request, NormalizedProfileResult profile, const ReducerContext& context,
                             SideEffects& effects);
+    enum class RankPass { Poll,
+                          Final,
+                          Tracked };
     bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches,
-                   const RankCounterScope& scope, const NormalizedProfileResult* profile, bool finalPass,
+                   const RankCounterScope& scope, const NormalizedProfileResult* profile, RankPass pass,
                    const ReducerContext& context, SideEffects& effects);
     bool UpdatePendingRankChecks(MatchState& match) const;
     std::chrono::milliseconds ServerRetryDelay(const MMRRequest& req, int64_t observedMs, int64_t nowMs) const;
@@ -38,9 +44,15 @@ class SessionCore {
         int followUps = 0;
     };
 
+    struct RestoredAccount {
+        std::string name;
+        int64_t observedMs = -1;
+    };
+
     SessionState& m_state;
     MmrTimings m_rankTimings;
     MmrReconciler m_reconciler;
+    std::unordered_map<std::string, RestoredAccount> m_restoredAccounts;
     std::unordered_map<std::string, PostMatchPoll> m_postMatchPolls;
     std::unordered_set<std::string> m_pendingRosterChecks;
     NormalizedProfileResult m_localProfile;

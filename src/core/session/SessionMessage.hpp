@@ -4,6 +4,7 @@
 #include <future>
 #include <memory>
 #include <variant>
+#include <vector>
 
 #include "core/effects/SideEffects.hpp"
 #include "database/DatabaseTypes.hpp"
@@ -66,10 +67,14 @@ struct MatchResultChosen {
     bool won = false;
 };
 
+struct RecoveredMatchRatings {
+    std::vector<MatchRatingWrite> writes;
+};
+
 struct SessionMessage {
     using Payload = std::variant<TelemetryEvents::TelemetryEvent, TelemetryDisconnected,
                                  PostMatchResult, ProfileResult, RosterFetchFailed, EncounterRecord,
-                                 SelectIdentity, ClearLocalIdentity, ResetSession, MatchResultChosen>;
+                                 SelectIdentity, ClearLocalIdentity, ResetSession, MatchResultChosen, RecoveredMatchRatings>;
 
     Payload payload;
     SessionTimestamp postedAt;

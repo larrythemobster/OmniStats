@@ -133,8 +133,22 @@ void EffectRouter::Route(SideEffects&& effects,
             saveMatch(std::move(snapshot));
         if (!effects.ratingSpans.empty()) {
             const EffectTimer timer(timings, UpdateRatings);
-            for (auto& span : effects.ratingSpans)
+            for (auto& span : effects.ratingSpans) {
+                std::string owner;
+                if (!draining && accountManager) {
+                    const auto estimated = std::ranges::find_if(span, [](const MatchRatingWrite& write) {
+                        return write.attribution.coverage == database::repository::RatingCoverage::Covered &&
+                               write.attribution.post.state == database::repository::RatingSideState::Estimated;
+                    });
+                    if (estimated != span.end()) owner = estimated->account;
+                }
                 dbManager->AsyncApplyRatingSpan(std::move(span));
+                if (!owner.empty()) {
+                    dbManager->AsyncAfterQueuedSaves([weak = std::weak_ptr(accountManager), owner = std::move(owner)] {
+                        if (const auto accounts = weak.lock()) accounts->RequestRatingRecovery(owner);
+                    });
+                }
+            }
         }
         if (effects.updateSession) {
             const EffectTimer timer(timings, UpdateSession);

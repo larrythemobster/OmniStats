@@ -258,6 +258,30 @@ void AccountManagerService::RequestHistory(std::vector<std::string> accountIds,
     Publish();
 }
 
+void AccountManagerService::RequestRatingRecovery(const std::string& owner) {
+    if (!m_db || !m_historySource || m_stopping) return;
+    auto id = TrackedAccounts::CanonicalRatingOwner(owner);
+    if (!owner.empty() && id.empty()) return;
+    m_worker->Enqueue([this, id = std::move(id)] {
+        if (m_stopping || !m_historySource->Available()) return;
+        std::vector<std::string> candidates;
+        {
+            std::lock_guard lock(m_mutex);
+            if (!m_started || !m_loaded) return;
+            for (const auto& account : m_accounts) {
+                const auto& record = account.record;
+                if (id.empty() ? record.lastSeenAtUnix > 0 : id == record.primaryId)
+                    candidates.push_back(record.primaryId);
+            }
+        }
+        std::erase_if(candidates, [&](const auto& candidate) { return !m_db->HasRankHistoryEstimates(candidate); });
+        if (candidates.empty() || m_stopping) return;
+        std::lock_guard lock(m_mutex);
+        std::erase_if(candidates, [&](const auto& candidate) { return !FindLocked(candidate); });
+        RequestSavedHistoryLocked(candidates, NowUnix());
+    });
+}
+
 void AccountManagerService::RequestSavedHistoryLocked(const std::vector<std::string>& primaryIds, int64_t now) {
     std::vector<std::string> due;
     for (const auto& id : primaryIds) {
@@ -269,16 +293,32 @@ void AccountManagerService::RequestSavedHistoryLocked(const std::vector<std::str
     }
     if (due.empty()) return;
     m_historyWorker->Enqueue([this, due = std::move(due)]() {
-        auto histories = m_historySource->Fetch(due, [this] { return m_stopping.load(); });
-        if (!histories || m_stopping) return;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            for (const auto& id : due) {
-                if (const auto found = histories->find(id); found != histories->end())
-                    m_savedHistory[id] = std::move(found->second);
-                else
-                    m_savedHistory.erase(id);
+        for (size_t offset = 0; offset < due.size(); offset += IRankHistorySource::kMaxAccounts) {
+            if (m_stopping || !m_historySource->Available()) return;
+            const auto end = (std::min)(offset + IRankHistorySource::kMaxAccounts, due.size());
+            const std::vector<std::string> batch(due.begin() + offset, due.begin() + end);
+            auto histories = m_historySource->Fetch(batch, [this] { return m_stopping.load(); });
+            if (!histories || m_stopping) continue;
+            for (const auto& id : batch) {
+                const auto found = histories->find(id);
+                {
+                    std::lock_guard lock(m_mutex);
+                    if (!FindLocked(id)) continue;
+                    if (found == histories->end()) {
+                        m_savedHistory.erase(id);
+                        continue;
+                    }
+                }
+                if (m_db && !m_stopping) {
+                    auto writes = m_db->RecoverRankHistory(id, found->second);
+                    if (!writes.empty() && m_fetcher) m_fetcher->PublishRecoveredRatings(std::move(writes));
+                }
+                std::lock_guard lock(m_mutex);
+                if (FindLocked(id)) m_savedHistory[id] = std::move(found->second);
             }
+        }
+        {
+            std::lock_guard lock(m_mutex);
             if (!m_history.loaded) return;
             m_history.series = MergedHistoryLocked();
         }
@@ -712,7 +752,7 @@ void AccountManagerService::ApplyFetchEvent(const TrackedAccountFetchEvent& even
                     rank.matchesPlayed = matches->second;
                 }
                 rank.source = source;
-                rank.fetchedAtUnix = now;
+                rank.fetchedAtUnix = event.profile.observedAtUnixMs > 0 ? event.profile.observedAtUnixMs / 1000 : now;
                 ranks.push_back(std::move(rank));
             }
             for (const auto& rank : ranks)

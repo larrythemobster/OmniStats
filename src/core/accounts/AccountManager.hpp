@@ -137,6 +137,7 @@ class AccountManagerService {
     PlayerHistory GetPlayerHistory() const;
     // Runs RefreshStale on the worker after Start's initial load.
     void QueueStartupRefresh();
+    void RequestRatingRecovery(const std::string& owner = {});
 
     std::vector<ImportCandidate> ImportCandidates() const;
     size_t ImportKnown();
