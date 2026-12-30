@@ -60,14 +60,17 @@ namespace {
         std::vector<MatchMmrContext> ratings;
         HistoryRepository::GetMatchMmrContext(db, account, ratings, &window);
         Statement roster(db, R"(
-            SELECT m.id, m.session_id, p.primary_id, p.name, m.match_guid
+            SELECT m.id, s.id, p.primary_id, p.name, m.match_guid, p.id,
+                   p.primary_id<>'' AND p.primary_id NOT LIKE 'Unknown|%' AND
+                   ((me.team IN (0,1) AND p.team IN (0,1)) OR (me.is_opponent IN (0,1) AND p.is_opponent IN (0,1)))
             FROM Matches m
             JOIN MatchPlayers me ON me.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=?1)
-            LEFT JOIN MatchPlayers p ON p.match_id=m.id AND p.primary_id<>?1
-              AND p.primary_id<>'' AND p.primary_id NOT LIKE 'Unknown|%'
-              AND p.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id=p.primary_id)
+            LEFT JOIN Sessions s ON s.id=m.session_id AND s.account=?1
+            LEFT JOIN MatchPlayers p ON p.match_id=m.id AND p.primary_id IS NOT ?1
+              AND p.id=(SELECT MIN(id) FROM MatchPlayers WHERE match_id=m.id AND primary_id IS p.primary_id)
               AND CASE WHEN me.team IN (0,1) AND p.team IN (0,1) THEN p.team=me.team
-                       ELSE COALESCE(p.is_opponent,0)=COALESCE(me.is_opponent,0) END
+                       WHEN me.is_opponent IN (0,1) AND p.is_opponent IN (0,1) THEN p.is_opponent=me.is_opponent
+                       ELSE 1 END
             WHERE COALESCE(m.result_pending,0)=0 AND m.win IS NOT NULL
               AND CAST(strftime('%s',m.timestamp) AS INTEGER)>=?2
               AND CAST(strftime('%s',m.timestamp) AS INTEGER)<?3
@@ -93,7 +96,10 @@ namespace {
                 match.sessionId = roster.Get<int64_t>(1);
                 if (!roster.IsNull(4)) match.matchGuid = roster.Get<std::string>(4);
                 do {
-                    if (!roster.IsNull(2)) match.teammates.push_back({roster.Get<std::string>(2), roster.Get<std::string>(3)});
+                    if (roster.Get<bool>(6))
+                        match.teammates.push_back({roster.Get<std::string>(2), roster.Get<std::string>(3)});
+                    else if (!roster.IsNull(5))
+                        match.unknownLineup = true;
                     hasRoster = roster.Step();
                 } while (hasRoster && roster.Get<int64_t>(0) == row.matchId);
             }
@@ -418,7 +424,6 @@ ProEngine::DuoInput ProInputs::Duo(DatabaseManager& db, const std::string& prima
     auto read = db.ReadConnection();
     ProEngine::DuoInput input{primaryId};
     input.matches = History(read.Get(), primaryId, {}, &input.currentSeason);
-    HistoryRepository::GetPeopleRecords(read.Get(), primaryId, input.people);
     return input;
 }
 

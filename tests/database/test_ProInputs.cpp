@@ -257,11 +257,55 @@ namespace {
         }
         ASSERT_EQ(duo.matches[5].teammates.size(), 2u);
         EXPECT_EQ(duo.matches[5].teammates[1].name, "Pine");
-        const auto mate = std::find_if(duo.people.begin(), duo.people.end(), [](const auto& person) {
-            return person.primaryId == "Steam|mate";
-        });
-        ASSERT_NE(mate, duo.people.end());
-        EXPECT_EQ(mate->GamesWith(), 3);
+    }
+
+    TEST_F(ProInputsTest, AnonymousOrUnresolvedTeammatesLeaveTheLineupUnknown) {
+        database::sqlite::Connection(db.GetRawDb(), false).Execute(R"(
+            INSERT INTO MatchPlayers(match_id,primary_id,name,team,is_opponent) VALUES
+                (4,'Unknown|0','Unknown',1,1),(5,'Steam|unplaced','No team',NULL,NULL),
+                (6,'Unknown|1','Opponent',1,1);
+        )");
+        const auto input = ProInputs::Duo(db, account);
+        ASSERT_EQ(input.matches.size(), 6u);
+        EXPECT_TRUE(input.matches[3].unknownLineup);
+        EXPECT_TRUE(input.matches[4].unknownLineup);
+        EXPECT_FALSE(input.matches[5].unknownLineup);
+        ASSERT_EQ(input.matches[3].teammates.size(), 1u);
+        EXPECT_EQ(input.matches[3].teammates.front().primaryId, "Steam|mate");
+        ASSERT_EQ(input.matches[4].teammates.size(), 1u);
+        EXPECT_EQ(input.matches[4].teammates.front().primaryId, "Steam|mate");
+    }
+
+    TEST(ProReportReuse, AccountHistoryEntitlementAndTimeWindowsInvalidateTheMatchList) {
+        ProReportScope scope;
+        constexpr int64_t hour = 500000 * 3600LL;
+        ASSERT_TRUE(scope.Changed(account, 1, hour, hour));
+        EXPECT_FALSE(scope.Changed(account, 1, hour, hour + 1));
+        EXPECT_TRUE(scope.Changed("Steam|other", 1, hour, hour + 1));
+        EXPECT_TRUE(scope.Changed(account, 1, hour, hour + 1));
+        EXPECT_TRUE(scope.Changed(account, 2, hour, hour + 2));
+        EXPECT_TRUE(scope.Changed(account, 2, hour + 3, hour + 3));
+        EXPECT_FALSE(scope.Changed(account, 2, hour + 3, hour + 3599));
+        EXPECT_TRUE(scope.Changed(account, 2, hour + 3, hour + 3600));
+    }
+
+    TEST(ProReportReuse, SortingTeammatesAndChangingPlaylistLeaveOtherReportsAlone) {
+        ProReports displayed{.coach = ProReports::Session{7, 1700000000, 1700000600, 2, 11},
+                             .duo = ProReports::Party{"games", "", 30},
+                             .roadmap = 11,
+                             .wrapped = 24,
+                             .challenges = true,
+                             .trends = true};
+        auto requested = displayed;
+        requested.duo->sort = "recent";
+        EXPECT_EQ(requested.Missing(displayed), (ProReports{.duo = requested.duo}));
+        requested = displayed;
+        requested.coach->playlist = 13;
+        EXPECT_EQ(requested.Missing(displayed), (ProReports{.coach = requested.coach}));
+        requested = {.duo = displayed.duo};
+        EXPECT_EQ(requested.Missing(displayed), ProReports{});
+        requested.duo->days = 90;
+        EXPECT_EQ(requested.Missing(displayed), requested);
     }
 
     TEST_F(ProInputsTest, UsesOnlyCoveredObservedChangesForTheAccountAndPlaylist) {

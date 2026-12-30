@@ -30,6 +30,7 @@ namespace ProEngine {
         MatchMmrContext mmr;
         std::vector<Teammate> teammates;
         std::string matchGuid;
+        bool unknownLineup = false;
     };
 
     struct CoachInput {
@@ -73,7 +74,6 @@ namespace ProEngine {
     struct DuoInput {
         std::string primaryId;
         std::vector<Match> matches;
-        std::vector<PersonRecord> people;
         DuoOptions options;
         int currentSeason = 0;
     };
@@ -142,7 +142,7 @@ namespace ProEngine {
 
     struct Metrics {
         static constexpr int MinSituationalGames = 3;
-        static constexpr int MinCarSeconds = 60;
+        static constexpr int MinCarSeconds = CarTelemetry::MinSampleSeconds;
         std::optional<float> winRate, goalsFor, goalsAgainst, mmrChange;
         std::optional<float> kickoffFirstTouchRate, kickoffPossessionRate, kickoffGoalsAgainst, possessionShare;
         std::optional<float> zeroBoostShare, stolenBigPads, stolenSmallPads, ownThirdShare;
@@ -151,6 +151,8 @@ namespace ProEngine {
         int firstTouches = 0, kickoffPossessions = 0;
         int possessionGames = 0, zeroBoostGames = 0, supersonicGames = 0, aerialGames = 0, demoGames = 0;
         int oneGoalGames = 0, overtimeGames = 0;
+        // Team kickoff rates average the measured games. Attempts are tracked separately.
+        int firstTouchGames = 0, kickoffPossessionGames = 0;
     };
 
     struct TrendPoint {
@@ -231,12 +233,14 @@ namespace ProEngine {
         int adjustedGames = 0, adjustedWithoutGames = 0;
         std::string opponentNote, focus;
         PartyPositioning togetherPositioning, withoutPositioning;
+        int overlapGames = 0;
     };
 
     struct DuoReport {
         bool locked = true;
         std::vector<PartyResult> duos, trios;
         std::string emptyReason;
+        int unknownLineupWins = 0, unknownLineupLosses = 0;
     };
 
     struct WrappedFull {
@@ -256,6 +260,7 @@ namespace ProEngine {
         std::vector<TrendPoint> months;
         int styleGames = 0, earlyStyleGames = 0, lateStyleGames = 0;
         int bestArenaGames = 0, worstArenaGames = 0;
+        int64_t fastestGoalMatchId = 0;
     };
 
     struct ChallengeInput {
@@ -357,6 +362,7 @@ namespace ProEngine {
         std::optional<TouchMap> touches;
         std::vector<PadRate> pads;
         std::optional<TimeShares> thirds, roles;
+        int mappedPickups = 0, inferredPickups = 0, unmappedPickups = 0, padGamesWithTotals = 0;
     };
 
     struct FieldMapsReport {
@@ -366,10 +372,11 @@ namespace ProEngine {
         std::string positioningTakeaway;
     };
 
-    // One side of a win/loss comparison: a per-game average, or a pooled share when the row is a share.
+    // Counts per five minutes of play, or the share of decided contests won.
     struct HabitSample {
         int games = 0;
         std::optional<float> value;
+        int contests = 0;
     };
 
     struct HabitRow {
@@ -387,6 +394,10 @@ namespace ProEngine {
         // Rotated so the player attacks positive y.
         float x = 0, y = 0;
         bool aheadOfBall = false;
+        std::optional<bool> atGoal;
+        int64_t playedAtUnix = 0;
+        std::string matchGuid;
+        std::optional<ReplayClock> at;
     };
 
     struct ConcededReport {
@@ -397,6 +408,8 @@ namespace ProEngine {
         int lowBoost = 0, boostGoals = 0;
         // Most recent goals only.
         std::vector<ConcededSpot> spots;
+        int lastBackGoals = 0, teamAheadGoals = 0;
+        int atGoal = 0, atLastTouch = 0;
     };
 
     // A play that can be watched in its replay.
@@ -425,6 +438,7 @@ namespace ProEngine {
         ConcededReport conceded;
         std::vector<HabitMoment> moments;
         std::string takeaway, practice;
+        int totalWins = 0, totalLosses = 0;
     };
 
     struct ReviewInput {
