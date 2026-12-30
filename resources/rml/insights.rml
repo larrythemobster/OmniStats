@@ -16,10 +16,7 @@
                     <div class="label" data-if="tab == 'sessions' && sessions.size > 0">Select a session to open its recap.</div>
                     <div class="label" data-if="tab == 'trends' && !pro_weekly_trends && subtitle != ''">{{subtitle}}</div>
                     <div class="label" data-if="tab == 'trends' && pro_weekly_trends">Weekly and season trends<span data-if="pro_mode == 'preview'"> · Preview with sample data</span></div>
-                    <div class="label" data-if="tab == 'coach' && pro_mode == 'preview' && !free_coach_ready">Coach preview with sample data</div>
-                    <div class="label" data-if="tab == 'coach' && free_coach_ready">Your free weekly report. The rank roadmap uses sample data.</div>
-                    <div class="label" data-if="tab == 'people' && pro_mode == 'preview'">Duos and trios use sample data. The player list is yours.</div>
-                    <div class="label" data-if="tab == 'season' && pro_mode == 'preview' && season_available && season_has_games">Season Wrapped uses sample data. The season summary is yours.</div>
+                    <div class="label" data-if="tab == 'coach' && pro_mode == 'preview'">Your free weekly Coach report</div>
                 </div>
                 <button class="ghost compact" data-if="pro_mode == 'preview' && (tab == 'coach' || (tab == 'trends' && pro_weekly_trends))" data-action="pro-open-pricing">See plans</button>
                 <button class="ghost compact" data-if="tab == 'trends' && pro_weekly_trends" data-action="trend-breakdowns" data-event-click="pro_weekly_trends = false">Match breakdowns</button>
@@ -39,7 +36,7 @@
                 <button class="tab-button" data-action="insights-tab" data-tab="trends" data-class-active="tab == 'trends'">Trends<span class="tab-ink"/></button>
                 <button class="tab-button" data-action="insights-tab" data-tab="playstyle" data-class-active="tab == 'playstyle'">Playstyle<span class="tab-ink"/></button>
                 <button class="tab-button" data-action="insights-tab" data-tab="season" data-class-active="tab == 'season'">Season<span class="tab-ink"/></button>
-                <button class="tab-button" data-if="pro_mode != 'hidden'" data-action="insights-tab" data-tab="coach" data-class-active="tab == 'coach'">Coach <span class="pro-badge">PRO</span><span class="tab-ink"/></button>
+                <button class="tab-button" data-if="pro_mode != 'hidden'" data-action="insights-tab" data-tab="coach" data-class-active="tab == 'coach'">Coach <span class="pro-badge" data-if="pro_mode == 'pro'">PRO</span><span class="tab-ink"/></button>
             </div>
 
             <div class="view-body review-body" data-if="tab == 'recap'">
@@ -182,13 +179,9 @@
                     <div class="recap-empty" data-if="!recap_has_games">Play a match to start your session recap.</div>
                     <div class="recap-foot">omnistats.org</div>
                 </div>
-                <div class="coach-top row" data-if="pro_mode == 'pro' && coach_top != ''">
-                    <div class="coach-summary grow">{{coach_top}}</div>
-                    <button class="ghost compact" data-action="insights-tab" data-tab="coach">Open Coach</button>
-                </div>
-                <div class="coach-top row" data-if="free_coach_ready">
-                    <div class="coach-summary grow">Your free weekly Coach report: {{coach_top}}</div>
-                    <button class="ghost compact" data-action="insights-tab" data-tab="coach">Open report</button>
+                <div class="coach-top row wrap" data-if="free_coach_ready || (pro_mode == 'pro' && coach_top != '')">
+                    <div class="coach-summary grow"><span data-if="free_coach_ready">Your free weekly Coach report: </span>{{coach_top}}</div>
+                    <button class="ghost compact" data-action="insights-tab" data-tab="coach">Practice next</button>
                 </div>
             </div>
 

@@ -511,7 +511,14 @@ class RmlUiController final : public Rml::EventListener {
     bool m_proPricingAway = false;
     int64_t m_proPricingUntil = 0;
     std::future<std::shared_ptr<ProJobResult>> m_proJob;
-    std::string m_proKey;
+    struct ProReportCache;
+    std::shared_ptr<ProReportCache> m_proReports;
+    std::optional<ProProgress::CoachingReport> m_proCoachToSave;
+    int64_t m_proFreeRecapSession = 0;
+    int64_t m_proFreeNextAt = 0;
+    bool m_proHistoryLoading = false;
+    void RecordShownCoaching();
+    ProReportScope m_proKey;
     std::string m_proMapsKey;
     struct ProSetupResult;
     void RefreshProSetup(const EntitlementSnapshot& entitlement, bool force);

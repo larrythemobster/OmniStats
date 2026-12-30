@@ -10,6 +10,7 @@ fix: F5 in other apps | OmniStats no longer takes over F5 outside Rocket League,
 fix: Settings that didn't save | Settings now tells you when a change didn't save and how to try again.
 more: Dashboard | Fit on one screen in Settings > Cards & layout rearranges your cards to cut down on scrolling.
 more: Window | Click the tray icon and choose Move dashboard to main screen if you lose your second monitor dashboard.
+more: Insights | Your free weekly Coach report can now come from any playlist you played in a session.
 more: Replays | Match details now tell you when boost pads weren't measured.
 more: Streaming | Settings > Streaming now suggests a size for your OBS browser source.
 more: Match history | Open a pending match to see if OmniStats is still checking the result.

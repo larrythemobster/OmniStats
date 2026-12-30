@@ -3,6 +3,7 @@
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
 
+#include <algorithm>
 #include <iostream>
 
 namespace database::repository {
@@ -43,11 +44,15 @@ namespace database::repository {
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
             sqlite::Statement upsert(db, R"(
-                INSERT INTO ProCoachingReports(account,playlist_id,first_match_id,last_match_at,session_matches,baseline_matches,saved_at)
-                VALUES (?1,?2,?3,?4,?5,?6,?7)
+                INSERT INTO ProCoachingReports(account,playlist_id,first_match_id,last_match_at,session_matches,baseline_matches,saved_at,goal_shown_at)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,NULLIF(?8,0))
                 ON CONFLICT(account,playlist_id,first_match_id) DO UPDATE SET
                     last_match_at=excluded.last_match_at, session_matches=excluded.session_matches,
-                    baseline_matches=excluded.baseline_matches, saved_at=excluded.saved_at;
+                    baseline_matches=excluded.baseline_matches, saved_at=excluded.saved_at,
+                    goal_shown_at=CASE WHEN goal_shown_at IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM ProCoachingFindings WHERE account=?1 AND playlist_id=?2 AND first_match_id=?3
+                            AND finding_id=?9 AND practice=?10
+                    ) THEN goal_shown_at ELSE excluded.goal_shown_at END;
             )");
             upsert.Bind(1, report.account);
             upsert.Bind(2, report.playlistId);
@@ -56,6 +61,12 @@ namespace database::repository {
             upsert.Bind(5, report.sessionMatches);
             upsert.Bind(6, report.baselineMatches);
             upsert.Bind(7, report.savedAtUnix);
+            const auto goal = std::ranges::find_if(report.findings, [](const auto& f) { return !f.practice.empty(); });
+            if (goal != report.findings.end() && report.goalShownAtUnix > 0) {
+                upsert.Bind(8, report.goalShownAtUnix);
+                upsert.Bind(9, goal->id);
+                upsert.Bind(10, goal->practice);
+            }
             upsert.Execute();
 
             sqlite::Statement clear(db, "DELETE FROM ProCoachingFindings WHERE account=?1 AND playlist_id=?2 AND first_match_id=?3;");
@@ -98,7 +109,7 @@ namespace database::repository {
         if (!db.IsOpen() || limit <= 0) return out;
         try {
             sqlite::Statement reports(db, R"(
-                SELECT first_match_id,last_match_at,session_matches,baseline_matches,saved_at,playlist_id FROM ProCoachingReports
+                SELECT first_match_id,last_match_at,session_matches,baseline_matches,saved_at,playlist_id,goal_shown_at FROM ProCoachingReports
                 WHERE account=?1 AND (?2<0 OR playlist_id=?2) AND last_match_at>=?4
                 ORDER BY last_match_at DESC, first_match_id DESC LIMIT ?3;
             )");
@@ -119,6 +130,7 @@ namespace database::repository {
                 r.sessionMatches = reports.Get<int>(2);
                 r.baselineMatches = reports.Get<int>(3);
                 r.savedAtUnix = reports.Get<int64_t>(4);
+                r.goalShownAtUnix = reports.Get<int64_t>(6);
                 findings.Reset();
                 findings.Bind(1, account);
                 findings.Bind(2, r.playlistId);

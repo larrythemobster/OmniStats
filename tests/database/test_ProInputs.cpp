@@ -99,17 +99,18 @@ namespace {
         const EntitlementSnapshot free{.state = EntitlementSnapshot::State::Inactive, .offerEnabled = true};
         int nextId = 500;
 
-        void Games(int count, int64_t from, int zeroBoost, int session = 0) {
+        void Games(int count, int64_t from, int zeroBoost, int session = 0, int playlist = 11) {
             database::sqlite::Connection raw(db.GetRawDb(), false);
-            if (session) raw.Execute(std::format("INSERT INTO Sessions(id,account,started_at,ended_at) VALUES ({0},'Steam|hero',{1},{1}+7200);", session, from));
+            if (session) raw.Execute(std::format("INSERT OR IGNORE INTO Sessions(id,account,started_at,ended_at) VALUES ({0},'Steam|hero',{1},{1}+7200);", session, from));
             for (int i = 0; i < count; ++i, ++nextId) {
                 raw.Execute(std::format(R"(
                     INSERT INTO Matches(id,timestamp,match_guid,win,playlist_id,gamemode,our_score,their_score,session_id,result_pending)
-                        VALUES ({0},datetime({1},'unixepoch'),'free-{0}',{0}%2,11,'2v2',{0}%2*2,1,{2},0);
+                        VALUES ({0},datetime({1},'unixepoch'),'free-{0}',{0}%2,{4},'{5}',{0}%2*2,1,{2},0);
                     INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES ({0},'Steam|hero','Hero',0);
                     INSERT INTO MatchAnalytics(match_id,format_version,data) VALUES ({0},1,'{{"v":1,"playSeconds":300,"players":[{{"id":"Steam|hero","team":0,"car":{{"sampledSeconds":300,"zeroBoostSeconds":{3}}}}}]}}');
                 )",
-                                        nextId, from + i * 600, session ? std::to_string(session) : "NULL", zeroBoost + i % 3));
+                                        nextId, from + i * 600, session ? std::to_string(session) : "NULL", zeroBoost + i % 3,
+                                        playlist, playlist == 11 ? "2v2" : "3v3"));
             }
         }
     };
@@ -137,6 +138,69 @@ namespace {
         const auto idle = ProInputs::FreeCoach(db, free, account, now + 15 * day);
         EXPECT_TRUE(idle.report.findings.empty());
         EXPECT_FALSE(idle.hasSession);
+    }
+
+    TEST_F(FreeCoachTest, ChecksEveryPlaylistBeforeOlderSessionsAndKeepsTheIssuedPlaylist) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(5, now - 3 * day, 90, 49);
+        Games(6, now - day, 90, 50, 13);
+        Games(5, now - day + 3600, 150, 50);
+        const auto first = ProInputs::FreeCoach(db, free, account, now);
+        ASSERT_FALSE(first.report.findings.empty());
+        EXPECT_EQ(first.sessionAtUnix, now - day + 6000);
+        EXPECT_EQ(first.sessionId, 50);
+        EXPECT_EQ(first.playlistId, 11);
+        EXPECT_EQ(first.report.sessionMatches, 5);
+        EXPECT_EQ(first.report.baselineMatches, 25);
+        Games(20, now - 9 * day, 30, 0, 13);
+        const auto reopened = ProInputs::FreeCoach(db, free, account, now + day);
+        ASSERT_FALSE(reopened.report.findings.empty());
+        EXPECT_EQ(reopened.report.sessionMatches, 5);
+        EXPECT_EQ(reopened.sessionId, 50);
+        EXPECT_EQ(reopened.playlistId, 11);
+        EXPECT_EQ(reopened.report.baselineMatches, 25);
+        EXPECT_EQ(reopened.nextAtUnix, now + 7 * day);
+    }
+
+    TEST_F(FreeCoachTest, MissingIssuedPlaylistDoesNotSubstituteAnotherReportMidweek) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(5, now - day, 90, 50);
+        ASSERT_FALSE(ProInputs::FreeCoach(db, free, account, now).report.findings.empty());
+        database::sqlite::Connection(db.GetRawDb(), false).Execute("UPDATE Matches SET result_pending=1 WHERE session_id=50;");
+        Games(20, now - 9 * day, 30, 0, 13);
+        Games(6, now - day + 3000, 90, 50, 13);
+        Games(6, now + day, 150, 51);
+        const auto missing = ProInputs::FreeCoach(db, free, account, now + 2 * day);
+        EXPECT_TRUE(missing.report.findings.empty());
+        EXPECT_EQ(missing.nextAtUnix, now + 7 * day);
+        EXPECT_EQ(ProInputs::FreeCoach(db, free, account, now + 7 * day).sessionAtUnix, now + day + 3000);
+    }
+
+    TEST_F(FreeCoachTest, ShowsProgressForTheClosestPlaylistInTheLatestSession) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(6, now - day, 90, 50, 13);
+        Games(4, now - day + 3600, 90, 50);
+        const auto report = ProInputs::FreeCoach(db, free, account, now);
+        EXPECT_TRUE(report.report.findings.empty());
+        EXPECT_TRUE(report.hasSession);
+        EXPECT_EQ(report.sessionId, 50);
+        EXPECT_EQ(report.playlistId, 11);
+        EXPECT_EQ(report.sessionMatches, 4);
+        EXPECT_EQ(report.baselineMatches, 20);
+    }
+
+    TEST_F(FreeCoachTest, DoesNotIssueForAnotherAccountsSessionOnTheSamePc) {
+        if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
+        Games(20, now - 10 * day, 30);
+        Games(5, now - day, 90, 50);
+        database::sqlite::Connection(db.GetRawDb(), false).Execute("UPDATE Sessions SET account='Steam|other' WHERE id=50;");
+        const auto report = ProInputs::FreeCoach(db, free, account, now);
+        EXPECT_FALSE(report.hasSession);
+        EXPECT_TRUE(report.report.findings.empty());
+        EXPECT_EQ(report.nextAtUnix, 0);
     }
 
     TEST_F(FreeCoachTest, DoesNotSpendTheWeekWithoutFindings) {
@@ -210,16 +274,19 @@ namespace {
         ProEngine::CoachReport report{.locked = false, .sessionMatches = 2, .baselineMatches = 1};
         report.findings.push_back({.id = "zero_boost", .severity = 3, .practice = "Drill", .value = 30, .baseline = 14});
 
-        ProInputs::SaveCoaching(db, input, {.locked = true, .sessionMatches = 2});
-        ProInputs::SaveCoaching(db, input, {.locked = false, .sessionMatches = 2, .progress = "Needs more games"});
+        EXPECT_FALSE(ProInputs::CoachingRecord(input, {.locked = true, .sessionMatches = 2}));
+        EXPECT_FALSE(ProInputs::CoachingRecord(input, {.locked = false, .sessionMatches = 2, .progress = "Needs more games"}));
+        auto record = ProInputs::CoachingRecord(input, report);
+        ASSERT_TRUE(record);
         ProInputs::LoadCoachingHistory(db, input);
         EXPECT_TRUE(input.saved.empty());
 
-        ProInputs::SaveCoaching(db, input, report);
+        ASSERT_TRUE(ProInputs::SaveShownCoaching(db, std::move(*record), 1700003000));
         ProInputs::LoadCoachingHistory(db, input);
         ASSERT_EQ(input.saved.size(), 1u);
         EXPECT_EQ(input.saved[0].firstMatchId, 4);
         EXPECT_EQ(input.saved[0].lastMatchAtUnix, 1700000600);
+        EXPECT_EQ(input.saved[0].goalShownAtUnix, 1700003000);
         ASSERT_EQ(input.saved[0].findings.size(), 1u);
         EXPECT_EQ(input.saved[0].findings[0].practice, "Drill");
 
@@ -229,7 +296,9 @@ namespace {
             INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES (10,'Steam|hero','Hero',0);
         )");
         report.findings.front().practice = "Changed";
-        ProInputs::SaveCoaching(db, input, report);
+        record = ProInputs::CoachingRecord(input, report);
+        ASSERT_TRUE(record);
+        EXPECT_FALSE(ProInputs::SaveShownCoaching(db, std::move(*record), 1700090100));
         ProInputs::LoadCoachingHistory(db, input);
         ASSERT_EQ(input.saved.size(), 1u);
         EXPECT_EQ(input.saved[0].findings[0].practice, "Drill");
@@ -357,12 +426,14 @@ namespace {
         EXPECT_EQ(trends.matches[3].season, 24);
         EXPECT_EQ(trends.matches[4].mmr.myMmr, 1105);
         EXPECT_EQ(trends.matches[5].mmr.myMmr, 1106);
-        const auto wrapped = ProInputs::Wrapped(db, account, 24);
+        const auto history = ProInputs::Duo(db, account);
+        const auto wrapped = ProInputs::Wrapped(db, history, 24);
         EXPECT_EQ(wrapped.summary.season.season, 24);
         ASSERT_EQ(wrapped.matches.size(), 3u);
         EXPECT_EQ(wrapped.matches.front().row.matchId, 4);
         EXPECT_EQ(wrapped.matches.back().row.matchId, 6);
-        EXPECT_TRUE(ProInputs::Wrapped(db, account, 22).matches.empty());
+        EXPECT_TRUE(ProInputs::Wrapped(db, history, 22).matches.empty());
+        EXPECT_EQ(ProInputs::Wrapped(db, history, 23).matches.size(), 3u);
     }
 
     class ProChallengeInputsTest : public ProInputsTest {

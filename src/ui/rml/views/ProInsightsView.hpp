@@ -149,6 +149,18 @@ class ProInsightsView {
     bool FreeCoachReady() const {
         return m_freeReady;
     }
+    int64_t FreeCoachSessionId() const {
+        return m_freeSessionId;
+    }
+    int FreeCoachPlaylistId() const {
+        return m_freePlaylistId;
+    }
+    const Rml::String& FreeCoachStatus() const {
+        return m_freeStatus;
+    }
+    const Rml::String& FreeCoachCounts() const {
+        return m_freeCounts;
+    }
     const std::vector<ProFindingRow>& CoachFindings() const {
         return m_findings;
     }
@@ -249,7 +261,10 @@ class ProInsightsView {
     std::vector<ProCoachNote> m_recurring, m_practice;
     Rml::String m_topFinding;
     bool m_freeReady = false;
-    Rml::String m_freeTitle, m_freeStatus;
+    int64_t m_freeSessionId = 0;
+    int m_freePlaylistId = -1;
+    bool m_freeHasGames = false;
+    Rml::String m_freeTitle, m_freeStatus, m_freeCounts;
 
     bool m_challengeActive = false;
     ProChallengeRow m_challenge;

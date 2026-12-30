@@ -50,8 +50,21 @@ namespace {
 
 }
 
+struct RmlUiController::ProReportCache {
+    ProReports displayed;
+    // Only the single outstanding report worker touches the match list.
+    ProEngine::DuoInput history;
+    std::map<int, std::string> playlistNames;
+    int mainPlaylist = -1;
+    std::atomic<bool> coachingChanged = false;
+};
+
 struct RmlUiController::ProJobResult {
     std::string key;
+    std::shared_ptr<ProReportCache> cache;
+    ProReports work;
+    int commandRevision = 0;
+    std::optional<ProProgress::CoachingReport> coachingRecord;
     ProEngine::CoachReport coach;
     std::vector<ProOption> coachPlaylists;
     int coachPlaylist = -1;
@@ -61,13 +74,11 @@ struct RmlUiController::ProJobResult {
     ProEngine::DuoReport duo;
     ProReplayHabitsView::ReplayFiles habitFiles;
     ProEngine::WrappedFull wrapped;
-    std::map<int, std::string> playlistNames;
     std::optional<ProChallengeState> challenge;
     std::vector<ProChallengeState> pastChallenges;
     std::string challengeMessage;
     ProEngine::RoadmapReport roadmap;
     int roadmapPlaylist = -1;
-    bool targetOnly = false;
     uint64_t targetRevision = 0;
 
     void CompareTarget(const EntitlementSnapshot& entitlement, const std::shared_ptr<SummaryService>& summaries) {
@@ -88,7 +99,13 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
     auto& pro = m_insights.model.Pro();
     const auto mode = pro.GetMode();
     const std::string account = EffectivePrimaryId();
-    const bool active = mode != ProInsightsView::Mode::Hidden && m_dbManager && !account.empty();
+    const bool active = mode != ProInsightsView::Mode::Hidden && m_dbManager && !account.empty() && account == m_insightsAccount;
+    if (m_proFreeNextAt && std::time(nullptr) >= m_proFreeNextAt) {
+        m_proSetupKey.clear();
+        m_proFreeNextAt = 0;
+        pro.SetFreeCoach({});
+        m_renderDirty = true;
+    }
     const std::string key = active ? account + "|" + std::to_string(static_cast<int>(mode)) + "|" + std::to_string(entitlement.offerEnabled) + "|" +
                                          std::to_string(m_lastInsightsRevision) + "|" + std::to_string(std::time(nullptr) / 3600)
                                    : "";
@@ -96,10 +113,13 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
         const auto result = m_proSetupJob.get();
         if (active && result->key == key) {
             m_replayCoverage = result->replays;
-            if (result->freeCoach) pro.SetFreeCoach(*result->freeCoach);
+            if (result->freeCoach) {
+                m_proFreeNextAt = result->freeCoach->nextAtUnix;
+                pro.SetFreeCoach(*result->freeCoach);
+            }
             m_renderDirty = true;
         } else {
-            force = true;
+            m_proSetupKey.clear();
         }
     }
     const bool saveKey = IsValidSaveReplayKey(m_config.key_save_replay);
@@ -108,7 +128,8 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
         m_renderDirty = true;
     if (pro.Overview().SetReplaySetup({active ? m_replayCoverage : ReplayCoverage{}, m_config.analyze_saved_replays, m_config.auto_save_replays, saveKey}))
         m_renderDirty = true;
-    if (!active || m_proSetupJob.valid() || (!force && key == m_proSetupKey)) return;
+    if (!active || m_proHistoryLoading || m_proSetupJob.valid() || key == m_proSetupKey) return;
+    if (!force && m_snap.live->inMatch && !m_proPanel.IsVisible() && m_insights.model.CurrentTab() != InsightsView::Tab::Coach) return;
     m_proSetupKey = key;
     const bool free = mode == ProInsightsView::Mode::Preview && ProEngine::Available() && !entitlement.IsPro();
     m_proSetupJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, key, free] {
@@ -127,18 +148,79 @@ void RmlUiController::RefreshProSetup(const EntitlementSnapshot& entitlement, bo
 
 void RmlUiController::ApplyProResult(ProJobResult& result) {
     auto& pro = m_insights.model.Pro();
-    pro.SetLockedMessage(result.trends.locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
-    if (m_telemetry && std::ranges::any_of(result.pastChallenges, [](const auto& past) {
-            return past.challenge.status == ProProgress::ChallengeStatus::Completed || past.challenge.status == ProProgress::ChallengeStatus::Failed;
-        }))
-        m_telemetry->RecordMilestone(TelemetryManager::Milestone::ChallengeFinished);
-    pro.SetCoachPlaylists(std::move(result.coachPlaylists), std::to_string(result.coachPlaylist));
-    pro.SetCoach(result.coach);
-    pro.SetTrends(result.trends);
-    pro.SetDuo(result.duo, result.playlistNames);
-    pro.SetWrapped(result.wrapped, result.playlistNames);
-    pro.SetChallenges(result.challenge, result.pastChallenges, result.playlistNames, result.challengeMessage);
-    m_scrollToChallengeError = !result.challengeMessage.empty();
+    auto& displayed = result.cache->displayed;
+    const auto& names = result.cache->playlistNames;
+    auto& work = result.work;
+    if (work.challenges) {
+        if (m_telemetry && std::ranges::any_of(result.pastChallenges, [](const auto& past) {
+                return past.challenge.status == ProProgress::ChallengeStatus::Completed || past.challenge.status == ProProgress::ChallengeStatus::Failed;
+            }))
+            m_telemetry->RecordMilestone(TelemetryManager::Milestone::ChallengeFinished);
+        pro.SetChallenges(result.challenge, result.pastChallenges, names, result.challengeMessage);
+        m_scrollToChallengeError = !result.challengeMessage.empty();
+        displayed.challenges = true;
+    }
+    if (work.coach) {
+        pro.SetCoachPlaylists(std::move(result.coachPlaylists), std::to_string(result.coachPlaylist));
+        pro.SetCoach(result.coach);
+        displayed.coach = work.coach;
+        displayed.coach->playlist = result.coachPlaylist;
+        m_proCoachToSave = std::move(result.coachingRecord);
+    }
+    if (work.trends) {
+        pro.SetLockedMessage(result.trends.locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
+        pro.SetTrends(result.trends);
+        displayed.trends = true;
+    }
+    if (work.duo) {
+        pro.SetDuo(result.duo, names);
+        displayed.duo = std::move(work.duo);
+    }
+    if (work.wrapped) {
+        pro.SetWrapped(result.wrapped, names);
+        displayed.wrapped = work.wrapped;
+    }
+    if (work.roadmap) {
+        m_proTargetRevision = result.targetRevision;
+        m_proRoadmap = std::move(result.roadmap);
+        pro.SetRoadmap(m_proRoadmap, result.roadmapPlaylist);
+        displayed.roadmap = result.roadmapPlaylist;
+    }
+}
+
+void RmlUiController::RecordShownCoaching() {
+    const bool panel = m_proPanel.IsVisible();
+    if (!panel && (!m_insights.IsVisible() || m_insights.model.CurrentTab() != InsightsView::Tab::Coach)) return;
+    auto& pro = m_insights.model.Pro();
+    if ((panel && pro.Overview().Page() != "coach") || m_insightsAccount != EffectivePrimaryId()) return;
+    if (m_telemetry && (pro.FreeCoachReady() || (pro.GetMode() == ProInsightsView::Mode::Pro && !pro.CoachFindings().empty()))) {
+        const auto milestone = pro.FreeCoachReady() ? TelemetryManager::Milestone::FreeCoachReport : TelemetryManager::Milestone::ProCoachReport;
+        if (!m_telemetry->HasMilestone(milestone)) m_telemetry->RecordMilestone(milestone);
+    }
+    if (!m_proCoachToSave || !m_proReports || m_proHistoryLoading || !m_dbManager || !m_state || !m_state->entitlements) return;
+    if (pro.GetMode() != ProInsightsView::Mode::Pro || !m_state->entitlements->Snapshot().IsPro() ||
+        m_proCoachToSave->account != EffectivePrimaryId() || m_proCoachToSave->playlistId != pro.SelectedCoachPlaylist()) return;
+
+    const auto& findings = m_proCoachToSave->findings;
+    const auto goal = std::ranges::find_if(findings, [](const auto& f) { return !f.practice.empty(); });
+    if (goal != findings.end()) {
+        auto* doc = panel ? m_proPanel.Document() : m_insights.Document();
+        auto* drill = doc->QuerySelector("[data-coach-goal='" + goal->id + "']");
+        if (!drill || !drill->IsVisible(true)) return;
+        // A bound drill can still be below the scroll viewport or covered by another window.
+        auto* hit = m_context->GetElementAtPoint({drill->GetAbsoluteLeft() + drill->GetClientWidth() * 0.5f,
+                                                  drill->GetAbsoluteTop() + drill->GetClientHeight() * 0.5f});
+        while (hit && hit != drill)
+            hit = hit->GetParentNode();
+        if (!hit) return;
+    }
+    m_dbManager->AsyncAfterQueuedSaves([db = m_dbManager.get(), cache = std::weak_ptr(m_proReports),
+                                        saved = std::move(*m_proCoachToSave), shown = std::time(nullptr)]() mutable {
+        if (ProInputs::SaveShownCoaching(*db, std::move(saved), shown)) {
+            if (const auto reports = cache.lock()) reports->coachingChanged = true;
+        }
+    });
+    m_proCoachToSave.reset();
 }
 
 void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) {
@@ -177,8 +259,14 @@ void RmlUiController::RefreshPro(bool force) {
         m_proRankGoal.reset();
         m_proChallengeCommand.reset();
         force = true;
-        m_proKey.clear();
+        m_proKey = {};
         m_proMapsKey.clear();
+        m_proSetupKey.clear();
+        m_proFreeNextAt = 0;
+        m_proReports.reset();
+        m_proCoachToSave.reset();
+        m_proRoadmap = {};
+        m_habitFiles = {};
         m_replayCoverage = {};
         m_renderDirty = true;
     }
@@ -187,11 +275,6 @@ void RmlUiController::RefreshPro(bool force) {
     if (mode == ProInsightsView::Mode::Preview)
         pro.SetLockedMessage(entitlement.IsPro() ? "This build doesn't include the Pro engine. Install OmniStats from omnistats.org to use Pro." : "");
     RefreshProSetup(entitlement, force);
-    if (const bool coachShown = m_proPanel.IsVisible() ? pro.Overview().Page() == "coach" : m_insights.IsVisible() && m_insights.model.CurrentTab() == InsightsView::Tab::Coach;
-        coachShown && m_telemetry && (pro.FreeCoachReady() || (mode == ProInsightsView::Mode::Pro && !pro.CoachFindings().empty()))) {
-        const auto milestone = pro.FreeCoachReady() ? TelemetryManager::Milestone::FreeCoachReport : TelemetryManager::Milestone::ProCoachReport;
-        if (!m_telemetry->HasMilestone(milestone)) m_telemetry->RecordMilestone(milestone);
-    }
 
     if (mode == ProInsightsView::Mode::Pro && m_insights.model.CurrentTab() == InsightsView::Tab::Coach &&
         !m_insights.model.RecapHasGames() && m_insights.model.OpenSession(0)) {
@@ -199,62 +282,62 @@ void RmlUiController::RefreshPro(bool force) {
         m_insights.model.SetTab(InsightsView::Tab::Coach);
     }
     const auto& session = m_insights.model.DisplayedRecap();
-    const bool sessionInProgress = m_insights.model.DisplayedIsLive();
-    const std::string account = EffectivePrimaryId();
-    const int playlist = pro.SelectedCoachPlaylist();
+    const auto& account = EffectivePrimaryId();
+    const bool active = mode == ProInsightsView::Mode::Pro && m_dbManager && !account.empty() && account == m_insightsAccount;
+    if (!active && !m_proJob.valid()) return;
+    if (active && m_proKey.Changed(account, m_lastInsightsRevision, entitlement.checkedAtUnix, std::time(nullptr))) {
+        m_proReports = std::make_shared<ProReportCache>();
+        m_proCoachToSave.reset();
+        m_proRoadmap = {};
+        m_proMapsKey.clear();
+        pro.SetCoach({.locked = false});
+    }
+    const ProReports::Session coachKey{session.id, session.startedAtUnix, session.endedAtUnix, session.Games(),
+                                       pro.SelectedCoachPlaylist(), m_insights.model.DisplayedIsLive()};
+    if (m_proReports && m_proReports->displayed.coach && *m_proReports->displayed.coach != coachKey) {
+        m_proReports->displayed.coach.reset();
+        m_proCoachToSave.reset();
+        pro.SetCoach({.locked = false});
+        m_renderDirty = true;
+    }
+    const ProReports::Party duoKey{pro.PartySort(), pro.PartySeason(), pro.PartyDays()};
     const int roadmapPlaylist = pro.SelectedRoadmapPlaylist();
     const int season = m_insights.model.WrappedSeason();
-    const int partyDays = pro.PartyDays();
-    const auto reportKey = [&](int selected, int roadmapSelected) {
-        return account + "|" + std::to_string(m_lastInsightsRevision) + "|" + std::to_string(entitlement.checkedAtUnix) + "|" +
-               std::to_string(session.id) + "|" + std::to_string(session.startedAtUnix) + "|" + std::to_string(session.endedAtUnix) +
-               (sessionInProgress ? "|live|" : "|ended|") + std::to_string(session.Games()) + "|" + std::to_string(selected) + "|" + std::to_string(season) + "|" +
-               pro.PartySort() + "|" + std::to_string(partyDays) + "|" + pro.PartySeason() + "|" + std::to_string(m_proChallengeRevision) + "|" +
-               std::to_string(roadmapSelected);
-    };
-    const bool active = mode == ProInsightsView::Mode::Pro && m_dbManager && !account.empty();
-    if (!active && !m_proJob.valid()) return;
-    const std::string key = active ? reportKey(playlist, roadmapPlaylist) : "";
     auto& maps = pro.FieldMaps();
     const bool showMaps = active && pro.Overview().ShowsFieldReports();
-    const std::string mapsKey = showMaps ? account + "|maps|" + std::to_string(m_lastInsightsRevision) + "|" +
-                                               std::to_string(entitlement.checkedAtUnix) + "|" + std::to_string(maps.Playlist()) +
-                                               "|" + std::to_string(maps.Days()) + "|" + std::to_string(std::time(nullptr) / 3600)
-                                         : "";
+    const std::string mapsKey = showMaps ? std::to_string(maps.Playlist()) + "|" + std::to_string(maps.Days()) : "";
     if (m_proJob.valid()) {
         if (m_proJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         const auto result = m_proJob.get();
         pro.SetLoading(false);
         m_renderDirty = true;
         if (result && result->fieldMaps) {
-            if (showMaps && result->key == mapsKey) {
+            if (showMaps && result->cache == m_proReports && result->key == mapsKey) {
                 maps.SetReport(*result->fieldMaps);
                 pro.ReplayHabits().SetReport(result->replayHabits);
                 m_habitFiles = result->habitFiles;
                 m_proMapsKey = mapsKey;
                 pro.SetLockedMessage(result->fieldMaps->locked ? "Refresh your Pro status in Settings > Accounts to see your reports." : "");
             }
-        } else if (active && result && result->key == key && m_proKey == key) {
-            if (!result->targetOnly) {
-                ApplyProResult(*result);
-                m_proKey = reportKey(result->coachPlaylist, result->roadmapPlaylist);
-            }
-            m_proTargetRevision = result->targetRevision;
-            m_proRoadmap = std::move(result->roadmap);
-            pro.SetRoadmap(m_proRoadmap, result->roadmapPlaylist);
+        } else if (active && result && result->cache == m_proReports && result->commandRevision == m_proChallengeRevision) {
+            auto& work = result->work;
+            if (work.coach && *work.coach != coachKey) work.coach.reset();
+            if (work.duo && *work.duo != duoKey) work.duo.reset();
+            if (work.roadmap && *work.roadmap != roadmapPlaylist) work.roadmap.reset();
+            if (work.wrapped && *work.wrapped != season) work.wrapped.reset();
+            ApplyProResult(*result);
             m_insightsMotion.Ready(InsightsMotion::Report);
-            if (!showMaps) return;
-        } else {
-            force = true;
+            if (!showMaps && work != ProReports{}) return;
         }
     }
-    if (!active) return;
+    if (!active || m_proHistoryLoading) return;
     if (showMaps && !m_proChallengeCommand && !m_proRankGoal) {
         if (mapsKey == m_proMapsKey) return;
         pro.SetLoading(true);
         m_renderDirty = true;
-        m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, id = maps.Playlist(), days = maps.Days(), mapsKey] {
+        m_proJob = std::async(std::launch::async, [db = m_dbManager, cache = m_proReports, entitlement, account, id = maps.Playlist(), days = maps.Days(), mapsKey] {
             auto out = std::make_shared<ProJobResult>();
+            out->cache = cache;
             out->key = mapsKey;
             const auto input = ProInputs::FieldMaps(*db, account, id, days);
             out->fieldMaps = ProEngine::BuildFieldMaps(entitlement, input);
@@ -266,13 +349,35 @@ void RmlUiController::RefreshPro(bool force) {
         });
         return;
     }
-    if (!force && key == m_proKey) {
-        if (m_proRoadmap.targetTier > 0 && m_state->summaries && m_proTargetRevision != m_state->summaries->TargetRevision()) {
-            m_proJob = std::async(std::launch::async, [key, entitlement, summaries = m_state->summaries, roadmapPlaylist,
-                                                       roadmap = std::move(m_proRoadmap)]() mutable {
+    using Tab = InsightsView::Tab;
+    const auto tab = m_insights.model.CurrentTab();
+    const auto& page = pro.Overview().Page();
+    const bool overview = page == "overview";
+    const bool coach = page.empty() ? tab == Tab::Coach : page == "coach";
+    auto& displayed = m_proReports->displayed;
+    if (!coach && m_proReports->coachingChanged.exchange(false)) {
+        displayed.roadmap.reset();
+        displayed.trends = false;
+    }
+    if (m_proChallengeCommand) displayed.challenges = displayed.trends = false;
+    if (m_proRankGoal) displayed.roadmap.reset();
+
+    ProReports wanted;
+    if (coach || overview || (tab == Tab::Recap && !m_snap.live->inMatch && session.Games() > 0)) wanted.coach = coachKey;
+    if (overview || tab == Tab::People) wanted.duo = duoKey;
+    if (tab == Tab::Season) wanted.wrapped = season;
+    if (overview || page == "weekly" || page == "roadmap" || (page.empty() && coach) || m_proRankGoal) wanted.roadmap = roadmapPlaylist;
+    wanted.challenges = overview || coach || page == "roadmap" || page == "challenges" || m_proChallengeCommand.has_value();
+    wanted.trends = overview || page == "weekly" || tab == Tab::Trends;
+    const auto work = wanted.Missing(displayed);
+    if (work == ProReports{}) {
+        if (wanted.roadmap && m_proRoadmap.targetTier > 0 && m_state->summaries && m_proTargetRevision != m_state->summaries->TargetRevision()) {
+            m_proJob = std::async(std::launch::async, [cache = m_proReports, entitlement, summaries = m_state->summaries, roadmapPlaylist,
+                                                       revision = m_proChallengeRevision, roadmap = m_proRoadmap]() mutable {
                 auto out = std::make_shared<ProJobResult>();
-                out->key = key;
-                out->targetOnly = true;
+                out->cache = std::move(cache);
+                out->commandRevision = revision;
+                out->work.roadmap = roadmapPlaylist;
                 out->roadmapPlaylist = roadmapPlaylist;
                 out->roadmap = std::move(roadmap);
                 out->CompareTarget(entitlement, summaries);
@@ -281,22 +386,22 @@ void RmlUiController::RefreshPro(bool force) {
         }
         return;
     }
-    m_proKey = key;
     pro.SetLoading(true);
-    pro.SetCoach({.locked = false});
+    SessionRecap selection;
+    if (work.coach) {
+        m_proCoachToSave.reset();
+        pro.SetCoach({.locked = false});
+        selection = {.endedAtUnix = session.endedAtUnix, .id = session.id, .account = session.account, .startedAtUnix = session.startedAtUnix, .matchGuids = session.matchGuids};
+    }
     m_renderDirty = true;
-    ProEngine::DuoOptions partyOptions;
-    if (pro.PartySort() == "rate") partyOptions.sort = ProEngine::DuoOptions::Sort::WinRate;
-    if (pro.PartySort() == "recent") partyOptions.sort = ProEngine::DuoOptions::Sort::Recent;
-    if (pro.PartySort() == "mmr") partyOptions.sort = ProEngine::DuoOptions::Sort::Mmr;
-    if (partyDays) partyOptions.sinceUnix = std::time(nullptr) - partyDays * 86400;
-    SessionRecap selection{.endedAtUnix = session.endedAtUnix, .id = session.id, .account = session.account, .startedAtUnix = session.startedAtUnix, .matchGuids = session.matchGuids};
-    m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), playlist, season, partyOptions, key,
-                                               sessionInProgress, partySeason = pro.PartySeason(),
-                                               command = std::exchange(m_proChallengeCommand, std::nullopt), roadmapPlaylist, summaries = m_state->summaries,
+    m_proJob = std::async(std::launch::async, [db = m_dbManager, entitlement, account, session = std::move(selection), cache = m_proReports,
+                                               work, revision = m_proChallengeRevision, summaries = m_state->summaries,
+                                               command = std::exchange(m_proChallengeCommand, std::nullopt),
                                                rankGoal = std::exchange(m_proRankGoal, std::nullopt)] {
         auto out = std::make_shared<ProJobResult>();
-        out->key = key;
+        out->cache = cache;
+        out->work = work;
+        out->commandRevision = revision;
         if (rankGoal) ProInputs::SetRankGoal(*db, account, rankGoal->playlistId, rankGoal->tier);
         if (command && command->cancel) {
             ProInputs::CancelChallenge(*db, account);
@@ -305,36 +410,59 @@ void RmlUiController::RefreshPro(bool force) {
             if (!plan.challenge)
                 out->challengeMessage = ProInsightsView::ChallengeUnavailable(plan, command->finding, command->playlistId);
         }
-        out->challenge = ProInputs::SyncChallenge(*db, account);
-        out->pastChallenges = ProInputs::PastChallenges(*db, account, 5);
-        auto history = ProInputs::Duo(*db, account);
-        for (const auto& m : history.matches)
-            out->playlistNames[m.row.playlistId] = m.row.playlist;
-        history.options = partyOptions;
-        if (!partySeason.empty()) history.options.season = history.currentSeason - (partySeason == "last_season" ? 1 : 0);
-        if (!partySeason.empty() && history.options.season <= 0)
-            out->duo = {.locked = false, .emptyReason = "Season dates unavailable. Choose a date range instead."};
-        else
-            out->duo = ProEngine::BuildDuo(entitlement, history);
-        const int mainPlaylist = ProInputs::DefaultRoadmapPlaylist(history.matches);
-        out->roadmapPlaylist = roadmapPlaylist >= 0 ? roadmapPlaylist : mainPlaylist;
-        out->roadmap = ProEngine::BuildRoadmap(entitlement, ProInputs::Roadmap(*db, account, out->roadmapPlaylist, history.matches));
-        out->CompareTarget(entitlement, summaries);
-        ProEngine::TrendsInput trends{account, std::move(history.matches), mainPlaylist, std::time(nullptr)};
-        ProInputs::LoadWeeklyHistory(*db, trends);
-        out->trends = ProEngine::BuildTrends(entitlement, trends);
-        auto coach = ProInputs::Coach(std::move(trends), session, playlist);
-        coach.sessionInProgress = sessionInProgress;
-        for (const int id : coach.playlists)
-            out->coachPlaylists.push_back({std::to_string(id), out->playlistNames.at(id)});
-        out->coachPlaylist = coach.playlists.empty() ? -1 : coach.playlistId;
-        ProInputs::LoadCoachingHistory(*db, coach);
-        out->coach = ProEngine::BuildCoachReport(entitlement, coach);
-        ProInputs::SaveCoaching(*db, coach, out->coach);
-        if (season > 0)
-            out->wrapped = ProEngine::BuildWrappedFull(entitlement, ProInputs::Wrapped(*db, account, season));
-        else
-            out->wrapped.emptyReason = "Pick a season to see its full Wrapped.";
+        if (work.challenges) {
+            out->challenge = ProInputs::SyncChallenge(*db, account);
+            out->pastChallenges = ProInputs::PastChallenges(*db, account, 5);
+        }
+        auto& history = cache->history;
+        if (history.primaryId.empty()) {
+            history = ProInputs::Duo(*db, account);
+            for (const auto& m : history.matches)
+                cache->playlistNames[m.row.playlistId] = m.row.playlist;
+            cache->mainPlaylist = ProInputs::DefaultRoadmapPlaylist(history.matches);
+        }
+        if (work.duo) {
+            const auto& party = *work.duo;
+            history.options = {};
+            if (party.sort == "rate") history.options.sort = ProEngine::DuoOptions::Sort::WinRate;
+            if (party.sort == "recent") history.options.sort = ProEngine::DuoOptions::Sort::Recent;
+            if (party.sort == "mmr") history.options.sort = ProEngine::DuoOptions::Sort::Mmr;
+            if (party.days) history.options.sinceUnix = std::time(nullptr) - party.days * 86400LL;
+            if (!party.season.empty()) history.options.season = history.currentSeason - (party.season == "last_season" ? 1 : 0);
+            if (!party.season.empty() && history.options.season <= 0)
+                out->duo = {.locked = false, .emptyReason = "Season dates unavailable. Choose a date range instead."};
+            else
+                out->duo = ProEngine::BuildDuo(entitlement, history);
+        }
+        if (work.roadmap) {
+            out->roadmapPlaylist = *work.roadmap >= 0 ? *work.roadmap : cache->mainPlaylist;
+            out->roadmap = ProEngine::BuildRoadmap(entitlement, ProInputs::Roadmap(*db, account, out->roadmapPlaylist, history.matches));
+            out->CompareTarget(entitlement, summaries);
+        }
+        if (work.trends || work.coach) {
+            ProEngine::TrendsInput trends{account, std::move(history.matches), cache->mainPlaylist, std::time(nullptr)};
+            if (work.trends) {
+                ProInputs::LoadWeeklyHistory(*db, trends);
+                out->trends = ProEngine::BuildTrends(entitlement, trends);
+            }
+            if (work.coach) {
+                auto input = ProInputs::Coach(trends, session, work.coach->playlist);
+                input.sessionInProgress = work.coach->live;
+                for (const int id : input.playlists)
+                    out->coachPlaylists.push_back({std::to_string(id), cache->playlistNames.at(id)});
+                out->coachPlaylist = input.playlists.empty() ? -1 : input.playlistId;
+                ProInputs::LoadCoachingHistory(*db, input);
+                out->coach = ProEngine::BuildCoachReport(entitlement, input);
+                out->coachingRecord = ProInputs::CoachingRecord(input, out->coach);
+            }
+            history.matches = std::move(trends.matches);
+        }
+        if (work.wrapped) {
+            if (*work.wrapped > 0)
+                out->wrapped = ProEngine::BuildWrappedFull(entitlement, ProInputs::Wrapped(*db, history, *work.wrapped));
+            else
+                out->wrapped.emptyReason = "Pick a season to see its full Wrapped.";
+        }
         return out;
     });
 }
@@ -509,6 +637,7 @@ void RmlUiController::HideInsights(PanelExit exit) {
     m_sessionRecapDismissAtMs.reset();
     m_insightsShowsEndedSession = false;
     m_recapCapturePending = false;
+    m_proFreeRecapSession = 0;
     m_renderDirty = true;
 }
 
@@ -545,7 +674,17 @@ void RmlUiController::RefreshInsights(bool force) {
     const bool accountChanged = m_insightsAccount != account;
     if (accountChanged) {
         m_insightsAccount = account;
-        m_proKey.clear();
+        m_proCompareAtMs = 0;
+        m_proKey = {};
+        m_proReports.reset();
+        m_proCoachToSave.reset();
+        m_proFreeRecapSession = 0;
+        m_proChallengeCommand.reset();
+        m_proRankGoal.reset();
+        m_proSetupKey.clear();
+        m_proFreeNextAt = 0;
+        m_replayCoverage = {};
+        m_habitFiles = {};
         m_insights.model.Pro().SetMode(ProInsightsView::Mode::Hidden);
         m_insights.model.ClearArchivedSelection();
         m_insightsShowsEndedSession = m_snap.live->lastSessionRecap.valid &&
@@ -566,6 +705,7 @@ void RmlUiController::RefreshInsights(bool force) {
     }
 
     const auto snap = m_dbManager ? m_dbManager->InsightsModel().Use(account) : database::ReadSnapshot<InsightsHistory>{};
+    m_proHistoryLoading = snap.state == database::ReadState::Loading;
     if (!force && (snap.revision == m_lastInsightsRevision || (snap.state == database::ReadState::Loading && snap.value))) {
         RefreshRecapMatches();
         RefreshPro(false);
@@ -596,6 +736,18 @@ void RmlUiController::RefreshRecapMatches() {
     if (review.Refresh(result.value, result.state == database::ReadState::Loading, result.state == database::ReadState::Failed,
                        m_config.use_roman_numerals, plot))
         m_renderDirty = true;
+    if (m_proFreeRecapSession > 0) {
+        if (review.Key().sessionId != m_proFreeRecapSession || model.Pro().FreeCoachSessionId() != m_proFreeRecapSession) {
+            m_proFreeRecapSession = 0;
+        } else if (result.state == database::ReadState::Ready && result.value) {
+            const auto& rows = *result.value;
+            const auto game = std::find_if(rows.rbegin(), rows.rend(), [&](const auto& row) {
+                return !row.pending && row.playlistId == model.Pro().FreeCoachPlaylistId();
+            });
+            if (game != rows.rend() && review.Select(static_cast<int>(game.base() - rows.begin()) - 1)) m_renderDirty = true;
+            m_proFreeRecapSession = 0;
+        }
+    }
 }
 
 void RmlUiController::ExportRecapPng() {
@@ -869,7 +1021,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
                              : action == "pro-party-season" ? pro.SelectPartySeason(Attribute(target, "data-season"))
                                                             : pro.SelectPartyDays(std::atoi(Attribute(target, "data-days").c_str()));
         if (changed) {
-            m_proKey.clear();
+            if (m_proReports) m_proReports->displayed.duo.reset();
             pro.SetDuo({.locked = false}, {});
             m_insightsMotion.Request(InsightsMotion::Report);
             RefreshPro(true);

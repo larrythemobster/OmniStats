@@ -23,6 +23,8 @@ namespace ProProgress {
         int sessionMatches = 0, baselineMatches = 0;
         int64_t savedAtUnix = 0;
         std::vector<CoachingFinding> findings;
+        // Zero for legacy reports and reports without a displayed drill.
+        int64_t goalShownAtUnix = 0;
     };
 
     enum class ChallengeStatus { Active,

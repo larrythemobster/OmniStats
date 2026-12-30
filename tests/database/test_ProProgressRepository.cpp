@@ -60,6 +60,27 @@ namespace {
         EXPECT_EQ(ProProgressRepository::ListCoachingReports(*conn, kAccount, 11, 1).size(), 1u);
     }
 
+    TEST_F(ProProgressRepositoryTest, PracticeStartsAtFirstDisplayOfTheCurrentDrillOnly) {
+        auto report = Report(1, 1700000600, {{"zero_boost", 1, 3, 30, 14, 6, 40, "Drill"}});
+        const auto save = [&](int64_t shown, int64_t expected) {
+            report.goalShownAtUnix = shown;
+            ASSERT_TRUE(ProProgressRepository::SaveCoachingReport(*conn, report));
+            const auto saved = ProProgressRepository::ListCoachingReports(*conn, kAccount, 11, 1);
+            ASSERT_EQ(saved.size(), 1u);
+            EXPECT_EQ(saved.front().goalShownAtUnix, expected);
+        };
+        save(0, 0);
+        save(1700000900, 1700000900);
+        report.lastMatchAtUnix = 1700001200;
+        save(1700001300, 1700000900);
+        report.findings.front().practice = "Other drill";
+        save(1700001400, 1700001400);
+        report.findings.front().id = "slow";
+        save(1700001500, 1700001500);
+        report.findings.clear();
+        save(1700001600, 0);
+    }
+
     TEST_F(ProProgressRepositoryTest, CoachingReportsGoWithTheirFirstMatch) {
         ASSERT_TRUE(ProProgressRepository::SaveCoachingReport(*conn, Report(1, 1700000600, {{"zero_boost", 1, 3, 30, 14, 6, 40, "Drill"}})));
         conn->Execute("DELETE FROM Matches WHERE id=1;");

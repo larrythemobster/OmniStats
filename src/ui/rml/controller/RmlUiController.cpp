@@ -639,8 +639,9 @@ void RmlUiController::Render() {
     // for every geometry handle. Per-draw buffers, constants, scissor and
     // texture changes are still applied by the render interface.
     m_renderInterface.BeginFrame();
-    m_context->Render();
+    const bool rendered = m_context->Render();
     m_renderInterface.EndFrame();
+    if (rendered) RecordShownCoaching();
     if (m_sharePrompt && !m_sharePromptRendered) {
         auto* root = Root("prompt-root");
         if (root && root->IsVisible(true) && root->QuerySelector("[data-action='share-prompt-accept']")) {

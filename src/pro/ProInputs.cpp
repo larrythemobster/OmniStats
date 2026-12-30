@@ -34,6 +34,7 @@ namespace {
 
     struct IssuedReport {
         int64_t session = 0, sessionAt = 0, issuedAt = 0;
+        int64_t playlist = -1;
     };
 
     IssuedReport ReadIssued(const std::string& text) {
@@ -46,6 +47,7 @@ namespace {
         read("session", issued.session);
         read("session_at", issued.sessionAt);
         read("issued_at", issued.issuedAt);
+        read("playlist", issued.playlist);
         return issued;
     }
 
@@ -109,6 +111,25 @@ namespace {
     }
 }
 
+bool ProReportScope::Changed(const std::string& account, uint64_t historyRevision, int64_t checkedAtUnix, int64_t nowUnix) {
+    const auto hour = nowUnix / 3600;
+    if (m_revision == historyRevision && m_checkedAt == checkedAtUnix && m_hour == hour && m_account == account) return false;
+    m_account = account;
+    m_revision = historyRevision;
+    m_checkedAt = checkedAtUnix;
+    m_hour = hour;
+    return true;
+}
+
+ProReports ProReports::Missing(const ProReports& displayed) const {
+    return {.coach = coach == displayed.coach ? std::nullopt : coach,
+            .duo = duo == displayed.duo ? std::nullopt : duo,
+            .roadmap = roadmap == displayed.roadmap ? std::nullopt : roadmap,
+            .wrapped = wrapped == displayed.wrapped ? std::nullopt : wrapped,
+            .challenges = challenges && !displayed.challenges,
+            .trends = trends && !displayed.trends};
+}
+
 ProEngine::ReviewInput ProInputs::Review(const MatchDetail& detail, const std::string& account) {
     if (!detail.analytics || account.empty() || account != detail.accountPrimaryId) return {};
     const auto* player = detail.analytics->FindPlayer(account);
@@ -146,8 +167,8 @@ std::wstring ProInputs::LocalReplay(DatabaseManager& db, const std::string& matc
     return {};
 }
 
-ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const SessionRecap& recap, int playlistId) {
-    ProEngine::CoachInput input{std::move(history.primaryId), recap.id, playlistId};
+ProEngine::CoachInput ProInputs::Coach(const ProEngine::TrendsInput& history, const SessionRecap& recap, int playlistId) {
+    ProEngine::CoachInput input{history.primaryId, recap.id, playlistId};
     if (!recap.account.empty() && recap.account != input.primaryId) return input;
     // Live and freshly ended recaps may not have a Sessions row yet.
     const std::unordered_set<std::string_view> guids(recap.matchGuids.begin(), recap.matchGuids.end());
@@ -169,14 +190,15 @@ ProEngine::CoachInput ProInputs::Coach(ProEngine::TrendsInput&& history, const S
         input.playlists.push_back(id);
     std::stable_sort(input.playlists.begin(), input.playlists.end(), [&](int a, int b) { return counts.at(a) > counts.at(b); });
     if (!counts.contains(playlistId)) input.playlistId = input.playlists.front();
-    for (auto& m : history.matches) {
+    input.session.reserve(counts.at(input.playlistId));
+    for (const auto& m : history.matches) {
         if (m.row.playlistId != input.playlistId) continue;
         if (selected(m))
-            input.session.push_back(std::move(m));
+            input.session.push_back(m);
         else if (m.row.timestampUnix >= start - kBaselineSeconds && m.row.timestampUnix < start)
-            input.baseline.push_back(std::move(m));
+            input.baseline.push_back(m);
         else if (m.row.timestampUnix >= start - kEarlierSeconds && m.row.timestampUnix < start)
-            input.earlier.push_back(std::move(m));
+            input.earlier.push_back(m);
     }
     return input;
 }
@@ -188,44 +210,63 @@ FreeCoachReport ProInputs::FreeCoach(DatabaseManager& db, const EntitlementSnaps
     auto issued = ReadIssued(db.GetSetting(setting));
     // A clock that moved backwards must not hold the next report.
     if (issued.issuedAt > nowUnix) issued = {};
-    std::vector<ProEngine::Match> history;
+    ProEngine::TrendsInput history{.primaryId = primaryId};
     {
         auto read = db.ReadConnection();
         // An issued session can be two weeks old, and its baseline reaches 30 days further back.
-        history = History(read.Get(), primaryId, {nowUnix - 2 * ProEngine::WeekSeconds - kBaselineSeconds - 86400, nowUnix + 1});
+        history.matches = History(read.Get(), primaryId, {nowUnix - 2 * ProEngine::WeekSeconds - kBaselineSeconds - 86400, nowUnix + 1});
     }
     std::map<int64_t, int64_t> ended;
-    for (const auto& m : history)
+    for (const auto& m : history.matches)
         if (m.sessionId > 0) ended[m.sessionId] = m.row.timestampUnix;
-    const auto build = [&](int64_t session) {
-        const auto input = Coach({.primaryId = primaryId, .matches = history}, {.id = session}, -1);
-        return ProEngine::BuildFreeCoachReport(entitlement, input);
-    };
-    if (nowUnix < issued.issuedAt + ProEngine::WeekSeconds && ended.contains(issued.session)) {
-        out.report = build(issued.session);
+    if (issued.issuedAt > 0 && nowUnix < issued.issuedAt + ProEngine::WeekSeconds) {
+        out.nextAtUnix = issued.issuedAt + ProEngine::WeekSeconds;
+        if (!ended.contains(issued.session)) return out;
+        const auto input = Coach(history, {.id = issued.session}, static_cast<int>(issued.playlist));
+        // Older clients issued only the most-played playlist and didn't store its id.
+        if (issued.playlist >= 0 && issued.playlist != input.playlistId) return out;
+        out.report = ProEngine::BuildFreeCoachReport(entitlement, input);
         if (!out.report.findings.empty()) {
-            out.sessionAtUnix = ended.at(issued.session);
-            out.nextAtUnix = issued.issuedAt + ProEngine::WeekSeconds;
-            return out;
+            out.sessionAtUnix = issued.sessionAt;
+            out.sessionId = issued.session;
+            out.playlistId = input.playlistId;
         }
+        return out;
     }
     std::vector<std::pair<int64_t, int64_t>> sessions;
     for (const auto& [id, at] : ended)
-        if (at > issued.sessionAt && at >= nowUnix - ProEngine::WeekSeconds) sessions.emplace_back(at, id);
+        if (id != issued.session && at > issued.sessionAt && at >= nowUnix - ProEngine::WeekSeconds) sessions.emplace_back(at, id);
     std::ranges::sort(sessions, std::greater{});
     for (const auto& [at, id] : sessions) {
-        out.report = build(id);
-        if (out.report.locked) return out;
-        if (!out.hasSession) {
-            out.hasSession = true;
-            out.sessionMatches = out.report.sessionMatches;
-            out.baselineMatches = out.report.baselineMatches;
+        const auto first = Coach(history, {.id = id}, -1);
+        for (int playlist : first.playlists) {
+            if (playlist == first.playlistId)
+                out.report = ProEngine::BuildFreeCoachReport(entitlement, first);
+            else
+                out.report = ProEngine::BuildFreeCoachReport(entitlement, Coach(history, {.id = id}, playlist));
+            if (out.report.locked) return out;
+            if (id == sessions.front().second) {
+                const auto missing = [](int games, int baseline) {
+                    return std::max(0, ProEngine::CoachReport::MinSessionGames - games) +
+                           std::max(0, ProEngine::CoachReport::MinBaselineGames - baseline);
+                };
+                if (!out.hasSession || missing(out.report.sessionMatches, out.report.baselineMatches) < missing(out.sessionMatches, out.baselineMatches)) {
+                    out.hasSession = true;
+                    out.sessionId = id;
+                    out.playlistId = playlist;
+                    out.sessionMatches = out.report.sessionMatches;
+                    out.baselineMatches = out.report.baselineMatches;
+                }
+            }
+            if (out.report.findings.empty()) continue;
+            const nlohmann::json saved{{"session", id}, {"session_at", at}, {"issued_at", nowUnix}, {"playlist", playlist}};
+            if (!db.SetSetting(setting, saved.dump())) return {};
+            out.sessionAtUnix = at;
+            out.sessionId = id;
+            out.playlistId = playlist;
+            out.nextAtUnix = nowUnix + ProEngine::WeekSeconds;
+            return out;
         }
-        if (out.report.findings.empty()) continue;
-        if (!db.SetSetting(setting, nlohmann::json{{"session", id}, {"session_at", at}, {"issued_at", nowUnix}}.dump())) break;
-        out.sessionAtUnix = at;
-        out.nextAtUnix = nowUnix + ProEngine::WeekSeconds;
-        return out;
     }
     out.report = {};
     return out;
@@ -258,9 +299,8 @@ void ProInputs::LoadCoachingHistory(DatabaseManager& db, ProEngine::CoachInput& 
     input.saved = ProProgressRepository::ListCoachingReports(read.Get(), input.primaryId, input.playlistId, kSavedReports);
 }
 
-void ProInputs::SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& input, const ProEngine::CoachReport& report) {
-    // Only reports that compared the session with its baseline are coaching history.
-    if (report.locked || input.session.empty() || !report.progress.empty() || report.sessionMatches == 0) return;
+std::optional<ProProgress::CoachingReport> ProInputs::CoachingRecord(const ProEngine::CoachInput& input, const ProEngine::CoachReport& report) {
+    if (report.locked || input.session.empty() || !report.progress.empty() || report.sessionMatches == 0) return std::nullopt;
     const auto [first, last] = std::minmax_element(input.session.begin(), input.session.end(), [](const auto& a, const auto& b) {
         return a.row.timestampUnix != b.row.timestampUnix ? a.row.timestampUnix < b.row.timestampUnix : a.row.matchId < b.row.matchId;
     });
@@ -269,13 +309,19 @@ void ProInputs::SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& i
                                       .firstMatchId = first->row.matchId,
                                       .lastMatchAtUnix = last->row.timestampUnix,
                                       .sessionMatches = report.sessionMatches,
-                                      .baselineMatches = report.baselineMatches,
-                                      .savedAtUnix = static_cast<int64_t>(std::time(nullptr))};
+                                      .baselineMatches = report.baselineMatches};
     for (const auto& f : report.findings)
         saved.findings.push_back({f.id, static_cast<int>(f.kind), f.severity, f.value, f.baseline, f.sampleMatches, f.baselineMatches,
                                   f.practice});
+    return saved;
+}
+
+bool ProInputs::SaveShownCoaching(DatabaseManager& db, ProProgress::CoachingReport saved, int64_t shownAtUnix) {
+    if (shownAtUnix <= 0) return false;
+    saved.savedAtUnix = std::time(nullptr);
+    saved.goalShownAtUnix = shownAtUnix;
     auto lock = db.LockWriter();
-    if (!db.m_db.IsOpen()) return;
+    if (!db.m_db.IsOpen()) return false;
     try {
         // A report opened for an older session was never shown when it mattered, so it is not history.
         Statement newer(db.m_db, R"(
@@ -283,14 +329,14 @@ void ProInputs::SaveCoaching(DatabaseManager& db, const ProEngine::CoachInput& i
                           WHERE m.playlist_id=?2 AND COALESCE(m.result_pending,0)=0 AND m.win IS NOT NULL
                             AND CAST(strftime('%s',m.timestamp) AS INTEGER)>?3);
         )");
-        newer.Bind(1, input.primaryId);
-        newer.Bind(2, input.playlistId);
+        newer.Bind(1, saved.account);
+        newer.Bind(2, saved.playlistId);
         newer.Bind(3, saved.lastMatchAtUnix);
-        if (newer.Step() && newer.Get<bool>(0)) return;
-    } catch (const std::exception&) {
-        return;
+        if (newer.Step() && newer.Get<bool>(0)) return false;
+    } catch (const database::sqlite::SqliteError&) {
+        return false;
     }
-    ProProgressRepository::SaveCoachingReport(db.m_db, saved);
+    return ProProgressRepository::SaveCoachingReport(db.m_db, saved);
 }
 
 std::optional<ProChallengeState> ProInputs::SyncChallenge(DatabaseManager& db, const std::string& primaryId) {
@@ -427,13 +473,14 @@ ProEngine::DuoInput ProInputs::Duo(DatabaseManager& db, const std::string& prima
     return input;
 }
 
-ProEngine::WrappedInput ProInputs::Wrapped(DatabaseManager& db, const std::string& primaryId, int season) {
-    auto read = db.ReadConnection();
-    auto summaries = SeasonRepository::GetSeasonSummaries(read.Get(), primaryId);
+ProEngine::WrappedInput ProInputs::Wrapped(DatabaseManager& db, const ProEngine::DuoInput& history, int season) {
+    auto summaries = SeasonRepository::GetSeasonSummaries(db.ReadConnection().Get(), history.primaryId);
     const auto it = std::find_if(summaries.begin(), summaries.end(), [season](const SeasonSummary& summary) {
         return summary.season.season == season;
     });
     if (it == summaries.end()) return {};
-    auto matches = History(read.Get(), primaryId, {it->season.startsAt, it->endExclusive});
-    return {primaryId, std::move(*it), std::move(matches)};
+    const auto time = [](const ProEngine::Match& match) { return match.row.timestampUnix; };
+    const auto first = std::ranges::lower_bound(history.matches, it->season.startsAt, {}, time);
+    const auto last = std::ranges::lower_bound(first, history.matches.end(), it->endExclusive, {}, time);
+    return {history.primaryId, std::move(*it), {first, last}};
 }
