@@ -20,7 +20,7 @@ namespace {
         bool share;
         std::optional<float> ProEngine::Metrics::* field;
         int ProEngine::Metrics::* count = nullptr;
-        bool kickoff = false;
+        int ProEngine::Metrics::* attempts = nullptr;
     };
 
     const std::vector<MetricDef>& MetricDefs() {
@@ -29,8 +29,8 @@ namespace {
             {"win_rate", "Win rate", true, &M::winRate},
             {"zero_boost", "Zero boost", true, &M::zeroBoostShare, &M::zeroBoostGames},
             {"possession", "Team possession", true, &M::possessionShare, &M::possessionGames},
-            {"kickoff_first_touch", "Kickoff first touch", true, &M::kickoffFirstTouchRate, &M::firstTouches, true},
-            {"kickoff_possession", "Kickoff possession", true, &M::kickoffPossessionRate, &M::kickoffPossessions, true},
+            {"kickoff_first_touch", "Team first touch", true, &M::kickoffFirstTouchRate, &M::firstTouchGames, &M::firstTouches},
+            {"kickoff_possession", "Team possession at 3s", true, &M::kickoffPossessionRate, &M::kickoffPossessionGames, &M::kickoffPossessions},
             {"supersonic", "Supersonic", true, &M::supersonicShare, &M::supersonicGames},
             {"aerials", "Aerial touches", true, &M::aerialShare, &M::aerialGames},
             {"demos_taken", "Demos taken", false, &M::demosTaken, &M::demoGames},
@@ -51,6 +51,10 @@ namespace {
 
     std::string Format(const MetricDef& def, float v) {
         return def.share ? Percent(v) : std::format("{:.1f}", v);
+    }
+
+    std::string KickoffSample(int games, int attempts) {
+        return std::format("{} game{} · {} kickoff{}", games, games == 1 ? "" : "s", attempts, attempts == 1 ? "" : "s");
     }
 
     enum class DateZone { Utc,
@@ -184,7 +188,7 @@ namespace {
     std::string MeasurementRule(std::string_view id) {
         if (id == "zero_boost" || id == "supersonic" || id == "slow")
             return std::format("at least {} seconds of recorded car data", ProEngine::Metrics::MinCarSeconds);
-        if (id == "kickoff_possession") return "a recorded kickoff possession";
+        if (id == "kickoff_possession") return "known team possession 3 seconds after kickoff";
         if (id == "aerial_share" || id == "hard_hits") return "at least one recorded hit";
         if (id == "own_third") return "at least one hit with a recorded location";
         if (id == "possession") return "recorded team possession";
@@ -203,7 +207,8 @@ namespace {
         const auto name = playlistNames.find(c.playlistId);
         const std::string playlist = name == playlistNames.end() ? "the same playlist" : name->second;
         const std::string average = p.average ? ChallengeAverage(share, *p.average, c.target) : "";
-        const auto baseline = std::format("30-day average: {} over {} measured games.", ChallengeValue(share, c.baseline), c.baselineMatches);
+        auto baseline = std::format("30-day average: {} over {} measured games.", ChallengeValue(share, c.baseline), c.baselineMatches);
+        if (c.metric == "kickoff_possession") baseline += " Each game counts equally. This measures your team's possession 3 seconds after kickoff.";
         int shown = 0;
         for (const auto& match : state.matches) {
             if (shown == p.played) break;
@@ -317,11 +322,15 @@ namespace {
         if (p.together.mmrChange)
             r.mmr = std::format("{} MMR ({} game{})", SignedPartyValue(*p.together.mmrChange, 0), p.togetherSamples.changes,
                                 p.togetherSamples.changes == 1 ? "" : "s");
-        r.opponentNote = p.opponentNote;
         r.focus = p.focus;
         if (p.adjustedWinRate && p.adjustedWithoutWinRate) {
+            r.opponentNote = p.opponentNote;
+            r.adjustment = std::format("Matched opponents: {:.1f}% together vs {:.1f}% without. The shared rating bands count like {} games per side.",
+                                       *p.adjustedWinRate * 100, *p.adjustedWithoutWinRate * 100, p.overlapGames);
             if (!r.opponentNote.empty()) r.opponentNote += " ";
             r.opponentNote += "Adjusted win rate gives both sides the same mix of opponent ratings, grouped by 100 MMR.";
+        } else if (p.delta.winRate) {
+            r.adjustment = p.opponentNote.empty() ? "Not enough opponent ratings for an adjusted win rate." : p.opponentNote;
         }
         return r;
     }
@@ -384,14 +393,15 @@ namespace {
             rows.push_back({"Adjusted win rate", std::format("{:.1f}% ({} games)", *p.adjustedWinRate * 100, p.adjustedGames),
                             std::format("{:.1f}% ({} games)", *p.adjustedWithoutWinRate * 100, p.adjustedWithoutGames),
                             SignedPartyValue((*p.adjustedWinRate - *p.adjustedWithoutWinRate) * 100, 1) + " pp"});
-        auto add = [&](const char* label, std::optional<float> M::* field, bool share, int S::* count = nullptr, bool kickoffs = false) {
+        auto add = [&](const char* label, std::optional<float> M::* field, bool share, int S::* count = nullptr, int M::* measured = nullptr) {
             const auto value = [&](const M& metrics, const S& samples, int games) {
                 const auto v = metrics.*field;
                 if (!v) return std::string(DisplayText::kNoValue);
                 auto text = share ? std::format("{:.1f}%", *v * 100) : std::format("{:.2f}", *v);
-                if (count && samples.*count > 0 && (kickoffs || samples.*count < games))
-                    text += std::format(" ({} {})", samples.*count, kickoffs ? "KO" : samples.*count == 1 ? "game"
-                                                                                                          : "games");
+                if (measured)
+                    text += " · " + KickoffSample(metrics.*measured, samples.*count);
+                else if (count && samples.*count > 0 && samples.*count < games)
+                    text += std::format(" ({} game{})", samples.*count, samples.*count == 1 ? "" : "s");
                 return text;
             };
             auto& row = rows.emplace_back();
@@ -405,8 +415,8 @@ namespace {
         add("Goals scored per game", &M::goalsFor, false);
         add("Goals conceded per game", &M::goalsAgainst, false);
         add("Team possession", &M::possessionShare, true, &S::possession);
-        add("Kickoff possession", &M::kickoffPossessionRate, true, &S::kickoffPossessions, true);
-        add("Kickoff first touches", &M::kickoffFirstTouchRate, true, &S::firstTouches, true);
+        add("Team possession 3s after kickoff", &M::kickoffPossessionRate, true, &S::kickoffPossessions, &M::kickoffPossessionGames);
+        add("Team first touch at kickoff", &M::kickoffFirstTouchRate, true, &S::firstTouches, &M::firstTouchGames);
         add("Time on zero boost", &M::zeroBoostShare, true, &S::zeroBoost);
         add("Demos taken per game", &M::demosTaken, false, &S::demos);
         const auto record = [](int wins, int losses) {
@@ -430,10 +440,6 @@ namespace {
             const int streak = p.currentStreak;
             rows.push_back({"Win streaks", std::format("Best {} · Now {}{}", p.bestWinStreak, streak >= 0 ? "W" : "L", std::abs(streak)), ""});
         }
-    }
-
-    std::string PctOrDash(const std::optional<float>& v) {
-        return v ? Percent(*v) : DisplayText::kNoValue;
     }
 
     struct CompareDef {
@@ -805,6 +811,7 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
         s.RegisterMember("together_rate", &ProPartyRow::togetherRate);
         s.RegisterMember("without_rate", &ProPartyRow::withoutRate);
         s.RegisterMember("intervals", &ProPartyRow::intervals);
+        s.RegisterMember("adjustment", &ProPartyRow::adjustment);
         s.RegisterMember("metrics", &ProPartyRow::metrics);
         s.RegisterMember("replay_metrics", &ProPartyRow::replayMetrics);
         s.RegisterMember("summary", &ProPartyRow::summary);
@@ -903,6 +910,8 @@ void ProInsightsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("weekly_focus", &m_trendsSource.weekly.focus);
     c.Bind("weekly_practice", &m_trendsSource.weekly.practice);
     c.Bind("pro_duo_empty", &m_duoEmpty);
+    c.Bind("pro_unknown_lineup", &m_unknownLineup);
+    c.Bind("pro_speed_match", &m_wrappedSpeedMatch);
     c.Bind("pro_wrapped_stats", &m_wrappedStats);
     c.Bind("pro_wrapped_findings", &m_wrappedFindings);
     c.Bind("pro_wrapped_months", &m_wrappedMonths);
@@ -1213,10 +1222,12 @@ void ProInsightsView::RebuildTrendRows(const ProEngine::PlaylistSeries* series) 
             const int n = def.count ? it->metrics.*def.count : it->matches;
             std::string sample;
             if (n > 0) {
-                if (!def.kickoff && n < it->matches)
+                if (def.attempts)
+                    sample = KickoffSample(n, it->metrics.*def.attempts);
+                else if (n < it->matches)
                     sample = std::format("{} of {} games", n, it->matches);
                 else
-                    sample = std::format("{} {}{}", n, def.kickoff ? "kickoff" : "game", n == 1 ? "" : "s");
+                    sample = std::format("{} game{}", n, n == 1 ? "" : "s");
             }
             auto& row = out.emplace_back();
             row.label = weekly ? Date(it->startsAtUnix, DateZone::Utc) : std::format("Season {}", it->season);
@@ -1231,8 +1242,8 @@ void ProInsightsView::RebuildTrendRows(const ProEngine::PlaylistSeries* series) 
         build(series->weekly, true, m_trendWeeks);
         build(series->seasons, false, m_trendSeasons);
         m_trendsSample = std::format("{} · Only weeks and seasons with at least {} games qualify.", series->playlist, ProEngine::ProTrendsReport::MinPeriodGames);
-        if (def.kickoff)
-            m_trendsSample += " Rates use kickoffs with a known outcome, not the number of games.";
+        if (def.attempts)
+            m_trendsSample += " Each measured game counts equally. First touch means your team touched the ball first. Possession is the last known team in control 3 seconds after kickoff.";
         else if (def.count)
             m_trendsSample += " Each game needs " + MeasurementRule(def.id == std::string_view("aerials") ? "aerial_share" : def.id) + " to count.";
         if (m_trendWeeks.empty() && !series->weekly.empty() && !m_trendSeasons.empty())
@@ -1260,6 +1271,11 @@ void ProInsightsView::SetDuo(const ProEngine::DuoReport& report, const std::map<
     m_overview.SetTeammate(report.duos, m_partyGroups[0].rows);
     fill(m_partyGroups[1], report.trios);
     m_duoEmpty = report.locked ? "Refresh your Pro status in Settings > Accounts to see duo and trio reports." : report.emptyReason;
+    m_unknownLineup.clear();
+    if (!report.locked && (report.unknownLineupWins || report.unknownLineupLosses))
+        m_unknownLineup = std::format("Unknown lineup · {}W {}L. Missing teammate IDs exclude these games from both groups.",
+                                      report.unknownLineupWins, report.unknownLineupLosses);
+    Dirty("pro_unknown_lineup");
     Dirty("pro_party_groups");
     Dirty("pro_duo_empty");
 }
@@ -1329,6 +1345,8 @@ void ProInsightsView::RebuildWrapped() {
     m_wrappedMonths.clear();
     m_wrappedParties.clear();
     m_wrappedEmpty = w.locked ? "Refresh your Pro status in Settings > Accounts to see your full Wrapped." : w.emptyReason;
+    m_wrappedSpeedMatch = WrappedSpeedMatchId() > 0;
+    Dirty("pro_speed_match");
     if (!w.locked && w.emptyReason.empty()) {
         auto add = [&](const char* label, std::string value) {
             if (!value.empty() && value != DisplayText::kNoValue) m_wrappedStats.push_back({label, std::move(value)});
@@ -1338,7 +1356,7 @@ void ProInsightsView::RebuildWrapped() {
         const auto total = [](std::optional<int> n) { return n ? std::to_string(*n) : DisplayText::kNoValue; };
         if (w.goals || w.assists || w.saves)
             add("Goals / assists / saves", std::format("{} / {} / {}", total(w.goals), total(w.assists), total(w.saves)));
-        if (w.fastestGoalKph) add("Fastest goal", DisplayText::Speed(*w.fastestGoalKph, m_imperialUnits));
+        if (w.fastestGoalKph) add("Highest goal speed", DisplayText::Speed(*w.fastestGoalKph, m_imperialUnits));
         const auto measured = [](const std::string& value, int games) {
             return games ? std::format("{} · {} game{}", value, games, games == 1 ? "" : "s") : value;
         };
@@ -1346,9 +1364,9 @@ void ProInsightsView::RebuildWrapped() {
         if (!w.playstyleEarly.empty() && !w.playstyleLate.empty() && w.playstyleEarly != w.playstyleLate)
             add("Style shift", measured(StyleLabel(w.playstyleEarly), w.earlyStyleGames) + " to " + measured(StyleLabel(w.playstyleLate), w.lateStyleGames));
         if (w.metrics.kickoffFirstTouchRate)
-            add("Kickoff first touch", std::format("{} / {} KO", PctOrDash(w.metrics.kickoffFirstTouchRate), w.metrics.firstTouches));
+            add("Team first touch at kickoff", Percent(*w.metrics.kickoffFirstTouchRate) + " · " + KickoffSample(w.metrics.firstTouchGames, w.metrics.firstTouches));
         if (w.metrics.kickoffPossessionRate)
-            add("Kickoff possession", std::format("{} / {} KO", PctOrDash(w.metrics.kickoffPossessionRate), w.metrics.kickoffPossessions));
+            add("Team possession 3s after kickoff", Percent(*w.metrics.kickoffPossessionRate) + " · " + KickoffSample(w.metrics.kickoffPossessionGames, w.metrics.kickoffPossessions));
         const auto rate = [&](const char* label, std::optional<float> value, int games) {
             if (value)
                 add(label, measured(Percent(*value), games));

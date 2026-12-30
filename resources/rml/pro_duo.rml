@@ -17,6 +17,7 @@
         <button class="tab-button pill" data-action="pro-party-days" data-days="0" data-class-active="pro_party_days == 0 && pro_party_season == ''">All time</button>
     </div>
     <div class="muted pro-empty" data-if="pro_loading && pro_mode == 'pro'">Analyzing your games...</div>
+    <div class="pro-note" data-if="pro_unknown_lineup != ''">{{pro_unknown_lineup}}</div>
     <div data-for="group : pro_party_groups">
         <div class="party-row header party-columns" data-if="group.rows.size > 0">
             <div class="party-name">{{group.label}}</div>
@@ -53,10 +54,11 @@
                         </div>
                     </div>
                     <div class="party-gap">
-                        <div class="label">Win rate gap</div>
+                        <div class="label">Raw win rate gap</div>
                         <div class="value mono" data-class-win="p.tone == 1" data-class-loss="p.tone == -1">{{p.delta}}</div>
                     </div>
                 </div>
+                <div class="pro-note" data-if="p.adjustment != ''">{{p.adjustment}}</div>
                 <div class="row gap-sm wrap party-tools">
                     <div class="party-note">{{p.summary}}</div>
                     <button class="ghost compact" data-if="p.delta != ''" data-action="pro-party-toggle" data-section="party-method" data-attr-data-index="p.index">{{p.method_open ? 'Hide explanation' : 'How to read this'}}</button>
@@ -80,6 +82,7 @@
                     <div class="party-cell mono" data-if="p.delta != ''">{{metric.without}}</div>
                     <div class="party-cell mono" data-if="p.delta != ''">{{metric.difference}}</div>
                 </div>
+                <div class="label field-key">Team kickoff rates weight each measured game equally. First touch and possession after 3 seconds can go to different teams.</div>
                 <div class="pro-note party-positioning"><span class="value">Spacing and rotation</span>{{p.replay_sample}}</div>
                 <div class="party-row header" data-if="p.replay_metrics.size > 0">
                     <div class="party-name">Replay stats</div>

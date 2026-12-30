@@ -6,6 +6,7 @@
 #include "ui/rml/views/ProInsightsView.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <format>
 
 void ProOverviewView::Bind(Rml::DataModelConstructor& c) {
@@ -54,6 +55,11 @@ bool ProOverviewView::SetAccount(const EntitlementSnapshot& entitlement, int64_t
                 trial += std::format(" · {} min left", (left + 59) / 60);
             else
                 trial = "Trial ended";
+            const std::time_t expiry = *entitlement.expiresAtUnix;
+            std::tm local{};
+            char date[24]{};
+            if (left > 0 && localtime_s(&local, &expiry) == 0 && std::strftime(date, sizeof(date), "%d %b %Y", &local))
+                trial += std::format(" · Ends {}", date);
         }
     }
     if (m_signedOut == signedOut && m_trial == trial) return false;
@@ -71,7 +77,11 @@ bool ProOverviewView::SetReplaySetup(const ReplaySetup& setup) {
     m_replayNote.clear();
     m_replayAction = true;
     const auto& [games, analyzed] = setup.coverage;
-    if (games > 0) {
+    if (games == 0) {
+        m_replayTitle = "Field maps and replay habits";
+        m_replayCount = "No ranked 1v1, 2v2 or 3v3 games in the last 30 days.";
+        m_replayNote = "Play a ranked game to map touches. Save and analyze its replay for positioning and habits.";
+    } else {
         if (!setup.analyze && !setup.autoSave)
             m_replayNote = "Turn on Analyze saved replays and Auto-save replays.";
         else if (!setup.analyze)
@@ -81,16 +91,15 @@ bool ProOverviewView::SetReplaySetup(const ReplaySetup& setup) {
         else if (!setup.autoSave && analyzed * 2 < games)
             m_replayNote = "Turn on Auto-save replays, or save the replay yourself after each match.";
         else if (setup.autoSave && analyzed == 0) {
-            m_replayNote = "You're set up. Your next ranked game will add the first one.";
+            m_replayNote = "Save a replay of your next ranked game. Analysis runs between matches.";
             m_replayAction = false;
         }
-        m_replayTitle = "Get more from your replays";
+        m_replayTitle = analyzed ? "Replay data available" : "Analyze replays to see your habits";
         if (analyzed >= games) {
-            m_replayTitle = setup.analyze ? "Auto-save isn't working yet" : "New games won't get replay data";
             m_replayCount = std::format("{} from the last 30 days {} replay data for Field maps and Replay habits.",
                                         games == 1 ? "Your ranked game" : std::format("All {} of your ranked games", games), games == 1 ? "has" : "have");
         } else {
-            m_replayCount = std::format("{} of your {} ranked game{} from the last 30 days {} replay data. Field maps and Replay habits need it.",
+            m_replayCount = std::format("{} of your {} ranked game{} from the last 30 days {} replay data. Touch maps use tracked hits.",
                                         analyzed, games, games == 1 ? "" : "s", analyzed == 1 ? "has" : "have");
         }
     }

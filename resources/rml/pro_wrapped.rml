@@ -7,6 +7,8 @@
             <div class="pro-stat-value mono">{{s.value}}</div>
         </div>
     </div>
+    <button class="ghost" data-if="pro_speed_match" data-action="pro-speed-match">Review highest goal speed</button>
+    <div class="label field-key" data-if="pro_wrapped_stats.size > 0">Team kickoff rates give each measured game equal weight.</div>
     <div class="stat-section-title pro-subtitle" data-if="pro_wrapped_findings.size > 0">SECOND HALF VS FIRST HALF</div>
     <div class="coach-finding" data-for="f : pro_wrapped_findings">
         <div class="coach-headline"><span class="coach-kind" data-class-win="f.kind != 'Weakness'">{{f.kind}}</span> {{f.headline}}</div>

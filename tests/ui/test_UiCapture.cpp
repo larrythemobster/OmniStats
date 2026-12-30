@@ -23,6 +23,7 @@
 #include "../TestWait.hpp"
 #include "core/config/Config.hpp"
 #include "core/pro/EntitlementService.hpp"
+#include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "network/telemetry/SummaryService.hpp"
 #include "pro/ProEngine.hpp"
@@ -1789,21 +1790,21 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             Config::Update([&](ConfigData& c) { c = original; }, true);
         }
     } restore{original};
-    Config::Update([](ConfigData& c) {
+    Config::Update([&](ConfigData& c) {
         c = ConfigData{};
         c.second_monitor_mode = true;
         c.onboarding_completed = true;
         c.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
         c.terms_accepted_version = Config::CurrentTermsVersion;
         c.account_link_prompt_shown = true;
+        if (entitlement.IsPro()) {
+            c.account_refresh_token = "refresh";
+            c.account_device_public_id = "device";
+        }
     },
-                   true);
+                   false);
     const auto config = Config::Read();
     const std::string account = "Steam|capture_self";
-    auto state = std::make_shared<UiState>();
-    state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
-    state->entitlements->SetSnapshotForTesting(entitlement);
-    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { match.myPrimaryId = account; });
     struct ClearTransport {
         ~ClearTransport() {
             OmniNet::SetTransportForTesting({});
@@ -1832,9 +1833,19 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             "stolen_big":{"p5":0,"p10":0,"p25":1,"p50":2,"p75":3,"p90":4,"p95":5}}})";
         return res;
     });
+    std::shared_ptr<AccountClient> client;
+    if (entitlement.IsPro()) {
+        client = std::make_shared<AccountClient>();
+        client->SyncFromConfig();
+        client->SetCachedAccessTokenForTests("access", std::time(nullptr) + 900);
+    }
+    auto state = std::make_shared<UiState>();
+    state->entitlements = std::make_shared<EntitlementService>(nullptr, nullptr);
+    state->entitlements->SetSnapshotForTesting(entitlement);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) { match.myPrimaryId = account; });
     const auto summaryStore = std::filesystem::temp_directory_path() / "omnistats-capture-summaries.json";
     std::filesystem::remove(summaryStore);
-    state->summaries = std::make_shared<SummaryService>(summaryStore, nullptr, state->entitlements, nullptr);
+    state->summaries = std::make_shared<SummaryService>(summaryStore, client, state->entitlements, nullptr);
     {
         MatchSaveSnapshot m;
         m.matchGuid = "capture-summary";
@@ -2046,7 +2057,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         click(".topbar-actions [data-action='pro-open']");
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* overview = find(".pro-overview");
-            return overview && overview->GetInnerRML().find(entitlement.IsPro() ? "+19" : "+32") != std::string::npos;
+            return overview && overview->GetInnerRML().find(entitlement.IsPro() ? "+19" : "Example reports") != std::string::npos;
         }));
         const auto content = find(".pro-overview")->GetInnerRML();
         if (entitlement.IsPro()) {
@@ -2056,10 +2067,10 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
             EXPECT_NE(content.find("All 20 of your ranked games"), std::string::npos);
             EXPECT_NE(find(".pro-window .pro-trial"), nullptr);
         } else {
-            EXPECT_NE(content.find("Sam"), std::string::npos);
-            EXPECT_NE(content.find("Improvement"), std::string::npos);
-            EXPECT_NE(content.find("Weakness"), std::string::npos);
-            ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
+            EXPECT_EQ(find(".pro-overview .pro-week"), nullptr);
+            EXPECT_EQ(find(".pro-overview .coach-progress"), nullptr);
+            EXPECT_EQ(find(".pro-window .pro-preview-label"), nullptr);
+            ASSERT_NE(find(".pro-overview .free-coach-status"), nullptr);
         }
         capture("overview");
         click(".pro-overview [data-page='weekly']");
@@ -2083,7 +2094,18 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         capture("trends");
         controller.Resize(800, 600, 1.25f);
         controller.Update(Config::Read(), true);
+        auto* track = find("#pro-body .trend-week-rate .trend-track");
+        ASSERT_NE(track, nullptr);
+        EXPECT_GT(track->GetClientWidth(), 100.0f);
         capture("trends-compact");
+        auto* weeklyPicker = find(".pro-picker [data-page='weekly']");
+        ASSERT_NE(weeklyPicker, nullptr);
+        ASSERT_TRUE(weeklyPicker->Focus());
+        context->ProcessKeyDown(Rml::Input::KI_RETURN, 0);
+        context->ProcessKeyUp(Rml::Input::KI_RETURN, 0);
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-picker [data-page='weekly'].active") && find("#pro-body .weekly-report"); }));
+        click(".pro-picker [data-page='trends']");
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-picker [data-page='trends'].active") && find("#pro-body #trend-details-toggle"); }));
         controller.Resize(1920, 1080, 1.0f);
         controller.Update(Config::Read(), true);
         click("#pro-body #trend-details-toggle");
@@ -2093,7 +2115,16 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         EXPECT_EQ(find("#pro-body [data-action='challenge-cancel']") != nullptr, entitlement.IsPro());
         capture("challenges");
         click(".pro-window [data-page='coach']");
-        ASSERT_NE(find(entitlement.IsPro() ? "#pro-body .coach-observation" : "#pro-body .coach-finding"), nullptr);
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(entitlement.IsPro() ? "#pro-body .coach-observation" : "#pro-body .free-coach-status") != nullptr; }));
+        if (!entitlement.IsPro()) {
+            EXPECT_EQ(find("#pro-body .coach-finding"), nullptr);
+            click("#pro-body [data-page='coach-example']");
+            ASSERT_NE(find("#pro-body .coach-finding"), nullptr);
+            ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
+            EXPECT_EQ(find("#pro-body .coach-challenge"), nullptr);
+            EXPECT_EQ(find("#pro-body [data-action='challenge-start']"), nullptr);
+            capture("coach-example");
+        }
         click(".pro-window [data-page='roadmap']");
         ASSERT_NE(find("#pro-body .roadmap"), nullptr);
         EXPECT_EQ(find("#pro-body [data-action='roadmap-target']") != nullptr, entitlement.IsPro());
@@ -2171,7 +2202,8 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         click(".pro-window [data-page='replays']");
         ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .habit-goals .pitch-dot") != nullptr; }));
         const auto habits = find("#pro-body")->GetInnerRML();
-        EXPECT_NE(habits.find("Double commits"), std::string::npos);
+        EXPECT_NE(habits.find("Possible double commits"), std::string::npos);
+        EXPECT_NE(habits.find("contests"), std::string::npos);
         EXPECT_NE(habits.find("Speed flip"), std::string::npos);
         EXPECT_NE(habits.find(entitlement.IsPro() ? "2.0" : "2.1"), std::string::npos);
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
@@ -2184,10 +2216,26 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         controller.Update(config, false);
         capture("replay-habits-watch");
         click("#pro-body [data-kind='goals']");
-        EXPECT_NE(find("#pro-body .habit-moments")->GetInnerRML().find("You were ahead of the ball"), std::string::npos);
+        EXPECT_NE(find("#pro-body .habit-moments")->GetInnerRML().find("ahead of the ball"), std::string::npos);
         mapsBody->SetScrollTop(mapsBody->GetScrollHeight());
         controller.Update(config, false);
         capture("replay-habits-goals");
+        Rml::ElementList markers;
+        mapsBody->QuerySelectorAll(markers, ".habit-goals button.goal-cluster");
+        int total = 0;
+        for (auto* marker : markers)
+            if (marker->IsVisible(true)) total += std::atoi(marker->GetInnerRML().c_str());
+        EXPECT_EQ(total, 20);
+        click("#pro-body button.goal-cluster");
+        auto* plays = find("#pro-body .goal-plays");
+        ASSERT_NE(plays, nullptr);
+        Rml::ElementList listed;
+        plays->QuerySelectorAll(listed, ".party-row");
+        EXPECT_EQ(std::ranges::count_if(listed, [](auto* play) { return play->IsVisible(true); }), 5);
+        EXPECT_EQ(find("#pro-body .goal-plays [data-action='watch-play']") != nullptr, entitlement.IsPro());
+        capture("replay-habits-cluster");
+        click("#pro-body .goal-plays [data-action='habit-cluster']");
+        EXPECT_EQ(find("#pro-body .goal-plays"), nullptr);
         click(".pro-window [data-page='maps']");
         ASSERT_TRUE(WaitForTestCondition([&] { return find("#pro-body .field-cell") != nullptr; }));
         if (entitlement.IsPro()) {
@@ -2210,7 +2258,8 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         }
         if (!entitlement.IsPro()) {
             click(".pro-window [data-page='overview']");
-            EXPECT_EQ(find(".pro-overview .replay-setup"), nullptr);
+            ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-overview .replay-setup") != nullptr; }));
+            EXPECT_NE(find(".pro-overview .replay-setup")->GetInnerRML().find("No ranked"), std::string::npos);
             conn.Execute(R"(
                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<20)
                 INSERT INTO Matches(id,timestamp,arena,win,match_guid,playlist_id,gamemode,our_score,their_score)
@@ -2220,15 +2269,21 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                     SELECT id,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|capture_self","team":0,"car":{"sampledSeconds":300,"zeroBoostSeconds":'||(30+id%5)||'}'||
                                 CASE WHEN id<454 THEN ',"plays":{"whiffs":1}' ELSE '' END||'}]}' FROM Matches WHERE id>450;
             )");
+            // Direct fixture writes bypass the invalidation performed by match saves.
+            db->InsightsModel().Invalidate(account);
             click("[data-action='pro-close']");
             click(".topbar-actions [data-action='pro-open']");
-            ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-overview .replay-setup [data-action='open-replay-settings']") != nullptr; }));
-            EXPECT_NE(find(".replay-setup")->GetInnerRML().find("3 of your 20 ranked games"), std::string::npos);
+            ASSERT_TRUE(WaitForTestCondition([&] {
+                auto* setup = find(".pro-overview .replay-setup");
+                return setup && setup->GetInnerRML().find("3 of your 20 ranked games") != std::string::npos;
+            }));
+            EXPECT_NE(find(".pro-overview .replay-setup [data-action='open-replay-settings']"), nullptr);
             capture("replay-setup");
             if (ProEngine::Available()) {
                 click(".pro-window [data-page='coach']");
                 ASSERT_NE(find("#pro-body .free-coach-status"), nullptr);
-                EXPECT_NE(find("#pro-body .coach-challenge"), nullptr);
+                EXPECT_EQ(find("#pro-body .coach-challenge"), nullptr);
+                EXPECT_EQ(find("#pro-body .coach-finding"), nullptr);
                 capture("free-coach-waiting");
                 conn.Execute(R"(
                     INSERT INTO Sessions(id,account,started_at,ended_at) VALUES (90,'Steam|capture_self',unixepoch('now')-7200,unixepoch('now')-600);
@@ -2240,12 +2295,16 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                         SELECT id,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|capture_self","team":0,"car":{"sampledSeconds":300,"zeroBoostSeconds":120}}]}'
                         FROM Matches WHERE id>500;
                 )");
+                db->InsightsModel().Invalidate(account);
                 click("[data-action='pro-close']");
                 click(".topbar-actions [data-action='pro-open']");
                 ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-overview .free-coach") != nullptr; }));
+                EXPECT_EQ(find(".pro-overview .pro-week"), nullptr);
+                EXPECT_EQ(find(".pro-overview .coach-progress"), nullptr);
                 capture("free-coach-ready");
                 click(".pro-overview .free-coach [data-page='coach']");
                 ASSERT_NE(find("#pro-body .free-coach-more"), nullptr);
+                ASSERT_NE(find("#pro-body [data-action='free-coach-games']"), nullptr);
                 EXPECT_EQ(find("#pro-body .free-coach-status"), nullptr);
                 EXPECT_EQ(find("#pro-body .coach-challenge"), nullptr);
                 EXPECT_EQ(find("#pro-body .coach-status"), nullptr);
@@ -2254,7 +2313,8 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                 controller.Update(config, false);
                 capture("free-coach");
                 click(".pro-window [data-page='overview']");
-                ASSERT_NE(find(".pro-window .pro-preview-label"), nullptr);
+                EXPECT_EQ(find(".pro-window .pro-preview-label"), nullptr);
+                EXPECT_EQ(find(".pro-overview .pro-week"), nullptr);
             }
             state->entitlements->SetSnapshotForTesting(EntitlementSnapshot{.state = EntitlementSnapshot::State::SignedOut, .offerEnabled = true});
             ASSERT_NE(find(".pro-window [data-action='account-sign-in']"), nullptr);
@@ -2293,6 +2353,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                 INSERT INTO MatchPlayers(match_id,primary_id,name,team) VALUES (900,'Steam|new_account','Local',0);
                 INSERT INTO MatchAnalytics(match_id,format_version,data) VALUES (900,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|new_account","team":0}]}');
             )");
+            db->InsightsModel().Invalidate("Steam|new_account");
             auto saving = config;
             saving.analyze_saved_replays = saving.auto_save_replays = true;
             saving.key_save_replay = VK_BACK;
@@ -2353,22 +2414,13 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
         newer->DispatchEvent("click", {});
         ASSERT_TRUE(WaitForTestCondition([&] { return shows("1 win · Time on zero boost: 14%"); }));
     } else {
-        ASSERT_TRUE(WaitForTestCondition([&] { return find(".coach-finding") != nullptr; }));
+        ASSERT_TRUE(WaitForTestCondition([&] { return find(".free-coach-status") != nullptr; }));
+        EXPECT_EQ(find(".coach-finding"), nullptr);
+        EXPECT_EQ(find(".roadmap"), nullptr);
+        ASSERT_NE(find("[data-action='open-pro-example'][data-page='roadmap']"), nullptr);
+        ASSERT_NE(find("[data-action='open-pro-example'][data-page='coach-example']"), nullptr);
     }
     capture("coach");
-    if (!entitlement.IsPro()) {
-        auto* roadmap = find(".roadmap");
-        ASSERT_NE(roadmap, nullptr);
-        EXPECT_NE(roadmap->GetInnerRML().find("Road to Grand Champion I"), std::string::npos);
-        EXPECT_NE(roadmap->GetInnerRML().find("Preview with sample data"), std::string::npos);
-        EXPECT_NE(roadmap->GetInnerRML().find("Grand Champion · Median: 10%"), std::string::npos);
-        for (const char* action : {"[data-action='roadmap-target']", "[data-action='roadmap-playlist']", "[data-action='challenge-start']"}) {
-            auto* button = roadmap->QuerySelector(action);
-            EXPECT_TRUE(!button || !button->IsVisible(true)) << action;
-        }
-        showSection(".roadmap");
-        capture("roadmap");
-    }
     if (entitlement.IsPro()) {
         ASSERT_TRUE(WaitForTestCondition([&] {
             auto* active = find(".coach-challenge");
@@ -2440,6 +2492,7 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
                 SELECT id,1,'{"v":1,"playSeconds":300,"players":[{"id":"Steam|capture_self","team":0,"car":{"sampledSeconds":300,"zeroBoostSeconds":'||
                        CASE WHEN win THEN 24 + id%3 ELSE 54 + id%3 END||'}}]}' FROM Matches WHERE id>=400;
         )");
+        db->InsightsModel().Invalidate(account);
         auto* legend = find("[data-action='roadmap-target'][data-tier='22']");
         ASSERT_NE(legend, nullptr);
         legend->DispatchEvent("click", {});
@@ -2478,13 +2531,17 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     controller.Resize(1920, 1080, 1.0f);
     controller.Update(config, true);
     openTab("people");
-    ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
+    ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-section") != nullptr; }));
     showSection(".pro-section");
     capture("people");
-    find("[data-action='pro-party-toggle']")->DispatchEvent("click", {});
-    showSection(".party-details");
-    capture("party-expanded");
-    if (entitlement.IsPro()) {
+    if (!entitlement.IsPro()) {
+        ASSERT_NE(find("[data-action='open-pro-example'][data-page='duo']"), nullptr);
+        EXPECT_EQ(find("[data-action='pro-party-toggle']"), nullptr);
+    } else {
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='pro-party-toggle']") != nullptr; }));
+        find("[data-action='pro-party-toggle']")->DispatchEvent("click", {});
+        showSection(".party-details");
+        capture("party-expanded");
         auto* recent = find("[data-action='pro-party-sort'][data-sort='recent']");
         ASSERT_NE(recent, nullptr);
         recent->DispatchEvent("click", {});
@@ -2500,11 +2557,18 @@ static void CaptureProInsights(const EntitlementSnapshot& entitlement, const std
     }
     openTab("season");
     ASSERT_TRUE(WaitForTestCondition([&] { return find(".pro-section") != nullptr; }));
-    ASSERT_TRUE(WaitForTestCondition([&] { return find("#season-body .pro-stat") != nullptr; }));
+    if (entitlement.IsPro()) {
+        ASSERT_TRUE(WaitForTestCondition([&] { return find("#season-body .pro-stat") != nullptr; }));
+    } else {
+        EXPECT_EQ(find("#season-body .pro-stat"), nullptr);
+        ASSERT_NE(find("#season-body [data-action='open-pro-example'][data-page='season']"), nullptr);
+    }
     showSection("#season-body .pro-section");
     capture("season-full-wrapped");
     openTab("playstyle");
-    ASSERT_TRUE(WaitForTestCondition([&] { return find(".compare-block") != nullptr; }));
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        return find(entitlement.IsPro() ? ".compare-block .compare-sample.label" : ".compare-block .compare-share") != nullptr;
+    }));
     capture("playstyle-compare");
 }
 

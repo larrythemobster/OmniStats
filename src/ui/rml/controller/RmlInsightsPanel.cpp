@@ -948,6 +948,36 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
     } else if (action == "sessions-load-more") {
         m_insights.model.LoadMoreSessions();
         m_renderDirty = true;
+    } else if (action == "open-pro-example") {
+        if (m_insights.model.Pro().GetMode() != ProInsightsView::Mode::Preview) return true;
+        const auto page = Attribute(target, "data-page");
+        if (page != "roadmap" && page != "duo" && page != "season" && page != "challenges" && page != "coach-example") return true;
+        ShowProPanel();
+        SelectProPage(page);
+    } else if (action == "free-coach-games") {
+        auto& model = m_insights.model;
+        const auto id = model.Pro().FreeCoachSessionId();
+        if (model.Pro().GetMode() != ProInsightsView::Mode::Preview || id <= 0 || m_insightsAccount != EffectivePrimaryId()) return true;
+        if (m_proPanel.IsVisible()) ShowInsights(InsightsView::Tab::Recap, false);
+        const auto before = model.CurrentTab();
+        if (!model.OpenSessionById(id)) {
+            ShowToast("This session is no longer in your history.", Toast::Info);
+            return true;
+        }
+        if (before != InsightsView::Tab::Recap) m_insightsMotion.Switch(*m_insights.Document(), before, InsightsView::Tab::Recap);
+        m_insightsShowsEndedSession = true;
+        m_proFreeRecapSession = id;
+        RefreshRecapMatches();
+        m_recapMotion.Enter(model);
+        m_renderDirty = true;
+    } else if (action == "pro-speed-match") {
+        const auto& pro = m_insights.model.Pro();
+        const auto id = pro.WrappedSpeedMatchId();
+        if (id <= 0 || pro.GetMode() != ProInsightsView::Mode::Pro || m_insightsAccount != EffectivePrimaryId() ||
+            !m_proReports || m_proReports->displayed.wrapped != m_insights.model.WrappedSeason()) return true;
+        if (m_proPanel.IsVisible()) HideProPanel(PanelExit::Switch);
+        if (m_insights.IsVisible()) HideInsights(PanelExit::Switch);
+        ShowHistory(id);
     } else if (action == "pro-open-pricing") {
         OpenProPricing();
     } else if (action == "optin-enable") {
@@ -988,6 +1018,9 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         const int id = action == "field-playlist" ? std::atoi(Attribute(target, "data-playlist").c_str()) : maps.Playlist();
         const int days = action == "field-days" ? std::atoi(Attribute(target, "data-days").c_str()) : maps.Days();
         if (maps.Select(id, days)) RefreshPro(false);
+    } else if (action == "habit-cluster") {
+        const int index = std::atoi(Attribute(target, "data-index").c_str());
+        if (m_insights.model.Pro().ReplayHabits().SelectCluster(index)) m_renderDirty = true;
     } else if (action == "habit-moments") {
         if (m_insights.model.Pro().ReplayHabits().SelectMoments(Attribute(target, "data-kind"))) m_renderDirty = true;
     } else if (action == "watch-play") {

@@ -263,10 +263,9 @@
                 <div class="pro-section" data-if="pro_mode != 'hidden'">
                     <div class="row pro-section-head">
                         <div class="coach-headline grow">Duos and trios <span class="pro-badge">PRO</span></div>
-                        <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
-                        <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">See plans</button>
+                        <button class="ghost" data-if="pro_mode == 'preview'" data-action="open-pro-example" data-page="duo">View fictional lineups</button>
                     </div>
-                    <template src="pro_duo" />
+                    <div data-if="pro_mode == 'pro'"><template src="pro_duo" /></div>
                 </div>
             </div>
 
@@ -397,10 +396,9 @@
                     <div class="pro-section" data-if="pro_mode != 'hidden' && season_has_games">
                         <div class="row pro-section-head">
                             <div class="coach-headline grow">Season Wrapped <span class="pro-badge">PRO</span></div>
-                            <span class="pro-preview-label" data-if="pro_mode == 'preview'">Preview with sample data</span>
-                            <button class="primary compact" data-if="pro_mode == 'preview'" data-action="pro-open-pricing">See plans</button>
+                            <button class="ghost" data-if="pro_mode == 'preview'" data-action="open-pro-example" data-page="season">View example season</button>
                         </div>
-                        <template src="pro_wrapped" />
+                        <div data-if="pro_mode == 'pro'"><template src="pro_wrapped" /></div>
                     </div>
 
                 </div>

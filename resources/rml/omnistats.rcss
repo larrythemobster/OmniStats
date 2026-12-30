@@ -944,8 +944,6 @@ textarea.poll-comment { display: block; width: 100%; height: 54dp; padding: 7dp 
 }
 .settings-sidebar .settings-search-row button { width: auto; flex-shrink: 0; margin: 0; min-height: 28dp; height: 28dp; line-height: 26dp; font-size: 12dp; padding: 0 7dp; }
 .settings-window .settings-nav button { min-height: 34dp; line-height: 32dp; }
-.pro-window .settings-nav-group { display: block; padding: 14dp 10dp 4dp; font-size: 12dp; font-weight: 600; }
-.pro-window .settings-nav-group:first-child { padding-top: 0; }
 .settings-support button { min-height: 32dp; line-height: 30dp; }
 .settings-sidebar button.active { font-weight: 700; }
 .settings-window .settings-nav button.settings-more {
@@ -3332,10 +3330,21 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .settings-page input.theme-hex { min-width: 100dp; width: 100dp; margin-left: 6dp; }
 
 .pro-window { width: 964dp; height: 654dp; }
-.pro-window .settings-nav { padding-top: 14dp; }
-.pro-window .settings-nav button { min-height: 38dp; line-height: 36dp; }
-.pro-window .view-body { width: 0; min-width: 0; padding: 18dp 22dp; }
-.pro-window .view-header { gap: 12dp; }
+.pro-window .view-body { min-width: 0; padding: 14dp 16dp; }
+.pro-window .view-header { gap: 12dp; flex-wrap: wrap; }
+.pro-window .pro-picker { gap: 2dp; padding: 4dp 12dp 0; }
+.pro-picker .tab-button { flex-shrink: 0; border: 1dp transparent; border-bottom-width: 2dp; padding: 0 9dp; line-height: 29dp; }
+.pro-window button.compact { height: 28dp; min-height: 28dp; line-height: 26dp; font-size: 12dp; }
+.pro-window .pro-overview > .row { margin-bottom: 12dp; }
+.free-coach-status { display: block; margin-bottom: 12dp; }
+.free-coach-status button { margin-top: 8dp; }
+@media (max-width: 820dp) {
+    .pro-window .view-header { padding: 6dp 12dp; min-height: 44dp; gap: 8dp; }
+    .pro-window .pro-picker { padding: 2dp 6dp 0; }
+    .pro-picker .tab-button { padding: 0 5dp; min-height: 28dp; line-height: 25dp; font-size: 12dp; }
+    .pro-window .view-body { padding: 10dp 12dp; }
+    .pro-window .settings-page-title { margin-bottom: 6dp; }
+}
 .pro-window .pro-preview-label { font-size: 13dp; }
 .pro-window .roadmap .coach-section-title { font-size: 17dp; margin-top: 0; }
 .pro-window .settings-page-title, .pro-heading, .pro-overview, .pro-week-value, .pro-summary, .pro-summary .label, .pro-note { display: block; }
@@ -3400,8 +3409,21 @@ label.card-replay { min-height: 32dp; cursor: pointer; }
 .habit-moment-date { width: 48dp; flex-shrink: 0; }
 .habit-moment-result { width: 64dp; flex-shrink: 0; }
 .habit-moment-clock { width: 44dp; flex-shrink: 0; }
-.habit-goals .field-column { padding-top: 0; border-top-width: 0; }
-.habit-goals .party-cell.habit-goal-count { width: 140dp; }
+.habit-tables .party-cell .label, .goal-plays .party-name .label { display: block; font-size: 12dp; }
+.habit-tables .party-row, .habit-goals .party-row { padding: 4dp 0; border-bottom: 1dp #eef1f50f; }
+.habit-goals .field-results { margin-top: 10dp; gap: 16dp; }
+.habit-goals .field-column { flex-basis: 260dp; padding-top: 0; border-top-width: 0; }
+.habit-goals .party-cell.habit-goal-count { width: 48%; white-space: normal; }
+.habit-goals .pitch-container { width: 244dp; height: 306dp; }
+.habit-goals .goal-cluster { background-color: #38bdf8; color: #0b1620; border-radius: 18dp; }
+.habit-goals .goal-cluster.ahead { background-color: #ff8e95; border-radius: 2dp; }
+.habit-goals .goal-cluster.mixed { background-color: #fbbf24; border-radius: 14dp 2dp 14dp 2dp; }
+.habit-goals button.goal-cluster { box-sizing: border-box; width: 34dp; height: 34dp; margin: -17dp 0 0 -17dp; padding: 0; border: 2dp transparent; line-height: 30dp; font-weight: 700; font-size: 14dp; }
+.habit-goals .pitch-legend-row .goal-cluster { width: 16dp; height: 16dp; margin-right: 8dp; }
+.habit-goals button.goal-cluster:hover, .habit-goals button.goal-cluster.selected { border-color: #eef1f5; }
+.habit-goals button.goal-cluster.selected { background-color: #eef1f5; text-decoration: underline; }
+#app .habit-goals button.goal-cluster:focus-visible { border-color: #0b1620; background-color: #eef1f5; text-decoration: underline; }
+.goal-plays { display: block; }
 
 /* OmniStats Pro sections in Insights */
 .pro-badge { display: inline-block; padding: 0 4dp; margin-left: 4dp; border: 1dp #ff002188; border-radius: 4dp; color: #ff3a52; font-size: 9dp; font-weight: 700; letter-spacing: 0.3dp; line-height: 14dp; }

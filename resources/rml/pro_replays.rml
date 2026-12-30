@@ -15,43 +15,44 @@
         </div>
     </div>
     <div class="muted pro-empty habit-empty" data-if="habit_matches == 0 && pro_locked_message == ''">No ranked games in this range. Try another playlist or date range.</div>
+    <div class="label field-key" data-if="habit_matches > 0">{{habit_sample}}</div>
     <div class="habit-empty" data-if="habit_matches > 0 && habit_replays == 0">
         <div class="pro-note">{{habit_empty_note}}</div>
         <button class="ghost compact" data-action="open-replay-settings">Replay settings</button>
     </div>
     <div data-if="habit_replays > 0">
         <div class="field-takeaway">{{habit_takeaway}}<div class="pro-note" data-if="habit_practice != ''"><span class="value">Practice</span>{{habit_practice}}</div></div>
-        <div class="label">{{habit_sample}} · Averages per game</div>
+        <div class="label" data-if="habit_decisions.size > 0 || habit_mechanics.size > 0">Counts per 5 minutes of play. The 50/50 win rate counts decided contests.</div>
         <div class="row wrap field-results habit-tables">
-            <div class="field-column">
+            <div class="field-column" data-if="habit_decisions.size > 0">
                 <div class="party-row header">
                     <div class="party-name">Decisions</div>
-                    <div class="party-cell win">{{habit_wins}}</div>
-                    <div class="party-cell loss">{{habit_losses}}</div>
+                    <div class="party-cell win">Wins</div>
+                    <div class="party-cell loss">Losses</div>
                 </div>
                 <div class="party-row" data-for="row : habit_decisions">
                     <div class="party-name">{{row.label}}</div>
-                    <div class="party-cell mono">{{row.wins}}</div>
-                    <div class="party-cell mono">{{row.losses}}</div>
+                    <div class="party-cell mono">{{row.wins}}<div class="label">{{row.win_sample}}</div></div>
+                    <div class="party-cell mono">{{row.losses}}<div class="label">{{row.loss_sample}}</div></div>
                 </div>
             </div>
-            <div class="field-column">
+            <div class="field-column" data-if="habit_mechanics.size > 0">
                 <div class="party-row header">
                     <div class="party-name">Mechanics</div>
-                    <div class="party-cell win">{{habit_wins}}</div>
-                    <div class="party-cell loss">{{habit_losses}}</div>
+                    <div class="party-cell win">Wins</div>
+                    <div class="party-cell loss">Losses</div>
                 </div>
                 <div class="party-row" data-for="row : habit_mechanics">
                     <div class="party-name">{{row.label}}</div>
-                    <div class="party-cell mono">{{row.wins}}</div>
-                    <div class="party-cell mono">{{row.losses}}</div>
+                    <div class="party-cell mono">{{row.wins}}<div class="label">{{row.win_sample}}</div></div>
+                    <div class="party-cell mono">{{row.losses}}<div class="label">{{row.loss_sample}}</div></div>
                 </div>
             </div>
         </div>
         <div class="habit-moments" data-if="habit_moments.size > 0">
             <div class="row wrap gap-sm party-columns">
-                <div class="pro-heading grow">Watch your plays</div>
-                <button class="tab-button pill" data-if="habit_commit_moments > 0" data-action="habit-moments" data-kind="commits" data-class-active="habit_moment_kind == 'commits'">Double commits</button>
+                <div class="pro-heading grow">{{pro_mode == 'preview' ? 'Example plays' : 'Watch your plays'}}</div>
+                <button class="tab-button pill" data-if="habit_commit_moments > 0" data-action="habit-moments" data-kind="commits" data-class-active="habit_moment_kind == 'commits'">Possible double commits</button>
                 <button class="tab-button pill" data-if="habit_whiff_moments > 0" data-action="habit-moments" data-kind="whiffs" data-class-active="habit_moment_kind == 'whiffs'">Whiffs</button>
                 <button class="tab-button pill" data-if="habit_goal_moments > 0" data-action="habit-moments" data-kind="goals" data-class-active="habit_moment_kind == 'goals'">Goals against</button>
             </div>
@@ -62,9 +63,10 @@
                 <div class="party-name">{{row.text}}</div>
                 <button class="ghost compact" data-if="pro_mode == 'pro'" data-action="watch-play" data-attr-data-index="row.index">Watch</button>
             </div>
-            <div class="field-key label">Watch opens the replay in Rocket League, 4 seconds before the play. Only games with a replay saved on this PC are listed.</div>
+            <div class="field-key label" data-if="pro_mode == 'pro'">Watch opens a saved replay in Rocket League shortly before the play.</div>
         </div>
-        <div class="row wrap field-results habit-tables" data-if="habit_spawns.size > 0">
+        <div class="label field-key" data-if="habit_spawns.size > 0 || habit_approaches.size > 0">These kickoff outcomes come from replay analysis. The win rate includes even outcomes and needs 5 kickoffs.</div>
+        <div class="row wrap field-results habit-tables" data-if="habit_spawns.size > 0 || habit_approaches.size > 0">
             <div class="field-column">
                 <div class="party-row header">
                     <div class="party-name">Kickoffs by spawn</div>
@@ -91,32 +93,50 @@
             </div>
         </div>
         <div class="habit-goals" data-if="habit_conceded.size > 0">
-            <div class="row gap-sm party-columns">
+            <div class="row wrap gap-sm party-columns">
                 <div class="pro-heading">Goals against</div>
                 <span class="label">{{habit_goal_sample}}</span>
             </div>
+            <div class="label">{{habit_goal_timing}}</div>
             <div class="row wrap field-results">
-                <div class="field-chart">
-                    <div class="pitch-container">
-                        <div class="pitch-halfway-line"></div>
-                        <div class="pitch-center-circle"></div>
-                        <div class="pitch-goal-box top"></div>
-                        <div class="pitch-goal-box bottom"></div>
-                        <div data-for="spot : habit_spots" data-style-left="spot.left" data-style-top="spot.top" data-attr-class="spot.style"><div class="pitch-touch-pin"></div></div>
-                    </div>
+                <div class="pitch-container" data-if="habit_spots.size > 0">
+                    <div class="pitch-halfway-line"></div>
+                    <div class="pitch-center-circle"></div>
+                    <div class="pitch-goal-box top"></div>
+                    <div class="pitch-goal-box bottom"></div>
+                    <button class="pitch-dot goal-cluster" data-for="spot : habit_spots" data-style-left="spot.left" data-style-top="spot.top"
+                            data-action="habit-cluster" data-attr-data-index="spot.index" data-class-selected="habit_cluster == spot.index"
+                            data-class-ahead="spot.ahead == spot.plays.size" data-class-mixed="spot.ahead > 0 && spot.ahead != spot.plays.size">{{spot.plays.size}}</button>
                 </div>
                 <div class="field-column">
-                    <div class="party-row" data-for="row : habit_conceded">
-                        <div class="party-name">{{row.label}}</div>
-                        <div class="party-cell habit-goal-count mono">{{row.value}}</div>
+                    <div data-if="habit_cluster == -1">
+                        <div class="party-row" data-for="row : habit_conceded">
+                            <div class="party-name">{{row.label}}</div>
+                            <div class="party-cell habit-goal-count mono">{{row.value}}</div>
+                        </div>
+                        <div class="field-key label">Unknown means the replay lacks a reading, including a teammate's position.</div>
+                        <div class="pitch-legend-row"><span class="goal-cluster"></span><span class="label">Circle · Behind the ball</span></div>
+                        <div class="pitch-legend-row"><span class="goal-cluster ahead"></span><span class="label">Square · Ahead of the ball</span></div>
+                        <div class="pitch-legend-row"><span class="goal-cluster mixed"></span><span class="label">Split corners · Both positions</span></div>
+                        <div class="field-key label">Your goal is at the bottom. Select a number to see the plays in that area.</div>
                     </div>
-                    <div class="pitch-legend-row"><span class="pitch-legend-dot soft"></span><span class="label">You were behind the ball</span></div>
-                    <div class="pitch-legend-row"><span class="pitch-legend-dot hard"></span><span class="label">You were ahead of the ball</span></div>
-                    <div class="field-key label">Where you were when the scoring shot was taken. Your goal is at the bottom.</div>
+                    <div data-for="zone : habit_spots">
+                        <div class="goal-plays" data-if="habit_cluster == zone.index">
+                            <div class="row gap-sm">
+                                <div class="value grow">Goals in this area · {{zone.plays.size}}</div>
+                                <button class="ghost compact" data-action="habit-cluster" data-index="-1">All goals</button>
+                            </div>
+                            <div class="party-row" data-for="play : zone.plays">
+                                <div class="party-name"><span class="mono">{{play.date}} · {{play.clock}}</span><div class="label">{{play.position}}</div></div>
+                                <button class="ghost compact" data-if="pro_mode == 'pro' && play.index >= 0" data-action="watch-play" data-attr-data-index="play.index">Watch</button>
+                                <span class="label" data-if="pro_mode == 'pro' && play.index == -1">Watch unavailable</span>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
-        <div class="field-key label">Plays are detected automatically from car and ball movement, so single games can be off by a few.</div>
+        <div class="field-key label">OmniStats estimates plays from car and ball movement. Check the replay before drawing conclusions from one game.</div>
     </div>
 </body>
 </template>

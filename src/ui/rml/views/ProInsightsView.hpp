@@ -71,7 +71,7 @@ struct ProPartyMetric {
 struct ProPartyRow {
     Rml::String names, playlist, record, rate, delta, summary, samples, lastPlayed;
     Rml::String mmr, opponentNote, focus, replaySample;
-    Rml::String togetherRate, withoutRate, intervals;
+    Rml::String togetherRate, withoutRate, intervals, adjustment;
     std::vector<std::string> teammateIds;
     int playlistId = -1;
     int tone = 0, index = 0;
@@ -189,6 +189,9 @@ class ProInsightsView {
     const std::vector<ProPartyRow>& Duos() const {
         return m_partyGroups[0].rows;
     }
+    const Rml::String& UnknownLineup() const {
+        return m_unknownLineup;
+    }
     void ToggleParty(int index, bool method = false);
     const ProPartyRow* PartyRow(int index) const;
     bool SelectPartySeason(const std::string& season);
@@ -232,6 +235,9 @@ class ProInsightsView {
     static double BetterThan(double value, const std::array<double, 7>& percentiles, bool higherIsBetter);
     const std::vector<ProStatRow>& WrappedStats() const {
         return m_wrappedStats;
+    }
+    int64_t WrappedSpeedMatchId() const {
+        return m_mode == Mode::Pro && !m_wrappedSource.locked && m_wrappedSource.fastestGoalKph ? m_wrappedSource.fastestGoalMatchId : 0;
     }
 
   private:
@@ -293,7 +299,7 @@ class ProInsightsView {
     Rml::String m_trendsEmpty, m_trendsSample;
 
     std::vector<ProPartyGroup> m_partyGroups{{"Teammates"}, {"Exact trios"}};
-    Rml::String m_duoEmpty, m_partySort = "games";
+    Rml::String m_duoEmpty, m_unknownLineup, m_partySort = "games";
     Rml::String m_partySeason;
     int m_partyDays = 0;
 
@@ -302,6 +308,7 @@ class ProInsightsView {
     std::vector<ProTrendRow> m_wrappedMonths;
     std::vector<ProPartyRow> m_wrappedParties;
     Rml::String m_wrappedEmpty;
+    bool m_wrappedSpeedMatch = false;
     ProEngine::WrappedFull m_wrappedSource;
     std::map<int, std::string> m_wrappedPlaylists;
     bool m_imperialUnits = false;

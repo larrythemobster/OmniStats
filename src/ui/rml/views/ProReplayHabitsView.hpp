@@ -6,7 +6,7 @@
 #include <RmlUi/Core/Types.h>
 
 struct ProHabitRow {
-    Rml::String label, wins, losses;
+    Rml::String label, wins, losses, winSample, lossSample;
 };
 
 struct ProKickoffRow {
@@ -17,8 +17,15 @@ struct ProConcededRow {
     Rml::String label, value;
 };
 
+struct ProGoalPlay {
+    Rml::String date, clock, position;
+    int index = -1;
+};
+
 struct ProConcededSpot {
-    Rml::String left, top, style;
+    Rml::String left, top;
+    int index = 0, ahead = 0;
+    std::vector<ProGoalPlay> plays;
 };
 
 struct ProMomentRow {
@@ -54,19 +61,40 @@ class ProReplayHabitsView {
     // Accepts "commits", "whiffs" or "goals".
     bool SelectMoments(const std::string& kind);
     const ProEngine::HabitMoment* Moment(int index) const;
+    bool SelectCluster(int index);
+    int SelectedCluster() const {
+        return m_cluster;
+    }
+    const auto& Clusters() const {
+        return m_spots;
+    }
+    const auto& Conceded() const {
+        return m_conceded;
+    }
+    const auto& Decisions() const {
+        return m_decisions;
+    }
+    const auto& Coverage() const {
+        return m_sample;
+    }
+    const auto& GoalTiming() const {
+        return m_goalTiming;
+    }
 
   private:
     void RefreshMoments();
+    void GroupGoals(const std::vector<ProEngine::ConcededSpot>& spots);
     std::optional<Rml::DataModelHandle> m_handle;
     std::optional<Setup> m_setup;
     Rml::String m_emptyNote;
     int m_matches = 0, m_replays = 0;
-    Rml::String m_sample, m_wins, m_losses, m_takeaway, m_practice, m_goalSample;
+    Rml::String m_sample, m_takeaway, m_practice, m_goalSample, m_goalTiming;
     std::vector<ProHabitRow> m_decisions, m_mechanics;
     std::vector<ProKickoffRow> m_spawns, m_approaches;
     std::vector<ProConcededRow> m_conceded;
     std::vector<ProConcededSpot> m_spots;
-    std::vector<ProEngine::HabitMoment> m_moments;
+    int m_cluster = -1;
+    std::vector<ProEngine::HabitMoment> m_moments, m_watchGoals;
     Rml::String m_momentKind = "commits";
     int m_commits = 0, m_whiffs = 0, m_goals = 0;
     std::vector<ProMomentRow> m_momentRows;

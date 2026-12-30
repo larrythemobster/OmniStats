@@ -45,6 +45,42 @@ namespace {
         EXPECT_TRUE(view.WrappedStats().empty());
     }
 
+    TEST(ProInsightsView, FreeCoachKeepsOnlyTheEligibleSessionAndClearsUnavailableReports) {
+        ProInsightsView view;
+        view.SetMode(Mode::Preview);
+        FreeCoachReport free{.hasSession = true, .sessionMatches = 3, .baselineMatches = 12, .sessionId = 90, .playlistId = 11};
+        view.SetFreeCoach(free);
+        EXPECT_FALSE(view.FreeCoachReady());
+        EXPECT_NE(view.FreeCoachCounts().find("Doubles"), std::string::npos);
+        EXPECT_NE(view.FreeCoachCounts().find("3 of 5"), std::string::npos);
+        EXPECT_NE(view.FreeCoachCounts().find("12 of 20"), std::string::npos);
+        EXPECT_EQ(view.FreeCoachSessionId(), 90);
+        EXPECT_EQ(view.FreeCoachPlaylistId(), 11);
+
+        view.Overview().SetPage("coach-example");
+        free.report = {.locked = false, .sessionMatches = 5, .baselineMatches = 23, .playlist = "Doubles", .findings = {{.id = "zero_boost", .headline = "Time on zero boost: 27%"}}};
+        free.sessionAtUnix = 1795737600;
+        free.nextAtUnix = free.sessionAtUnix + ProEngine::WeekSeconds;
+        view.SetFreeCoach(free);
+        EXPECT_TRUE(view.FreeCoachReady());
+        EXPECT_EQ(view.Overview().Page(), "coach");
+        EXPECT_EQ(view.TopFinding(), "Time on zero boost: 27%");
+        EXPECT_TRUE(view.CoachRecurring().empty());
+        EXPECT_TRUE(view.CoachPractice().empty());
+        EXPECT_TRUE(view.FreeCoachCounts().empty());
+
+        free.report = {};
+        view.SetFreeCoach(free);
+        EXPECT_FALSE(view.FreeCoachReady());
+        EXPECT_EQ(view.FreeCoachSessionId(), 0);
+        EXPECT_TRUE(view.FreeCoachCounts().empty());
+        EXPECT_NE(view.FreeCoachStatus().find("no longer available"), std::string::npos);
+        EXPECT_NE(view.FreeCoachStatus().find("2026"), std::string::npos);
+        view.SetMode(Mode::Pro);
+        EXPECT_TRUE(view.FreeCoachStatus().empty());
+        EXPECT_TRUE(view.CoachFindings().empty());
+    }
+
     TEST(ProInsightsView, LockedReportsAskForARefresh) {
         ProInsightsView view;
         view.SetMode(Mode::Pro);
@@ -182,6 +218,8 @@ namespace {
         p.together.kickoffFirstTouchRate = 0.25f;
         p.togetherSamples.kickoffPossessions = 32;
         p.togetherSamples.firstTouches = 40;
+        p.together.kickoffPossessionGames = 8;
+        p.together.firstTouchGames = 10;
         p.overtimeWins = 2;
         p.overtimeLosses = 1;
         p.togetherLeads = {.measured = 9, .trailed = 4, .comebacks = 2, .led = 0};
@@ -221,8 +259,8 @@ namespace {
         std::map<std::string, std::string> values;
         for (const auto& metric : row.metrics)
             values[metric.label] = metric.together;
-        EXPECT_EQ(values["Kickoff possession"], "75.0% (32 KO)");
-        EXPECT_EQ(values["Kickoff first touches"], "25.0% (40 KO)");
+        EXPECT_EQ(values["Team possession 3s after kickoff"], "75.0% · 8 games · 32 kickoffs");
+        EXPECT_EQ(values["Team first touch at kickoff"], "25.0% · 10 games · 40 kickoffs");
         EXPECT_EQ(values["Overtime record"], "2-1");
         EXPECT_EQ(values["Time on zero boost"], "–");
         EXPECT_EQ(values["Comebacks"], "2 of 4 games trailing");
@@ -263,6 +301,7 @@ namespace {
         party.opponentMmr = 1200.0f;
         party.withoutOpponentMmr = 1200.25f;
         party.adjustedWinRate = party.adjustedWithoutWinRate = 0.5f;
+        party.overlapGames = party.adjustedGames = party.adjustedWithoutGames = 10;
         party.togetherPositioning = {.games = 10, .spacingGames = 10, .spacingMeters = 25.01f, .offensiveThirdShare = 0.3f};
         party.withoutPositioning = {.games = 12, .spacingGames = 12, .spacingMeters = 25.02f, .offensiveThirdShare = 0.3f};
         view.SetDuo(report, {});
@@ -307,6 +346,9 @@ namespace {
         party.adjustedWithoutWinRate = 0.25f;
         party.adjustedGames = 30;
         party.adjustedWithoutGames = 40;
+        party.overlapGames = 22;
+        report.unknownLineupWins = 3;
+        report.unknownLineupLosses = 1;
         party.togetherPositioning = {.games = 12, .spacingGames = 8, .offensiveThirdShare = 0.4f};
         party.withoutPositioning = {.games = 15, .spacingGames = 14, .offensiveThirdShare = 0.5f};
         view.SetDuo(report, {});
@@ -314,6 +356,8 @@ namespace {
         const auto& row = view.Duos().front();
         EXPECT_NE(row.intervals.find("ranges are separate"), std::string::npos);
         EXPECT_NE(row.opponentNote.find("opponent ratings"), std::string::npos);
+        EXPECT_NE(row.adjustment.find("22 games per side"), std::string::npos);
+        EXPECT_NE(view.UnknownLineup().find("3W 1L"), std::string::npos);
         EXPECT_EQ(row.replaySample, "Analyzed replays: 12 together, 15 without.");
         std::map<std::string, std::string> match, replay;
         for (const auto& stat : row.metrics)
@@ -338,15 +382,15 @@ namespace {
         view.SetTrendMetric("kickoff_first_touch");
         ASSERT_FALSE(view.TrendWeeks().empty());
         EXPECT_EQ(view.TrendWeeks().front().value, "56%");
-        EXPECT_EQ(view.TrendWeeks().front().games, "114 kickoffs");
+        EXPECT_EQ(view.TrendWeeks().front().games, "19 games · 114 kickoffs");
         view.SetTrendMetric("kickoff_possession");
         ASSERT_FALSE(view.TrendWeeks().empty());
         EXPECT_EQ(view.TrendWeeks().front().value, "51%");
         std::map<std::string, std::string> stats;
         for (const auto& row : view.WrappedStats())
             stats[row.label] = row.value;
-        EXPECT_TRUE(stats.at("Kickoff first touch").starts_with("54%"));
-        EXPECT_TRUE(stats.at("Kickoff possession").starts_with("51%"));
+        EXPECT_EQ(stats.at("Team first touch at kickoff"), "54% · 297 games · 1798 kickoffs");
+        EXPECT_EQ(stats.at("Team possession 3s after kickoff"), "51% · 294 games · 1762 kickoffs");
     }
 
     TEST(ProInsightsView, EarlyObservationReplacesThePreviousRecapFinding) {
@@ -394,6 +438,70 @@ namespace {
         EXPECT_EQ(early.tone, 0);
         EXPECT_EQ(early.standing, "Provisional");
         EXPECT_TRUE(early.width.empty());
+    }
+
+    TEST(ProReplayHabitsView, UsesStatSpecificCoverageAndSeparatesUnknownPositions) {
+        ProReplayHabitsView view;
+        ProEngine::ReplayHabitsReport report{.locked = false, .matches = 33, .winGames = 10, .lossGames = 9, .decisions = {{"Whiffs", false, {4, 0.0f}, {}}, {"50/50s won", true, {6, 0.5f, 24}, {5, 0.2f, 15}}}, .conceded = {.goals = 6, .games = 2, .lastBack = 2, .lastBackGoals = 4, .atGoal = 2, .atLastTouch = 3}, .totalWins = 13, .totalLosses = 20};
+        view.SetReport(report);
+        EXPECT_NE(view.Coverage().find("10 of 13 wins"), std::string::npos);
+        EXPECT_NE(view.Coverage().find("9 of 20 losses"), std::string::npos);
+        ASSERT_EQ(view.Decisions().size(), 2u);
+        EXPECT_EQ(view.Decisions()[0].winSample, "4 games");
+        EXPECT_EQ(view.Decisions()[0].lossSample, "Not measured");
+        EXPECT_EQ(view.Decisions()[1].winSample, "24 contests");
+        EXPECT_EQ(view.Decisions()[1].lossSample, "15 contests");
+        EXPECT_EQ(view.Decisions()[1].losses, "20%");
+        ASSERT_EQ(view.Conceded().size(), 4u);
+        EXPECT_EQ(view.Conceded()[0].value, "2 of 4 · 50% · 2 unknown");
+        EXPECT_EQ(view.Conceded()[2].value, "Unknown");
+        EXPECT_EQ(view.Conceded()[3].value, "Unknown");
+        EXPECT_NE(view.GoalTiming().find("last touch: 3"), std::string::npos);
+        EXPECT_NE(view.GoalTiming().find("At goal: 2"), std::string::npos);
+        EXPECT_NE(view.GoalTiming().find("Timing unknown: 1"), std::string::npos);
+    }
+
+    TEST(ProReplayHabitsView, MixedClusterKeepsEachClockAndOpensOnlyLocalReplays) {
+        ProReplayHabitsView view;
+        ProEngine::ReplayHabitsReport report{.locked = false, .matches = 2, .lossGames = 2, .conceded = {.goals = 3, .games = 2, .aheadOfBall = 1, .atGoal = 1, .atLastTouch = 1}, .moments = {{.matchGuid = "other"}}, .totalLosses = 2};
+        report.conceded.spots = {
+            {.x = -900, .y = -4300, .atGoal = false, .matchGuid = "local", .at = ReplayClock{113, 72}},
+            {.x = -900, .y = -4300, .aheadOfBall = true, .atGoal = true, .at = ReplayClock{911, 12, true}},
+            {.x = -900, .y = -4300}};
+        view.SetReport(report);
+        ASSERT_EQ(view.Clusters().size(), 1u);
+        const auto& zone = view.Clusters().front();
+        EXPECT_EQ(zone.ahead, 1);
+        ASSERT_EQ(zone.plays.size(), 3u);
+        EXPECT_EQ(zone.plays[0].index, -1);
+        EXPECT_NE(zone.plays[0].position.find("Timing unknown"), std::string::npos);
+        EXPECT_EQ(zone.plays[1].clock, "+0:12");
+        EXPECT_EQ(zone.plays[1].index, -1);
+        EXPECT_EQ(zone.plays[2].clock, "1:12");
+        const int index = zone.plays[2].index;
+        ASSERT_NE(view.Moment(index), nullptr);
+        EXPECT_EQ(view.Moment(index)->matchGuid, "local");
+        EXPECT_EQ(view.Moment(index)->at.frame, 113);
+        ASSERT_TRUE(view.SelectCluster(0));
+        EXPECT_EQ(view.SelectedCluster(), 0);
+        view.SetReport({});
+        EXPECT_EQ(view.SelectedCluster(), -1);
+        EXPECT_EQ(view.Moment(index), nullptr);
+        EXPECT_FALSE(view.SelectCluster(0));
+    }
+
+    TEST(ProFieldMapsView, PartialTotalsNeverImplyAllPickupsWereMapped) {
+        ProFieldMapsView view;
+        ProEngine::FieldMapsReport report{.locked = false};
+        report.wins = {.matches = 2, .padGames = 2, .mappedPickups = 21, .inferredPickups = 4, .unmappedPickups = 2, .padGamesWithTotals = 2};
+        report.losses = report.wins;
+        report.losses.padGamesWithTotals = 1;
+        view.SetReport(report);
+        ASSERT_EQ(view.Columns().size(), 2u);
+        EXPECT_NE(view.Columns()[0].padSample.find("23 pickups, 21 mapped"), std::string::npos);
+        EXPECT_NE(view.Columns()[0].padSample.find("4 inferred"), std::string::npos);
+        EXPECT_NE(view.Columns()[1].padSample.find("Totals incomplete"), std::string::npos);
+        EXPECT_EQ(view.Columns()[1].padSample.find("23 pickups"), std::string::npos);
     }
 
     TEST(ProReplayHabitsView, EmptyPageNamesTheStepThatIsMissing) {
@@ -500,15 +608,20 @@ namespace {
         EXPECT_FALSE(stats.contains("Goals / assists / saves"));
 
         season.fastestGoalKph = 100.0f;
+        season.fastestGoalMatchId = 59;
+        view.SetMode(Mode::Pro);
         const auto fastest = [&] {
             const auto& rows = view.WrappedStats();
-            const auto row = std::ranges::find(rows, "Fastest goal", [](const auto& r) { return std::string(r.label); });
+            const auto row = std::ranges::find(rows, "Highest goal speed", [](const auto& r) { return std::string(r.label); });
             return row == rows.end() ? std::string() : std::string(row->value);
         };
         view.SetWrapped(season, {});
         EXPECT_EQ(fastest(), "100 km/h");
+        EXPECT_EQ(view.WrappedSpeedMatchId(), 59);
         view.SetImperialUnits(true);
         EXPECT_EQ(fastest(), "62 mph");
+        view.SetMode(Mode::Preview);
+        EXPECT_EQ(view.WrappedSpeedMatchId(), 0);
     }
 
     TEST(ProInsightsView, TiedRankCutoffsDoNotImplyAnExactStanding) {

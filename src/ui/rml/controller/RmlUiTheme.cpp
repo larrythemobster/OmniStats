@@ -431,7 +431,6 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".layout-stack.drop-before .layout-face, .layout-stack.drop-after .layout-face, .layout-block.selected .layout-face", "background-color", CssColor(diagram));
     rule(".layout-stack.drop-before .layout-face, .layout-stack.drop-after .layout-face, .layout-block.selected .layout-face", "color", CssColor(Themes::ReadableText(diagram)));
     rule(".settings-page .setting-row.matched-card", "background-color", accentDark);
-    rule(".pro-window .settings-nav-group", "color", muted);
     rule(".settings-page", "background-color", panel);
     rule(".settings-footer", "background-color", scaledColor(m_config.themeSettingsPanel, 1.05f, 1.0f));
     rule(".update-dialog", "background-color", panel);
@@ -583,6 +582,19 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".tab-button.pill, .profile-playlist", "border-color", line);
     rule(".tab-button.pill.active, button.profile-playlist.active", "border-color", accentBright);
     rule(".tab-button.pill.active, button.profile-playlist.active", "background-color", accentDark);
+    const auto reportInk = labelOn(config.themeText, config.themeSettingsPanel);
+    const auto reportHint = labelOn(config.themeMuted, config.themeSettingsPanel);
+    rule(".pro-picker button, .pro-window .label, .pro-preview-label, .pro-window .party-row.header, .pro-window .weekly-header", "color", reportHint);
+    rule(".pro-picker button.active, .pro-picker button:focus-visible, .pro-window .trend-label, .pro-window .party-columns .party-name", "color", reportInk);
+    rule(".pro-picker button:hover", "background-color", CssColor(config.themeRowHover));
+    rule(".pro-picker button:hover", "color", labelOn(config.themeText, Themes::Composite(config.themeRowHover, config.themeSettingsPanel)));
+    rule(".pro-picker button.active", "border-bottom-color", CssColor(diagram));
+    rule(".pro-picker button:focus-visible", "border-color", reportInk);
+    rule(".coach-top, .coach-finding, .pro-stat", "background-color", CssColor(MixThemeColor(config.themeSettingsPanel, panelInk, 0.035f)));
+    rule(".coach-top, .coach-finding, .pro-stat, .pro-window .pro-summary, .pro-window .field-column", "border-color", lineSoft);
+    rule(".coach-headline, .coach-summary, .coach-result, .coach-practice, .pro-stat-value, .roadmap-comparison", "color", reportInk);
+    rule(".coach-context, .coach-section-title, .coach-progress, .coach-finding .label, .pro-stat .label", "color", reportHint);
+    rule(".habit-goals .goal-cluster", "color", "#0b1620");
     rule(".recap-card", "background-color", scaledColor(m_config.themeBg, 1.0f, 1.0f));
     rule(".recap-card", "border-color", line);
     const auto plotBg = config.themeBg;

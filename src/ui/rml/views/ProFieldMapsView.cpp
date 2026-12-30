@@ -45,6 +45,13 @@ namespace {
         }
         if (split.padGames) {
             column.padSample = std::format("{} of {} with pad data", split.padGames, split.matches);
+            if (split.padGamesWithTotals == split.padGames) {
+                column.padSample += std::format(" · {} pickups, {} mapped, {} unmapped, {} inferred",
+                                                split.mappedPickups + split.unmappedPickups, split.mappedPickups, split.unmappedPickups, split.inferredPickups);
+            } else {
+                column.padSample += std::format(" · {} mapped. Totals incomplete: {} known unmapped, {} known inferred.",
+                                                split.mappedPickups, split.unmappedPickups, split.inferredPickups);
+            }
             column.pads.reserve(split.pads.size());
             for (const auto& pad : split.pads) {
                 const auto& p = pad.position;

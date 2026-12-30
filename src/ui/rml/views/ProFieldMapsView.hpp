@@ -44,6 +44,9 @@ class ProFieldMapsView {
         return m_days;
     }
     void SetReport(const ProEngine::FieldMapsReport& report);
+    const auto& Columns() const {
+        return m_columns;
+    }
 
   private:
     std::optional<Rml::DataModelHandle> m_handle;

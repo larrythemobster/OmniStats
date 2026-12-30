@@ -22,36 +22,51 @@ namespace ProEngine::Samples {
                 report.losses.pads.push_back({position, report.losses.padGames, rate + (position.y < 0 ? 1.0f : -0.25f)});
             }
         }
+        for (auto* side : {&report.wins, &report.losses}) {
+            for (const auto& pad : side->pads)
+                side->mappedPickups += static_cast<int>(pad.pickupsPerGame * pad.games);
+            side->padGamesWithTotals = side->padGames;
+            side->inferredPickups = 3;
+            side->unmappedPickups = 2;
+        }
         return report;
     }
 
     ReplayHabitsReport ReplayHabits() {
-        ReplayHabitsReport report{.locked = false, .matches = 72, .winGames = 32, .lossGames = 24};
+        ReplayHabitsReport report{.locked = false, .matches = 72, .winGames = 32, .lossGames = 24, .totalWins = 41, .totalLosses = 31};
         const auto row = [](const char* label, float wins, float losses, bool share = false) {
-            return HabitRow{label, share, {32, wins}, {24, losses}};
+            return HabitRow{label, share, {32, wins, share ? 250 : 0}, {24, losses, share ? 200 : 0}};
         };
         report.decisions = {row("Whiffs", 2.1f, 3.4f), row("Beaten to the ball", 3.6f, 4.2f),
-                            row("Double commits", 0.9f, 1.5f), row("50/50s won", 0.56f, 0.47f, true), row("Opponent big pads", 5.2f, 4.1f)};
+                            row("Possible double commits", 0.9f, 1.5f), row("50/50s won", 0.56f, 0.47f, true), row("Opponent big pads", 5.2f, 4.1f)};
         report.mechanics = {row("Speed flips", 4.3f, 3.9f), row("Half flips", 2.6f, 2.4f), row("Wavedashes", 1.7f, 1.4f), row("Flicks", 0.6f, 0.4f),
                             row("Air dribbles", 0.3f, 0.2f), row("Flip resets", 0.09f, 0.04f), row("Ceiling shots", 0.03f, 0.0f)};
         report.spawns = {{"Diagonal", 58, 41, 12}, {"Off-center", 29, 33, 7}, {"Straight back", 17, 14, 4}};
         report.approaches = {{"Speed flip", 71, 52, 14}, {"Diagonal flip", 24, 25, 6}, {"Front flip", 9, 11, 3}};
-        report.conceded = {.goals = 118, .games = 56, .lastBack = 61, .aheadOfBall = 37, .teamAhead = 14, .lowBoost = 49, .boostGoals = 118};
-        constexpr ConcededSpot spots[] = {{-300, -4700}, {250, -4550}, {-900, -4100}, {1100, -3900}, {600, -4300}, {-1600, -3300}, {1900, -3000}, {-400, -3500}, {2700, -2300, true}, {-2500, -1900, true}, {300, -2600}, {-3100, -700, true}, {1500, -1200, true}, {3200, 400, true}, {-900, 900, true}, {700, 2100, true}, {-2000, 2800, true}, {-600, -4900}, {900, -4800}, {-1300, -4600}};
-        report.conceded.spots.assign(std::begin(spots), std::end(spots));
+        report.conceded = {.goals = 20, .games = 11, .lastBack = 8, .aheadOfBall = 10, .teamAhead = 4, .lowBoost = 9, .boostGoals = 18, .lastBackGoals = 18, .teamAheadGoals = 16, .atGoal = 5, .atLastTouch = 15};
         using Kind = HabitMoment::Kind;
         const int64_t today = std::time(nullptr);
+        for (int i = 0; i < 20; ++i) {
+            auto& spot = report.conceded.spots.emplace_back();
+            spot.x = i % 2 ? 700.0f : -900.0f;
+            spot.y = i % 4 < 2 ? 1200.0f : -4300.0f;
+            spot.aheadOfBall = spot.y > 0;
+            spot.atGoal = i % 4 == 3;
+            spot.playedAtUnix = today - (10 - i / 2) * 86400LL;
+            spot.at = ReplayClock{0, i % 2 ? 32 : 205};
+        }
         const auto moment = [&](Kind kind, int daysAgo, bool win, int ours, int theirs, int clock, const char* text) {
             report.moments.push_back({kind, {}, today - daysAgo * 86400LL, win, ours, theirs, {0, clock}, text});
         };
-        moment(Kind::DoubleCommit, 1, false, 3, 5, 220, "Your teammate got the touch, you missed");
-        moment(Kind::DoubleCommit, 1, false, 3, 5, 47, "You both went and both missed");
-        moment(Kind::DoubleCommit, 2, true, 4, 2, 131, "You got the touch, your teammate missed");
+        moment(Kind::DoubleCommit, 1, false, 3, 5, 220, "Possible double commit and whiff. Your teammate got the touch.");
+        moment(Kind::DoubleCommit, 1, false, 3, 5, 47, "Possible double commit. Neither player got the touch.");
+        moment(Kind::DoubleCommit, 2, true, 4, 2, 131, "Possible double commit. You got the touch.");
         moment(Kind::Whiff, 1, false, 3, 5, 188, "You missed the ball");
         moment(Kind::Whiff, 2, true, 4, 2, 64, "You missed the ball");
-        moment(Kind::Conceded, 1, false, 3, 5, 205, "You were ahead of the ball, 8 boost");
-        moment(Kind::Conceded, 1, false, 3, 5, 32, "You were last back, 34 boost");
-        report.takeaway = "Whiffs: 3.4 per game in 24 losses vs 2.1 in 32 wins. This is the clearest difference in your replays.";
+        moment(Kind::Conceded, 1, false, 3, 5, 205, "At scorer's last touch: behind the ball, 8 boost");
+        moment(Kind::Conceded, 1, false, 3, 5, 32, "At goal: last back, 34 boost");
+        moment(Kind::Conceded, 2, true, 4, 2, 205, "At scorer's last touch: ahead of the ball, 12 boost");
+        report.takeaway = "Whiffs: 3.4 per 5 minutes in 24 losses vs 2.1 in 32 wins.";
         report.practice = "Line your car up earlier and only jump or flip when you know you will reach the ball.";
         return report;
     }
@@ -99,7 +114,7 @@ namespace ProEngine::Samples {
         PlaylistSeries doubles{.playlistId = 11, .playlist = "Doubles"};
         const auto point = [](int64_t start, int season, int games, float win, float goals, float first, float control,
                               float possession, float zero, float aerial, float sonic, float demos) {
-            return TrendPoint{start, season, games, {.winRate = win, .goalsFor = goals, .kickoffFirstTouchRate = first, .kickoffPossessionRate = control, .possessionShare = possession, .zeroBoostShare = zero, .aerialShare = aerial, .supersonicShare = sonic, .demosTaken = demos, .firstTouches = games * 6, .kickoffPossessions = games * 6, .possessionGames = games, .zeroBoostGames = games, .supersonicGames = games, .aerialGames = games, .demoGames = games}};
+            return TrendPoint{start, season, games, {.winRate = win, .goalsFor = goals, .kickoffFirstTouchRate = first, .kickoffPossessionRate = control, .possessionShare = possession, .zeroBoostShare = zero, .aerialShare = aerial, .supersonicShare = sonic, .demosTaken = demos, .firstTouches = games * 6, .kickoffPossessions = games * 6, .possessionGames = games, .zeroBoostGames = games, .supersonicGames = games, .aerialGames = games, .demoGames = games, .firstTouchGames = games, .kickoffPossessionGames = games}};
         };
         doubles.weekly = {
             point(1794182400, 24, 17, 0.471f, 2.3f, 0.55f, 0.43f, 0.47f, 0.16f, 0.13f, 0.11f, 2.1f),
@@ -130,6 +145,10 @@ namespace ProEngine::Samples {
         const Teammate sam{"sample-sam", "Sam"}, pine{"sample-pine", "Pinecone"};
         PartyResult duo{{sam}, 11, 26, 14, {.winRate = 0.65f, .goalsFor = 3.2f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.59f, .kickoffPossessionRate = 0.54f, .possessionShare = 0.56f, .zeroBoostShare = 0.11f, .demosTaken = 1.2f}, {.winRate = 0.12f, .goalsFor = 0.4f, .goalsAgainst = -0.3f, .kickoffFirstTouchRate = 0.08f, .kickoffPossessionRate = 0.05f, .possessionShare = 0.04f, .zeroBoostShare = -0.03f, .demosTaken = -0.4f}, "Win rate 65% together vs 53% without.", {.winRate = 0.53f, .goalsFor = 2.8f, .goalsAgainst = 2.7f, .kickoffFirstTouchRate = 0.51f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.52f, .zeroBoostShare = 0.14f, .demosTaken = 1.6f}, 100, 1796083200, 5, 2, 9, 8, {40, 40, 40, 240, 240}, {100, 100, 100, 600, 600}};
         PartyResult trio{{sam, pine}, 13, 13, 9, {.winRate = 0.591f, .goalsFor = 2.7f, .goalsAgainst = 2.2f, .kickoffFirstTouchRate = 0.54f, .kickoffPossessionRate = 0.52f, .possessionShare = 0.53f, .zeroBoostShare = 0.12f, .demosTaken = 1.4f}, {.winRate = 0.071f, .goalsFor = 0.2f, .goalsAgainst = -0.2f, .kickoffFirstTouchRate = 0.04f, .kickoffPossessionRate = 0.03f, .possessionShare = 0.02f, .zeroBoostShare = -0.01f, .demosTaken = -0.2f}, "Win rate 59% together vs 52% without.", {.winRate = 0.52f, .goalsFor = 2.5f, .goalsAgainst = 2.4f, .kickoffFirstTouchRate = 0.50f, .kickoffPossessionRate = 0.49f, .possessionShare = 0.51f, .zeroBoostShare = 0.13f, .demosTaken = 1.6f}, 50, 1795996800, 3, 2, 5, 5, {22, 22, 22, 132, 132}, {50, 50, 50, 300, 300}};
+        for (auto* lineup : {&duo, &trio}) {
+            lineup->together.firstTouchGames = lineup->together.kickoffPossessionGames = lineup->wins + lineup->losses;
+            lineup->without.firstTouchGames = lineup->without.kickoffPossessionGames = lineup->withoutGames;
+        }
         duo.together.mmrChange = 81.0f;
         duo.without.mmrChange = 36.0f;
         duo.delta.mmrChange = 1.85f;
@@ -143,6 +162,7 @@ namespace ProEngine::Samples {
         duo.adjustedWithoutWinRate = 0.51f;
         duo.adjustedGames = 35;
         duo.adjustedWithoutGames = 88;
+        duo.overlapGames = 30;
         duo.opponentNote = "Opponents averaged 57 MMR higher when you played together.";
         duo.focus = "Touches in your own third: 46% (+12.0 pp). 40 games together vs 100 without. Practice ten defensive clears to the side wall instead of the middle.";
         duo.togetherLeads = {.measured = 40, .trailed = 17, .comebacks = 8, .led = 29, .blownLeads = 4};
@@ -157,7 +177,7 @@ namespace ProEngine::Samples {
         trio.withoutLeads = {.measured = 50, .trailed = 26, .comebacks = 8, .led = 31, .blownLeads = 7};
         trio.bestWinStreak = 4;
         trio.currentStreak = -1;
-        return {.locked = false, .duos = {std::move(duo)}, .trios = {std::move(trio)}};
+        return {.locked = false, .duos = {std::move(duo)}, .trios = {std::move(trio)}, .unknownLineupWins = 2, .unknownLineupLosses = 1};
     }
 
     WrappedFull Wrapped() {
@@ -187,6 +207,8 @@ namespace ProEngine::Samples {
         report.worstArena = "Neo Tokyo";
         report.months = {{1790812800, 24, 96, {.winRate = 0.51f}}, {1793491200, 24, 118, {.winRate = 0.55f}}, {1796083200, 24, 83, {.winRate = 0.58f}}};
         report.metrics = {.winRate = 0.545f, .kickoffFirstTouchRate = 0.54f, .kickoffPossessionRate = 0.51f, .possessionShare = 0.52f, .zeroBoostShare = 0.13f, .stolenBigPads = 2.4f, .stolenSmallPads = 6.7f, .aerialShare = 0.16f, .firstTouches = 1798, .kickoffPossessions = 1762};
+        report.metrics.firstTouchGames = 297;
+        report.metrics.kickoffPossessionGames = 294;
         report.trends = Trends();
         report.parties = Duo();
         report.findings = {{"stolen_pads", 2, "Opponent big pads taken: 2.8 per game",
@@ -216,7 +238,7 @@ namespace ProEngine::Samples {
             {"zero_boost", "Time on zero boost", "Your average: 14% over 72 games.", "Losses: 17% (31 games). Wins: 12% (41 games).",
              "Last 10 games: 12%. Previous 62 games: 15%.", "", "Play one casual game using only small pads on the way back to net.", 14, 12, 17, 72, 41, 31, 0,
              "Median: 10%. Middle 50%: 7% to 13%. You're 4 percentage points above the median."},
-            {"kickoff_possession", "Kickoff possession", "Your average: 48% over 70 games.", "Losses: 42% (30 games). Wins: 52% (40 games).",
+            {"kickoff_possession", "Team possession 3s after kickoff", "Your average: 48% over 70 games and 420 kickoffs. Each game counts equally.", "Losses: 42% (30 games). Wins: 52% (40 games).",
              "Last 10 games: 50%. Previous 60 games: 48%.", "", "Drill one kickoff per spawn in free play. Land facing the ball after the flip.", 48, 52, 42, 70, 40, 30, 0,
              "Median: 50%. Middle 50%: 33% to 67%. You're 2 percentage points below the median."}};
         return report;

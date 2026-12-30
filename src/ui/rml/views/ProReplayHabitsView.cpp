@@ -2,6 +2,7 @@
 #include "utils/DisplayText.hpp"
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <format>
 #include <utility>
@@ -17,6 +18,11 @@ namespace {
         if (localtime_s(&local, &time) == 0) std::strftime(buffer, sizeof(buffer), "%d %b", &local);
         return buffer;
     }
+
+    std::string Clock(const ReplayClock& at) {
+        return std::format("{}{}:{:02}", at.overtime ? "+" : "", at.seconds / 60, at.seconds % 60);
+    }
+
     constexpr int kMinKickoffs = 5;
 
     std::string Count(int n, const char* noun) {
@@ -33,7 +39,11 @@ namespace {
                 if (!sample.value) return DisplayText::kNoValue;
                 return row.share ? std::format("{:.0f}%", *sample.value * 100) : std::format("{:.{}f}", *sample.value, decimals);
             };
-            out.push_back({row.label, text(row.wins), text(row.losses)});
+            const auto sample = [&](const ProEngine::HabitSample& side) {
+                if (!side.value) return std::string("Not measured");
+                return row.share ? Count(side.contests, "contest") : Count(side.games, "game");
+            };
+            out.push_back({row.label, text(row.wins), text(row.losses), sample(row.wins), sample(row.losses)});
         }
         return out;
     }
@@ -55,6 +65,8 @@ void ProReplayHabitsView::Bind(Rml::DataModelConstructor& c) {
         row.RegisterMember("label", &ProHabitRow::label);
         row.RegisterMember("wins", &ProHabitRow::wins);
         row.RegisterMember("losses", &ProHabitRow::losses);
+        row.RegisterMember("win_sample", &ProHabitRow::winSample);
+        row.RegisterMember("loss_sample", &ProHabitRow::lossSample);
     }
     c.RegisterArray<std::vector<ProHabitRow>>();
     if (auto row = c.RegisterStruct<ProKickoffRow>()) {
@@ -68,10 +80,19 @@ void ProReplayHabitsView::Bind(Rml::DataModelConstructor& c) {
         row.RegisterMember("value", &ProConcededRow::value);
     }
     c.RegisterArray<std::vector<ProConcededRow>>();
+    if (auto play = c.RegisterStruct<ProGoalPlay>()) {
+        play.RegisterMember("date", &ProGoalPlay::date);
+        play.RegisterMember("clock", &ProGoalPlay::clock);
+        play.RegisterMember("position", &ProGoalPlay::position);
+        play.RegisterMember("index", &ProGoalPlay::index);
+    }
+    c.RegisterArray<std::vector<ProGoalPlay>>();
     if (auto spot = c.RegisterStruct<ProConcededSpot>()) {
         spot.RegisterMember("left", &ProConcededSpot::left);
         spot.RegisterMember("top", &ProConcededSpot::top);
-        spot.RegisterMember("style", &ProConcededSpot::style);
+        spot.RegisterMember("index", &ProConcededSpot::index);
+        spot.RegisterMember("ahead", &ProConcededSpot::ahead);
+        spot.RegisterMember("plays", &ProConcededSpot::plays);
     }
     c.RegisterArray<std::vector<ProConcededSpot>>();
     if (auto row = c.RegisterStruct<ProMomentRow>()) {
@@ -92,8 +113,8 @@ void ProReplayHabitsView::Bind(Rml::DataModelConstructor& c) {
     c.Bind("habit_replays", &m_replays);
     c.Bind("habit_empty_note", &m_emptyNote);
     c.Bind("habit_sample", &m_sample);
-    c.Bind("habit_wins", &m_wins);
-    c.Bind("habit_losses", &m_losses);
+    c.Bind("habit_cluster", &m_cluster);
+    c.Bind("habit_goal_timing", &m_goalTiming);
     c.Bind("habit_takeaway", &m_takeaway);
     c.Bind("habit_practice", &m_practice);
     c.Bind("habit_decisions", &m_decisions);
@@ -137,7 +158,49 @@ bool ProReplayHabitsView::SelectMoments(const std::string& kind) {
 }
 
 const ProEngine::HabitMoment* ProReplayHabitsView::Moment(int index) const {
-    return index >= 0 && index < static_cast<int>(m_moments.size()) ? &m_moments[index] : nullptr;
+    if (index < 0) return nullptr;
+    if (index < static_cast<int>(m_moments.size())) return &m_moments[index];
+    index -= static_cast<int>(m_moments.size());
+    return index < static_cast<int>(m_watchGoals.size()) ? &m_watchGoals[index] : nullptr;
+}
+
+bool ProReplayHabitsView::SelectCluster(int index) {
+    if (index < -1 || index >= static_cast<int>(m_spots.size())) return false;
+    m_cluster = index == m_cluster ? -1 : index;
+    if (m_handle) m_handle->DirtyVariable("habit_cluster");
+    return true;
+}
+
+void ProReplayHabitsView::GroupGoals(const std::vector<ProEngine::ConcededSpot>& spots) {
+    // Snap to field zones so even adjacent markers have separate hit areas.
+    constexpr int columns = 6, rows = 8;
+    std::array<int, columns * rows> cells;
+    cells.fill(-1);
+    m_spots.clear();
+    m_watchGoals.clear();
+    m_cluster = -1;
+    for (auto it = spots.rbegin(); it != spots.rend(); ++it) {
+        const auto& spot = *it;
+        const int x = std::clamp(static_cast<int>((spot.x + 4096) * columns / 8192), 0, columns - 1);
+        const int y = std::clamp(static_cast<int>((5120 - spot.y) * rows / 10240), 0, rows - 1);
+        auto& index = cells[y * columns + x];
+        if (index < 0) {
+            index = static_cast<int>(m_spots.size());
+            m_spots.push_back({std::format("{:.2f}%", (x + 0.5) * 100 / columns), std::format("{:.2f}%", (y + 0.5) * 100 / rows), index});
+        }
+        auto& cluster = m_spots[index];
+        cluster.ahead += spot.aheadOfBall;
+        auto& play = cluster.plays.emplace_back();
+        play.date = spot.playedAtUnix ? ShortDate(spot.playedAtUnix) : "No date";
+        play.clock = spot.at ? Clock(*spot.at) : "No clock";
+        play.position = spot.aheadOfBall ? "Ahead" : "Behind";
+        play.position += !spot.atGoal ? " · Timing unknown" : *spot.atGoal ? " · At goal"
+                                                                           : " · At scorer's last touch";
+        if (spot.at && !spot.matchGuid.empty()) {
+            play.index = static_cast<int>(m_moments.size() + m_watchGoals.size());
+            m_watchGoals.push_back({.kind = Kind::Conceded, .matchGuid = spot.matchGuid, .playedAtUnix = spot.playedAtUnix, .at = *spot.at, .text = play.position});
+        }
+    }
 }
 
 void ProReplayHabitsView::RefreshMoments() {
@@ -148,8 +211,7 @@ void ProReplayHabitsView::RefreshMoments() {
         std::string result = m.win ? "Win" : "Loss";
         // A forfeit can leave the loser ahead.
         if (m.win == (m.ourScore > m.theirScore)) result += std::format(" {}-{}", m.ourScore, m.theirScore);
-        m_momentRows.push_back({ShortDate(m.playedAtUnix), std::move(result),
-                                std::format("{}{}:{:02}", m.at.overtime ? "+" : "", m.at.seconds / 60, m.at.seconds % 60), m.text, m.win, static_cast<int>(i)});
+        m_momentRows.push_back({ShortDate(m.playedAtUnix), std::move(result), Clock(m.at), m.text, m.win, static_cast<int>(i)});
     }
     if (!m_handle) return;
     for (const char* name : {"habit_moments", "habit_moment_kind", "habit_commit_moments", "habit_whiff_moments", "habit_goal_moments"})
@@ -159,9 +221,11 @@ void ProReplayHabitsView::RefreshMoments() {
 void ProReplayHabitsView::SetReport(const ProEngine::ReplayHabitsReport& report) {
     m_matches = report.matches;
     m_replays = report.winGames + report.lossGames;
-    m_sample = std::format("{} of {} analyzed from replays", m_replays, Count(report.matches, "game"));
-    m_wins = std::format("Wins · {}", report.winGames);
-    m_losses = std::format("Losses · {}", report.lossGames);
+    const auto coverage = [](int measured, int total, const char* one, const char* many) {
+        return total ? std::format("{} of {} {}", measured, total, total == 1 ? one : many) : std::format("No {}", many);
+    };
+    m_sample = std::format("Replay coverage: {} · {}", coverage(report.winGames, report.totalWins, "win", "wins"),
+                           coverage(report.lossGames, report.totalLosses, "loss", "losses"));
     m_takeaway = report.takeaway;
     m_practice = report.practice;
     m_decisions = HabitRows(report.decisions);
@@ -181,27 +245,27 @@ void ProReplayHabitsView::SetReport(const ProEngine::ReplayHabitsReport& report)
 
     const auto& conceded = report.conceded;
     m_conceded.clear();
-    m_spots.clear();
+    GroupGoals(conceded.spots);
     m_goalSample = std::format("{} in {}", Count(conceded.goals, "goal"), Count(conceded.games, "game"));
+    m_goalTiming.clear();
     if (conceded.goals) {
         const auto add = [&](std::string label, int count, int total) {
-            m_conceded.push_back({std::move(label), std::format("{} of {} · {:.0f}%", count, total, 100.0 * count / total)});
+            std::string value = total ? std::format("{} of {} · {:.0f}%", count, total, 100.0 * count / total) : "Unknown";
+            if (total && total < conceded.goals) value += std::format(" · {} unknown", conceded.goals - total);
+            m_conceded.push_back({std::move(label), std::move(value)});
         };
-        if (!report.duel) add("You were last back", conceded.lastBack, conceded.goals);
+        if (!report.duel) add("You were last back", conceded.lastBack, conceded.lastBackGoals);
         add("You were ahead of the ball", conceded.aheadOfBall, conceded.goals);
-        if (!report.duel) add("Your whole team was ahead of the ball", conceded.teamAhead, conceded.goals);
-        if (conceded.boostGoals) add(std::format("You had {} boost or less", ProEngine::ConcededReport::LowBoost), conceded.lowBoost, conceded.boostGoals);
-        if (conceded.goals > static_cast<int>(conceded.spots.size())) m_goalSample += std::format(" · map shows the last {}", conceded.spots.size());
-        m_spots.reserve(conceded.spots.size());
-        for (const auto& spot : conceded.spots) {
-            const float left = std::clamp((spot.x + 4096) / 8192, 0.02f, 0.98f);
-            const float top = std::clamp((5120 - spot.y) / 10240, 0.02f, 0.98f);
-            m_spots.push_back({std::format("{:.1f}%", left * 100), std::format("{:.1f}%", top * 100),
-                               spot.aheadOfBall ? "pitch-dot pitch-dot-hard" : "pitch-dot"});
-        }
+        if (!report.duel) add("Your whole team was ahead of the ball", conceded.teamAhead, conceded.teamAheadGoals);
+        add(std::format("You had {} boost or less", ProEngine::ConcededReport::LowBoost), conceded.lowBoost, conceded.boostGoals);
+        m_goalSample += static_cast<int>(conceded.spots.size()) < conceded.goals ? std::format(" · Latest {} on map", conceded.spots.size())
+                                                                                 : std::format(" · {} on map", conceded.spots.size());
+        m_goalTiming = std::format("Positions at the scorer's last touch: {} · At goal: {}", conceded.atLastTouch, conceded.atGoal);
+        const int unknown = conceded.goals - conceded.atLastTouch - conceded.atGoal;
+        if (unknown) m_goalTiming += std::format(" · Timing unknown: {}", unknown);
     }
     if (m_handle) {
-        for (const char* name : {"habit_matches", "habit_replays", "habit_sample", "habit_wins", "habit_losses", "habit_takeaway", "habit_practice",
+        for (const char* name : {"habit_matches", "habit_replays", "habit_sample", "habit_cluster", "habit_goal_timing", "habit_takeaway", "habit_practice",
                                  "habit_decisions", "habit_mechanics", "habit_spawns", "habit_approaches", "habit_goal_sample", "habit_conceded", "habit_spots"})
             m_handle->DirtyVariable(name);
     }
