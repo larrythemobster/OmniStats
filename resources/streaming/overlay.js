@@ -15,24 +15,33 @@ function icon(tier){const img=node("img");img.alt="";img.src=new URL("../images/
 const empty=(s="Waiting for match data")=>node("div","empty",s);
 function graph(points,baseline){
  if(!points||points.length<2||!points.every(Number.isFinite))return empty("Not enough MMR history");
- const NS="http://www.w3.org/2000/svg",svg=document.createElementNS(NS,"svg");svg.setAttribute("viewBox","0 0 420 138");svg.classList.add("graph");
- const min=Math.min(...points,baseline??points[0])-5,max=Math.max(...points,baseline??points[0])+5;
- const x=i=>44+i*364/(points.length-1),y=n=>115-(n-min)*100/(max-min);
- const el=(tag,attrs,text)=>{const e=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));if(text!=null)e.textContent=text;svg.append(e);};
- for(let i=0;i<3;i++){const n=min+(max-min)*i/2;el("line",{x1:44,x2:408,y1:y(n),y2:y(n),stroke:"var(--grid)"});el("text",{x:0,y:y(n)+4},Math.round(n));}
- if(Number.isFinite(baseline))el("line",{x1:44,x2:408,y1:y(baseline),y2:y(baseline),stroke:"var(--baseline)","stroke-dasharray":"4 4"});
- el("polyline",{points:points.map((n,i)=>x(i)+","+y(n)).join(" "),fill:"none",stroke:"var(--graph)","stroke-width":2.6,"stroke-linejoin":"round","stroke-linecap":"round"});
- el("text",{x:44,y:135},"Start");el("text",{x:408,y:135,"text-anchor":"end"},"Now");return svg;
+ const NS="http://www.w3.org/2000/svg",svg=document.createElementNS(NS,"svg");
+ svg.setAttribute("viewBox","0 0 420 136");
+ svg.setAttribute("preserveAspectRatio","none");
+ const start=Number.isFinite(baseline)?baseline:points[0];
+ const min=Math.min(...points,start)-5,max=Math.max(...points,start)+5;
+ const x=i=>3+i*414/(points.length-1),y=n=>136*(max-n)/(max-min);
+ const el=(tag,attrs)=>{const e=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));svg.append(e);};
+ const scale=node("div","graph-scale");
+ for(const n of [max,(min+max)/2,min]){
+  el("line",{x1:0,x2:420,y1:y(n),y2:y(n),stroke:"var(--grid)"});
+  scale.append(node("span","",Math.round(n)));
+ }
+ if(Number.isFinite(baseline))el("line",{x1:0,x2:420,y1:y(start),y2:y(start),stroke:"var(--baseline)","stroke-dasharray":"4 4"});
+ el("polyline",{points:points.map((n,i)=>x(i)+","+y(n)).join(" "),fill:"none",stroke:"var(--graph)","stroke-width":3,"stroke-linejoin":"round","stroke-linecap":"round"});
+ const range=append(node("div","graph-range"),node("span","","Start "+points[0]),node("span","","Now "+points[points.length-1]));
+ return append(node("div","graph mono"),scale,svg,range);
 }
 function selectedFields(items,options){const fields=options.fields==null?null:options.fields.split(",");return items.filter(([id])=>!fields||fields.includes(id)).map(([,label,v,cls])=>metric(label,v,cls));}
 function lobbyRoster(players,options){
  const roster=node("div","stream-roster"+(options.layout==="horizontal"?" roster-horizontal":""));
+ let anonymousIndex=0;
  for(const [team,label] of [[0,"BLUE"],[1,"ORANGE"]]){
   const group=node("div","roster-team "+(team===0?"blue":"orange"));
   group.append(append(node("div","roster-heading"),node("span","team-line"),node("strong","",label)));
   const sorted=players.filter(p=>p.team===team).sort((a,b)=>(b.mmr??0)-(a.mmr??0)||String(a.name||"").localeCompare(String(b.name||"")));
   if(!sorted.length)group.append(empty("Waiting for players"));
-  sorted.forEach((p,i)=>{
+  sorted.forEach(p=>{
    const card=node("div","roster-player"+(p.self?" self":""));
    const crest=append(node("div","roster-crest"),icon(p.tierIcon));
    const div=Number(p.division)||0, tier=Number(p.tierIcon)||0;
@@ -41,7 +50,7 @@ function lobbyRoster(players,options){
     for(let n=4;n>=1;n--){const img=node("img");img.alt="";img.src=new URL("../images/Divisions/"+(n<=div?Math.ceil(tier/3):0)+".png",scriptUrl).href;stack.append(img);}
     crest.append(stack);
    }
-   const name=p.name||"Player";
+   const name=options.hideNames==="1"?(p.self?"You":"Player "+(++anonymousIndex)):p.name||"Player";
    const headline=append(node("div","roster-headline"),node("strong","roster-name",name));
    if(p.platform&&options.hideNames!=="1")headline.append(node("span","roster-badge",p.platform));
    const chips=append(node("div","roster-chips"),node("span","roster-chip mono",[(p.playlist||""),p.mmr==null?"–":p.mmr].filter(Boolean).join(" ")));
@@ -68,7 +77,15 @@ function render(kind,d,options={}){
  case "session":w.append(metrics(...selectedFields([["wins","Wins",s.wins,"win"],["losses","Losses",s.losses,"loss"],["winrate","Win rate",s.winRate==null?null:s.winRate.toFixed(1)+"%"]],options)));break;
  case "history":if(!d.history?.length){w.append(empty("No recent matches"));break;}w.append(append(node("div","results"),...d.history.slice(0,20).map(g=>{const n=node("span","result "+(g.win?"win":"loss"),g.win?"W":"L");n.title=[g.playlist,g.score,(g.change==null?null:sign(g.change))].filter(Boolean).join(" · ");return n;})));break;
  case "graph":w.append(graph(d.graph?.points,d.graph?.baseline));break;
- case "match":if(!m.active){w.append(empty("Not in a match"));break;}w.append(append(node("div","score"),node("span","blue",m.blue),node("span","",m.clock||"–"),node("span","orange",m.orange)),metrics(...selectedFields([["goals","Goals",m.goals],["assists","Assists",m.assists],["saves","Saves",m.saves],["shots","Shots",m.shots]],options)));break;
+ case "match":{
+  if(!m.active){w.append(empty("Not in a match"));break;}
+  const clock=node("span","clock");
+  if(m.retained||options.title==="0")clock.append(node("strong","phase",m.retained?"Final":"Live"));
+  clock.append(node("span","",m.clock||"–"));
+  w.append(append(node("div","score"),node("span","blue",m.blue),clock,node("span","orange",m.orange)),
+           metrics(...selectedFields([["goals","Goals",m.goals],["assists","Assists",m.assists],["saves","Saves",m.saves],["shots","Shots",m.shots]],options)));
+  break;
+ }
  case "lobby":if(!d.lobby?.length){w.append(empty("Lobby unavailable"));break;}w.append(lobbyRoster(d.lobby,options));break;
  case "streak":w.append(metrics(metric("Current streak",s.streak==null?"–":s.streak===0?"0":Math.abs(s.streak)+(s.streak>0?" W":" L"),resultClass(s.streak))));break;
  default:w.append(empty("Unknown widget"));
@@ -79,7 +96,8 @@ function render(kind,d,options={}){
 const colorKeys=["bg","card","text","muted","accent","win","loss","border","graph","baseline","grid","roster","roster-self","badge"];
 function theme(root,palette={},opts={}){
  for(const k of colorKeys){const v=palette[k];if(typeof v==="string"&&CSS.supports("color",v))root.style.setProperty("--"+k,v);}
- if(opts.opacity!=null&&Number.isFinite(+opts.opacity))root.style.setProperty("--opacity",Math.max(0,Math.min(1,+opts.opacity)));
+ const opacity=opts.opacity!=null&&Number.isFinite(+opts.opacity)?Math.max(0,Math.min(1,+opts.opacity)):1;
+ root.style.setProperty("--opacity",opacity);
  if(opts.size!=null&&Number.isFinite(+opts.size))root.style.setProperty("--size",Math.max(10,Math.min(72,+opts.size))+"px");
  const family=(v,fallback)=>typeof v==="string"&&v.length>0&&v.length<=100?JSON.stringify(v)+","+fallback:fallback;
  root.style.setProperty("--font",family(palette.fontUi,"Inter,sans-serif"));
@@ -88,7 +106,18 @@ function theme(root,palette={},opts={}){
  const fonts={ui:"Inter",mono:"JetBrains",display:"Russo"};if(fonts[opts.font]){root.style.setProperty("--font",fonts[opts.font]+",sans-serif");root.style.setProperty("--number-font",fonts[opts.font]);root.style.setProperty("--display-font",fonts[opts.font]);}
   for(const k of colorKeys){if(/^#[0-9a-f]{6}$/i.test(opts[k]||""))root.style.setProperty("--"+k,opts[k]);}
   if(/^#[0-9a-f]{6}$/i.test(opts.card||""))for(const k of ["roster","roster-self","badge"])root.style.setProperty("--"+k,opts.card);
- const opacity=opts.opacity!=null&&Number.isFinite(+opts.opacity)?Math.max(0,Math.min(1,+opts.opacity)):1;
+ // Keep transparent sources readable over both a bright arena and dark menus.
+ const bg=root.style.getPropertyValue("--bg");
+ const translucent=opacity*(/^#[0-9a-f]{8}$/i.test(bg)?parseInt(bg.slice(7),16)/255:1)<.8;
+ const text=root.style.getPropertyValue("--text");
+ const rgb=parseInt(text.slice(1,7),16);
+ const dark=Number.isFinite(rgb)&&.213*(rgb>>16)+.715*((rgb>>8)&255)+.072*(rgb&255)<118;
+ root.style.setProperty("--halo",dark?"white":"black");
+ root.style.setProperty("--edge",translucent?"0 0 1px var(--halo),0 0 2px var(--halo),0 1px 3px var(--halo)":"0 0 transparent");
+ root.style.setProperty("--plot-edge",translucent?"drop-shadow(0 0 1px var(--halo)) drop-shadow(0 0 2px var(--halo))":"none");
+ if(!/^#[0-9a-f]{6}$/i.test(opts.graph||"")&&CSS.supports("color","color-mix(in srgb, black, white)")){
+  root.style.setProperty("--graph",`color-mix(in srgb, ${palette.graph||"#345db4"} 70%, var(--text))`);
+ }
  for(const k of ["card","roster","roster-self","badge"]){
   const raw=root.style.getPropertyValue("--"+k)||root.style.getPropertyValue("--card")||"#0e0e0ebf";
   const hex=/^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(raw);
@@ -172,7 +201,7 @@ function animate(kind,was,now,old,next){
   const added=old.graph?.points?.length>1?Math.hypot(b.x-a.x,b.y-a.y):total;
   line.animate([{strokeDasharray:`${total} ${total}`,strokeDashoffset:added},{strokeDasharray:`${total} ${total}`,strokeDashoffset:0}],{duration:600,easing:"ease-out"});
  }
- if(kind==="match")for(const team of ["blue","orange"])if(next.match?.[team]>old.match?.[team])pop(now.querySelector(".score ."+team),1.6,"var(--text)",650);
+ if(kind==="match"&&next.match?.active)for(const team of ["blue","orange"])if(next.match[team]>old.match?.[team])pop(now.querySelector(".score ."+team),1.6,"var(--text)",650);
  if(kind==="lobby"){
   const known=new Set((old.lobby||[]).map(p=>p.team+p.name));
   const joined=[...now.querySelectorAll(".roster-player")].filter(card=>!known.has((card.closest(".blue")?0:1)+card.querySelector(".roster-name").textContent));
@@ -182,12 +211,41 @@ function animate(kind,was,now,old,next){
 window.OmniStreaming={kinds,render,theme,animate,newResults,extendsLine};
 if(document.body.dataset.live==="1"){
  const kind=q.get("widget")||"session",opts=Object.fromEntries(q);
- let last="",busy=false,shown=null;
- const update=async()=>{if(busy)return;busy=true;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),2500);try{
- const url=new URL("../api/streaming",location.href);url.search=new URLSearchParams({widget:kind,token:q.get("token")||"",playlist:q.get("playlist")||"follow",hideNames:q.get("hideNames")||"0"}).toString();
- const response=await fetch(url,{cache:"no-store",credentials:"omit",signal:controller.signal});if(!response.ok)throw Error("unavailable");
- const raw=await response.text();if(raw!==last){const data=JSON.parse(raw);theme(document.documentElement,data.theme,opts);document.documentElement.dataset.style=/^(minimal|neon|broadcast)$/.test(data.style)?data.style:"default";const was=document.body.firstElementChild,now=render(kind,data,opts);document.body.replaceChildren(now);last=raw;animate(kind,was,now,shown,data);shown=data;}
- }catch{last="";shown=null;document.body.replaceChildren();}finally{clearTimeout(timeout);busy=false;}};
- update();setInterval(update,750);
+ const url=new URL("../api/streaming",location.href);
+ url.search=new URLSearchParams({widget:kind,token:q.get("token")||"",playlist:q.get("playlist")||"follow",hideNames:q.get("hideNames")||"0"}).toString();
+ let last="",shown=null,pending=null,timer;
+ const clear=()=>{last="";shown=null;document.body.replaceChildren();};
+ const update=async()=>{
+  if(pending||document.hidden)return;
+  const controller=pending=new AbortController(),timeout=setTimeout(()=>controller.abort(),2500);
+  try{
+   const response=await fetch(url,{cache:"no-store",credentials:"omit",signal:controller.signal});
+   if(!response.ok)throw Error("unavailable");
+   const raw=await response.text();
+   if(pending!==controller||raw===last)return;
+   const data=JSON.parse(raw);
+   theme(document.documentElement,data.theme,opts);
+   document.documentElement.dataset.style=/^(minimal|neon|broadcast)$/.test(data.style)?data.style:"default";
+   const was=document.body.firstElementChild,now=render(kind,data,opts);
+   document.body.replaceChildren(now);
+   last=raw;
+   animate(kind,was,now,shown,data);
+   shown=data;
+  }catch{if(pending===controller)clear();}
+  finally{clearTimeout(timeout);if(pending===controller)pending=null;}
+ };
+ const visibility=()=>{
+  clearInterval(timer);
+  if(document.hidden){
+   pending?.abort();
+   pending=null;
+   clear();
+  }else{
+   update();
+   timer=setInterval(update,750);
+  }
+ };
+ document.addEventListener("visibilitychange",visibility);
+ visibility();
 }
 })();

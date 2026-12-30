@@ -44,13 +44,17 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
 
     out << SectionStart("Browser source")
         << SelectRow("streaming_widget", "Widget",
-                     c.streaming_widget == "match" ? "Shows the last match between games." : "",
+                     c.streaming_widget == "match"   ? "Final marks the last game, even with the title hidden."
+                     : c.streaming_widget == "lobby" ? "The lobby clears between games."
+                                                     : "",
                      {{"rank", "Current rank"}, {"mmr", "Session MMR"}, {"session", "Session statistics"}, {"history", "Recent games"}, {"graph", "MMR graph"}, {"match", "Live match"}, {"lobby", "Lobby ranks"}, {"streak", "Session streak"}},
                      c.streaming_widget);
     if (c.streaming_widget == "rank" || c.streaming_widget == "mmr" || c.streaming_widget == "graph" || c.streaming_widget == "lobby") {
         auto playlists = MmrCategoryOptions(false, c.show_extra_playlists);
         playlists.insert(playlists.begin(), {"follow", "Follow current playlist"});
-        out << SelectRow("streaming_playlist", "Playlist", "", playlists, c.streaming_playlist);
+        const bool hidden = !c.show_extra_playlists && IsExtraMmrCategory(StringToMmrCategory(c.streaming_playlist));
+        out << SelectRow("streaming_playlist", "Playlist", hidden ? "Your saved extra playlist returns when you show extra playlists." : "",
+                         playlists, hidden ? "follow" : c.streaming_playlist);
     }
     if (c.streaming_widget == "lobby") {
         out << ToggleControl("streaming_anonymous_source", "Hide names in this source",
@@ -69,18 +73,24 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
             << ToggleControl("streaming_show_saves", "Show saves", "", c.streaming_show_saves)
             << ToggleControl("streaming_show_shots", "Show shots", "", c.streaming_show_shots);
     }
+    const auto size = Streaming::SuggestedSourceSize(c, pro.IsPro());
+    const auto dimensions = std::to_string(size.width) + " x " + std::to_string(size.height) + " px";
+    const auto capacity = size.playersPerTeam ? " for " + std::to_string(size.playersPerTeam) + " per team" : std::string{};
     if (c.streaming_enabled) {
-        out << ActionRow("OBS on this PC", "Paste the private URL into an OBS Browser Source. Never share it. Previews last up to 10 minutes.",
+        out << ActionRow("OBS on this PC", "Suggested browser size: " + dimensions + capacity + ". Preview lasts up to 10 minutes.",
                          Button("streaming-copy-local", "Copy URL", "ghost", !ready) + Button("streaming-preview", "Preview", "ghost", !ready));
         if (ready && c.streaming_lan) {
             const auto addresses = Streaming::LanAddresses();
             if (addresses.empty()) out << "<div class='setting-help'>No private IPv4 address found. Connect both PCs to the same private network.</div>";
             for (const auto& address : addresses) {
-                out << ActionRow("OBS on a second PC", address,
+                out << ActionRow("OBS on a second PC", address + " | " + dimensions + capacity,
                                  "<button class='ghost' data-action='streaming-copy-lan' data-address='" + Escape(address) + "'>Copy URL</button>");
             }
         }
-        out << ActionRow("Layout, text and colors", "Copy a new URL after changing the layout, colors or visible stats.", designButton);
+        out << "<div class='setting-help section-help'>Keep URLs private. Each key can read all widgets, including fields hidden in this source.</div>"
+            << ActionRow("Layout, text and colors", "After edits, copy the URL again and set Width and Height in OBS Browser Source properties.", designButton);
+    } else {
+        out << "<div class='setting-help section-help'>Suggested OBS browser size: " << dimensions << capacity << ".</div>";
     }
     out << SectionEnd();
     if (!designOpen) return out.str();
@@ -92,7 +102,7 @@ std::string SettingsPages::RenderStreaming(const ConfigData& c, int serverState,
     out << ToggleControl("streaming_title", "Show widget title", "", c.streaming_title)
         << SelectRow("streaming_font", "Font", "", {{"theme", "Follow theme"}, {"ui", "Inter"}, {"mono", "JetBrains Mono"}, {"display", "Russo One"}}, c.streaming_font)
         << SelectRow("streaming_text_size", "Text size", "", {{"12", "12 px"}, {"16", "16 px"}, {"20", "20 px"}, {"24", "24 px"}, {"32", "32 px"}, {"48", "48 px"}}, std::to_string(c.streaming_text_size))
-        << SelectRow("streaming_opacity", "Background opacity", "Text stays visible at every opacity.", {{"0", "Transparent"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}}, std::to_string(c.streaming_opacity));
+        << SelectRow("streaming_opacity", "Background opacity", "Check the preview over bright and dark scenes. Raise opacity if labels blend in.", {{"0", "Transparent"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}}, std::to_string(c.streaming_opacity));
     if (pro.IsPro()) {
         out << SelectRow("streaming_style", "Widget style", "Applies to all sources. Pro removes the omnistats.org mark.",
                          {{"default", "Default"}, {"minimal", "Minimal"}, {"neon", "Neon"}, {"broadcast", "Broadcast"}}, c.streaming_style);

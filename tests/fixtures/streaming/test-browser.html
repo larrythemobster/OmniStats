@@ -4,6 +4,7 @@
 <body data-result="pending">
 <script src="../../../resources/streaming/overlay.js"></script>
 <script>
+(async()=>{
 try {
     const {kinds,render,theme}=window.OmniStreaming;
     const assert=(condition,message)=>{if(!condition)throw new Error(message);};
@@ -22,6 +23,63 @@ try {
         const hidden=render(kind,data,{fields:""});
         assert(!hidden.querySelector(".metric")&&hidden.textContent.includes("No metrics selected"),"empty metric selection: "+kind);
     }
+    const full={
+        ...data,brand:true,match:{...data.match,retained:true,clock:"+10:05"},
+        history:Array.from({length:20},(_,i)=>({win:i%2===0})),
+        lobby:Array.from({length:6},(_,i)=>({
+            ...data.lobby[0],self:i===0,team:i%2,platform:"STEAM",name:"Long player name ".repeat(6),
+            matches:11234,wins:12345,tier:"GC III",playlist:"Doubles"
+        }))
+    };
+    const cases=[
+        ["session",500,150],["streak",500,150],["rank",500,140],["mmr",500,150],
+        ["history",500,150],["graph",500,260],["match",500,180],
+        ["lobby",800,280],["lobby",500,480,{layout:"vertical"}],
+        ["match",540,210,{size:20}],["match",640,230,{size:24}],
+        ["match",500,510,{size:24,layout:"vertical"}],["match",640,190,{size:24,title:"0"}],
+        ["match",500,130,{title:"0",pro:true,opacity:0}],
+        ["match",1310,340,{size:48,font:"display",pro:true,style:"broadcast"}],
+        ["session",500,70,{title:"0",fields:"",pro:true,style:"minimal"}],
+        ["graph",930,460,{size:32,font:"ui",opacity:.25}],
+        ["lobby",1060,350,{size:24}],["lobby",2010,740,{size:48,font:"mono",players:6}]
+    ];
+    const widgets=cases.map(([kind,width,height,opts={}])=>{
+        const root=document.createElement("div");
+        root.style.cssText=`width:${width}px;font:var(--size)/1.35 var(--font)`;
+        root.dataset.style=opts.style||"default";
+        const options={layout:"horizontal",font:"theme",size:16,opacity:1,...opts};
+        theme(root,{fontMono:"Inter",graph:"#345db4",text:"#ebeff5"},options);
+        const widget=render(kind,{...full,brand:!opts.pro,lobby:full.lobby.slice(0,opts.players||4)},options);
+        root.append(widget);
+        gallery.append(root);
+        return {kind,width,height,options,widget};
+    });
+    await Promise.all(["Inter","Russo","JetBrains"].map(family=>document.fonts.load(`16px ${family}`)));
+    await document.fonts.ready;
+    for(const {kind,width,height,options,widget} of widgets){
+        const desc=`${kind} ${width}x${height} ${options.size}px`;
+        assert(widget.offsetHeight<=height,`${desc} needs ${widget.offsetHeight}px height`);
+        assert(widget.scrollWidth<=width,`${desc} needs ${widget.scrollWidth}px width`);
+        assert(Boolean(widget.querySelector(".brand"))===!options.pro,`${desc} footer`);
+        if(kind==="match"){
+            assert(widget.querySelector(".phase").textContent==="Final",`${desc} final state`);
+            assert(widget.querySelector(".clock").textContent.includes("+10:05"),`${desc} overtime`);
+        }
+        if(kind==="lobby"&&options.layout==="horizontal"){
+            const [blue,orange]=widget.querySelectorAll(".roster-team");
+            assert(blue.offsetTop===orange.offsetTop,`${desc} teams wrapped`);
+        }
+        if(kind==="graph"){
+            const axis=widget.querySelector(".graph-scale");
+            assert(parseFloat(getComputedStyle(axis).fontSize)>=Math.max(12,.79*options.size),`${desc} axis too small`);
+            assert(widget.querySelector(".graph-range").textContent.includes("Now 1470"),`${desc} current rating`);
+        }
+        if(options.opacity<.8){
+            const shadow=getComputedStyle(widget).textShadow;
+            assert(shadow!=="none"&&shadow.includes("rgb(0, 0, 0)"),`${desc} no contrasting outline`);
+        }
+    }
+    document.body.dataset.sizes=widgets.length;
     document.body.dataset.result="pass";
 } catch(error) {
     document.body.dataset.result="fail";
@@ -29,5 +87,6 @@ try {
     output.textContent=error.message;
     document.body.append(output);
 }
+})();
 </script>
 </body></html>

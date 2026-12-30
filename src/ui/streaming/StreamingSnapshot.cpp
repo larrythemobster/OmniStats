@@ -31,7 +31,10 @@ namespace Streaming {
         }
 
         std::string Playlist(const ConfigData& c, const LiveMatchSnapshot* match, std::string_view requested) {
-            if (const auto* mode = PlaylistMetadata::FindRatingMode(requested); mode && requested != "best" && (!mode->extra || c.show_extra_playlists)) return mode->key;
+            if (const auto* mode = PlaylistMetadata::FindRatingMode(requested); mode && requested != "best") {
+                if (!mode->extra || c.show_extra_playlists) return mode->key;
+                requested = "follow";
+            }
             if (match && (requested == "follow" || (requested.empty() && c.rank_progress_follow_current_playlist))) {
                 auto key = PlaylistMetadata::MmrKey(match->playlistId);
                 if (const auto* mode = PlaylistMetadata::FindRatingMode(key); mode && key != "best" && (!mode->extra || c.show_extra_playlists)) return key;
@@ -95,7 +98,12 @@ namespace Streaming {
             m_self.reset();
         }
         m_live = std::move(live);
-        if (IsLiveMatch(*m_live)) m_lastMatch = m_live;
+        // A game can end and leave the arena between two service ticks.
+        if (IsLiveMatch(*m_live) ||
+            (m_live->matchFinalized && m_lastMatch && m_live->activeMatchGeneration == m_lastMatch->activeMatchGeneration &&
+             m_live->matchGuid == m_lastMatch->matchGuid && !m_live->spectating && !m_live->nonLiveReplayActive &&
+             !PlaylistMetadata::IsNonRecordable(m_live->playlistId)))
+            m_lastMatch = m_live;
         if (auto it = m_live->roster.find(m_account); it != m_live->roster.end() && !m_live->nonLiveReplayActive && !m_live->spectating) {
             if (!m_self)
                 m_self = it->second;
@@ -194,12 +202,13 @@ namespace Streaming {
                 const int sec = std::isfinite(m.timeSeconds) ? std::max(0, static_cast<int>(m.timeSeconds)) : 0;
                 char clock[32]{};
                 std::snprintf(clock, sizeof(clock), "%s%d:%02d", m.bOvertime ? "+" : "", sec / 60, sec % 60);
-                result["match"] = {{"active", true}, {"retained", !IsLiveMatch(live)}, {"blue", m.score[0]}, {"orange", m.score[1]}, {"clock", clock}, {"goals", m.currentMatch.goalsSelf}, {"assists", m.currentMatch.assistsSelf}, {"saves", m.currentMatch.savesSelf}, {"shots", m.currentMatch.shotsSelf}};
+                result["match"] = {{"active", true}, {"retained", live.matchFinalized || !IsLiveMatch(live)}, {"blue", m.score[0]}, {"orange", m.score[1]}, {"clock", clock}, {"goals", m.currentMatch.goalsSelf}, {"assists", m.currentMatch.assistsSelf}, {"saves", m.currentMatch.savesSelf}, {"shots", m.currentMatch.shotsSelf}};
             }
         }
         if (widget == "lobby") {
             auto players = Json::array();
-            if (IsLiveMatch(live)) {
+            if (IsLiveMatch(live) && !live.matchFinalized) {
+                hideNames = hideNames || c.streaming_hide_names;
                 std::vector<const PlayerData*> roster;
                 for (const auto& [id, p] : live.roster)
                     if (p.team == 0 || p.team == 1) roster.push_back(&p);

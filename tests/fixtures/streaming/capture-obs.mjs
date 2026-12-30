@@ -40,7 +40,7 @@ try{
  if(video.baseWidth!==1920||video.baseHeight!==1080)await request('SetVideoSettings',{baseWidth:1920,baseHeight:1080,outputWidth:1920,outputHeight:1080});
  const defs=[
  ['rank',500,150,40,40],['mmr',500,150,580,40],['session',500,150,1120,40],
- ['history',500,120,40,230],['graph',500,260,580,230],['match',500,190,1120,230],
+ ['history',500,150,40,230],['graph',500,260,580,230],['match',500,180,1120,230],
  ['lobby',500,500,40,410],['streak',500,150,580,540]];
  for(const [widget,width,height,positionX,positionY] of defs){
   const inputName=scene+' '+widget;
@@ -56,7 +56,7 @@ try{
  await capture(scene+' session','obs-session-refreshed.png',500,150);
  const refreshed=fs.readFileSync(path.join(out,'obs-session-refreshed.png'));
  if(initial.equals(refreshed))throw Error('Live source did not refresh');
- await capture(scene+' match','obs-match-refreshed.png',500,190);
+ await capture(scene+' match','obs-match-refreshed.png',500,180);
  await request('SetInputSettings',{inputName:scene+' session',inputSettings:{width:260,height:300,url:base+'&widget=session&size=20&opacity=0&bg=%23102030&text=%23FFDF80&accent=%2300A0FF'},overlay:true});
  await request('SetInputSettings',{inputName:scene+' lobby',inputSettings:{width:800,height:300,url:base+'&widget=lobby&playlist=2v2&layout=horizontal'},overlay:true});
  await sleep(4000);

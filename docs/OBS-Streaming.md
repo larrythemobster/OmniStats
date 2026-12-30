@@ -8,7 +8,26 @@ OmniStats can serve independent browser-source widgets without displaying them i
 2. Select the widget, playlist, layout, font, text size, background opacity and visible fields.
 3. Optionally override individual colours. Theme colours remain live unless explicitly overridden in a copied URL.
 4. Copy the same-PC URL into a new OBS Browser Source. For a second PC, enable LAN access and copy the URL for the gaming PC's private IPv4 address.
-5. Start with 500 px width, 150 px height for ordinary statistic cards; 500 x 260 for the graph, 500 x 500 for the vertical 2v2 lobby, or 800 x 300 for the horizontal 2v2 lobby. Increase the height for more players, larger fonts or vertical statistics. Resize the scene item separately from the source's browser viewport.
+5. In the Browser Source properties, enter the **Width** and **Height** shown next to **Copy URL**. Dragging a corner of the scene item scales the picture but won't reveal a clipped footer or a second row.
+6. Check a preview before going live. Try a bright arena and a dark menu. If labels disappear into the game, raise **Background opacity** or change your text and graph colours.
+
+### Starting sizes
+
+These are browser pixels for the free widgets with the title, footer, default fonts, 16 px text and all statistics visible. Use the estimate in Streaming for other settings.
+
+| Widget | Width | Height |
+| --- | ---: | ---: |
+| Live match | 500 | 180 |
+| Session statistics, Session MMR or Session streak | 500 | 150 |
+| Current rank | 500 | 140 |
+| Recent games, up to 20 results | 500 | 150 |
+| MMR graph | 500 | 260 |
+| Lobby ranks, vertical 2v2 | 500 | 480 |
+| Lobby ranks, horizontal 2v2 | 800 | 280 |
+
+The lobby estimate uses the selected playlist's usual team size. Follow current playlist and modes with no fixed size allow for four players per team. Check the player count next to the estimate if you show ranks from a different playlist. Extra players, wide custom fonts or longer labels may need more room. For horizontal 2v2 at 24 px, start at 1060 x 350 so the teams stay side by side.
+
+The Live match card marks the last score **Final**, even if you hide its title. The clock can still show overtime, such as `+10:05`. Lobby ranks clear when the match ends.
 
 All eight widgets are independent. Repeat these steps for each source. The copied URL preserves source appearance options; changing the builder options requires copying a new URL. The current OmniStats theme continues to update inherited colours and font roles automatically. Custom system font families must also be installed on a separate OBS PC, otherwise bundled fallbacks are used.
 
@@ -16,13 +35,13 @@ All eight widgets are independent. Repeat these steps for each source. The copie
 
 - Same-PC mode listens on IPv4 loopback only.
 - LAN mode listens on IPv4 and rejects requests from non-private source addresses. Both PCs should be on the same trusted network; allow the app through Windows Firewall on Private networks only if needed.
-- Do not forward the server port or publish the URLs. The source key grants read access to the streaming data. HTTP is not encrypted, so LAN access is intended for trusted networks, not public Wi-Fi or remote Internet use.
+- Keep the whole URL private. Don't show Browser Source properties on stream or post the URL in a screenshot. Anyone with the permanent key and network access can read every streaming widget, including fields hidden in one scene. Never forward the port. HTTP is unencrypted, so only use LAN access on a trusted network.
 - Regenerating the key invalidates previously copied URLs. Disable integration to stop the listener.
 - Browser previews use a separate local-only credential, valid for ten minutes or until another preview is opened. Permanent OBS source keys are not placed in preview URLs.
 - Multiple private IPv4 addresses can appear, including virtual adapters and direct-link addresses. Choose the address reachable from the streaming PC.
-- Global anonymous mode removes player names and platform labels from all lobby responses; individual sources can also opt into anonymity.
-- Live match and lobby retain the last observed match between games, but clear on account change or when integration is disabled.
-- The server exposes only selected widget fields; no account IDs, credentials, arbitrary files or mutation endpoints.
+- Turn on **Hide player names in OBS** to remove names and platform labels from every lobby response. **Hide names in this source** only affects that URL. Check the lobby in Preview before going live. Neither option changes exports or shared links.
+- Changing accounts or disabling streaming clears the retained match. The streaming API omits account IDs and credentials.
+- Visible sources check for updates every 750 ms. When the browser reports a source as hidden, it clears the widget and stops polling. Showing it again requests fresh data.
 
 ## Validation
 

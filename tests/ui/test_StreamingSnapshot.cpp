@@ -2,6 +2,7 @@
 #include "../SessionTestState.hpp"
 #include "core/config/Config.hpp"
 #include "ui/streaming/StreamingSnapshot.hpp"
+#include "ui/streaming/StreamingUrls.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
 
 TEST(StreamingSnapshotTest, RetainsLastMatchAndFiltersPrivateData) {
@@ -36,6 +37,85 @@ TEST(StreamingSnapshotTest, RetainsLastMatchAndFiltersPrivateData) {
     idle->myPrimaryId = "Epic|other";
     builder.Observe(idle, config);
     EXPECT_EQ(builder.Build(config, {}, "match", "follow", false)["match"]["active"], false);
+}
+
+TEST(StreamingSnapshotTest, FinalScoreSurvivesPodiumAndQuickExitWithoutShowingTheLobby) {
+    ConfigData config;
+    config.streaming_hide_names = true;
+    auto live = std::make_shared<LiveMatchSnapshot>();
+    live->myPrimaryId = "Epic|fixture";
+    live->matchGuid = "overtime";
+    live->inMatch = true;
+    live->playlistId = 11;
+    live->score = {2, 2};
+    live->roster.emplace(live->myPrimaryId, PlayerData{.primaryId = live->myPrimaryId, .name = "Private name", .team = 0});
+    auto final = std::make_shared<LiveMatchSnapshot>(*live);
+    final->matchFinalized = true;
+    final->score = {3, 2};
+    final->bOvertime = true;
+    final->timeSeconds = 605;
+    for (const bool podium : {true, false}) {
+        Streaming::SnapshotBuilder builder;
+        builder.Observe(live, config);
+        EXPECT_EQ(builder.Build(config, {}, "match", "follow", false)["match"]["retained"], false);
+        const auto players = builder.Build(config, {}, "lobby", "follow", false)["lobby"];
+        ASSERT_EQ(players.size(), 1u);
+        EXPECT_EQ(players[0]["name"], "You");
+        EXPECT_FALSE(players[0].contains("platform"));
+        final->inMatch = podium;
+        builder.Observe(final, config);
+        const auto score = builder.Build(config, {}, "match", "follow", false)["match"];
+        EXPECT_EQ(score["retained"], true);
+        EXPECT_EQ(score["blue"], 3);
+        EXPECT_EQ(score["clock"], "+10:05");
+        EXPECT_TRUE(builder.Build(config, {}, "lobby", "follow", false)["lobby"].empty());
+    }
+}
+
+TEST(StreamingSnapshotTest, SourceSizeReservesTheFooterAndOnlySelectedRows) {
+    ConfigData c;
+    c.streaming_widget = "match";
+    c.streaming_enabled = true;
+    const auto normal = Streaming::SuggestedSourceSize(c, false);
+    EXPECT_EQ(normal.width, 500);
+    EXPECT_EQ(normal.height, 180);
+    EXPECT_NE(SettingsPages::RenderStreaming(c, 1, {}, {}).find("500 x 180 px"), std::string::npos);
+    EXPECT_LT(Streaming::SuggestedSourceSize(c, true).height, normal.height);
+    c.streaming_title = false;
+    EXPECT_LT(Streaming::SuggestedSourceSize(c, false).height, normal.height);
+    c.streaming_title = true;
+    c.streaming_text_size = 24;
+    const auto large = Streaming::SuggestedSourceSize(c, false);
+    EXPECT_GE(large.width, 4 * 24 * 5.5 + 3 * 8 + 32);
+    EXPECT_GE(large.height, 230);
+    c.streaming_font = "mono";
+    EXPECT_GT(Streaming::SuggestedSourceSize(c, false).width, large.width);
+    c.streaming_vertical = true;
+    const auto stacked = Streaming::SuggestedSourceSize(c, false);
+    EXPECT_GT(stacked.height, large.height);
+    c.streaming_show_saves = c.streaming_show_shots = false;
+    EXPECT_LT(Streaming::SuggestedSourceSize(c, false).height, stacked.height);
+    c.streaming_show_goals = c.streaming_show_assists = false;
+    EXPECT_GE(Streaming::SuggestedSourceSize(c, false).height, 180);
+}
+
+TEST(StreamingSnapshotTest, LobbyEstimateAccountsForTeamSizeAndWrappingAtLargeFonts) {
+    ConfigData c;
+    c.streaming_widget = "lobby";
+    c.streaming_playlist = "2v2";
+    c.streaming_text_size = 24;
+    auto doubles = Streaming::SuggestedSourceSize(c, false);
+    EXPECT_EQ(doubles.playersPerTeam, 2);
+    EXPECT_GE(doubles.width, 2 * 16 * 24 + 10 + 32);
+    c.streaming_playlist = "3v3";
+    const auto standard = Streaming::SuggestedSourceSize(c, false);
+    EXPECT_GT(standard.height, doubles.height);
+    c.streaming_vertical = true;
+    const auto vertical = Streaming::SuggestedSourceSize(c, false);
+    EXPECT_GT(vertical.height, standard.height);
+    EXPECT_LT(vertical.width, standard.width);
+    c.show_account_wins_overlay = false;
+    EXPECT_LT(Streaming::SuggestedSourceSize(c, false).height, vertical.height);
 }
 
 TEST(StreamingSnapshotTest, SessionStreakUsesOnlyCurrentSession) {

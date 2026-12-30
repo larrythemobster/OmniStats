@@ -1,5 +1,6 @@
 #include "ui/streaming/StreamingService.hpp"
 #include "ui/streaming/StreamingSnapshot.hpp"
+#include "ui/streaming/StreamingUrls.hpp"
 #include "network/streaming/StreamingServer.hpp"
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
@@ -14,10 +15,32 @@
 
 namespace Streaming {
     namespace {
+        struct CachedReply {
+            std::string playlist;
+            bool hideNames = false;
+            bool pro = false;
+            std::string body;
+        };
+
         struct Published {
             std::shared_ptr<const ConfigData> config;
             SnapshotBuilder builder;
             std::shared_ptr<const std::vector<SessionMatchSummary>> recent;
+
+            // Only the server's single I/O thread touches these. One variant per
+            // widget bounds storage and a new publication drops all old replies.
+            std::array<CachedReply, kWidgets.size()> replies{};
+
+            std::string Reply(std::string_view widget, std::string_view playlist, bool hide, bool pro) {
+                auto& cached = replies.at(std::find(kWidgets.begin(), kWidgets.end(), widget) - kWidgets.begin());
+                if (!cached.body.empty() && cached.playlist == playlist && cached.hideNames == hide && cached.pro == pro)
+                    return cached.body;
+                const auto games = recent ? std::span<const SessionMatchSummary>(*recent) : std::span<const SessionMatchSummary>{};
+                auto payload = builder.Build(*config, games, widget, playlist, hide);
+                ApplyProPerks(payload, *config, pro);
+                cached = {std::string(playlist), hide, pro, payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)};
+                return cached.body;
+            }
         };
     }
 
@@ -43,7 +66,7 @@ namespace Streaming {
         using namespace std::chrono_literals;
 
         SnapshotBuilder builder;
-        std::atomic<std::shared_ptr<const Published>> published;
+        std::atomic<std::shared_ptr<Published>> published;
         Server server;
         std::shared_ptr<const ConfigData> config;
         uint64_t revision = 0;
@@ -90,16 +113,15 @@ namespace Streaming {
                 if (!attempted || running.lan != desired.lan || running.port != desired.port || running.token != desired.token) {
                     m_state->status->streamingServerState.store(0);
                     server.Stop();
+                    published.store({});
+                    previousConfig.reset();
                     desired.preview = std::make_shared<PreviewAccess>();
                     running = desired;
                     attempted = true;
                     const bool ok = server.Start(desired, [&published, entitlements = m_state->entitlements](auto widget, auto playlist, bool hide) {
                         const auto data = published.load();
                         if (!data) return std::string("{}");
-                        const auto recent = data->recent ? std::span<const SessionMatchSummary>(*data->recent) : std::span<const SessionMatchSummary>{};
-                        auto payload = data->builder.Build(*data->config, recent, widget, playlist, hide || data->config->streaming_hide_names);
-                        ApplyProPerks(payload, *data->config, entitlements && entitlements->Snapshot().IsPro());
-                        return payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+                        return data->Reply(widget, playlist, hide, entitlements && entitlements->Snapshot().IsPro());
                     });
                     {
                         std::lock_guard lock(m_state->status->streamingMutex);
@@ -117,7 +139,7 @@ namespace Streaming {
                         recent = m_database->StreamingRecentMatchesModel().Use(RecentMatchesKey::View{account, limit}).value;
                     }
                     if (live != previousLive || config != previousConfig || recent != previousRecent) {
-                        published.store(std::make_shared<const Published>(Published{config, builder, recent}));
+                        published.store(std::make_shared<Published>(config, builder, recent));
                         previousLive = live;
                         previousConfig = config;
                         previousRecent = std::move(recent);

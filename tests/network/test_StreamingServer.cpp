@@ -127,6 +127,14 @@ TEST(StreamingServerTest, RuntimeServiceUsesLiveSnapshotsAndStops) {
     EXPECT_NE(Request(port, historyPath).find("4-2"), std::string::npos);
     const auto path = "/api/streaming?token=" + token + "&widget=lobby&playlist=2v2";
     ASSERT_TRUE(WaitForTestCondition([&] { return Request(port, path).find("Fixture Self") != std::string::npos; }));
+    const auto hidden = Request(port, path + "&hideNames=1");
+    EXPECT_NE(hidden.find("\"name\":\"You\""), std::string::npos);
+    EXPECT_EQ(hidden.find("Fixture Self"), std::string::npos);
+    EXPECT_EQ(hidden.find("\"platform\""), std::string::npos);
+    EXPECT_NE(Request(port, path).find("Fixture Self"), std::string::npos);
+    const auto duel = Request(port, "/api/streaming?token=" + token + "&widget=lobby&playlist=1v1");
+    EXPECT_NE(duel.find("\"mmr\":null"), std::string::npos);
+    EXPECT_NE(Request(port, path).find("\"mmr\":1450"), std::string::npos);
     Config::Update([](auto& c) {
         c.streaming_hide_names = true;
         c.themeAccent = {0, 0.5f, 1, 1};
@@ -287,7 +295,9 @@ TEST(StreamingServerTest, ManualObsCaptureFixture) {
     ASSERT_TRUE(server.Start({false, 0, token}, [&](auto widget, auto playlist, bool hide) {
         const auto start = std::chrono::steady_clock::now();
         std::lock_guard lock(fixtureMutex);
-        auto result = builder.Build(config, recent, widget, playlist, hide).dump();
+        auto payload = builder.Build(config, recent, widget, playlist, hide);
+        Streaming::ApplyProPerks(payload, config, false);
+        auto result = payload.dump();
         ++requests;
         elapsedMicros += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
         return result;
