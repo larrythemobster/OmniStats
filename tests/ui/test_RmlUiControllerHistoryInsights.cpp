@@ -360,10 +360,11 @@ TEST_F(RmlUiControllerStateTest, BuildTrendSectionsIncludesLobbyStrengthSection)
 TEST(InsightsTrendView, SeparatesUncertainRatesFromCountsAndMissingMeasurements) {
     TrendsReport trends{.games = 100, .wins = 50, .byPlaylist = {{"Duel", 1, 1}, {"Doubles", 30, 24}}};
     Playstyle::AnalyticsTrendsReport analytics;
-    analytics.totalKickoffs = 7;
-    analytics.kickoffGames = 2;
-    analytics.kickoffFirstTouches = 1;
-    analytics.kickoffFirstTouchesWon = 1;
+    analytics.totalKickoffs = 20;
+    analytics.kickoffGames = 5;
+    for (int i = 0; i < 4; ++i)
+        analytics.teamFirstTouch.AddGame(1, 1);
+    analytics.teamFirstTouch.AddGame(0, 16);
     const auto sections = InsightsView::BuildTrendSections(trends, {}, analytics);
     const auto& playlists = sections.front().rows;
     ASSERT_EQ(playlists.size(), 2u);
@@ -373,8 +374,9 @@ TEST(InsightsTrendView, SeparatesUncertainRatesFromCountsAndMissingMeasurements)
     EXPECT_GT(playlists[1].tone, 0);
     const auto& kickoffs = sections.back().rows;
     ASSERT_EQ(kickoffs.size(), 4u);
-    EXPECT_EQ(kickoffs[0].games, "1 of 1");
-    EXPECT_EQ(kickoffs[0].interval, playlists[0].interval);
+    EXPECT_EQ(kickoffs[0].rate, "80%");
+    EXPECT_EQ(kickoffs[0].games, "5 games");
+    EXPECT_EQ(kickoffs[0].interval, "20 kickoffs");
     EXPECT_EQ(kickoffs[1].games, "Unknown");
     EXPECT_TRUE(kickoffs[1].interval.empty());
     EXPECT_TRUE(kickoffs[2].width.empty());

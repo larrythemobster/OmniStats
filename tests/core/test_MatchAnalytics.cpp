@@ -135,6 +135,31 @@ TEST(MatchAnalyticsTest, BoostAccountingIgnoresKickoffAndRespawnRefills) {
     EXPECT_NEAR(me->car->demolishedSeconds, 0.5f, 0.01f);
 }
 
+TEST(MatchAnalyticsTest, BoostDeltasCanShareATickWithoutInventingCarCoverage) {
+    JsonTracker t;
+    t.OnRoundStarted(1.0);
+    auto player = Remote("Steam|1", "Me", 0, 1);
+    player["Boost"] = 20;
+    t.OnUpdateState(State(player, 300), 1.0);
+    player.erase("Boost");
+    player["bHasCar"] = true;
+    t.OnUpdateState(State(player, 300), 1.0);
+    player["Boost"] = 12;
+    t.OnUpdateState(State(player, 299.9f), 1.1);
+    t.OnUpdateState(State({Car("Steam|1", "Me", 0, 1, 0, {{"bHasCar", false}})}, 299.8f), 1.2);
+    player["Boost"] = 33;
+    t.OnUpdateState(State(player, 299.7f), 1.3);
+
+    const auto match = t.Snapshot();
+    const auto* me = match.FindPlayer("Steam|1");
+    ASSERT_NE(me, nullptr);
+    ASSERT_TRUE(me->car);
+    EXPECT_EQ(me->car->boostUsed, 20);
+    EXPECT_EQ(me->car->boostCollected, 12);
+    EXPECT_NEAR(me->car->sampledSeconds, 0.2f, 0.001f);
+    EXPECT_FLOAT_EQ(me->car->zeroBoostSeconds, 0.f);
+}
+
 TEST(MatchAnalyticsTest, BoostPickupEventsReplaceDeltaPadHeuristicAndCountSteals) {
     JsonTracker t;
     float clock = 300.0f;

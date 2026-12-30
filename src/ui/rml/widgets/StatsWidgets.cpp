@@ -152,7 +152,7 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
         {"Hardest crossbar hit", config.crossbar_display_mode == "speed"
                                      ? Format::PairSpeed(stats.maxImpactForce * 0.036f, stats.maxImpactForceSelf * 0.036f, true, " km/h", config.imperial_units)
                                      : Format::PairSpeed(stats.maxImpactForce, stats.maxImpactForceSelf, true, " UU/s", false)},
-        {"Fastest goal", Format::PairFastest(stats.fastestGoalTime, stats.fastestGoalTimeSelf)}};
+        {"Quickest goal", Format::PairFastest(stats.fastestGoalTime, stats.fastestGoalTimeSelf)}};
     if (stats.ownGoals > 0) fun.push_back({"Own goals", Format::PairCount(stats.ownGoals, stats.ownGoalsSelf)});
 
     std::ostringstream out;

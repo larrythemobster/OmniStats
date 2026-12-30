@@ -235,25 +235,20 @@ namespace TelemetryReducerDetail {
             const int team = p.team;
             if (pid.empty()) continue;
 
-            if (p.boost.has_value()) {
-                const int currentBoost = *p.boost;
-                if (state.roundActive) {
-                    const auto previous = state.lastPlayerBoost.find(pid);
-                    if (previous != state.lastPlayerBoost.end()) {
-                        const int lastBoost = previous->second;
-                        const bool respawning = state.boostRespawnPending.count(pid) != 0;
-                        if (respawning && currentBoost > 0 && currentBoost != lastBoost) {
-                            state.boostRespawnPending.erase(pid);
-                        } else if (!respawning && currentBoost > lastBoost) {
-                            const int diff = currentBoost - lastBoost;
-                            state.currentMatch.boostPickedUp += diff;
-                            if (pid == state.myPrimaryId) {
-                                state.currentMatch.boostPickedUpSelf += diff;
-                            }
-                        }
+            if (state.roundActive && !state.currentPauseStartMs) {
+                if (p.bDemolished || (p.hasCarField && !p.bHasCar)) {
+                    state.boostRespawnPending.insert(pid);
+                } else if (p.bHasCar || p.boost) {
+                    // Only a live car sample can imply zero. A scoreboard-only row says nothing about boost.
+                    const int amount = std::clamp(p.boost.value_or(0), 0, 100);
+                    auto previous = state.lastPlayerBoost.try_emplace(pid, amount).first;
+                    const int delta = amount - std::exchange(previous->second, amount);
+                    const bool respawn = amount > 0 && state.boostRespawnPending.erase(pid) != 0;
+                    if (!respawn && delta > 0) {
+                        state.currentMatch.boostPickedUp += delta;
+                        if (pid == state.myPrimaryId) state.currentMatch.boostPickedUpSelf += delta;
                     }
                 }
-                state.lastPlayerBoost[pid] = currentBoost;
             }
 
             if (team == 0 || team == 1) {

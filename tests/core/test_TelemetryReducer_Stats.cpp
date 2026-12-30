@@ -4,6 +4,7 @@
 #include "core/state/SessionState.hpp"
 #include "core/config/Constants.hpp"
 #include "utils/Storage.hpp"
+#include "network/telemetry/MatchSummary.hpp"
 #include "network/telemetry/TelemetryEvents.hpp"
 #include <nlohmann/json.hpp>
 #include "core/state/LiveMatchSnapshot.hpp"
@@ -66,6 +67,7 @@ TEST(TelemetryReducerStats, CountsEpicSaveAsSave) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();
     TelemetryReducer reducer(state);
+    state->game.inMatch = true;
 
     {
         std::unique_lock<std::shared_mutex> lock(state->game.mutex);
@@ -95,6 +97,7 @@ TEST(TelemetryReducerStats, AttributesNameOnlyEventPayloadsToRosterPlayersByName
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();
     TelemetryReducer reducer(state);
+    state->game.inMatch = true;
 
     {
         std::unique_lock<std::shared_mutex> lock(state->game.mutex);
@@ -738,6 +741,9 @@ TEST(TelemetryReducerStats, OvertimeAddsUnpausedTimeAfterFlip) {
     EXPECT_NEAR(endEffects.saveSnapshot.overtimeSeconds, 45.0f, 0.01f);
     EXPECT_NEAR(endEffects.saveSnapshot.durationSeconds, 345.0f, 0.01f);
     EXPECT_NEAR(state->game.matchSummaryOvertimeSeconds, 45.0f, 0.01f);
+    const auto summary = MatchSummary::Build(endEffects.saveSnapshot);
+    ASSERT_TRUE(summary);
+    EXPECT_EQ(summary->at("duration_s"), 345);
 }
 
 namespace {
@@ -894,6 +900,42 @@ TEST(TelemetryReducerStats, BoostCountsSmallPadsButNotKickoffOrDemolitionRefills
     EXPECT_EQ(state->game.currentMatch.boostPickedUp, 36);
 }
 
+TEST(TelemetryReducerStats, LiveAndDetailedBoostAgreeAcrossImplicitZeroAndRespawn) {
+    auto state = StateWithLocalPlayer();
+    TelemetryReducer reducer(state);
+    auto now = std::chrono::steady_clock::time_point{std::chrono::seconds(1000)};
+    reducer.SetClockForTests([&]() { return now; });
+    StartTimedMatch(reducer, *state, "boost-zero");
+    const auto sample = [&](nlohmann::json p) {
+        now += std::chrono::milliseconds(100);
+        p["PrimaryId"] = "Steam|1";
+        p["Name"] = "Me";
+        p["TeamNum"] = 0;
+        reducer.Reduce(std::string(Constants::EVT_UPDATE_STATE), {{"Players", nlohmann::json::array({p})}});
+    };
+    sample({{"bHasCar", true}, {"Boost", 20}});
+    sample(nlohmann::json::object());
+    sample({{"bHasCar", true}, {"Boost", 20}});
+    sample({{"bHasCar", true}});
+    sample({{"bHasCar", true}, {"Boost", 12}});
+    EXPECT_EQ(state->game.currentMatch.boostPickedUpSelf, 12);
+    sample({{"bDemolished", true}});
+    sample({{"bHasCar", true}, {"Boost", 33}});
+    reducer.Reduce(std::string(Constants::EVT_STATFEED), {{"EventName", "Demolish"},
+                                                          {"MainTarget", {{"PrimaryId", "Epic|2"}}},
+                                                          {"SecondaryTarget", {{"PrimaryId", "Steam|1"}}}});
+    sample({{"bHasCar", true}, {"Boost", 33}});
+    sample({{"bHasCar", true}, {"Boost", 45}});
+    EXPECT_EQ(state->game.currentMatch.boostPickedUpSelf, 24);
+    const auto analytics = state->game.analytics.Snapshot();
+    const auto* player = analytics.FindPlayer("Steam|1");
+    ASSERT_NE(player, nullptr);
+    ASSERT_TRUE(player->car);
+    EXPECT_EQ(player->car->boostCollected, 24);
+    EXPECT_EQ(player->car->boostUsed, 20);
+    EXPECT_NEAR(player->car->zeroBoostSeconds, 0.1f, 0.001f);
+}
+
 TEST(TelemetryReducerStats, JournalCapturesVerifiedEventsAndExcludesStaleAndFreeplayEvents) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();
@@ -927,6 +969,34 @@ TEST(TelemetryReducerStats, JournalCapturesVerifiedEventsAndExcludesStaleAndFree
     ASSERT_TRUE(end.saveSnapshot.events[1].ballSpeed);
     EXPECT_DOUBLE_EQ(*end.saveSnapshot.events[1].ballSpeed, 112.0);
     EXPECT_EQ(end.saveSnapshot.events[1].actorId, "Steam|1");
+    EXPECT_EQ(end.saveSnapshot.roster.at("Steam|1").shots, 1);
+    EXPECT_EQ(end.saveSnapshot.localStats.shotsSelf, 1);
+    EXPECT_EQ(end.saveSnapshot.localStats.shots, 1);
+    EXPECT_EQ(state->game.sessionTotals.shots, 1);
+    EXPECT_EQ(state->game.sessionTotals.shotsTotal, 1);
+    ASSERT_TRUE(end.saveSnapshot.analytics);
+    const auto* player = end.saveSnapshot.analytics->FindPlayer("Steam|1");
+    ASSERT_NE(player, nullptr);
+    EXPECT_EQ(player->StatEvent("Shot"), 1);
+}
+
+TEST(TelemetryReducerStats, JournalLimitDoesNotDisableCountingOrDeduplication) {
+    auto state = StateWithLocalPlayer();
+    TelemetryReducer reducer(state);
+    StartTimedMatch(reducer, *state, "full-journal");
+    state->game.matchEvents.resize(512);
+    nlohmann::json shot{{"MatchGuid", "other"}, {"EventName", "Shot"}, {"EventId", "s"}, {"MainTarget", {{"PrimaryId", "Steam|1"}}}};
+    reducer.Reduce(std::string(Constants::EVT_STATFEED), shot);
+    EXPECT_EQ(state->game.currentMatch.shots, 0);
+    shot["MatchGuid"] = "full-journal";
+    reducer.Reduce(std::string(Constants::EVT_STATFEED), shot);
+    reducer.Reduce(std::string(Constants::EVT_STATFEED), shot);
+    EXPECT_EQ(state->game.currentMatch.shotsSelf, 1);
+    shot.erase("EventId");
+    reducer.Reduce(std::string(Constants::EVT_STATFEED), shot);
+    reducer.Reduce(std::string(Constants::EVT_STATFEED), shot);
+    EXPECT_EQ(state->game.currentMatch.shotsSelf, 3);
+    EXPECT_EQ(state->game.matchEvents.size(), 512u);
 }
 
 TEST(TelemetryReducerStats, JournalClockUsesRemainingTimeNotGoalTimeAndIgnoresStaleSamples) {
@@ -1158,8 +1228,9 @@ TEST(TelemetryReducerStats, GoalReplayEchoOutsideReplayIsNotASecondGoal) {
     TelemetryReducer reducer(state);
     StartTimedMatch(reducer, *state, "echo-1");
     SendClock(reducer, 200.0f, false);
-    reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED),
-                   nlohmann::json{{"MatchGuid", "echo-1"}, {"GoalSpeed", 90.0}, {"Scorer", {{"Name", "Me"}, {"TeamNum", 0}}}});
+    const nlohmann::json goal{{"MatchGuid", "echo-1"}, {"EventId", "goal-1"}, {"GoalSpeed", 90.0}, {"Scorer", {{"Name", "Me"}, {"TeamNum", 0}}}};
+    reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED), goal);
+    reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED), goal);
     // A skipped replay can end before any UpdateState reports bReplay, so the echo arrives in live state.
     reducer.Reduce(std::string(Constants::EVT_GOAL_SCORED),
                    nlohmann::json{{"MatchGuid", "echo-1"},

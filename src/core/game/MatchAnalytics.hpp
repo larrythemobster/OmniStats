@@ -20,6 +20,7 @@ struct FieldPoint {
 // Car-state aggregates. During live play Rocket League streams car state only for
 // players on your team; opponents' cars are visible only during goal replays.
 struct CarTelemetry {
+    static constexpr int MinSampleSeconds = 60;
     float sampledSeconds = 0.0f;
     float distance = 0.0f;
     float maxSpeed = 0.0f;

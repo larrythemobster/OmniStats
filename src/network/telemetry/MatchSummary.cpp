@@ -8,8 +8,6 @@
 
 namespace MatchSummary {
     namespace {
-        constexpr float kMinCarSeconds = 60.0f;
-
         const char* PlaylistKey(int playlistId) {
             switch (playlistId) {
             case 10:
@@ -77,9 +75,9 @@ namespace MatchSummary {
         nlohmann::json out;
         out["mid"] = MatchId(m.matchGuid);
         out["playlist"] = m.playlistId;
-        out["rank_group"] = RankGroup(tier != me.playlistTiers.end() ? tier->second : me.rankTier);
+        out["rank_group"] = tier != me.playlistTiers.end() ? RankGroup(tier->second) : "unranked";
         out["result"] = m.winnerTeam == m.myTeam ? "W" : "L";
-        out["duration_s"] = std::clamp(static_cast<int>(std::lround(m.durationSeconds + m.overtimeSeconds)), 1, 7200);
+        out["duration_s"] = std::clamp(static_cast<int>(std::lround(m.durationSeconds)), 1, 7200);
         out["goals"] = Count(me.goals, 1000);
         out["saves"] = Count(me.saves, 1000);
         out["shots"] = Count(me.shots, 1000);
@@ -108,7 +106,7 @@ namespace MatchSummary {
         out["hits_by_third"] = {Count(p->hitsByThird[0], 10000), Count(p->hitsByThird[1], 10000), Count(p->hitsByThird[2], 10000)};
         out["demos_out"] = Count(p->demosInflicted, 1000);
         out["demos_in"] = Count(p->demosTaken, 1000);
-        if (!p->car || p->car->sampledSeconds < kMinCarSeconds) return out;
+        if (!p->car || p->car->sampledSeconds < CarTelemetry::MinSampleSeconds) return out;
 
         const auto& c = *p->car;
         out["avg_speed"] = Rounded(c.AverageSpeed(), 100);

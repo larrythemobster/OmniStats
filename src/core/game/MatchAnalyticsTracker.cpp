@@ -104,32 +104,51 @@ void MatchAnalyticsTracker::OnUpdateState(const TelemetryEvents::UpdateStateEven
     const double previous = m_lastSampleAt.value_or(nowSeconds);
     m_lastSampleAt = nowSeconds;
     const float dt = std::clamp(static_cast<float>(nowSeconds - previous), 0.0f, kMaxSampleSeconds);
-    if (ev.bReplay || !m_roundActive || m_paused || dt <= 0.0f) return;
+    if (ev.bReplay || !m_roundActive || m_paused) return;
 
     if (ev.hasBall) {
         if (ev.ballTeam == 0 || ev.ballTeam == 1) m_possessionTeam = ev.ballTeam;
-        if (ev.hasBallSpeed) m_ballSpeedSamples.emplace_back(ev.ballSpeed, dt);
+        if (ev.hasBallSpeed && dt > 0.0f) m_ballSpeedSamples.emplace_back(ev.ballSpeed, dt);
     }
-    AddPlayTime(dt);
+    if (dt > 0.0f) AddPlayTime(dt);
 
     for (const auto& pj : ev.players) {
-        // Car state is sent only for players on your team (opponents only during replays). Zero and
-        // false values are omitted, so a missing field inside a car-state entry means 0 or false.
-        if (!pj.hasCarField && !pj.bDemolished) continue;
-        if (pj.primaryId.empty()) continue;
+        if (pj.primaryId.empty() || (!pj.hasCarField && !pj.bHasCar && !pj.bDemolished && !pj.boost)) continue;
         auto& p = PlayerFor(pj.primaryId);
         if (!p.car) p.car.emplace();
         auto& car = *p.car;
         auto& raw = m_rawCar[pj.primaryId];
 
-        if (pj.bDemolished || !pj.bHasCar) {
+        if (pj.bDemolished || (pj.hasCarField && !pj.bHasCar)) {
             car.demolishedSeconds += dt;
             raw.respawning = true;
             raw.wasPowersliding = false;
             continue;
         }
-        car.sampledSeconds += dt;
+        const int amount = std::clamp(pj.boost.value_or(0), 0, 100);
+        if (raw.respawning) {
+            // The grant can equal the last amount before demolition.
+            if (amount > 0) raw.respawning = false;
+        } else if (raw.lastBoost) {
+            const int delta = amount - *raw.lastBoost;
+            if (delta > 0) {
+                car.boostCollected += delta;
+                if (!car.padsFromPickupEvents) {
+                    if (delta > kSmallPadBoost) {
+                        car.bigPads++;
+                    } else {
+                        car.smallPads++;
+                    }
+                }
+            } else if (delta < 0) {
+                car.boostUsed -= delta;
+            }
+        }
+        raw.lastBoost = amount;
 
+        // A boost-only packet can establish a delta but cannot supply time or movement data.
+        if (!pj.bHasCar || dt <= 0.0f) continue;
+        car.sampledSeconds += dt;
         raw.speedSamples.push_back({pj.speed, dt, pj.bSupersonic.value_or(false)});
         if (pj.bOnWall) {
             car.wallSeconds += dt;
@@ -145,36 +164,17 @@ void MatchAnalyticsTracker::OnUpdateState(const TelemetryEvents::UpdateStateEven
         raw.wasPowersliding = pj.bPowersliding;
         if (pj.bBoosting) car.boostingSeconds += dt;
 
-        const int amount = std::clamp(pj.boost.value_or(0), 0, 100);
         car.boostIntegral += static_cast<float>(amount) * dt;
         if (amount <= 0) car.zeroBoostSeconds += dt;
         if (amount >= 100) car.fullBoostSeconds += dt;
         car.boostBandSeconds[static_cast<size_t>(std::min(3, amount / 25))] += dt;
-        if (raw.lastBoost) {
-            const int delta = amount - *raw.lastBoost;
-            if (raw.respawning) {
-                // Respawn grants a fixed amount that is neither collected nor used.
-                if (delta != 0) raw.respawning = false;
-            } else if (delta > 0) {
-                car.boostCollected += delta;
-                if (!car.padsFromPickupEvents) {
-                    if (delta > kSmallPadBoost) {
-                        car.bigPads++;
-                    } else {
-                        car.smallPads++;
-                    }
-                }
-            } else if (delta < 0) {
-                car.boostUsed -= delta;
-            }
-        }
-        raw.lastBoost = amount;
     }
 }
 
 void MatchAnalyticsTracker::OnCountdownBegin() {
     m_roundActive = false;
     m_kickoffStartedAt.reset();
+    m_kickoffPossessionPending = false;
     for (auto& [id, raw] : m_rawCar) {
         raw.lastBoost.reset();
         raw.respawning = false;
@@ -292,8 +292,7 @@ void MatchAnalyticsTracker::OnGoalScored(const TelemetryEvents::GoalScoredEvent&
         if (attackY >= kGoalLineY) goal.location = location;
         return;
     }
-    m_roundActive = false;
-    m_kickoffStartedAt.reset();
+    OnCountdownBegin();
     GoalRecord g;
     g.playSeconds = m_data.playSeconds;
     g.clockSeconds = m_lastClock;
@@ -326,17 +325,18 @@ void MatchAnalyticsTracker::OnGoalScored(const TelemetryEvents::GoalScoredEvent&
 
 void MatchAnalyticsTracker::OnStatfeed(const TelemetryEvents::StatfeedEvent& ev) {
     if (ev.eventName.empty()) return;
+    if (ev.eventName == "Demolish" && ev.secondaryTarget) {
+        const std::string victimId = ResolvePlayer(*ev.secondaryTarget);
+        if (!victimId.empty()) {
+            PlayerFor(victimId).demosTaken++;
+            m_rawCar[victimId].respawning = true;
+        }
+    }
     const std::string mainId = ResolvePlayer(ev.mainTarget);
     if (mainId.empty()) return;
     auto& p = PlayerFor(mainId);
     p.statEvents[ev.eventName]++;
-    if (ev.eventName == "Demolish") {
-        p.demosInflicted++;
-        if (ev.secondaryTarget) {
-            const std::string victimId = ResolvePlayer(*ev.secondaryTarget);
-            if (!victimId.empty()) PlayerFor(victimId).demosTaken++;
-        }
-    }
+    if (ev.eventName == "Demolish") p.demosInflicted++;
 }
 
 void MatchAnalyticsTracker::OnPlayerLeft(const TelemetryEvents::PlayerLeftEvent& ev) {

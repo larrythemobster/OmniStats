@@ -56,6 +56,19 @@ namespace Playstyle {
         std::string splitsEmptyMessage;
         std::vector<WinSplit> topSplits;
     };
+
+    struct KickoffRate {
+        int games = 0;
+        int attempts = 0;
+        double rate = 0;
+
+        void AddGame(int won, int measured) {
+            if (!measured) return;
+            attempts += measured;
+            rate += (static_cast<double>(won) / measured - rate) / ++games;
+        }
+    };
+
     struct AnalyticsTrendsReport {
         static constexpr int MinArenaGames = 3;
         TrendBucket overall;
@@ -74,8 +87,7 @@ namespace Playstyle {
 
         // Kickoffs
         int totalKickoffs = 0;
-        int kickoffFirstTouches = 0, kickoffFirstTouchesWon = 0;
-        int kickoffPossessions = 0, kickoffPossessionWon = 0;
+        KickoffRate teamFirstTouch, teamPossession;
         int totalKickoffGoalsFor = 0;
         int totalKickoffGoalsAgainst = 0;
         float goalsAfterKickoffForPerGame = 0.0f;

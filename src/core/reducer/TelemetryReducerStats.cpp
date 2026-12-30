@@ -7,7 +7,6 @@
 
 #include "core/config/Config.hpp"
 #include "core/config/Constants.hpp"
-#include "core/game/PlaylistMetadata.hpp"
 #include "core/reducer/TelemetryReducerDetail.hpp"
 
 using namespace TelemetryReducerDetail;
@@ -61,9 +60,18 @@ namespace TelemetryReducerDetail {
             return shot == state.lastShotMs.end() || nowMs - shot->second > kShotOnTargetMs;
         }
 
+        // An empty key is a valid event without a native ID. Only a repeated ID is a duplicate.
+        std::optional<std::string> ClaimEventKey(MatchState& state, const char* source,
+                                                 const std::string& type, const std::string& id) {
+            if (id.empty()) return std::string{};
+            auto key = std::string(source) + ":" + type + ":" + id;
+            if (!state.eventNativeKeys.insert(key).second) return std::nullopt;
+            return key;
+        }
+
         void RecordJournalEvent(MatchState& state,
                                 const std::string& type,
-                                const std::string& guid,
+                                std::string eventKey,
                                 const std::string& actorId,
                                 const std::string& actorName,
                                 const std::string& secondaryId,
@@ -72,14 +80,9 @@ namespace TelemetryReducerDetail {
                                 int64_t nowMs,
                                 std::optional<float> secondsRemaining = std::nullopt,
                                 std::optional<double> speed = std::nullopt,
-                                std::optional<double> value = std::nullopt,
-                                const std::string& eventId = "") {
-            if (!state.inMatch || state.matchFinalized || state.inReplay || state.nonLiveReplayActive ||
-                PlaylistMetadata::IsNonRecordable(state.playlistId) ||
-                state.matchEvents.size() >= 512) return;
-            if (state.missingGuidAssociationBlockedByReconnect && guid.empty() && state.matchGuid.empty()) return;
-            if (!guid.empty() && !state.matchGuid.empty() && guid != state.matchGuid) return;
-            if (!guid.empty() && (state.finalizedMatchGuids.count(guid) || state.pendingDestroyedMatches.count(guid))) return;
+                                std::optional<double> value = std::nullopt) {
+            // The timeline limit must not stop the counters or disable duplicate detection.
+            if (state.matchEvents.size() >= 512) return;
 
             MatchJournalEvent event;
             event.type = type;
@@ -103,10 +106,7 @@ namespace TelemetryReducerDetail {
             event.ballSpeed = speed;
             event.value = value;
 
-            if (!eventId.empty()) {
-                event.eventKey = std::string(source) + ":" + type + ":" + eventId;
-                if (!state.eventNativeKeys.insert(event.eventKey).second) return;
-            }
+            event.eventKey = std::move(eventKey);
             state.matchEvents.push_back(std::move(event));
         }
 
@@ -116,11 +116,20 @@ namespace TelemetryReducerDetail {
                         const TelemetryEvents::StatfeedEvent& ev,
                         const ReducerContext& ctx) {
         const int64_t nowMs = ctx.nowMs;
-        if (state.inReplay) return;
         const std::string& feedEvent = ev.eventName;
-        if (feedEvent.empty()) return;
+        if (feedEvent.empty() || !AcceptsAnalyticsEvent(state, ev.matchGuid)) return;
+        const std::string journalType =
+            (feedEvent == "EpicSave" || feedEvent == "Epic Save") ? "epic_save" : feedEvent == "Save"   ? "save"
+                                                                              : feedEvent == "Shot"     ? "shot"
+                                                                              : feedEvent == "Assist"   ? "assist"
+                                                                              : feedEvent == "Demolish" ? "demolition"
+                                                                                                        : "";
+        auto key = ClaimEventKey(state, "statfeed", journalType.empty() ? feedEvent : journalType, ev.eventId);
+        if (!key) return;
+        state.analytics.OnStatfeed(ev);
+        if (journalType.empty()) return;
 
-        std::string mainName = ev.mainTarget.name;
+        const std::string& mainName = ev.mainTarget.name;
         std::string mainId = ResolveRosterPlayerId(state, ev.mainTarget);
         std::string secName;
         std::string secId;
@@ -129,30 +138,11 @@ namespace TelemetryReducerDetail {
             secId = ResolveRosterPlayerId(state, *ev.secondaryTarget);
         }
 
-        const bool isMainSelf = !mainId.empty() ? IsSelfById(state, mainId) : IsSelf(state, mainName);
-        const bool isSecSelf = !secId.empty() ? IsSelfById(state, secId) : IsSelf(state, secName);
+        const bool isMainSelf = IsSelfById(state, mainId);
+        const bool isSecSelf = IsSelfById(state, secId);
 
-        const std::string journalType =
-            (feedEvent == "EpicSave" || feedEvent == "Epic Save") ? "epic_save" : feedEvent == "Save"   ? "save"
-                                                                              : feedEvent == "Shot"     ? "shot"
-                                                                              : feedEvent == "Assist"   ? "assist"
-                                                                              : feedEvent == "Demolish" ? "demolition"
-                                                                                                        : "";
-        if (!journalType.empty()) {
-            RecordJournalEvent(state,
-                               journalType,
-                               ev.matchGuid,
-                               mainId,
-                               mainName,
-                               secId,
-                               secName,
-                               "statfeed",
-                               nowMs,
-                               ev.secondsRemaining,
-                               std::nullopt,
-                               std::nullopt,
-                               ev.eventId);
-        }
+        RecordJournalEvent(state, journalType, std::move(*key), mainId, mainName, secId, secName,
+                           "statfeed", nowMs, ev.secondsRemaining);
 
         if (feedEvent == "Save" || feedEvent == "EpicSave" || feedEvent == "Epic Save") {
             state.currentMatch.saves++;
@@ -179,22 +169,23 @@ namespace TelemetryReducerDetail {
     void HandleGoalScored(MatchState& state,
                           const TelemetryEvents::GoalScoredEvent& ev,
                           const ReducerContext& ctx, SideEffects& effects) {
-        // Skipped replays can deliver the replay-end echo outside replay state; it is not a new goal.
-        if (ev.isEcho) return;
-        if (state.inReplay) return;
+        // A replay echo can supply the real impact location, but never another goal.
+        if (ev.isEcho) {
+            if (AcceptsAnalyticsEvent(state, ev.matchGuid, true)) state.analytics.OnGoalScored(ev);
+            return;
+        }
+        const bool recordable = AcceptsAnalyticsEvent(state, ev.matchGuid);
+        // Freeplay has no match GUID, but its last goal speed is still useful.
+        if (!recordable && (!ev.matchGuid.empty() || state.inReplay || state.nonLiveReplayActive ||
+                            state.matchFinalized || state.missingGuidAssociationBlockedByReconnect)) return;
+        auto key = ClaimEventKey(state, "goal", "goal", ev.eventId);
+        if (!key) return;
+        if (recordable) state.analytics.OnGoalScored(ev);
         const int64_t nowMs = ctx.nowMs;
         if (AcceptsUiMatchEvent(state, ev.matchGuid, nowMs)) {
             state.lastGoalMs = nowMs;
             state.countdownSeenThisRound = false;
         }
-
-        const std::string& goalGuid = ev.matchGuid;
-        const bool staleGoal =
-            state.nonLiveReplayActive ||
-            (!goalGuid.empty() &&
-             (state.finalizedMatchGuids.count(goalGuid) > 0 || state.pendingDestroyedMatches.count(goalGuid) > 0 ||
-              (state.inMatch && !state.matchFinalized && !state.matchGuid.empty() && goalGuid != state.matchGuid)));
-        if (staleGoal) return;
 
         state.roundActive = false;
         state.currentMatch.goals++;
@@ -203,37 +194,21 @@ namespace TelemetryReducerDetail {
         std::string scorerId = ResolveRosterPlayerId(state, ev.scorer);
         const bool isScorerSelf = !scorerId.empty() ? IsSelfById(state, scorerId) : IsSelf(state, scorerName);
 
-        RecordJournalEvent(state,
-                           "goal",
-                           goalGuid,
-                           scorerId,
-                           scorerName,
-                           ev.assister.has_value() ? ResolveRosterPlayerId(state, *ev.assister) : std::string{},
-                           ev.assister.has_value() ? ev.assister->name : std::string{},
-                           "goal",
-                           nowMs,
-                           ev.secondsRemaining,
-                           ev.goalSpeed && *ev.goalSpeed > 0.0 ? ev.goalSpeed : std::nullopt,
-                           std::nullopt,
-                           ev.eventId);
+        if (recordable) {
+            RecordJournalEvent(state, "goal", std::move(*key), scorerId, scorerName,
+                               ev.assister ? ResolveRosterPlayerId(state, *ev.assister) : std::string{},
+                               ev.assister ? ev.assister->name : std::string{}, "goal", nowMs, ev.secondsRemaining,
+                               ev.goalSpeed && *ev.goalSpeed > 0.0 ? ev.goalSpeed : std::nullopt);
+        }
 
         const std::string toucherId = ResolveRosterPlayerId(state, ev.lastTouch);
         if (IsOwnGoal(state, TeamOf(state, ev.scorer, scorerId), scorerId, TeamOf(state, ev.lastTouch, toucherId), nowMs)) {
             state.currentMatch.ownGoals++;
             if (!toucherId.empty() ? IsSelfById(state, toucherId) : IsSelf(state, ev.lastTouch.name)) state.currentMatch.ownGoalsSelf++;
-            RecordJournalEvent(state,
-                               "own_goal",
-                               goalGuid,
-                               toucherId,
-                               ev.lastTouch.name,
-                               "",
-                               "",
-                               "goal",
-                               nowMs,
-                               ev.secondsRemaining,
-                               std::nullopt,
-                               std::nullopt,
-                               ev.eventId);
+            if (recordable) {
+                RecordJournalEvent(state, "own_goal", ev.eventId.empty() ? "" : "goal:own_goal:" + ev.eventId,
+                                   toucherId, ev.lastTouch.name, "", "", "goal", nowMs, ev.secondsRemaining);
+            }
         }
 
         if (isScorerSelf) state.currentMatch.goalsSelf++;
@@ -299,10 +274,12 @@ namespace TelemetryReducerDetail {
     void HandleCrossbarHit(MatchState& state,
                            const TelemetryEvents::CrossbarHitEvent& ev,
                            const ReducerContext& ctx) {
-        if (state.inReplay || state.inGoalReplay || state.nonLiveReplayActive || state.matchFinalized) return;
+        if (state.inGoalReplay || !AcceptsAnalyticsEvent(state, ev.matchGuid)) return;
         // ImpactForce is signed relative to the crossbar normal.
         const auto force = ev.impactForce ? std::optional(std::abs(*ev.impactForce)) : std::nullopt;
         if (force && *force < kMinCrossbarForce) return;
+        auto key = ClaimEventKey(state, "crossbar", "crossbar", ev.eventId);
+        if (!key) return;
 
         const int64_t nowMs = ctx.nowMs;
         const std::string toucherId = ResolveRosterPlayerId(state, ev.lastTouch);
@@ -321,18 +298,7 @@ namespace TelemetryReducerDetail {
         if (previous && previous->toucherId == toucherId && nowMs - previous->atMs <= kCrossbarMergeMs) return;
         state.currentMatch.crossbars++;
         if (isToucherSelf) state.currentMatch.crossbarsSelf++;
-        RecordJournalEvent(state,
-                           "crossbar",
-                           ev.matchGuid,
-                           toucherId,
-                           ev.lastTouch.name,
-                           "",
-                           "",
-                           "crossbar",
-                           nowMs,
-                           ev.secondsRemaining,
-                           std::nullopt,
-                           force,
-                           ev.eventId);
+        RecordJournalEvent(state, "crossbar", std::move(*key), toucherId, ev.lastTouch.name, "", "",
+                           "crossbar", nowMs, ev.secondsRemaining, std::nullopt, force);
     }
 } // namespace TelemetryReducerDetail

@@ -833,15 +833,24 @@ std::vector<TrendSection> InsightsView::BuildTrendSections(const TrendsReport& r
     if (analyticsTrends.totalKickoffs > 0) {
         TrendSection kickoffSection;
         kickoffSection.title = "KICKOFFS";
-        kickoffSection.subtitle = std::format("{} kickoffs. Rates use only known outcomes. Goal averages cover {} game{} with kickoffs.",
-                                              analyticsTrends.totalKickoffs, analyticsTrends.kickoffGames, analyticsTrends.kickoffGames == 1 ? "" : "s");
-        kickoffSection.tooltip = "Which team touched the ball first, who had possession after 3 seconds and goals within 10 seconds.";
-        const auto addRate = [&](const char* label, int won, int total) {
-            auto& row = kickoffSection.rows.emplace_back(MakeTrendRow(TrendBucket{label, total, won}, 0.5f));
-            row.games = total ? std::format("{} of {}", won, total) : "Unknown";
+        kickoffSection.subtitle = std::format("{} kickoff{} in {} game{}. Rates weigh each measured game equally.",
+                                              analyticsTrends.totalKickoffs, analyticsTrends.totalKickoffs == 1 ? "" : "s",
+                                              analyticsTrends.kickoffGames, analyticsTrends.kickoffGames == 1 ? "" : "s");
+        kickoffSection.tooltip = "First touch counts anyone on your team. Possession uses the last known touch at 3 seconds. Goals count within 10 seconds.";
+        const auto addRate = [&](const char* label, const Playstyle::KickoffRate& data) {
+            auto& row = kickoffSection.rows.emplace_back();
+            row.label = label;
+            if (!data.games) {
+                row.rate = DisplayText::kNoValue;
+                row.games = "Unknown";
+                return;
+            }
+            row.rate = row.width = Percent(static_cast<float>(data.rate));
+            row.interval = std::format("{} kickoff{}", data.attempts, data.attempts == 1 ? "" : "s");
+            row.games = std::format("{} game{}", data.games, data.games == 1 ? "" : "s");
         };
-        addRate("Kickoff first touch", analyticsTrends.kickoffFirstTouchesWon, analyticsTrends.kickoffFirstTouches);
-        addRate("Kickoff possession", analyticsTrends.kickoffPossessionWon, analyticsTrends.kickoffPossessions);
+        addRate("Team first touch", analyticsTrends.teamFirstTouch);
+        addRate("Team possession at 3 s", analyticsTrends.teamPossession);
         const auto addGoals = [&](const char* label, float perGame, int total) {
             kickoffSection.rows.push_back({label, std::format("{:.2f} / game", perGame), std::format("{} total", total)});
         };

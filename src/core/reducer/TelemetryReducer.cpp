@@ -348,10 +348,8 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
                 effects.discordSnapshot = BuildDiscordSnapshot(state);
             }
         } else if constexpr (std::is_same_v<T, TelemetryEvents::StatfeedEvent>) {
-            if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnStatfeed(ev);
             HandleStatfeed(state, ev, context);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::GoalScoredEvent>) {
-            if (AcceptsAnalyticsEvent(state, ev.matchGuid, true)) state.analytics.OnGoalScored(ev);
             HandleGoalScored(state, ev, context, effects);
         } else if constexpr (std::is_same_v<T, TelemetryEvents::BallHitEvent>) {
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) {
