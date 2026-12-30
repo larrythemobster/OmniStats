@@ -54,7 +54,8 @@ struct UiPresentation {
     std::optional<uint64_t> m_rosterOverride;
     std::optional<uint64_t> m_graphOverride;
     std::optional<MmrCategory> m_lastPlayedCategory;
-    bool m_rankCategoriesInitialized = false;
+    std::optional<MmrCategory> m_selectedRoster;
+    std::optional<MmrCategory> m_selectedGraph;
 };
 
 class UiState : public SessionState {

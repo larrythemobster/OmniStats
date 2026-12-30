@@ -317,6 +317,9 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         auto previous = std::make_shared<const ConfigData>(m_config);
         copyPage(ConfigData{});
         ShowUndoToast("Restored this page's default settings.", [copyPage, previous] { copyPage(*previous); });
+    } else if (action == "retry-settings-save") {
+        Config::RequestSave();
+        RebuildSettings();
     } else if (action == "settings-search-clear") {
         m_settingsSearch.clear();
         RebuildSettings();
@@ -940,6 +943,11 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
         SetCardEnabled(WidgetFromDom(key.substr(15)), checked);
         return;
     }
+    if (key == "run_on_startup" && Config::SetWindowsAutoStart(checked) != ERROR_SUCCESS) {
+        ShowToast("Windows couldn't change the startup setting. Check your permissions and try again.", Toast::Error);
+        RebuildSettings();
+        return;
+    }
     if (key == "layout_preset" || key == "display_mode" || key.starts_with("widget_vis_mode:"))
         m_layoutMotion.Capture(Root("settings-root"));
     Config::Update([&](ConfigData& c) {
@@ -951,10 +959,6 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
             c.second_monitor_mode = value == "dashboard";
         else if (key == "show_extra_playlists") {
             c.show_extra_playlists = checked;
-            if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.streaming_playlist))) c.streaming_playlist = "follow";
-            if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.mmr_category))) c.mmr_category = "best";
-            if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.graph_mmr_category))) c.graph_mmr_category = "2v2";
-            if (!checked && IsExtraMmrCategory(StringToMmrCategory(c.rank_progress_mmr_category))) c.rank_progress_mmr_category = "2v2";
         } else if (key == "ui_scale")
             c.ui_scale = SanitizedUiScale(std::strtof(value.c_str(), nullptr));
         else if (key == "speed_units")
@@ -1009,7 +1013,6 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
     if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::SettingsChanged);
     if (key == "tournament_region" && m_tournamentService) m_tournamentService->RequestRefresh();
 
-    if (key == "run_on_startup") Config::SetWindowsAutoStart(checked);
     if (key == "mmr_category" && m_state) {
         m_state->ui.SelectRosterCategory(StringToMmrCategory(value), m_state->liveMatch->GetSnapshot()->activeMatchGeneration);
     }

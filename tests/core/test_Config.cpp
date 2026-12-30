@@ -1,5 +1,7 @@
 #include "ui/config/WidgetSettings.hpp"
 #include <gtest/gtest.h>
+#include "../TestWait.hpp"
+#include "../database/TempDirectory.hpp"
 #include "core/config/Config.hpp"
 #include "core/config/ConfigSchema.hpp"
 #include "core/config/SecretStore.hpp"
@@ -59,6 +61,115 @@ TEST_F(ConfigTest, SaveAndLoad) {
     ConfigData loadedData = Config::Read();
     EXPECT_EQ(loadedData.port, 12345);
     EXPECT_EQ(loadedData.host, "test_host");
+}
+
+class ConfigSaverTest : public ::testing::Test {
+  protected:
+    void SetUp() override {
+        Storage::SetDataDirectoryOverride(directory.path.string() + "\\");
+        Config::Load();
+        ASSERT_EQ(Config::GetSaveState(), Config::SaveState::Saved);
+    }
+
+    void TearDown() override {
+        Config::ShutdownSaver();
+        Config::Update([&](ConfigData& config) { config = original; }, false);
+        Storage::SetDataDirectoryOverride(previousDirectory);
+    }
+
+    TempDirectory directory;
+    const std::filesystem::path path = directory.path / "config.json";
+    const std::string previousDirectory = Storage::GetDataDirectory();
+    const ConfigData original = Config::Read();
+};
+
+TEST_F(ConfigSaverTest, RetryPersistsOptOutAfterLockedFile) {
+    Config::Update([](ConfigData& c) {
+        c.optin_summaries = true;
+        c.optin_install_id = "shared-installation";
+    });
+    ASSERT_TRUE(Config::Save());
+
+    {
+        std::ifstream locked(path);
+        ASSERT_TRUE(locked);
+        Config::Update([](ConfigData& c) { c.optin_summaries = false; });
+        EXPECT_TRUE(Config::Read().optin_install_id.empty());
+        EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Saving);
+        EXPECT_FALSE(Config::Save());
+        EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Failed);
+        EXPECT_TRUE(nlohmann::json::parse(locked).at("optin_summaries").get<bool>());
+    }
+
+    Config::RequestSave();
+    EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Saving);
+    Config::InitSaver();
+    Config::ShutdownSaver();
+    ASSERT_EQ(Config::GetSaveState(), Config::SaveState::Saved);
+    Config::Load();
+    const auto reopened = Config::Read();
+    EXPECT_FALSE(reopened.optin_summaries);
+    EXPECT_TRUE(reopened.optin_install_id.empty());
+}
+
+TEST_F(ConfigSaverTest, BackgroundSaveRecoversAfterTemporaryLock) {
+    std::ifstream locked(path);
+    ASSERT_TRUE(locked);
+    Config::InitSaver();
+    Config::Update([](ConfigData& c) { c.match_summary_seconds = 51; });
+    ASSERT_TRUE(WaitForTestCondition([] { return Config::GetSaveState() == Config::SaveState::Failed; }));
+    locked.close();
+    ASSERT_TRUE(WaitForTestCondition([] { return Config::GetSaveState() == Config::SaveState::Saved; }));
+    std::ifstream saved(path);
+    EXPECT_EQ(nlohmann::json::parse(saved).at("match_summary_seconds"), 51);
+}
+
+TEST_F(ConfigSaverTest, ExitRetriesFailedSnapshotAndKeepsTheLatestEdit) {
+    Config::InitSaver();
+    {
+        std::ifstream locked(path);
+        ASSERT_TRUE(locked);
+        Config::Update([](ConfigData& c) { c.port = 50110; });
+        EXPECT_FALSE(Config::Save());
+        Config::Update([](ConfigData& c) { c.port = 50111; });
+        EXPECT_FALSE(Config::Save());
+    }
+    Config::ShutdownSaver();
+    ASSERT_EQ(Config::GetSaveState(), Config::SaveState::Saved);
+    Config::Load();
+    EXPECT_EQ(Config::Read().port, 50111);
+}
+
+TEST_F(ConfigSaverTest, SerializationFailureRemainsPendingAcrossSaverRestart) {
+    Config::Update([](ConfigData& c) { c.host.assign(1, static_cast<char>(0xff)); });
+    Config::InitSaver();
+    Config::ShutdownSaver();
+    EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Failed);
+    Config::Update([](ConfigData& c) { c.host = "localhost"; }, false);
+    Config::InitSaver();
+    Config::ShutdownSaver();
+    ASSERT_EQ(Config::GetSaveState(), Config::SaveState::Saved);
+    Config::Load();
+    EXPECT_EQ(Config::Read().host, "localhost");
+}
+
+TEST_F(ConfigSaverTest, FailedFirstWriteIsRetriedAtExit) {
+    ASSERT_TRUE(std::filesystem::remove(path));
+    const auto blocked = directory.path / "config.json.tmp";
+    ASSERT_TRUE(std::filesystem::create_directory(blocked));
+    Config::Load();
+    EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Failed);
+    ASSERT_TRUE(std::filesystem::remove(blocked));
+    Config::InitSaver();
+    Config::ShutdownSaver();
+    ASSERT_EQ(Config::GetSaveState(), Config::SaveState::Saved);
+    std::ifstream saved(path);
+    EXPECT_EQ(nlohmann::json::parse(saved).at("port"), ConfigData{}.port);
+}
+
+TEST(ConfigStartupTest, ReportsInvalidRegistryRootForBothActions) {
+    EXPECT_NE(Config::SetWindowsAutoStart(true, nullptr), ERROR_SUCCESS);
+    EXPECT_NE(Config::SetWindowsAutoStart(false, nullptr), ERROR_SUCCESS);
 }
 
 TEST_F(ConfigTest, MotionPreferenceSurvivesRestartAndRejectsOutOfRangeLevels) {
@@ -351,6 +462,26 @@ TEST_F(ConfigTest, PersistsIndependentMmrSettings) {
     EXPECT_TRUE(loaded.graph_default_lifetime);
     EXPECT_EQ(loaded.rank_progress_mmr_category, "1v1");
     EXPECT_FALSE(loaded.rank_progress_follow_current_playlist);
+}
+
+TEST_F(ConfigTest, HiddenExtraPlaylistSelectionsSurviveRestart) {
+    Config::Update([](ConfigData& c) {
+        c.show_extra_playlists = false;
+        c.mmr_category = "hoops";
+        c.graph_mmr_category = "dropshot";
+        c.rank_progress_mmr_category = "rumble";
+        c.streaming_playlist = "snowday";
+    });
+    ASSERT_TRUE(Config::Save());
+    Config::Load();
+    Config::Update([](ConfigData& c) { c.show_extra_playlists = true; });
+    ASSERT_TRUE(Config::Save());
+    Config::Load();
+    const auto restored = Config::Read();
+    EXPECT_EQ(restored.mmr_category, "hoops");
+    EXPECT_EQ(restored.graph_mmr_category, "dropshot");
+    EXPECT_EQ(restored.rank_progress_mmr_category, "rumble");
+    EXPECT_EQ(restored.streaming_playlist, "snowday");
 }
 
 TEST_F(ConfigTest, InvalidMmrCategoriesUseSafeDefaults) {
@@ -1096,8 +1227,10 @@ TEST_F(ConfigTest, UnreadableConfigIsNeverReplacedWithDefaults) {
 
     EXPECT_FALSE(std::filesystem::exists(path.string() + ".corrupt"));
     EXPECT_EQ(Config::LastLoadProblem(), Config::LoadProblem::Unreadable);
-    Config::Update([](ConfigData& c) { c.port = 1; }, false);
-    Config::Save();
+    Config::Update([](ConfigData& c) { c.port = 1; });
+    EXPECT_FALSE(Config::Save());
+    Config::RequestSave();
+    EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Blocked);
     std::ifstream file(path);
     EXPECT_EQ(nlohmann::json::parse(file).value("port", 0), 45678);
     file.close();

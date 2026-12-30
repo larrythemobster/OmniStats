@@ -153,6 +153,25 @@ void SecretStore::LoadSecretField(const std::string& fieldName, const std::strin
     }
 }
 
+void SecretStore::CacheSecret(const std::string& key, std::string plain, std::string cipher) {
+    if (m_batch) {
+        m_batch->m_changes.push_back({key, std::move(plain), std::move(cipher)});
+    } else if (plain.empty()) {
+        m_savedCiphertexts.erase(key);
+        m_encryptedPlaintexts.erase(key);
+    } else {
+        m_savedCiphertexts[key] = std::move(cipher);
+        m_encryptedPlaintexts[key] = std::move(plain);
+    }
+}
+
+bool SecretStore::SaveBatch::Commit() {
+    m_store.m_batch = nullptr;
+    for (auto& change : m_changes)
+        m_store.CacheSecret(change.key, std::move(change.plain), std::move(change.cipher));
+    return m_complete;
+}
+
 void SecretStore::SaveSecretField(const std::string& fieldName, const std::string& currentPlainVal,
                                   std::string& outDiskValue) {
     if (currentPlainVal.empty()) {
@@ -161,9 +180,8 @@ void SecretStore::SaveSecretField(const std::string& fieldName, const std::strin
             outDiskValue = m_savedCiphertexts[fieldName];
             return;
         }
-        outDiskValue = "";
-        m_savedCiphertexts.erase(fieldName);
-        m_encryptedPlaintexts.erase(fieldName);
+        outDiskValue.clear();
+        if (m_encryptedPlaintexts.contains(fieldName)) CacheSecret(fieldName, currentPlainVal, outDiskValue);
         return;
     }
     if (m_encryptedPlaintexts.count(fieldName) && m_encryptedPlaintexts[fieldName] == currentPlainVal &&
@@ -171,12 +189,12 @@ void SecretStore::SaveSecretField(const std::string& fieldName, const std::strin
         outDiskValue = m_savedCiphertexts[fieldName];
         return;
     }
-    const auto enc = EncryptSecret(currentPlainVal);
+    auto enc = EncryptSecret(currentPlainVal);
     if (enc.success) {
-        m_savedCiphertexts[fieldName] = enc.value;
-        m_encryptedPlaintexts[fieldName] = currentPlainVal;
-        outDiskValue = enc.value;
+        CacheSecret(fieldName, currentPlainVal, enc.value);
+        outDiskValue = std::move(enc.value);
     } else {
+        if (m_batch) m_batch->m_complete = false;
         std::cerr << "[Config] Encryption failed for " << fieldName << ". Secret will not be written to disk in plaintext.\n";
         if (m_savedCiphertexts.count(fieldName) && !m_savedCiphertexts[fieldName].empty()) {
             outDiskValue = m_savedCiphertexts[fieldName];

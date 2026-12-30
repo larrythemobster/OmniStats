@@ -52,7 +52,8 @@ TEST_F(ConfigSecurityTest, EncryptionFailureNeverWritesPlaintextToDisk) {
         c.custom_api_key = testNewSecret;
         c.port = 55555; // Unrelated setting
     });
-    Config::Save(secrets);
+    EXPECT_FALSE(Config::Save(secrets));
+    EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Failed);
 
     // Verify plaintext is NEVER written to the config file on disk
     const std::string raw = ReadRawConfigFile();
@@ -89,13 +90,41 @@ TEST_F(ConfigSecurityTest, EncryptionFailurePreservesPreviouslySavedEncryptedVal
     Config::Update([&](ConfigData& c) {
         c.custom_api_key = testFailedSecret;
     });
-    Config::Save(secrets);
+    EXPECT_FALSE(Config::Save(secrets));
+    EXPECT_EQ(Config::GetSaveState(), Config::SaveState::Failed);
 
     // Verify the previously saved valid encrypted ciphertext was preserved on disk!
     const std::string updatedRaw = ReadRawConfigFile();
     EXPECT_EQ(updatedRaw.find(testFailedSecret), std::string::npos);
     const auto updatedJson = nlohmann::json::parse(updatedRaw);
     EXPECT_EQ(updatedJson.value("custom_api_key", ""), savedCiphertext);
+}
+
+TEST_F(ConfigSecurityTest, FailedWriteDoesNotDiscardTheLastEncryptedCredential) {
+    Config::Update([](ConfigData& c) { c.custom_api_key = "original-test-key"; });
+    ASSERT_TRUE(Config::Save());
+    const auto previous = nlohmann::json::parse(ReadRawConfigFile()).at("custom_api_key").get<std::string>();
+    ASSERT_FALSE(previous.empty());
+
+    SecretStore secrets([](const std::string&, std::string&, DWORD& error) {
+        error = ERROR_ENCRYPTION_FAILED;
+        return false;
+    });
+    Config::Load(secrets);
+    {
+        std::ifstream locked(Storage::GetDataDirectory() + "config.json");
+        ASSERT_TRUE(locked);
+        Config::Update([](ConfigData& c) { c.custom_api_key.clear(); });
+        EXPECT_FALSE(Config::Save(secrets));
+    }
+    Config::Update([](ConfigData& c) {
+        c.custom_api_key = "replacement-test-key";
+        c.port = 55443;
+    });
+    EXPECT_FALSE(Config::Save(secrets));
+    const auto file = nlohmann::json::parse(ReadRawConfigFile());
+    EXPECT_EQ(file.at("custom_api_key"), previous);
+    EXPECT_EQ(file.at("port"), 55443);
 }
 
 TEST_F(ConfigSecurityTest, MigratesLegacyPlaintextCredentialsToEncryptedStorage) {
@@ -140,8 +169,7 @@ TEST_F(ConfigSecurityTest, FailedLegacyMigrationNeverRewritesPlaintext) {
 
     Config::Load(secrets);
 
-    // Since migration failed, SaveInternal must not write plaintext
-    Config::Save(secrets);
+    EXPECT_FALSE(Config::Save(secrets));
     const std::string raw = ReadRawConfigFile();
     EXPECT_EQ(raw.find(legacyFailingSecret), std::string::npos);
 }

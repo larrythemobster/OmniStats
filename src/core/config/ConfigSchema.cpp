@@ -25,10 +25,6 @@ namespace ConfigSchema {
         return category != "best" && IsKnownMmrCategory(category);
     }
 
-    bool IsExtraMmrCategory(const std::string& category) {
-        return ::IsExtraMmrCategory(StringToMmrCategory(category));
-    }
-
     void NormalizeLobbyRanks(ConfigData& config) {
         if (std::none_of(config.lobby_rank_columns.begin(), config.lobby_rank_columns.end(), [](bool enabled) { return enabled; })) {
             config.LobbyRankColumn(MmrCategory::TwoVTwo) = true;

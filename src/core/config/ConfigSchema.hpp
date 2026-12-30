@@ -13,6 +13,5 @@ namespace ConfigSchema {
     void ResetPreservedThemes();
     bool IsKnownMmrCategory(const std::string& category);
     bool IsGraphMmrCategory(const std::string& category);
-    bool IsExtraMmrCategory(const std::string& category);
     void NormalizeLobbyRanks(ConfigData& config);
 }

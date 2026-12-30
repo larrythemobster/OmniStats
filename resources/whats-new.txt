@@ -1,2 +1,3 @@
 2.6.6
 fix: Matches stuck as pending | If you leave a ranked match early, OmniStats keeps checking for the result for up to ten minutes, even after you close Rocket League.
+fix: Settings that didn't save | Settings now tells you when a change didn't save and how to try again.

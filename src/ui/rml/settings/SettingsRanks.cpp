@@ -24,27 +24,39 @@ std::string SettingsPages::RenderRanks(const ConfigData& config, const RmlRender
     std::ostringstream out;
     const auto ranks = MmrCategoryOptions(true, config.show_extra_playlists);
     out << SectionStart("Follow the current playlist")
-        << "<div class='setting-help section-help'>Turn off automatic switching for a card to use a fixed playlist.</div>";
-    const auto categoryKey = [](std::string_view value) { return MmrCategoryToString(StringToMmrCategory(value)); };
-    const auto follow = [&](const char* name, const char* key, bool automatic, std::string picker, const char* help = "") {
+        << "<div class='setting-help section-help'>Turn off automatic switching for a card to use a fixed playlist.</div>"
+        << ToggleControl("show_extra_playlists", "Show extra playlists",
+                         config.show_extra_playlists ? "Hoops, Rumble, Dropshot, Snow Day and Heatseeker."
+                                                     : "Want Hoops or Rumble? Turn this on to include them, Dropshot, Snow Day and Heatseeker.",
+                         config.show_extra_playlists);
+    const auto follow = [&](const char* name, const char* key, bool automatic, const char* pickerKey,
+                            const std::string& preference, MmrCategory fallback, const std::vector<SelectOption>* options) {
+        std::string picker;
+        std::string help;
+        if (options) {
+            const auto selected = StringToMmrCategory(preference);
+            const auto visible = config.VisibleMmrCategory(selected, fallback);
+            picker = SelectControl(pickerKey, *options, PlaylistMetadata::RatingModeFor(visible).key);
+            if (visible != selected)
+                help = MmrLabel(selected) + " is hidden. Show extra playlists to use it again.";
+            else if (automatic)
+                help = "A manual choice lasts until the next match.";
+        }
         picker += ToggleSwitch(key, automatic);
         out << ActionRow(name, help, picker);
     };
     follow("Live roster", "auto_switch_mmr_category", config.auto_switch_mmr_category,
-           SelectControl("mmr_category", ranks, categoryKey(config.mmr_category)),
-           config.auto_switch_mmr_category ? "A manual choice lasts until the next match." : "");
+           "mmr_category", config.mmr_category, MmrCategory::Best, &ranks);
     follow("Rank progress", "rank_progress_follow_current_playlist", config.rank_progress_follow_current_playlist,
-           config.rank_progress_follow_current_playlist
-               ? ""
-               : SelectControl("rank_progress_mmr_category", ranks, categoryKey(config.rank_progress_mmr_category)));
+           "rank_progress_mmr_category", config.rank_progress_mmr_category, MmrCategory::TwoVTwo,
+           config.rank_progress_follow_current_playlist ? nullptr : &ranks);
+    const auto graphOptions = config.graph_follow_current_playlist ? std::vector<SelectOption>{} : MmrCategoryOptions(false, config.show_extra_playlists);
     follow("MMR graph", "graph_follow_current_playlist", config.graph_follow_current_playlist,
-           config.graph_follow_current_playlist
-               ? ""
-               : SelectControl("graph_mmr_category", MmrCategoryOptions(false, config.show_extra_playlists), categoryKey(config.graph_mmr_category)));
+           "graph_mmr_category", config.graph_mmr_category, MmrCategory::TwoVTwo,
+           config.graph_follow_current_playlist ? nullptr : &graphOptions);
     out << SectionEnd()
         << SectionStart("Display")
         << ToggleControl("graph_default_lifetime", "Show lifetime MMR by default", "Turn off for the session graph. Use the graph shortcut in Controls to switch temporarily.", config.graph_default_lifetime)
-        << ToggleControl("show_extra_playlists", "Show extra playlists", "Hoops, Rumble, Dropshot, Snow Day and Heatseeker.", config.show_extra_playlists)
         << SectionEnd();
 
     out << SectionStart("Your ranks");

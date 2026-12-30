@@ -33,18 +33,20 @@ namespace Config {
     static std::shared_mutex Mutex;
     static SecretStore s_secretStore;
 
-    static std::mutex s_saverMutex;
-    static std::condition_variable s_saverCv;
-    static std::atomic<bool> s_pendingSave{false};
+    // Load and save take the file lock before Mutex. Updates never wait on a disk write.
+    static std::mutex s_fileMutex;
+    static std::condition_variable_any s_saverCv;
+    static std::atomic<SaveState> s_saveState{SaveState::Saved};
+    static uint64_t s_saveGeneration = 0;
+    static unsigned s_failures = 0;
+    static constexpr unsigned kAttemptLimit = 3;
     static std::atomic<uint64_t> s_revision{1};
     static std::atomic<HWND> s_revisionNotificationWindow{nullptr};
     static std::mutex s_revisionMutex;
     static std::vector<std::weak_ptr<const std::function<void()>>> s_revisionSubscribers;
-    static std::atomic<bool> s_saverRunning{false};
-    static std::jthread s_saveThread;
-    // Set when config.json exists but cannot be read, so defaults never overwrite it.
-    static bool s_writeBlocked = false;
     static LoadProblem s_loadProblem = LoadProblem::None;
+    static std::mutex s_lifecycleMutex;
+    static std::jthread s_saveThread;
 
     ConfigData Read() {
         std::shared_lock<std::shared_mutex> lock(Mutex);
@@ -77,11 +79,15 @@ namespace Config {
         return subscription;
     }
 
-    static void PublishRevision() {
-        s_revision.fetch_add(1, std::memory_order_release);
+    static void WakeWindow() {
         if (const auto window = s_revisionNotificationWindow.load()) {
             PostMessageW(window, RevisionChangedMessage, 0, 0);
         }
+    }
+
+    static void PublishRevision() {
+        s_revision.fetch_add(1, std::memory_order_release);
+        WakeWindow();
         std::lock_guard lock(s_revisionMutex);
         std::erase_if(s_revisionSubscribers, [](const auto& subscriber) {
             if (const auto wake = subscriber.lock()) {
@@ -92,77 +98,90 @@ namespace Config {
         });
     }
 
-    struct SerializedConfig {
-        uint64_t sequence = 0;
-        std::string path;
-        std::string text;
-    };
-    static std::optional<SerializedConfig> SerializeLocked(SecretStore& secrets = s_secretStore);
-    static void WriteSerialized(const SerializedConfig& config);
-    static void SaveInternal(SecretStore& secrets = s_secretStore);
-
-    // Serialize under an exclusive Mutex, then write without it so readers are not blocked on disk I/O.
-    static void SaveOutsideLock(SecretStore& secrets = s_secretStore) {
-        std::optional<SerializedConfig> serialized;
-        {
-            std::unique_lock<std::shared_mutex> lock(Mutex);
-            serialized = SerializeLocked(secrets);
-        }
-        if (serialized) WriteSerialized(*serialized);
+    SaveState GetSaveState() {
+        return s_saveState.load();
     }
 
-    static void MarkPendingSave() {
-        {
-            std::lock_guard<std::mutex> lock(s_saverMutex);
-            s_pendingSave.store(true);
-        }
+    static void SetSaveStateLocked(SaveState state) {
+        if (s_saveState.exchange(state) == state) return;
+        WakeWindow();
         s_saverCv.notify_one();
     }
 
+    static void MarkPendingSaveLocked() {
+        if (GetSaveState() == SaveState::Blocked) return;
+        ++s_saveGeneration;
+        s_failures = 0;
+        SetSaveStateLocked(SaveState::Saving);
+    }
+
+    static std::string GetConfigPath() {
+        return Storage::GetDataDirectory() + "config.json";
+    }
+
+    static bool SavePendingLocked(std::unique_lock<std::shared_mutex>& lock, SecretStore& secrets) {
+        if (GetSaveState() == SaveState::Blocked) return false;
+        if (GetSaveState() == SaveState::Saved) return true;
+        const auto generation = s_saveGeneration;
+        bool saved = false;
+        try {
+            SecretStore::SaveBatch batch(secrets);
+            const auto text = ConfigSchema::Encode(Current, secrets).dump(4);
+            const fs::path path(GetConfigPath());
+            lock.unlock();
+            if (Storage::WriteFileAtomically(path, text)) {
+                saved = batch.Commit();
+            } else {
+                const DWORD error = GetLastError();
+                std::cerr << "[Config] Failed to write config.json. Error=" << error << "\n";
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[Config] Failed to save config: " << e.what() << "\n";
+        }
+        if (!lock.owns_lock()) lock.lock();
+        // A newer request may have arrived while the file was being replaced.
+        if (generation == s_saveGeneration) {
+            if (!saved) ++s_failures;
+            SetSaveStateLocked(saved ? SaveState::Saved : SaveState::Failed);
+        }
+        return saved;
+    }
+
+    static void FlushPending() {
+        std::lock_guard file(s_fileMutex);
+        std::unique_lock lock(Mutex);
+        SavePendingLocked(lock, s_secretStore);
+    }
+
     void InitSaver() {
-        if (s_saverRunning.exchange(true)) return;
-        s_saveThread = std::jthread([](std::stop_token stopToken) {
-            std::unique_lock<std::mutex> lock(s_saverMutex);
-            while (!stopToken.stop_requested() && s_saverRunning.load()) {
-                s_saverCv.wait(lock, [&]() {
-                    return !s_saverRunning.load() || stopToken.stop_requested() || s_pendingSave.load();
-                });
-                if (!s_saverRunning.load() || stopToken.stop_requested()) break;
-
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-                while (!stopToken.stop_requested() && s_saverRunning.load()) {
-                    if (s_saverCv.wait_until(lock, deadline, [&]() {
-                            return !s_saverRunning.load() || stopToken.stop_requested();
-                        })) {
-                        break;
-                    }
-                    if (std::chrono::steady_clock::now() >= deadline) {
-                        break;
-                    }
-                }
-
-                if (s_pendingSave.exchange(false)) {
-                    lock.unlock();
-                    SaveOutsideLock();
-                    lock.lock();
-                }
+        std::lock_guard lifecycle(s_lifecycleMutex);
+        if (s_saveThread.joinable()) return;
+        s_saveThread = std::jthread([](std::stop_token stop) {
+            const auto ready = [] {
+                return GetSaveState() == SaveState::Saving ||
+                       (GetSaveState() == SaveState::Failed && s_failures < kAttemptLimit);
+            };
+            std::unique_lock lock(Mutex);
+            while (s_saverCv.wait(lock, stop, ready)) {
+                const auto failures = s_failures;
+                const auto delay = std::chrono::milliseconds(500u << failures);
+                if (s_saverCv.wait_for(lock, stop, delay, [&] { return !ready() || s_failures != failures; }))
+                    continue;
+                if (stop.stop_requested()) break;
+                lock.unlock();
+                FlushPending();
+                lock.lock();
             }
         });
     }
 
     void ShutdownSaver() {
-        {
-            std::lock_guard<std::mutex> lock(s_saverMutex);
-            if (!s_saverRunning.exchange(false)) return;
-        }
-        s_saverCv.notify_all();
-        if (s_saveThread.joinable()) {
-            s_saveThread.request_stop();
-            s_saveThread.join();
-        }
-        if (s_pendingSave.exchange(false)) {
-            SaveOutsideLock();
-        }
+        std::lock_guard lifecycle(s_lifecycleMutex);
+        if (!s_saveThread.joinable()) return;
+        s_saveThread.request_stop();
+        s_saveThread.join();
+        // One final attempt, even after automatic retries have stopped.
+        FlushPending();
     }
 
     void Update(std::function<void(ConfigData&)> fn, bool saveToDisk) {
@@ -183,14 +202,8 @@ namespace Config {
         for (auto& container : Current.overlay_layout.containers) {
             OverlayLayout::Sanitize(container.visibility);
         }
+        if (saveToDisk) MarkPendingSaveLocked();
         PublishRevision();
-        if (saveToDisk) {
-            MarkPendingSave();
-        }
-    }
-
-    std::string GetConfigPath() {
-        return Storage::GetDataDirectory() + "config.json";
     }
 
     static std::optional<std::string> ReadConfigText(const std::string& path) {
@@ -209,35 +222,33 @@ namespace Config {
         Load(s_secretStore);
     }
 
-    void Load(SecretStore& secrets) {
-        std::unique_lock<std::shared_mutex> lock(Mutex);
-        std::string configFile = GetConfigPath();
+    enum class SaveAfterLoad { None,
+                               Deferred,
+                               Immediate,
+                               Blocked };
+
+    static SaveAfterLoad LoadLocked(SecretStore& secrets) {
+        const std::string configFile = GetConfigPath();
         std::error_code existsEc;
         s_loadProblem = LoadProblem::None;
         const bool exists = fs::exists(configFile, existsEc);
         if (!exists && !existsEc) {
-            s_writeBlocked = false;
             ConfigSchema::ResetPreservedThemes();
             std::cout << "[Config] No config found. Creating default config.\n";
             Current = ConfigData{};
             secrets.Reset();
-            SaveInternal(secrets);
-            PublishRevision();
-            return;
+            return SaveAfterLoad::Immediate;
         }
 
         const std::optional<std::string> text = exists ? ReadConfigText(configFile) : std::nullopt;
         if (!text) {
             std::cout << "[Config] config.json could not be read. Using defaults and leaving the file untouched.\n";
-            s_writeBlocked = true;
             s_loadProblem = LoadProblem::Unreadable;
             ConfigSchema::ResetPreservedThemes();
             Current = ConfigData{};
             secrets.Reset();
-            PublishRevision();
-            return;
+            return SaveAfterLoad::Blocked;
         }
-        s_writeBlocked = false;
 
         try {
             nlohmann::json j = nlohmann::json::parse(*text);
@@ -319,21 +330,6 @@ namespace Config {
                 Current.rank_progress_follow_current_playlist = Current.auto_switch_mmr_category;
                 needsSave = true;
             }
-            if (!Current.show_extra_playlists) {
-                if (ConfigSchema::IsExtraMmrCategory(Current.streaming_playlist)) {
-                    Current.streaming_playlist = "follow";
-                    needsSave = true;
-                }
-                if (ConfigSchema::IsExtraMmrCategory(Current.graph_mmr_category)) {
-                    Current.graph_mmr_category = "2v2";
-                    needsSave = true;
-                }
-                if (ConfigSchema::IsExtraMmrCategory(Current.rank_progress_mmr_category)) {
-                    Current.rank_progress_mmr_category = "2v2";
-                    needsSave = true;
-                }
-            }
-
             if (const int minutes = Current.tournament_reminder_minutes; minutes % 5 != 0) {
                 Current.tournament_reminder_minutes = 10;
             }
@@ -353,10 +349,8 @@ namespace Config {
 
             ConfigSchema::NormalizeLobbyRanks(Current);
 
-            if (Current.themeBg.a < 0.01f) {
-                Current.themeBg.a = 0.85f;
-                SaveInternal(secrets);
-            }
+            bool saveNow = Current.themeBg.a < 0.01f;
+            if (saveNow) Current.themeBg.a = 0.85f;
 
             if (needsLegacyMigration) {
                 const std::vector<std::pair<std::string, std::string>> secretsToMigrate = {
@@ -367,100 +361,87 @@ namespace Config {
 #undef CONFIG_FIELD
                 };
                 if (secrets.MigrateLegacySecrets(secretsToMigrate)) {
-                    SaveInternal(secrets);
+                    saveNow = true;
                 } else {
+                    needsSave = true;
                     std::cerr << "[Config] Legacy credential migration encryption failed. Plaintext will not be rewritten.\n";
                 }
             }
 
-            if (needsSave) {
-                MarkPendingSave();
-            }
-            PublishRevision();
             std::cout << "[Config] Loaded config.json successfully.\n";
+            if (saveNow) return SaveAfterLoad::Immediate;
+            return needsSave ? SaveAfterLoad::Deferred : SaveAfterLoad::None;
 
         } catch (const std::exception& e) {
             std::cout << "[Config] Failed to parse config.json: " << e.what() << "\n";
             std::error_code ec;
             fs::rename(configFile, configFile + ".corrupt", ec);
-            s_loadProblem = LoadProblem::Damaged;
+            s_loadProblem = ec ? LoadProblem::Unreadable : LoadProblem::Damaged;
+            ConfigSchema::ResetPreservedThemes();
             Current = ConfigData{};
             secrets.Reset();
-            SaveInternal(secrets);
-            PublishRevision();
+            return ec ? SaveAfterLoad::Blocked : SaveAfterLoad::Immediate;
         }
+    }
+
+    void Load(SecretStore& secrets) {
+        std::lock_guard file(s_fileMutex);
+        std::unique_lock lock(Mutex);
+        const auto save = LoadLocked(secrets);
+        s_failures = 0;
+        SetSaveStateLocked(save == SaveAfterLoad::Blocked ? SaveState::Blocked
+                           : save == SaveAfterLoad::None  ? SaveState::Saved
+                                                          : SaveState::Saving);
+        PublishRevision();
+        if (save == SaveAfterLoad::Immediate) SavePendingLocked(lock, secrets);
     }
 
     LoadProblem LastLoadProblem() {
+        std::shared_lock lock(Mutex);
         return s_loadProblem;
     }
 
-    static uint64_t s_serializedSequence = 0;
-    static std::mutex s_fileMutex;
-    static uint64_t s_writtenSequence = 0;
-
-    static std::optional<SerializedConfig> SerializeLocked(SecretStore& secrets) {
-        if (s_writeBlocked) {
-            std::cerr << "[Config] Not saving: config.json could not be read at startup.\n";
-            return std::nullopt;
-        }
-        SerializedConfig serialized;
-        try {
-            serialized.text = ConfigSchema::Encode(Current, secrets).dump(4);
-        } catch (const std::exception& e) {
-            std::cerr << "[Config] Failed to serialize config: " << e.what() << "\n";
-            return std::nullopt;
-        }
-        serialized.sequence = ++s_serializedSequence;
-        serialized.path = GetConfigPath();
-        return serialized;
+    bool Save() {
+        return Save(s_secretStore);
     }
 
-    static void WriteSerialized(const SerializedConfig& config) {
-        std::lock_guard<std::mutex> lock(s_fileMutex);
-        // A save serialized earlier may reach the file lock after a newer one.
-        if (config.sequence <= s_writtenSequence) return;
-        s_writtenSequence = config.sequence;
-        if (!Storage::WriteFileAtomically(fs::path(config.path), config.text)) {
-            std::cout << "[Config] Failed to write config.json. Error=" << GetLastError() << "\n";
-        }
-    }
-
-    static void SaveInternal(SecretStore& secrets) {
-        if (const auto serialized = SerializeLocked(secrets)) WriteSerialized(*serialized);
-    }
-
-    void Save() {
-        SaveOutsideLock();
-    }
-
-    void Save(SecretStore& secrets) {
-        SaveOutsideLock(secrets);
+    bool Save(SecretStore& secrets) {
+        std::lock_guard file(s_fileMutex);
+        std::unique_lock lock(Mutex);
+        MarkPendingSaveLocked();
+        return SavePendingLocked(lock, secrets);
     }
 
     void RequestSave() {
-        MarkPendingSave();
+        std::unique_lock lock(Mutex);
+        MarkPendingSaveLocked();
     }
 
-    void SetWindowsAutoStart(bool enable) {
-        HKEY hKey;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS) return;
+    LSTATUS SetWindowsAutoStart(bool enable, HKEY userRoot) {
+        constexpr auto runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+        HKEY key;
+        LSTATUS result;
         if (enable) {
             std::wstring exePath(MAX_PATH, L'\0');
-            DWORD length = 0;
-            while ((length = GetModuleFileNameW(nullptr, exePath.data(), static_cast<DWORD>(exePath.size()))) == exePath.size()) {
-                exePath.resize(exePath.size() * 2);
-            }
-            if (length > 0) {
-                exePath.resize(length);
-                const std::wstring command = L"\"" + exePath + L"\"";
-                RegSetValueExW(hKey, L"OmniStats", 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
-                               static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
-            }
+            const DWORD length = GetModuleFileNameW(nullptr, exePath.data(), static_cast<DWORD>(exePath.size()));
+            if (!length) return GetLastError();
+            // Windows Run entries are limited to 260 characters including quotes.
+            if (length + 2 > MAX_PATH) return ERROR_FILENAME_EXCED_RANGE;
+            exePath.resize(length);
+            const std::wstring command = L"\"" + exePath + L"\"";
+            result = RegCreateKeyExW(userRoot, runKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+            if (result != ERROR_SUCCESS) return result;
+            result = RegSetValueExW(key, L"OmniStats", 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                                    static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
         } else {
-            RegDeleteValueW(hKey, L"OmniStats");
+            result = RegOpenKeyExW(userRoot, runKey, 0, KEY_SET_VALUE, &key);
+            if (result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND) return ERROR_SUCCESS;
+            if (result != ERROR_SUCCESS) return result;
+            result = RegDeleteValueW(key, L"OmniStats");
+            if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
         }
-        RegCloseKey(hKey);
+        RegCloseKey(key);
+        return result;
     }
 
 } // namespace Config

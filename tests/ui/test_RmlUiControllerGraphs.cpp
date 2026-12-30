@@ -181,6 +181,73 @@ TEST_F(RmlUiControllerStateTest, RankProgressFollowsCycledRosterOutsideAMatch) {
     EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
 }
 
+TEST_F(RmlUiControllerStateTest, HiddenExtraPlaylistsRestoreSettingsAndLiveCards) {
+    WarpDevice warp;
+    if (!warp.Create(1440, 900)) GTEST_SKIP() << "WARP not available.";
+    Config::Update([](ConfigData& c) {
+        c.show_extra_playlists = true;
+        c.auto_switch_mmr_category = false;
+        c.graph_follow_current_playlist = false;
+        c.rank_progress_follow_current_playlist = false;
+        c.mmr_category = "hoops";
+        c.graph_mmr_category = "rumble";
+        c.rank_progress_mmr_category = "snowday";
+        c.streaming_playlist = "dropshot";
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1440, 900, 1.0f));
+    SetSettingsPage(controller, 8);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+    auto* root = SettingsRoot(controller);
+    const auto check = [&](const char* key, const char* expected) {
+        auto* picker = dynamic_cast<Rml::ElementFormControlSelect*>(root->QuerySelector(std::string("[data-setting='") + key + "']"));
+        ASSERT_NE(picker, nullptr);
+        EXPECT_EQ(picker->GetValue(), expected);
+    };
+    const auto toggle = [&] {
+        auto* control = root->QuerySelector("[data-setting='show_extra_playlists']");
+        ASSERT_NE(control, nullptr);
+        control->Click();
+        controller.Update(Config::Read(), true, Config::Revision());
+    };
+    toggle();
+    check("mmr_category", "best");
+    check("graph_mmr_category", "2v2");
+    check("rank_progress_mmr_category", "2v2");
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Best);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(Config::Read().streaming_playlist, "dropshot");
+    toggle();
+    check("mmr_category", "hoops");
+    check("graph_mmr_category", "rumble");
+    check("rank_progress_mmr_category", "snowday");
+    EXPECT_EQ(state->ui.rosterMmrCategory, MmrCategory::Hoops);
+    EXPECT_EQ(state->ui.graphMmrCategory, MmrCategory::Rumble);
+    EXPECT_EQ(state->ui.rankProgressMmrCategory, MmrCategory::SnowDay);
+}
+
+TEST_F(RmlUiControllerStateTest, ExtraPlaylistOverridesReturnUnlessReplacedWhileHidden) {
+    UiPresentation ui;
+    ConfigData config;
+    const LiveMatchSnapshot match{};
+    ui.SelectRosterCategory(MmrCategory::Hoops, 0);
+    ui.SelectGraphCategory(MmrCategory::Rumble, 0);
+    config.show_extra_playlists = false;
+    ui.UpdateRankCategories(config, match);
+    EXPECT_EQ(ui.rosterMmrCategory, MmrCategory::Best);
+    EXPECT_EQ(ui.graphMmrCategory, MmrCategory::TwoVTwo);
+    ui.SelectRosterCategory(MmrCategory::OneVOne, 0);
+    config.show_extra_playlists = true;
+    ui.UpdateRankCategories(config, match);
+    EXPECT_EQ(ui.rosterMmrCategory, MmrCategory::OneVOne);
+    EXPECT_EQ(ui.graphMmrCategory, MmrCategory::Rumble);
+}
+
 TEST_F(RmlUiControllerStateTest, FollowUsesCasualAndVisibleExtraPlaylists) {
     auto state = std::make_shared<UiState>();
     RmlUiController controller(state, nullptr);

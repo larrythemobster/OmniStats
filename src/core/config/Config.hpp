@@ -94,6 +94,9 @@ struct ConfigData {
     bool ShowsLobbyRankColumn(const PlaylistMetadata::RatingMode& mode) const {
         return *mode.lobbySetting && (!mode.extra || show_extra_playlists) && LobbyRankColumn(mode.category);
     }
+    MmrCategory VisibleMmrCategory(MmrCategory selected, MmrCategory fallback) const {
+        return !show_extra_playlists && IsExtraMmrCategory(selected) ? fallback : selected;
+    }
 
     static constexpr std::array CardTextPercentOptions{75, 85, 100, 110, 125, 150};
     using CardTextSizes = std::array<int, static_cast<size_t>(DashboardLayout::WidgetId::Tournaments) + 1>;
@@ -193,13 +196,19 @@ namespace Config {
     // Shuts down the background save thread safely
     void ShutdownSaver();
 
-    // Saves the current settings back to data/config.json
-    void Save();
-    void Save(SecretStore& secrets);
+    enum class SaveState { Saved,
+                           Saving,
+                           Failed,
+                           Blocked };
+    SaveState GetSaveState();
+
+    // False if any part of the requested snapshot could not be saved.
+    bool Save();
+    bool Save(SecretStore& secrets);
 
     // Requests an asynchronous save without blocking the caller
     void RequestSave();
 
     // Sets or removes the Windows registry key for running on startup
-    void SetWindowsAutoStart(bool enable);
+    [[nodiscard]] LSTATUS SetWindowsAutoStart(bool enable, HKEY userRoot = HKEY_CURRENT_USER);
 }

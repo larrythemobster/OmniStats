@@ -41,6 +41,31 @@ class SecretStore {
     void SaveSecretField(const std::string& fieldName, const std::string& currentPlainVal,
                          std::string& outDiskValue);
 
+    // A failed atomic replace must not change which ciphertext a later save preserves.
+    class SaveBatch {
+      public:
+        explicit SaveBatch(SecretStore& store) : m_store(store) {
+            store.m_batch = this;
+        }
+        SaveBatch(const SaveBatch&) = delete;
+        SaveBatch& operator=(const SaveBatch&) = delete;
+        ~SaveBatch() {
+            m_store.m_batch = nullptr;
+        }
+        bool Commit();
+
+      private:
+        friend class SecretStore;
+        struct Change {
+            std::string key;
+            std::string plain;
+            std::string cipher;
+        };
+        SecretStore& m_store;
+        std::vector<Change> m_changes;
+        bool m_complete = true;
+    };
+
     bool MigrateLegacySecrets(const std::vector<std::pair<std::string, std::string>>& secretsToMigrate);
 
     void Reset();
@@ -48,6 +73,8 @@ class SecretStore {
   private:
     CryptFunction m_protect;
     CryptFunction m_unprotect;
+    SaveBatch* m_batch = nullptr;
+    void CacheSecret(const std::string& key, std::string plain, std::string cipher);
     std::unordered_map<std::string, std::string> m_savedCiphertexts;
     std::unordered_map<std::string, std::string> m_encryptedPlaintexts;
 };
