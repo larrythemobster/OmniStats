@@ -252,6 +252,15 @@ namespace TrackedAccounts {
         return identity ? identity->primaryId : std::string{};
     }
 
+    std::string CanonicalRatingOwner(std::string_view primaryId) {
+        const auto platform = primaryId.find('|');
+        if (platform == std::string_view::npos) return {};
+        const auto slot = primaryId.find('|', platform + 1);
+        // A tracked account represents the main player, not a split-screen guest.
+        if (slot != std::string_view::npos && primaryId.substr(slot) != "|0") return {};
+        return CanonicalPrimaryId(primaryId);
+    }
+
     ParseResult ParseManualInput(Platform platform, std::string_view input) {
         if (input.size() > kMaxInputLength) return Fail(InputError::TooLong, "That input is too long to be an account ID.");
         input = Trim(input);

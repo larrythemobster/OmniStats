@@ -34,6 +34,7 @@ namespace TrackedAccounts {
     bool IsValidAccountId(Platform platform, std::string_view accountId);
     std::optional<Identity> FromPrimaryId(std::string_view primaryId);
     std::string CanonicalPrimaryId(std::string_view primaryId);
+    std::string CanonicalRatingOwner(std::string_view primaryId);
 
     enum class InputError {
         None,

@@ -41,6 +41,16 @@ TEST(TrackedAccountIdentity, CanonicalizesTelemetryAndManualForms) {
     EXPECT_EQ(CanonicalPrimaryId("PS5|1234567890"), "PS4|1234567890");
 }
 
+TEST(TrackedAccountIdentity, AccountRatingsDoNotCrossSplitScreenSlots) {
+    const auto account = "Epic|" + kEpicHex;
+    EXPECT_EQ(CanonicalRatingOwner(account), account);
+    EXPECT_EQ(CanonicalRatingOwner("epic|0123456789ABCDEF0123456789ABCDEF|0"), account);
+    EXPECT_TRUE(CanonicalRatingOwner(account + "|1").empty());
+    EXPECT_TRUE(CanonicalRatingOwner(account + "|0|0").empty());
+    EXPECT_TRUE(CanonicalRatingOwner(account + "|").empty());
+    EXPECT_TRUE(CanonicalRatingOwner("Unknown|Player|0").empty());
+}
+
 TEST(TrackedAccountIdentity, RejectsUnknownMalformedAndUnsupportedIdentities) {
     EXPECT_FALSE(FromPrimaryId("").has_value());
     EXPECT_FALSE(FromPrimaryId("Unknown|SomePlayer").has_value());

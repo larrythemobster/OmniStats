@@ -151,4 +151,15 @@ namespace PlaylistMetadata {
         return info ? info->trackerKey : "";
     }
 
+    int UniqueRankBucket(std::string_view key) {
+        if (key.empty()) return -1;
+        int bucket = -1;
+        for (const auto& info : kPlaylists) {
+            if (info.playlistClass != PlaylistClass::Ranked || info.trackerKey != key) continue;
+            if (bucket >= 0) return -1;
+            bucket = info.id;
+        }
+        return bucket;
+    }
+
 } // namespace PlaylistMetadata

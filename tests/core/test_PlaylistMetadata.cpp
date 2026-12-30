@@ -44,6 +44,15 @@ TEST(PlaylistMetadataTest, KeepsCasualAndRankedExtraModesDistinct) {
     EXPECT_EQ(PlaylistMetadata::TrackerKey(63), "heatseeker");
 }
 
+TEST(PlaylistMetadataTest, SavedRanksNeedOneUnambiguousCompetitiveCounter) {
+    EXPECT_EQ(PlaylistMetadata::UniqueRankBucket("2v2"), 11);
+    EXPECT_EQ(PlaylistMetadata::UniqueRankBucket("3v3"), 13);
+    EXPECT_EQ(PlaylistMetadata::UniqueRankBucket("heatseeker"), -1);
+    EXPECT_EQ(PlaylistMetadata::UniqueRankBucket("t"), -1);
+    EXPECT_EQ(PlaylistMetadata::UniqueRankBucket("casual"), -1);
+    EXPECT_EQ(PlaylistMetadata::UniqueRankBucket(""), -1);
+}
+
 TEST(PlaylistMetadataTest, TrackerExposureIsExplicitAndUnknownIdsStayUnknown) {
     EXPECT_EQ(PlaylistMetadata::TrackerKey(0), "casual");
     EXPECT_EQ(PlaylistMetadata::TrackerKey(10), "1v1");

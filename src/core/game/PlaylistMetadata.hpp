@@ -2,6 +2,7 @@
 
 #include "core/game/MmrCategories.hpp"
 #include <string>
+#include <string_view>
 
 namespace PlaylistMetadata {
 
@@ -40,5 +41,6 @@ namespace PlaylistMetadata {
     std::string DisplayName(int playlistId);
     MmrCategory Category(int playlistId);
     std::string TrackerKey(int playlistId);
+    int UniqueRankBucket(std::string_view key);
 
 } // namespace PlaylistMetadata
