@@ -19,8 +19,18 @@ namespace {
     class FakeGame {
       public:
         bool opensReplays = true, inMenu = true, inReplay = false;
-        int ignoredSeeks = 0;
+        int ignoredSeeks = 0, shortcut = 6;
         std::string guid = "other";
+        bool ignoreCamera = false, ignoreResume = false, loseCameraOnResume = false;
+        bool changeReplayOnSeek = false, liveOnSeek = false, jumpOnResume = false;
+        std::stop_source* cancelOnSeek = nullptr;
+
+        void StartInReplay() {
+            inMenu = false;
+            inReplay = true;
+            guid = "ABC";
+            Start();
+        }
 
         void Start() {
             m_thread = std::jthread([this](std::stop_token stop) { Run(stop); });
@@ -92,11 +102,19 @@ namespace {
                 guid = "ABC";
                 m_frame = 5;
                 m_target = -1;
-            } else if (name == "SeekReplay" && ignoredSeeks-- <= 0) {
-                m_frame = data.at("Frame");
-            } else if (name == "ChangePOV") {
+            } else if (name == "SeekReplay") {
+                if (ignoredSeeks-- <= 0) m_frame = data.at("Frame");
+                if (changeReplayOnSeek) guid = "different";
+                if (liveOnSeek) inReplay = false;
+                if (cancelOnSeek) cancelOnSeek->request_stop();
+            } else if (name == "ChangePOV" && !ignoreCamera) {
                 m_target = std::stoi(data.at("Focus").get<std::string>());
             } else if (name == "SetMatchPaused") {
+                if (!data.at("bPaused").get<bool>()) {
+                    if (ignoreResume) return;
+                    if (loseCameraOnResume) m_target = 5;
+                    if (jumpOnResume) m_frame += 500;
+                }
                 m_paused = data.at("bPaused");
             }
         }
@@ -108,7 +126,7 @@ namespace {
             if (m_target >= 0) game["Target"] = {{"Shortcut", m_target}};
             // The game wraps Data in a string.
             const std::string text = json{{"Event", "UpdateState"},
-                                          {"Data", json{{"MatchGuid", guid}, {"Players", {{{"PrimaryId", "Epic|me|0"}, {"Shortcut", 6}}, {{"PrimaryId", "Epic|mate|0"}, {"Shortcut", 5}}}}, {"Game", game}}.dump()}}
+                                          {"Data", json{{"MatchGuid", guid}, {"Players", {{{"PrimaryId", "Epic|me|0"}, {"Shortcut", shortcut}}, {{"PrimaryId", "Epic|mate|0"}, {"Shortcut", 5}}}}, {"Game", game}}.dump()}}
                                          .dump();
             std::string frame{static_cast<char>(0x81), 126, static_cast<char>(text.size() >> 8), static_cast<char>(text.size() & 0xFF)};
             asio::error_code error;
@@ -158,6 +176,76 @@ namespace {
         game.Start();
         EXPECT_EQ(Watch(game), Result::Playing);
         EXPECT_EQ(Names(game.Finish()), (std::vector<std::string>{"SetMatchPaused", "SeekReplay", "SeekReplay", "ChangePOV", "SetMatchPaused"}));
+    }
+
+    TEST(ReplayWatcherTest, RestoresPlaybackAfterFailedSeek) {
+        FakeGame game;
+        game.ignoredSeeks = 10;
+        game.StartInReplay();
+        EXPECT_EQ(Watch(game), Result::SeekFailed);
+        const auto commands = game.Finish();
+        ASSERT_FALSE(commands.empty());
+        EXPECT_EQ(commands.back()["Command"], "SetMatchPaused");
+        EXPECT_EQ(commands.back()["Data"]["bPaused"], false);
+        for (const auto& command : commands)
+            EXPECT_NE(command["Command"], "ChangePOV");
+    }
+
+    TEST(ReplayWatcherTest, DoesNotClaimSuccessWhenTheCameraNeverFollows) {
+        FakeGame game;
+        game.ignoreCamera = true;
+        game.StartInReplay();
+        EXPECT_EQ(Watch(game), Result::CameraFailed);
+        const auto commands = game.Finish();
+        ASSERT_FALSE(commands.empty());
+        EXPECT_EQ(commands.back()["Data"]["bPaused"], false);
+    }
+
+    TEST(ReplayWatcherTest, MissingOrSharedShortcutCannotConfirmTheCamera) {
+        for (const int shortcut : {-1, 5}) {
+            FakeGame game;
+            game.shortcut = shortcut;
+            game.StartInReplay();
+            EXPECT_EQ(Watch(game), Result::CameraFailed);
+            EXPECT_EQ(Names(game.Finish()), (std::vector<std::string>{"SetMatchPaused", "SeekReplay", "SetMatchPaused"}));
+        }
+    }
+
+    TEST(ReplayWatcherTest, ConfirmsFrameAndCameraAgainAfterResuming) {
+        FakeGame lost;
+        lost.loseCameraOnResume = true;
+        lost.StartInReplay();
+        EXPECT_EQ(Watch(lost), Result::CameraFailed);
+        FakeGame drift;
+        drift.jumpOnResume = true;
+        drift.StartInReplay();
+        EXPECT_EQ(Watch(drift), Result::SeekFailed);
+        FakeGame paused;
+        paused.ignoreResume = true;
+        paused.StartInReplay();
+        EXPECT_EQ(Watch(paused), Result::ResumeFailed);
+    }
+
+    TEST(ReplayWatcherTest, DoesNotRetryOrUnpauseAfterLeavingTheReplay) {
+        for (const bool live : {false, true}) {
+            FakeGame game;
+            game.liveOnSeek = live;
+            game.changeReplayOnSeek = !live;
+            game.StartInReplay();
+            EXPECT_EQ(Watch(game), live ? Result::InMatch : Result::NotOpened);
+            EXPECT_EQ(Names(game.Finish()), (std::vector<std::string>{"SetMatchPaused", "SeekReplay"}));
+        }
+    }
+
+    TEST(ReplayWatcherTest, CancellationDuringSeekRestoresPlaybackInSameReplay) {
+        std::stop_source cancel;
+        FakeGame game;
+        game.cancelOnSeek = &cancel;
+        game.StartInReplay();
+        EXPECT_EQ(ReplayWatcher::Watch(kTarget, "127.0.0.1", game.Port(), cancel.get_token(), kFast), Result::Cancelled);
+        const auto commands = game.Finish();
+        ASSERT_EQ(Names(commands), (std::vector<std::string>{"SetMatchPaused", "SeekReplay", "SetMatchPaused"}));
+        EXPECT_EQ(commands.back()["Data"]["bPaused"], false);
     }
 
     TEST(ReplayWatcherTest, NeverInterruptsALiveMatch) {

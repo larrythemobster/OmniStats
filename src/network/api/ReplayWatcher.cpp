@@ -7,7 +7,6 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
-#include <map>
 #include <utility>
 
 namespace {
@@ -23,18 +22,37 @@ namespace {
         return std::ranges::equal(a, b, [](unsigned char x, unsigned char y) { return std::toupper(x) == std::toupper(y); });
     }
 
+    int PlayerShortcut(const json& data, const std::string& primaryId) {
+        const auto players = data.find("Players");
+        if (players == data.end()) return -1;
+        int shortcut = -1;
+        bool found = false;
+        for (const auto& player : *players) {
+            const auto id = player.find("PrimaryId");
+            if (id == player.end() || *id != primaryId) continue;
+            if (found) return -1;
+            found = true;
+            shortcut = player.value("Shortcut", -1);
+        }
+        if (shortcut < 0) return -1;
+        const auto sharesShortcut = [&](const json& p) { return p.is_object() && p.value("Shortcut", -1) == shortcut; };
+        return std::count_if(players->begin(), players->end(), sharesShortcut) == 1 ? shortcut : -1;
+    }
+
     struct GameState {
         bool seen = false, replay = false;
         std::string guid;
         int frame = -1;
         int target = -1;
-        std::map<std::string, int> shortcuts;
+        int shortcut = -1;
     };
 
     // The game sends no replies, so each command is confirmed from the state it broadcasts. Reading must
     // continue throughout: an unread socket stalls the game's updates for every client.
     class GameSocket {
       public:
+        explicit GameSocket(const std::string& primaryId) : m_primaryId(primaryId) {}
+
         GameState state;
 
         bool Connect(const std::string& host, int port) {
@@ -144,15 +162,19 @@ namespace {
                 next.guid = data.value("MatchGuid", "");
                 next.frame = game.value("Frame", -1);
                 next.replay = game.value("bReplay", false) && next.frame >= 0;
-                if (game.value("bHasTarget", false)) next.target = game.at("Target").value("Shortcut", -1);
-                for (const auto& player : data.at("Players"))
-                    next.shortcuts[player.value("PrimaryId", "")] = player.value("Shortcut", -1);
+                if (next.replay) {
+                    const auto target = game.find("Target");
+                    if (game.value("bHasTarget", false) && target != game.end() && target->is_object())
+                        next.target = target->value("Shortcut", -1);
+                    next.shortcut = PlayerShortcut(data, m_primaryId);
+                }
                 state = std::move(next);
             } catch (const json::exception&) {
                 // An unreadable update is skipped; the next one follows within 40 ms.
             }
         }
 
+        const std::string& m_primaryId;
         asio::io_context m_io;
         tcp::socket m_socket{m_io};
         std::array<char, 65536> m_chunk{};
@@ -170,55 +192,63 @@ namespace {
 }
 
 Result ReplayWatcher::Watch(const Target& target, const std::string& host, int port, std::stop_token stop, const Timing& timing) {
-    GameSocket game;
+    if (stop.stop_requested()) return Result::Cancelled;
+    if (target.matchGuid.empty()) return Result::NotOpened;
+    if (target.primaryId.empty()) return Result::CameraFailed;
+    GameSocket game(target.primaryId);
     if (!game.Connect(host, port)) return Result::Unreachable;
     const auto& state = game.state;
-    const auto wait = [&](auto&& done, std::chrono::milliseconds limit) {
+    const auto wait = [&](auto&& done, std::chrono::milliseconds limit, bool restoring = false) {
         const auto deadline = std::chrono::steady_clock::now() + limit;
-        while (!done()) {
-            if (stop.stop_requested() || game.Closed() || std::chrono::steady_clock::now() >= deadline) return false;
+        while (!done() && (restoring || !stop.stop_requested()) && !game.Closed() && std::chrono::steady_clock::now() < deadline)
             game.Poll(50ms);
-        }
-        return true;
     };
+    const auto open = [&] { return state.replay && SameGuid(state.guid, target.matchGuid); };
+    const auto live = [&] { return state.seen && !state.replay; };
+    const auto active = [&] { return !stop.stop_requested() && !game.Closed() && open(); };
     const auto failure = [&] {
-        return stop.stop_requested() ? Result::Cancelled : game.Closed() ? Result::Unreachable
-                                                                         : Result::NotOpened;
+        if (stop.stop_requested()) return Result::Cancelled;
+        if (game.Closed()) return Result::Unreachable;
+        return live() ? Result::InMatch : Result::NotOpened;
     };
-    const auto open = [&] { return state.replay && SameGuid(state.guid, target.matchGuid) && state.shortcuts.contains(target.primaryId); };
 
     // Menus send no updates.
     wait([&] { return state.seen; }, 500ms);
-    if (state.seen && !state.replay) return Result::InMatch;
+    if (live() || stop.stop_requested() || game.Closed()) return failure();
     if (!open()) {
         game.Send("LoadReplay", LoadData(target.file));
-        if (!wait(open, timing.load)) return failure();
+        wait([&] { return open() || live(); }, timing.load);
+        if (!active()) return failure();
     }
 
     // Paused while the camera is set, so the lead-in is not lost.
     game.Send("SetMatchPaused", {{"bPaused", true}});
     const int start = std::max(1, target.frame);
-    const auto arrived = [&] { return open() && state.frame >= start && state.frame < start + 60; };
-    for (int i = 0; i < kAttempts && !arrived(); ++i) {
+    const auto arrived = [&] { return state.frame >= start && state.frame - start < 60; };
+    const auto following = [&] { return state.shortcut >= 0 && state.target == state.shortcut; };
+    for (int i = 0; i < kAttempts && active() && !arrived(); ++i) {
         game.Send("SeekReplay", {{"Frame", start}});
-        wait(arrived, timing.step);
-    }
-    if (!arrived()) return failure();
-
-    const auto following = [&] {
-        const auto player = state.shortcuts.find(target.primaryId);
-        return player != state.shortcuts.end() && state.target == player->second;
-    };
-    for (int i = 0; i < kAttempts && !following(); ++i) {
-        if (const auto player = state.shortcuts.find(target.primaryId); player != state.shortcuts.end())
-            game.Send("ChangePOV", {{"Focus", std::to_string(player->second)}, {"Perspective", "PlayerView"}});
-        wait(following, timing.step);
+        wait([&] { return !open() || arrived(); }, timing.step);
     }
 
+    for (int i = 0; i < kAttempts && active() && arrived() && !following(); ++i) {
+        if (state.shortcut >= 0)
+            game.Send("ChangePOV", {{"Focus", std::to_string(state.shortcut)}, {"Perspective", "PlayerView"}});
+        wait([&] { return !open() || !arrived() || following(); }, timing.step);
+    }
+
+    // Even on cancellation, undo our pause only in the replay we paused.
+    const bool sought = arrived(), focused = following();
     const auto playing = [&, paused = state.frame] { return state.frame > paused; };
-    for (int i = 0; i < kAttempts && !playing(); ++i) {
+    for (int i = 0; i < kAttempts && open() && !game.Closed() && !playing(); ++i) {
         game.Send("SetMatchPaused", {{"bPaused", false}});
-        wait(playing, timing.step);
+        const bool cancelled = stop.stop_requested();
+        wait([&] { return !open() || playing(); }, cancelled ? std::min(150ms, timing.step) : timing.step, cancelled);
+        if (cancelled) break;
     }
-    return playing() ? Result::Playing : failure();
+    if (!active()) return failure();
+    if (!playing()) return Result::ResumeFailed;
+    if (!sought || !arrived()) return Result::SeekFailed;
+    if (!focused || !following()) return Result::CameraFailed;
+    return Result::Playing;
 }

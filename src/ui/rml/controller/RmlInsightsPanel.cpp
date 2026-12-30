@@ -430,6 +430,12 @@ void RmlUiController::WatchPlay(const ProEngine::HabitMoment& moment) {
             return fail("Finish your match first, then press Watch.");
         case ReplayWatcher::Result::NotOpened:
             return fail("Rocket League didn't open the replay. Go to the main menu and try again.");
+        case ReplayWatcher::Result::SeekFailed:
+            return fail("The replay opened, but Rocket League didn't jump to this play. Try Watch again.");
+        case ReplayWatcher::Result::CameraFailed:
+            return fail("The replay opened, but the camera didn't follow you. Select your player in the replay.");
+        case ReplayWatcher::Result::ResumeFailed:
+            return fail("Rocket League didn't resume the replay. Press Play in the replay controls.");
         case ReplayWatcher::Result::Cancelled:
             return {};
         case ReplayWatcher::Result::Playing:

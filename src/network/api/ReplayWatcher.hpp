@@ -19,6 +19,9 @@ namespace ReplayWatcher {
                         Unreachable,
                         InMatch,
                         NotOpened,
+                        SeekFailed,
+                        CameraFailed,
+                        ResumeFailed,
                         Cancelled };
 
     struct Timing {
