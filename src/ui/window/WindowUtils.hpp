@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <windows.h>
 
 inline constexpr wchar_t kOverlayWindowClass[] = L"OmniStats_Class";
@@ -24,6 +25,17 @@ inline void ClampSecondMonitorSize(int& width, int& height, float dpiScale) {
     const SIZE minimum = GetSecondMonitorMinimumSize(dpiScale);
     if (width < minimum.cx) width = minimum.cx;
     if (height < minimum.cy) height = minimum.cy;
+}
+
+inline RECT FitDashboardToWorkArea(const RECT& desired, const RECT& work, float dpiScale) {
+    int width = desired.right - desired.left;
+    int height = desired.bottom - desired.top;
+    ClampSecondMonitorSize(width, height, dpiScale);
+    const LONG w = std::min<LONG>(width, work.right - work.left);
+    const LONG h = std::min<LONG>(height, work.bottom - work.top);
+    const LONG x = std::clamp(desired.left, work.left, work.right - w);
+    const LONG y = std::clamp(desired.top, work.top, work.bottom - h);
+    return {x, y, x + w, y + h};
 }
 
 // Compute a centered rectangle of size (w,h) inside monitorRect

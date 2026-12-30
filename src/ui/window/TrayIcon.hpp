@@ -13,6 +13,7 @@
 #define WM_OPEN_HISTORY (WM_APP + 5)
 #define WM_OPEN_ACCOUNTS (WM_APP + 6)
 #define WM_OPEN_SETTINGS (WM_APP + 7)
+#define WM_RECOVER_DASHBOARD (WM_APP + 8)
 
 // Free function shared by TrayIcon and Overlay (main window icon)
 HICON LoadAppIcon(int width = 0, int height = 0);

@@ -68,6 +68,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     Overlay* overlay = nullptr;
     const LONG_PTR ptr = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
     if (ptr != 0) overlay = reinterpret_cast<Overlay*>(ptr);
+    if (overlay && msg == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA && overlay->UsesDesktopWindow())
+        overlay->UpdateWindowPosition(false);
 
     if (overlay && overlay->m_rmlUi && IsRmlInputMessage(msg) &&
         overlay->m_rmlUi->ProcessWindowMessage(hWnd, msg, wParam, lParam)) {
@@ -84,6 +86,14 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
 
     case WM_SIZE:
+        if (overlay && overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow && !overlay->m_applyingWindowFrame) {
+            if (wParam == SIZE_MINIMIZED || wParam == SIZE_MAXIMIZED) overlay->m_restoreDashboardPending = true;
+            if (wParam == SIZE_RESTORED && std::exchange(overlay->m_restoreDashboardPending, false)) {
+                overlay->UpdateWindowPosition(false);
+                RECT client{};
+                if (GetClientRect(hWnd, &client)) lParam = MAKELPARAM(client.right, client.bottom);
+            }
+        }
         if (wParam != SIZE_MINIMIZED && overlay) {
             const int width = static_cast<int>(LOWORD(lParam));
             const int height = static_cast<int>(HIWORD(lParam));
@@ -108,7 +118,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_EXITSIZEMOVE:
         if (overlay) {
             overlay->m_inSizeMove = false;
-            overlay->SaveSecondMonitorWindowBounds();
+            if (overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow)
+                overlay->UpdateWindowPosition(false);
         }
         return 0;
 
@@ -174,6 +185,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (overlay) overlay->m_openSettingsRequested = true;
         return 0;
 
+    case WM_RECOVER_DASHBOARD:
+        if (overlay) overlay->m_recoverDashboardRequested = true;
+        return 0;
+
     case WM_OPEN_INSIGHTS:
         if (overlay && overlay->m_rmlUi) overlay->m_rmlUi->OpenInsights();
         return 0;
@@ -196,9 +211,17 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 static auto getDpiForWindow = user32 ? reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow")) : nullptr;
                 if (getDpiForWindow) dpiScale = static_cast<float>(getDpiForWindow(hWnd)) / 96.0f;
             }
-            const SIZE minimum = GetSecondMonitorMinimumSize(dpiScale);
-            mmi->ptMinTrackSize.x = minimum.cx;
-            mmi->ptMinTrackSize.y = minimum.cy;
+            SIZE minimum = GetSecondMonitorMinimumSize(dpiScale);
+            MONITORINFO monitor{sizeof(monitor)};
+            if (GetMonitorInfoW(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                const auto& work = monitor.rcWork;
+                minimum.cx = std::min(minimum.cx, work.right - work.left);
+                minimum.cy = std::min(minimum.cy, work.bottom - work.top);
+                // WM_NCCALCSIZE removes the nonclient border, including on maximized windows.
+                mmi->ptMaxPosition = {work.left - monitor.rcMonitor.left, work.top - monitor.rcMonitor.top};
+                mmi->ptMaxSize = {work.right - work.left, work.bottom - work.top};
+            }
+            mmi->ptMinTrackSize = {minimum.cx, minimum.cy};
             return 0;
         }
         break;
@@ -392,12 +415,16 @@ void Overlay::RunLoop() {
         const bool configChanged = configDirty;
         if (m_frameConfig.second_monitor_mode != m_lastSecondMonitorMode) {
             m_lastSecondMonitorMode = m_frameConfig.second_monitor_mode;
+            m_restoreDashboardPending = false;
             UpdateWindowStyle();
             UpdateWindowPosition();
         }
 
+        const bool recoverDashboard = std::exchange(m_recoverDashboardRequested, false) && m_frameConfig.second_monitor_mode;
+        if (recoverDashboard) RecoverDashboard();
         const bool isRLActive = m_foreground->IsRocketLeagueActive();
         const HWND cachedRlHwnd = m_foreground->CachedRocketLeagueWindow();
+        if (cachedRlHwnd || !m_frameConfig.second_monitor_mode) m_showRecoveredDashboard = false;
         if (!UsesDesktopWindow()) m_window->FollowGameWindow(cachedRlHwnd);
 
         if (m_resizePending.exchange(false, std::memory_order_acq_rel)) {
@@ -409,20 +436,21 @@ void Overlay::RunLoop() {
         }
         m_dpiPending = false;
 
-        if (!m_d3d11 || !m_d3d11->RenderTargetView() || !m_rmlUi) {
-            WaitForWindowInput(10);
+        if (m_deviceLostAt != 0) continue;
+        if (!m_d3d11->RenderTargetView()) {
+            HandleDeviceLost("missing render target", E_FAIL);
             continue;
         }
 
         const bool requestedSettings = std::exchange(m_openSettingsRequested, false);
         if (requestedSettings) m_rmlUi->OpenSettings();
         const bool explicitUi = m_rmlUi->HasExplicitUi();
-        const bool activate = requestedSettings || (explicitUi && !hadExplicitUi);
+        const bool activate = requestedSettings || recoverDashboard || (explicitUi && !hadExplicitUi);
         hadExplicitUi = explicitUi;
 
         bool shouldDraw = true;
         if (m_frameConfig.require_rl_focus) {
-            shouldDraw = m_frameConfig.second_monitor_mode ? cachedRlHwnd != nullptr : isRLActive;
+            shouldDraw = m_frameConfig.second_monitor_mode ? cachedRlHwnd != nullptr || m_showRecoveredDashboard : isRLActive;
         }
         if (!shouldDraw && m_rmlUi->WantsAttention()) shouldDraw = true;
         if (!shouldDraw) {
@@ -520,7 +548,7 @@ void Overlay::RunLoop() {
 
             const UINT syncInterval = m_frameConfig.vsync ? 1U : 0U;
             const HRESULT presentHr = m_d3d11->SwapChain()->Present(syncInterval, 0);
-            if (presentHr == DXGI_ERROR_DEVICE_REMOVED || presentHr == DXGI_ERROR_DEVICE_RESET || presentHr == DXGI_ERROR_DEVICE_HUNG) {
+            if (D3D11Device::IsDeviceLost(presentHr)) {
                 HandleDeviceLost("Present", presentHr);
                 continue;
             }
@@ -585,14 +613,33 @@ void Overlay::UpdateWindowPosition(bool resetSecondMonitorPlacement) {
         m_applyingWindowFrame = true;
         m_window->PositionDashboard(m_frameConfig, resetSecondMonitorPlacement);
         m_applyingWindowFrame = false;
+        if (!resetSecondMonitorPlacement || m_frameConfig.second_monitor_has_bounds)
+            SaveSecondMonitorWindowBounds(true);
     } else {
         m_window->FollowGameWindow(m_foreground->CachedRocketLeagueWindow(), true);
     }
 }
 
-void Overlay::SaveSecondMonitorWindowBounds() {
-    if (!m_hwnd || m_applyingWindowFrame || m_setupWindow || IsIconic(m_hwnd) || IsZoomed(m_hwnd)) return;
-    if (GetForegroundWindow() != m_hwnd && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) return;
+void Overlay::RecoverDashboard() {
+    m_applyingWindowFrame = true;
+    m_restoreDashboardPending = false;
+    if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+    if (IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+    if (m_setupWindow) {
+        m_window->ApplySetupFrame(SetupWindowPixels(680.0f), SetupWindowPixels(540.0f),
+                                  m_d3d11->DCompDevice() != nullptr, true);
+    } else {
+        m_window->CenterDashboardOnPrimary();
+        m_showRecoveredDashboard = true;
+    }
+    m_applyingWindowFrame = false;
+    SaveSecondMonitorWindowBounds(true);
+    m_rmlUi->RequestRender();
+}
+
+void Overlay::SaveSecondMonitorWindowBounds(bool force) {
+    if (!m_hwnd || m_applyingWindowFrame || m_restoreDashboardPending || m_setupWindow || IsIconic(m_hwnd) || IsZoomed(m_hwnd)) return;
+    if (!force && GetForegroundWindow() != m_hwnd && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) return;
 
     const ConfigData& config = m_frameConfig;
     if (!config.second_monitor_mode) return;
@@ -623,15 +670,14 @@ void Overlay::HandleDpiChanged(UINT dpi, const RECT* suggestedRect) {
     if (m_window) m_window->SetDpiScale(m_dpiScale);
 
     // The suggested size preserves logical dimensions, not full monitor coverage.
-    if (m_setupWindow) {
+    if (m_setupWindow && !m_applyingWindowFrame) {
         UpdateWindowStyle();
-    } else if (m_frameConfig.second_monitor_mode && !m_applyingWindowFrame && suggestedRect) {
-        int width = suggestedRect->right - suggestedRect->left;
-        int height = suggestedRect->bottom - suggestedRect->top;
-        ClampSecondMonitorSize(width, height, m_dpiScale);
-        SetWindowPos(m_hwnd, nullptr, suggestedRect->left, suggestedRect->top, width, height,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-        if (!m_inSizeMove) SaveSecondMonitorWindowBounds();
+    } else if (m_frameConfig.second_monitor_mode && !m_applyingWindowFrame && suggestedRect &&
+               !IsIconic(m_hwnd) && !IsZoomed(m_hwnd)) {
+        m_applyingWindowFrame = true;
+        if (!m_window->PositionDashboardBounds(*suggestedRect)) m_window->CenterDashboardOnPrimary();
+        m_applyingWindowFrame = false;
+        if (!m_inSizeMove) SaveSecondMonitorWindowBounds(true);
     }
     // WM_SIZE may still be in flight. Reflow once with the final dimensions.
     m_dpiPending = true;
@@ -640,7 +686,7 @@ void Overlay::HandleDpiChanged(UINT dpi, const RECT* suggestedRect) {
 void Overlay::ResizeSwapChain(int width, int height) {
     if (!m_d3d11) return;
     const HRESULT hr = m_d3d11->ResizeBuffers(width, height);
-    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG) {
+    if (D3D11Device::NeedsRecovery(hr, m_d3d11->RenderTargetView() != nullptr)) {
         HandleDeviceLost("ResizeBuffers", hr);
         return;
     }
@@ -671,6 +717,8 @@ bool Overlay::RecreateD3DDevice() {
         std::cout << "[RmlUi] Failed to reinitialize UI after D3D device recreation.\n";
         return false;
     }
+    m_rmlUi->RecheckInterruptedSetup();
+    m_rmlUi->RequestRender();
     return true;
 }
 
@@ -682,6 +730,8 @@ void Overlay::HandleDeviceLost(const char* reason, HRESULT hr) {
         errorName = "DXGI_ERROR_DEVICE_RESET";
     else if (hr == DXGI_ERROR_DEVICE_HUNG)
         errorName = "DXGI_ERROR_DEVICE_HUNG";
+    else if (hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR)
+        errorName = "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
 
     std::cout << "[D3D11] Device lost (" << errorName << ") during " << reason
               << ": 0x" << std::hex << hr << std::dec << ". Recreating device.\n";
@@ -700,7 +750,6 @@ bool Overlay::RetryLostDevice() {
     if (RecreateD3DDevice()) {
         std::cout << "[D3D11] Device recovered after " << GetTickCount64() - m_deviceLostAt << " ms.\n";
         m_deviceLostAt = 0;
-        m_rmlUi->RequestRender();
         return true;
     }
     m_rmlUi.reset();

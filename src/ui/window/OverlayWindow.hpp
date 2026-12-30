@@ -19,8 +19,10 @@ class OverlayWindow {
     void UpdateStyle(bool secondMonitorMode, bool showMenu, bool compositionEnabled);
     void FollowGameWindow(HWND game, bool force = false);
     void PositionDashboard(const ConfigData& config, bool resetPlacement);
+    bool PositionDashboardBounds(const RECT& desired);
+    void CenterDashboardOnPrimary();
     // Compact, centered, rounded app window used while first-run setup is open.
-    void ApplySetupFrame(int width, int height, bool compositionEnabled);
+    void ApplySetupFrame(int width, int height, bool compositionEnabled, bool onPrimary = false);
     void SetDpiScale(float dpiScale) {
         m_dpiScale = dpiScale;
     }

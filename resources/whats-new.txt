@@ -4,5 +4,6 @@ new: Replay upload check | Queued replays wait for your OK in Settings > Replays
 fix: Matches stuck as pending | If you leave a ranked match early, OmniStats keeps checking for the result for up to ten minutes, even after you close Rocket League.
 fix: F5 in other apps | OmniStats no longer takes over F5 outside Rocket League, so you can refresh your browser again.
 fix: Settings that didn't save | Settings now tells you when a change didn't save and how to try again.
+more: Window | Click the tray icon and choose Move dashboard to main screen if you lose your second monitor dashboard.
 more: Replays | Match details now tell you when boost pads weren't measured.
 more: Streaming | Settings > Streaming now suggests a size for your OBS browser source.

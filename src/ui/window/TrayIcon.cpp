@@ -45,6 +45,7 @@ HICON LoadAppIcon(int width, int height) {
 #define ID_TRAY_HISTORY 1004
 #define ID_TRAY_ACCOUNTS 1005
 #define ID_TRAY_SETTINGS 1006
+#define ID_TRAY_RECOVER_DASHBOARD 1007
 #define WM_TRAY_NOTIFY (WM_APP + 4)
 struct TrayIcon::WorkerState {
     explicit WorkerState(HWND mainHwnd) : m_mainHwnd(mainHwnd) {}
@@ -271,6 +272,8 @@ void TrayIcon::WorkerState::ThreadFunc() {
                 std::wstring menuText = conf.second_monitor_mode ? L"Second Monitor Dashboard: On" : L"Second Monitor Dashboard: Off";
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_SETTINGS, L"Settings");
                 AppendMenuW(hMenu, modeFlags, ID_TRAY_TOGGLE_MODE, menuText.c_str());
+                if (conf.second_monitor_mode)
+                    AppendMenuW(hMenu, MF_STRING, ID_TRAY_RECOVER_DASHBOARD, L"Move dashboard to main screen");
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_INSIGHTS, L"Insights");
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_HISTORY, L"History");
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_ACCOUNTS, L"Accounts");
@@ -297,6 +300,9 @@ void TrayIcon::WorkerState::ThreadFunc() {
                     break;
                 case ID_TRAY_TOGGLE_MODE:
                     self->PostToMainWindow(WM_TOGGLE_MODE);
+                    break;
+                case ID_TRAY_RECOVER_DASHBOARD:
+                    self->PostToMainWindow(WM_RECOVER_DASHBOARD);
                     break;
                 case ID_TRAY_INSIGHTS:
                     self->PostToMainWindow(WM_OPEN_INSIGHTS);

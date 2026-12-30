@@ -21,6 +21,13 @@ class D3D11Device {
     [[nodiscard]] bool CreateRenderTarget();
     void CleanupRenderTarget();
     HRESULT ResizeBuffers(int width, int height);
+    static bool IsDeviceLost(HRESULT result) {
+        return result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET ||
+               result == DXGI_ERROR_DEVICE_HUNG || result == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+    }
+    static bool NeedsRecovery(HRESULT result, bool hasTarget) {
+        return !hasTarget || IsDeviceLost(result);
+    }
 
     ID3D11Device* Device() const {
         return m_device.Get();

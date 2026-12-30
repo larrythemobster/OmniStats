@@ -55,7 +55,8 @@ class Overlay {
     bool UsesDesktopWindow() const noexcept {
         return m_frameConfig.second_monitor_mode || m_setupWindow;
     }
-    void SaveSecondMonitorWindowBounds();
+    void SaveSecondMonitorWindowBounds(bool force = false);
+    void RecoverDashboard();
     void HandleDpiChanged(UINT dpi, const RECT* suggestedRect);
     bool RecreateD3DDevice();
     void HandleDeviceLost(const char* reason, HRESULT hr);
@@ -85,6 +86,9 @@ class Overlay {
     bool m_inSizeMove = false;
     bool m_applyingWindowFrame = false;
     bool m_openSettingsRequested = false;
+    bool m_recoverDashboardRequested = false;
+    bool m_restoreDashboardPending = false;
+    bool m_showRecoveredDashboard = false;
     bool m_dpiPending = false;
     // Tick count when the graphics device was lost, or 0 while it works.
     ULONGLONG m_deviceLostAt = 0;
