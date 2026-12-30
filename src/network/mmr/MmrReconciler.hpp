@@ -137,6 +137,12 @@ class MmrReconciler {
                                              int sessionInitialMmr);
 
     template <typename Visit>
+    void ForEachPendingPlaylist(Visit&& visit) const {
+        for (const auto& [key, guids] : m_pendingPostMatchesByPlaylist)
+            visit(m_postMatchRecordsByGuid.at(guids.front()), guids);
+    }
+
+    template <typename Visit>
     void ForEachResolvablePendingOutcome(Visit&& visit) const {
         for (const auto& [key, guids] : m_pendingPostMatchesByPlaylist) {
             const RankCounterScope* origin = nullptr;

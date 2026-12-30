@@ -30,6 +30,8 @@ namespace {
 
     constexpr int kMinRankedStep = 9;
     constexpr int kMaxRankedStep = 11;
+    // Two typical changes can round to 17. An observed 12 alone isn't evidence of two games.
+    constexpr int kCombinedRankedStep = 2 * kMinRankedStep - 1;
 
     constexpr bool UseRankedSteps(std::string_view playlist, int count) {
         return (count < 0 || count >= kEarlySeasonGames) && PlaylistMetadata::IsRankedMode(playlist);
@@ -535,16 +537,31 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     auto& pendingGuids = pendingIt->second;
     auto carried = m_trackerPublicationBaselineByPlaylist.find(pendingKey);
     const auto known = [](const PendingPostMatchRecord& record) { return record.HasCounterOrigin(); };
+    const bool tracked = req.reason == MMRRequestReason::TrackedAccount;
+    size_t freshnessCount = pendingGuids.size();
+    if (tracked) {
+        // Account refreshes supplement the post-match queue. Never skip an unanchored prefix or reset it.
+        const auto& first = m_postMatchRecordsByGuid.at(pendingGuids.front());
+        if (!known(first) || first.counterScope != replyScope || fetchedMatches <= first.preMatchMatchesPlayed ||
+            receivedAtMs <= PreReceipt(first)) return result;
+        // A saved sample can predate the opening of a later game outside its count.
+        freshnessCount = static_cast<size_t>(fetchedMatches - first.preMatchMatchesPlayed);
+        if (freshnessCount > pendingGuids.size()) return result;
+    }
     // Recursive gap splits replay stored boundaries, not new provider observations.
+    int64_t* trackedObservation = nullptr;
     if (splitGaps && replyScope.source == "ServerA") {
         auto& latest = m_latestServerObservations.try_emplace(stream, 0).first->second;
         if (receivedAtMs <= latest) return result;
-        for (const auto& guid : pendingGuids) {
-            const auto& record = m_postMatchRecordsByGuid.at(guid);
+        for (size_t i = 0; i < freshnessCount; ++i) {
+            const auto& record = m_postMatchRecordsByGuid.at(pendingGuids[i]);
             if (known(record) && record.counterScope == replyScope && receivedAtMs <= PreReceipt(record))
                 return result;
         }
-        latest = receivedAtMs;
+        if (tracked)
+            trackedObservation = &latest;
+        else
+            latest = receivedAtMs;
     }
     const auto closePrefix = [&](size_t size) {
         for (size_t i = 0; i < size; ++i) {
@@ -617,7 +634,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     const int ratingBaseline = usesCarried                                  ? carried->second.mmr
                                : oldestRecord.preMatchMmrIsPlaylistSpecific ? oldestRecord.preMatchMmr
                                                                             : 0;
-    if (oldestRecord.levelCount != fetchedMatches || fetchedMmr != ratingBaseline)
+    if (!tracked && (oldestRecord.levelCount != fetchedMatches || fetchedMmr != ratingBaseline))
         oldestRecord.levelCount = -1;
     if (publicationBaseline < 0 || fetchedMatches == publicationBaseline) return result;
     size_t eligible = 0;
@@ -636,6 +653,24 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     }
     const auto advanced = static_cast<int64_t>(fetchedMatches) - publicationBaseline;
     const int maxStep = publicationBaseline < kEarlySeasonGames ? kEarlySeasonMaxStep : kMaxStep;
+    if (tracked) {
+        if (advanced <= 0 || advanced > static_cast<int64_t>(eligible) || (advanced > 1 && ratingBaseline <= 0))
+            return result;
+        if (eligible < pendingGuids.size() && m_postMatchRecordsByGuid.at(pendingGuids[eligible]).endedAtUnixMs <= receivedAtMs)
+            return result;
+        int64_t endedAt = 0;
+        for (size_t i = 0; i < static_cast<size_t>(advanced); ++i) {
+            const auto& record = m_postMatchRecordsByGuid.at(pendingGuids[i]);
+            if (!record.resultKnown || record.endedAtUnixMs <= endedAt || record.endedAtUnixMs >= receivedAtMs ||
+                (record.counterScope && record.counterScope != replyScope)) return result;
+            endedAt = record.endedAtUnixMs;
+        }
+        if (static_cast<size_t>(advanced) < pendingGuids.size()) {
+            const auto& next = m_postMatchRecordsByGuid.at(pendingGuids[static_cast<size_t>(advanced)]);
+            if (known(next) && next.counterScope == replyScope && next.preMatchMatchesPlayed == fetchedMatches &&
+                next.preMatchMmrIsPlaylistSpecific && next.preMatchMmr != fetchedMmr) return result;
+        }
+    }
     const auto collect = [&](size_t size) {
         std::vector<PendingPostMatchRecord*> records;
         records.reserve(size);
@@ -700,7 +735,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         const int change = fetchedMmr - ratingBaseline;
         if (change && (change > 0) != targetRecord.won) return result;
         // The rating can already include another finished game while the count still lags.
-        if (eligible > 1 && std::abs(change) > kMaxRankedStep) {
+        if (eligible > 1 && std::abs(change) >= kCombinedRankedStep) {
             const auto& next = m_postMatchRecordsByGuid.at(pendingGuids[1]);
             if (next.resultKnown && next.won == targetRecord.won) return result;
         }
@@ -717,8 +752,11 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             oldestRecord.levelSinceMs = receivedAtMs;
         }
         const auto wins = std::ranges::count_if(covered, [](const auto* record) { return ExpectedWin(*record); });
-        if (wins == 0 || wins == static_cast<std::ptrdiff_t>(coveredCount) ||
-            receivedAtMs - oldestRecord.levelSinceMs < (std::max)(kLevelRatingSettleMs, minLevelSettleMs)) return result;
+        if (wins == 0 || wins == static_cast<std::ptrdiff_t>(coveredCount)) return result;
+        if (receivedAtMs - oldestRecord.levelSinceMs < (std::max)(kLevelRatingSettleMs, minLevelSettleMs)) {
+            if (trackedObservation) *trackedObservation = receivedAtMs;
+            return result;
+        }
     }
 
     // Observed rating after each covered match, or 0. A later match's opening rating settles the ones before it.
@@ -738,7 +776,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             UseRankedSteps(req.playlist, boundaryCount - 1)) {
             const int change = next.preMatchMmr - spanMmr;
             if ((change > 0) != record.won ||
-                (std::abs(change) > kMaxRankedStep && next.resultKnown && next.won == record.won)) continue;
+                (std::abs(change) >= kCombinedRankedStep && next.resultKnown && next.won == record.won)) continue;
         }
         checkpoints[index] = next.preMatchMmr;
         spanMmr = next.preMatchMmr;
@@ -754,6 +792,21 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             start = index + 1;
         }
     };
+
+    if (tracked) {
+        // Check each measured interval, not just the total. An intermediate reading can expose a stale endpoint.
+        bool consistent = true;
+        forEachSpan([&](size_t start, size_t size, int openingMmr, int closingMmr) {
+            if (openingMmr <= 0) return;
+            const auto games = std::span(covered).subspan(start, size);
+            const auto wins = std::ranges::count_if(games, [](const auto* record) { return record->won; });
+            const auto losses = static_cast<int64_t>(size) - wins;
+            const auto change = closingMmr - openingMmr;
+            consistent &= change >= wins - losses * maxStep && change <= wins * maxStep - losses;
+        });
+        if (!consistent) return result;
+        if (trackedObservation) *trackedObservation = receivedAtMs;
+    }
 
     if (std::ranges::any_of(covered, [](const auto* record) { return !record->resultKnown; })) {
         if (!resolveDestroyedMatches) return result;
