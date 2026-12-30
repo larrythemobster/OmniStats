@@ -275,12 +275,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
     } else if (action == "history-more") {
         TriggerHistoryQuery(true);
     } else if (action == "history-copy") {
-        const std::string text = m_history.model.FormatScoreboardText();
-        if (!text.empty()) {
-            m_systemInterface.SetClipboardText(text);
-            m_controlMotion.Confirm(target);
-            ShowToast("Copied match summary to clipboard.");
-        }
+        CopyText(m_history.model.FormatScoreboardText(), "Copied match summary to clipboard.", target);
     } else if (action == "history-connection-settings") {
         HideHistory();
         FinishBindCapture();
@@ -323,15 +318,12 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();
         if (detailOpt) {
-            const std::string url = OmniStats::MatchCard::BuildMatchCardUrl(*detailOpt);
+            const std::string url = OmniStats::MatchCard::BuildMatchCardUrl(*detailOpt, m_history.model.HideMatchNames());
             if (url.empty()) {
                 ShowToast("This match has no recorded score. Use Copy summary instead.", Toast::Error);
                 return true;
             }
-            m_systemInterface.SetClipboardText(url);
-            ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            ShowToast("Opened the match card in your browser. Link copied.");
-            if (m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MatchCardShared);
+            if (ShareLink(url) && m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MatchCardShared);
         } else {
             ShowToast("Match details not loaded.", Toast::Error);
         }

@@ -458,10 +458,11 @@ void RmlUiController::OpenProPricing() {
         m_proPricingAway = false;
         m_proPricingUntil = SteadyNowMs() + 30 * 60 * 1000;
     }
-    const auto result = ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(result) <= 32) {
-        m_systemInterface.SetClipboardText(url);
-        ShowToast("Couldn't open the browser. The Pro page link is on your clipboard.", Toast::Error);
+    if (!m_systemInterface.OpenBrowser(url)) {
+        if (m_systemInterface.TrySetClipboardText(url))
+            ShowToast("Couldn't open the browser. Pro page link copied.", Toast::Error);
+        else
+            ShowToast("Couldn't open the browser or copy the Pro page link. Try again.", Toast::Error);
     }
 }
 
@@ -626,44 +627,55 @@ std::shared_ptr<const SeasonSummary> RmlUiController::SelectedWrappedSeason() {
 }
 
 void RmlUiController::CopySeasonCard() {
-    const std::string account = EffectivePrimaryId();
+    const auto& account = EffectivePrimaryId();
     auto season = account.empty() ? nullptr : SelectedWrappedSeason();
     if (!season) return;
     const auto embedded = RmlUiDetail::EmbeddedResource("FONT_DISPLAY_REGULAR");
     auto fontFile = embedded.empty() ? RmlUiDetail::ReadFontFile("RussoOne-Regular.ttf") : std::vector<Rml::byte>{};
-    StartBackgroundTask("Preparing season card...", [this, db = m_dbManager, account, season = std::move(season), embedded, imperial = m_config.imperial_units, fontFile = std::move(fontFile)](std::stop_token) -> std::function<void()> {
+    StartBackgroundTask("Preparing season card...", [this, db = m_dbManager, account, season = std::move(season), embedded, imperial = m_config.imperial_units, fontFile = std::move(fontFile), hideNames = m_insights.model.HideSeasonNames()](std::stop_token) mutable -> std::function<void()> {
         const auto font = embedded.empty() ? std::span<const unsigned char>(fontFile) : std::span<const unsigned char>(embedded.data(), embedded.size());
         auto image = std::make_shared<RmlCapture::Image>();
         std::string error = "This season has no games.";
         const auto payload = db->GetSeasonWrappedPayload(account, *season);
-        const bool rendered = payload && WrappedCardImage::Render(*payload, font, imperial, *image, error);
-        return [this, rendered, image, error = std::move(error)]() mutable {
+        const bool rendered = payload && WrappedCardImage::Render(*payload, font, imperial, *image, error, hideNames);
+        return [this, rendered, image = std::move(image), hideNames, account = std::move(account), error = std::move(error)]() mutable {
+            if (account != EffectivePrimaryId()) {
+                ShowToast("Account changed. Copy the card again.", Toast::Info);
+                return;
+            }
+            if (!hideNames && m_insights.model.HideSeasonNames()) {
+                ShowToast("Names are now hidden. Copy the card again.", Toast::Info);
+                return;
+            }
             if (rendered && RmlCapture::CopyToClipboard(m_systemInterface.Window(), *image, error))
                 ShowToast("Copied the season card to the clipboard.");
             else
-                ShowToast("Couldn't copy the season card: " + error, Toast::Error);
+                ShowToast("Couldn't copy the season card: " + error + " Try again.", Toast::Error);
         };
     });
 }
 
 void RmlUiController::ShareSeasonWrapped() {
-    const std::string account = EffectivePrimaryId();
+    const auto& account = EffectivePrimaryId();
     auto season = account.empty() ? nullptr : SelectedWrappedSeason();
     if (!season) return;
-    StartBackgroundTask("Preparing Season Wrapped...", [this, db = m_dbManager, account, season = std::move(season)](std::stop_token) -> std::function<void()> {
+    StartBackgroundTask("Preparing Season Wrapped...", [this, db = m_dbManager, account, season = std::move(season), hideNames = m_insights.model.HideSeasonNames()](std::stop_token) mutable -> std::function<void()> {
         const auto payload = db->GetSeasonWrappedPayload(account, *season);
-        auto url = payload ? OmniStats::SeasonWrapped::BuildUrl(*payload) : std::string{};
-        return [this, url = std::move(url)] {
+        auto url = payload ? OmniStats::SeasonWrapped::BuildUrl(*payload, hideNames) : std::string{};
+        return [this, hideNames, account = std::move(account), url = std::move(url)] {
+            if (account != EffectivePrimaryId()) {
+                ShowToast("Account changed. Share the season again.", Toast::Info);
+                return;
+            }
+            if (!hideNames && m_insights.model.HideSeasonNames()) {
+                ShowToast("Names are now hidden. Share the season again.", Toast::Info);
+                return;
+            }
             if (url.empty()) {
                 ShowToast("Couldn't create a Season Wrapped link.", Toast::Error);
                 return;
             }
-            m_systemInterface.SetClipboardText(url);
-            const auto result = ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            if (reinterpret_cast<INT_PTR>(result) > 32)
-                ShowToast("Opened Season Wrapped. Link copied.");
-            else
-                ShowToast("Couldn't open the browser. Check your clipboard for the link.", Toast::Error);
+            ShareLink(url);
         };
     });
 }

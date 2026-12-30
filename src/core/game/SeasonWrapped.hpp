@@ -32,6 +32,11 @@ namespace OmniStats::SeasonWrapped {
         int games = 0;
     };
 
+    struct ShareNames {
+        std::string_view player = "Player";
+        std::string_view teammate = "Teammate";
+    };
+
     struct Payload {
         int season = 0;
         std::string name;
@@ -46,6 +51,8 @@ namespace OmniStats::SeasonWrapped {
         int saves = 0;
         std::optional<double> fastestGoal;
         Style style = Style::AllRounder;
+
+        ShareNames NamesForShare(bool hideNames) const;
     };
 
     class StyleSamples {
@@ -83,6 +90,6 @@ namespace OmniStats::SeasonWrapped {
     };
 
     inline constexpr std::string_view kWrappedUrl = "https://omnistats.org/wrapped/1.";
-    std::string BuildUrl(const Payload& stats);
+    std::string BuildUrl(const Payload& stats, bool hideNames = true);
 
 } // namespace OmniStats::SeasonWrapped

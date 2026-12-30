@@ -247,13 +247,13 @@ namespace RmlCapture {
             error = "Another app is using the clipboard.";
             return false;
         }
-        EmptyClipboard();
         const UINT pngFormat = RegisterClipboardFormatW(L"PNG");
-        const bool ok = SetClipboardMemory(pngFormat, GlobalCopy(nullptr, 0, png.data(), png.size())) &&
-                        SetClipboardMemory(CF_DIBV5, GlobalCopy(&header, sizeof(header), bottomUp.data(), bottomUp.size()));
-        CloseClipboard();
-        if (!ok) error = "Could not put the image on the clipboard.";
-        return ok;
+        const bool accepted = pngFormat && EmptyClipboard() &&
+                              SetClipboardMemory(pngFormat, GlobalCopy(nullptr, 0, png.data(), png.size())) &&
+                              SetClipboardMemory(CF_DIBV5, GlobalCopy(&header, sizeof(header), bottomUp.data(), bottomUp.size()));
+        const bool closed = CloseClipboard() != FALSE;
+        if (!accepted || !closed) error = "Could not put the image on the clipboard.";
+        return accepted && closed;
     }
 
     std::wstring NewPicturePath(const wchar_t* prefix) {

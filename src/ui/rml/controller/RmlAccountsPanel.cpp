@@ -216,11 +216,7 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
         }
         return true;
     } else if (action == "accounts-detail-copy-id") {
-        if (!m_accounts.model.DetailCanonicalId().empty()) {
-            m_systemInterface.SetClipboardText(m_accounts.model.DetailCanonicalId());
-            m_controlMotion.Confirm(target);
-            ShowToast("Copied account ID to clipboard.");
-        }
+        CopyText(m_accounts.model.DetailCanonicalId(), "Copied account ID to clipboard.", target);
         return true;
     } else if (action == "accounts-detail-start-remove") {
         m_accounts.model.StartRemoveConfirm();

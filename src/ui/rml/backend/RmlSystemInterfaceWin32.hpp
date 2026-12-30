@@ -2,6 +2,7 @@
 
 #include <RmlUi/Core/SystemInterface.h>
 #include <windows.h>
+#include <shellapi.h>
 
 class RmlSystemInterfaceWin32 final : public Rml::SystemInterface {
   public:
@@ -22,10 +23,20 @@ class RmlSystemInterfaceWin32 final : public Rml::SystemInterface {
     void BeginCursorUpdate();
     void EndCursorUpdate();
     void SetClipboardText(const Rml::String& text) override;
+    [[nodiscard]] bool TrySetClipboardText(const Rml::String& text);
+    [[nodiscard]] bool OpenBrowser(const Rml::String& url);
     void GetClipboardText(Rml::String& text) override;
     void ActivateKeyboard(Rml::Vector2f caretPosition, float lineHeight) override;
 
   private:
+    friend class RmlUiControllerStateTest;
+    struct ShareApi {
+        decltype(&::OpenClipboard) open = ::OpenClipboard;
+        decltype(&::EmptyClipboard) empty = ::EmptyClipboard;
+        decltype(&::SetClipboardData) set = ::SetClipboardData;
+        decltype(&::CloseClipboard) close = ::CloseClipboard;
+        decltype(&::ShellExecuteA) launch = ::ShellExecuteA;
+    } m_share;
     HWND m_window = nullptr;
     HCURSOR m_mouseCursor = nullptr;
     bool m_cursorLocked = false;

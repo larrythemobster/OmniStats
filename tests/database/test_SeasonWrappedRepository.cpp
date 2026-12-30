@@ -59,7 +59,7 @@ namespace {
         const auto& prior = seasons.back();
         const auto payload = SeasonRepository::GetWrappedPayload(conn, kAccount, prior);
         ASSERT_TRUE(payload);
-        const auto url = OmniStats::SeasonWrapped::BuildUrl(*payload);
+        const auto url = OmniStats::SeasonWrapped::BuildUrl(*payload, /*hideNames=*/false);
         ASSERT_TRUE(url.starts_with(OmniStats::SeasonWrapped::kWrappedUrl));
         const auto json = nlohmann::json::parse(OmniStats::MatchCard::Base64UrlDecode(
             std::string_view(url).substr(OmniStats::SeasonWrapped::kWrappedUrl.size())));

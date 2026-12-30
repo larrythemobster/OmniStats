@@ -294,8 +294,11 @@ class HistoryView {
         return m_detailSource;
     }
 
+    bool HideMatchNames() const {
+        return m_hideMatchNames;
+    }
     std::string FormatScoreboardText() const;
-    static std::string BuildScoreboardSummary(const MatchDetail& detail);
+    static std::string BuildScoreboardSummary(const MatchDetail& detail, bool hideNames = true);
     // Identity keys (PlayerNotes::Identity::Key) that have a stored note.
     void SetNotedPlayers(const std::unordered_set<std::string>& keys, bool loaded);
 
@@ -354,6 +357,7 @@ class HistoryView {
     Rml::String m_chosenResult;
     Rml::String m_detailScore;
     bool m_detailHasScore = false;
+    bool m_hideMatchNames = true;
     int m_detailPosition = 0;
     Rml::String m_previousMatchId;
     Rml::String m_nextMatchId;

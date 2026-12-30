@@ -25,6 +25,10 @@
                 <button class="ghost compact" data-if="tab == 'trends' && pro_weekly_trends" data-action="trend-breakdowns" data-event-click="pro_weekly_trends = false">Match breakdowns</button>
                 <button class="ghost compact" data-if="tab == 'trends' && !pro_weekly_trends && pro_mode != 'hidden'" data-action="pro-open-trends">{{pro_mode == 'preview' ? 'Preview weekly trends' : 'Weekly and season trends'}} <span class="pro-badge">PRO</span></button>
                 <button class="ghost compact" data-if="tab == 'recap' && recap_is_live && recap_has_games" data-action="session-reset" title="Save this session and start a new one">Reset session</button>
+                <div class="row" data-if="tab == 'recap' && recap_has_games && review_available">
+                    <label for="hide-recap-names">Hide names</label>
+                    <div class="toggle-switch"><input id="hide-recap-names" type="checkbox" class="checkbox" data-checked="hide_recap_names" /><span class="toggle-thumb"></span></div>
+                </div>
                 <button class="ghost compact" data-if="tab == 'recap' && recap_has_games" data-action="recap-export" title="Save to Pictures\OmniStats">Save as PNG</button>
                 <button class="ghost compact" data-action="insights-close">Close</button>
             </div>
@@ -115,7 +119,7 @@
                                     <button class="ghost review-step" data-action="recap-game-prev" data-attrif-disabled="!review_prev" title="Previous game (Left)">&#x2039;</button>
                                     <button class="ghost review-step" data-action="recap-game-next" data-attrif-disabled="!review_next" title="Next game (Right)">&#x203A;</button>
                                 </div>
-                                <div class="review-location">{{review_game.description}}</div>
+                                <div class="review-location">{{review_game.description}}{{hide_recap_names ? '' : review_game.teammates}}</div>
                                 <div class="review-rating row">
                                     <img class="review-rank-icon" data-if="review_game.icon != ''" data-attr-src="review_game.icon"/>
                                     <div class="grow">
@@ -124,7 +128,7 @@
                                         <div class="label" data-if="review_game.legacy">Recorded by older versions</div>
                                     </div>
                                 </div>
-                                <div class="review-table-head row"><span class="grow">{{review_game.player}}</span><span class="review-cell">Game</span><span class="review-cell">Session</span></div>
+                                <div class="review-table-head row"><span class="grow">{{hide_recap_names ? 'You' : review_game.player}}</span><span class="review-cell">Game</span><span class="review-cell">Session</span></div>
                                 <div data-for="stat : review_stats" data-attr-class="'review-stat row'">
                                     <span class="label grow">{{stat.label}}</span>
                                     <span class="review-cell value">{{stat.game}}</span>
@@ -385,6 +389,11 @@
                     </div>
 
                     <div class="row gap-sm view-actions wrap">
+                        <div class="row tooltip-host" data-if="wrapped_season > 0">
+                            <label for="hide-season-names">Hide names</label>
+                            <div class="toggle-switch"><input id="hide-season-names" type="checkbox" class="checkbox" data-checked="hide_season_names" /><span class="toggle-thumb"></span></div>
+                            <span class="tooltip-bubble">Hide your name and your teammate's name in the link and image.</span>
+                        </div>
                         <button class="ghost" data-if="wrapped_season > 0" data-action="season-share-wrapped">Share my season</button>
                         <button class="primary" data-if="wrapped_season > 0" data-action="season-export">Copy my season card</button>
                         <button class="ghost" data-if="season_history_filter != ''" data-action="season-history">Open in match history</button>

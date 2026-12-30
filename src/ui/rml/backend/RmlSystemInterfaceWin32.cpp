@@ -3,17 +3,10 @@
 #include <imm.h>
 #include <algorithm>
 #include <cstring>
+#include <climits>
 #include <string>
 
 namespace {
-    std::wstring ToWide(const std::string& utf8) {
-        if (utf8.empty()) return {};
-        const int count = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-        std::wstring result(static_cast<size_t>(count), L'\0');
-        if (count > 0) MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), result.data(), count);
-        return result;
-    }
-
     std::string ToUtf8(const wchar_t* text) {
         if (!text || !*text) return {};
         const int chars = static_cast<int>(wcslen(text));
@@ -128,22 +121,34 @@ void RmlSystemInterfaceWin32::UnlockCursor() {
 }
 
 void RmlSystemInterfaceWin32::SetClipboardText(const Rml::String& text) {
-    if (!OpenClipboard(m_window)) return;
-    EmptyClipboard();
-    const std::wstring wide = ToWide(text);
-    const SIZE_T bytes = (wide.size() + 1) * sizeof(wchar_t);
-    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (memory) {
-        void* data = GlobalLock(memory);
-        if (data) {
-            std::memcpy(data, wide.c_str(), bytes);
-            GlobalUnlock(memory);
-            if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
-        } else {
-            GlobalFree(memory);
-        }
+    // RmlUi's edit control callback has no return value.
+    (void)TrySetClipboardText(text);
+}
+
+bool RmlSystemInterfaceWin32::TrySetClipboardText(const Rml::String& text) {
+    if (!m_window || text.size() >= INT_MAX || text.find('\0') != Rml::String::npos) return false;
+    const int bytes = static_cast<int>(text.size()) + 1;
+    const int chars = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), bytes, nullptr, 0);
+    if (!chars) return false;
+    // Prepare the full text before replacing the user's clipboard.
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(chars) * sizeof(wchar_t));
+    if (!memory) return false;
+    auto* dest = static_cast<wchar_t*>(GlobalLock(memory));
+    const bool ready = dest && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), bytes, dest, chars) == chars;
+    if (dest) GlobalUnlock(memory);
+    if (!ready || !m_share.open(m_window)) {
+        GlobalFree(memory);
+        return false;
     }
-    CloseClipboard();
+    const bool accepted = m_share.empty() && m_share.set(CF_UNICODETEXT, memory);
+    const bool closed = m_share.close() != FALSE;
+    if (!accepted) GlobalFree(memory); // Windows owns the handle after a successful SetClipboardData.
+    return accepted && closed;
+}
+
+bool RmlSystemInterfaceWin32::OpenBrowser(const Rml::String& url) {
+    const auto result = m_share.launch(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
 }
 
 void RmlSystemInterfaceWin32::GetClipboardText(Rml::String& text) {

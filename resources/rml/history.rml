@@ -186,8 +186,12 @@
                             </div>
                             <div class="row wrap gap-sm" data-if="detail_result != '' && (detail_tab != 'review' || !review_preview)">
                                 <button class="ghost compact" data-if="detail_ballchasing_url != ''" data-action="open-ballchasing-url" data-attr-data-url="detail_ballchasing_url">Open on ballchasing</button>
-                                <button class="ghost compact tooltip-host" data-action="history-copy">Copy summary<span class="tooltip-bubble align-right">Includes player names and stats</span></button>
-                                <button class="ghost compact tooltip-host" data-if="detail_has_score && !detail_pending" data-action="history-share-card">Share card<span class="tooltip-bubble align-right">Open in your browser and copy the link</span></button>
+                                <div class="row">
+                                    <label for="hide-match-names">Hide names</label>
+                                    <div class="toggle-switch"><input id="hide-match-names" type="checkbox" class="checkbox" data-checked="hide_match_names" /><span class="toggle-thumb"></span></div>
+                                </div>
+                                <button class="ghost compact tooltip-host" data-action="history-copy">Copy summary<span class="tooltip-bubble align-right">{{hide_match_names ? 'Copy stats without player names' : 'Include all player names and stats'}}</span></button>
+                                <button class="ghost compact tooltip-host" data-if="detail_has_score && !detail_pending" data-action="history-share-card">Share card<span class="tooltip-bubble align-right">{{hide_match_names ? 'Open and copy a link without your name' : 'Open and copy a link with your name'}}</span></button>
                                 <button class="ghost compact" data-if="!detail_confirm_delete" data-action="history-delete-match">Delete match</button>
                             </div>
                             <div class="row gap-sm history-delete-confirm" data-if="detail_result != '' && detail_confirm_delete">

@@ -239,15 +239,15 @@ namespace {
         bool m_ok = true;
     };
 
-    void DrawCard(Painter& paint, const Wrapped::Payload& data, bool imperial) {
+    void DrawCard(Painter& paint, const Wrapped::Payload& data, bool imperial, bool hideNames) {
         const auto& persona = kPersonas[static_cast<size_t>(data.style)];
         const UINT32 muted = persona.muted;
         paint.Fill(D2D1::RectF(0, 0, WrappedCardImage::kWidth, WrappedCardImage::kHeight), persona.bg);
 
         paint.Text(L"Season " + std::to_wstring(data.season) + L" Wrapped", Face::Display, 30, persona.ring, kLeft, 106);
         paint.Text(L"omnistats.org", Face::Body, 24, muted, kRight, 104, Anchor::End);
-        const bool unnamed = data.name.find_first_not_of(' ') == std::string::npos;
-        const auto player = FitText(unnamed ? L"Player" : Wide(data.name), 34);
+        const auto names = data.NamesForShare(hideNames);
+        const auto player = FitText(Wide(names.player), 34);
         paint.Text(player, Face::Display, paint.FitSize(player, 68, kRight - kLeft), kWhite, kLeft, 200);
 
         paint.Fill(D2D1::RectF(0, kBandTop, WrappedCardImage::kWidth, kBandBottom), persona.band);
@@ -311,7 +311,7 @@ namespace {
         };
         if (data.fastestGoal) {
             const std::string speed = DisplayText::Speed(static_cast<float>(*data.fastestGoal), imperial);
-            stats.emplace_back(std::wstring(speed.begin(), speed.end()), L"Fastest goal");
+            stats.emplace_back(std::wstring(speed.begin(), speed.end()), L"Highest goal speed");
         }
         for (size_t i = 0; i < stats.size(); ++i) {
             const float x = kLeft + static_cast<float>(i % 3) * 312;
@@ -332,11 +332,12 @@ namespace {
         paint.Text(together, Face::Body, 24, muted, kRight, 1262, Anchor::End, DWRITE_FONT_WEIGHT_NORMAL,
                    {{.start = 0, .length = static_cast<UINT32>(mateWins.size()), .color = kWhite, .weight = DWRITE_FONT_WEIGHT_BOLD},
                     {.start = static_cast<UINT32>(mateWins.size() + 9), .length = static_cast<UINT32>(mateGames.size()), .color = kWhite, .weight = DWRITE_FONT_WEIGHT_BOLD}});
-        const auto mateName = FitText(Wide(mate.name), 24);
+        const auto mateName = FitText(Wide(names.teammate), 24);
         paint.Text(mateName, Face::Display, paint.FitSize(mateName, 40, kRight - kLeft), persona.ring, kLeft, 1306);
     }
 
-    bool DrawToImage(const Wrapped::Payload& data, std::span<const unsigned char> font, bool imperial, RmlCapture::Image& image, std::string& error) {
+    bool DrawToImage(const Wrapped::Payload& data, std::span<const unsigned char> font, bool imperial, RmlCapture::Image& image,
+                     std::string& error, bool hideNames) {
         ComPtr<IWICImagingFactory> wic;
         ComPtr<IWICBitmap> bitmap;
         ComPtr<ID2D1Factory> d2d;
@@ -372,7 +373,7 @@ namespace {
                 target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 target->BeginDraw();
                 Painter paint(d2d.Get(), target.Get(), dwrite.Get(), display.Get());
-                DrawCard(paint, data, imperial);
+                DrawCard(paint, data, imperial, hideNames);
                 drawn = SUCCEEDED(target->EndDraw()) && paint.Ok();
                 if (!drawn) error = "Could not draw the card.";
             }
@@ -402,7 +403,8 @@ namespace {
 }
 
 namespace WrappedCardImage {
-    bool Render(const Wrapped::Payload& payload, std::span<const unsigned char> displayFont, bool imperial, RmlCapture::Image& image, std::string& error) {
+    bool Render(const Wrapped::Payload& payload, std::span<const unsigned char> displayFont, bool imperial, RmlCapture::Image& image,
+                std::string& error, bool hideNames) {
         if (payload.matches <= 0) {
             error = "This season has no games.";
             return false;
@@ -412,7 +414,7 @@ namespace WrappedCardImage {
             return false;
         }
         const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        const bool ok = DrawToImage(payload, displayFont, imperial, image, error);
+        const bool ok = DrawToImage(payload, displayFont, imperial, image, error, hideNames);
         if (init == S_OK || init == S_FALSE) CoUninitialize();
         return ok;
     }

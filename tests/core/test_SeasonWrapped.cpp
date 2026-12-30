@@ -22,8 +22,8 @@ namespace {
         return text;
     }
 
-    nlohmann::json Decode(const Payload& stats) {
-        const auto url = BuildUrl(stats);
+    nlohmann::json DecodeNamed(const Payload& stats) {
+        const auto url = BuildUrl(stats, /*hideNames=*/false);
         EXPECT_TRUE(url.starts_with(kWrappedUrl));
         if (!url.starts_with(kWrappedUrl)) return nullptr;
         const auto json = OmniStats::MatchCard::Base64UrlDecode(std::string_view(url).substr(kWrappedUrl.size()));
@@ -31,22 +31,38 @@ namespace {
         return nlohmann::json::parse(json);
     }
 
+    TEST(SeasonWrappedTest, DefaultLinkReplacesBothNamesWithoutChangingPrivateStats) {
+        auto stats = Fixture();
+        stats.teammate->name = "FictionalFriend";
+        const auto url = BuildUrl(stats);
+        ASSERT_TRUE(url.starts_with(kWrappedUrl));
+        const auto decoded = OmniStats::MatchCard::Base64UrlDecode(std::string_view(url).substr(kWrappedUrl.size()));
+        EXPECT_EQ(decoded.find(stats.name), std::string::npos);
+        EXPECT_EQ(decoded.find(stats.teammate->name), std::string::npos);
+        const auto json = nlohmann::json::parse(decoded);
+        EXPECT_EQ(json["n"], "Player");
+        EXPECT_EQ(json["bt"], nlohmann::json({{"n", "Teammate"}, {"w", 48}, {"g", 80}}));
+        const auto named = DecodeNamed(stats);
+        EXPECT_EQ(named["n"], "PlayerName");
+        EXPECT_EQ(named["bt"]["n"], "FictionalFriend");
+    }
+
     TEST(SeasonWrappedTest, EncodesCompactBase64UrlFixture) {
         auto stats = Fixture();
-        const auto url = BuildUrl(stats);
+        const auto url = BuildUrl(stats, /*hideNames=*/false);
         ASSERT_TRUE(url.starts_with(kWrappedUrl));
         const auto data = std::string_view(url).substr(kWrappedUrl.size());
         EXPECT_EQ(data.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"), std::string_view::npos);
         EXPECT_EQ(OmniStats::MatchCard::Base64UrlDecode(data), kFixture);
         stats.name = Rockets(1) + "\"quoted\"";
-        EXPECT_EQ(Decode(stats)["n"], stats.name);
+        EXPECT_EQ(DecodeNamed(stats)["n"], stats.name);
     }
 
     TEST(SeasonWrappedTest, DropsOptionalFieldsInOrderBeforeRemovingPlaylists) {
         auto stats = Fixture();
         stats.name = Rockets(192);
         stats.teammate->name = Rockets(96);
-        auto json = Decode(stats);
+        auto json = DecodeNamed(stats);
         EXPECT_FALSE(json.contains("bt"));
         EXPECT_EQ(json["fg"], 131.4);
         EXPECT_EQ(json["n"], stats.name);
@@ -55,14 +71,14 @@ namespace {
         stats.playlists.clear();
         for (int i = 0; i < 4; ++i)
             stats.playlists.push_back({std::to_string(i) + Rockets(7), 1512, Rockets(7)});
-        json = Decode(stats);
+        json = DecodeNamed(stats);
         EXPECT_FALSE(json.contains("bt"));
         EXPECT_FALSE(json.contains("fg"));
         EXPECT_EQ(json["p"].size(), 4u);
         EXPECT_EQ(json["n"], stats.name);
 
         stats.name = Rockets(192);
-        json = Decode(stats);
+        json = DecodeNamed(stats);
         ASSERT_EQ(json["p"].size(), 3u);
         EXPECT_EQ(json["p"].back()["pl"], stats.playlists[2].name);
         EXPECT_EQ(json["n"], stats.name);
@@ -72,7 +88,7 @@ namespace {
         auto stats = Fixture();
         stats.name = Rockets(192);
         stats.playlists = {{Rockets(48), 1512, Rockets(48)}};
-        const auto json = Decode(stats);
+        const auto json = DecodeNamed(stats);
         EXPECT_EQ(json["n"], Rockets(24));
         EXPECT_EQ(json["p"].front()["pl"], stats.playlists[0].name);
         EXPECT_EQ(json["p"].front()["r"], stats.playlists[0].rank);

@@ -367,6 +367,10 @@ class RmlUiControllerStateTest : public ::testing::Test {
     bool ViewAction(RmlUiController& controller, const std::string& action) {
         return controller.HandleViewAction(action, nullptr);
     }
+    void InstallShareApi(RmlUiController& controller, const RmlSystemInterfaceWin32::ShareApi& api) {
+        controller.m_systemInterface.m_share = api;
+        controller.m_systemInterface.SetWindow(reinterpret_cast<HWND>(&controller));
+    }
     std::string RenderLiveMatch(RmlUiController& controller) {
         return controller.RenderLiveMatchStats();
     }

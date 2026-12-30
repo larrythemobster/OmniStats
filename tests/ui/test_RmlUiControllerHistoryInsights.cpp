@@ -603,6 +603,14 @@ TEST_F(RmlUiControllerStateTest, SeasonTabOpensEndedSeasonsAndTheirWrapped) {
     EXPECT_EQ(model.WrappedSeason(), 18);
     EXPECT_EQ(model.SeasonHistoryFilter(), "");
     EXPECT_TRUE(visible("[data-action='season-share-wrapped']"));
+    auto* hideNames = doc->GetElementById("hide-season-names");
+    ASSERT_TRUE(hideNames && hideNames->IsVisible());
+    EXPECT_TRUE(model.HideSeasonNames());
+    hideNames->Click();
+    render();
+    EXPECT_FALSE(model.HideSeasonNames());
+    RefreshSeasonAt(controller, now, true);
+    EXPECT_FALSE(model.HideSeasonNames());
     EXPECT_FALSE(visible("[data-action='season-history']"));
     ViewAction(controller, "season-history");
     EXPECT_FALSE(IsHistoryVisible(controller));
@@ -919,6 +927,11 @@ TEST_F(RmlUiControllerStateTest, HistoryViewOpensClosesAndOpensDetail) {
     EXPECT_EQ(HistoryModel(controller).Detail()->matchId, 2);
     EXPECT_NE(HistoryDocument(controller)->GetElementById("history-detail-modal"), nullptr);
 
+    auto* hideNames = HistoryDocument(controller)->GetElementById("hide-match-names");
+    ASSERT_NE(hideNames, nullptr);
+    EXPECT_EQ(HistoryModel(controller).FormatScoreboardText().find("Zylo"), std::string::npos);
+    hideNames->Click();
+    controller.Render();
     const std::string summaryText = HistoryModel(controller).FormatScoreboardText();
     EXPECT_NE(summaryText.find("Mannfield"), std::string::npos);
     EXPECT_NE(summaryText.find("1200 → 1209 (+9)"), std::string::npos);
@@ -2168,6 +2181,87 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsOneUpgradeDividerAndLabelsLegacyMmr
     EXPECT_EQ(nativeTooltip->GetInnerRML(), "1200 → ~1207");
 }
 
+TEST_F(RmlUiControllerStateTest, HistoryClipboardReportsLockedAndRejectedCopiesSeparatelyFromBrowserLaunch) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 800, 1.0f));
+    controller.Update(Config::Read(), false);
+
+    struct Probe {
+        bool locked = true;
+        bool reject = false;
+        bool browser = true;
+        int closes = 0;
+        std::wstring clipboard = L"previous";
+        std::string opened;
+    };
+    static thread_local Probe probe;
+    probe = {};
+    InstallShareApi(controller, {
+                                    .open = [](HWND) -> BOOL { return !probe.locked; },
+                                    .empty = []() -> BOOL {
+                                        probe.clipboard.clear();
+                                        return TRUE;
+                                    },
+                                    .set = [](UINT format, HANDLE memory) -> HANDLE {
+                                        EXPECT_EQ(format, CF_UNICODETEXT);
+                                        if (probe.reject) return nullptr;
+                                        auto* text = static_cast<const wchar_t*>(GlobalLock(memory));
+                                        if (!text) return nullptr;
+                                        probe.clipboard = text;
+                                        GlobalUnlock(memory);
+                                        GlobalFree(memory);
+                                        return reinterpret_cast<HANDLE>(1);
+                                    },
+                                    .close = []() -> BOOL {
+                                        ++probe.closes;
+                                        return TRUE;
+                                    },
+                                    .launch = [](HWND, LPCSTR, LPCSTR url, LPCSTR, LPCSTR, INT) -> HINSTANCE {
+                                        probe.opened = url;
+                                        return reinterpret_cast<HINSTANCE>(static_cast<INT_PTR>(probe.browser ? 33 : 32));
+                                    },
+                                });
+    auto detail = std::make_shared<MatchDetail>();
+    detail->found = true;
+    detail->ourTeam.push_back(MatchDetailPlayer{.name = "PlayerOne", .isMe = true});
+    HistoryModel(controller).OpenDetail();
+    HistoryModel(controller).SetDetail(detail);
+    ASSERT_TRUE(ViewAction(controller, "history-copy"));
+    EXPECT_EQ(probe.clipboard, L"previous");
+    EXPECT_EQ(probe.closes, 0);
+    EXPECT_NE(ToastMessage(controller).find("Try again"), std::string::npos);
+    EXPECT_EQ(ToastMessage(controller).find("Copied"), std::string::npos);
+
+    ASSERT_TRUE(ViewAction(controller, "history-share-card"));
+    const auto anonymous = OmniStats::MatchCard::ParseMatchCardUrl(probe.opened);
+    ASSERT_TRUE(anonymous);
+    EXPECT_FALSE(anonymous->contains("name"));
+    EXPECT_EQ(ToastMessage(controller), "Browser opened. Couldn't copy the link. Try again.");
+    probe.locked = false;
+    probe.reject = true;
+    probe.browser = false;
+    ASSERT_TRUE(ViewAction(controller, "history-share-card"));
+    EXPECT_EQ(probe.closes, 1);
+    EXPECT_EQ(ToastMessage(controller), "Couldn't open the browser or copy the link. Try again.");
+    ASSERT_TRUE(ViewAction(controller, "pro-open-pricing"));
+    EXPECT_NE(ToastMessage(controller).find("Try again"), std::string::npos);
+
+    probe.reject = false;
+    ASSERT_TRUE(ViewAction(controller, "history-share-card"));
+    EXPECT_EQ(ToastMessage(controller), "Couldn't open the browser. Link copied.");
+    EXPECT_EQ(probe.clipboard, std::wstring(probe.opened.begin(), probe.opened.end()));
+    probe.browser = true;
+    ASSERT_TRUE(ViewAction(controller, "history-share-card"));
+    EXPECT_EQ(ToastMessage(controller), "Browser opened. Link copied.");
+    ASSERT_TRUE(ViewAction(controller, "history-copy"));
+    EXPECT_NE(probe.clipboard.find(L"You"), std::wstring::npos);
+    EXPECT_EQ(probe.clipboard.find(L"PlayerOne"), std::wstring::npos);
+    EXPECT_EQ(ToastMessage(controller), "Copied match summary to clipboard.");
+}
+
 TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownSides) {
     MatchDetail detail;
     detail.found = true;
@@ -2183,13 +2277,35 @@ TEST_F(RmlUiControllerStateTest, HistoryClipboardLabelsEstimatesAndOmitsUnknownS
     auto text = HistoryView::BuildScoreboardSummary(detail);
     EXPECT_NE(text.find("MMR: ~1200 → 1210 (~+10)"), std::string::npos);
     EXPECT_NE(text.find(" | ~1200 | "), std::string::npos);
-    EXPECT_NE(text.find("Other |  |  | "), std::string::npos);
+    EXPECT_NE(text.find("Opponent 1 |  |  | "), std::string::npos);
 
     detail.mmrAfter.reset();
     detail.mmrDelta.reset();
     text = HistoryView::BuildScoreboardSummary(detail);
     EXPECT_NE(text.find("MMR: Pre: ~1200\n"), std::string::npos);
     EXPECT_EQ(text.find("1210"), std::string::npos);
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryClipboardHidesBothTeamsAndDepartureNames) {
+    MatchDetail detail;
+    detail.found = true;
+    detail.ourTeam.push_back(MatchDetailPlayer{.name = "Forest", .isMe = true});
+    detail.ourTeam.push_back(MatchDetailPlayer{.name = "Grove"});
+    detail.theirTeam.push_back(MatchDetailPlayer{.name = "River"});
+    auto& analytics = detail.analytics.emplace();
+    analytics.playSeconds = 300;
+    auto& departure = analytics.departures.emplace_back();
+    departure.team = 0;
+    departure.name = "EarlierAlias";
+    const auto anonymous = HistoryView::BuildScoreboardSummary(detail);
+    const auto named = HistoryView::BuildScoreboardSummary(detail, /*hideNames=*/false);
+    for (const char* name : {"Forest", "Grove", "River", "EarlierAlias"}) {
+        EXPECT_EQ(anonymous.find(name), std::string::npos);
+        EXPECT_NE(named.find(name), std::string::npos);
+    }
+    EXPECT_NE(anonymous.find("A teammate left the match"), std::string::npos);
+    EXPECT_NE(anonymous.find("Teammate 1"), std::string::npos);
+    EXPECT_NE(anonymous.find("Opponent 1"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryClipboardDoesNotSubstituteAnotherPlayersTelemetryOrIdentity) {

@@ -14,5 +14,5 @@ namespace WrappedCardImage {
 
     // `displayFont` is the Russo One TTF; the body text uses Segoe UI.
     bool Render(const OmniStats::SeasonWrapped::Payload& payload, std::span<const unsigned char> displayFont, bool imperial,
-                RmlCapture::Image& image, std::string& error);
+                RmlCapture::Image& image, std::string& error, bool hideNames = true);
 }

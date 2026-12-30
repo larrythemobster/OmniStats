@@ -12,9 +12,8 @@ namespace OmniStats::MatchCard {
     std::string Base64UrlEncode(std::string_view input);
     std::string Base64UrlDecode(std::string_view input);
 
-    nlohmann::json BuildMatchCardJson(const MatchDetail& detail);
-    std::string BuildMatchCardUrl(const MatchDetail& detail);
-    std::string BuildMatchCardUrl(const nlohmann::json& cardJson);
+    nlohmann::json BuildMatchCardJson(const MatchDetail& detail, bool hideNames = true);
+    std::string BuildMatchCardUrl(const MatchDetail& detail, bool hideNames = true);
 
     std::optional<nlohmann::json> ParseMatchCardUrl(std::string_view urlOrFragment);
 

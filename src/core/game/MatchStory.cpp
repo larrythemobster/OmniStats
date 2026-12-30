@@ -27,7 +27,7 @@ namespace MatchStory {
 
     } // namespace
 
-    std::vector<std::string> BuildMatchStory(const MatchDetail& detail) {
+    std::vector<std::string> BuildMatchStory(const MatchDetail& detail, bool hideNames) {
         std::vector<StoryCandidate> candidates;
 
         int myTeam = -1;
@@ -121,16 +121,14 @@ namespace MatchStory {
             // 5. Departures / Teammate or opponent left
             for (const auto& dep : a.departures) {
                 if (!detail.accountPrimaryId.empty() && dep.primaryId == detail.accountPrimaryId) continue;
-                const std::string depName = dep.name.empty() ? "A player" : dep.name;
+                std::string who = dep.team == myTeam ? "A teammate" : "An opponent";
+                if (!hideNames && !dep.name.empty() && dep.name != dep.primaryId)
+                    who = (dep.team == myTeam ? "Teammate " : "Opponent ") + dep.name;
                 std::string clockInfo;
                 if (dep.clockSeconds.has_value()) {
                     clockInfo = " with " + FormatClock(*dep.clockSeconds) + " remaining";
                 }
-                if (dep.team == myTeam) {
-                    candidates.push_back({86, "Teammate " + depName + " left the match" + clockInfo + "."});
-                } else {
-                    candidates.push_back({70, "Opponent " + depName + " left the match" + clockInfo + "."});
-                }
+                candidates.push_back({dep.team == myTeam ? 86 : 70, who + " left the match" + clockInfo + "."});
                 break;
             }
 

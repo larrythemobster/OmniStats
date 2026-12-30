@@ -300,6 +300,8 @@ bool InsightsView::Create(Rml::Context* context) {
     constructor.Bind("season_reward_earned_available", &m_seasonRewardEarnedAvailable);
     constructor.Bind("season_has_games", &m_seasonHasGames);
     constructor.Bind("wrapped_season", &m_wrappedSeason);
+    constructor.Bind("hide_season_names", &m_hideSeasonNames);
+    constructor.Bind("hide_recap_names", &m_hideRecapNames);
     constructor.Bind("season_viewing_past", &m_seasonViewingPast);
     constructor.Bind("season_older", &m_seasonOlder);
     constructor.Bind("season_newer", &m_seasonNewer);
@@ -489,6 +491,7 @@ void InsightsView::Reset() {
     m_bound = false;
     m_pro.Detach();
     m_review = {};
+    m_hideSeasonNames = m_hideRecapNames = true;
     m_viewingArchivedSession = false;
     m_selectedSessionIndex = 0;
     m_sessionsVisibleLimit = kSessionsPageSize;
@@ -880,6 +883,11 @@ void InsightsView::SetHistory(const std::string& primaryId, bool loaded, const s
                               const std::vector<MatchOutcome>& outcomes, const std::vector<MatchMmrContext>& mmrContext,
                               const std::vector<SessionRecap>& sessions,
                               const std::vector<AnalyticsMatchRow>& analyticsMatches) {
+    if (primaryId != m_analyticsPrimaryId) {
+        m_hideSeasonNames = m_hideRecapNames = true;
+        Dirty("hide_season_names");
+        Dirty("hide_recap_names");
+    }
     m_hasAccount = !primaryId.empty();
     m_historyLoaded = loaded;
     m_peopleSource = people;

@@ -75,7 +75,7 @@ namespace OmniStats::MatchCard {
         return out;
     }
 
-    nlohmann::json BuildMatchCardJson(const MatchDetail& detail) {
+    nlohmann::json BuildMatchCardJson(const MatchDetail& detail, bool hideNames) {
         // Version 1 requires both scores. A missing score is not a recorded 0-0.
         if (!detail.hasScore) return nullptr;
         nlohmann::json j = nlohmann::json::object();
@@ -121,7 +121,7 @@ namespace OmniStats::MatchCard {
             }
         }
 
-        if (mePlayer && !mePlayer->name.empty()) {
+        if (!hideNames && mePlayer && !mePlayer->name.empty() && mePlayer->name != mePlayer->primaryId) {
             j["name"] = mePlayer->name;
         }
 
@@ -171,14 +171,10 @@ namespace OmniStats::MatchCard {
         return j;
     }
 
-    std::string BuildMatchCardUrl(const nlohmann::json& cardJson) {
-        if (cardJson.is_null()) return {};
-        const std::string payload = cardJson.dump();
-        return "https://omnistats.org/card#1." + Base64UrlEncode(payload);
-    }
-
-    std::string BuildMatchCardUrl(const MatchDetail& detail) {
-        return BuildMatchCardUrl(BuildMatchCardJson(detail));
+    std::string BuildMatchCardUrl(const MatchDetail& detail, bool hideNames) {
+        const auto card = BuildMatchCardJson(detail, hideNames);
+        if (card.is_null()) return {};
+        return "https://omnistats.org/card#1." + Base64UrlEncode(card.dump());
     }
 
     std::optional<nlohmann::json> ParseMatchCardUrl(std::string_view urlOrFragment) {

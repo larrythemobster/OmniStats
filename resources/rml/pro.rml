@@ -188,7 +188,12 @@
                             <div data-if="pro_mode == 'preview' || season_has_games">
                                 <template src="pro_wrapped" />
                             </div>
-                            <div class="row gap-sm view-actions" data-if="pro_mode == 'pro' && wrapped_season > 0">
+                            <div class="row gap-sm view-actions wrap" data-if="pro_mode == 'pro' && wrapped_season > 0">
+                                <div class="row tooltip-host">
+                                    <label for="hide-season-names">Hide names</label>
+                                    <div class="toggle-switch"><input id="hide-season-names" type="checkbox" class="checkbox" data-checked="hide_season_names" /><span class="toggle-thumb"></span></div>
+                                    <span class="tooltip-bubble">Hide your name and your teammate's name in the link and image.</span>
+                                </div>
                                 <button class="ghost" data-action="season-share-wrapped">Share Season Wrapped</button>
                                 <button class="primary" data-action="season-export">Copy Wrapped card</button>
                             </div>

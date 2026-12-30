@@ -259,6 +259,22 @@ namespace {
         }
     }
 
+    TEST_F(RecapInteractionTest, ExportCardOmitsThePlayerUntilNamesAreEnabled) {
+        ASSERT_NO_FATAL_FAILURE(Open(1280, 800, 1.0f));
+        auto* player = doc->QuerySelector("#recap-card .review-table-head .grow");
+        ASSERT_NE(player, nullptr);
+        auto* location = doc->QuerySelector("#recap-card .review-location");
+        ASSERT_NE(location, nullptr);
+        EXPECT_EQ(player->GetInnerRML(), "You");
+        EXPECT_EQ(location->GetInnerRML(), "DFH Stadium");
+        ASSERT_NO_FATAL_FAILURE(Press("#hide-recap-names"));
+        EXPECT_EQ(player->GetInnerRML(), "Northstar");
+        EXPECT_NE(location->GetInnerRML().find("Kestrel"), std::string::npos);
+        ASSERT_NO_FATAL_FAILURE(Press("#hide-recap-names"));
+        EXPECT_EQ(player->GetInnerRML(), "You");
+        EXPECT_EQ(location->GetInnerRML(), "DFH Stadium");
+    }
+
     TEST_F(RecapInteractionTest, LiveRecapLoadsUnarchivedMatchesFromDisk) {
         ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f, true));
         auto* details = doc->QuerySelector(".review-details");
@@ -309,7 +325,7 @@ namespace {
         auto* card = doc->GetElementById("recap-card");
         ASSERT_NE(card, nullptr);
         EXPECT_NE(card->GetInnerRML().find("DFH Stadium"), std::string::npos);
-        EXPECT_NE(card->GetInnerRML().find("Kestrel"), std::string::npos);
+        EXPECT_EQ(card->GetInnerRML().find("Kestrel"), std::string::npos);
         if (std::getenv("OMNISTATS_CAPTURE_DIR")) {
             const auto start = std::chrono::steady_clock::now();
             for (int frame = 0; frame < 20 && controller->ShouldRender(); ++frame) {

@@ -190,6 +190,9 @@ class InsightsView {
     int WrappedSeason() const {
         return m_wrappedSeason;
     }
+    bool HideSeasonNames() const {
+        return m_hideSeasonNames;
+    }
     // Match history date filter covering the shown season; empty when none does.
     const Rml::String& SeasonHistoryFilter() const {
         return m_seasonHistoryFilter;
@@ -343,6 +346,8 @@ class InsightsView {
     bool m_seasonAvailable = false;
     bool m_seasonHasGames = false;
     int m_wrappedSeason = 0;
+    bool m_hideSeasonNames = true;
+    bool m_hideRecapNames = true;
     bool m_seasonViewingPast = false;
     int m_seasonOlder = 0;
     int m_seasonNewer = 0;

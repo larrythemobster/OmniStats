@@ -139,8 +139,19 @@ namespace OmniStats::SeasonWrapped {
         return std::move(m_stats);
     }
 
-    std::string BuildUrl(const Payload& stats) {
+    ShareNames Payload::NamesForShare(bool hideNames) const {
+        // Wrapped v1 requires nonempty labels, including for an anonymous teammate.
+        ShareNames names;
+        if (!hideNames) {
+            if (name.find_first_not_of(' ') != std::string::npos) names.player = name;
+            if (teammate && teammate->name.find_first_not_of(' ') != std::string::npos) names.teammate = teammate->name;
+        }
+        return names;
+    }
+
+    std::string BuildUrl(const Payload& stats, bool hideNames) {
         if (stats.matches <= 0) return {};
+        const auto names = stats.NamesForShare(hideNames);
         auto playlists = nlohmann::json::array();
         for (size_t i = 0; i < std::min<size_t>(4, stats.playlists.size()); ++i) {
             const auto& row = stats.playlists[i];
@@ -149,7 +160,7 @@ namespace OmniStats::SeasonWrapped {
         nlohmann::json data = {
             {"v", 1},
             {"s", stats.season},
-            {"n", Label(stats.name, 192, "Player")},
+            {"n", Label(names.player, 192, "Player")},
             {"m", stats.matches},
             {"h", stats.hours},
             {"w", stats.wins},
@@ -162,7 +173,7 @@ namespace OmniStats::SeasonWrapped {
         };
         if (stats.teammate) {
             const auto& mate = *stats.teammate;
-            data["bt"] = {{"n", Label(mate.name, 96, "Teammate")}, {"w", mate.wins}, {"g", mate.games}};
+            data["bt"] = {{"n", Label(names.teammate, 96, "Teammate")}, {"w", mate.wins}, {"g", mate.games}};
         }
         if (stats.fastestGoal) data["fg"] = *stats.fastestGoal;
         std::string json = data.dump();
@@ -174,7 +185,7 @@ namespace OmniStats::SeasonWrapped {
             json = data.dump();
         }
         if (json.size() > kMaxJsonBytes) {
-            data["n"] = Label(stats.name, 24, "Player");
+            data["n"] = Label(names.player, 24, "Player");
             json = data.dump();
         }
         return json.size() <= kMaxJsonBytes ? std::string(kWrappedUrl) + MatchCard::Base64UrlEncode(json) : std::string{};

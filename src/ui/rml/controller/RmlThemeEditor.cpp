@@ -253,10 +253,10 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
         CommitColorPick();
         if (!m_invalidColors.empty())
             error("Fix the invalid hex colors before copying.");
-        else {
-            m_owner.m_systemInterface.SetClipboardText(Themes::Encode(Themes::Read(PreviewConfig())));
+        else if (m_owner.m_systemInterface.TrySetClipboardText(Themes::Encode(Themes::Read(PreviewConfig()))))
             m_message = "Theme code copied.";
-        }
+        else
+            error("Couldn't copy the theme code. Try again.");
     } else if (action == "theme-import") {
         Themes::Palette palette{};
         std::string code = m_importDraft;
@@ -296,7 +296,7 @@ bool RmlUiController::ThemeEditor::HandleAction(std::string_view action, Rml::El
             Config::Update([&](ConfigData& config) { config.custom_themes.push_back(savedTheme); });
             m_owner.m_config = Config::Read();
             m_nameDraft.clear();
-            m_message = "Saved " + name + ". Apply to use these colors on every launch.";
+            m_message = "Added " + name + " to your themes. Choose Apply to use these colors.";
         }
     } else if (action == "theme-load") {
         if (const auto index = savedIndex()) preview(m_owner.m_config.custom_themes[*index].colors);

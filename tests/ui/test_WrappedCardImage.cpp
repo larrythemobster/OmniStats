@@ -33,8 +33,24 @@ namespace {
         return (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[1]) << 8) | p[0];
     }
 
+    TEST(WrappedCardImage, AnonymousPixelsDoNotDependOnEitherName) {
+        const auto resource = RmlUiDetail::EmbeddedResource("FONT_DISPLAY_REGULAR");
+        const std::span<const unsigned char> font(resource.data(), resource.size());
+        auto payload = Sample();
+        RmlCapture::Image anonymous, other;
+        std::string error;
+        ASSERT_TRUE(WrappedCardImage::Render(payload, font, false, anonymous, error)) << error;
+        payload.name = "Player";
+        payload.teammate->name = "Teammate";
+        ASSERT_TRUE(WrappedCardImage::Render(payload, font, false, other, error, /*hideNames=*/false)) << error;
+        EXPECT_TRUE(anonymous.bgra == other.bgra);
+        ASSERT_TRUE(WrappedCardImage::Render(Sample(), font, false, other, error, /*hideNames=*/false)) << error;
+        EXPECT_FALSE(anonymous.bgra == other.bgra);
+    }
+
     TEST(WrappedCardImage, DrawsTheShareCardInThePlaystyleTheme) {
-        const auto font = RmlUiDetail::ReadFontFile("RussoOne-Regular.ttf");
+        const auto resource = RmlUiDetail::EmbeddedResource("FONT_DISPLAY_REGULAR");
+        const std::span<const unsigned char> font(resource.data(), resource.size());
         ASSERT_FALSE(font.empty());
         RmlCapture::Image image;
         std::string error;
@@ -57,7 +73,7 @@ namespace {
             lonely.wins = 0;
             lonely.losses = lonely.matches;
             lonely.style = Wrapped::Style::Anchor;
-            ASSERT_TRUE(WrappedCardImage::Render(lonely, font, false, image, error)) << error;
+            ASSERT_TRUE(WrappedCardImage::Render(lonely, font, false, image, error, /*hideNames=*/false)) << error;
             EXPECT_TRUE(RmlCapture::SavePng(image, (std::filesystem::path(dir) / "wrapped-card-sparse.png").wstring(), error)) << error;
         }
     }

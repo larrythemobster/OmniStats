@@ -79,7 +79,7 @@ namespace {
         analytics.players.push_back(pa);
         detail.analytics = analytics;
 
-        const nlohmann::json json = BuildMatchCardJson(detail);
+        const nlohmann::json json = BuildMatchCardJson(detail, /*hideNames=*/false);
         EXPECT_EQ(json["v"], 1);
         EXPECT_EQ(json["res"], "W");
         EXPECT_EQ(json["sc"][0], 4);
@@ -99,7 +99,14 @@ namespace {
         EXPECT_EQ(json["ss"], 20);  // 58 / 290 = 20%
         EXPECT_EQ(json["air"], 25); // 72.5 / 290 = 25%
 
-        const std::string url = BuildMatchCardUrl(detail);
+        const auto anonymous = ParseMatchCardUrl(BuildMatchCardUrl(detail));
+        ASSERT_TRUE(anonymous);
+        EXPECT_FALSE(anonymous->contains("name"));
+        EXPECT_EQ(anonymous->dump().find(me.name), std::string::npos);
+        EXPECT_EQ(anonymous->dump().find(me.primaryId), std::string::npos);
+        EXPECT_EQ(anonymous->at("st"), json.at("st"));
+
+        const std::string url = BuildMatchCardUrl(detail, /*hideNames=*/false);
         EXPECT_TRUE(url.starts_with("https://omnistats.org/card#1."));
 
         const auto parsed = ParseMatchCardUrl(url);

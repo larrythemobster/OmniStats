@@ -206,15 +206,15 @@ namespace {
         return me && me->team == 1 ? 1 : 0;
     }
 
-    std::string RosterName(const MatchDetail& detail, const MatchDetailPlayer& player) {
-        if (!player.name.empty() && player.name != player.primaryId) return player.name;
+    std::string RosterName(const MatchDetail& detail, const MatchDetailPlayer& player, bool hideNames) {
+        if (!hideNames && !player.name.empty() && player.name != player.primaryId) return player.name;
         if (player.isMe) return "You";
 
         // Use the saved roster order, not a fragment of the account ID or the order of events.
         for (const auto* team : {&detail.ourTeam, &detail.theirTeam}) {
             int number = 0;
             for (const auto& p : *team) {
-                if (p.isMe || (!p.name.empty() && p.name != p.primaryId)) continue;
+                if (p.isMe || (!hideNames && !p.name.empty() && p.name != p.primaryId)) continue;
                 ++number;
                 if (&p == &player)
                     return (team == &detail.ourTeam ? "Teammate " : "Opponent ") + std::to_string(number);
@@ -226,11 +226,12 @@ namespace {
     HistoryDetailPlayerRow FormatDetailPlayer(const MatchDetail& detail, const MatchDetailPlayer& p,
                                               const std::unordered_set<std::string>* notedKeys = nullptr,
                                               bool notesLoaded = false,
-                                              bool imperial = false) {
+                                              bool imperial = false,
+                                              bool hideNames = false) {
         HistoryDetailPlayerRow row;
-        row.name = RosterName(detail, p);
-        row.primary_id = p.primaryId;
-        if (!p.platform.empty()) {
+        row.name = RosterName(detail, p, hideNames);
+        if (!hideNames) row.primary_id = p.primaryId;
+        if (!hideNames && !p.platform.empty()) {
             const PlatformKind kind = PlatformKindFor(p.platform);
             row.platform = PlatformBadgeLabel(kind, p.platform);
             row.platform_class = std::string("badge ") + PlatformClass(kind);
@@ -509,6 +510,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("chosen_result", &m_chosenResult);
     constructor.Bind("detail_score", &m_detailScore);
     constructor.Bind("detail_has_score", &m_detailHasScore);
+    constructor.Bind("hide_match_names", &m_hideMatchNames);
     constructor.Bind("detail_position", &m_detailPosition);
     constructor.Bind("previous_match_id", &m_previousMatchId);
     constructor.Bind("next_match_id", &m_nextMatchId);
@@ -627,6 +629,7 @@ void HistoryView::Reset() {
     m_handle = {};
     m_bound = false;
     m_account.clear();
+    m_hideMatchNames = true;
     m_totalCount = 0;
     m_detailSource.reset();
     m_detailEvents.clear();
@@ -708,6 +711,8 @@ void HistoryView::Dirty(const char* name) {
 void HistoryView::SetAccount(const std::string& account) {
     if (m_account == account) return;
     m_account = account;
+    m_hideMatchNames = true;
+    Dirty("hide_match_names");
     if (!m_teammateIds.empty() || !m_withPlayer.empty() || !m_againstPlayer.empty() || !m_nameSearch.empty())
         ClearFilters();
     SetPage({}, 0);
@@ -1865,7 +1870,7 @@ void HistoryView::RebuildDetail() {
     }
 }
 
-std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
+std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail, bool hideNames) {
     if (!detail.found) return {};
     std::ostringstream out;
     out << (detail.pending ? "PENDING " : detail.win ? "WIN "
@@ -1889,7 +1894,7 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
         out << "Duration: " << dur << "\n";
     }
 
-    const auto story = MatchStory::BuildMatchStory(detail);
+    const auto story = MatchStory::BuildMatchStory(detail, hideNames);
     if (!story.empty()) {
         out << "\nStory:\n";
         for (const auto& line : story) {
@@ -1927,7 +1932,7 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
         out << "\n"
             << heading << " (Name | Tier | MMR | Score | G | A | Sv | Sh | Dem | Touches | Met)\n";
         for (const auto& p : team) {
-            const HistoryDetailPlayerRow r = FormatDetailPlayer(detail, p, nullptr, false, summaryImperial);
+            const HistoryDetailPlayerRow r = FormatDetailPlayer(detail, p, nullptr, false, summaryImperial, hideNames);
             out << "- " << r.name;
             if (!r.platform.empty()) out << " (" << r.platform << ")";
             out << " | ";
@@ -1948,5 +1953,5 @@ std::string HistoryView::BuildScoreboardSummary(const MatchDetail& detail) {
 
 std::string HistoryView::FormatScoreboardText() const {
     if (!m_detailSource) return {};
-    return BuildScoreboardSummary(*m_detailSource);
+    return BuildScoreboardSummary(*m_detailSource, m_hideMatchNames);
 }

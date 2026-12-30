@@ -186,6 +186,29 @@ void RmlUiController::ProcessEvent(Rml::Event& event) {
     if (configRevisionAfter != configRevisionBefore) m_lastLocalConfigRevision = configRevisionAfter;
 }
 
+void RmlUiController::CopyText(const std::string& text, const char* success, Rml::Element* target) {
+    if (text.empty() || !m_systemInterface.TrySetClipboardText(text)) {
+        ShowToast("Couldn't copy to the clipboard. Try again.", Toast::Error);
+        return;
+    }
+    if (target) m_controlMotion.Confirm(target);
+    ShowToast(success);
+}
+
+bool RmlUiController::ShareLink(const std::string& url) {
+    const bool copied = m_systemInterface.TrySetClipboardText(url);
+    const bool opened = m_systemInterface.OpenBrowser(url);
+    if (opened && copied)
+        ShowToast("Browser opened. Link copied.");
+    else if (opened)
+        ShowToast("Browser opened. Couldn't copy the link. Try again.", Toast::Error);
+    else if (copied)
+        ShowToast("Couldn't open the browser. Link copied.", Toast::Error);
+    else
+        ShowToast("Couldn't open the browser or copy the link. Try again.", Toast::Error);
+    return opened || copied;
+}
+
 void RmlUiController::HandleClick(Rml::Element* target) {
     Rml::Element* actionTarget = target;
     std::string action;
@@ -889,18 +912,14 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
         const auto url = action == "streaming-preview" ? Streaming::PreviewUrl(*m_state->status, c) : Streaming::SourceUrl(c, address);
         if (url.empty()) return;
-        if (action == "streaming-preview")
-            ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        else {
-            m_systemInterface.SetClipboardText(url);
-            m_controlMotion.Confirm(target);
-            ShowToast("Browser source URL copied.");
+        if (action == "streaming-preview") {
+            if (!m_systemInterface.OpenBrowser(url))
+                ShowToast("Couldn't open the browser preview. Try again.", Toast::Error);
+        } else {
+            CopyText(url, "Browser source URL copied.", target);
         }
     } else if (action == "copy-diagnostics-summary") {
-        const std::string summary = SupportBundle::BuildDiagnosticsSummary();
-        m_systemInterface.SetClipboardText(summary);
-        m_controlMotion.Confirm(target);
-        ShowToast("Copied diagnostics summary to clipboard.");
+        CopyText(SupportBundle::BuildDiagnosticsSummary(), "Copied diagnostics summary to clipboard.", target);
     } else if (action == "statsapi-check") {
         CheckStatsApi(StatsApiAction::Check);
         RebuildSettings();

@@ -364,6 +364,8 @@ class RmlUiController final : public Rml::EventListener {
                        Error,
                        Event };
     void ShowToast(std::string message, Toast kind = Toast::Success, std::string title = {}, bool compact = false);
+    void CopyText(const std::string& text, const char* success, Rml::Element* target = nullptr);
+    bool ShareLink(const std::string& url);
     void DismissToast(Rml::Element* toast);
     void ShowUndoToast(std::string message, std::function<void()> undo);
     bool UndoToast(Rml::Element* button = nullptr);
