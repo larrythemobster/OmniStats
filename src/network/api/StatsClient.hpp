@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,14 @@
 class SessionMailbox;
 struct UiStatus;
 class TelemetryManager;
+
+struct StatsFeedWatchdog {
+    using Tick = std::chrono::milliseconds;
+    Tick lastPoll{};
+    std::optional<Tick> lastEvent;
+
+    bool ShouldReconnect(Tick now);
+};
 
 class StatsClient {
   public:

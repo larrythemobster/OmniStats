@@ -1391,6 +1391,19 @@ TEST(TelemetryReducerMatchValidation, InactiveMissingGuidMatchCreatedStartsOffli
     EXPECT_EQ(state->game.sessionTotals.losses, 1);
 }
 
+TEST(TelemetryReducerMatchValidation, StaleRoundStartCannotValidateAnotherGame) {
+    auto state = std::make_shared<SessionState>();
+    TelemetryReducer reducer(state);
+    StartRankedOnesMatch(reducer, state, "next", 0, 0, false);
+    reducer.Reduce(std::string(Constants::EVT_ROUND_STARTED), nlohmann::json{{"MatchGuid", "prior"}});
+    EXPECT_FALSE(state->game.roundActive);
+    EXPECT_FALSE(state->game.roundEverStarted);
+    const auto end = reducer.Reduce(std::string(Constants::EVT_MATCH_ENDED),
+                                    nlohmann::json{{"MatchGuid", "next"}, {"WinnerTeamNum", 0}});
+    EXPECT_FALSE(end.saveMatch);
+    EXPECT_EQ(state->game.lastMatchVoidReason, "round_never_started");
+}
+
 TEST(TelemetryReducerMatchValidation, ReconnectCannotApplyMissingGuidToNewIdentifiedMatch) {
     Storage::InitializeEnvironment();
     auto state = std::make_shared<SessionState>();

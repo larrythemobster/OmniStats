@@ -177,18 +177,36 @@ bool MatchState::CloseIdleSession(int64_t nowUnix, std::vector<SessionRecap>* ot
     return StartNewSession(latest, otherRecaps);
 }
 
-void MatchState::ClearActiveMatchOnDisconnect() {
+void MatchState::ClearActiveMatchOnDisconnect(InterruptedMatch* interrupted) {
+    if (interrupted) {
+        interrupted->active = std::move(static_cast<ActiveMatchState&>(*this));
+        interrupted->timeline = static_cast<MatchTimeline&>(*this);
+        interrupted->runtime = std::move(static_cast<MatchRuntime&>(*this));
+        interrupted->matchGuid = std::move(matchGuid);
+    }
     static_cast<ActiveMatchState&>(*this) = {};
-    departedRoster.clear();
+    static_cast<MatchRuntime&>(*this) = {};
+    roundActive = false;
     matchGuid.clear();
-    matchSummaryOvertimeSeconds = 0.0f;
-    inGoalReplay = false;
-    firstCountdownOfMatchMs = 0;
-    lastCountdownMs = 0;
-    lastGoalMs = 0;
-    lastMatchStartMs = 0;
-    matchEvents.clear();
-    ResetTiming();
+    // A finished summary can still be on screen when the feed goes quiet in the menu.
+    if (summaryMatchGeneration) {
+        lastMatchStartMs = firstCountdownOfMatchMs = lastCountdownMs = lastGoalMs = 0;
+        inGoalReplay = false;
+    } else {
+        static_cast<MatchTimeline&>(*this) = {};
+        matchSummaryOvertimeSeconds = 0.0f;
+    }
+    // Two boost readings on opposite sides of the outage are not a pickup.
+    lastPlayerBoost.clear();
+    boostRespawnPending.clear();
+}
+
+void MatchState::RestoreInterruptedMatch(InterruptedMatch&& interrupted) {
+    static_cast<ActiveMatchState&>(*this) = std::move(interrupted.active);
+    static_cast<MatchTimeline&>(*this) = interrupted.timeline;
+    static_cast<MatchRuntime&>(*this) = std::move(interrupted.runtime);
+    matchGuid = std::move(interrupted.matchGuid);
+    missingGuidAssociationBlockedByReconnect = false;
 }
 
 void MatchState::ResetTiming() {

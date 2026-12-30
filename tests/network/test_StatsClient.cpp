@@ -27,6 +27,27 @@ TEST(StatsClientTest, Lifecycle) {
     client.Stop();
 }
 
+TEST(StatsClientTest, SilentFeedExpiresOnlyAfterReceivingData) {
+    using namespace std::chrono_literals;
+    StatsFeedWatchdog feed;
+    for (int i = 1; i <= 30; ++i)
+        EXPECT_FALSE(feed.ShouldReconnect(i * 1s));
+    feed.lastEvent = 30s;
+    for (int i = 31; i <= 38; ++i)
+        EXPECT_FALSE(feed.ShouldReconnect(i * 1s));
+    feed.lastEvent = 38s;
+    for (int i = 39; i < 48; ++i)
+        EXPECT_FALSE(feed.ShouldReconnect(i * 1s));
+    EXPECT_TRUE(feed.ShouldReconnect(48s));
+}
+
+TEST(StatsClientTest, WakeRechecksEvenAnIdleMenuSocket) {
+    using namespace std::chrono_literals;
+    StatsFeedWatchdog feed;
+    EXPECT_FALSE(feed.ShouldReconnect(20ms));
+    EXPECT_TRUE(feed.ShouldReconnect(1h));
+}
+
 TEST(TelemetryParserTest, StopInterruptsIdleConnectionAndPreventsLateStart) {
     const ConfigData backup = Config::Read();
     asio::io_context io;
@@ -142,11 +163,15 @@ TEST(StatsClientTest, SocketMatchEndReachesCoreAndDiscord) {
     using Connection = StatsApiConfig::Connection;
     EXPECT_TRUE(WaitForTestCondition([&] { return state->status->statsApiConnection == Connection::WaitingForData; }));
     EXPECT_FALSE(Config::ReadFlag(&ConfigData::onboarding_connection_verified));
+    EXPECT_EQ(state->status->statsApiLastEventUnix.load(), 0);
     sendMatch.set_value();
     EXPECT_EQ(completed.wait_for(2s), std::future_status::ready);
     EXPECT_EQ(state->status->statsApiConnection.load(), Connection::Receiving);
+    const auto lastEvent = state->status->statsApiLastEventUnix.load();
+    EXPECT_GT(lastEvent, 0);
     client.Stop();
     EXPECT_EQ(state->status->statsApiConnection.load(), Connection::Disconnected);
+    EXPECT_EQ(state->status->statsApiLastEventUnix.load(), lastEvent);
     EXPECT_TRUE(Config::ReadFlag(&ConfigData::onboarding_connection_verified));
     core.Stop();
     io.stop();
@@ -314,7 +339,7 @@ TEST(SessionCoreLifecycle, ClosingTheGamePublishesOneClearedMatchAndNewRecap) {
     EXPECT_EQ(sessions.back().source, "backfill");
 }
 
-TEST(SessionCoreLifecycle, OnlyFiveConsecutiveErrorsResetWhileGameRuns) {
+TEST(SessionCoreLifecycle, RepeatedFailuresKeepWinsUntilTheGameCloses) {
     const auto saved = Config::Read();
     Config::Update([](ConfigData& config) {
         config.reset_session_on_close = true;
@@ -326,16 +351,209 @@ TEST(SessionCoreLifecycle, OnlyFiveConsecutiveErrorsResetWhileGameRuns) {
     SessionCore core(state);
     const auto stamp = SessionTimestamp::Now();
     const auto disconnect = [&] { return core.Process({TelemetryDisconnected{}, stamp}); };
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 10; ++i)
         EXPECT_FALSE(disconnect().persistSession);
-    core.Process({TelemetryEvents::ClockUpdatedSecondsEvent{}, stamp});
-    for (int i = 0; i < 4; ++i)
-        EXPECT_FALSE(disconnect().persistSession);
-    EXPECT_TRUE(disconnect().persistSession);
-    EXPECT_FALSE(disconnect().persistSession);
+    const auto active = state.liveMatch->GetSnapshot();
+    EXPECT_EQ(active->sessionTotals.wins, 2);
+    EXPECT_EQ(active->sessionGeneration, 0u);
+    EXPECT_TRUE(core.Process({TelemetryDisconnected{false}, stamp}).persistSession);
+    EXPECT_FALSE(core.Process({TelemetryDisconnected{false}, stamp}).persistSession);
     Config::Update([&](ConfigData& config) { config = saved; }, false);
     EXPECT_EQ(state.liveMatch->GetSnapshot()->sessionGeneration, 1u);
     EXPECT_EQ(state.liveMatch->GetSnapshot()->recapSequence, 0u);
+}
+
+namespace {
+    class SessionCoreReconnect : public testing::Test {
+      protected:
+        SessionState state{"Steam|1"};
+        SessionCore core{state};
+        SessionTimestamp stamp = SessionTimestamp::Now();
+
+        SideEffects Send(SessionMessage::Payload payload) {
+            return core.Process({std::move(payload), stamp});
+        }
+
+        static TelemetryEvents::UpdateStateEvent Sample(const std::string& guid) {
+            return {.arena = "Stadium_P", .matchGuid = guid, .playlistId = 10, .timeSeconds = 7.0f, .teamScores = {2, 1}, .hasTeamScores = true, .players = {{.primaryId = "Steam|1", .name = "Local", .team = 0, .goals = 2, .boost = 15}, {.primaryId = "Steam|2", .name = "Opponent", .team = 1}}};
+        }
+
+        void Begin(const std::string& guid) {
+            Send(TelemetryEvents::MatchCreatedEvent{guid});
+            Send(Sample(guid));
+            Send(TelemetryEvents::RoundStartedEvent{guid});
+        }
+
+        void Advance(std::chrono::seconds delta) {
+            stamp.steady += delta;
+            stamp.wall += delta;
+        }
+    };
+}
+
+TEST_F(SessionCoreReconnect, HiddenUntilAnIdentifiedWinnerSavesExactlyOnce) {
+    using namespace TelemetryEvents;
+    Begin("active");
+    const auto generation = state.liveMatch->GetSnapshot()->activeMatchGeneration;
+    const auto lost = Send(TelemetryDisconnected{});
+    EXPECT_TRUE(lost.pushDiscord);
+    EXPECT_FALSE(lost.discordSnapshot.showPresence);
+    for (int retry = 0; retry < 6; ++retry) {
+        Advance(std::chrono::seconds(3));
+        Send(TelemetryDisconnected{});
+    }
+    Send(MatchCreatedEvent{});
+    Send(Sample(""));
+    EXPECT_FALSE(Send(MatchEndedEvent{.winnerTeam = 1}).saveMatch);
+    const auto hidden = state.liveMatch->GetSnapshot();
+    EXPECT_FALSE(hidden->inMatch);
+    EXPECT_FALSE(hidden->roundEverStarted);
+    EXPECT_TRUE(hidden->matchGuid.empty());
+    EXPECT_TRUE(hidden->roster.empty());
+    EXPECT_EQ(hidden->score[0], 0);
+    EXPECT_EQ(hidden->lastCountdownMs, 0);
+
+    const MatchEndedEvent winner{.matchGuid = "active", .winnerTeam = 0};
+    const auto result = Send(winner);
+    ASSERT_TRUE(result.saveMatch);
+    EXPECT_EQ(result.saveSnapshot.matchGuid, "active");
+    EXPECT_EQ(result.saveSnapshot.myPrimaryId, "Steam|1");
+    EXPECT_EQ(result.saveSnapshot.localStats.goalsSelf, 2);
+    EXPECT_EQ(result.saveSnapshot.score[1], 1);
+    EXPECT_TRUE(result.saveSnapshot.roster.contains("Steam|2"));
+    EXPECT_FALSE(Send(winner).saveMatch);
+    const auto finished = state.liveMatch->GetSnapshot();
+    EXPECT_EQ(finished->activeMatchGeneration, generation);
+    EXPECT_EQ(finished->sessionTotals.wins, 1);
+    EXPECT_EQ(finished->sessionTotals.losses, 0);
+}
+
+TEST_F(SessionCoreReconnect, QuietMenuHidesLiveDetailsWithoutErasingTheFinishedSummary) {
+    using namespace TelemetryEvents;
+    Begin("finished");
+    ASSERT_TRUE(Send(MatchEndedEvent{.matchGuid = "finished", .winnerTeam = 0}).saveMatch);
+    Send(MatchDestroyedEvent{.matchGuid = "finished"});
+    const auto summary = state.liveMatch->GetSnapshot();
+    ASSERT_TRUE(summary->summaryMatchGeneration);
+    Send(TelemetryDisconnected{});
+    const auto menu = state.liveMatch->GetSnapshot();
+    EXPECT_FALSE(menu->inMatch);
+    EXPECT_TRUE(menu->roster.empty());
+    EXPECT_EQ(menu->summaryMatchGeneration, summary->summaryMatchGeneration);
+    EXPECT_EQ(menu->matchSummaryStartMs, summary->matchSummaryStartMs);
+    EXPECT_EQ(menu->sessionTotals.wins, 1);
+}
+
+TEST_F(SessionCoreReconnect, SameMatchUpdateResumesWithoutAnotherKickoff) {
+    using namespace TelemetryEvents;
+    Begin("same");
+    const auto before = state.liveMatch->GetSnapshot();
+    Send(TelemetryDisconnected{});
+    Advance(std::chrono::seconds(3));
+    auto late = Sample("same");
+    late.timeSeconds = 1.0f;
+    late.players.front().boost = 80;
+    const auto resumed = Send(std::move(late));
+    EXPECT_TRUE(resumed.pushDiscord);
+    EXPECT_TRUE(resumed.discordSnapshot.inMatch);
+    const auto now = state.liveMatch->GetSnapshot();
+    EXPECT_EQ(now->activeMatchGeneration, before->activeMatchGeneration);
+    EXPECT_EQ(now->firstCountdownOfMatchMs, before->firstCountdownOfMatchMs);
+    EXPECT_TRUE(now->roundEverStarted);
+    EXPECT_EQ(now->timeSeconds, 1.0f);
+    EXPECT_EQ(now->currentMatch.boostPickedUpSelf, 0);
+    EXPECT_TRUE(Send(MatchDestroyedEvent{.matchGuid = "same", .winnerTeam = 0}).saveMatch);
+    EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = "same", .winnerTeam = 0}).saveMatch);
+    EXPECT_EQ(state.liveMatch->GetSnapshot()->sessionTotals.wins, 1);
+}
+
+TEST_F(SessionCoreReconnect, NewIdentifiedUpdateCannotBorrowTheOldRound) {
+    using namespace TelemetryEvents;
+    Begin("old");
+    const auto generation = state.liveMatch->GetSnapshot()->activeMatchGeneration;
+    Send(TelemetryDisconnected{});
+    Send(Sample("new"));
+    Send(RoundStartedEvent{"old"});
+    Send(Sample("old"));
+    EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = "old", .winnerTeam = 0}).saveMatch);
+    const auto next = state.liveMatch->GetSnapshot();
+    EXPECT_EQ(next->matchGuid, "new");
+    EXPECT_GT(next->activeMatchGeneration, generation);
+    EXPECT_FALSE(next->roundEverStarted);
+    EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = "new", .winnerTeam = 0}).saveMatch);
+    EXPECT_EQ(state.liveMatch->GetSnapshot()->lastMatchVoidReason, "round_never_started");
+}
+
+TEST_F(SessionCoreReconnect, UnidentifiedMatchCannotAcquireAnIdAcrossTheGap) {
+    using namespace TelemetryEvents;
+    Begin("");
+    Send(TelemetryDisconnected{});
+    Send(Sample(""));
+    Send(RoundStartedEvent{});
+    EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = "late", .winnerTeam = 0}).saveMatch);
+    Send(MatchCreatedEvent{"next"});
+    Send(Sample("next"));
+    EXPECT_FALSE(state.liveMatch->GetSnapshot()->roundEverStarted);
+    Send(RoundStartedEvent{"next"});
+    EXPECT_TRUE(Send(MatchEndedEvent{.matchGuid = "next", .winnerTeam = 0}).saveMatch);
+}
+
+TEST_F(SessionCoreReconnect, LatePendingWinnerDoesNotDisplaceInterruptedGame) {
+    using namespace TelemetryEvents;
+    Begin("pending");
+    ASSERT_TRUE(Send(MatchDestroyedEvent{.matchGuid = "pending"}).pendingDestroyedMatch);
+    Begin("active");
+    Send(TelemetryDisconnected{});
+    const auto pending = Send(MatchEndedEvent{.matchGuid = "pending", .winnerTeam = 1});
+    ASSERT_TRUE(pending.saveMatch);
+    EXPECT_EQ(pending.saveSnapshot.matchGuid, "pending");
+    EXPECT_FALSE(state.liveMatch->GetSnapshot()->inMatch);
+    Send(TelemetryDisconnected{});
+    EXPECT_TRUE(Send(MatchEndedEvent{.matchGuid = "active", .winnerTeam = 0}).saveMatch);
+    const auto finished = state.liveMatch->GetSnapshot();
+    EXPECT_EQ(finished->sessionTotals.wins, 1);
+    EXPECT_EQ(finished->sessionTotals.losses, 1);
+}
+
+TEST_F(SessionCoreReconnect, RetriesDoNotExtendTheRecoveryWindow) {
+    using namespace TelemetryEvents;
+    Begin("expired");
+    Send(TelemetryDisconnected{});
+    for (int i = 0; i < 5; ++i) {
+        Advance(std::chrono::seconds(15));
+        Send(TelemetryDisconnected{});
+    }
+    EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = "expired", .winnerTeam = 0}).saveMatch);
+    EXPECT_FALSE(state.liveMatch->GetSnapshot()->inMatch);
+}
+
+TEST_F(SessionCoreReconnect, AnAccountSwitchCannotInheritTheInterruptedRound) {
+    using namespace TelemetryEvents;
+    Begin("active");
+    Send(TelemetryDisconnected{});
+    auto changed = Sample("active");
+    changed.cameraTargetPlayerId = "Steam|3";
+    changed.players.front().primaryId = changed.cameraTargetPlayerId;
+    Send(std::move(changed));
+    const auto switched = state.liveMatch->GetSnapshot();
+    EXPECT_EQ(switched->myPrimaryId, "Steam|3");
+    EXPECT_FALSE(switched->roundEverStarted);
+    EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = "active", .winnerTeam = 0}).saveMatch);
+}
+
+TEST_F(SessionCoreReconnect, RealExitAndUserBoundariesDiscardTheSuspendedGame) {
+    using namespace TelemetryEvents;
+    const auto check = [&](const std::string& guid, SessionMessage::Payload boundary) {
+        Begin(guid);
+        Send(TelemetryDisconnected{});
+        Send(std::move(boundary));
+        EXPECT_FALSE(Send(MatchEndedEvent{.matchGuid = guid, .winnerTeam = 0}).saveMatch);
+        EXPECT_FALSE(state.liveMatch->GetSnapshot()->inMatch);
+    };
+    check("quit", TelemetryDisconnected{false});
+    check("manual", ResetSession{});
+    check("switch", SelectIdentity{"Steam|2"});
+    check("delete", ClearLocalIdentity{});
 }
 
 TEST(StatsClientTest, ClosingTheGameKeepsTheSessionWhenResetIsDisabled) {

@@ -46,7 +46,8 @@ class SessionCore {
     bool m_waitForNewMatch = false;
     ReducerSettings m_settings;
     std::optional<uint64_t> m_configRevision;
-    unsigned m_disconnectCount = 0;
+    std::unique_ptr<InterruptedMatch> m_interrupted;
+    bool m_disconnected = false;
     bool m_resetAfterDisconnect = false;
 };
 

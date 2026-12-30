@@ -272,13 +272,12 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnCountdownBegin();
         } else if constexpr (std::is_same_v<T, TelemetryEvents::RoundStartedEvent>) {
             const int64_t nowMs = context.nowMs;
-            if (AcceptsUiMatchEvent(state, ev.matchGuid, nowMs)) {
-                if (state.lastMatchStartMs <= 0) state.lastMatchStartMs = nowMs;
-                if (state.firstCountdownOfMatchMs <= 0) state.firstCountdownOfMatchMs = nowMs;
-                if (!state.countdownSeenThisRound) state.lastCountdownMs = nowMs;
-                state.inGoalReplay = false;
-                state.countdownSeenThisRound = false;
-            }
+            if (!AcceptsUiMatchEvent(state, ev.matchGuid, nowMs)) return;
+            if (state.lastMatchStartMs <= 0) state.lastMatchStartMs = nowMs;
+            if (state.firstCountdownOfMatchMs <= 0) state.firstCountdownOfMatchMs = nowMs;
+            if (!state.countdownSeenThisRound) state.lastCountdownMs = nowMs;
+            state.inGoalReplay = false;
+            state.countdownSeenThisRound = false;
             if (!state.roundActive) {
                 state.lastPlayerBoost.clear();
                 state.boostRespawnPending.clear();
@@ -326,10 +325,22 @@ InPlaceReduction TelemetryReducer::ReduceInPlace(MatchState& state,
                 }
             }
         } else if constexpr (std::is_same_v<T, TelemetryEvents::UpdateStateEvent>) {
+            // A reconnect can miss MatchCreated. Bind the first identified sample before applying its scores or players.
+            const bool bindGuid = !state.nonLiveReplayActive && !ev.matchGuid.empty() &&
+                                  (!state.inMatch || ev.matchGuid != state.matchGuid);
+            if (bindGuid) {
+                if (state.pendingDestroyedMatches.contains(ev.matchGuid) || state.finalizedMatchGuids.contains(ev.matchGuid)) return;
+                if (state.inMatch && !state.matchGuid.empty()) {
+                    RecordTerminalMatchGuid(state, state.matchGuid);
+                    state.arenaName.clear();
+                    state.arenaAsset.clear();
+                }
+                effects = ReduceInPlace(state, TelemetryEvents::MatchCreatedEvent{ev.matchGuid}, context).effects;
+            }
             const std::string preArena = state.arenaName;
             const std::array<int, 2> preScore = state.score;
             const bool preInMatch = state.inMatch;
-            result.rosterMetadataChanged = HandleUpdateState(state, ev, context, effects);
+            result.rosterMetadataChanged = HandleUpdateState(state, ev, context, effects) || bindGuid;
             if (AcceptsAnalyticsEvent(state, ev.matchGuid)) state.analytics.OnUpdateState(ev, context.nowSeconds);
             if (effects.pushDiscord ||
                 state.arenaName != preArena || state.score != preScore || state.inMatch != preInMatch) {

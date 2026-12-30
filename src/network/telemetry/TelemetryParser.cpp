@@ -17,7 +17,8 @@ void TelemetryParser::Stop() {
     m_stopping.store(true);
 }
 
-void TelemetryParser::ConnectAndRead(MessageCallback onMessage, std::function<void()> onConnected) {
+void TelemetryParser::ConnectAndRead(MessageCallback onMessage, std::function<void()> onConnected,
+                                     std::function<bool()> shouldReconnect) {
     if (m_stopping.load()) return;
     if (m_socket.is_open()) {
         asio::error_code ec;
@@ -127,6 +128,10 @@ void TelemetryParser::ConnectAndRead(MessageCallback onMessage, std::function<vo
 
     while (!m_stopping.load()) {
         asio::error_code ec;
+        if (shouldReconnect && shouldReconnect()) {
+            m_socket.close(ec);
+            return;
+        }
         size_t length = m_socket.read_some(asio::buffer(readBuf), ec);
 
         if (m_stopping.load()) {

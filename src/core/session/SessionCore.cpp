@@ -13,6 +13,27 @@
 #include "core/state/SessionState.hpp"
 #include "network/mmr/MmrService.hpp"
 
+namespace {
+    constexpr auto ReconnectWindow = std::chrono::minutes(1);
+
+    const std::string* EventMatchGuid(const TelemetryEvent& event) {
+        return std::visit([](const auto& ev) -> const std::string* {
+            if constexpr (requires { ev.matchGuid; })
+                return &ev.matchGuid;
+            else
+                return nullptr;
+        },
+                          event);
+    }
+
+    bool ChangedLocalPlayer(const TelemetryEvent& event, const std::string& owner) {
+        const auto* update = std::get_if<TelemetryEvents::UpdateStateEvent>(&event);
+        if (!update || update->bSpectator || update->bReplay || owner.empty() ||
+            update->cameraTargetPlayerId.empty() || update->cameraTargetPlayerId == owner) return false;
+        return std::ranges::none_of(update->players, [&](const auto& player) { return player.primaryId == owner; });
+    }
+}
+
 SessionCore::SessionCore(SessionState& state, MmrTimings timings) : m_state(state), m_rankTimings(timings) {
     GUID token;
     if (FAILED(CoCreateGuid(&token))) throw std::runtime_error("Could not create a rating generation token");
@@ -35,21 +56,51 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     }
     const auto context = MakeReducerContext(m_settings, message.postedAt.steady, message.postedAt.wall);
     auto& live = *m_state.liveMatch;
+    if (m_interrupted && std::chrono::milliseconds(context.nowMs - m_interrupted->lastEventMs) >= ReconnectWindow)
+        m_interrupted.reset();
     if (const auto* event = std::get_if<TelemetryEvents::TelemetryEvent>(&message.payload)) {
-        if (m_historyFloor != 0 && !live.m_state.inMatch) {
-            const auto* created = std::get_if<TelemetryEvents::MatchCreatedEvent>(event);
+        auto& match = live.m_state;
+        const auto* created = std::get_if<TelemetryEvents::MatchCreatedEvent>(event);
+        if (created && (match.finalizedMatchGuids.contains(created->matchGuid) ||
+                        match.pendingDestroyedMatches.contains(created->matchGuid))) return {};
+        if (m_historyFloor != 0 && !match.inMatch) {
             const auto* update = std::get_if<TelemetryEvents::UpdateStateEvent>(event);
-            const auto* guid = created ? &created->matchGuid : update ? &update->matchGuid
-                                                                      : nullptr;
-            if (guid && live.m_state.finalizedMatchGuids.contains(*guid)) return {};
+            if (update && match.finalizedMatchGuids.contains(update->matchGuid)) return {};
             if (m_waitForNewMatch && !created && (!update || update->matchGuid.empty())) return {};
             m_waitForNewMatch = false;
         }
-        m_disconnectCount = 0;
+        bool resumed = false;
+        if (!match.inMatch && match.missingGuidAssociationBlockedByReconnect) {
+            const auto guid = EventMatchGuid(*event);
+            if (std::holds_alternative<TelemetryEvents::ReplayCreatedEvent>(*event)) {
+                m_interrupted.reset();
+                match.missingGuidAssociationBlockedByReconnect = false;
+            } else if (!guid || guid->empty()) {
+                return {};
+            } else if (m_interrupted && *guid == m_interrupted->matchGuid && !ChangedLocalPlayer(*event, match.myPrimaryId)) {
+                match.RestoreInterruptedMatch(std::move(*m_interrupted));
+                m_interrupted.reset();
+                resumed = true;
+            } else if (created || std::holds_alternative<TelemetryEvents::UpdateStateEvent>(*event)) {
+                if (match.finalizedMatchGuids.contains(*guid) || match.pendingDestroyedMatches.contains(*guid)) return {};
+                if (m_interrupted && *guid != m_interrupted->matchGuid)
+                    match.finalizedMatchGuids.insert(std::move(m_interrupted->matchGuid));
+                m_interrupted.reset();
+            } else if (!std::holds_alternative<TelemetryEvents::MatchEndedEvent>(*event) ||
+                       !match.pendingDestroyedMatches.contains(*guid)) {
+                return {};
+            }
+        }
+        // A late winner for a pending game doesn't resume the interrupted one.
+        m_disconnected = m_interrupted != nullptr;
         m_resetAfterDisconnect = false;
-        auto result = TelemetryReducer::ReduceInPlace(live.m_state, *event, context);
-        const bool enriched = PrepareEffects(live.m_state, result.effects);
-        if (result.snapshotChanged || enriched) live.PublishSnapshot(result.rosterMetadataChanged || enriched);
+        auto result = TelemetryReducer::ReduceInPlace(match, *event, context);
+        const bool enriched = PrepareEffects(match, result.effects);
+        if (resumed && !result.effects.pushDiscord) {
+            result.effects.pushDiscord = true;
+            result.effects.discordSnapshot = TelemetryReducer::BuildDiscordSnapshot(match);
+        }
+        if (result.snapshotChanged || enriched || resumed) live.PublishSnapshot(result.rosterMetadataChanged || enriched || resumed);
         return std::move(result.effects);
     }
     if (auto* rank = std::get_if<PostMatchResult>(&message.payload)) {
@@ -92,6 +143,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         SideEffects effects;
         live.Update([&](MatchState& match) {
             const bool changed = match.myPrimaryId != selection->primaryId;
+            if (changed) m_interrupted.reset();
             match.SelectLocalIdentity(selection->primaryId);
             if (!changed) return;
             TelemetryReducerDetail::CapturePreMatchMmr(match);
@@ -104,7 +156,11 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     }
     if (std::holds_alternative<ClearLocalIdentity>(message.payload)) {
         live.Update([&](MatchState& match) {
-            m_waitForNewMatch = match.inMatch || !match.matchGuid.empty();
+            m_waitForNewMatch = match.inMatch || !match.matchGuid.empty() || m_interrupted;
+            if (m_interrupted) {
+                match.finalizedMatchGuids.insert(std::move(m_interrupted->matchGuid));
+                m_interrupted.reset();
+            }
             match.ClearLocalHistory();
             m_historyFloor = match.sessionGeneration;
         });
@@ -116,6 +172,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         return {.pushDiscord = true, .persistLocalPrimaryId = std::string{}, .clearKnownPrimaryIds = true};
     }
     if (std::holds_alternative<ResetSession>(message.payload)) {
+        m_interrupted.reset();
         SideEffects effects;
         live.Update([&](MatchState& match) {
             if (match.StartNewSession(context.nowUnix, &effects.additionalSessionSaves))
@@ -141,28 +198,43 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         return effects;
     }
 
-    m_waitForNewMatch = false;
     const auto& disconnect = std::get<TelemetryDisconnected>(message.payload);
-    if (m_disconnectCount < 5) ++m_disconnectCount;
-    const bool closeIfIdle = !m_settings.reset_session_on_close;
-    const bool reset = !closeIfIdle && !m_resetAfterDisconnect && (!disconnect.rlRunning || m_disconnectCount == 5);
+    auto& match = live.m_state;
+    const bool reset = !disconnect.rlRunning && m_settings.reset_session_on_close && !m_resetAfterDisconnect;
+    if (!m_disconnected) {
+        TelemetryReducer::OnTelemetryDisconnected(match);
+        const int64_t lastEventMs = match.currentReducerNowMs > 0 ? match.currentReducerNowMs : context.nowMs;
+        if (disconnect.rlRunning && match.inMatch && !match.matchFinalized && !match.nonLiveReplayActive &&
+            !match.matchGuid.empty() && std::chrono::milliseconds(context.nowMs - lastEventMs) < ReconnectWindow) {
+            m_interrupted = std::make_unique<InterruptedMatch>();
+            m_interrupted->lastEventMs = lastEventMs;
+        }
+        match.ClearActiveMatchOnDisconnect(m_interrupted.get());
+    }
+    if (!disconnect.rlRunning) {
+        m_interrupted.reset();
+        match.missingGuidAssociationBlockedByReconnect = false;
+        match.nonLiveReplayActive = false;
+    }
     if (reset) {
         m_resetAfterDisconnect = true;
         std::cout << "[SessionCore] Game closed. Resetting session stats.\n";
     }
 
     SideEffects effects;
-    live.Update([&](MatchState& match) {
-        TelemetryReducer::OnTelemetryDisconnected(match);
-        const bool captured = reset ? match.StartNewSession(context.nowUnix, &effects.additionalSessionSaves)
-                                    : closeIfIdle && !match.inMatch && match.CloseIdleSession(context.nowUnix, &effects.additionalSessionSaves);
-        if (captured) {
-            if (reset && m_settings.show_session_recap_on_close) ++match.recapSequence;
-            effects.persistSession = match.lastSessionRecap;
-        }
-        match.ClearActiveMatchOnDisconnect();
-    });
-    effects.pushDiscord = true;
+    const auto generation = match.sessionGeneration;
+    const bool captured = reset ? match.StartNewSession(context.nowUnix, &effects.additionalSessionSaves)
+                                : !m_settings.reset_session_on_close && !m_interrupted &&
+                                      match.CloseIdleSession(context.nowUnix, &effects.additionalSessionSaves);
+    if (captured) {
+        if (reset && m_settings.show_session_recap_on_close) ++match.recapSequence;
+        effects.persistSession = match.lastSessionRecap;
+    }
+    if (!m_disconnected || generation != match.sessionGeneration) {
+        live.PublishSnapshot();
+        effects.pushDiscord = true;
+    }
+    m_disconnected = true;
     return effects;
 }
 

@@ -47,13 +47,37 @@ struct MatchLedger {
     std::unordered_map<std::string, int64_t> lastShotMs;
 };
 
-struct MatchState : MatchSnapshotData, MatchLedger {
+struct MatchRuntime : MatchLedger {
     // Players pruned from the live roster remain available for match persistence.
     std::unordered_map<std::string, PlayerData> departedRoster;
-    int64_t currentReducerNowUnixMs = 0;
-
+    std::unordered_map<std::string, int64_t> lastPlayerSeenMs;
+    bool roundActive = true;
+    std::string uiMatchGuid;
+    bool countdownSeenThisRound = false;
     bool hasObservedMatchClock = false;
     int64_t lastMatchClockSampleAtMs = 0;
+    std::optional<float> regulationClockStart;
+    float regulationClockLatest = 0.0f;
+    std::optional<int64_t> overtimeStartedAtMs;
+    std::optional<int64_t> currentPauseStartMs;
+    struct PauseInterval {
+        int64_t startMs = 0;
+        int64_t endMs = 0;
+    };
+    std::vector<PauseInterval> pauseIntervals;
+};
+
+struct InterruptedMatch {
+    ActiveMatchState active;
+    MatchTimeline timeline;
+    MatchRuntime runtime;
+    std::string matchGuid;
+    int64_t lastEventMs = 0;
+};
+
+struct MatchState : MatchSnapshotData, MatchRuntime {
+    int64_t currentReducerNowUnixMs = 0;
+    int64_t currentReducerNowMs = 0;
     std::unordered_map<std::string, int> lastPlayerBoost;
     std::unordered_set<std::string> boostRespawnPending;
     std::unordered_map<std::string, CapturedMatch> pendingDestroyedMatches;
@@ -61,24 +85,10 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     std::string ratingRun;
     uint64_t nextMatchGeneration = 0;
     bool missingGuidAssociationBlockedByReconnect = false;
-    std::unordered_map<std::string, int64_t> lastPlayerSeenMs;
-
-    bool roundActive = true;
-    std::string uiMatchGuid;
-    bool countdownSeenThisRound = false;
     std::unordered_set<std::string> identityCandidates;
     int missedMyIdCount = 0;
     std::string lastKnownMyId;
     std::string lastConfirmedLocalAccount;
-    std::optional<float> regulationClockStart;
-    float regulationClockLatest = 0.0f;
-    std::optional<int64_t> overtimeStartedAtMs;
-    std::optional<int64_t> currentPauseStartMs;
-    int64_t currentReducerNowMs = 0;
-    struct PauseInterval {
-        int64_t startMs = 0;
-        int64_t endMs = 0;
-    };
     std::string mmrOwnerPrimaryId;
     std::vector<SessionRating::Member> ratingMembers;
 
@@ -106,10 +116,10 @@ struct MatchState : MatchSnapshotData, MatchLedger {
     std::string RatingGeneration(const std::string& account) const;
     void RefreshInactiveMatchGuids();
     void SyncSessionMmrChange();
-    std::vector<PauseInterval> pauseIntervals;
 
     void ResetMatch(const std::string& newArena, const std::string& newArenaAsset = "");
-    void ClearActiveMatchOnDisconnect();
+    void ClearActiveMatchOnDisconnect(InterruptedMatch* interrupted = nullptr);
+    void RestoreInterruptedMatch(InterruptedMatch&& interrupted);
     // Only the selected account's recap can trigger the automatic popup.
     bool StartNewSession(int64_t endedAtUnix, std::vector<SessionRecap>* otherRecaps = nullptr);
     bool CloseIdleSession(int64_t nowUnix, std::vector<SessionRecap>* otherRecaps = nullptr);
