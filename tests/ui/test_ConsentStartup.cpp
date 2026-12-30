@@ -44,10 +44,17 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         db->SetSummaryService(state->summaries);
         state->polls = std::make_shared<PollService>(app.m_accountClient);
         app.m_tournamentService = std::make_shared<Tournaments::TournamentScheduleService>(false);
+        app.m_mmrFetcher = std::make_shared<MmrService>(state->liveMatch);
+        app.m_accountManager = std::make_shared<AccountManagerService>(db, app.m_mmrFetcher);
+        app.m_uploader = std::make_unique<ReplayUploader>(state->liveMatch, state->status, db, app.m_telemetryManager);
     }
 
     void StartAfterConsent(App& app) {
         app.StartConsentedServicesAsync();
+    }
+
+    bool StartedServices(const App& app) const {
+        return app.m_consentStartup.joinable() || app.m_streaming != nullptr;
     }
 
     std::shared_ptr<SessionMailbox> StartLocalServices(App& app, std::shared_ptr<ITrackerRankProvider> tracker) {
@@ -56,18 +63,16 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         MmrTimings timings;
         timings.postMatchInitialDelay = std::chrono::milliseconds{0};
         app.m_mmrFetcher = std::make_shared<MmrService>(state->liveMatch, nullptr, nullptr, std::move(tracker), timings);
-        app.m_mmrFetcher->Start();
         app.m_accountManager = std::make_shared<AccountManagerService>(db, app.m_mmrFetcher);
-        app.m_accountManager->Start();
+#if OMNISTATS_ENABLE_DISCORD
         app.m_discordManager = std::make_shared<DiscordManager>();
+#endif
         app.m_sessionCore = std::make_unique<SessionCoreThread>(state, db, app.m_discordManager, app.m_mmrFetcher, app.m_accountManager);
         app.m_sessionCore->Start();
         auto mailbox = app.m_sessionCore->Mailbox();
         app.m_statsClient = std::make_unique<StatsClient>(state->status, mailbox);
         app.m_inputManager = std::make_unique<InputManager>(state);
         app.m_inputManager->Start();
-        app.m_uploader = std::make_unique<ReplayUploader>(state->liveMatch, state->status, db, app.m_telemetryManager);
-        app.m_uploader->Start();
         app.m_overlay = std::make_unique<Overlay>(state);
         return mailbox;
     }
@@ -76,6 +81,25 @@ class ConsentStartupTest : public RmlUiControllerStateTest {
         app.m_statsClient->Start();
     }
 };
+
+TEST_F(ConsentStartupTest, PreviousAgreementCannotStartIntegrationsOnExit) {
+    Config::Update([](ConfigData& c) {
+        c.onboarding_completed = true;
+        c.privacy_policy_accepted_version = "2026-12-16";
+        c.terms_accepted_version = "2026-07-12";
+        c.enable_mmr_tracking = c.auto_upload_replays = c.streaming_enabled = true;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    App app;
+    SetServices(app, state, db);
+    StartAfterConsent(app);
+    EXPECT_FALSE(StartedServices(app));
+    app.Stop();
+    EXPECT_TRUE(db->GetSetting("last_run_version").empty());
+}
 
 TEST_F(ConsentStartupTest, AcceptingTermsStartsDatabaseWorkOffRenderThread) {
     WarpDevice warp;
@@ -129,7 +153,6 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     ASSERT_TRUE(db->Initialize(":memory:"));
     App app;
     SetServices(app, state, db);
-    StartAfterConsent(app);
     constexpr auto account = "Steam|76561198000000001";
     constexpr auto guid = "destroyed-before-app-shutdown";
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& match) {
@@ -139,6 +162,7 @@ TEST_F(ConsentStartupTest, ApplicationStopDrainsCoreBeforeDatabaseWriter) {
     auto tracker = std::make_shared<CapturePostMatchRequest>();
     auto dispatched = tracker->dispatched.get_future();
     const auto mailbox = StartLocalServices(app, tracker);
+    StartAfterConsent(app);
     ASSERT_TRUE(mailbox->Post(TelemetryEvents::MatchCreatedEvent{guid}));
     ASSERT_TRUE(mailbox->Post(TelemetryEvents::UpdateStateEvent{
         .arena = "stadium_p", .matchGuid = guid, .playlistId = 10, .teamScores = {2, 2}, .hasTeamScores = true, .teamScorePresent = {true, true}, .players = {{.primaryId = account, .name = "Hero", .team = 0}, {.primaryId = "Epic|opponent", .name = "Opponent", .team = 1}}}));

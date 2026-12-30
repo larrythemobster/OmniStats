@@ -1,4 +1,5 @@
 #include "updater/UpdaterCommon.hpp"
+#include "core/config/AppVersion.hpp"
 #include "updater/UpdaterPaths.hpp"
 #include "network/http/SigningConfig.hpp"
 #include "updater/AuthenticodeStatus.hpp"
@@ -359,13 +360,7 @@ namespace UpdaterCommon {
             localVersion = GetFileVersion(appInLocalAppData);
         }
 
-        if (localVersion.empty()) {
-#ifdef OMNISTATS_VERSION
-            localVersion = OMNISTATS_VERSION;
-#else
-            localVersion = "2.0.0";
-#endif
-        }
+        if (localVersion.empty()) localVersion = AppVersion::Current;
         return localVersion;
     }
 

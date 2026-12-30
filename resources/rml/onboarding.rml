@@ -21,11 +21,12 @@
                     <div class="wizard-lead">OmniStats saves match history on this PC. You don't need to sign in to record matches.</div>
                     <div class="status-card consent-card">
                         <div class="setting-name">Required diagnostics</div>
-                        <div class="setting-help">At startup, OmniStats sends the app version, a random install ID and feature settings. This excludes names and match data. We count views and answers to the match sharing prompt separately, without install IDs.</div>
+                        <div class="setting-help">Startup reports include your app version, a random install ID and feature settings, not names or match details. We count activity and saved games. Signed-in games can count toward a referral.</div>
+                        <div class="setting-help">OmniStats checks for polls and reports views even if you skip them. We use your account when signed in, otherwise a separate random ID. We count sharing prompt views and answers without install IDs.</div>
                     </div>
                     <div class="status-card consent-card">
                         <div class="setting-name">Off by default</div>
-                        <div class="setting-help">Match sharing, Tracker Network ranks, Discord, Ballchasing, crash reports and automatic updates are optional. OmniStats always checks for updates.</div>
+                        <div class="setting-help">Rank lookups, Discord, Ballchasing, crash reports and automatic updates are optional. OmniStats checks for updates. Our servers can save rank changes for anyone looked up, including nonusers.</div>
                         <div class="setting-help">If you share match summaries for rank comparisons, they include a random install ID and a hashed match ID. We delete them after 180 days. Turn sharing off in Settings &gt; Data &amp; privacy.</div>
                     </div>
                     <div class="row gap-sm view-actions">
@@ -137,7 +138,7 @@
             </div>
 
             <div class="view-body" data-if="step == total_steps - 2">
-                <div class="wizard-lead">All four services are off by default. Each sends data outside this PC. You can turn them on later in Settings.</div>
+                <div class="wizard-lead">These services are off by default. Each sends data outside this PC. You can turn them on later in Settings.</div>
                 <div class="setting-row">
                     <div class="setting-info">
                         <div class="setting-name">Tracker Network rank lookup</div>
@@ -145,10 +146,10 @@
                     </div>
                     <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="enable_mmr_tracking" data-checked="mmr_tracking" /><span class="toggle-thumb"></span></div>
                 </div>
-                <div class="setting-row">
+                <div class="setting-row" data-if="discord_available">
                     <div class="setting-info">
                         <div class="setting-name">Discord Rich Presence</div>
-                        <div class="setting-help">Shows your current match on your Discord profile after you restart OmniStats.</div>
+                        <div class="setting-help">Shows your match on Discord after restart. Ages 13+ only, or older if Discord requires it in your country.</div>
                     </div>
                     <div class="toggle-switch"><input type="checkbox" class="checkbox" data-setting="discord_rpc_enabled" data-checked="discord" /><span class="toggle-thumb"></span></div>
                 </div>

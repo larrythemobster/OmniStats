@@ -25,6 +25,7 @@ if(OMNISTATS_BUILD_BENCHMARKS)
 endif()
 
 # Read version from vcpkg.json (Single Source of Truth)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json" VCPKG_JSON_CONTENT)
 string(JSON OMNISTATS_VERSION GET "${VCPKG_JSON_CONTENT}" "version")
 
@@ -104,7 +105,14 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+option(OMNISTATS_OFFICIAL_RELEASE "Require the complete distribution and its tests" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DiscordSocialSdk.cmake")
+add_compile_definitions(OMNISTATS_ENABLE_DISCORD=$<BOOL:${OMNISTATS_ENABLE_DISCORD}>)
+
+# Keep version changes out of shared PCHs and unrelated compile commands.
+configure_file(cmake/AppVersion.cpp.in "${OMNISTATS_GENERATED_RESOURCE_DIR}/AppVersion.cpp" @ONLY)
+add_library(omnistats_version STATIC "${OMNISTATS_GENERATED_RESOURCE_DIR}/AppVersion.cpp")
+target_include_directories(omnistats_version PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 # -----------------------------------------------------------------------------
 # Replay analysis (Rust static library, see replay-analysis/)
@@ -145,6 +153,9 @@ file(GLOB_RECURSE DATABASE_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE NETWORK_SOURCES CONFIGURE_DEPENDS
     "src/network/*.cpp" "src/network/*.h" "src/network/*.hpp"
 )
+if(NOT OMNISTATS_ENABLE_DISCORD)
+    list(REMOVE_ITEM NETWORK_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/network/DiscordManager.cpp")
+endif()
 file(GLOB_RECURSE CORE_SOURCES CONFIGURE_DEPENDS
     "src/core/*.cpp" "src/core/*.h" "src/core/*.hpp"
     "src/pro/*.cpp" "src/pro/*.hpp"
@@ -174,7 +185,6 @@ function(omnistats_configure_layer_target target)
     target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(${target} PRIVATE
         OMNISTATS_ENABLE_LOW_LEVEL_HOOK=$<BOOL:${OMNISTATS_ENABLE_LOW_LEVEL_HOOK}>
-        OMNISTATS_VERSION="${OMNISTATS_VERSION}"
     )
     if(MSVC)
         target_compile_options(${target} PRIVATE
@@ -227,6 +237,21 @@ endfunction()
 # Private Service Module Integration
 # -----------------------------------------------------------------------------
 option(OMNISTATS_USE_PRIVATE_SERVICES "Use private OmniStats service module if present" ON)
+option(OMNISTATS_USE_PRO_MODULE "Use private OmniStats Pro engine if present" ON)
+if(OMNISTATS_OFFICIAL_RELEASE)
+    foreach(required BUILD_TESTING OMNISTATS_BUILD_UPDATER OMNISTATS_ENABLE_DISCORD
+                     OMNISTATS_USE_PRIVATE_SERVICES OMNISTATS_USE_PRO_MODULE)
+        if(NOT ${required})
+            message(FATAL_ERROR "Official releases require ${required}=ON")
+        endif()
+    endforeach()
+    foreach(module private pro)
+        if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${module}/CMakeLists.txt")
+            message(FATAL_ERROR "Official releases require the ${module} module checkout")
+        endif()
+    endforeach()
+endif()
+
 if(OMNISTATS_USE_PRIVATE_SERVICES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/private/CMakeLists.txt")
     set(OMNISTATS_PUBLIC_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_subdirectory(private)
@@ -237,7 +262,6 @@ else()
     message(STATUS "OmniNet backend: stub (tracker.gg only, no sign-in/telemetry)")
 endif()
 
-option(OMNISTATS_USE_PRO_MODULE "Use private OmniStats Pro engine if present" ON)
 if(OMNISTATS_USE_PRO_MODULE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pro/CMakeLists.txt")
     set(OMNISTATS_PUBLIC_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_subdirectory(pro)
@@ -256,6 +280,7 @@ endif()
 omnistats_add_layer_library(omnistats_utils
     SOURCES ${UTILS_SOURCES}
     LIBRARIES
+        omnistats_version
         nlohmann_json::nlohmann_json
         unofficial::sqlite3::sqlite3
         ZLIB::ZLIB
@@ -289,7 +314,7 @@ omnistats_add_layer_library(omnistats_network
         unofficial-sodium::sodium
         nlohmann_json::nlohmann_json
         asio::asio
-        DiscordSocialSdk
+        omnistats_version
         crypt32.lib
         Ws2_32.lib
         Wldap32.lib
@@ -299,12 +324,15 @@ omnistats_add_layer_library(omnistats_network
         wintrust.lib
 )
 
+if(OMNISTATS_ENABLE_DISCORD)
+    target_link_libraries(omnistats_network PRIVATE DiscordSocialSdk)
+endif()
+
 omnistats_add_layer_library(omnistats_core
     SOURCES ${CORE_SOURCES}
     LIBRARIES
         omnistats_replay_analysis
         nlohmann_json::nlohmann_json
-        DiscordSocialSdk
         bcrypt.lib
         crypt32.lib
         shell32.lib
@@ -315,6 +343,7 @@ omnistats_add_layer_library(omnistats_core
 omnistats_add_layer_library(omnistats_ui
     SOURCES ${UI_SOURCES}
     LIBRARIES
+        omnistats_version
         omnistats_pro
         RmlUi::RmlUi
         SDL2::SDL2-static
@@ -340,6 +369,7 @@ add_library(omnistats_updater STATIC ${UPDATER_ONLY_SOURCES})
 omnistats_configure_layer_target(omnistats_updater)
 omnistats_enable_shared_pch(omnistats_updater)
 target_link_libraries(omnistats_updater PUBLIC
+        omnistats_version
         CURL::libcurl
         version.lib
         crypt32.lib
@@ -367,7 +397,6 @@ omnistats_copy_discord_sdk(${PROJECT_NAME})
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     OMNISTATS_ENABLE_LOW_LEVEL_HOOK=$<BOOL:${OMNISTATS_ENABLE_LOW_LEVEL_HOOK}>
-    OMNISTATS_VERSION="${OMNISTATS_VERSION}"
     $<$<CONFIG:Debug>:OMNISTATS_RML_DEV_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources/rml">
 )
 
@@ -418,9 +447,6 @@ if(OMNISTATS_BUILD_UPDATER)
         "${OMNISTATS_UPDATER_RESOURCE_FILE}"
     )
     target_include_directories(OmniStatsUpdater PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_compile_definitions(OmniStatsUpdater PRIVATE
-        OMNISTATS_VERSION="${OMNISTATS_VERSION}"
-    )
     target_link_libraries(OmniStatsUpdater PRIVATE
         omnistats_updater
         CURL::libcurl
@@ -482,7 +508,6 @@ if(BUILD_TESTING)
         OMNISTATS_ENABLE_LOW_LEVEL_HOOK=$<BOOL:${OMNISTATS_ENABLE_LOW_LEVEL_HOOK}>
         OMNISTATS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         OMNISTATS_BINARY_DIR="${CMAKE_CURRENT_BINARY_DIR}"
-        OMNISTATS_VERSION="${OMNISTATS_VERSION}"
     )
 
     target_link_libraries(OmniStatsTests PRIVATE
@@ -530,7 +555,6 @@ if(BUILD_TESTING)
         omnistats_enable_shared_pch(OmniStatsBenchmarks)
         target_compile_definitions(OmniStatsBenchmarks PRIVATE
             OMNISTATS_ENABLE_LOW_LEVEL_HOOK=$<BOOL:${OMNISTATS_ENABLE_LOW_LEVEL_HOOK}>
-            OMNISTATS_VERSION="${OMNISTATS_VERSION}"
         )
         target_link_libraries(OmniStatsBenchmarks PRIVATE
             benchmark::benchmark_main
@@ -568,7 +592,6 @@ if(BUILD_TESTING)
         target_include_directories(OmniStatsFuzzer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_compile_definitions(OmniStatsFuzzer PRIVATE
             OMNISTATS_ENABLE_LOW_LEVEL_HOOK=$<BOOL:${OMNISTATS_ENABLE_LOW_LEVEL_HOOK}>
-            OMNISTATS_VERSION="${OMNISTATS_VERSION}"
         )
         target_link_libraries(OmniStatsFuzzer PRIVATE
             omnistats_ui

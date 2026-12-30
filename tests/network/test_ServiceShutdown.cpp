@@ -168,11 +168,13 @@ TEST(ServiceShutdown, AccountManagerStopsItsQueueBeforeStartAndAfterWork) {
     EXPECT_FALSE(queue->Enqueue([] {}));
 }
 
+#if OMNISTATS_ENABLE_DISCORD
 TEST(ServiceShutdown, DiscordCanStopWithoutOpeningSdkIpc) {
     DiscordManager discord;
     MeasureStop([&] { discord.Shutdown(); });
     discord.Shutdown();
 }
+#endif
 
 TEST(ServiceShutdown, TrayCanStopWithoutCreatingAShellIcon) {
     TrayIcon tray(nullptr);

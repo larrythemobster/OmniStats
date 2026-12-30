@@ -5,6 +5,18 @@
 #include <string>
 #include <vector>
 #include "core/config/AppVersion.hpp"
+#include "core/config/Config.hpp"
+#include <nlohmann/json.hpp>
+
+TEST(VersionConsistencyTest, DesktopAgreementMatchesAccountRegistration) {
+    const auto web = std::filesystem::path(OMNISTATS_SOURCE_DIR).parent_path() / "Web" / "backend";
+    if (!std::filesystem::is_directory(web)) GTEST_SKIP() << "Standalone client checkout";
+    std::ifstream input(web / "policy_versions.json");
+    ASSERT_TRUE(input);
+    const auto versions = nlohmann::json::parse(input);
+    EXPECT_EQ(versions.at("privacy_version"), Config::CurrentPrivacyPolicyVersion);
+    EXPECT_EQ(versions.at("terms_version"), Config::CurrentTermsVersion);
+}
 
 // Helper to extract the version string from vcpkg.json
 std::string ReadVersionFromVcpkgJson(const std::filesystem::path& vcpkgPath) {

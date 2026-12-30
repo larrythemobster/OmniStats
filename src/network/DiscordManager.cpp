@@ -6,6 +6,9 @@
 #define DISCORDPP_IMPLEMENTATION
 #include <discordpp.h>
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <chrono>
 #include <ctime>
 #include <iostream>

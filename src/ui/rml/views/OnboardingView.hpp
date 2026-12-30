@@ -62,8 +62,9 @@ class OnboardingView {
     bool m_statsCanFix = false;
     bool m_statsRepairing = false;
     bool m_secondMonitor = false;
-    bool m_consentRequired = false;
+    bool m_consentRequired = true;
     bool m_mmrTracking = false;
+    bool m_discordAvailable = OMNISTATS_ENABLE_DISCORD != 0;
     bool m_discord = false;
     bool m_crashReports = false;
     bool m_autoUpdates = false;

@@ -158,38 +158,28 @@ int App::Run() {
     });
     m_tournamentService = std::make_shared<Tournaments::TournamentScheduleService>();
 
-    m_dbManager->SetTelemetryManager(m_telemetryManager);
     m_accountClient->SetTelemetryManager(m_telemetryManager);
     m_tournamentService->SetAccountClient(m_accountClient);
-
-    if (consentedAtStartup) StartConsentedServices(m_state->status);
-
-    // Start Backend Threads
     m_curlImpersonate = std::make_shared<CurlImpersonate>();
     m_mmrFetcher = std::make_shared<MmrService>(m_state->liveMatch, m_accountClient, nullptr, nullptr, MmrTimings{}, m_curlImpersonate);
 
     m_accountManager = std::make_shared<AccountManagerService>(m_dbManager, m_mmrFetcher, nullptr, nullptr,
                                                                std::make_shared<OmniNetRankHistory>(m_accountClient));
-    m_accountManager->Start();
-    m_accountManager->QueueStartupRefresh();
-
-    if (Config::ReadFlag(&ConfigData::discord_rpc_enabled)) {
-        m_discordManager = std::make_shared<DiscordManager>(m_telemetryManager);
-        m_discordManager->Initialize();
-    }
+#if OMNISTATS_ENABLE_DISCORD
+    if (startupConf.discord_rpc_enabled) m_discordManager = std::make_shared<DiscordManager>(m_telemetryManager);
+#endif
     m_sessionCore = std::make_unique<SessionCoreThread>(m_state, m_dbManager, m_discordManager, m_mmrFetcher, m_accountManager);
     const auto& mailbox = m_sessionCore->Mailbox();
+    m_uploader = std::make_unique<ReplayUploader>(m_state->liveMatch, m_state->status, m_dbManager, m_telemetryManager);
+    if (consentedAtStartup) StartConsentedServices(m_state->status);
+
     m_sessionCore->Start();
-    m_mmrFetcher->Start();
     m_statsClient = std::make_unique<StatsClient>(m_state->status, mailbox);
     m_statsClient->SetTelemetryManager(m_telemetryManager);
     m_statsClient->Start();
 
     m_inputManager = std::make_unique<InputManager>(m_state, m_telemetryManager);
     m_inputManager->Start();
-
-    m_uploader = std::make_unique<ReplayUploader>(m_state->liveMatch, m_state->status, m_dbManager, m_telemetryManager);
-    m_uploader->Start();
 
     m_overlay = std::make_unique<Overlay>(m_state, m_dbManager, m_accountManager, m_remoteConfig, m_tournamentService, m_telemetryManager, m_accountClient);
     if (!m_overlay->Initialize()) {
@@ -201,7 +191,6 @@ int App::Run() {
         m_overlay->SetConsentHandler([this] { StartConsentedServicesAsync(); });
     }
 
-    m_streaming = std::make_unique<Streaming::Service>(m_state, m_dbManager);
     m_overlay->RunLoop();
 
     Stop();
@@ -214,6 +203,7 @@ void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
             status, ExternalUpdaterLauncher::BackgroundUpdateCheckReason::Initial);
     }
     m_telemetryManager->Initialize(m_dbManager, m_accountClient);
+    m_dbManager->SetTelemetryManager(m_telemetryManager);
     if (status->statsApiChecked.load()) {
         std::lock_guard<std::mutex> lock(status->statsApiMutex);
         m_telemetryManager->RecordStatsApiCheck(status->statsApiResult.status);
@@ -223,9 +213,18 @@ void App::StartConsentedServices(const std::shared_ptr<UiStatus>& status) {
     m_state->summaries->Start();
     m_state->polls->Start();
     m_tournamentService->Start();
+    m_accountManager->Start();
+    m_mmrFetcher->Start();
+    m_accountManager->QueueStartupRefresh();
+#if OMNISTATS_ENABLE_DISCORD
+    if (m_discordManager && Config::ReadFlag(&ConfigData::discord_rpc_enabled)) m_discordManager->Initialize();
+#endif
+    m_uploader->Start();
+    m_streaming = std::make_unique<Streaming::Service>(m_state, m_dbManager);
 }
 
 void App::StartConsentedServicesAsync() {
+    if (!Config::HasCurrentConsent(Config::Read())) return;
     m_consentStartup = std::jthread([this, status = m_state->status] {
         try {
             m_accountClient->SyncFromConfig();
@@ -266,10 +265,9 @@ void App::Stop() {
         m_accountManager->Stop();
         std::cout << "[Main] AccountManager stopped.\n";
     }
-    if (m_discordManager) {
-        m_discordManager->Shutdown();
-        std::cout << "[Main] DiscordManager stopped.\n";
-    }
+#if OMNISTATS_ENABLE_DISCORD
+    if (m_discordManager) m_discordManager->Shutdown();
+#endif
     if (m_uploader) {
         m_uploader->Stop();
         std::cout << "[Main] ReplayUploader stopped.\n";

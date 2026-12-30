@@ -27,6 +27,8 @@ TEST_F(RmlUiControllerStateTest, CameraPresetSearchOpensAccountsWithImportAndExp
     Click(controller, links.front());
     controller.Update(Config::Read(), true);
     controller.Render();
+    const auto* presence = root->QuerySelector("[data-setting='discord_rpc_enabled']");
+    EXPECT_EQ(presence != nullptr, OMNISTATS_ENABLE_DISCORD != 0);
     for (const auto* selector : {"button[data-action='camera-preset-export']", "button[data-action='camera-preset-import']"}) {
         auto* button = root->QuerySelector(selector);
         ASSERT_NE(button, nullptr) << selector;

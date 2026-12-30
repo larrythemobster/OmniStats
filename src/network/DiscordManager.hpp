@@ -1,22 +1,16 @@
 #pragma once
-#include <string>
-#include <memory>
-#include <atomic>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
-#include <array>
-
 #include "core/state/DiscordPresenceSnapshot.hpp"
 
-namespace discordpp {
-    class Client;
-}
+#if OMNISTATS_ENABLE_DISCORD
+#include <memory>
+#include <thread>
 
 class TelemetryManager;
+#endif
 
 class DiscordManager {
   public:
+#if OMNISTATS_ENABLE_DISCORD
     explicit DiscordManager(std::shared_ptr<TelemetryManager> telemetry = nullptr);
     virtual ~DiscordManager();
 
@@ -32,4 +26,8 @@ class DiscordManager {
     std::jthread m_worker;
     bool m_detached = false;
     std::shared_ptr<TelemetryManager> m_telemetry;
+#else
+    virtual ~DiscordManager() = default;
+    virtual void PushPresenceUpdate(const DiscordPresenceSnapshot& snapshot) = 0;
+#endif
 };

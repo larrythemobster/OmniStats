@@ -1,0 +1,3 @@
+#include "core/config/AppVersion.hpp"
+
+const char* const AppVersion::Current = "@OMNISTATS_VERSION@";

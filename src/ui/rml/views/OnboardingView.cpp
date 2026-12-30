@@ -89,6 +89,7 @@ bool OnboardingView::Create(Rml::Context* context) {
     constructor.Bind("stats_repairing", &m_statsRepairing);
     constructor.Bind("second_monitor", &m_secondMonitor);
     constructor.Bind("mmr_tracking", &m_mmrTracking);
+    constructor.Bind("discord_available", &m_discordAvailable);
     constructor.Bind("discord", &m_discord);
     constructor.Bind("crash_reports", &m_crashReports);
     constructor.Bind("auto_updates", &m_autoUpdates);

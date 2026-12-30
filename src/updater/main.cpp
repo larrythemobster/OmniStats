@@ -21,9 +21,6 @@
 #pragma comment(linker, "/SUBSYSTEM:windows /ENTRY:mainCRTStartup")
 #endif
 
-#ifndef OMNISTATS_VERSION
-#define OMNISTATS_VERSION "2.0.0"
-#endif
 #include "network/http/SigningConfig.hpp"
 #include "network/http/CurlRuntime.hpp"
 

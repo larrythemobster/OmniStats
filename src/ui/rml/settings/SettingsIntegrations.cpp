@@ -134,7 +134,11 @@ std::string SettingsPages::RenderAccounts(
         << ActionRow("Camera presets",
                      "On each account, open Rocket League to the main menu, then quit. Export before switching accounts. Import afterward, then restart the game. Import backs up your settings and changes only the camera, not your controls.",
                      Button("camera-preset-export", "Export", "ghost") + Button("camera-preset-import", "Import", "ghost"))
-        << ToggleControl("discord_rpc_enabled", "Discord Rich Presence", "Show your match on Discord. Restart OmniStats to apply.", config.discord_rpc_enabled)
+#if OMNISTATS_ENABLE_DISCORD
+        << ToggleControl("discord_rpc_enabled", "Discord Rich Presence",
+                         "Show your match on Discord. Ages 13+ only, or older if Discord requires it in your country. Restart OmniStats to apply.",
+                         config.discord_rpc_enabled)
+#endif
         << "</div>" << SectionEnd();
     return out.str();
 }

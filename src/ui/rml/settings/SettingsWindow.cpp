@@ -304,8 +304,12 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         {SettingsPage::Reminders, More, "season tournament reminders reward countdown region schedule sound"},
         {SettingsPage::Replays, More, "replay saving ballchasing uploads api token visibility private public unlisted filter ranked wins queue auto-save key local analysis analyze boost pads positioning field maps"},
         {SettingsPage::Streaming, More, "obs browser source streaming broadcast twitch youtube lan dual second pc overlay port network server firewall private key widget playlist stats style font text size color colour layout theme vertical opacity title hide player names"},
-        {SettingsPage::Accounts, Support, "identity sign in login epic steam tracker live ranks discord rich presence devices rocket league camera preset settings import export pro subscription"},
-        {SettingsPage::DataSupport, Support, "privacy diagnostics crash reports share sharing match summaries history database local data folder import export backup merge delete"},
+        {SettingsPage::Accounts, Support, "identity sign in login epic steam tracker live ranks "
+#if OMNISTATS_ENABLE_DISCORD
+                                          "discord rich presence "
+#endif
+                                          "devices rocket league camera preset settings import export pro subscription"},
+        {SettingsPage::DataSupport, Support, "privacy diagnostics crash reports share sharing match summaries history database local data folder import export backups weekly restore merge delete deletion"},
         {SettingsPage::Troubleshooting, Support, "stats api connection port path ini repair debug logs diagnostics help discord support bundle"},
     };
     std::vector<std::string> terms;

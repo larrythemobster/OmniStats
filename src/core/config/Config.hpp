@@ -151,8 +151,8 @@ struct ConfigData {
 #include <functional>
 class SecretStore;
 namespace Config {
-    inline constexpr const char* CurrentPrivacyPolicyVersion = "2026-12-16";
-    inline constexpr const char* CurrentTermsVersion = "2026-07-12";
+    inline constexpr const char* CurrentPrivacyPolicyVersion = "2026-12-25";
+    inline constexpr const char* CurrentTermsVersion = "2026-12-21";
 
     inline bool HasCurrentConsent(const ConfigData& config) {
         return config.privacy_policy_accepted_version == CurrentPrivacyPolicyVersion &&
