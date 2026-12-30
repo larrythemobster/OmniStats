@@ -127,7 +127,7 @@ add_custom_command(
 add_custom_target(omnistats_replay_analysis_build DEPENDS "${OMNISTATS_REPLAY_LIB}")
 add_library(omnistats_replay_analysis INTERFACE)
 target_link_libraries(omnistats_replay_analysis INTERFACE
-    "${OMNISTATS_REPLAY_LIB}" ws2_32.lib userenv.lib ntdll.lib bcrypt.lib advapi32.lib kernel32.lib)
+    "${OMNISTATS_REPLAY_LIB}" ws2_32.lib userenv.lib ntdll.lib bcrypt.lib advapi32.lib synchronization.lib kernel32.lib)
 add_dependencies(omnistats_replay_analysis omnistats_replay_analysis_build)
 
 # -----------------------------------------------------------------------------
@@ -384,9 +384,11 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ThirdPartyNotices.cmake")
 set(OMNISTATS_NOTICES_FILE "${CMAKE_CURRENT_BINARY_DIR}/THIRD_PARTY_NOTICES.txt")
 omnistats_generate_third_party_notices("${OMNISTATS_NOTICES_FILE}")
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+add_custom_target(omnistats_notices
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OMNISTATS_NOTICES_FILE}" "$<TARGET_FILE_DIR:${PROJECT_NAME}>/THIRD_PARTY_NOTICES.txt"
+    VERBATIM
 )
+add_dependencies(${PROJECT_NAME} omnistats_notices)
 
 if(MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE
@@ -514,6 +516,9 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME OmniStatsTests COMMAND OmniStatsTests)
+    add_test(NAME ReplayLicenseNotices COMMAND "${CMAKE_COMMAND}"
+        "-DCARGO_EXECUTABLE=${CARGO_EXECUTABLE}" "-DOMNISTATS_REPLAY_DIR=${OMNISTATS_REPLAY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/ReplayLicenseNotices.cmake")
 
     # -------------------------------------------------------------------------
     # Google Benchmark Target
