@@ -11,7 +11,6 @@
 #include <utility>
 
 #include "app/ProcessSetup.hpp"
-#include "core/state/LiveMatchStore.hpp"
 #include "database/RenderThreadGuard.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
 #include "platform/InputManager.hpp"
@@ -189,6 +188,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (overlay) overlay->m_recoverDashboardRequested = true;
         return 0;
 
+    case WM_CANCEL_UPDATE:
+        if (overlay) ExternalUpdaterLauncher::CancelUpdate(*overlay->m_state);
+        return 0;
+
     case WM_OPEN_INSIGHTS:
         if (overlay && overlay->m_rmlUi) overlay->m_rmlUi->OpenInsights();
         return 0;
@@ -349,13 +352,10 @@ void Overlay::RunLoop() {
     };
     auto lastInputSignature = inputSignature();
     ExternalUpdaterLauncher::PeriodicUpdateCheckPoll updateCheckPoll;
+    bool trayUpdatePending = false;
 
     while (!done) {
-        if (m_state->ui.updateDownloading) ExternalUpdaterLauncher::PollUpdatePreparation(*m_state);
-        if (m_state->ui.appExitRequested) {
-            std::cout << "[Overlay] Exit requested by external updater.\n";
-            break;
-        }
+        if (m_state->ui.appExitRequested) break;
 
         MSG msg{};
         // Bound each batch so continuous input cannot starve presentation.
@@ -367,7 +367,7 @@ void Overlay::RunLoop() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if (done) break;
+        if (done || m_state->ui.appExitRequested) break;
 
         if (m_deviceLostAt != 0) {
             if (GetTickCount64() < m_deviceRetryAt) {
@@ -404,9 +404,11 @@ void Overlay::RunLoop() {
             m_consentHandler = nullptr;
             handler();
         }
-        if (m_state->status->autoUpdateRequested.load() && m_state->status->autoUpdateRequested.exchange(false) &&
-            updateChecksConsented && m_frameConfig.enable_auto_updates && !m_state->liveMatch->GetSnapshot()->inMatch) {
-            ExternalUpdaterLauncher::StartInteractiveUpdate(*m_state);
+        ExternalUpdaterLauncher::PollUpdatePreparation(*m_state, updateChecksConsented, m_frameConfig.enable_auto_updates);
+        if (m_state->ui.appExitRequested) break;
+        if (m_trayIcon && m_state->ui.updateDownloading != trayUpdatePending) {
+            trayUpdatePending = m_state->ui.updateDownloading;
+            m_trayIcon->SetUpdatePending(trayUpdatePending);
         }
         if (updateCheckPoll.Due(GetTickCount64(), updateChecksConsented)) {
             ExternalUpdaterLauncher::StartBackgroundUpdateCheck(

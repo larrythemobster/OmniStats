@@ -11,9 +11,12 @@
 #include "updater/UpdaterDownload.hpp"
 #include "updater/UpdaterPaths.hpp"
 #include "updater/UpdaterProcess.hpp"
+#include "updater/UpdateHandoff.hpp"
 #include "updater/ReleaseManifest.hpp"
 #include "updater/StatsApiRepair.hpp"
 #include "utils/FileHash.hpp"
+#include <filesystem>
+#include <shlobj.h>
 #include <shellapi.h>
 #include <softpub.h>
 #include <wintrust.h>
@@ -241,7 +244,7 @@ namespace {
     }
 
     // MSI replaces the installed updater. A private copy can wait for its exit code without locking the installation.
-    bool PrepareUpdate(DWORD parentPid, const std::string& targetVersion) {
+    bool PrepareUpdate(DWORD parentPid, const std::string& targetVersion, HANDLE approval) {
         if (!parentPid) return false;
         char executable[MAX_PATH]{};
         const DWORD length = GetModuleFileNameA(nullptr, executable, MAX_PATH);
@@ -263,6 +266,7 @@ namespace {
         }
         std::string args = QuoteCommandLineArg(worker) + " --install-update " + std::to_string(parentPid) +
                            " --ready-event " + std::to_string(reinterpret_cast<uintptr_t>(ready));
+        if (approval) args += " --approval-pipe " + std::to_string(reinterpret_cast<uintptr_t>(approval));
         if (!targetVersion.empty()) args += " --target-version " + QuoteCommandLineArg(targetVersion);
         if (!g_serverOverride.empty()) args += " --server " + QuoteCommandLineArg(g_serverOverride);
         STARTUPINFOA si{sizeof(si)};
@@ -341,7 +345,8 @@ namespace {
         return false;
     }
 
-    bool DownloadAndLaunchMsiUpgrade(const std::string& serverUrl, const std::string& targetVersionParam, DWORD parentPid, HANDLE ready) {
+    bool DownloadAndLaunchMsiUpgrade(const std::string& serverUrl, const std::string& targetVersionParam,
+                                     DWORD parentPid, HANDLE ready, HANDLE approval) {
         const std::string localVersion = UpdaterCommon::GetInstalledAppVersion();
 
         ReleaseManifest manifest;
@@ -415,12 +420,13 @@ namespace {
         if (ready) {
             HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
             const bool signaled = parent && WaitForSingleObject(parent, 0) == WAIT_TIMEOUT && SetEvent(ready);
-            const DWORD wait = signaled ? WaitForSingleObject(parent, 60000) : WAIT_FAILED;
+            // The exit deadline starts after the match, not at download completion.
+            const bool approved = signaled && (!approval || UpdateHandoff::WaitForApproval(approval));
+            const DWORD wait = approved ? WaitForSingleObject(parent, 60000) : WAIT_FAILED;
             if (parent) CloseHandle(parent);
             if (wait != WAIT_OBJECT_0) {
                 CloseHandle(package);
-                // The app can defer shutdown if a match begins during the download.
-                if (wait == WAIT_TIMEOUT)
+                if ((signaled && !approved) || wait == WAIT_TIMEOUT)
                     UpdaterCommon::RecordUpdaterEvent("update_deferred", targetVersion, "", localVersion);
                 else
                     UpdaterCommon::RecordUpdaterEvent("handoff_failed", targetVersion, "parent_wait_failed", localVersion);
@@ -433,8 +439,48 @@ namespace {
         return installed;
     }
 
-    bool ShouldRetryStatsRepairElevated(int result) {
-        return result == 3 || result == 4 || result == 5;
+    std::filesystem::path AppFolder(REFKNOWNFOLDERID id) {
+        PWSTR folder = nullptr;
+        if (FAILED(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &folder))) return {};
+        std::filesystem::path path(folder);
+        CoTaskMemFree(folder);
+        return path / L"OmniStats";
+    }
+
+    bool IsPlainDirectory(const std::filesystem::path& path) {
+        const DWORD attrs = GetFileAttributesW(path.c_str());
+        return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT);
+    }
+
+    void CleanUpUninstall() {
+        const auto local = AppFolder(FOLDERID_LocalAppData);
+        if (!local.empty()) {
+            constexpr auto runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+            wchar_t command[MAX_PATH + 1]{};
+            DWORD size = sizeof(command);
+            const auto app = local / L"OmniStats.exe";
+            if (RegGetValueW(HKEY_CURRENT_USER, runKey, L"OmniStats", RRF_RT_REG_SZ, nullptr, command, &size) == ERROR_SUCCESS &&
+                (_wcsicmp(command, (L"\"" + app.native() + L"\"").c_str()) == 0 || _wcsicmp(command, app.c_str()) == 0)) {
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, L"OmniStats");
+            }
+            const auto updates = local / L"updates";
+            if (IsPlainDirectory(local) && IsPlainDirectory(updates)) {
+                DeleteFileW((updates / L"OmniStatsUpdateWorker.exe").c_str());
+                RemoveDirectoryW(updates.c_str());
+                RemoveDirectoryW(local.c_str());
+            }
+        }
+
+        const auto data = AppFolder(FOLDERID_RoamingAppData);
+        if (data.empty() || !IsPlainDirectory(data)) return;
+        const auto updates = data / L"updates";
+        if (IsPlainDirectory(updates)) {
+            DeleteFileW((updates / L"OmniStats.msi").c_str());
+            DeleteFileW((updates / L"libcurl-impersonate.tar.gz").c_str());
+            RemoveDirectoryW(updates.c_str());
+        }
+        for (const auto* name : {L"omnistats_msi_update.log", L"omnistats_updater_log.txt", L"updater_events.jsonl", L"updater_events.jsonl.sending"})
+            DeleteFileW((data / name).c_str());
     }
 
     int RelaunchStatsRepairElevated(const std::string& filePath, int expectedPort) {
@@ -483,6 +529,10 @@ namespace {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::strcmp(argv[1], "--cleanup-uninstall") == 0) {
+        CleanUpUninstall();
+        return 0;
+    }
     const std::string appDataDir = UpdaterCommon::GetAppDataDir();
     UpdaterCommon::EnsureDirExists(appDataDir);
     const std::string logPath = appDataDir + "omnistats_updater_log.txt";
@@ -508,7 +558,9 @@ int main(int argc, char* argv[]) {
     bool check = false;
     bool installUpdate = false;
     bool prepareUpdate = false;
+    bool deferredUpdate = false;
     HANDLE ready = nullptr;
+    HANDLE approval = nullptr;
     bool repairDependencies = false;
     bool repairStatsApi = false;
     bool elevatedRepair = false;
@@ -530,8 +582,17 @@ int main(int argc, char* argv[]) {
             } catch (...) {
                 return 1;
             }
-        } else if ((arg == "--prepare-update" || arg == "--install-update") && i + 1 < argc) {
-            prepareUpdate = arg == "--prepare-update";
+        } else if (arg == "--approval-pipe") {
+            if (i + 1 >= argc) return 1;
+            try {
+                approval = reinterpret_cast<HANDLE>(std::stoull(argv[++i]));
+            } catch (...) {
+                return 1;
+            }
+            if (!approval || GetFileType(approval) != FILE_TYPE_PIPE) return 1;
+        } else if ((arg == "--prepare-update" || arg == "--prepare-deferred-update" || arg == "--install-update") && i + 1 < argc) {
+            deferredUpdate = arg == "--prepare-deferred-update";
+            prepareUpdate = deferredUpdate || arg == "--prepare-update";
             installUpdate = !prepareUpdate;
             try {
                 parentPid = std::stoul(argv[++i]);
@@ -569,7 +630,8 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    if (prepareUpdate) return PrepareUpdate(parentPid, targetVersion) ? 0 : 1;
+    if (deferredUpdate && !approval) return 1;
+    if (prepareUpdate) return PrepareUpdate(parentPid, targetVersion, approval) ? 0 : 1;
 
     if (repairStatsApi) {
         return RunStatsApiRepair(statsApiPath, statsApiPort, elevatedRepair);
@@ -621,7 +683,8 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        const bool success = DownloadAndLaunchMsiUpgrade(serverUrl, targetVersion, parentPid, ready);
+        const bool success = DownloadAndLaunchMsiUpgrade(serverUrl, targetVersion, parentPid, ready, approval);
+        if (approval) CloseHandle(approval);
         if (ready) CloseHandle(ready);
         curl_global_cleanup();
         return success ? 0 : 1;

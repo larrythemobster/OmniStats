@@ -5,6 +5,7 @@
 #include <gdiplus.h>
 #include <objbase.h>
 #include <wrl/client.h>
+#include <atomic>
 #include <memory>
 #include <iostream>
 #include "utils/Storage.hpp"
@@ -46,6 +47,7 @@ HICON LoadAppIcon(int width, int height) {
 #define ID_TRAY_ACCOUNTS 1005
 #define ID_TRAY_SETTINGS 1006
 #define ID_TRAY_RECOVER_DASHBOARD 1007
+#define ID_TRAY_CANCEL_UPDATE 1008
 #define WM_TRAY_NOTIFY (WM_APP + 4)
 struct TrayIcon::WorkerState {
     explicit WorkerState(HWND mainHwnd) : m_mainHwnd(mainHwnd) {}
@@ -58,6 +60,7 @@ struct TrayIcon::WorkerState {
     DWORD m_threadId = 0;
     bool m_startupComplete = false;
     bool m_shutdownRequested = false;
+    std::atomic<bool> m_updatePending{false};
     std::mutex m_startupMutex;
     std::condition_variable m_startupCv;
 
@@ -111,6 +114,10 @@ void TrayIcon::Shutdown() {
         }
     }
     m_detached = !ShutdownJoin::JoinUntil(m_thread, deadline, "TrayIcon");
+}
+
+void TrayIcon::SetUpdatePending(bool pending) {
+    m_state->m_updatePending.store(pending, std::memory_order_relaxed);
 }
 
 void TrayIcon::ShowNotification(std::wstring title, std::wstring text) {
@@ -278,6 +285,8 @@ void TrayIcon::WorkerState::ThreadFunc() {
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_HISTORY, L"History");
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_ACCOUNTS, L"Accounts");
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+                if (self->m_updatePending.load(std::memory_order_relaxed))
+                    AppendMenuW(hMenu, MF_STRING, ID_TRAY_CANCEL_UPDATE, L"Cancel update");
                 AppendMenuW(hMenu, MF_STRING, ID_TRAY_EXIT, L"Exit");
 
                 ShowWindow(hWnd, SW_SHOW);
@@ -303,6 +312,9 @@ void TrayIcon::WorkerState::ThreadFunc() {
                     break;
                 case ID_TRAY_RECOVER_DASHBOARD:
                     self->PostToMainWindow(WM_RECOVER_DASHBOARD);
+                    break;
+                case ID_TRAY_CANCEL_UPDATE:
+                    self->PostToMainWindow(WM_CANCEL_UPDATE);
                     break;
                 case ID_TRAY_INSIGHTS:
                     self->PostToMainWindow(WM_OPEN_INSIGHTS);

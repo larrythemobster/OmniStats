@@ -7,3 +7,4 @@ fix: Settings that didn't save | Settings now tells you when a change didn't sav
 more: Window | Click the tray icon and choose Move dashboard to main screen if you lose your second monitor dashboard.
 more: Replays | Match details now tell you when boost pads weren't measured.
 more: Streaming | Settings > Streaming now suggests a size for your OBS browser source.
+more: Updates | Updates now wait until your match is over to install.

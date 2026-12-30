@@ -3,6 +3,7 @@
 #include "core/state/LiveMatchStore.hpp"
 #include "core/config/AppVersion.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
+#include "updater/UpdateHandoff.hpp"
 #include "utils/ShutdownJoin.hpp"
 #include "utils/Storage.hpp"
 #include <algorithm>
@@ -10,10 +11,10 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <string>
 #include <thread>
-#include <vector>
 #include <windows.h>
 
 namespace {
@@ -35,8 +36,23 @@ namespace {
         Failed
     };
 
+    std::optional<ExternalUpdaterLauncher::UpdateRequest> g_request;
     HANDLE g_preparation = nullptr;
-    std::string g_preparingVersion;
+    HANDLE g_approval = nullptr;
+
+    void ResetPreparation() {
+        if (g_approval) CloseHandle(std::exchange(g_approval, nullptr));
+        if (g_preparation) CloseHandle(std::exchange(g_preparation, nullptr));
+        g_request.reset();
+    }
+
+    void QueueUpdate(UiState& state, bool automatic) {
+        if (g_request) return;
+        std::lock_guard lock(state.status->updateMutex);
+        g_request.emplace(state.status->updateAvailableVersion, automatic);
+        state.ui.updateDownloading = true;
+        state.status->updateDownloadFailed.store(false);
+    }
 
     std::string PendingInstallPath() {
         return Storage::GetDataDirectory() + "pending-install.txt";
@@ -124,7 +140,7 @@ namespace {
         return line;
     }
 
-    bool LaunchUpdater(const std::string& arguments, HANDLE* processHandle = nullptr) {
+    bool LaunchUpdater(const std::string& arguments, HANDLE* processHandle, HANDLE approvalReader = nullptr) {
         std::string updaterPath;
         if (!FindUpdaterExecutable(updaterPath)) {
             return false;
@@ -137,22 +153,18 @@ namespace {
             commandLine += " ";
             commandLine += arguments;
         }
-        std::vector<char> commandLineBuffer(commandLine.begin(), commandLine.end());
-        commandLineBuffer.push_back('\0');
-
         const std::string workingDirectory = GetDirectoryForPath(updaterPath);
-        if (!CreateProcessA(NULL, commandLineBuffer.data(), NULL, NULL, FALSE, 0, NULL,
-                            workingDirectory.c_str(), &si, &pi)) {
+        const bool started = approvalReader
+                                 ? UpdateHandoff::StartPreparation(updaterPath.c_str(), commandLine.data(), workingDirectory.c_str(), approvalReader, pi)
+                                 : CreateProcessA(updaterPath.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                                                  workingDirectory.c_str(), &si, &pi) != FALSE;
+        if (!started) {
             std::cout << "[UpdaterLauncher] Failed to launch installed updater. Error: " << GetLastError() << "\n";
             return false;
         }
 
         CloseHandle(pi.hThread);
-        if (processHandle) {
-            *processHandle = pi.hProcess;
-        } else {
-            CloseHandle(pi.hProcess);
-        }
+        *processHandle = pi.hProcess;
         return true;
     }
 
@@ -349,38 +361,74 @@ namespace ExternalUpdaterLauncher {
     }
 
     void StartInteractiveUpdate(UiState& state) {
-        if (std::exchange(state.ui.updateDownloading, true)) return;
-        state.status->updateDownloadFailed.store(false);
-
-        {
-            std::lock_guard<std::mutex> lock(state.status->updateMutex);
-            g_preparingVersion = state.status->updateAvailableVersion;
-        }
-
-        const std::string args = "--prepare-update " + std::to_string(GetCurrentProcessId()) +
-                                 (g_preparingVersion.empty() ? "" : " --target-version " + g_preparingVersion);
-        if (!LaunchUpdater(args, &g_preparation)) {
-            state.ui.updateDownloading = false;
-            state.status->updateDownloadFailed.store(true);
-            ShowUpdaterMissingMessage();
-        }
+        QueueUpdate(state, false);
     }
 
-    void PollUpdatePreparation(UiState& state) {
-        if (!g_preparation || WaitForSingleObject(g_preparation, 0) == WAIT_TIMEOUT) return;
-        DWORD code = 0;
-        const bool ready = GetExitCodeProcess(g_preparation, &code) && code == 0;
-        CloseHandle(std::exchange(g_preparation, nullptr));
+    void CancelUpdate(UiState& state) {
+        state.status->autoUpdateRequested.store(false);
         state.ui.updateDownloading = false;
-        if (ready) {
-            if (state.liveMatch->GetSnapshot()->inMatch) return;
+        ResetPreparation();
+    }
+
+    void PollUpdatePreparation(UiState& state, bool consented, bool autoUpdatesEnabled) {
+        if (state.status->autoUpdateRequested.load() && state.status->autoUpdateRequested.exchange(false))
+            QueueUpdate(state, true);
+        if (!g_request) return;
+
+        using Step = UpdateRequest::Step;
+        const auto next = [&] {
+            return g_request->Next(state.liveMatch->GetSnapshot()->inMatch, consented, autoUpdatesEnabled);
+        };
+        const auto& version = g_request->Version();
+        switch (next()) {
+        case Step::Cancel:
+            CancelUpdate(state);
+            return;
+        case Step::Wait:
+            return;
+        case Step::Prepare: {
+            HANDLE reader = nullptr;
+            if (!UpdateHandoff::OpenPipe(reader, g_approval)) break;
+            const std::string args = "--prepare-deferred-update " + std::to_string(GetCurrentProcessId()) +
+                                     " --approval-pipe " + std::to_string(reinterpret_cast<uintptr_t>(reader)) +
+                                     (version.empty() ? "" : " --target-version " + version);
+            const bool started = LaunchUpdater(args, &g_preparation, reader);
+            CloseHandle(reader);
+            if (!started) {
+                ShowUpdaterMissingMessage();
+                break;
+            }
+            g_request->Started();
+            return;
+        }
+        case Step::Poll: {
+            const DWORD wait = WaitForSingleObject(g_preparation, 0);
+            if (wait == WAIT_TIMEOUT) return;
+            DWORD code = 0;
+            if (wait != WAIT_OBJECT_0 || !GetExitCodeProcess(g_preparation, &code) || code != 0) break;
+            CloseHandle(std::exchange(g_preparation, nullptr));
+            g_request->Prepared();
+            return;
+        }
+        case Step::Handoff: {
             // A rollback leaves the same release available. Require an explicit retry in that case.
-            if (g_preparingVersion.empty() || Storage::WriteFileAtomically(PendingInstallPath(), g_preparingVersion)) {
+            const auto marker = PendingInstallPath();
+            if (!version.empty() && !Storage::WriteFileAtomically(marker, version)) break;
+            const bool deferred = next() == Step::Wait;
+            if (!deferred && UpdateHandoff::Approve(g_approval)) {
                 state.ui.appExitRequested = true;
+                state.ui.updateDownloading = false;
+                ResetPreparation();
                 return;
             }
+            if (!version.empty()) DeleteFileA(marker.c_str());
+            if (deferred) return;
+            break;
         }
+        }
+        state.ui.updateDownloading = false;
         state.status->updateDownloadFailed.store(true);
+        ResetPreparation();
     }
 
     bool RepairStatsApiConfig(const std::string& filePath, int expectedPort, std::stop_token stop) {
@@ -403,7 +451,7 @@ namespace ExternalUpdaterLauncher {
 
     void ShutdownBackgroundTasks() {
         JoinBackgroundThread();
-        if (g_preparation) CloseHandle(std::exchange(g_preparation, nullptr));
+        ResetPreparation();
         s_telemetry.store(nullptr);
     }
 

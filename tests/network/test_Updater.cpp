@@ -15,6 +15,7 @@
 #include "core/config/AppVersion.hpp"
 #include "updater/UpdaterCommon.hpp"
 #include "updater/UpdaterEventLog.hpp"
+#include "updater/UpdateHandoff.hpp"
 #include "../database/TempDirectory.hpp"
 #include "updater/UpdaterPaths.hpp"
 #include "utils/FileHash.hpp"
@@ -23,6 +24,70 @@
 #include <sodium.h>
 TEST(UpdaterTest, VersionStringIsPopulated) {
     EXPECT_NE(AppVersion::Current[0], '\0');
+}
+
+TEST(ExternalUpdaterLauncherTest, DeferredStartupKeepsVersionUntilMatchEnds) {
+    using Request = ExternalUpdaterLauncher::UpdateRequest;
+    std::string available = "2.8.0";
+    Request update(available, true);
+    available = "2.9.0";
+    EXPECT_EQ(update.Next(true, true, true), Request::Step::Wait);
+    EXPECT_EQ(update.Next(false, true, true), Request::Step::Prepare);
+    EXPECT_EQ(update.Version(), "2.8.0");
+}
+
+TEST(ExternalUpdaterLauncherTest, DeferredHandoffKeepsWorkerUntilMatchEnds) {
+    using Request = ExternalUpdaterLauncher::UpdateRequest;
+    Request update("2.8.0", true);
+    EXPECT_EQ(update.Next(false, true, true), Request::Step::Prepare);
+    update.Started();
+    EXPECT_EQ(update.Next(true, true, true), Request::Step::Poll);
+    update.Prepared();
+
+    HANDLE reader = nullptr;
+    HANDLE writer = nullptr;
+    ASSERT_TRUE(UpdateHandoff::OpenPipe(reader, writer));
+    const std::unique_ptr<void, decltype(&CloseHandle)> worker(reader, CloseHandle);
+    const std::unique_ptr<void, decltype(&CloseHandle)> app(writer, CloseHandle);
+    EXPECT_EQ(update.Next(true, true, true), Request::Step::Wait);
+    ASSERT_EQ(update.Next(false, true, true), Request::Step::Handoff);
+    ASSERT_TRUE(UpdateHandoff::Approve(app.get()));
+    EXPECT_TRUE(UpdateHandoff::WaitForApproval(worker.get()));
+}
+
+TEST(ExternalUpdaterLauncherTest, DeferredCancellationCannotInstallOnAppExit) {
+    using Request = ExternalUpdaterLauncher::UpdateRequest;
+    Request automatic("2.8.0", true);
+    automatic.Started();
+    EXPECT_EQ(automatic.Next(true, true, false), Request::Step::Cancel);
+    Request manual("2.8.0", false);
+    EXPECT_EQ(manual.Next(true, true, false), Request::Step::Wait);
+    manual.Started();
+    manual.Prepared();
+    EXPECT_EQ(manual.Next(false, true, false), Request::Step::Handoff);
+    EXPECT_EQ(manual.Next(false, false, false), Request::Step::Cancel);
+
+    HANDLE reader = nullptr;
+    HANDLE writer = nullptr;
+    ASSERT_TRUE(UpdateHandoff::OpenPipe(reader, writer));
+    const std::unique_ptr<void, decltype(&CloseHandle)> worker(reader, CloseHandle);
+    std::unique_ptr<void, decltype(&CloseHandle)> app(writer, CloseHandle);
+    DWORD flags = 0;
+    ASSERT_TRUE(GetHandleInformation(worker.get(), &flags));
+    EXPECT_NE(flags & HANDLE_FLAG_INHERIT, 0u);
+    ASSERT_TRUE(GetHandleInformation(app.get(), &flags));
+    EXPECT_EQ(flags & HANDLE_FLAG_INHERIT, 0u);
+    app.reset();
+    EXPECT_FALSE(UpdateHandoff::WaitForApproval(worker.get()));
+}
+
+TEST(ExternalUpdaterLauncherTest, DeferredHandoffDetectsLostWorkerBeforeExiting) {
+    HANDLE reader = nullptr;
+    HANDLE writer = nullptr;
+    ASSERT_TRUE(UpdateHandoff::OpenPipe(reader, writer));
+    const std::unique_ptr<void, decltype(&CloseHandle)> app(writer, CloseHandle);
+    ASSERT_TRUE(CloseHandle(reader));
+    EXPECT_FALSE(UpdateHandoff::Approve(app.get()));
 }
 
 TEST(ExternalUpdaterLauncherTest, NonRenderingTicksCheckAgainAfterSuccessAndFailureFloors) {
