@@ -1,5 +1,6 @@
 #include "../SessionTestState.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../TestWait.hpp"
 #include <gtest/gtest.h>
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankTiers.hpp"
@@ -737,11 +738,11 @@ TEST(MmrServicePostMatchTest, EstimatesFromRecentNormalChanges) {
     EXPECT_EQ(MmrReconciler::EstimatePostMatchMmr(1200, false, history), 1191);
 }
 
-TEST(MmrServicePostMatchTest, ChainsEstimateFromLatestGraphPoint) {
-    const std::vector<float> history = {1200.0f, 1191.0f};
+TEST(MmrServicePostMatchTest, HistorySuppliesTheStepWithoutReplacingTheChosenOpening) {
+    const std::array history{1190.0f, 1180.0f};
 
-    EXPECT_EQ(MmrReconciler::EstimatePostMatchMmr(1200, false, history), 1182);
-    EXPECT_EQ(MmrReconciler::EstimatePostMatchMmr(1200, true, history), 1200);
+    EXPECT_EQ(MmrReconciler::EstimatePostMatchMmr(1200, false, history), 1190);
+    EXPECT_EQ(MmrReconciler::EstimatePostMatchMmr(1200, true, history), 1210);
 }
 
 TEST(MmrServicePostMatchTest, IgnoresCumulativeJumpsAndUsesDefaultDelta) {
@@ -998,7 +999,7 @@ TEST_F(MmrServiceTest, DelayedCumulativeUpdatePreservesOnePointPerMatch) {
     ASSERT_EQ(sessionState->liveMatch->GetSnapshot()->sessionGraph->FindPlaylist("2v2")->raw.size(), 2u);
 }
 
-TEST_F(MmrServiceTest, WinThenLossKeepsDirectionalPointsAndConfirmsNewest) {
+TEST_F(MmrServiceTest, UnexplainedGainAcrossWinAndLossKeepsTheObservedRatingWithoutCreditingTheLoss) {
     EnqueuePostMatch("win", true);
     ranks->Reply("win", 1200, 50);
     EnqueuePostMatch("loss", false);
@@ -1007,8 +1008,9 @@ TEST_F(MmrServiceTest, WinThenLossKeepsDirectionalPointsAndConfirmsNewest) {
 
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
-    EXPECT_EQ(points[0].mmr, 1217);
-    EXPECT_LT(points[1].mmr, points[0].mmr);
+    EXPECT_EQ(points[0].mmr, 1209);
+    EXPECT_EQ(points[0].matchDelta, 9);
+    EXPECT_FALSE(points[1].matchDelta);
     EXPECT_EQ(points[1].matchGuid, "loss");
     EXPECT_EQ(points[1].mmr, 1215);
     EXPECT_TRUE(points[0].trackerCovered);
@@ -1032,11 +1034,11 @@ TEST_F(MmrServiceTest, EarlyForfeitEstimateStaysDirectionalAfterNextWin) {
         PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
     EXPECT_EQ(points[0].matchGuid, "early-forfeit");
-    EXPECT_EQ(points[0].mmr, 1265);
-    EXPECT_LT(points[0].mmr, 1274);
+    EXPECT_EQ(points[0].mmr, 1264);
+    EXPECT_EQ(points[0].matchDelta, -10);
     EXPECT_EQ(points[1].matchGuid, "next-win");
     EXPECT_EQ(points[1].mmr, 1273);
-    EXPECT_GT(points[1].mmr, points[0].mmr);
+    EXPECT_EQ(points[1].matchDelta, 9);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_FALSE(points[1].valueEstimated);
 }
@@ -1053,9 +1055,11 @@ TEST_F(MmrServiceTest, LargeCorrectionDoesNotReverseKnownLoss) {
     const auto points =
         PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 2u);
-    EXPECT_GT(points[0].mmr, 1200);
+    EXPECT_EQ(points[0].mmr, 1209);
     EXPECT_EQ(points[1].mmr, 1220);
-    EXPECT_LT(points[1].mmr, points[0].mmr);
+    EXPECT_FALSE(points[1].matchDelta);
+    const auto graph = sessionState->liveMatch->GetSnapshot()->sessionGraph;
+    EXPECT_TRUE(graph->FindPlaylist("2v2")->visible.back().breakBefore);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_FALSE(points[1].valueEstimated);
 }
@@ -1280,7 +1284,7 @@ TEST_F(MmrServiceTest, FlatReplyAcrossWinAndLossStaysPendingPastRetries) {
     EXPECT_GT(points[0].mmr, 1200);
     EXPECT_TRUE(points[0].valueEstimated);
     EXPECT_EQ(points[1].matchGuid, "quick-loss");
-    EXPECT_EQ(points[1].mmr, 1200);
+    EXPECT_LT(points[1].mmr, 1200);
     EXPECT_FALSE(points[0].trackerCovered);
     EXPECT_FALSE(points[1].trackerCovered);
     EXPECT_TRUE(points[1].valueEstimated);
@@ -1356,23 +1360,8 @@ TEST_F(MmrServiceTest, WorkerExhaustsThreeStaleResponsesBeforeOneProvisionalPoin
         }
     })";
 
-    struct RatingGate {
-        std::promise<void> estimated;
-        int updates = 0;
-    } rating;
-    auto estimated = rating.estimated.get_future();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
-    ASSERT_EQ(sqlite3_create_function_v2(db->GetRawDb(), "estimated_rating", 0, SQLITE_UTF8, &rating, [](sqlite3_context* ctx, int, sqlite3_value**) {
-                                            auto& gate = *static_cast<RatingGate*>(sqlite3_user_data(ctx));
-                                            if (++gate.updates == 1) gate.estimated.set_value(); }, nullptr, nullptr, nullptr), SQLITE_OK);
-    ASSERT_EQ(sqlite3_exec(db->GetRawDb(), R"(
-        CREATE TEMP TRIGGER observe_estimate AFTER UPDATE OF post_state ON MatchRatingAttributions
-        WHEN NEW.post_state = 1 AND NEW.post_mmr = 1209
-        BEGIN SELECT estimated_rating(); END;
-        )",
-                           nullptr, nullptr, nullptr),
-              SQLITE_OK);
     SessionCoreThread workerCore(sessionState, db, nullptr, fetcher);
     const auto& ready = workerCore.Mailbox();
     LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [](MatchState& match) {
@@ -1393,12 +1382,15 @@ TEST_F(MmrServiceTest, WorkerExhaustsThreeStaleResponsesBeforeOneProvisionalPoin
     workerCore.Start();
     fetcher->Start();
 
-    EXPECT_EQ(estimated.wait_for(std::chrono::seconds(3)), std::future_status::ready);
+    EXPECT_TRUE(WaitForTestCondition([&] { return !PlaylistMatchPoints(*sessionState, "2v2").empty(); }));
     fetcher->Stop();
     workerCore.Stop();
     db->StopAndDrain();
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
-    EXPECT_EQ(rating.updates, 1);
+    database::sqlite::Connection saved(db->GetRawDb(), false);
+    EXPECT_TRUE(database::sqlite::Statement(saved,
+                                            "SELECT 1 FROM MatchRatingAttributions WHERE post_state = 1 AND post_mmr = 1209;")
+                    .Step());
 
     EXPECT_EQ(g_mock_perform_count.load(), 3);
     ASSERT_EQ(points.size(), 1u);
@@ -1489,12 +1481,40 @@ TEST_F(MmrServiceTest, FinalPassEstimateIgnoresVoidedDestroyedMatch) {
     const auto points = PlaylistMatchPoints(*sessionState, "2v2");
     ASSERT_EQ(points.size(), 3u);
     EXPECT_EQ(points[1].matchGuid, "voided");
-    EXPECT_EQ(points[1].mmr, 1201);
+    EXPECT_EQ(points[1].mmr, 1210);
     EXPECT_TRUE(points[1].outcomePending);
     EXPECT_EQ(points[2].matchGuid, "next");
     EXPECT_EQ(points[2].mmr, 1219);
     EXPECT_FALSE(points[2].trackerCovered);
     EXPECT_TRUE(points[2].valueEstimated);
+}
+
+TEST_F(MmrServiceTest, DelayedPrefixAndFinalPassSaveOneEstimateFromTheObservedOpening) {
+    EnqueuePostMatch("win", true);
+    ranks->Reply("win", 1200, 50);
+
+    SideEffects effects;
+    effects.saveMatch = true;
+    effects.saveSnapshot.validResult = true;
+    effects.saveSnapshot.ratingCapture = MatchRatingCapture{"session", 2};
+    effects.postMatchMmrRefresh = PostMatchMmrRefresh{"Steam|123", "Player", "loss", "2v2", 1200, 50, true, false};
+    SeedTrackerBoundary(*effects.postMatchMmrRefresh);
+    ranks->Prepare(std::move(effects));
+
+    const auto reply = ranks->Reply("loss", 1218, 51);
+    ASSERT_EQ(reply.ratingSpans.size(), 1u);
+    ASSERT_EQ(reply.ratingSpans.front().size(), 1u);
+    const auto& write = reply.ratingSpans.front().front();
+    EXPECT_EQ(write.matchGuid, "loss");
+    EXPECT_EQ(write.attribution.pre.state, database::repository::RatingSideState::Observed);
+    EXPECT_EQ(write.attribution.pre.mmr, 1218);
+    EXPECT_EQ(write.attribution.post.state, database::repository::RatingSideState::Estimated);
+    EXPECT_EQ(write.attribution.post.mmr, 1209);
+    const auto points = PlaylistMatchPoints(*sessionState, "2v2");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_EQ(points[0].mmr, 1218);
+    EXPECT_EQ(points[1].mmr, 1209);
+    EXPECT_TRUE(points[1].valueEstimated);
 }
 
 TEST_F(MmrServiceTest, UniqueCountPrefixConfirmsDestroyedMatchBeforeLaterPublication) {
@@ -2491,12 +2511,16 @@ TEST(MmrServiceBatchTest, ResponseParsingMapsEachPlayerIncludingMissingAndErrore
     EXPECT_EQ(results[2].errorCode, "not_found");
 }
 
-TEST(MmrServiceBatchTest, LegacyOrMalformedObservationIsDisplayOnly) {
+TEST(MmrServiceBatchTest, OnlyAnOmittedObservationCanUseTheCountReceipt) {
     auto player = nlohmann::json::parse(R"({"skills":[{"playlist":11,"mmr":1200,"matches_played":50}]})");
-    NormalizedProfileResult profile;
+    NormalizedProfileResult profile{.receivedAtMs = 1'800'000'000'456, .observedAtUnixMs = 1'800'000'000'123};
+    ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
+    EXPECT_EQ(profile.observedAtUnixMs, 0);
+    EXPECT_EQ(profile.EvidenceTimeMs(), profile.receivedAtMs);
+    profile.playlistMatches.clear();
+    EXPECT_EQ(profile.EvidenceTimeMs(), 0);
     for (const auto& invalid : nlohmann::json::array({nullptr, -1, 0, 1.5, "1800000000123"})) {
-        profile.observedAtUnixMs = 1'800'000'000'123;
-        if (!invalid.is_null()) player["observed_at_unix_ms"] = invalid;
+        player["observed_at_unix_ms"] = invalid;
         ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
         EXPECT_EQ(profile.playlistMMRs.at("2v2"), 1200);
         EXPECT_EQ(profile.EvidenceTimeMs(), 0);

@@ -91,6 +91,15 @@ namespace {
             ranks->Reply(guid, post.mmr, post.matches);
         }
 
+        SideEffects EndServerGame(const char* guid, bool won, int order) {
+            SideEffects effects;
+            effects.saveMatch = true;
+            effects.saveSnapshot.ratingCapture = MatchRatingCapture{"session", order};
+            effects.postMatchMmrRefresh = PostMatchMmrRefresh{
+                .primaryId = kMe, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .won = won, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase, .endedAtUnixMs = kRankBase + order * 1000};
+            return core->PrepareEffects(std::move(effects));
+        }
+
         void StartNewSession() {
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.StartNewSession(1700000000); });
         }
@@ -144,18 +153,104 @@ namespace {
     };
 } // namespace
 
+TEST_F(SessionMmrLifecycleTest, UntimedServerRosterNeedsAnAdvancedScopedCount) {
+    const auto loss = EndServerGame("loss", false, 1);
+    ASSERT_TRUE(loss.fetchPostMatch);
+    const auto roster = [&](int64_t arrival, int count, int bucket) {
+        auto profile = ServerRank(1191, count, 0);
+        profile.counterBuckets.at("2v2") = bucket;
+        return core->Process({ProfileResult{{.primaryId = kMe}, std::move(profile)}, AtMs(arrival)});
+    };
+    EXPECT_TRUE(roster(1'000, 51, 11).ratingSpans.empty());
+    EXPECT_TRUE(roster(2'000, 51, 12).ratingSpans.empty());
+    EXPECT_TRUE(roster(3'000, 50, 11).ratingSpans.empty());
+    const auto settled = roster(4'000, 51, 11);
+    ASSERT_EQ(settled.ratingSpans.size(), 1u);
+    ASSERT_EQ(settled.ratingSpans.front().size(), 1u);
+    const auto& post = settled.ratingSpans.front().front().attribution.post;
+    ASSERT_TRUE(post.evidence);
+    EXPECT_EQ(post.evidence->count, 51);
+    EXPECT_EQ(post.evidence->receivedAtMs, kRankBase + 4'000);
+    EXPECT_EQ(SessionChange("2v2"), -9);
+    const auto late = core->Process({PostMatchResult{*loss.fetchPostMatch, 1200, 50, ServerRank(1200, 50, 0), {"ServerA", 11}},
+                                     AtMs(5'000)});
+    EXPECT_TRUE(late.ratingSpans.empty());
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(kMe).mmr, 1191);
+}
+
+TEST_F(SessionMmrLifecycleTest, UntimedServerDuplicatesCannotSettleBeforeCacheExpiry) {
+    using namespace std::chrono_literals;
+    EndServerGame("win", true, 1);
+    const auto loss = EndServerGame("loss", false, 2);
+    ASSERT_TRUE(loss.fetchPostMatch);
+    auto request = *loss.fetchPostMatch;
+    const auto reply = [&](int64_t arrival) {
+        auto effects = core->Process({PostMatchResult{request, 1200, 52, ServerRank(1200, 52, 0), {"ServerA", 11}},
+                                      AtMs(arrival)});
+        --request.retriesRemaining;
+        return effects;
+    };
+    const auto first = reply(4'000);
+    ASSERT_TRUE(first.retryPostMatch);
+    EXPECT_EQ(first.retryPostMatch->delay, 20s);
+    EXPECT_TRUE(first.ratingSpans.empty());
+    EXPECT_TRUE(reply(23'999).ratingSpans.empty());
+    const auto settled = reply(24'000);
+    ASSERT_EQ(settled.ratingSpans.size(), 1u);
+    ASSERT_EQ(settled.ratingSpans.front().size(), 2u);
+    EXPECT_EQ(settled.ratingSpans.front().front().attribution.post.state, database::repository::RatingSideState::Estimated);
+    EXPECT_EQ(settled.ratingSpans.front().back().attribution.post.mmr, 1200);
+    EXPECT_EQ(SessionChange("2v2"), 0);
+}
+
+TEST_F(SessionMmrLifecycleTest, ObservedRosterTakesPrecedenceOverAnOutstandingUntimedPost) {
+    const auto loss = EndServerGame("loss", false, 1);
+    ASSERT_TRUE(loss.fetchPostMatch);
+    auto request = *loss.fetchPostMatch;
+    core->Process({ProfileResult{{.primaryId = kMe}, ServerRank(1200, 50, kRankBase + 2'000)}, AtMs(3'000)});
+    const auto future = core->Process({ProfileResult{{.primaryId = kMe}, ServerRank(1191, 51, kRankBase + 60'000)},
+                                       AtMs(3'500)});
+    EXPECT_TRUE(future.ratingSpans.empty());
+    const auto reply = [&](int64_t arrival, int64_t observed) {
+        auto effects = core->Process({PostMatchResult{request, 1191, 51, ServerRank(1191, 51, observed), {"ServerA", 11}},
+                                      AtMs(arrival)});
+        --request.retriesRemaining;
+        return effects;
+    };
+    EXPECT_TRUE(reply(4'000, 0).ratingSpans.empty());
+    EXPECT_TRUE(reply(5'000, kRankBase + 1'500).ratingSpans.empty());
+    const auto current = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(current->roster.at(kMe).rankReceivedAtMs, kRankBase + 2'000);
+    EXPECT_EQ(current->roster.at(kMe).mmr, 1200);
+    const auto settled = reply(6'000, kRankBase + 5'500);
+    ASSERT_EQ(settled.ratingSpans.size(), 1u);
+    EXPECT_EQ(SessionChange("2v2"), -9);
+}
+
+TEST_F(SessionMmrLifecycleTest, ConfirmedPrefixPreservesItsFollowersFinalPassEstimate) {
+    using database::repository::RatingSideState;
+    EndServerGame("win", true, 1);
+    const auto loss = EndServerGame("loss", false, 2);
+    ASSERT_TRUE(loss.fetchPostMatch);
+    auto request = *loss.fetchPostMatch;
+    request.retriesRemaining = 0;
+    const auto prefix = core->Process({PostMatchResult{request, 1210, 51, ServerRank(1210, 51, 0), {"ServerA", 11}},
+                                       AtMs(4'000)});
+    ASSERT_EQ(prefix.ratingSpans.size(), 1u);
+    ASSERT_EQ(prefix.ratingSpans.front().size(), 2u);
+    const auto& next = prefix.ratingSpans.front().back();
+    EXPECT_EQ(next.matchGuid, "loss");
+    EXPECT_EQ(next.attribution.pre.state, RatingSideState::Observed);
+    EXPECT_EQ(next.attribution.pre.mmr, 1210);
+    EXPECT_EQ(next.attribution.post.state, RatingSideState::Estimated);
+    ASSERT_TRUE(next.attribution.post.mmr);
+    EXPECT_LT(*next.attribution.post.mmr, 1210);
+}
+
 TEST_F(SessionMmrLifecycleTest, ServerChecksUseObservationTimeNotArrivalTime) {
     using namespace std::chrono_literals;
-    const auto ended = [&](const char* guid, bool won, int order) {
-        SideEffects effects;
-        effects.saveMatch = true;
-        effects.saveSnapshot.ratingCapture = MatchRatingCapture{"session", order};
-        effects.postMatchMmrRefresh = PostMatchMmrRefresh{
-            .primaryId = kMe, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .won = won, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase, .endedAtUnixMs = kRankBase + order * 1000};
-        return core->PrepareEffects(std::move(effects));
-    };
-    ended("win", true, 1);
-    const auto loss = ended("loss", false, 2);
+    EndServerGame("win", true, 1);
+    const auto loss = EndServerGame("loss", false, 2);
     ASSERT_TRUE(loss.fetchPostMatch);
     auto req = *loss.fetchPostMatch;
     const auto reply = [&](int64_t arrival, int64_t observed, int mmr) {

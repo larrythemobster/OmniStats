@@ -363,10 +363,11 @@ namespace MmrServiceDetail {
         outProfile.totalWins = totalWins;
         outProfile.seasonRewards = seasonRewards;
         outProfile.rankVerificationSource = "ServerA";
-        const auto observed = playerJson.find("observed_at_unix_ms");
-        outProfile.observedAtUnixMs = observed != playerJson.end() && observed->is_number_integer()
-                                          ? (std::max)(int64_t{0}, observed->get<int64_t>())
-                                          : 0;
+        outProfile.observedAtUnixMs = 0;
+        if (const auto observed = playerJson.find("observed_at_unix_ms"); observed != playerJson.end()) {
+            const auto ms = observed->is_number_integer() ? observed->get<int64_t>() : 0;
+            outProfile.observedAtUnixMs = ms > 0 ? ms : -1;
+        }
         return true;
     }
 

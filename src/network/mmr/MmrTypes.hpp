@@ -81,10 +81,24 @@ struct NormalizedProfileResult {
     std::optional<SeasonRewards> seasonRewards;
     std::map<std::string, int> counterBuckets;
     int64_t receivedAtMs = 0;
+    // ServerA omits this field on older versions. A malformed field is -1, not an omission.
     int64_t observedAtUnixMs = 0;
 
+    bool UsesServerReceipt() const {
+        return rankVerificationSource == "ServerA" && observedAtUnixMs == 0;
+    }
+
     int64_t EvidenceTimeMs() const {
-        return rankVerificationSource == "ServerA" ? observedAtUnixMs : receivedAtMs;
+        if (rankVerificationSource != "ServerA") return receivedAtMs;
+        if (observedAtUnixMs < 0 || (receivedAtMs > 0 && observedAtUnixMs > receivedAtMs)) return 0;
+        if (observedAtUnixMs > 0) return observedAtUnixMs;
+        // A receipt can date a scoped match count, but cannot prove the server refreshed its cache.
+        for (const auto& [key, bucket] : counterBuckets) {
+            if (bucket < 0) continue;
+            const auto count = playlistMatches.find(key);
+            if (count != playlistMatches.end() && count->second >= 0) return receivedAtMs;
+        }
+        return 0;
     }
 
     RankCounterScope CounterScope(const std::string& key) const {

@@ -124,6 +124,34 @@ namespace {
     };
 }
 
+TEST_F(SessionCoreOrdering, UntimedServerRosterAndPostPersistTheObservedLoss) {
+    const auto rank = [](int mmr, int count) {
+        return NormalizedProfileResult{.bestMmr = mmr, .playlistMMRs = {{"1v1", mmr}}, .playlistMatches = {{"1v1", count}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"1v1", 10}}};
+    };
+    Process(ProfileResult{{.primaryId = kLocalId}, rank(1179, 106)});
+    StartMatch();
+    auto ended = Process(TelemetryEvents::MatchEndedEvent{.matchGuid = kGuid, .winnerTeam = 1});
+    ASSERT_TRUE(ended.fetchPostMatch);
+    const auto request = *ended.fetchPostMatch;
+    EXPECT_EQ(request.previousMmr, 1179);
+    EXPECT_EQ(request.previousMatches, 106);
+    ASSERT_TRUE(ended.saveSnapshot.localRating);
+    EXPECT_TRUE(ended.saveSnapshot.localRating->counterOriginJson);
+    Route(std::move(ended));
+
+    auto confirmed = core.Process({PostMatchResult{request, 1170, 107, rank(1170, 107), {"ServerA", 10}},
+                                   {kStamp.steady + 3s, kStamp.wall + 3s}});
+    EXPECT_FALSE(confirmed.retryPostMatch);
+    ASSERT_EQ(confirmed.ratingSpans.size(), 1u);
+    ASSERT_EQ(confirmed.ratingSpans.front().size(), 1u);
+    const auto& facts = confirmed.ratingSpans.front().front().attribution;
+    EXPECT_EQ(facts.pre.mmr, 1179);
+    EXPECT_EQ(facts.post.mmr, 1170);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.mmrChangeByPlaylist.at("1v1"), -9);
+    Route(std::move(confirmed));
+    ExpectSavedRating(1170);
+}
+
 TEST_F(SessionCoreOrdering, OrdinaryRankResultArrivesBeforeInsertCompletes) {
     Gate gate;
     ASSERT_EQ(InstallGate(*db, gate, "CREATE TEMP TRIGGER block_match_insert BEFORE INSERT ON Matches BEGIN SELECT hold_insert(); END;"),

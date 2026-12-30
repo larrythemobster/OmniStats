@@ -206,6 +206,45 @@ TEST(MatchRepositoryRating, ObservedPreRetainsSeparateRosterContext) {
     EXPECT_EQ(read->pre.evidence->rosterReceivedAtMs, 25);
 }
 
+TEST(MatchRatingPersistence, ClosingBeforeTheFirstRankReplyKeepsAnEstimateThatCanBeReplaced) {
+    DatabaseManager manager;
+    ASSERT_TRUE(manager.Initialize(":memory:"));
+    Connection db(manager.GetRawDb(), false);
+    SessionState state(kLocal);
+    SessionCore core(state);
+    SideEffects terminal;
+    terminal.saveMatch = true;
+    auto& snap = terminal.saveSnapshot;
+    snap = Snapshot("exit-before-reply");
+    snap.localMmrNeedsReconciliation = true;
+    snap.winnerTeam = 1;
+    snap.score[0] = 0;
+    snap.score[1] = 1;
+    snap.endedAtUnixMs = kReceiptTime + 1000;
+    terminal.postMatchMmrRefresh = PostMatchMmrRefresh{
+        .primaryId = kLocal, .matchGuid = snap.matchGuid, .playlist = "1v1", .previousMmr = 1200, .previousMatches = 106, .previousMmrIsPlaylistSpecific = true, .won = false, .counterScope = {"Tracker", 10}, .previousRankAtMs = kReceiptTime, .endedAtUnixMs = snap.endedAtUnixMs};
+    const auto effects = core.PrepareEffects(std::move(terminal));
+    ASSERT_EQ(MatchRepository::SaveMatch(db, effects.saveSnapshot), MatchRepository::SaveOutcome::Inserted);
+    auto open = MatchRepository::LoadOpenRatingWork(db);
+    ASSERT_EQ(open.size(), 1u);
+    const auto delta = MatchRatingDelta(open.front().match.attribution);
+    ASSERT_TRUE(delta);
+    EXPECT_TRUE(delta->estimated);
+    EXPECT_EQ(delta->value, -9);
+
+    SessionState restarted(kLocal);
+    SessionCore resumed(restarted);
+    resumed.ResumeRatingWork(std::move(open));
+    const auto fresh = resumed.Process({ProfileResult{
+                                            {.primaryId = kLocal},
+                                            {.playlistMMRs = {{"1v1", 1189}}, .playlistMatches = {{"1v1", 107}}, .counterBuckets = {{"1v1", 10}}}},
+                                        {kStamp.steady + 3s, kStamp.wall + 3s}});
+    ASSERT_EQ(fresh.ratingSpans.size(), 1u);
+    ASSERT_TRUE(MatchRepository::ApplyRatingSpan(db, fresh.ratingSpans.front()));
+    EXPECT_TRUE(MatchRepository::LoadOpenRatingWork(db).empty());
+    EXPECT_TRUE(Statement(db, "SELECT 1 FROM MatchRatingAttributions WHERE post_state=2 AND post_mmr=1189 AND coverage=1;").Step());
+}
+
 TEST(MatchRepositoryRating, DelayedCounterKeepsEachLossOnItsOwnBoundary) {
     DatabaseManager manager;
     ASSERT_TRUE(manager.Initialize(":memory:"));
@@ -291,6 +330,43 @@ TEST(MatchRepositoryRating, DelayedCounterKeepsEachLossOnItsOwnBoundary) {
             EXPECT_EQ(sample.rosterReceivedAtMs, sample.receivedAtMs);
         }
     }
+}
+
+TEST(MatchRepositoryRating, AStaleRosterCannotFillAnUnexplainedGapInTheRecordedPath) {
+    DatabaseManager manager;
+    ASSERT_TRUE(manager.Initialize(":memory:"));
+    Connection db(manager.GetRawDb(), false);
+    MmrReconciler reconciler;
+    for (int i = 0; i < 2; ++i) {
+        auto snap = Snapshot(i == 0 ? "win" : "loss");
+        snap.ratingCapture->order = i + 1;
+        snap.winnerTeam = i;
+        snap.endedAtUnixMs = kReceiptTime + 1000 * (i + 1);
+        auto& player = snap.roster.at(kLocal);
+        player.playlists["1v1"] = 1200;
+        player.playlistMatches["1v1"] = 50;
+        player.rankVerificationSource = "Tracker";
+        player.rankReceivedAtMs = kReceiptTime;
+        reconciler.EnqueuePostMatch(kLocal, snap.matchGuid, "1v1", 1200, 50, true, i == 0, 1,
+                                    {"Tracker", 10}, kReceiptTime, snap.endedAtUnixMs);
+        reconciler.SetCapture(snap.matchGuid, snap.ratingCapture);
+        snap.localRating = reconciler.GetRecord(snap.matchGuid)->attribution;
+        ASSERT_EQ(MatchRepository::SaveMatch(db, snap), MatchRepository::SaveOutcome::Inserted);
+    }
+    const auto reply = reconciler.ReconcileTrackerResponse(
+        {.primaryId = kLocal, .matchGuid = "loss", .playlist = "1v1"}, 1215, 52, {}, 1, kLocal, false, true,
+        {}, {"Tracker", 10}, kReceiptTime + 3000);
+    ASSERT_EQ(reply.span.size(), 2u);
+    ASSERT_TRUE(MatchRepository::ApplyRatingSpan(db, reply.span));
+    Statement player(db, "SELECT p.id, p.mmr FROM MatchPlayers p JOIN Matches m ON m.id=p.match_id "
+                         "WHERE m.match_guid='loss' AND p.primary_id=m.rating_owner;");
+    ASSERT_TRUE(player.Step());
+    EXPECT_EQ(player.Get<int>(1), 1200);
+    const auto stored = MatchRatingAttributions::Read(db, player.Get<int64_t>(0));
+    ASSERT_TRUE(stored);
+    EXPECT_EQ(stored->post.mmr, 1215);
+    EXPECT_EQ(stored->post.state, RatingSideState::Observed);
+    EXPECT_FALSE(MatchRatingDelta(*stored));
 }
 
 TEST(MatchRepositoryRating, SpanRollsBackOutcomeAndSharedSidesAndKeepsFirstObservation) {
