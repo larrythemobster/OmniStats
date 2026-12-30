@@ -381,7 +381,7 @@ namespace database::repository {
               AND CAST(strftime('%s', timestamp) AS INTEGER) BETWEEN ?2 AND ?3
               AND EXISTS (
                   SELECT 1 FROM MatchPlayers p
-                  WHERE p.match_id = Matches.id AND p.primary_id = ?4
+                  WHERE p.match_id = Matches.id AND p.primary_id = ?4 AND COALESCE(p.is_opponent, 0) = 0
               );
         )";
             try {
@@ -413,7 +413,7 @@ namespace database::repository {
             WHERE Matches.session_id IS NULL
               AND EXISTS (
                   SELECT 1 FROM MatchPlayers p
-                  WHERE p.match_id = Matches.id AND p.primary_id = ?1
+                  WHERE p.match_id = Matches.id AND p.primary_id = ?1 AND COALESCE(p.is_opponent, 0) = 0
               )
             ORDER BY Matches.timestamp DESC, Matches.id DESC
             LIMIT ?2;
@@ -720,23 +720,23 @@ namespace database::repository {
     static int FoldStoredMatches(sqlite::Connection& db, SessionRecap& recap, int64_t matchId) {
         const char* sql = R"(
             SELECT CAST(strftime('%s', m.timestamp) AS INTEGER),
-                   m.win, m.our_score, m.gamemode,
+                   m.win <> COALESCE(mp.is_opponent, 0),
+                   CASE WHEN mp.is_opponent THEN m.their_score ELSE m.our_score END, m.gamemode,
                    COALESCE(m.player_count, 0), m.playlist_id,
                    mp.mmr, COALESCE(mp.mmr_estimated, 0), COALESCE(m.result_pending, 0), mp.id,
                    mps.match_id, mps.goals, mps.assists, mps.saves, mps.shots, mps.demos,
                    mps.max_goal_speed, mps.fastest_goal_time,
                    mls.match_id, mls.boost_collected, mls.demoed, mls.crossbars,
                    mls.hardest_crossbar, mls.max_ball_speed, mls.own_goals,
-                   CASE WHEN m.our_score <= 0 THEN
+                   CASE WHEN (CASE WHEN mp.is_opponent THEN m.their_score ELSE m.our_score END) <= 0 THEN
                        (SELECT CASE WHEN COUNT(*) > 0 AND COUNT(*) = COUNT(ps.goals)
                                     THEN MAX(0, SUM(ps.goals)) ELSE NULL END
                         FROM MatchPlayers teammate
                         LEFT JOIN MatchPlayerStats ps ON ps.match_id = teammate.match_id AND ps.primary_id = teammate.primary_id
                         WHERE teammate.match_id = m.id AND teammate.team = mp.team AND mp.team IN (0, 1))
-                   END,
-                   m.rating_generation
+                   END
             FROM Matches m
-            LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
+            LEFT JOIN MatchPlayers mp ON mp.id = (SELECT MIN(id) FROM MatchPlayers WHERE match_id = m.id AND primary_id = ?2)
             LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2
             LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id AND COALESCE(mp.is_opponent, 0) = 0
               AND COALESCE(m.rating_owner, (SELECT primary_id FROM MatchPlayers WHERE match_id = m.id ORDER BY id LIMIT 1), ?2) = ?2

@@ -1045,7 +1045,7 @@ TEST_F(DatabaseManagerTest, AsyncSavePublishesOrderedStreakForObservedParticipan
     ASSERT_TRUE(WaitForTestCondition([&] {
         const auto stats = model.Read();
         return stats.state == database::ReadState::Ready && stats.value &&
-               stats.value->currentLosses == 1 && stats.value->longestWins == 3;
+               stats.value->currentWins == 1 && stats.value->longestLosses == 3;
     }));
     const auto stats = model.Read().value;
     EXPECT_EQ(stats->currentWins, 0);
@@ -2319,6 +2319,16 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchConfirmationUpsertsExactlyOneSt
     provisional.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0, .mmr = 1100, .goals = 1, .saves = 2};
     provisional.roster["Steam|opp"] = PlayerData{.primaryId = "Steam|opp", .name = "Opp", .team = 1, .mmr = 1100, .goals = 2};
     dbManager->SaveMatch(provisional);
+    SessionRecap recap;
+    recap.valid = true;
+    recap.account = pid;
+    recap.matchGuids.push_back(provisional.matchGuid);
+    recap.totals.goals = 5;
+    recap.totals.assistsTotal = 9;
+    const auto sessionId = dbManager->SaveSession(recap);
+    ASSERT_GT(sessionId, 0);
+    std::string error;
+    EXPECT_FALSE(dbManager->SetMatchResult(1, "Steam|opp", false, error));
 
     MatchSaveSnapshot confirmed = provisional;
     confirmed.resultPending = false;
@@ -2326,9 +2336,20 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchConfirmationUpsertsExactlyOneSt
     confirmed.score[0] = 3;
     confirmed.score[1] = 2;
     confirmed.localStats.boostPickedUpSelf = 210;
-    confirmed.roster[pid].goals = 3;
+    confirmed.roster[pid].goals = 2;
+    confirmed.roster[pid].assists = 1;
     confirmed.roster[pid].saves = 4;
     dbManager->SaveMatch(confirmed);
+    dbManager->SaveMatch(confirmed);
+    const auto saved = dbManager->GetSession(sessionId);
+    EXPECT_EQ(saved.totals.wins, 1);
+    EXPECT_EQ(saved.totals.goals, 7);
+    EXPECT_EQ(saved.totals.assists, 1);
+    EXPECT_EQ(saved.totals.saves, 4);
+    EXPECT_EQ(saved.totals.boostPickedUp, 210);
+    EXPECT_EQ(saved.totals.assistsTotal, 9);
+    EXPECT_EQ(saved.totals.teamGoals, 3);
+    EXPECT_EQ(saved.totals.goalParticipations, 3);
 
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM MatchLocalStats;"), 1);
     EXPECT_EQ(QueryIntScalar(dbManager->GetRawDb(), "SELECT COUNT(*) FROM MatchPlayerStats;"), 2);
@@ -2336,7 +2357,8 @@ TEST_F(DatabaseManagerTest, PendingDestroyedMatchConfirmationUpsertsExactlyOneSt
     const auto series = dbManager->GetPlayerStatSeries(pid, "", 10);
     ASSERT_EQ(series.size(), 1u);
     EXPECT_TRUE(series[0].win);
-    EXPECT_EQ(series[0].goals, 3);
+    EXPECT_EQ(series[0].goals, 2);
+    EXPECT_EQ(series[0].assists, 1);
     EXPECT_EQ(series[0].saves, 4);
     EXPECT_EQ(series[0].boostCollected, 210);
 }

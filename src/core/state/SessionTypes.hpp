@@ -95,6 +95,7 @@ struct SessionMatchSummary {
     HistoryRatingStatus mmrDeltaStatus = HistoryRatingStatus::Unknown;
     int64_t endedAtUnixMs = 0;
     std::optional<database::repository::MatchRatingAttribution> nativeRating;
+    bool hasScore = true;
 };
 
 inline constexpr int kPreviousGamesDefaultLimit = 20;
@@ -277,6 +278,7 @@ struct MatchDetail {
     bool hasScore = true;
     bool pending = false;
     bool ratingTracked = false;
+    bool canSetResult = false;
 };
 
 struct ReplayUploadStatus {

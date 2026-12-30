@@ -469,7 +469,12 @@ TEST_P(RestartRatingPersistence, ResumesDestroyedTieAndRepairsOnlyItsGeneration)
     const auto path = (directory.path / "rating-restart.db").string();
     auto capture = Snapshot("frozen-tie");
     capture.endedAtUnixMs = kReceiptTime + 2'000;
-    capture.score[0] = capture.score[1] = 1;
+    capture.score[0] = capture.score[1] = 2;
+    capture.roster.at(kLocal).goals = 2;
+    capture.roster.at(kLocal).saves = 3;
+    capture.roster.at(kLocal).maxGoalSpeed = 84;
+    capture.roster.at(kLocal).fastestGoalTime = 8;
+    capture.localStats.boostPickedUpSelf = 120;
     capture.resultPending = true;
     int64_t exact = 0;
     int64_t unrelated = 0;
@@ -481,7 +486,7 @@ TEST_P(RestartRatingPersistence, ResumesDestroyedTieAndRepairsOnlyItsGeneration)
         SideEffects terminal;
         terminal.provisionalSaveSnapshot = capture;
         terminal.pendingDestroyedMatch = PendingDestroyedMatchMmrRefresh{
-            .primaryId = kLocal, .name = "Local", .matchGuid = capture.matchGuid, .playlist = "1v1", .localTeam = 0, .score = {1, 1}, .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = capture.endedAtUnixMs, .validCompetitiveMatch = true, .counterScope = {"Tracker", 10}, .previousRankAtMs = kReceiptTime};
+            .primaryId = kLocal, .name = "Local", .matchGuid = capture.matchGuid, .playlist = "1v1", .localTeam = 0, .score = {2, 2}, .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = capture.endedAtUnixMs, .validCompetitiveMatch = true, .counterScope = {"Tracker", 10}, .previousRankAtMs = kReceiptTime};
         EffectRouter::Route(core.PrepareEffects(std::move(terminal)), db, nullptr, nullptr, nullptr, state);
         db->StopAndDrain();
         if (GetParam()) {
@@ -490,6 +495,10 @@ TEST_P(RestartRatingPersistence, ResumesDestroyedTieAndRepairsOnlyItsGeneration)
             recap.account = kLocal;
             recap.endedAtUnix = capture.endedAtUnixMs / 1000;
             recap.ratingGeneration = capture.ratingCapture->generation;
+            recap.totals.savesTotal = 12;
+            recap.totals.maxGoalSpeed = 105;
+            recap.totals.maxGoalSpeedSelf = 90;
+            recap.totals.fastestGoalTimeSelf = 14;
             recap.ratingMembers.push_back({capture.ratingCapture->order, kLocal, capture.matchGuid, "1v1", true});
             exact = db->SaveSession(recap);
             ASSERT_GT(exact, 0);
@@ -522,24 +531,35 @@ TEST_P(RestartRatingPersistence, ResumesDestroyedTieAndRepairsOnlyItsGeneration)
     EXPECT_TRUE(poll(1209, 51, "Tracker", kLocal, "2v2").ratingSpans.empty());
     auto reply = poll(1209, 51, "Tracker", kLocal, "1v1");
     ASSERT_EQ(reply.ratingSpans.size(), 1u);
+    const auto duplicate = reply.ratingSpans.front();
     EffectRouter::Route(std::move(reply), db, nullptr, nullptr, nullptr, state);
     EXPECT_TRUE(poll(1189, 51, "Tracker", kLocal, "1v1").ratingSpans.empty());
     db->StopAndDrain();
     EXPECT_TRUE(db->LoadOpenRatingWork().empty());
+    Connection raw(db->GetRawDb(), false);
+    EXPECT_FALSE(MatchRepository::ApplyRatingSpan(raw, duplicate));
     const auto sessions = db->ListSessions(kLocal, 0, 10);
     ASSERT_EQ(sessions.size(), GetParam() ? 2u : 1u);
     const auto& repaired = sessions.back();
     EXPECT_EQ(repaired.ratingGeneration, capture.ratingCapture->generation);
     EXPECT_EQ(repaired.totals.wins, 1);
+    EXPECT_EQ(repaired.totals.goals, 2);
+    EXPECT_EQ(repaired.totals.saves, 3);
+    EXPECT_EQ(repaired.totals.boostPickedUp, 120);
+    EXPECT_EQ(repaired.totals.fastestGoalTimeSelf, 8);
+    EXPECT_EQ(repaired.totals.maxGoalSpeedSelf, GetParam() ? 90 : 84);
+    EXPECT_EQ(repaired.gamemodes.at("1v1").total, 1);
     EXPECT_EQ(repaired.NetMmrChange(), 9);
     if (GetParam()) {
+        EXPECT_EQ(repaired.totals.savesTotal, 12);
+        EXPECT_EQ(repaired.totals.maxGoalSpeed, 105);
+        EXPECT_EQ(sessions.front().totals.goals, 0);
         EXPECT_EQ(repaired.id, exact);
         EXPECT_EQ(sessions.front().id, unrelated);
         EXPECT_EQ(sessions.front().totals.wins, 3);
         EXPECT_FALSE(sessions.front().HasKnownMmrChange());
     }
     EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.wins, 0);
-    Connection raw(db->GetRawDb(), false);
     Statement row(raw, R"(
         SELECT m.win, m.result_pending, m.session_id, p.mmr, r.post_mmr
         FROM Matches m JOIN MatchPlayers p ON p.match_id = m.id AND p.primary_id = m.rating_owner
