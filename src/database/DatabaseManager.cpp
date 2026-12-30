@@ -7,6 +7,7 @@
 #include "database/repository/Migrations.hpp"
 #include "database/repository/DejaVuImporter.hpp"
 #include "database/repository/PlayerNotesRepository.hpp"
+#include "database/repository/RankHistoryRecovery.hpp"
 #include "database/repository/ReplayRepository.hpp"
 #include "database/repository/SeasonRepository.hpp"
 #include "database/repository/SessionRepository.hpp"
@@ -614,6 +615,27 @@ void DatabaseManager::AsyncApplyRatingSpan(std::vector<MatchRatingWrite> span) {
 std::vector<RestorableRatingMatch> DatabaseManager::LoadOpenRatingWork() {
     auto read = ReadConnection();
     return repository::MatchRepository::LoadOpenRatingWork(read.Get());
+}
+
+std::vector<TrackedAccounts::RankObservation> DatabaseManager::LoadRatingObservations(
+    const std::string& primaryId, const std::string& playlistKey, int64_t sinceUnix) {
+    auto read = ReadConnection();
+    return repository::TrackedAccountsRepository::LoadRatingObservations(read.Get(), primaryId, playlistKey, sinceUnix);
+}
+
+bool DatabaseManager::HasRankHistoryEstimates(const std::string& primaryId) {
+    auto read = ReadConnection();
+    return repository::HasRankHistoryEstimates(read.Get(), primaryId);
+}
+
+std::vector<MatchRatingWrite> DatabaseManager::RecoverRankHistory(
+    const std::string& primaryId, const TrackedAccounts::RankHistoryByPlaylist& history) {
+    auto lock = LockWriter();
+    if (!m_db.IsOpen() || UnsavedMatchCount() != 0) return {};
+    auto writes = repository::RecoverRankHistory(m_db, primaryId, history);
+    if (writes.empty() || !repository::MatchRepository::ApplyRatingSpan(m_db, writes)) return {};
+    InvalidateMatchHistory();
+    return writes;
 }
 
 void DatabaseManager::InvalidateSessionInsights(const SessionRecap& recap) {

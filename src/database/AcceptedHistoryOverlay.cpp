@@ -11,6 +11,11 @@ namespace database {
             if (actual.ratingKey != accepted.ratingKey) return false;
             if (actual.coverage == repository::RatingCoverage::Covered && accepted.coverage == repository::RatingCoverage::Open &&
                 accepted.post.state != repository::RatingSideState::Observed) return true;
+            if (actual.coverage == repository::RatingCoverage::Covered && actual.coverage == accepted.coverage &&
+                actual.segment == accepted.segment && actual.ordinal == accepted.ordinal &&
+                ((actual.post.state == repository::RatingSideState::Observed && accepted.post.state == repository::RatingSideState::Estimated) ||
+                 (actual.pre.state == repository::RatingSideState::Observed && accepted.pre.state == repository::RatingSideState::Estimated)))
+                return true;
             const auto actualDelta = repository::MatchRatingDelta(actual);
             const auto acceptedDelta = repository::MatchRatingDelta(accepted);
             return actual.segment == accepted.segment && actual.ordinal == accepted.ordinal && actual.coverage == accepted.coverage &&

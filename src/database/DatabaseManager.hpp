@@ -128,6 +128,11 @@ class DatabaseManager {
     bool ApplyRatingSpan(std::span<const MatchRatingWrite> span);
     void AsyncApplyRatingSpan(std::vector<MatchRatingWrite> span);
     std::vector<RestorableRatingMatch> LoadOpenRatingWork();
+    std::vector<TrackedAccounts::RankObservation> LoadRatingObservations(
+        const std::string& primaryId, const std::string& playlistKey, int64_t sinceUnix);
+    bool HasRankHistoryEstimates(const std::string& primaryId);
+    std::vector<MatchRatingWrite> RecoverRankHistory(
+        const std::string& primaryId, const TrackedAccounts::RankHistoryByPlaylist& history);
 
     int64_t SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill = {});
     void AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill, std::vector<SessionRecap> others = {});
