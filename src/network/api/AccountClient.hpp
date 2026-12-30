@@ -109,7 +109,8 @@ class AccountClient {
                                             Entitlements,
                                             Benchmarks,
                                             Polls,
-                                            Heartbeat };
+                                            Heartbeat,
+                                            ShutdownHeartbeat };
     struct AuthenticatedResponse {
         OmniNet::Response response;
         bool missingCredentials = false;
@@ -158,6 +159,7 @@ class AccountClient {
         uint64_t authGeneration = 0;
     };
 
+    bool RefreshUnlessCancelled(const std::function<bool()>& cancelled);
     void QueueLogoutForRotatedToken(const std::string& previousToken, std::string rotatedToken);
     bool EnsureWorkerRunningLocked();
 

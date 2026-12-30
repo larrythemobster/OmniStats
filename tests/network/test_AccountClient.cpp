@@ -33,6 +33,7 @@ class AccountClientTest : public ::testing::Test {
             c.custom_api_enabled = true;
             c.account_signed_in_name.clear();
             c.account_device_public_id.clear();
+            c.account_holder_id.clear();
             c.account_refresh_token.clear();
             c.account_device_key.clear();
             c.custom_api_key.clear();
@@ -246,6 +247,11 @@ TEST_F(AccountClientTest, PollStateMachineHandlesPendingSlowDownAndApproval) {
     EXPECT_EQ(client.GetStatus().displayName, "AerialAce");
     EXPECT_EQ(Config::Read().account_refresh_token, "ref-token-initial");
     EXPECT_EQ(Config::Read().account_signed_in_name, "AerialAce");
+    const auto holder = client.Tokens().AccountHolder();
+    EXPECT_FALSE(holder.empty());
+    EXPECT_NE(holder, "usr-1");
+    EXPECT_NE(holder, "AerialAce");
+    EXPECT_EQ(holder, Config::Read().account_holder_id);
     EXPECT_TRUE(Config::Read().custom_api_enabled);
 }
 
@@ -463,7 +469,7 @@ TEST_F(AccountClientTest, RefreshRotationPersistsNewTokenAndCachesAccessToken) {
             {"expires_in", 900},
             {"refresh_token", "refresh-token-v" + std::to_string(refreshCount + 1)},
             {"refresh_expires_in", 2592000},
-            {"account", {{"display_name", "TesterUpdated"}}},
+            {"account", {{"public_id", "usr-1"}, {"display_name", "TesterUpdated"}}},
             {"device", {{"public_id", keyPair.publicId}, {"status", "active"}}}}
                         .dump();
         return resp;
@@ -473,9 +479,12 @@ TEST_F(AccountClientTest, RefreshRotationPersistsNewTokenAndCachesAccessToken) {
     EXPECT_EQ(refreshCount, 1);
     EXPECT_EQ(Config::Read().account_refresh_token, "refresh-token-v2");
     EXPECT_EQ(Config::Read().account_signed_in_name, "TesterUpdated");
+    const auto holder = client.Tokens().AccountHolder();
+    ASSERT_FALSE(holder.empty());
 
     Config::Load();
     EXPECT_EQ(Config::Read().account_refresh_token, "refresh-token-v2");
+    EXPECT_EQ(Config::Read().account_holder_id, holder);
 
     nowUnix += 830;
     EXPECT_EQ(client.AccessToken(), "access-token-v1");
@@ -485,6 +494,7 @@ TEST_F(AccountClientTest, RefreshRotationPersistsNewTokenAndCachesAccessToken) {
     EXPECT_EQ(client.AccessToken(), "access-token-v2");
     EXPECT_EQ(refreshCount, 2);
     EXPECT_EQ(Config::Read().account_refresh_token, "refresh-token-v3");
+    EXPECT_EQ(client.Tokens().AccountHolder(), holder);
 }
 
 TEST_F(AccountClientTest, RefreshRejectionReportsSignedOut) {
@@ -554,6 +564,7 @@ TEST_F(AccountClientTest, LogoutSendsSignedLogoutProofAndClearsRefreshToken) {
     ASSERT_TRUE(client.EnsureDeviceKey(&keyPair));
     Config::Update([&](ConfigData& c) {
         c.account_refresh_token = "logout-refresh-token-1";
+        c.account_holder_id = "holder";
         c.account_signed_in_name = "LogoutUser";
     });
     Config::Save();
@@ -577,6 +588,8 @@ TEST_F(AccountClientTest, LogoutSendsSignedLogoutProofAndClearsRefreshToken) {
     EXPECT_TRUE(client.Logout());
     EXPECT_TRUE(logoutCalled);
     EXPECT_FALSE(client.IsSignedIn());
+    EXPECT_TRUE(client.Tokens().AccountHolder().empty());
+    EXPECT_TRUE(Config::Read().account_holder_id.empty());
     EXPECT_TRUE(Config::Read().account_refresh_token.empty());
     EXPECT_TRUE(Config::Read().account_signed_in_name.empty());
     EXPECT_FALSE(Config::Read().account_device_key.empty());

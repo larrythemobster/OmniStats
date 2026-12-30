@@ -53,6 +53,11 @@ std::string TokenStore::DevicePublicId() const {
     return m_devicePublicId;
 }
 
+std::string TokenStore::AccountHolder() const {
+    std::lock_guard lock(m_mutex);
+    return m_holder;
+}
+
 std::string TokenStore::DisplayName() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_displayName;
@@ -73,9 +78,12 @@ void TokenStore::SyncFromConfig() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_displayName = conf.account_signed_in_name.empty() ? "OmniStats User" : conf.account_signed_in_name;
     m_devicePublicId = conf.account_device_public_id;
-    if (conf.account_refresh_token.empty()) {
+    const auto holder = conf.account_refresh_token.empty() ? std::string{} : conf.account_holder_id;
+    if (holder != m_holder || (conf.account_refresh_token.empty() && !m_accessToken.empty())) {
         m_accessToken.clear();
         m_accessTokenExpiresAt = 0;
+        m_holder = holder;
+        ++m_authGeneration;
     }
 }
 
@@ -83,11 +91,13 @@ void TokenStore::SetTokens(const std::string& accessToken,
                            int64_t expiresAtUnix,
                            const std::string& refreshToken,
                            const std::string& displayName,
-                           const std::string& devicePublicId) {
+                           const std::string& devicePublicId,
+                           const std::string& holder) {
     Config::Update([&](ConfigData& c) {
         c.account_refresh_token = refreshToken;
         c.account_signed_in_name = displayName;
         c.account_device_public_id = devicePublicId;
+        c.account_holder_id = holder;
         c.custom_api_key.clear();
         c.custom_api_enabled = true;
     });
@@ -98,12 +108,14 @@ void TokenStore::SetTokens(const std::string& accessToken,
     m_accessTokenExpiresAt = expiresAtUnix;
     m_displayName = displayName;
     m_devicePublicId = devicePublicId;
+    m_holder = holder;
     ++m_authGeneration;
 }
 
 void TokenStore::Clear() {
     Config::Update([](ConfigData& c) {
         c.account_refresh_token.clear();
+        c.account_holder_id.clear();
         c.account_signed_in_name.clear();
         c.custom_api_key.clear();
     });
@@ -113,6 +125,7 @@ void TokenStore::Clear() {
     m_accessToken.clear();
     m_accessTokenExpiresAt = 0;
     m_displayName.clear();
+    m_holder.clear();
     ++m_authGeneration;
 }
 
@@ -210,6 +223,7 @@ bool TokenStore::Refresh(DeviceIdentity& identity,
         }
 
         const int64_t issuedAt = NowUnix();
+        const auto holder = AuthJson::AccountHolder(j, keyPair.publicId);
         bool loggedOutMeanwhile = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -219,8 +233,11 @@ bool TokenStore::Refresh(DeviceIdentity& identity,
                     c.account_refresh_token = newRefreshToken;
                     c.account_signed_in_name = displayName;
                     c.account_device_public_id = keyPair.publicId;
+                    c.account_holder_id = holder;
                     c.custom_api_key.clear();
                 });
+                if (m_holder != holder) ++m_authGeneration;
+                m_holder = holder;
                 m_accessToken = accessToken;
                 m_accessTokenExpiresAt = issuedAt + expiresIn;
                 m_displayName = displayName;
@@ -265,6 +282,7 @@ void TokenStore::ResetForTests() {
     m_accessTokenExpiresAt = 0;
     m_displayName.clear();
     m_devicePublicId.clear();
+    m_holder.clear();
     m_refreshInFlight = false;
     m_lastRefreshSucceeded = false;
     ++m_authGeneration;

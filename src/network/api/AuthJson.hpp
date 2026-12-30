@@ -31,6 +31,14 @@ namespace AuthJson {
         return fallback.empty() ? "OmniStats User" : fallback;
     }
 
+    inline std::string AccountHolder(const nlohmann::json& json, const std::string& devicePublicId) {
+        const auto account = json.find("account");
+        if (account == json.end() || !account->is_object() || devicePublicId.empty()) return {};
+        const auto id = account->find("public_id");
+        if (id == account->end() || !id->is_string() || id->get_ref<const std::string&>().empty()) return {};
+        return DeviceIdentity::Sha256Hex(devicePublicId + ":" + id->get_ref<const std::string&>());
+    }
+
     struct Tokens {
         std::string access;
         std::string refresh;

@@ -330,7 +330,8 @@ DeviceAuthFlow::PollResult DeviceAuthFlow::PollTokenOnce(DeviceIdentity& identit
                 throw std::runtime_error("missing token");
             }
 
-            tokenStore.SetTokens(accessToken, now + expiresIn, refreshToken, displayName, keyPair.publicId);
+            tokenStore.SetTokens(accessToken, now + expiresIn, refreshToken, displayName, keyPair.publicId,
+                                 AuthJson::AccountHolder(j, keyPair.publicId));
 
             {
                 std::lock_guard<std::mutex> lock(m_mutex);

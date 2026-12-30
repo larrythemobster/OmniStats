@@ -118,6 +118,7 @@ CONFIG_SECRET(custom_api_key)
 
 CONFIG_FIELD(std::string, account_signed_in_name, "", Stored)
 CONFIG_FIELD(std::string, account_device_public_id, "", Stored)
+CONFIG_SECRET(account_holder_id)
 CONFIG_SECRET(account_refresh_token)
 CONFIG_SECRET(account_device_key)
 CONFIG_FIELD(std::string, rocket_league_stats_api_config_path, "", Stored)

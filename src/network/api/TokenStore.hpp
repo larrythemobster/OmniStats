@@ -24,6 +24,7 @@ class TokenStore {
 
     std::string AccessToken(int64_t nowUnix = 0) const;
     std::string DevicePublicId() const;
+    std::string AccountHolder() const;
     std::string DisplayName() const;
 
     void SyncFromConfig();
@@ -31,7 +32,8 @@ class TokenStore {
                    int64_t expiresAtUnix,
                    const std::string& refreshToken,
                    const std::string& displayName,
-                   const std::string& devicePublicId);
+                   const std::string& devicePublicId,
+                   const std::string& holder);
     void Clear();
 
     bool Refresh(DeviceIdentity& identity,
@@ -60,5 +62,6 @@ class TokenStore {
     int64_t m_accessTokenExpiresAt = 0;
     std::string m_displayName;
     std::string m_devicePublicId;
+    std::string m_holder;
     ClockFn m_clock;
 };

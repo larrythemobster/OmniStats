@@ -96,10 +96,14 @@ AccountClient::PollResult AccountClient::WorkerState::PollToken() {
 }
 
 bool AccountClient::Refresh() {
+    return RefreshUnlessCancelled({});
+}
+
+bool AccountClient::RefreshUnlessCancelled(const std::function<bool()>& cancelled) {
     return m_state->m_tokenStore.Refresh(
         m_state->m_identity,
-        [this]() {
-            return m_state->m_stopWorker.load(std::memory_order_relaxed);
+        [this, &cancelled]() {
+            return m_state->m_stopWorker.load(std::memory_order_relaxed) || (cancelled && cancelled());
         },
         [this](const std::string& previousToken, std::string rotatedToken) {
             QueueLogoutForRotatedToken(previousToken, std::move(rotatedToken));
@@ -146,9 +150,20 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
     const auto cancelled = [&] {
         return policy != AuthenticatedRequestPolicy::Ranks && request.shouldAbort && request.shouldAbort();
     };
+    const bool cachedOnly = policy == AuthenticatedRequestPolicy::ShutdownHeartbeat;
+    const auto refresh = [&] {
+        return policy == AuthenticatedRequestPolicy::Heartbeat ? RefreshUnlessCancelled(request.shouldAbort) : Refresh();
+    };
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (cancelled()) return result;
-        request.accessToken = AccessToken();
+        if (cachedOnly || policy == AuthenticatedRequestPolicy::Heartbeat) {
+            request.accessToken = m_state->m_tokenStore.AccessToken(m_state->m_authFlow.NowUnix());
+            if (!cachedOnly && request.accessToken.empty() && IsSignedIn() && !cancelled() && refresh()) {
+                request.accessToken = m_state->m_tokenStore.AccessToken(m_state->m_authFlow.NowUnix());
+            }
+        } else {
+            request.accessToken = AccessToken();
+        }
         if (cancelled()) return result;
         request.devicePublicId = DevicePublicId();
         if (request.accessToken.empty() || request.devicePublicId.empty()) {
@@ -159,11 +174,12 @@ AccountClient::AuthenticatedResponse AccountClient::SendAuthenticated(
             }
             return result;
         }
+        if (cancelled()) return result;
         result.response = OmniNet::Send(request);
         if (result.response.updateRequired || result.response.transportError != 0 || result.response.status != 401) return result;
-        if (cancelled()) return result;
+        if (cachedOnly || cancelled()) return result;
         if (attempt == 0) {
-            if (!Refresh()) {
+            if (!refresh()) {
                 result.refreshFailed = true;
                 return result;
             }
@@ -432,7 +448,8 @@ bool AccountClient::WorkerState::ExchangeAPIKey(uint64_t generation) {
             (void)SendLogoutRequest(refreshToken);
             return false;
         }
-        m_tokenStore.SetTokens(accessToken, now + expiresIn, refreshToken, displayName, keyPair.publicId);
+        m_tokenStore.SetTokens(accessToken, now + expiresIn, refreshToken, displayName, keyPair.publicId,
+                               AuthJson::AccountHolder(j, keyPair.publicId));
         m_authFlow.SetClockSkew(false);
         m_authFlow.SetState(AccountAuthState::SignedIn);
         if (const auto telemetry = m_telemetry.load()) {
