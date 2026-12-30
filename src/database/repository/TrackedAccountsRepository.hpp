@@ -25,6 +25,8 @@ namespace database::repository {
                                             const std::vector<TrackedAccounts::PlaylistRank>& ranks,
                                             int64_t fetchedAtUnix);
         static std::map<std::string, TrackedAccounts::PlaylistRank> GetTrackedAccountRanks(sqlite::Connection& db, const std::string& primaryId);
+        static std::vector<TrackedAccounts::RankObservation> LoadRatingObservations(
+            sqlite::Connection& db, const std::string& primaryId, const std::string& playlistKey, int64_t sinceUnix);
         static std::vector<TrackedAccounts::RankHistorySeries> GetTrackedAccountRankHistory(
             sqlite::Connection& db, const std::vector<std::string>& primaryIds, const std::string& playlistKey, int64_t sinceUnix = 0);
         static bool DeleteTrackedAccount(sqlite::Connection& db, const std::string& primaryId);

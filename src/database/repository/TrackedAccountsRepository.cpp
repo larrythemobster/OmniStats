@@ -1,6 +1,7 @@
 #include "TrackedAccountsRepository.hpp"
 #include "database/sqlite/Statement.hpp"
 #include "database/sqlite/Transaction.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <set>
@@ -17,6 +18,34 @@ namespace database::repository {
                        std::chrono::system_clock::now().time_since_epoch())
                 .count();
         }
+
+        // Older clients skipped count-only changes in the chart. The current snapshot may
+        // be the only copy, but a repeat poll within the chart's six-hour window is not new evidence.
+        constexpr const char* kUnrecordedSnapshot = R"(
+            SELECT r.primary_id, r.playlist_key, r.mmr, r.rank_tier, r.matches_played, r.source, r.fetched_at
+            FROM TrackedAccountRanks r
+            WHERE r.primary_id=?1 AND r.playlist_key=?2 AND r.fetched_at>0
+              AND r.mmr>0 AND r.matches_played>=0 AND r.source IN ('OmniStats API','ServerA','Tracker')
+              AND (NOT EXISTS (
+                  SELECT 1 FROM TrackedAccountRankObservations o
+                  WHERE o.primary_id=r.primary_id AND o.playlist_key=r.playlist_key
+                    AND o.observed_at BETWEEN r.fetched_at-21600 AND r.fetched_at
+                    AND o.mmr=r.mmr AND o.matches_played=r.matches_played AND o.source=r.source
+              ) OR EXISTS (
+                  SELECT 1 FROM TrackedAccountRankObservations o
+                  WHERE o.primary_id=r.primary_id AND o.playlist_key=r.playlist_key AND o.observed_at=r.fetched_at
+                    AND (o.mmr<>r.mmr OR o.matches_played<>r.matches_played OR o.source<>r.source)
+              ))
+        )";
+
+        // The unique key omits count and source. Keep the chart point but do not
+        // leave either disputed counter available for replay after the next refresh.
+        constexpr const char* kObservationConflict = R"(
+            ON CONFLICT(primary_id, playlist_key, observed_at, mmr) DO UPDATE SET matches_played=NULL
+            WHERE matches_played>=0 AND excluded.matches_played>=0
+              AND source IN ('OmniStats API','ServerA','Tracker') AND excluded.source IN ('OmniStats API','ServerA','Tracker')
+              AND (matches_played<>excluded.matches_played OR (source='Tracker')<>(excluded.source='Tracker'));
+        )";
 
     } // namespace
 
@@ -114,7 +143,7 @@ namespace database::repository {
                     rankStmt.Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
                     rankStmt.Bind(5, rank.matchesPlayed);
                     rankStmt.Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
-                    rankStmt.Bind(7, rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : createdAt);
+                    rankStmt.Bind(7, (std::max)(int64_t{0}, rank.fetchedAtUnix));
                     rankStmt.Execute();
                 }
 
@@ -377,55 +406,59 @@ namespace database::repository {
                     source = excluded.source, fetched_at = excluded.fetched_at
                     WHERE excluded.fetched_at >= TrackedAccountRanks.fetched_at;
                 )";
-                sqlite::Statement rankStmt(db, rankSql);
-                for (const auto& rank : ranks) {
-                    if (rank.playlistKey.empty()) continue;
-                    rankStmt.Reset();
-                    rankStmt.Bind(1, primaryId);
-                    rankStmt.Bind(2, rank.playlistKey);
-                    rankStmt.Bind(3, rank.mmr);
-                    rankStmt.Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
-                    rankStmt.Bind(5, rank.matchesPlayed);
-                    rankStmt.Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
-                    rankStmt.Bind(7, rank.fetchedAtUnix <= 0 ? effectiveFetched : rank.fetchedAtUnix);
-                    rankStmt.Execute();
-                }
-
-                const char* observeSql = R"(
-                    INSERT OR IGNORE INTO TrackedAccountRankObservations
+                static const std::string preserveSql = std::string(R"(
+                    INSERT INTO TrackedAccountRankObservations
+                    (primary_id, playlist_key, mmr, rank_tier, matches_played, source, observed_at)
+                )") + kUnrecordedSnapshot + " AND r.fetched_at<=?3 " +
+                                                       kObservationConflict;
+                static const std::string observeSql = std::string(R"(
+                    INSERT INTO TrackedAccountRankObservations
                     (primary_id, playlist_key, mmr, rank_tier, matches_played, source, observed_at)
                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
                     WHERE NOT EXISTS (
                         SELECT 1 FROM TrackedAccountRankObservations
                         WHERE primary_id=?1 AND playlist_key=?2 AND mmr=?3
                           AND COALESCE(rank_tier,'')=COALESCE(?4,'')
+                          AND matches_played IS ?5
                           AND COALESCE(source,'')=COALESCE(?6,'')
                           AND observed_at BETWEEN ?7 - 21600 AND ?7
-                    );
-                )";
+                    ) OR EXISTS (
+                        SELECT 1 FROM TrackedAccountRankObservations
+                        WHERE primary_id=?1 AND playlist_key=?2 AND observed_at=?7
+                    )
+                )") + kObservationConflict;
+                sqlite::Statement preserveStmt(db, preserveSql);
                 sqlite::Statement observeStmt(db, observeSql);
+                sqlite::Statement rankStmt(db, rankSql);
                 for (const auto& rank : ranks) {
-                    if (!rank.mmr || *rank.mmr <= 0 || !TrackedAccounts::IsSupportedPlaylistKey(rank.playlistKey)) continue;
-                    const int64_t observedAt = rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : effectiveFetched;
-                    if (observedAt <= 0) continue;
-                    observeStmt.Reset();
-                    observeStmt.Bind(1, primaryId);
-                    observeStmt.Bind(2, rank.playlistKey);
-                    observeStmt.Bind(3, *rank.mmr);
-                    if (rank.rankTier.empty())
-                        observeStmt.BindNull(4);
-                    else
-                        observeStmt.Bind(4, rank.rankTier);
-                    if (rank.matchesPlayed)
-                        observeStmt.Bind(5, *rank.matchesPlayed);
-                    else
-                        observeStmt.BindNull(5);
-                    if (rank.source.empty())
-                        observeStmt.BindNull(6);
-                    else
-                        observeStmt.Bind(6, rank.source);
-                    observeStmt.Bind(7, observedAt);
-                    observeStmt.Execute();
+                    if (rank.playlistKey.empty()) continue;
+                    const int64_t observedAt = rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : (std::max)(int64_t{0}, fetchedAtUnix);
+                    const auto save = [&](sqlite::Statement& stmt) {
+                        stmt.Reset();
+                        stmt.Bind(1, primaryId);
+                        stmt.Bind(2, rank.playlistKey);
+                        stmt.Bind(3, rank.mmr);
+                        if (rank.rankTier.empty())
+                            stmt.BindNull(4);
+                        else
+                            stmt.Bind(4, rank.rankTier);
+                        stmt.Bind(5, rank.matchesPlayed);
+                        if (rank.source.empty())
+                            stmt.BindNull(6);
+                        else
+                            stmt.Bind(6, rank.source);
+                        stmt.Bind(7, observedAt);
+                        stmt.Execute();
+                    };
+                    if (observedAt > 0 && TrackedAccounts::IsSupportedPlaylistKey(rank.playlistKey)) {
+                        preserveStmt.Reset();
+                        preserveStmt.Bind(1, primaryId);
+                        preserveStmt.Bind(2, rank.playlistKey);
+                        preserveStmt.Bind(3, observedAt);
+                        preserveStmt.Execute();
+                        if (rank.mmr && *rank.mmr > 0) save(observeStmt);
+                    }
+                    save(rankStmt);
                 }
             }
 
@@ -454,6 +487,46 @@ namespace database::repository {
         } catch (...) {
         }
         return ranks;
+    }
+
+    std::vector<TrackedAccounts::RankObservation> TrackedAccountsRepository::LoadRatingObservations(
+        sqlite::Connection& db, const std::string& primaryId, const std::string& playlistKey, int64_t sinceUnix) {
+        std::vector<TrackedAccounts::RankObservation> result;
+        if (primaryId.empty() || !TrackedAccounts::IsSupportedPlaylistKey(playlistKey) || !db.IsOpen()) return result;
+
+        static const std::string sql = std::string(R"(
+            WITH samples AS (
+                SELECT primary_id, playlist_key, mmr, rank_tier, matches_played, source, observed_at
+                FROM TrackedAccountRankObservations
+                WHERE primary_id=?1 AND playlist_key=?2 AND observed_at>=?3
+                  AND source IN ('OmniStats API','ServerA','Tracker')
+                UNION ALL
+        )") + kUnrecordedSnapshot + R"(
+                  AND r.fetched_at>=?3
+            )
+            SELECT MIN(mmr), MAX(rank_tier), MIN(matches_played), MIN(source), observed_at
+            FROM samples
+            WHERE typeof(observed_at)='integer' AND typeof(mmr)='integer' AND mmr BETWEEN 1 AND 2147483647
+            GROUP BY observed_at
+            HAVING MIN(typeof(matches_played)='integer') AND MIN(matches_played) BETWEEN 0 AND 2147483647
+               AND MIN(mmr)=MAX(mmr) AND MIN(matches_played)=MAX(matches_played)
+               AND MIN(source='Tracker')=MAX(source='Tracker')
+            ORDER BY observed_at;
+        )";
+        try {
+            sqlite::Statement stmt(db, sql);
+            stmt.Bind(1, primaryId);
+            stmt.Bind(2, playlistKey);
+            stmt.Bind(3, (std::max)(int64_t{1}, sinceUnix));
+            while (stmt.Step()) {
+                result.push_back({primaryId, playlistKey, stmt.Get<int>(0), stmt.Get<std::string>(1), stmt.Get<int>(2),
+                                  TrackedAccounts::RankSourceLabel(stmt.Get<std::string>(3)), stmt.Get<int64_t>(4)});
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] LoadRatingObservations failed: " << e.what() << "\n";
+            return {};
+        }
+        return result;
     }
 
     std::vector<TrackedAccounts::RankHistorySeries> TrackedAccountsRepository::GetTrackedAccountRankHistory(
@@ -648,7 +721,7 @@ namespace database::repository {
                     rankStmt.Bind(4, rank.rankTier.empty() ? std::nullopt : std::optional{rank.rankTier});
                     rankStmt.Bind(5, rank.matchesPlayed);
                     rankStmt.Bind(6, rank.source.empty() ? std::nullopt : std::optional{rank.source});
-                    rankStmt.Bind(7, rank.fetchedAtUnix > 0 ? rank.fetchedAtUnix : createdAt);
+                    rankStmt.Bind(7, (std::max)(int64_t{0}, rank.fetchedAtUnix));
                     rankStmt.Execute();
                 }
             }
