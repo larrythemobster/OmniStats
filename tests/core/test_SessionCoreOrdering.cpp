@@ -321,6 +321,28 @@ TEST_F(SessionCoreOrdering, LateDestroyedResultUpdatesOnlyTheInactiveAccountAfte
     EXPECT_EQ(archived.front().NetMmrChange(), 9);
 }
 
+TEST_F(SessionCoreOrdering, TrailingExitCountsOnceWhileTheRatingArrivesInTheNextMatch) {
+    StartMatch();
+    auto exit = Process(TelemetryEvents::MatchDestroyedEvent{.matchGuid = kGuid, .teamScores = {1, 4}, .hasTeamScores = true});
+    ASSERT_TRUE(exit.saveMatch);
+    ASSERT_TRUE(exit.fetchPostMatch);
+    EXPECT_FALSE(exit.saveSnapshot.resultPending);
+    EXPECT_EQ(exit.saveSnapshot.winnerTeam, 1);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->sessionTotals.losses, 1);
+    Route(std::move(exit));
+
+    Route(Process(TelemetryEvents::MatchCreatedEvent{"next"}));
+    auto rating = ranks.Reply(kGuid, 1191, 51);
+    EXPECT_FALSE(rating.saveMatch);
+    Route(std::move(rating));
+    const auto live = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(live->matchGuid, "next");
+    EXPECT_FALSE(live->matchFinalized);
+    EXPECT_EQ(live->sessionTotals.losses, 1);
+    EXPECT_EQ(live->sessionTotals.wins, 0);
+    ExpectSavedRating(1191);
+}
+
 TEST_F(SessionCoreOrdering, ChosenResultCountsOnceAndLaterRatingOnlyAddsTheMmr) {
     StartMatch();
     Route(Destroy());

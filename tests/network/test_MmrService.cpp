@@ -2749,7 +2749,7 @@ TEST_F(MmrServiceTest, EpicServerARankedPostsPersistAfterTournament) {
     terminal(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "standard-win"});
 
     beginMatch("standard-loss", 13);
-    const auto loss = terminal(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "standard-loss"});
+    const auto loss = terminal(TelemetryEvents::MatchDestroyedEvent{.matchGuid = "standard-loss", .teamScores = {2, 2}, .hasTeamScores = true});
     ASSERT_TRUE(loss.provisionalSaveSnapshot);
     db.SaveMatch(*loss.provisionalSaveSnapshot);
     database::sqlite::Connection connection(db.GetRawDb(), false);

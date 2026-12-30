@@ -110,20 +110,27 @@ namespace TelemetryEvents {
             return {};
         }
 
-        bool ReadTeamScores(const nlohmann::json& data, std::array<int, 2>& scores) {
+        bool ReadTeamScores(const nlohmann::json& data, std::array<int, 2>& scores, std::array<bool, 2>* observed = nullptr) {
             const auto* teams = Child(data, "Teams");
+            if (!teams) {
+                if (const auto* game = Child(data, "Game")) teams = Child(*game, "Teams");
+            }
             if (!teams || !teams->is_array()) return false;
 
-            bool found = false;
+            std::array<bool, 2> present{};
             for (const auto& team : *teams) {
-                const int teamNumber = TeamOf(team);
-                const auto score = Integer(team, "Score");
-                if ((teamNumber == 0 || teamNumber == 1) && score.has_value()) {
-                    scores[teamNumber] = *score;
-                    found = true;
-                }
+                const auto number = Double(team, "TeamNum");
+                if (!number || (*number != 0 && *number != 1)) continue;
+                const auto index = static_cast<size_t>(*number);
+                const auto score = Double(team, "Score");
+                if (!score || *score < 0 || *score > (std::numeric_limits<int>::max)() || std::trunc(*score) != *score) continue;
+                if (present[index]) return false;
+                scores[index] = static_cast<int>(*score);
+                present[index] = true;
             }
-            return found;
+            // Analytics can use a single team's score, but a missing opponent is not a zero.
+            if (observed) *observed = present;
+            return present[0] && present[1];
         }
 
         bool ReadTrueBoolean(const nlohmann::json& object, std::initializer_list<const char*> keys) {
@@ -211,6 +218,13 @@ namespace TelemetryEvents {
             return scopes;
         }
 
+        std::optional<int> ReportedWinner(const std::vector<ForfeitScope>& scopes) {
+            for (const auto& scope : scopes) {
+                if (scope.winnerTeam == 0 || scope.winnerTeam == 1) return scope.winnerTeam;
+            }
+            return std::nullopt;
+        }
+
     } // namespace
 
     bool HasExplicitLocalForfeitSignal(const std::vector<ForfeitScope>& scopes, int localTeam) {
@@ -286,9 +300,9 @@ namespace TelemetryEvents {
         if (eventName == Constants::EVT_MATCH_ENDED) {
             MatchEndedEvent ev;
             ev.matchGuid = ExtractGuid(data);
-            ev.winnerTeam = ReadInteger(data, {"WinnerTeamNum", "winner_team_num"}).value_or(-1);
             ev.hasTeamScores = ReadTeamScores(data, ev.teamScores);
             ev.forfeitScopes = ReadForfeitScopes(data);
+            ev.winnerTeam = ReportedWinner(ev.forfeitScopes).value_or(-1);
             return ev;
         }
         if (eventName == Constants::EVT_MATCH_DESTROYED) {
@@ -296,7 +310,7 @@ namespace TelemetryEvents {
             ev.matchGuid = ExtractGuid(data);
             ev.hasTeamScores = ReadTeamScores(data, ev.teamScores);
             ev.forfeitScopes = ReadForfeitScopes(data);
-            ev.winnerTeam = ReadInteger(data, {"WinnerTeamNum", "winner_team_num"});
+            ev.winnerTeam = ReportedWinner(ev.forfeitScopes);
             return ev;
         }
         if (eventName == Constants::EVT_STATFEED) {
@@ -380,18 +394,7 @@ namespace TelemetryEvents {
                 ev.bSpectator = Bool(*game, "bSpectator").value_or(false);
                 ev.timeSeconds = Number(*game, "TimeSeconds");
 
-                if (const auto* teams = Child(*game, "Teams"); teams && teams->is_array()) {
-                    for (const auto& t : *teams) {
-                        const int team = TeamOf(t);
-                        if (team == 0 || team == 1) {
-                            if (const auto score = Integer(t, "Score")) {
-                                ev.teamScores[team] = *score;
-                                ev.teamScorePresent[static_cast<size_t>(team)] = true;
-                                ev.hasTeamScores = true;
-                            }
-                        }
-                    }
-                }
+                ev.hasTeamScores = ReadTeamScores(*game, ev.teamScores, &ev.teamScorePresent);
 
                 if (const auto* ball = Child(*game, "Ball")) {
                     ev.hasBall = true;

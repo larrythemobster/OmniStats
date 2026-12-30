@@ -5,7 +5,7 @@ new: Cleaner overlay | Hold the default overlay open and press F7 to swap betwee
 new: Controller shortcuts | Each controller now keeps its own shortcuts in Settings > Controls.
 new: Names stay hidden | Match cards, recaps and season links leave out player names unless you turn off Hide names.
 new: Replay upload check | Queued replays wait for your OK in Settings > Replays if you change your Ballchasing account or upload visibility.
-fix: Matches stuck as pending | If you leave a ranked match early, OmniStats keeps checking for the result for up to ten minutes, even after you close Rocket League.
+fix: Matches stuck as pending | Leaving a ranked match while you're behind now counts as a loss, even during a goal replay.
 fix: F5 in other apps | OmniStats no longer takes over F5 outside Rocket League, so you can refresh your browser again.
 fix: Settings that didn't save | Settings now tells you when a change didn't save and how to try again.
 more: Dashboard | Fit on one screen in Settings > Cards & layout rearranges your cards to cut down on scrolling.

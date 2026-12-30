@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -18,6 +20,18 @@
 using namespace TelemetryReducerDetail;
 
 namespace {
+    constexpr std::optional<int> RankedExitWinner(int localTeam, const std::array<int, 2>& score, bool localForfeit,
+                                                  std::span<const TelemetryEvents::ForfeitScope> scopes) {
+        const int opponent = 1 - localTeam;
+        if (localForfeit) return opponent;
+        for (const auto& scope : scopes) {
+            if (scope.forfeit && scope.forfeitTeam == opponent) return localTeam;
+        }
+        // A quick exit can precede the forfeit flag. A lead alone doesn't prove a win.
+        if (score[localTeam] < score[opponent]) return opponent;
+        return std::nullopt;
+    }
+
     std::string FormatPendingMatchHistoryMode(const std::string& mode) {
         if (PlaylistMetadata::IsRankedMode(mode)) return PlaylistMetadata::FindRatingMode(mode)->historyLabel;
         return mode.empty() ? "Unknown" : mode;
@@ -340,7 +354,6 @@ namespace TelemetryReducerDetail {
         state.uiMatchGuid.clear();
         state.countdownSeenThisRound = false;
 
-        const bool replayActiveAtDestruction = state.inReplay;
         const int authoritativeWinner = ev.winnerTeam.value_or(-1);
         if (!state.matchFinalized && (authoritativeWinner == 0 || authoritativeWinner == 1)) {
             TelemetryReducer::FinalizeMatch(
@@ -357,11 +370,12 @@ namespace TelemetryReducerDetail {
                 TelemetryReducer::IsValidEarlyCompetitiveExit(state, voidReason);
             if (!validEarlyCompetitiveExit) {
                 MarkDestroyedMatchVoid(state, voidReason, effects);
-            } else if (state.explicitLocalForfeit) {
+            } else if (const auto winner = RankedExitWinner(state.myTeam, state.score, state.explicitLocalForfeit, ev.forfeitScopes)) {
                 TelemetryReducer::FinalizeMatch(
                     state,
-                    1 - state.myTeam,
-                    TelemetryReducer::MatchFinalizeSource::LocalForfeit,
+                    *winner,
+                    *winner == state.myTeam ? TelemetryReducer::MatchFinalizeSource::MatchDestroyed
+                                            : TelemetryReducer::MatchFinalizeSource::LocalForfeit,
                     ctx,
                     effects);
             } else {
@@ -420,7 +434,6 @@ namespace TelemetryReducerDetail {
             }
         }
 
-        (void)replayActiveAtDestruction;
         state.ResetTiming();
         state.inMatch = false;
         state.arenaName.clear();

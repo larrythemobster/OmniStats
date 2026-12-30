@@ -21,7 +21,7 @@ namespace {
             return game.StartNewSession(endedAtUnix);
         }
 
-        SideEffects Reduce(const std::string& eventName, const nlohmann::json& data) {
+        SideEffects Reduce(std::string_view eventName, const nlohmann::json& data) {
             ctx = MakeReducerContext();
             auto ev = TelemetryEvents::ParseEventFromJson(eventName, data.is_string() ? data.get<std::string>() : data.dump());
             if (!ev) return SideEffects{};
@@ -33,7 +33,7 @@ namespace {
     struct TestTelemetryReducer : public ::TelemetryReducer {
         std::shared_ptr<TestState> state;
         explicit TestTelemetryReducer(std::shared_ptr<TestState> s) : state(std::move(s)) {}
-        SideEffects Reduce(const std::string& eventName, const nlohmann::json& data) {
+        SideEffects Reduce(std::string_view eventName, const nlohmann::json& data) {
             return state->Reduce(eventName, data);
         }
         SideEffects ConfirmPendingDestroyedMatch(const std::string& matchGuid, bool won, const ReducerContext& c = {}) {
@@ -485,6 +485,80 @@ TEST(TelemetryReducerMatchValidation, TrailingLocalForfeitUsesExplicitLossPath) 
     EXPECT_EQ(effects.saveSnapshot.winnerTeam, 1);
     EXPECT_EQ(effects.saveSnapshot.score[0], 1);
     EXPECT_EQ(effects.saveSnapshot.score[1], 2);
+}
+
+TEST(TelemetryReducerMatchValidation, TrailingDoublesExitSavesOneLossBeforeRankRefresh) {
+    for (const int team : {0, 1}) {
+        SCOPED_TRACE(team);
+        auto state = std::make_shared<SessionState>();
+        TelemetryReducer reducer(state);
+        state->game.myPrimaryId = "Steam|1";
+        reducer.Reduce(Constants::EVT_MATCH_CREATED, {{"MatchGuid", "forfeit"}});
+        const int ours = team == 0 ? 1 : 2;
+        const auto teams = nlohmann::json::array({{{"TeamNum", 1 - team}, {"Score", 4}}, {{"TeamNum", team}, {"Score", ours}}});
+        reducer.Reduce(Constants::EVT_UPDATE_STATE, {{"Game", {{"Arena", "Stadium_P"}, {"PlaylistId", 11}, {"Teams", teams}}},
+                                                     {"Players", nlohmann::json::array({{{"PrimaryId", "Steam|1"}, {"Name", "Me"}, {"TeamNum", team}},
+                                                                                        {{"PrimaryId", "Steam|2"}, {"Name", "Mate"}, {"TeamNum", team}},
+                                                                                        {{"PrimaryId", "Steam|3"}, {"Name", "Opponent"}, {"TeamNum", 1 - team}},
+                                                                                        {{"PrimaryId", "Steam|4"}, {"Name", "Rival"}, {"TeamNum", 1 - team}}})}});
+        reducer.Reduce(Constants::EVT_ROUND_STARTED, {{"MatchGuid", "forfeit"}});
+        if (team == 0) EnterGoalReplay(reducer);
+
+        const auto exit = reducer.Reduce(Constants::EVT_MATCH_DESTROYED, {{"MatchGuid", "forfeit"}});
+        ASSERT_TRUE(exit.saveMatch);
+        EXPECT_FALSE(exit.saveSnapshot.resultPending);
+        EXPECT_EQ(exit.saveSnapshot.winnerTeam, 1 - team);
+        EXPECT_EQ(exit.saveSnapshot.score[team], ours);
+        EXPECT_EQ(exit.saveSnapshot.score[1 - team], 4);
+        EXPECT_FALSE(exit.provisionalSaveSnapshot);
+        EXPECT_FALSE(exit.pendingDestroyedMatch);
+        EXPECT_TRUE(state->game.pendingDestroyedMatches.empty());
+        ASSERT_TRUE(exit.postMatchMmrRefresh);
+        EXPECT_EQ(exit.postMatchMmrRefresh->playlist, "2v2");
+        EXPECT_FALSE(exit.postMatchMmrRefresh->won);
+        EXPECT_EQ(state->game.sessionTotals.losses, 1);
+        EXPECT_EQ(state->game.sessionGamemodes.at("2v2").losses, 1);
+
+        reducer.Reduce(Constants::EVT_MATCH_CREATED, {{"MatchGuid", "next"}});
+        EXPECT_FALSE(reducer.Reduce(Constants::EVT_MATCH_ENDED, {{"MatchGuid", "forfeit"}, {"WinnerTeamNum", 1 - team}}).saveMatch);
+        EXPECT_FALSE(reducer.Reduce(Constants::EVT_MATCH_DESTROYED, {{"MatchGuid", "forfeit"}}).saveMatch);
+        EXPECT_EQ(state->game.matchGuid, "next");
+        EXPECT_FALSE(state->game.matchFinalized);
+        EXPECT_EQ(state->game.sessionTotals.losses, 1);
+        EXPECT_EQ(state->game.sessionTotals.wins, 0);
+    }
+}
+
+TEST(TelemetryReducerMatchValidation, ReportedWinnerOrOpponentForfeitOverridesTrailingScore) {
+    for (const auto& event : {nlohmann::json{{"WinnerTeamNum", 0}},
+                              nlohmann::json{{"Game", {{"WinnerTeamNum", 0}}}},
+                              nlohmann::json{{"bForfeit", true}, {"ForfeitTeamNum", 1}}}) {
+        auto state = std::make_shared<SessionState>();
+        TelemetryReducer reducer(state);
+        StartRankedOnesMatch(reducer, state, "trailing-win", 1, 4);
+        const auto exit = reducer.Reduce(Constants::EVT_MATCH_DESTROYED, CurrentMatchEvent(state, event));
+        ASSERT_TRUE(exit.saveMatch);
+        EXPECT_EQ(exit.saveSnapshot.winnerTeam, 0);
+        EXPECT_EQ(state->game.sessionTotals.wins, 1);
+        EXPECT_EQ(state->game.sessionTotals.losses, 0);
+    }
+}
+
+TEST(TelemetryReducerMatchValidation, IncompleteScoresCannotTurnATieIntoALoss) {
+    for (const auto& teams : {nlohmann::json::array({{{"TeamNum", 1}, {"Score", 4}}}),
+                              nlohmann::json::array({{{"TeamNum", 0}, {"Score", -1}}, {{"TeamNum", 1}, {"Score", 4}}}),
+                              nlohmann::json::array({{{"TeamNum", 0}, {"Score", 1.5}}, {{"TeamNum", 1}, {"Score", 4}}}),
+                              nlohmann::json::array({{{"TeamNum", 0}, {"Score", 1}}, {{"TeamNum", 1}, {"Score", 4}}, {{"TeamNum", 1}, {"Score", 3}}})}) {
+        auto state = std::make_shared<SessionState>();
+        TelemetryReducer reducer(state);
+        StartRankedOnesMatch(reducer, state, "incomplete", 2, 2);
+        reducer.Reduce(Constants::EVT_UPDATE_STATE, {{"Game", {{"Teams", teams}, {"bReplay", true}}}});
+        const auto exit = reducer.Reduce(Constants::EVT_MATCH_DESTROYED, {{"MatchGuid", "incomplete"}, {"Teams", teams}});
+        ASSERT_TRUE(exit.pendingDestroyedMatch);
+        EXPECT_EQ(exit.pendingDestroyedMatch->score, (std::array<int, 2>{2, 2}));
+        EXPECT_FALSE(exit.saveMatch);
+        EXPECT_EQ(state->game.sessionTotals.losses, 0);
+    }
 }
 
 TEST(TelemetryReducerMatchValidation, TiedDestructionWaitsForTrackerThenSavesLoss) {
