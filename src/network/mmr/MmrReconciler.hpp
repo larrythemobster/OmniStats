@@ -38,11 +38,15 @@ struct PendingPostMatchRecord {
     RankCounterScope counterScope;
     int64_t preReceivedAtMs = 0;
     int64_t endedAtUnixMs = 0;
-    // First reply that raised the count to levelCount without moving the rating.
+    // First observation that raised the count without moving the rating
     int levelCount = -1;
     int64_t levelSinceMs = 0;
     std::optional<MatchRatingCapture> capture;
     database::repository::MatchRatingAttribution attribution;
+
+    bool HasCounterOrigin() const {
+        return counterScope && preMatchMatchesPlayed >= 0 && preReceivedAtMs > 0 && preReceivedAtMs <= endedAtUnixMs;
+    }
 };
 
 class MmrReconciler {
@@ -88,6 +92,7 @@ class MmrReconciler {
         m_completedPostMatchGuids.clear();
         m_trackerPublicationBaselineByPlaylist.clear();
         m_publishedPostCounts.clear();
+        m_latestServerObservations.clear();
     }
 
     void EnqueuePostMatch(const std::string& primaryId,
@@ -106,7 +111,7 @@ class MmrReconciler {
                                       uint64_t sessionGeneration);
 
     void SetCapture(const std::string& guid, const std::optional<MatchRatingCapture>& capture);
-    void Restore(RestorableRatingMatch match);
+    const PendingPostMatchRecord& Restore(RestorableRatingMatch match);
     void ResolvePendingDestroyedMatch(const std::string& matchGuid, bool won);
     void VoidPendingDestroyedMatch(const std::string& matchGuid);
 
@@ -129,6 +134,19 @@ class MmrReconciler {
                                              int fetchedMmr,
                                              std::span<const float> visibleTail,
                                              int sessionInitialMmr);
+
+    template <typename Visit>
+    void ForEachResolvablePendingOutcome(Visit&& visit) const {
+        for (const auto& [key, guids] : m_pendingPostMatchesByPlaylist) {
+            const RankCounterScope* origin = nullptr;
+            for (const auto& guid : guids) {
+                const auto& record = m_postMatchRecordsByGuid.at(guid);
+                if (record.HasCounterOrigin()) origin = &record.counterScope;
+                if (origin && !record.resultKnown && (!record.counterScope || *origin == record.counterScope))
+                    visit(record, *origin);
+            }
+        }
+    }
 
     bool HasPendingDestroyedMatch(const std::string& matchGuid) const;
     size_t PendingPlaylistCount(const std::string& primaryId, const std::string& playlist) const;
@@ -166,4 +184,5 @@ class MmrReconciler {
     std::unordered_map<std::string, PublicationBoundary> m_trackerPublicationBaselineByPlaylist;
     using CounterStream = std::tuple<std::string, std::string, int>;
     std::map<CounterStream, std::map<int, int64_t>, std::less<>> m_publishedPostCounts;
+    std::map<CounterStream, int64_t, std::less<>> m_latestServerObservations;
 };

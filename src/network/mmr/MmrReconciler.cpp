@@ -293,8 +293,7 @@ void MmrReconciler::SetCapture(const std::string& guid, const std::optional<Matc
         SetOpening(record, carried->second);
     } else {
         if (record.preMatchMmrIsPlaylistSpecific) record.attribution.pre = Estimated(record.preMatchMmr);
-        if (record.counterScope && record.preMatchMatchesPlayed >= 0 &&
-            record.preReceivedAtMs > 0 && record.preReceivedAtMs <= record.endedAtUnixMs) {
+        if (record.HasCounterOrigin()) {
             const auto opening = CounterEvidence(record.counterScope, record.preMatchMatchesPlayed,
                                                  record.preReceivedAtMs, record.preReceivedAtMs);
             auto origin = nlohmann::json::parse(EncodeRatingEvidence(opening));
@@ -313,7 +312,7 @@ void MmrReconciler::SetCapture(const std::string& guid, const std::optional<Matc
     }
 }
 
-void MmrReconciler::Restore(RestorableRatingMatch restored) {
+const PendingPostMatchRecord& MmrReconciler::Restore(RestorableRatingMatch restored) {
     auto& saved = restored.match;
     PendingPostMatchRecord record{
         .matchGuid = std::move(saved.matchGuid),
@@ -361,10 +360,12 @@ void MmrReconciler::Restore(RestorableRatingMatch restored) {
             record.preMatchMmrIsPlaylistSpecific = record.preMatchMmr > 0;
         }
     }
-    auto key = PendingPostMatchKey(record.primaryId, record.playlist);
     const auto guid = record.matchGuid;
-    if (m_postMatchRecordsByGuid.emplace(guid, std::move(record)).second)
-        m_pendingPostMatchesByPlaylist[std::move(key)].push_back(guid);
+    const auto [it, inserted] = m_postMatchRecordsByGuid.emplace(guid, std::move(record));
+    const auto& savedRecord = it->second;
+    if (inserted)
+        m_pendingPostMatchesByPlaylist[PendingPostMatchKey(savedRecord.primaryId, savedRecord.playlist)].push_back(guid);
+    return savedRecord;
 }
 
 void MmrReconciler::ResolvePendingDestroyedMatch(const std::string& matchGuid, bool won) {
@@ -488,10 +489,18 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 
     auto& pendingGuids = pendingIt->second;
     auto carried = m_trackerPublicationBaselineByPlaylist.find(pendingKey);
-    const auto known = [&](const PendingPostMatchRecord& record) {
-        return record.counterScope && record.preMatchMatchesPlayed >= 0 &&
-               record.preReceivedAtMs > 0 && record.preReceivedAtMs <= record.endedAtUnixMs;
-    };
+    const auto known = [](const PendingPostMatchRecord& record) { return record.HasCounterOrigin(); };
+    // Recursive gap splits replay stored boundaries, not new provider observations.
+    if (splitGaps && replyScope.source == "ServerA") {
+        auto& latest = m_latestServerObservations.try_emplace(stream, 0).first->second;
+        if (receivedAtMs <= latest) return result;
+        for (const auto& guid : pendingGuids) {
+            const auto& record = m_postMatchRecordsByGuid.at(guid);
+            if (known(record) && record.counterScope == replyScope && receivedAtMs <= PreReceipt(record))
+                return result;
+        }
+        latest = receivedAtMs;
+    }
     const auto closePrefix = [&](size_t size) {
         for (size_t i = 0; i < size; ++i) {
             const auto& guid = pendingGuids[i];
@@ -563,6 +572,8 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
     const int ratingBaseline = usesCarried                                  ? carried->second.mmr
                                : oldestRecord.preMatchMmrIsPlaylistSpecific ? oldestRecord.preMatchMmr
                                                                             : 0;
+    if (oldestRecord.levelCount != fetchedMatches || fetchedMmr != ratingBaseline)
+        oldestRecord.levelCount = -1;
     if (publicationBaseline < 0 || fetchedMatches == publicationBaseline) return result;
     size_t eligible = 0;
     for (const auto& guid : pendingGuids) {
@@ -645,8 +656,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         return result;
     }
     if (ratingBaseline > 0 && fetchedMmr == ratingBaseline) {
-        // The count can be published before the rating, so a level rating counts only when a win and a loss
-        // cancel out and a later reply still shows it.
+        // The provider can publish a new count before the rating catches up
         if (oldestRecord.levelCount != fetchedMatches) {
             oldestRecord.levelCount = fetchedMatches;
             oldestRecord.levelSinceMs = receivedAtMs;

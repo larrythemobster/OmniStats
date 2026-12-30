@@ -1,6 +1,7 @@
 #pragma once
 
 #include "network/mmr/MmrServiceDetail.hpp"
+#include <array>
 #include <chrono>
 #include <deque>
 #include <mutex>
@@ -29,7 +30,10 @@ class MmrRequestQueue {
         m_trackedRetryCallback = std::move(cb);
     }
 
-    bool EnqueueRoster(const std::string& primaryId, const std::string& name, uint64_t sessionGen);
+    bool EnqueueRoster(const std::string& primaryId, const std::string& name, uint64_t sessionGen,
+                       std::chrono::milliseconds delay = {});
+    bool RetryRoster(MMRRequest req);
+    void DeferPlayerChecks(const std::string& primaryId, std::chrono::steady_clock::time_point until);
     bool EnqueuePostMatch(MMRRequest req);
     TrackedEnqueueResult EnqueueTrackedAccount(const std::string& primaryId, const std::string& name, uint64_t* generation = nullptr);
     void CancelTrackedAccount(const std::string& primaryId);
@@ -40,14 +44,17 @@ class MmrRequestQueue {
 
     void SetRateLimitedUntil(std::chrono::steady_clock::time_point until);
     bool IsRateLimited(std::chrono::steady_clock::time_point now) const;
-    std::optional<std::chrono::steady_clock::time_point> NextDispatchTime() const;
+    void PauseApi(MMRRequestReason reason, const MmrServiceDetail::CustomApiBatchResult& result);
+    std::optional<MmrServiceDetail::CustomApiBatchResult> ApiPause(MMRRequestReason reason) const;
+    bool IsApiRateLimited(std::chrono::steady_clock::time_point now) const;
+    std::optional<std::chrono::steady_clock::time_point> NextDispatchTime(bool useApi = false) const;
 
     size_t PendingCount() const;
     bool Empty() const;
     bool HasPendingPostMatch(const std::string& matchGuid) const;
 
-    std::optional<MMRRequest> PopNextPostMatch(std::chrono::steady_clock::time_point now);
-    std::optional<MMRRequest> PopNext(std::chrono::steady_clock::time_point now);
+    std::optional<MMRRequest> PopNextPostMatch(std::chrono::steady_clock::time_point now, bool useApi = false);
+    std::optional<MMRRequest> PopNext(std::chrono::steady_clock::time_point now, bool useApi = false);
     MmrServiceDetail::AssembledBatch DrainBatch(MMRRequestReason reason,
                                                 const std::string& playlist,
                                                 std::chrono::steady_clock::time_point now,
@@ -61,9 +68,9 @@ class MmrRequestQueue {
     std::optional<MMRRequestReason> NextBatchReason(std::chrono::steady_clock::time_point now) const;
     std::optional<std::string> FirstReadyPlaylist(MMRRequestReason reason, std::chrono::steady_clock::time_point now) const;
     size_t ReadyCount(MMRRequestReason reason, const std::string& playlist, std::chrono::steady_clock::time_point now) const;
-    bool HasReady(MMRRequestReason reason, std::chrono::steady_clock::time_point now) const;
+    bool HasReady(MMRRequestReason reason, std::chrono::steady_clock::time_point now, bool useApi = false) const;
 
-    bool ScheduleRetry(MMRRequest req, std::chrono::milliseconds delay, const char* reason);
+    bool ScheduleRetry(MMRRequest req, std::chrono::milliseconds delay, const char* reason, bool rateLimited = false);
     std::optional<std::pair<size_t, std::chrono::steady_clock::duration>> RequeueForbidden(MMRRequest req);
     bool ResetForbidden();
     void Finish(const MMRRequest& req);
@@ -87,6 +94,12 @@ class MmrRequestQueue {
     std::unordered_set<std::string> m_pendingPostMatchGuids;
     size_t m_forbiddenStrikeCount = 0;
     std::chrono::steady_clock::time_point m_rateLimitedUntil{};
+    std::array<std::chrono::steady_clock::time_point, 3> m_apiRateLimitedUntil{};
+    std::chrono::steady_clock::time_point m_maintenanceUntil{};
+    std::string m_maintenanceMessage;
+    std::chrono::steady_clock::time_point LimitedUntil(MMRRequestReason reason, bool useApi) const {
+        return useApi ? m_apiRateLimitedUntil[static_cast<size_t>(reason)] : m_rateLimitedUntil;
+    }
     RunningCheck m_runningCheck;
     TrackedRetryCallback m_trackedRetryCallback;
 };

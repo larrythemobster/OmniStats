@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 
 struct MmrTimings {
     std::chrono::milliseconds postMatchInitialDelay{2500};
@@ -14,4 +15,12 @@ struct MmrTimings {
     std::chrono::milliseconds forbiddenLockoutMaximum{std::chrono::minutes(30)};
     std::chrono::milliseconds forbiddenAttemptDelay{500};
     std::chrono::milliseconds batchCoalesceWindow{300};
+    std::chrono::milliseconds apiObservationTtl{std::chrono::seconds(20)};
+    std::chrono::milliseconds apiMaintenanceDelay{std::chrono::minutes(1)};
+
+    std::chrono::milliseconds ApiCacheRemaining(int64_t observedMs, int64_t nowMs) const {
+        if (observedMs <= 0 || observedMs >= nowMs) return apiObservationTtl;
+        const auto age = std::chrono::milliseconds(nowMs - observedMs);
+        return age < apiObservationTtl ? apiObservationTtl - age : std::chrono::milliseconds::zero();
+    }
 };

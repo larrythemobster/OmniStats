@@ -36,6 +36,7 @@ struct MMRRequest {
     uint64_t matchGeneration = 0;
     std::string localAccount;
     uint64_t historyEpoch = 0;
+    std::optional<int64_t> previousServerObservationMs;
 };
 
 struct MMRProfileTotals {
@@ -45,6 +46,8 @@ struct MMRProfileTotals {
 enum class CustomApiFetchResult {
     SuccessFinished,
     AuthFailure,
+    Maintenance,
+    RateLimited,
     TransientError,
     UnusableData,
     DisabledOrNotReady
@@ -78,6 +81,11 @@ struct NormalizedProfileResult {
     std::optional<SeasonRewards> seasonRewards;
     std::map<std::string, int> counterBuckets;
     int64_t receivedAtMs = 0;
+    int64_t observedAtUnixMs = 0;
+
+    int64_t EvidenceTimeMs() const {
+        return rankVerificationSource == "ServerA" ? observedAtUnixMs : receivedAtMs;
+    }
 
     RankCounterScope CounterScope(const std::string& key) const {
         const auto it = counterBuckets.find(key);

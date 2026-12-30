@@ -150,6 +150,8 @@ void EffectRouter::Route(SideEffects&& effects,
         const EffectTimer timer(timings, RetryPostMatchRank);
         mmrFetcher->RetryPostMatch(std::move(effects.retryPostMatch->request), effects.retryPostMatch->delay);
     }
+    if (!draining && effects.retryRoster && mmrFetcher)
+        mmrFetcher->RetryRoster(std::move(*effects.retryRoster));
     if (!draining && dbManager && sessionState && sessionState->liveMatch && !effects.fetchEncounterQueue.empty()) {
         const EffectTimer timer(timings, FetchEncounters);
         const auto snapshot = sessionState->liveMatch->GetSnapshot();

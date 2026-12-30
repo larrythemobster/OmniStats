@@ -22,6 +22,16 @@
 namespace {
     constexpr const char* kMe = "Steam|1001";
     constexpr const char* kAlt = "Epic|2002";
+    constexpr int64_t kRankBase = 1'800'000'000'000;
+
+    SessionTimestamp AtMs(int64_t ms) {
+        return {std::chrono::steady_clock::time_point{std::chrono::milliseconds{ms}},
+                std::chrono::system_clock::time_point{std::chrono::milliseconds{kRankBase + ms}}};
+    }
+
+    NormalizedProfileResult ServerRank(int mmr, int matches, int64_t observed) {
+        return {.bestMmr = mmr, .playlistMMRs = {{"2v2", mmr}}, .playlistMatches = {{"2v2", matches}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"2v2", 11}}, .observedAtUnixMs = observed};
+    }
 
     struct Rating {
         int mmr = 0;
@@ -133,6 +143,149 @@ namespace {
         ConfigData originalConfig;
     };
 } // namespace
+
+TEST_F(SessionMmrLifecycleTest, ServerChecksUseObservationTimeNotArrivalTime) {
+    using namespace std::chrono_literals;
+    const auto ended = [&](const char* guid, bool won, int order) {
+        SideEffects effects;
+        effects.saveMatch = true;
+        effects.saveSnapshot.ratingCapture = MatchRatingCapture{"session", order};
+        effects.postMatchMmrRefresh = PostMatchMmrRefresh{
+            .primaryId = kMe, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .won = won, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase, .endedAtUnixMs = kRankBase + order * 1000};
+        return core->PrepareEffects(std::move(effects));
+    };
+    ended("win", true, 1);
+    const auto loss = ended("loss", false, 2);
+    ASSERT_TRUE(loss.fetchPostMatch);
+    auto req = *loss.fetchPostMatch;
+    const auto reply = [&](int64_t arrival, int64_t observed, int mmr) {
+        auto result = core->Process({PostMatchResult{req, mmr, 52, ServerRank(mmr, 52, observed), {"ServerA", 11}},
+                                     AtMs(arrival)});
+        --req.retriesRemaining;
+        return result;
+    };
+    const auto first = reply(4'000, kRankBase + 3'000, 1200);
+    ASSERT_TRUE(first.retryPostMatch);
+    EXPECT_EQ(first.retryPostMatch->delay, 19s);
+    EXPECT_TRUE(first.ratingSpans.empty());
+    const auto same = reply(10'000, kRankBase + 3'000, 1200);
+    ASSERT_TRUE(same.retryPostMatch);
+    EXPECT_EQ(same.retryPostMatch->delay, 13s);
+    EXPECT_TRUE(same.ratingSpans.empty());
+    const auto delayed = core->Process({ProfileResult{{.primaryId = kMe}, ServerRank(1180, 51, kRankBase + 2'500)},
+                                        AtMs(12'000)});
+    EXPECT_TRUE(delayed.ratingSpans.empty());
+    const auto legacy = core->Process({ProfileResult{{.primaryId = kMe}, ServerRank(1203, 52, 0)}, AtMs(18'000)});
+    EXPECT_TRUE(legacy.ratingSpans.empty());
+    const auto current = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(current->roster.at(kMe).rankReceivedAtMs, kRankBase + 3'000);
+    EXPECT_EQ(current->roster.at(kMe).mmr, 1200);
+    const auto fresh = reply(24'000, kRankBase + 23'000, 1200);
+    EXPECT_FALSE(fresh.retryPostMatch);
+    ASSERT_EQ(fresh.ratingSpans.size(), 1u);
+    ASSERT_EQ(fresh.ratingSpans.front().size(), 2u);
+    const auto& post = fresh.ratingSpans.front().back().attribution.post;
+    ASSERT_TRUE(post.evidence);
+    EXPECT_EQ(post.evidence->receivedAtMs, kRankBase + 23'000);
+    EXPECT_EQ(post.mmr, 1200);
+}
+
+TEST_F(SessionMmrLifecycleTest, PendingRankCheckStopsAfterTenMinutesAndOnlyForItsOwner) {
+    using namespace std::chrono_literals;
+    Config::Update([](ConfigData& config) {
+        config.custom_api_enabled = true;
+        config.account_refresh_token = "fixture";
+    },
+                   false);
+    SideEffects effects;
+    effects.pendingDestroyedMatch = PendingDestroyedMatchMmrRefresh{
+        .primaryId = kMe, .matchGuid = "left", .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = kRankBase, .validCompetitiveMatch = true, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase - 1000};
+    auto registered = core->PrepareEffects(std::move(effects));
+    ASSERT_TRUE(registered.fetchPostMatch);
+    auto request = *registered.fetchPostMatch;
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->PendingRankStatus(kMe, "left"), PendingRankCheck::Checking);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->PendingRankStatus(kAlt, "left"), PendingRankCheck::Unavailable);
+    request.retriesRemaining = 0;
+    const auto stale = [&](int64_t ms) {
+        return core->Process({PostMatchResult{request, 1200, 50, ServerRank(1200, 50, kRankBase + ms), {"ServerA", 11}},
+                              AtMs(ms)});
+    };
+    const auto nearEnd = stale(574'000);
+    ASSERT_TRUE(nearEnd.retryPostMatch);
+    EXPECT_EQ(nearEnd.retryPostMatch->delay, 26s);
+    EXPECT_FALSE(stale(600'000).retryPostMatch);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->PendingRankStatus(kMe, "left"), PendingRankCheck::Waiting);
+    core->Process({MatchResultChosen{"left", true}, AtMs(602'000)});
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->PendingRankStatus(kMe, "left"), PendingRankCheck::Unavailable);
+}
+
+TEST_F(SessionMmrLifecycleTest, RestoredWorkAndNextGameWaitForFreshRosterEvidence) {
+    using namespace std::chrono_literals;
+    Config::Update([](ConfigData& config) {
+        config.custom_api_enabled = true;
+        config.account_refresh_token = "fixture";
+    },
+                   false);
+    MmrReconciler original;
+    std::vector<RestorableRatingMatch> restored;
+    for (const bool usable : {false, true}) {
+        const std::string guid = usable ? "recoverable" : "no-counter";
+        const std::string account = usable ? kMe : kAlt;
+        original.EnqueuePendingDestroyedMatch(
+            {.primaryId = account, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = usable ? 50 : -1, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = kRankBase, .validCompetitiveMatch = true, .counterScope = {"ServerA", 11}, .previousRankAtMs = kRankBase - 1000}, 1);
+        original.SetCapture(guid, MatchRatingCapture{account, 1});
+        const auto* saved = original.GetRecord(guid);
+        ASSERT_NE(saved, nullptr);
+        restored.push_back({{*saved->capture, guid, account, saved->attribution}, "Hero", kRankBase, {}, 0});
+    }
+    core->ResumeRatingWork(std::move(restored));
+    const auto status = [&] { return state->liveMatch->GetSnapshot()->PendingRankStatus(kMe, "recoverable"); };
+    EXPECT_EQ(status(), PendingRankCheck::Waiting);
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->PendingRankStatus(kAlt, "no-counter"), PendingRankCheck::Unavailable);
+
+    MMRRequest req{.primaryId = kMe};
+    const auto roster = [&](int64_t arrival, int64_t observed, int mmr, int count) {
+        return core->Process({ProfileResult{req, ServerRank(mmr, count, observed)}, AtMs(arrival)});
+    };
+    const auto old = roster(2'000, kRankBase - 500, 1191, 51);
+    EXPECT_TRUE(old.ratingSpans.empty());
+    ASSERT_TRUE(old.retryRoster);
+    EXPECT_EQ(old.retryRoster->notBefore, AtMs(19'500).steady);
+    EXPECT_EQ(status(), PendingRankCheck::Checking);
+    req = *old.retryRoster;
+    const auto legacy = roster(19'500, 0, 1191, 51);
+    EXPECT_TRUE(legacy.ratingSpans.empty());
+    ASSERT_TRUE(legacy.retryRoster);
+    req = *legacy.retryRoster;
+    const auto exhausted = roster(39'500, kRankBase + 39'000, 1200, 50);
+    EXPECT_FALSE(exhausted.retryRoster);
+    EXPECT_EQ(status(), PendingRankCheck::Waiting);
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.inMatch = true;
+        match.playlistId = 11;
+        match.matchGuid = "next";
+    });
+    auto fetch = core->PrepareEffects(SideEffects{.fetchMmrQueue = {{kMe, "Hero"}}});
+    EXPECT_FALSE(fetch.fetchMmrQueue.empty());
+    EXPECT_EQ(status(), PendingRankCheck::Checking);
+    req = MMRRequest{.primaryId = kMe};
+    const auto repeated = roster(42'000, kRankBase + 39'000, 1200, 50);
+    ASSERT_TRUE(repeated.retryRoster);
+    EXPECT_EQ(repeated.retryRoster->notBefore, AtMs(59'000).steady);
+    req = *repeated.retryRoster;
+    const auto fresh = roster(60'000, kRankBase + 59'000, 1191, 51);
+    ASSERT_EQ(fresh.ratingSpans.size(), 1u);
+    ASSERT_EQ(fresh.ratingSpans.front().size(), 1u);
+    EXPECT_EQ(fresh.ratingSpans.front().front().confirmedWin, false);
+    EXPECT_FALSE(fresh.retryRoster);
+    EXPECT_EQ(status(), PendingRankCheck::Unavailable);
+    const auto snap = state->liveMatch->GetSnapshot();
+    ASSERT_TRUE(snap->preMatchMmrByGuid.contains("next"));
+    const auto& baseline = snap->preMatchMmrByGuid.at("next");
+    EXPECT_EQ(baseline.playlistMmrs.at("2v2"), 1191);
+    EXPECT_EQ(baseline.receivedAtMs, kRankBase + 59'000);
+}
 
 TEST_F(SessionMmrLifecycleTest, ConsecutiveSessionsMeasureFromTheirOwnStartingMmr) {
     PublishRoster({{"2v2", {1200, 50}}});

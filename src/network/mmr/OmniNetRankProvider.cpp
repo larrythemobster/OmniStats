@@ -6,7 +6,7 @@
 #include "utils/PrivacyLog.hpp"
 
 #include <nlohmann/json.hpp>
-#include <iostream>
+#include <limits>
 
 using namespace MmrServiceDetail;
 
@@ -78,41 +78,45 @@ CustomApiBatchResult OmniNetRankProvider::FetchBatch(const AssembledBatch& batch
         result.httpResult = CustomApiFetchResult::AuthFailure;
         return result;
     }
-    if (resp.status == 429) {
-        result.httpResult = CustomApiFetchResult::TransientError;
-        std::chrono::steady_clock::duration lockout = m_timings.rateLimitLockoutMinimum;
-        if (resp.retryAfterSeconds > 0) {
-            lockout = (std::max)(lockout,
-                                 std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                     std::chrono::seconds(resp.retryAfterSeconds)));
+    const bool serverFailure = resp.status >= 500 && resp.status <= 599;
+    if (resp.status != 200 && resp.status != 429 && !serverFailure) {
+        result.httpResult = CustomApiFetchResult::UnusableData;
+        return result;
+    }
+
+    const auto jsonResp = nlohmann::json::parse(resp.body, nullptr, false);
+    const auto error = jsonResp.find("error");
+    const bool hasError = error != jsonResp.end() && error->is_object();
+    if (resp.retryAfterSeconds > 0) {
+        result.retryAfter = std::chrono::seconds(resp.retryAfterSeconds);
+    } else if (hasError) {
+        const auto delay = error->find("retry_after_seconds");
+        if (delay != error->end() && delay->is_number_integer()) {
+            const auto seconds = delay->get<int64_t>();
+            if (seconds > 0 && seconds <= (std::numeric_limits<int>::max)())
+                result.retryAfter = std::chrono::seconds(seconds);
         }
-        result.rateLimitLockout = lockout;
+    }
+    if (resp.status == 429) {
+        result.httpResult = CustomApiFetchResult::RateLimited;
+        if (result.retryAfter.count() == 0) result.retryAfter = m_timings.rateLimitLockoutMinimum;
         return result;
     }
-    if (resp.status == 404) {
-        result.httpResult = CustomApiFetchResult::UnusableData;
+    if (hasError && error->contains("code") && error->at("code") == "maintenance") {
+        result.httpResult = CustomApiFetchResult::Maintenance;
+        if (result.retryAfter.count() == 0) result.retryAfter = m_timings.apiMaintenanceDelay;
+        if (const auto msg = error->find("message"); msg != error->end() && msg->is_string())
+            result.maintenanceMessage = msg->get<std::string>();
+        if (result.maintenanceMessage.empty()) result.maintenanceMessage = "Rank checks are paused for maintenance.";
         return result;
     }
-    if (resp.status >= 500 && resp.status <= 599) {
+    if (serverFailure) {
         result.httpResult = CustomApiFetchResult::TransientError;
         return result;
     }
-    if (resp.status != 200) {
+    if (jsonResp.is_discarded() || hasError) {
         result.httpResult = CustomApiFetchResult::UnusableData;
-        return result;
-    }
-
-    nlohmann::json jsonResp;
-    try {
-        jsonResp = nlohmann::json::parse(resp.body);
-    } catch (...) {
-        result.httpResult = CustomApiFetchResult::UnusableData;
-        return result;
-    }
-
-    if (jsonResp.is_object() && jsonResp.contains("error") && jsonResp["error"].is_object()) {
-        result.httpResult = CustomApiFetchResult::UnusableData;
-        result.playerResults = ParseCustomApiBatchResponse(batch.requests, jsonResp);
+        if (hasError) result.playerResults = ParseCustomApiBatchResponse(batch.requests, jsonResp);
         return result;
     }
 

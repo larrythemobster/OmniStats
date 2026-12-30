@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <iostream>
 
-bool MmrRequestQueue::EnqueueRoster(const std::string& primaryId, const std::string& name, uint64_t sessionGen) {
+bool MmrRequestQueue::EnqueueRoster(const std::string& primaryId, const std::string& name, uint64_t sessionGen,
+                                    std::chrono::milliseconds delay) {
     if (primaryId.empty()) return false;
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_rosterQueuedOrInFlight.count(primaryId) > 0) {
@@ -16,9 +17,24 @@ bool MmrRequestQueue::EnqueueRoster(const std::string& primaryId, const std::str
     req.reason = MMRRequestReason::Roster;
     req.historyEpoch = m_historyEpoch;
     req.sessionGeneration = sessionGen;
-    req.notBefore = std::chrono::steady_clock::now();
+    req.notBefore = std::chrono::steady_clock::now() + delay;
     m_queue.push_back(std::move(req));
     return true;
+}
+
+bool MmrRequestQueue::RetryRoster(MMRRequest req) {
+    std::lock_guard lock(m_mutex);
+    if (!IsCurrentLocked(req) || !m_rosterQueuedOrInFlight.insert(req.primaryId).second) return false;
+    m_queue.push_back(std::move(req));
+    return true;
+}
+
+void MmrRequestQueue::DeferPlayerChecks(const std::string& primaryId, std::chrono::steady_clock::time_point until) {
+    std::lock_guard lock(m_mutex);
+    for (auto& req : m_queue) {
+        if (req.primaryId == primaryId && req.reason != MMRRequestReason::TrackedAccount)
+            req.notBefore = (std::max)(req.notBefore, until);
+    }
 }
 
 bool MmrRequestQueue::EnqueuePostMatch(MMRRequest req) {
@@ -101,6 +117,7 @@ std::optional<MMRRequest> MmrRequestQueue::TakeTrackedAccount(const std::string&
 void MmrRequestQueue::SetRateLimitedUntil(std::chrono::steady_clock::time_point until) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_rateLimitedUntil = until;
+    if (until == std::chrono::steady_clock::time_point{}) m_apiRateLimitedUntil = {};
 }
 
 bool MmrRequestQueue::IsRateLimited(std::chrono::steady_clock::time_point now) const {
@@ -108,13 +125,45 @@ bool MmrRequestQueue::IsRateLimited(std::chrono::steady_clock::time_point now) c
     return m_rateLimitedUntil > now;
 }
 
-std::optional<std::chrono::steady_clock::time_point> MmrRequestQueue::NextDispatchTime() const {
+void MmrRequestQueue::PauseApi(MMRRequestReason reason, const MmrServiceDetail::CustomApiBatchResult& result) {
+    const auto until = std::chrono::steady_clock::now() + result.retryAfter;
     std::lock_guard lock(m_mutex);
-    const auto next = std::min_element(m_queue.begin(), m_queue.end(), [](const MMRRequest& a, const MMRRequest& b) {
-        return a.notBefore < b.notBefore;
-    });
-    if (next == m_queue.end()) return std::nullopt;
-    return (std::max)(m_rateLimitedUntil, next->notBefore);
+    if (result.httpResult == CustomApiFetchResult::Maintenance) {
+        m_maintenanceUntil = until;
+        m_maintenanceMessage = result.maintenanceMessage;
+    } else {
+        auto& end = m_apiRateLimitedUntil[static_cast<size_t>(reason)];
+        end = (std::max)(end, until);
+    }
+}
+
+std::optional<MmrServiceDetail::CustomApiBatchResult> MmrRequestQueue::ApiPause(MMRRequestReason reason) const {
+    std::lock_guard lock(m_mutex);
+    const auto now = std::chrono::steady_clock::now();
+    if (now < m_maintenanceUntil) {
+        return MmrServiceDetail::CustomApiBatchResult{
+            .httpResult = CustomApiFetchResult::Maintenance, .httpCode = 503, .retryAfter = std::chrono::ceil<std::chrono::milliseconds>(m_maintenanceUntil - now), .maintenanceMessage = m_maintenanceMessage};
+    }
+    if (const auto end = LimitedUntil(reason, true); now < end) {
+        return MmrServiceDetail::CustomApiBatchResult{
+            .httpResult = CustomApiFetchResult::RateLimited, .httpCode = 429, .retryAfter = std::chrono::ceil<std::chrono::milliseconds>(end - now)};
+    }
+    return std::nullopt;
+}
+
+bool MmrRequestQueue::IsApiRateLimited(std::chrono::steady_clock::time_point now) const {
+    std::lock_guard lock(m_mutex);
+    return std::ranges::any_of(m_apiRateLimitedUntil, [&](auto until) { return until > now; });
+}
+
+std::optional<std::chrono::steady_clock::time_point> MmrRequestQueue::NextDispatchTime(bool useApi) const {
+    std::lock_guard lock(m_mutex);
+    std::optional<std::chrono::steady_clock::time_point> next;
+    for (const auto& req : m_queue) {
+        const auto ready = (std::max)(req.notBefore, LimitedUntil(req.reason, useApi));
+        if (!next || ready < *next) next = ready;
+    }
+    return next;
 }
 
 size_t MmrRequestQueue::PendingCount() const {
@@ -132,9 +181,9 @@ bool MmrRequestQueue::HasPendingPostMatch(const std::string& matchGuid) const {
     return m_pendingPostMatchGuids.count(matchGuid) != 0;
 }
 
-std::optional<MMRRequest> MmrRequestQueue::PopNextPostMatch(std::chrono::steady_clock::time_point now) {
+std::optional<MMRRequest> MmrRequestQueue::PopNextPostMatch(std::chrono::steady_clock::time_point now, bool useApi) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_rateLimitedUntil > now) return std::nullopt;
+    if (LimitedUntil(MMRRequestReason::PostMatch, useApi) > now) return std::nullopt;
     auto it = std::find_if(m_queue.begin(), m_queue.end(), [&](const MMRRequest& r) {
         return r.reason == MMRRequestReason::PostMatch && r.notBefore <= now;
     });
@@ -144,13 +193,10 @@ std::optional<MMRRequest> MmrRequestQueue::PopNextPostMatch(std::chrono::steady_
     return req;
 }
 
-std::optional<MMRRequest> MmrRequestQueue::PopNext(std::chrono::steady_clock::time_point now) {
+std::optional<MMRRequest> MmrRequestQueue::PopNext(std::chrono::steady_clock::time_point now, bool useApi) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_rateLimitedUntil > now) {
-        return std::nullopt;
-    }
-
     for (const auto reason : {MMRRequestReason::Roster, MMRRequestReason::TrackedAccount}) {
+        if (LimitedUntil(reason, useApi) > now) continue;
         auto best = m_queue.end();
         for (auto it = m_queue.begin(); it != m_queue.end(); ++it) {
             if (it->reason != reason || it->notBefore > now) continue;
@@ -213,6 +259,7 @@ MmrServiceDetail::AssembledBatch MmrRequestQueue::DrainBatchForReason(MMRRequest
 std::optional<MMRRequestReason> MmrRequestQueue::NextBatchReason(std::chrono::steady_clock::time_point now) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (const auto reason : {MMRRequestReason::Roster, MMRRequestReason::TrackedAccount}) {
+        if (LimitedUntil(reason, true) > now) continue;
         const bool ready = std::any_of(m_queue.begin(), m_queue.end(), [&](const MMRRequest& r) {
             return r.reason == reason && r.notBefore <= now;
         });
@@ -237,26 +284,21 @@ size_t MmrRequestQueue::ReadyCount(MMRRequestReason reason, const std::string& p
     }));
 }
 
-bool MmrRequestQueue::HasReady(MMRRequestReason reason, std::chrono::steady_clock::time_point now) const {
+bool MmrRequestQueue::HasReady(MMRRequestReason reason, std::chrono::steady_clock::time_point now, bool useApi) const {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (LimitedUntil(reason, useApi) > now) return false;
     return std::any_of(m_queue.begin(), m_queue.end(), [&](const MMRRequest& req) {
         return req.reason == reason && req.notBefore <= now;
     });
 }
 
-bool MmrRequestQueue::ScheduleRetry(MMRRequest req, std::chrono::milliseconds delay, const char* reason) {
+bool MmrRequestQueue::ScheduleRetry(MMRRequest req, std::chrono::milliseconds delay, const char* reason, bool rateLimited) {
     if (m_runningCheck && !m_runningCheck()) return false;
     if (req.retriesRemaining <= 0) return false;
     --req.retriesRemaining;
-    const auto now = std::chrono::steady_clock::now();
-    req.notBefore = now + delay;
-    bool rateLimited = false;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (!IsCurrentLocked(req)) return false;
-        rateLimited = m_rateLimitedUntil > now;
-    }
+    req.notBefore = std::chrono::steady_clock::now() + delay;
     if (m_trackedRetryCallback && req.reason == MMRRequestReason::TrackedAccount) {
+        if (!IsCurrent(req)) return false;
         m_trackedRetryCallback(req, delay, rateLimited);
     }
     {

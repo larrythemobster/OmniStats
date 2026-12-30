@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <unordered_set>
 
 #include "core/effects/EffectRouter.hpp"
 #include "core/reducer/TelemetryReducer.hpp"
@@ -25,7 +26,10 @@ class SessionCore {
     void ApplyProfileResult(MMRRequest request, NormalizedProfileResult profile, const ReducerContext& context,
                             SideEffects& effects);
     bool Reconcile(const PendingPostMatchRecord& record, int fetchedMmr, int fetchedMatches,
-                   const RankCounterScope& scope, bool finalPass, const ReducerContext& context, SideEffects& effects);
+                   const RankCounterScope& scope, int64_t observedAtMs, bool finalPass,
+                   const ReducerContext& context, SideEffects& effects);
+    bool UpdatePendingRankChecks(MatchState& match) const;
+    std::chrono::milliseconds ServerRetryDelay(const MMRRequest& req, int64_t observedMs, int64_t nowMs) const;
     bool PrepareEffects(MatchState& match, SideEffects& effects);
     bool AwaitsQuickReply(const std::string& matchGuid) const;
 
@@ -38,6 +42,7 @@ class SessionCore {
     MmrTimings m_rankTimings;
     MmrReconciler m_reconciler;
     std::unordered_map<std::string, PostMatchPoll> m_postMatchPolls;
+    std::unordered_set<std::string> m_pendingRosterChecks;
     NormalizedProfileResult m_localProfile;
     std::string m_cachedAccount;
     uint64_t m_cachedSession = 0;

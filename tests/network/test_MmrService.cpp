@@ -76,6 +76,38 @@ TEST(MmrRequestQueueTest, PostMatchWaitsForRateLimitExpiration) {
     EXPECT_EQ(ready->matchGuid, "match");
 }
 
+TEST(MmrRequestQueueTest, AccountApiLimitLeavesPostMatchAndTrackerReady) {
+    using namespace std::chrono_literals;
+    MmrRequestQueue queue;
+    ASSERT_EQ(queue.EnqueueTrackedAccount("Steam|1", ""), TrackedEnqueueResult::Queued);
+    queue.PauseApi(MMRRequestReason::TrackedAccount, {.httpResult = CustomApiFetchResult::RateLimited, .retryAfter = 30s});
+    ASSERT_TRUE(queue.EnqueuePostMatch({.primaryId = "Steam|2", .matchGuid = "post"}));
+    const auto now = std::chrono::steady_clock::now();
+    ASSERT_TRUE(queue.NextDispatchTime(true));
+    EXPECT_LE(*queue.NextDispatchTime(true), now);
+    EXPECT_TRUE(queue.PopNextPostMatch(now, true));
+    EXPECT_FALSE(queue.NextBatchReason(now));
+    EXPECT_TRUE(queue.NextBatchReason(now + 30s));
+    EXPECT_TRUE(queue.PopNext(now, false));
+}
+
+TEST(MmrRequestQueueTest, FreshServerProfileDefersOnlyChecksForTheSamePlayer) {
+    using namespace std::chrono_literals;
+    MmrRequestQueue queue;
+    ASSERT_TRUE(queue.EnqueuePostMatch({.primaryId = "Steam|1", .matchGuid = "early"}));
+    ASSERT_TRUE(queue.EnqueuePostMatch({.primaryId = "Steam|2", .matchGuid = "unrelated"}));
+    ASSERT_TRUE(queue.EnqueueRoster("Steam|1", "", 1));
+    const auto now = std::chrono::steady_clock::now();
+    queue.DeferPlayerChecks("Steam|1", now + 17s);
+    const auto first = queue.PopNextPostMatch(now);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->matchGuid, "unrelated");
+    EXPECT_FALSE(queue.PopNextPostMatch(now + 16s));
+    EXPECT_FALSE(queue.PopNext(now + 16s));
+    EXPECT_TRUE(queue.PopNextPostMatch(now + 17s));
+    EXPECT_TRUE(queue.PopNext(now + 17s));
+}
+
 TEST(MmrRequestQueueTest, CancelledCompletionAndRetriesCannotAffectReplacement) {
     MmrRequestQueue queue(FastMmrTimings());
     int retryNotices = 0;
@@ -2433,6 +2465,7 @@ TEST(MmrServiceBatchTest, ResponseParsingMapsEachPlayerIncludingMissingAndErrore
     const nlohmann::json jsonResp = {
         {"players", nlohmann::json::array({{{"platform", "Epic"},
                                             {"account_id", "player_success"},
+                                            {"observed_at_unix_ms", 1'800'000'000'123},
                                             {"skills", nlohmann::json::array({{{"playlist", 11}, {"mmr", 1250.4}, {"tier", 14}, {"division", 2}, {"matches_played", 80}}})},
                                             {"wins", 450}},
                                            {{"platform", "Steam"},
@@ -2446,6 +2479,7 @@ TEST(MmrServiceBatchTest, ResponseParsingMapsEachPlayerIncludingMissingAndErrore
     EXPECT_EQ(results[0].status, BatchPlayerStatus::Success);
     EXPECT_EQ(results[0].profile.bestMmr, 1250);
     EXPECT_EQ(results[0].profile.totalWins, 450);
+    EXPECT_EQ(results[0].profile.observedAtUnixMs, 1'800'000'000'123);
     EXPECT_EQ(results[0].profile.rankVerificationSource, "ServerA");
 
     EXPECT_EQ(results[1].request.primaryId, "Steam|76561198000000002|0");
@@ -2455,6 +2489,18 @@ TEST(MmrServiceBatchTest, ResponseParsingMapsEachPlayerIncludingMissingAndErrore
     EXPECT_EQ(results[2].request.primaryId, "Xbox|2535421607154237|0");
     EXPECT_EQ(results[2].status, BatchPlayerStatus::NotFound);
     EXPECT_EQ(results[2].errorCode, "not_found");
+}
+
+TEST(MmrServiceBatchTest, LegacyOrMalformedObservationIsDisplayOnly) {
+    auto player = nlohmann::json::parse(R"({"skills":[{"playlist":11,"mmr":1200,"matches_played":50}]})");
+    NormalizedProfileResult profile;
+    for (const auto& invalid : nlohmann::json::array({nullptr, -1, 0, 1.5, "1800000000123"})) {
+        profile.observedAtUnixMs = 1'800'000'000'123;
+        if (!invalid.is_null()) player["observed_at_unix_ms"] = invalid;
+        ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
+        EXPECT_EQ(profile.playlistMMRs.at("2v2"), 1200);
+        EXPECT_EQ(profile.EvidenceTimeMs(), 0);
+    }
 }
 
 TEST(MmrServiceBatchTest, SplitscreenGuestSharesHostLookupInBatch) {
@@ -2555,6 +2601,39 @@ TEST(MmrServiceBatchTest, ResponseParsingExtractsSeasonRewards) {
     EXPECT_EQ(results[0].profile.seasonRewards->wins, 3);
 }
 
+TEST_F(MmrServiceTest, RecentServerOpeningDefersRecoveryAndPostMatchUntilCacheExpiry) {
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    SetUpSignedInDeviceAuth();
+    const std::string player = "Steam|76561198000000001";
+    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+    const auto start = Clock::now();
+    MmrReconciler source;
+    std::vector<RestorableRatingMatch> restored;
+    for (int index = 0; index < 2; ++index) {
+        const std::string guid = "restored-" + std::to_string(index);
+        source.EnqueuePendingDestroyedMatch(
+            {.primaryId = player, .matchGuid = guid, .playlist = "2v2", .previousMmr = 1200, .previousMatches = 50, .previousMmrIsPlaylistSpecific = true, .destroyedAtUnixMs = nowMs, .validCompetitiveMatch = true, .counterScope = {"ServerA", 11}, .previousRankAtMs = nowMs - (index ? 1000 : 15000)}, 1);
+        source.SetCapture(guid, MatchRatingCapture{"session", index + 1});
+        const auto* saved = source.GetRecord(guid);
+        ASSERT_NE(saved, nullptr);
+        restored.push_back({{*saved->capture, guid, saved->primaryId, saved->attribution}, "Hero", nowMs, {}, 0});
+    }
+    core->ResumeRatingWork(std::move(restored), fetcher.get());
+    ASSERT_EQ(fetcher->PendingRequestCount(), 1u);
+    EXPECT_EQ(sessionState->liveMatch->GetSnapshot()->PendingRankStatus(player, "restored-1"),
+              PendingRankCheck::Checking);
+    EXPECT_FALSE(fetcher->Queue().PopNext(start + 18s, true));
+    ASSERT_TRUE(fetcher->Queue().PopNext(start + 21s, true));
+
+    fetcher->EnqueuePostMatch({.primaryId = player, .matchGuid = "just-ended", .previousServerObservationMs = nowMs - 2000});
+    EXPECT_FALSE(fetcher->Queue().PopNextPostMatch(start + 17s, true));
+    EXPECT_TRUE(fetcher->Queue().PopNextPostMatch(start + 21s, true));
+    EXPECT_EQ(g_mock_perform_count.load(), 0);
+}
+
 TEST_F(MmrServiceTest, CustomApiStalePostMatchKeepsRetryWithoutProvisionalPoint) {
     SetUpSignedInDeviceAuth(false);
     fetcher->Queue().SetRunningCheck([] { return true; });
@@ -2591,14 +2670,20 @@ TEST_F(MmrServiceTest, EpicServerARankedPostsPersistAfterTournament) {
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
 
-    const auto profile = [](int mmr, int count, int tournamentMmr, int tournamentCount) {
+    int64_t observedMs = 1'700'000'000'000;
+    const auto stamp = [&] {
+        return SessionTimestamp{std::chrono::steady_clock::time_point{1s},
+                                std::chrono::system_clock::time_point{std::chrono::milliseconds{observedMs + 1000}}};
+    };
+    const auto profile = [&](int mmr, int count, int tournamentMmr, int tournamentCount) {
+        observedMs += 30'000;
         const auto skills = nlohmann::json::array({
             {{"playlist", 11}, {"mmr", 0}, {"matches_played", 3}},
             {{"playlist", 13}, {"mmr", mmr}, {"matches_played", count}},
             {{"playlist", 34}, {"mmr", tournamentMmr}, {"matches_played", tournamentCount}},
         });
         return nlohmann::json{{"players", nlohmann::json::array({
-                                              {{"platform", "Epic"}, {"account_id", "fixture_epic_id"}, {"skills", skills}},
+                                              {{"platform", "Epic"}, {"account_id", "fixture_epic_id"}, {"skills", skills}, {"observed_at_unix_ms", observedMs}},
                                           })}}
             .dump();
     };
@@ -2619,7 +2704,7 @@ TEST_F(MmrServiceTest, EpicServerARankedPostsPersistAfterTournament) {
     pump();
 
     const auto beginMatch = [&](const char* guid, int playlistId) {
-        core->Process({TelemetryEvents::MatchCreatedEvent{.matchGuid = guid}, SessionTimestamp::Now()});
+        core->Process({TelemetryEvents::MatchCreatedEvent{.matchGuid = guid}, stamp()});
         LiveMatchStoreTestAccess::Update(*sessionState->liveMatch, [&](MatchState& match) {
             match.inMatch = true;
             match.playlistId = playlistId;
@@ -2645,7 +2730,7 @@ TEST_F(MmrServiceTest, EpicServerARankedPostsPersistAfterTournament) {
         }
     };
     const auto terminal = [&](auto event) {
-        return core->Process({std::move(event), SessionTimestamp::Now()});
+        return core->Process({std::move(event), stamp()});
     };
     beginMatch("tournament", 34);
     const auto tournament = terminal(TelemetryEvents::MatchEndedEvent{.matchGuid = "tournament", .winnerTeam = 0});

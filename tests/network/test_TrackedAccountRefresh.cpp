@@ -570,6 +570,58 @@ TEST_F(TrackedAccountRefreshTest, NotFoundAndExhaustedTransientFailuresAreTermin
     EXPECT_EQ(LastTerminal(kSteam)->status, TrackedAccountFetchStatus::Failed);
 }
 
+TEST_F(TrackedAccountRefreshTest, MaintenanceSuppressesBatchAndSingleRetriesAndRespectsTrackerChoice) {
+    fetcher->Queue().SetRunningCheck([] { return true; });
+    g_apiStatus = 503;
+    g_apiBody = R"({"error":{"code":"maintenance","message":"Season update underway.","retry_after_seconds":240}})";
+    ASSERT_EQ(fetcher->EnqueueTrackedAccount(kEpic, ""), TrackedEnqueueResult::Queued);
+    ProcessNextBatch();
+    const auto first = LastTerminal(kEpic);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->status, TrackedAccountFetchStatus::ProviderUnavailable);
+    EXPECT_NE(first->detail.find("Season update underway."), std::string::npos);
+    EXPECT_NE(first->detail.find("Tracker is off"), std::string::npos);
+    EXPECT_FALSE(fetcher->IsRateLimited());
+    EXPECT_EQ(fetcher->PendingRequestCount(), 0u);
+    const auto pause = fetcher->Queue().ApiPause(MMRRequestReason::PostMatch);
+    ASSERT_TRUE(pause);
+    EXPECT_GT(pause->retryAfter, std::chrono::seconds(180));
+
+    fetcher->FetchTrackedAccount(kSteam, "");
+    ASSERT_TRUE(LastTerminal(kSteam));
+    EXPECT_EQ(LastTerminal(kSteam)->status, TrackedAccountFetchStatus::ProviderUnavailable);
+    EXPECT_EQ(g_performs.load(), 1);
+
+    Config::Update([](ConfigData& config) { config.enable_mmr_tracking = true; }, false);
+    g_trackerBody = R"({"data":{"segments":[{"type":"playlist","attributes":{"playlistId":11},"stats":{"rating":{"value":1333}}}]}})";
+    ASSERT_EQ(fetcher->EnqueueTrackedAccount(kSteam, ""), TrackedEnqueueResult::Queued);
+    ProcessNextBatch();
+    const auto final = LastTerminal(kSteam);
+    ASSERT_TRUE(final);
+    EXPECT_EQ(final->status, TrackedAccountFetchStatus::Success);
+    EXPECT_EQ(final->profile.rankVerificationSource, "Tracker");
+    EXPECT_EQ(g_postHistory.size(), 1u);
+    EXPECT_EQ(g_performs.load(), 2);
+}
+
+TEST_F(TrackedAccountRefreshTest, ApiRetryAfterDoesNotUseTrackersTwoMinuteMinimum) {
+    using namespace std::chrono_literals;
+    OmniNet::SetTransportForTesting([](const OmniNet::Request&) {
+        return OmniNet::Response{.status = 429, .retryAfterSeconds = 7};
+    });
+    MmrService api(state->liveMatch, accountClient);
+    api.Queue().SetRunningCheck([] { return true; });
+    ASSERT_EQ(api.EnqueueTrackedAccount(kSteam, ""), TrackedEnqueueResult::Queued);
+    const auto before = std::chrono::steady_clock::now();
+    api.ProcessCustomApiBatch(api.TakeNextCustomApiBatch());
+    const auto next = api.Queue().NextDispatchTime(true);
+    ASSERT_TRUE(next);
+    EXPECT_GE(*next, before + 7s);
+    EXPECT_LE(*next, std::chrono::steady_clock::now() + 7s);
+    EXPECT_TRUE(api.IsRateLimited());
+    EXPECT_FALSE(api.Queue().IsRateLimited(std::chrono::steady_clock::now()));
+}
+
 TEST_F(TrackedAccountRefreshTest, RateLimitHonoursRetryAfterThenSucceeds) {
     g_headers = "Retry-After: 0\r\n";
     g_apiStatuses = {429, 200};

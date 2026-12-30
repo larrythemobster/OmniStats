@@ -18,6 +18,15 @@
 #include <unordered_set>
 
 using namespace MmrServiceDetail;
+
+namespace {
+    int64_t UnixNowMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    }
+}
+
 struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
     WorkerState(std::shared_ptr<const LiveMatchStore> live,
                 std::shared_ptr<AccountClient> accountClient,
@@ -27,7 +36,7 @@ struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
                 std::shared_ptr<CurlImpersonate> curl);
     void InitializeProviders();
     RankProvider CurrentRankProvider(bool* awaitingApproval = nullptr) const;
-    void Enqueue(const std::string& primaryId, const std::string& name);
+    void Enqueue(const std::string& primaryId, const std::string& name, int64_t previousServerObservationMs);
     void EnqueuePostMatch(MMRRequest req);
     void RetryPostMatch(MMRRequest req, std::chrono::milliseconds delay);
     TrackedEnqueueResult EnqueueTrackedAccount(const std::string& primaryId, const std::string& name);
@@ -36,7 +45,9 @@ struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
     void PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile);
     bool FetchProfile(MMRRequest req);
     void FetchTrackedAccount(const std::string& primaryId, const std::string& name);
-    CustomApiFetchResult FetchProfileFromCustomApi(const MMRRequest& req);
+    CustomApiBatchResult FetchCustomBatch(const AssembledBatch& batch);
+    CustomApiFetchResult FetchProfileFromCustomApi(const MMRRequest& req, CustomApiBatchResult& result);
+    bool HandleApiPause(const MMRRequest& req, const CustomApiBatchResult& result);
     void ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch);
     bool IsCustomApiActiveSource() const;
     bool IsRateLimited() const;
@@ -46,7 +57,7 @@ struct MmrService::WorkerState : std::enable_shared_from_this<WorkerState> {
     void WorkerLoop();
     void WakeWorker();
     void DispatchBatch();
-    void DispatchSingle();
+    void DispatchSingle(bool useApi);
     void PublishRosterFailure(const MMRRequest& request);
     void NotifyTracked(const MMRRequest& req, TrackedAccountFetchEvent event);
     bool FetchProfileTracker(MMRRequest req);
@@ -108,8 +119,12 @@ RankProvider MmrService::CurrentRankProvider() const {
     return m_state->CurrentRankProvider();
 }
 
-void MmrService::Enqueue(const std::string& primaryId, const std::string& name) {
-    m_state->Enqueue(primaryId, name);
+void MmrService::Enqueue(const std::string& primaryId, const std::string& name, int64_t previousServerObservationMs) {
+    m_state->Enqueue(primaryId, name, previousServerObservationMs);
+}
+
+void MmrService::RetryRoster(MMRRequest req) {
+    if (m_state->m_queue.RetryRoster(std::move(req))) m_state->WakeWorker();
 }
 
 void MmrService::EnqueuePostMatch(MMRRequest req) {
@@ -145,7 +160,8 @@ void MmrService::FetchTrackedAccount(const std::string& primaryId, const std::st
 }
 
 CustomApiFetchResult MmrService::FetchProfileFromCustomApi(const MMRRequest& req) {
-    return m_state->FetchProfileFromCustomApi(req);
+    CustomApiBatchResult result;
+    return m_state->FetchProfileFromCustomApi(req, result);
 }
 
 void MmrService::ProcessCustomApiBatch(MmrServiceDetail::AssembledBatch batch) {
@@ -264,8 +280,9 @@ void MmrService::WorkerState::PublishRosterFailure(const MMRRequest& req) {
     }
 }
 
-void MmrService::WorkerState::Enqueue(const std::string& primaryId, const std::string& name) {
-    if (CurrentRankProvider() == RankProvider::Unavailable || primaryId.empty() || primaryId.starts_with("Unknown|")) return;
+void MmrService::WorkerState::Enqueue(const std::string& primaryId, const std::string& name, int64_t previousServerObservationMs) {
+    const auto provider = CurrentRankProvider();
+    if (provider == RankProvider::Unavailable || primaryId.empty() || primaryId.starts_with("Unknown|")) return;
     CustomApiPlayerTarget target;
     if (!TryParseCustomApiTarget(primaryId, target)) {
         MMRRequest req{.primaryId = primaryId};
@@ -273,11 +290,17 @@ void MmrService::WorkerState::Enqueue(const std::string& primaryId, const std::s
         PublishRosterFailure(req);
         return;
     }
-    if (m_queue.EnqueueRoster(primaryId, name, 0)) WakeWorker();
+    const auto delay = previousServerObservationMs > 0 && provider != RankProvider::Tracker
+                           ? m_timings.ApiCacheRemaining(previousServerObservationMs, UnixNowMs())
+                           : std::chrono::milliseconds::zero();
+    if (m_queue.EnqueueRoster(primaryId, name, 0, delay)) WakeWorker();
 }
 
 void MmrService::WorkerState::EnqueuePostMatch(MMRRequest req) {
-    req.notBefore = std::chrono::steady_clock::now() + m_timings.postMatchInitialDelay;
+    auto delay = m_timings.postMatchInitialDelay;
+    if (req.previousServerObservationMs && IsCustomApiActiveSource())
+        delay = (std::max)(delay, m_timings.ApiCacheRemaining(*req.previousServerObservationMs, UnixNowMs()));
+    req.notBefore = std::chrono::steady_clock::now() + delay;
     if (m_queue.EnqueuePostMatch(std::move(req))) WakeWorker();
 }
 
@@ -329,6 +352,11 @@ void MmrService::WorkerState::StampDispatch(MMRRequest& req) const {
 
 void MmrService::WorkerState::PublishProfileResult(const MMRRequest& req, NormalizedProfileResult profile) {
     if (!m_queue.IsCurrent(req)) return;
+    if (profile.rankVerificationSource == "ServerA") {
+        const auto remaining = m_timings.ApiCacheRemaining(profile.observedAtUnixMs, UnixNowMs());
+        if (remaining.count() > 0)
+            m_queue.DeferPlayerChecks(req.primaryId, std::chrono::steady_clock::now() + remaining);
+    }
     if (req.reason == MMRRequestReason::TrackedAccount) {
         const bool hasPlaylist = std::any_of(profile.playlistMMRs.begin(), profile.playlistMMRs.end(),
                                              [](const auto& entry) { return entry.first != "best" && entry.second > 0; });
@@ -355,7 +383,49 @@ void MmrService::WorkerState::PublishProfileResult(const MMRRequest& req, Normal
     }
 }
 
-CustomApiFetchResult MmrService::WorkerState::FetchProfileFromCustomApi(const MMRRequest& req) {
+CustomApiBatchResult MmrService::WorkerState::FetchCustomBatch(const AssembledBatch& batch) {
+    const auto reason = batch.requests.front().reason;
+    if (auto pause = m_queue.ApiPause(reason)) return std::move(*pause);
+    auto result = m_customProvider->FetchBatch(batch);
+    if (result.httpResult == CustomApiFetchResult::Maintenance || result.httpResult == CustomApiFetchResult::RateLimited) {
+        m_queue.PauseApi(reason, result);
+        WakeWorker();
+    }
+    return result;
+}
+
+bool MmrService::WorkerState::HandleApiPause(const MMRRequest& req, const CustomApiBatchResult& result) {
+    if (!m_queue.IsCurrent(req)) return false;
+    const bool limited = result.httpResult == CustomApiFetchResult::RateLimited;
+    if (limited && m_queue.ScheduleRetry(req, result.retryAfter, "custom API rate limited", true)) return true;
+
+    const bool trackerEnabled = Config::ReadFlag(&ConfigData::enable_mmr_tracking);
+    const bool fallback = !limited && trackerEnabled && !m_queue.IsRateLimited(std::chrono::steady_clock::now());
+    if (req.reason == MMRRequestReason::TrackedAccount) {
+        TrackedAccountFetchEvent event;
+        event.primaryId = req.primaryId;
+        if (limited) {
+            event.status = TrackedAccountFetchStatus::RateLimited;
+            event.detail = "The rank API is rate limiting requests.";
+        } else {
+            event.detail = result.maintenanceMessage;
+            if (fallback) {
+                event.status = TrackedAccountFetchStatus::Retrying;
+                event.retryAt = std::chrono::system_clock::now();
+                event.detail += " Checking Tracker instead.";
+            } else {
+                event.status = TrackedAccountFetchStatus::ProviderUnavailable;
+                event.detail += trackerEnabled ? " Tracker is also rate limited." : " Tracker is off in Settings.";
+            }
+        }
+        NotifyTracked(req, std::move(event));
+    }
+    if (fallback) return FetchProfileTracker(req);
+    if (req.reason == MMRRequestReason::Roster) PublishRosterFailure(req);
+    return false;
+}
+
+CustomApiFetchResult MmrService::WorkerState::FetchProfileFromCustomApi(const MMRRequest& req, CustomApiBatchResult& res) {
     CustomApiPlayerTarget target;
     if (!TryParseCustomApiTarget(req.primaryId, target)) return CustomApiFetchResult::UnusableData;
     if (!m_customProvider) return CustomApiFetchResult::DisabledOrNotReady;
@@ -363,7 +433,7 @@ CustomApiFetchResult MmrService::WorkerState::FetchProfileFromCustomApi(const MM
     batch.playlist = req.playlist;
     batch.playlistId = PlaylistMetadata::ApiPlaylistId(req.playlist);
     batch.requests.push_back(req);
-    auto res = m_customProvider->FetchBatch(batch);
+    res = FetchCustomBatch(batch);
     if (ShutdownDeadlineReached()) return CustomApiFetchResult::TransientError;
     if (res.httpResult == CustomApiFetchResult::SuccessFinished) {
         for (auto& pr : res.playerResults) {
@@ -391,21 +461,19 @@ void MmrService::WorkerState::ProcessCustomApiBatch(MmrServiceDetail::AssembledB
         return;
     }
 
-    auto res = m_customProvider->FetchBatch(batch);
+    auto res = FetchCustomBatch(batch);
     if (ShutdownDeadlineReached()) {
         for (const auto& req : batch.requests)
             m_queue.Finish(req);
         return;
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (res.httpResult == CustomApiFetchResult::TransientError && res.httpCode == 429) {
-        m_queue.SetRateLimitedUntil(now + (res.rateLimitLockout > std::chrono::steady_clock::duration::zero()
-                                               ? res.rateLimitLockout
-                                               : m_timings.rateLimitLockoutMinimum));
-        WakeWorker();
-    }
     std::erase_if(batch.requests, [this](const MMRRequest& req) { return !m_queue.IsCurrent(req); });
     if (batch.requests.empty()) return;
+    if (res.httpResult == CustomApiFetchResult::Maintenance || res.httpResult == CustomApiFetchResult::RateLimited) {
+        for (const auto& req : batch.requests)
+            if (!HandleApiPause(req, res)) FinishRequest(req);
+        return;
+    }
     const auto config = Config::Read();
 
     auto reportFailure = [this](const MMRRequest& req, TrackedAccountFetchStatus status, const std::string& detail) {
@@ -420,15 +488,9 @@ void MmrService::WorkerState::ProcessCustomApiBatch(MmrServiceDetail::AssembledB
             NotifyTracked(req, std::move(event));
         }
     };
-    // Only a batch-wide failure gives up post-match reconciliation when the Tracker fallback also fails.
-    auto fallbackOrFinish = [&](const MMRRequest& req, TrackedAccountFetchStatus status, const std::string& detail,
-                                bool batchFailed) {
-        if (config.enable_mmr_tracking && !m_queue.IsRateLimited(now)) {
+    auto fallbackOrFinish = [&](const MMRRequest& req, TrackedAccountFetchStatus status, const std::string& detail) {
+        if (config.enable_mmr_tracking && !m_queue.IsRateLimited(std::chrono::steady_clock::now())) {
             if (FetchProfileTracker(req)) return;
-            if (batchFailed) {
-                FinishRequest(req);
-                return;
-            }
         } else {
             reportFailure(req, status, detail);
         }
@@ -452,20 +514,15 @@ void MmrService::WorkerState::ProcessCustomApiBatch(MmrServiceDetail::AssembledB
             status = TrackedAccountFetchStatus::ProviderUnavailable;
         }
         for (const auto& req : batch.requests)
-            fallbackOrFinish(req, status, detail, true);
+            fallbackOrFinish(req, status, detail);
         return;
     }
 
     if (res.httpResult == CustomApiFetchResult::TransientError) {
-        const auto delay = (res.httpCode == 429 && res.rateLimitLockout > std::chrono::steady_clock::duration::zero())
-                               ? std::chrono::duration_cast<std::chrono::milliseconds>(res.rateLimitLockout)
-                               : m_timings.transientRetryDelay;
-        const char* reason = (res.httpCode == 429) ? "custom API rate limited" : "transient custom API failure";
+        const auto delay = (std::max)(res.retryAfter, m_timings.transientRetryDelay);
         for (const auto& req : batch.requests) {
-            if (!m_queue.ScheduleRetry(req, delay, reason)) {
-                reportFailure(req,
-                              res.httpCode == 429 ? TrackedAccountFetchStatus::RateLimited : TrackedAccountFetchStatus::Failed,
-                              res.httpCode == 429 ? "The rank API is rate limiting requests." : "The rank API is temporarily unavailable.");
+            if (!m_queue.ScheduleRetry(req, delay, "transient custom API failure")) {
+                reportFailure(req, TrackedAccountFetchStatus::Failed, "The rank API is temporarily unavailable.");
                 FinishRequest(req);
             }
         }
@@ -493,7 +550,7 @@ void MmrService::WorkerState::ProcessCustomApiBatch(MmrServiceDetail::AssembledB
                 const std::string msg = (pRes.errorCode == "update_required" && pRes.errorMessage.empty())
                                             ? "Update OmniStats to keep live ranks."
                                             : pRes.errorMessage;
-                fallbackOrFinish(*reqIt, status, msg, false);
+                fallbackOrFinish(*reqIt, status, msg);
             }
         }
     }
@@ -508,10 +565,14 @@ bool MmrService::WorkerState::FetchProfile(MMRRequest req) {
     const bool signedInPrimary = config.custom_api_enabled && signedIn;
 
     if (signedInPrimary) {
-        const auto customResult = FetchProfileFromCustomApi(req);
+        CustomApiBatchResult response;
+        const auto customResult = FetchProfileFromCustomApi(req, response);
         if (ShutdownDeadlineReached()) return false;
         if (!m_queue.IsCurrent(req)) return false;
         if (customResult == CustomApiFetchResult::SuccessFinished) return true;
+        if (customResult == CustomApiFetchResult::RateLimited || customResult == CustomApiFetchResult::Maintenance)
+            return HandleApiPause(req, response);
+        const auto retryDelay = (std::max)(response.retryAfter, m_timings.transientRetryDelay);
         if (customResult == CustomApiFetchResult::AuthFailure) {
             if (req.reason == MMRRequestReason::TrackedAccount && !config.enable_mmr_tracking) {
                 TrackedAccountFetchEvent event;
@@ -523,7 +584,7 @@ bool MmrService::WorkerState::FetchProfile(MMRRequest req) {
             }
         } else if (!config.enable_mmr_tracking) {
             if (customResult == CustomApiFetchResult::TransientError) {
-                if (m_queue.ScheduleRetry(req, m_timings.transientRetryDelay, "transient custom API failure")) {
+                if (m_queue.ScheduleRetry(req, retryDelay, "transient custom API failure")) {
                     return true;
                 }
                 if (req.reason == MMRRequestReason::TrackedAccount) {
@@ -555,7 +616,7 @@ bool MmrService::WorkerState::FetchProfile(MMRRequest req) {
             const auto now = std::chrono::steady_clock::now();
             if (m_queue.IsRateLimited(now)) {
                 if (customResult == CustomApiFetchResult::TransientError &&
-                    m_queue.ScheduleRetry(req, m_timings.transientRetryDelay, "transient custom API failure")) {
+                    m_queue.ScheduleRetry(req, retryDelay, "transient custom API failure")) {
                     return true;
                 }
                 if (req.reason == MMRRequestReason::TrackedAccount) {
@@ -629,7 +690,7 @@ bool MmrService::WorkerState::FetchProfileTracker(MMRRequest req) {
             WakeWorker();
             std::cout << "[MmrService] Rate limited by Tracker.gg (HTTP 429). Pausing requests for "
                       << std::chrono::duration_cast<std::chrono::seconds>(lockout).count() << " seconds.\n";
-            if (m_queue.ScheduleRetry(req, lockout, "rate limited")) return true;
+            if (m_queue.ScheduleRetry(req, lockout, "rate limited", true)) return true;
         } else if (result.transportError != 0 || result.statusCode == 408 ||
                    (result.statusCode >= 500 && result.statusCode <= 599)) {
             if (m_queue.ScheduleRetry(req, m_timings.transientRetryDelay, "transient Tracker failure")) return true;
@@ -681,7 +742,8 @@ bool MmrService::WorkerState::IsCustomApiActiveSource() const {
 }
 
 bool MmrService::WorkerState::IsRateLimited() const {
-    return m_queue.IsRateLimited(std::chrono::steady_clock::now());
+    const auto now = std::chrono::steady_clock::now();
+    return IsCustomApiActiveSource() ? m_queue.IsApiRateLimited(now) : m_queue.IsRateLimited(now);
 }
 
 MmrServiceDetail::AssembledBatch MmrService::WorkerState::TakeNextCustomApiBatch() {
@@ -695,7 +757,7 @@ MmrServiceDetail::AssembledBatch MmrService::WorkerState::TakeNextCustomApiBatch
 }
 
 std::optional<MMRRequest> MmrService::WorkerState::TakeNextTrackerRequest() {
-    auto req = m_queue.PopNext(std::chrono::steady_clock::now());
+    auto req = m_queue.PopNext(std::chrono::steady_clock::now(), IsCustomApiActiveSource());
     if (req) StampDispatch(*req);
     return req;
 }
@@ -717,11 +779,12 @@ void MmrService::WorkerState::WorkerLoop() {
         const auto revision = Config::Revision();
         bool awaitingApproval = false;
         const RankProvider provider = CurrentRankProvider(&awaitingApproval);
+        const bool useApi = provider == RankProvider::OmniStatsApi || provider == RankProvider::OmniStatsApiWithTrackerFallback;
         const auto now = Clock::now();
         {
             std::unique_lock lock(m_cvMutex);
             if (!m_isRunning) return;
-            const auto next = provider == RankProvider::Unavailable ? std::nullopt : m_queue.NextDispatchTime();
+            const auto next = provider == RankProvider::Unavailable ? std::nullopt : m_queue.NextDispatchTime(useApi);
             if (!next || *next > now) {
                 auto deadline = next.value_or(Clock::time_point::max());
                 if (awaitingApproval) deadline = (std::min)(deadline, now + std::chrono::seconds(30));
@@ -735,31 +798,25 @@ void MmrService::WorkerState::WorkerLoop() {
                 continue;
             }
         }
-        if (m_queue.HasReady(MMRRequestReason::PostMatch, now)) {
-            DispatchSingle();
-        } else if (provider == RankProvider::OmniStatsApi || provider == RankProvider::OmniStatsApiWithTrackerFallback) {
+        if (useApi && !m_queue.HasReady(MMRRequestReason::PostMatch, now, true))
             DispatchBatch();
-        } else {
-            DispatchSingle();
-        }
+        else
+            DispatchSingle(useApi);
     }
 }
 
 void MmrService::WorkerState::DispatchBatch() {
     const auto now = std::chrono::steady_clock::now();
     const auto reason = m_queue.NextBatchReason(now);
-    if (!reason) {
-        DispatchSingle();
-        return;
-    }
+    if (!reason) return;
     const auto playlist = m_queue.FirstReadyPlaylist(*reason, now);
     if (!playlist) return;
 
     const auto higherPriorityReady = [&] {
         const auto current = std::chrono::steady_clock::now();
-        return m_queue.HasReady(MMRRequestReason::PostMatch, current) ||
+        return m_queue.HasReady(MMRRequestReason::PostMatch, current, true) ||
                (*reason == MMRRequestReason::TrackedAccount &&
-                m_queue.HasReady(MMRRequestReason::Roster, current));
+                m_queue.HasReady(MMRRequestReason::Roster, current, true));
     };
     const auto deadline = now + m_timings.batchCoalesceWindow;
     while (m_isRunning && std::chrono::steady_clock::now() < deadline &&
@@ -781,11 +838,11 @@ void MmrService::WorkerState::DispatchBatch() {
     if (!batch.requests.empty()) ProcessCustomApiBatch(std::move(batch));
 }
 
-void MmrService::WorkerState::DispatchSingle() {
+void MmrService::WorkerState::DispatchSingle(bool useApi) {
     const auto now = std::chrono::steady_clock::now();
-    auto nextReq = m_queue.PopNextPostMatch(now);
+    auto nextReq = m_queue.PopNextPostMatch(now, useApi);
     if (!nextReq) {
-        nextReq = m_queue.PopNext(now);
+        nextReq = m_queue.PopNext(now, useApi);
     }
     if (!nextReq) return;
 

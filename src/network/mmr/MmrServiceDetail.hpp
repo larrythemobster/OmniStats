@@ -46,7 +46,8 @@ namespace MmrServiceDetail {
     struct CustomApiBatchResult {
         CustomApiFetchResult httpResult = CustomApiFetchResult::DisabledOrNotReady;
         long httpCode = 0;
-        std::chrono::steady_clock::duration rateLimitLockout{};
+        std::chrono::milliseconds retryAfter{};
+        std::string maintenanceMessage;
         std::vector<BatchPlayerResult> playerResults;
         bool updateRequired = false;
     };

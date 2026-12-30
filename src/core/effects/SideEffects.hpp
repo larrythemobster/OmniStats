@@ -72,6 +72,7 @@ struct SideEffects {
     std::optional<PendingDestroyedMatchMmrRefresh> pendingDestroyedMatch;
     std::optional<MMRRequest> fetchPostMatch;
     std::optional<RetryPostMatch> retryPostMatch;
+    std::optional<MMRRequest> retryRoster;
     std::optional<ResolvedDestroyedMatch> resolvedDestroyedMatch;
     std::vector<std::string> fetchEncounterQueue;
     bool saveMatch = false;

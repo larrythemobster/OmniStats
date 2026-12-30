@@ -379,6 +379,42 @@ TEST(MmrReconcilerTest, LevelRatingSettlesALossAndAWinThatCancelOut) {
     }
 }
 
+TEST(MmrReconcilerTest, OlderOrRepeatedServerObservationCannotCorrectALevelRating) {
+    MmrReconciler reconciler;
+    AddDestroyed(reconciler, "left", 1200, 50, 1, 10, {2, 0});
+    reconciler.EnqueuePostMatch("Steam|123", "won", "2v2", 1200, 50, true, true, 1, kDoubles, 11, 20);
+    EXPECT_TRUE(ReplyDoubles(reconciler, "won", 1200, 52, 10'000).updates.empty());
+    for (const auto at : {0, 9'999, 10'000}) {
+        const auto delayed = ReplyDoubles(reconciler, "won", 1180, 51, at);
+        EXPECT_TRUE(delayed.updates.empty());
+        EXPECT_TRUE(delayed.confirmations.empty());
+    }
+    EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 2u);
+    const auto corrected = ReplyDoubles(reconciler, "won", 1202, 52, 10'001);
+    ASSERT_EQ(corrected.confirmations.size(), 1u);
+    EXPECT_FALSE(corrected.confirmations.front().won);
+    ASSERT_EQ(corrected.updates.size(), 2u);
+    const auto& post = corrected.updates.back().attribution.post;
+    EXPECT_EQ(post.mmr, 1202);
+    ASSERT_TRUE(post.evidence);
+    EXPECT_EQ(post.evidence->receivedAtMs, 10'001);
+}
+
+TEST(MmrReconcilerTest, RestoredOpeningRejectsAReplyOlderThanItsObservation) {
+    MmrReconciler original;
+    original.EnqueuePostMatch("Steam|123", "first", "2v2", 1200, 50, true, true, 1, kDoubles, 1, 10);
+    AddDestroyed(original, "left", 1200, 50, 11, 20, {2, 1});
+    ASSERT_EQ(ReplyDoubles(original, "first", 1209, 51, 30).updates.size(), 1u);
+    const auto* saved = original.GetRecord("left");
+    ASSERT_NE(saved, nullptr);
+    MmrReconciler restored;
+    restored.Restore({{*saved->capture, saved->matchGuid, saved->primaryId, saved->attribution}, "Hero", 20, {}, 1, {2, 1}});
+    EXPECT_TRUE(ReplyDoubles(restored, "left", 1218, 52, 25).confirmations.empty());
+    const auto corrected = ReplyDoubles(restored, "left", 1200, 52, 40);
+    ASSERT_EQ(corrected.confirmations.size(), 1u);
+    EXPECT_FALSE(corrected.confirmations.front().won);
+}
+
 TEST(MmrReconcilerTest, LevelRatingWaitsWhenTheResultsCannotCancelOut) {
     for (const std::optional<bool> second : {std::optional<bool>{}, std::optional{false}}) {
         SCOPED_TRACE(second.has_value());

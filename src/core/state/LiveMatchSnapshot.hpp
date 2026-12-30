@@ -8,6 +8,7 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -58,6 +59,17 @@ struct MatchTimeline {
     int64_t matchSummaryStartMs = 0;
 };
 
+enum class PendingRankCheck { Checking,
+                              Waiting,
+                              Unavailable };
+
+struct PendingRankStatusEntry {
+    std::string account;
+    std::string matchGuid;
+    PendingRankCheck status;
+    bool operator==(const PendingRankStatusEntry&) const = default;
+};
+
 struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     uint64_t version = 1;
     uint64_t rosterMetadataVersion = 1;
@@ -78,6 +90,15 @@ struct MatchSnapshotData : ActiveMatchState, MatchSessionState, MatchTimeline {
     uint64_t summarySequence = 0;
     uint64_t hideOverlaySequence = 0;
     std::shared_ptr<const SessionGraph> sessionGraph = EmptySessionGraph();
+    std::shared_ptr<const std::vector<PendingRankStatusEntry>> pendingRankChecks;
+
+    PendingRankCheck PendingRankStatus(std::string_view account, std::string_view guid) const {
+        if (pendingRankChecks) {
+            for (const auto& entry : *pendingRankChecks)
+                if (entry.matchGuid == guid && entry.account == account) return entry.status;
+        }
+        return PendingRankCheck::Unavailable;
+    }
 };
 
 struct LiveMatchSnapshot : MatchSnapshotData {

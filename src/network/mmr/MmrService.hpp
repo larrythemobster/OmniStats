@@ -39,7 +39,8 @@ class MmrService {
     void SetMailbox(const std::shared_ptr<SessionMailbox>& mailbox);
     const MmrTimings& Timings() const;
 
-    void Enqueue(const std::string& primaryId, const std::string& name);
+    void Enqueue(const std::string& primaryId, const std::string& name, int64_t previousServerObservationMs = 0);
+    void RetryRoster(MMRRequest request);
 
     void EnqueuePostMatch(MMRRequest request);
     void RetryPostMatch(MMRRequest request, std::chrono::milliseconds delay);

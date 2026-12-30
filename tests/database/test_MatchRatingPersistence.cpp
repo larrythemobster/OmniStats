@@ -32,7 +32,7 @@ namespace {
         core.Process({TelemetryEvents::RoundStartedEvent{guid}, kStamp});
         core.Process({ProfileResult{
                           .request = {.primaryId = kOpponent, .reason = MMRRequestReason::Roster},
-                          .result = {.bestMmr = 1550, .playlistMMRs = {{"1v1", 1180}, {"2v2", 1550}}, .playlistMatches = {{"1v1", 21}, {"2v2", 65}}, .rankVerificationSource = "ServerA"}},
+                          .result = {.bestMmr = 1550, .playlistMMRs = {{"1v1", 1180}, {"2v2", 1550}}, .playlistMatches = {{"1v1", 21}, {"2v2", 65}}, .rankVerificationSource = "ServerA", .observedAtUnixMs = kReceiptTime - 800}},
                       kStamp});
         core.Process({ProfileResult{
                           .request = {.primaryId = kLocal, .reason = MMRRequestReason::Roster},
@@ -117,7 +117,7 @@ TEST(MatchRatingPersistence, CoreCapturesOwnerOrderAndRosterEvidenceOnWriterQueu
     EXPECT_EQ(opponent->pre.mmr, 1180);
     EXPECT_EQ(opponent->pre.evidence->source, "ServerA");
     EXPECT_EQ(opponent->pre.evidence->count, 21);
-    EXPECT_EQ(opponent->pre.evidence->receivedAtMs, kReceiptTime);
+    EXPECT_EQ(opponent->pre.evidence->receivedAtMs, kReceiptTime - 800);
     EXPECT_FALSE(opponent->post.mmr);
 }
 
@@ -236,7 +236,7 @@ TEST(MatchRepositoryRating, DelayedCounterKeepsEachLossOnItsOwnBoundary) {
         const auto elapsed = std::chrono::milliseconds{order * 1000 + 100};
         const auto reply = core.Process({ProfileResult{
                                              {.primaryId = kLocal, .reason = MMRRequestReason::Roster},
-                                             {.playlistMMRs = {{"2v2", mmr}}, .playlistMatches = {{"2v2", count}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"2v2", 11}}}},
+                                             {.playlistMMRs = {{"2v2", mmr}}, .playlistMatches = {{"2v2", count}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"2v2", 11}}, .observedAtUnixMs = kReceiptTime + elapsed.count()}},
                                          {kStamp.steady + elapsed, kStamp.wall + elapsed}});
         ASSERT_EQ(reply.ratingSpans.size(), 1u);
         const auto& span = reply.ratingSpans.front();

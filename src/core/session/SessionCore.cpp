@@ -53,6 +53,8 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     if (revision != m_configRevision) {
         m_settings = ReducerSettings(Config::Read());
         m_configRevision = revision;
+        auto& active = *m_state.liveMatch;
+        if (active.m_state.pendingRankChecks && UpdatePendingRankChecks(active.m_state)) active.PublishSnapshot(false);
     }
     const auto context = MakeReducerContext(m_settings, message.postedAt.steady, message.postedAt.wall);
     auto& live = *m_state.liveMatch;
@@ -113,13 +115,17 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
     }
     if (const auto* failed = std::get_if<RosterFetchFailed>(&message.payload)) {
         const auto current = live.GetSnapshot();
+        const bool checking = m_pendingRosterChecks.erase(failed->playerId) != 0;
         if (current->activeMatchGeneration == failed->matchGeneration &&
             current->myPrimaryId == failed->account && current->roster.contains(failed->playerId)) {
             live.Update([&](MatchState& match) {
                 auto& player = match.roster.at(failed->playerId);
                 player.fetched = true;
                 player.fetchFailed = true;
+                if (checking) UpdatePendingRankChecks(match);
             });
+        } else if (checking && UpdatePendingRankChecks(live.m_state)) {
+            live.PublishSnapshot(false);
         }
         return {};
     }
@@ -162,10 +168,12 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
                 m_interrupted.reset();
             }
             match.ClearLocalHistory();
+            match.pendingRankChecks.reset();
             m_historyFloor = match.sessionGeneration;
         });
         m_reconciler.Clear();
         m_postMatchPolls.clear();
+        m_pendingRosterChecks.clear();
         m_localProfile = {};
         m_cachedAccount.clear();
         m_cacheValid = false;
@@ -188,6 +196,7 @@ SideEffects SessionCore::Process(SessionMessage&& message, bool draining) {
         const auto pending = match.pendingDestroyedMatches.find(chosen->matchGuid);
         if (pending == match.pendingDestroyedMatches.end()) {
             m_reconciler.ResolvePendingDestroyedMatch(chosen->matchGuid, chosen->won);
+            if (UpdatePendingRankChecks(match)) live.PublishSnapshot(false);
             return {};
         }
         ResolvedDestroyedMatch resolved{chosen->matchGuid, chosen->won, pending->second.myPrimaryId, pending->second.endedAtUnixMs};
