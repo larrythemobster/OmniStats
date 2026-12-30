@@ -473,7 +473,7 @@ void RmlUiController::OpenInsights() {
 
 void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     if (!m_insights.Document()) return;
-    if (m_proPanel.IsVisible()) HideProPanel();
+    if (m_proPanel.IsVisible()) HideProPanel(PanelExit::Switch);
     // After a reset the live session is empty; the session that just ended is
     // the useful recap.
     m_insightsShowsEndedSession = endedSession ||
@@ -496,12 +496,12 @@ void RmlUiController::ShowInsights(InsightsView::Tab tab, bool endedSession) {
     m_renderDirty = true;
 }
 
-void RmlUiController::HideInsights() {
+void RmlUiController::HideInsights(PanelExit exit) {
     m_insightsMotion.Reset();
     m_recapMotion.Reset(m_insights.model);
     if (auto* doc = m_insights.Document()) UiMotion::Finish(*doc);
     m_insights.model.Review().Hover(-1);
-    if (m_sessionRecapDismissAtMs)
+    if (m_sessionRecapDismissAtMs || exit == PanelExit::Switch)
         m_insights.Hide();
     else
         m_insights.Dismiss();
@@ -760,7 +760,7 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
     } else if (action == "season-history") {
         const std::string filter = m_insights.model.SeasonHistoryFilter();
         if (filter.empty()) return true;
-        HideInsights();
+        HideInsights(PanelExit::Switch);
         ShowHistory();
         m_history.model.SetDateFilter(filter);
         RefreshHistorySeasonOptions(true);
@@ -860,8 +860,8 @@ bool RmlUiController::HandleInsightsAction(const std::string& action, Rml::Eleme
         view.SetLineup(row->names, row->teammateIds, row->playlistId);
         if (!pro.PartySeason().empty()) view.SetDateFilter(pro.PartySeason());
         if (pro.PartyDays()) view.SetDateFilter(std::to_string(pro.PartyDays()) + "d");
-        if (m_proPanel.IsVisible()) HideProPanel();
-        if (m_insights.IsVisible()) HideInsights();
+        if (m_proPanel.IsVisible()) HideProPanel(PanelExit::Switch);
+        if (m_insights.IsVisible()) HideInsights(PanelExit::Switch);
         ShowHistory();
     } else if (action == "pro-party-sort" || action == "pro-party-days" || action == "pro-party-season") {
         auto& pro = m_insights.model.Pro();

@@ -2022,6 +2022,7 @@ body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top
 .recap-empty { display: block; padding: 28dp 0 18dp 0; color: #a6b3bf; }
 .recap-foot { display: block; margin-top: 16dp; font-size: 11dp; color: #a6b3bf99; text-align: right; }
 .recap-stepper { margin-bottom: 10dp; align-items: center; }
+.recap-stepper button[disabled] { opacity: 0.45; cursor: default; }
 .recap-compare { display: block; margin-top: 16dp; padding-top: 10dp; border-top: 1dp #eef1f514; }
 .recap-compare-row { display: flex; flex-direction: row; align-items: center; min-height: 26dp; border-top: 1dp #eef1f50f; font-size: 12dp; }
 .recap-compare-label { flex-grow: 1; color: #eef1f5; font-weight: 600; }

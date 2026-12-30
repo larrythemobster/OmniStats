@@ -401,17 +401,19 @@ class RmlUiController final : public Rml::EventListener {
     std::array<ModalDocument*, 7> ModalDocuments() {
         return {&m_insights, &m_proPanel, &m_onboarding, &m_history, &m_accounts, &m_playerProfile, &m_playerNote};
     }
+    enum class PanelExit { Close,
+                           Switch };
     void ShowProPanel();
     void SelectProPage(const std::string& page, bool opening = false);
-    void HideProPanel();
+    void HideProPanel(PanelExit exit = PanelExit::Close);
     void ShowInsights(InsightsView::Tab tab, bool endedSession);
-    void HideInsights();
+    void HideInsights(PanelExit exit = PanelExit::Close);
     void RefreshInsights(bool force);
     void RefreshRecapMatches();
     void RefreshPro(bool force);
     void RefreshProStatus();
     void ShowHistory(int64_t detailMatchId = 0, const std::string& detailMatchGuid = "");
-    void HideHistory();
+    void HideHistory(PanelExit exit = PanelExit::Close);
     void RefreshHistory(bool force);
     void ShowAccounts();
     void HideAccounts();

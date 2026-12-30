@@ -286,6 +286,19 @@ namespace {
         ASSERT_TRUE(WaitForGame(7));
         EXPECT_NE(details->GetInnerRML().find("AquaDome"), std::string::npos);
     }
+    TEST_F(RecapInteractionTest, ReviewGameOpensTheSelectedResultInsteadOfTheMostRecentMatch) {
+        ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f));
+        Arrow(VK_LEFT);
+        ASSERT_TRUE(WaitForGame(9));
+        ASSERT_NO_FATAL_FAILURE(Press("[data-source='recap']"));
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            controller->Update(Config::Read(), false);
+            return IsHistoryVisible(*controller) && HistoryModel(*controller).Detail();
+        }));
+        EXPECT_EQ(HistoryModel(*controller).Detail()->matchGuid, "recap-3-9");
+        EXPECT_FALSE(doc->IsVisible());
+    }
+
     TEST_F(RecapInteractionTest, ResetSessionButtonArchivesTheLiveSession) {
         ASSERT_NO_FATAL_FAILURE(Open(1600, 900, 1.0f, true));
         const auto version = state->liveMatch->GetSnapshot()->version;

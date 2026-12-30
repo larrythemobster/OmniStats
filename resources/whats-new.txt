@@ -1,5 +1,6 @@
 2.6.6
 new: Connection status | The top of Settings now shows whether OmniStats is connected to Rocket League.
+new: Your last session | Insights > Recap now opens on your last session when you haven't played yet.
 new: Cleaner overlay | Hold the default overlay open and press F7 to swap between the roster and match details.
 new: Controller shortcuts | Each controller now keeps its own shortcuts in Settings > Controls.
 new: Names stay hidden | Match cards, recaps and season links leave out player names unless you turn off Hide names.

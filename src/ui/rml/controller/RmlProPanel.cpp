@@ -5,7 +5,7 @@
 void RmlUiController::ShowProPanel() {
     if (!m_proEntryVisible || !m_proPanel.Document() || m_proPanel.IsVisible()) return;
     m_proReturnTab = m_insights.model.CurrentTab();
-    if (m_insights.IsVisible()) HideInsights();
+    if (m_insights.IsVisible()) HideInsights(PanelExit::Switch);
     m_proPanel.Show();
     SelectProPage("overview", true);
     m_onboarding.Raise();
@@ -30,9 +30,9 @@ void RmlUiController::SelectProPage(const std::string& page, bool opening) {
     m_renderDirty = true;
 }
 
-void RmlUiController::HideProPanel() {
+void RmlUiController::HideProPanel(PanelExit exit) {
     m_insightsMotion.Reset();
-    if (m_proEntryVisible)
+    if (m_proEntryVisible && exit == PanelExit::Close)
         m_proPanel.Dismiss();
     else
         m_proPanel.Hide();

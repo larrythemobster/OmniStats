@@ -560,9 +560,9 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         }
     } else if (action == "open-settings" || action == "open-replay-settings") {
         if (action == "open-replay-settings") {
-            if (m_history.IsVisible()) HideHistory();
-            if (m_proPanel.IsVisible()) HideProPanel();
-            if (m_insights.IsVisible()) HideInsights();
+            if (m_history.IsVisible()) HideHistory(PanelExit::Switch);
+            if (m_proPanel.IsVisible()) HideProPanel(PanelExit::Switch);
+            if (m_insights.IsVisible()) HideInsights(PanelExit::Switch);
             FinishBindCapture();
             m_showBallchasingToken = false;
             m_settingsPage = SettingsPage::Replays;

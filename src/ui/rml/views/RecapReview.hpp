@@ -50,7 +50,7 @@ class RecapReview {
         int index = 0, latest = 0;
     };
     struct Game {
-        Rml::String title, result, description, player, rank, icon, rating, delta;
+        Rml::String title, matchId, result, description, teammates, player, rank, icon, rating, delta;
         Rml::String cursorX, cursorY, callout;
         int tone = 0;
         bool win = false, legacy = false, alignRight = false;

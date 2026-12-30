@@ -38,8 +38,11 @@ void RmlUiController::ShowHistory(int64_t detailMatchId, const std::string& deta
     m_renderDirty = true;
 }
 
-void RmlUiController::HideHistory() {
-    m_history.Dismiss();
+void RmlUiController::HideHistory(PanelExit exit) {
+    if (exit == PanelExit::Switch)
+        m_history.Hide();
+    else
+        m_history.Dismiss();
     m_history.model.CloseDetail();
     m_renderDirty = true;
 }
@@ -212,6 +215,10 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         if (!idAttr.empty()) {
             matchId = std::strtoll(idAttr.c_str(), nullptr, 10);
         }
+        if (sourceAttr == "recap") {
+            if (matchId <= 0 || !m_insights.IsVisible() || m_insightsAccount != EffectivePrimaryId()) return true;
+            HideInsights(PanelExit::Switch);
+        }
         if (matchId <= 0 && sourceAttr == "match-summary") {
             if (guidAttr.empty()) guidAttr = m_snap.live->matchGuid;
             if (!guidAttr.empty()) {
@@ -277,7 +284,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
     } else if (action == "history-copy") {
         CopyText(m_history.model.FormatScoreboardText(), "Copied match summary to clipboard.", target);
     } else if (action == "history-connection-settings") {
-        HideHistory();
+        HideHistory(PanelExit::Switch);
         FinishBindCapture();
         m_showBallchasingToken = false;
         m_settingsSearch.clear();

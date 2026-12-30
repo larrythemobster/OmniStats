@@ -64,8 +64,10 @@ void RecapReview::Bind(Rml::DataModelConstructor& c) {
     c.RegisterArray<decltype(m_playlists)>();
     if (auto g = c.RegisterStruct<Game>()) {
         g.RegisterMember("title", &Game::title);
+        g.RegisterMember("match_id", &Game::matchId);
         g.RegisterMember("result", &Game::result);
         g.RegisterMember("description", &Game::description);
+        g.RegisterMember("teammates", &Game::teammates);
         g.RegisterMember("player", &Game::player);
         g.RegisterMember("rank", &Game::rank);
         g.RegisterMember("icon", &Game::icon);
@@ -302,13 +304,14 @@ void RecapReview::ShowGame(int index) {
     auto& game = m_game;
     game = {};
     game.title = "Game " + std::to_string(index + 1);
+    if (row.matchId > 0) game.matchId = std::to_string(row.matchId);
     game.win = row.win;
     game.result = row.win ? "Win" : "Loss";
     if (row.hasScore) game.result += std::format(" {}-{}", row.ourScore, row.theirScore);
     game.description = row.arena.empty() ? "Unknown arena" : SanitizeRmlText(row.arena);
     for (size_t i = 0; i < row.teammates.size(); ++i) {
-        game.description += i ? ", " : " · with ";
-        game.description += SanitizeRmlText(row.teammates[i]);
+        game.teammates += i ? ", " : " · with ";
+        game.teammates += SanitizeRmlText(row.teammates[i]);
     }
     game.player = row.localPlayerName.empty() ? "You" : SanitizeRmlText(row.localPlayerName);
     game.cursorX = point.x;

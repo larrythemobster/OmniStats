@@ -602,7 +602,7 @@ void InsightsView::SetRecap(const SessionRecap& recap, bool currentSession) {
             m_recapDate = "Ended " + LocalDate(recap.endedAtUnix);
         }
     } else {
-        m_recapTitle = "Session recap";
+        m_recapTitle = !m_endedRecap.valid && recap.id > 0 ? "My last session" : "Session recap";
         m_recapDate = recap.endedAtUnix > 0 ? "Ended " + LocalDate(recap.endedAtUnix) : "Saved session";
     }
 
@@ -745,7 +745,7 @@ void InsightsView::SetLiveAndEndedSession(const SessionRecap& liveRecap, const S
     m_displayedIsLive = !preferEnded || !endedRecap.valid;
     RebuildSessions(m_displayedIsLive ? nullptr : &endedRecap);
     if (m_displayedIsLive)
-        SetRecap(liveRecap, true);
+        RefreshDisplayedSession();
     else if (m_selectedSessionIndex < m_allSessions.size() &&
              SameArchivedSession(endedRecap, m_allSessions[m_selectedSessionIndex]))
         SetRecap(m_allSessions[m_selectedSessionIndex], false);
@@ -912,8 +912,12 @@ void InsightsView::SetSessions(const std::vector<SessionRecap>& sessions) {
 }
 
 void InsightsView::RefreshDisplayedSession() {
-    if (!m_displayedIsLive && m_selectedSessionIndex < m_allSessions.size() &&
-        SameArchivedSession(m_displayedRecap, m_allSessions[m_selectedSessionIndex])) {
+    // An automatic selection follows the first game of the new session; a manual one stays pinned.
+    if (!m_viewingArchivedSession && !m_endedRecap.valid && !m_liveRecap.Games() && !m_liveRecap.account.empty() &&
+        !m_allSessions.empty() && m_allSessions.front().account == m_liveRecap.account) {
+        SetRecap(m_allSessions.front(), false);
+    } else if (!m_displayedIsLive && m_selectedSessionIndex < m_allSessions.size() &&
+               SameArchivedSession(m_displayedRecap, m_allSessions[m_selectedSessionIndex])) {
         SetRecap(m_allSessions[m_selectedSessionIndex], false);
     } else {
         if (!m_displayedIsLive) ClearArchivedSelection();
@@ -981,7 +985,7 @@ void InsightsView::RebuildSessions(const SessionRecap* selection) {
         m_allSessions.push_back(s);
     }
 
-    if (m_viewingArchivedSession || !m_displayedIsLive) {
+    if (m_viewingArchivedSession || (!m_displayedIsLive && m_endedRecap.valid)) {
         const auto& target = selection ? *selection : m_displayedRecap;
         const auto selected = std::find_if(m_allSessions.begin(), m_allSessions.end(), [&](const SessionRecap& s) {
             return SameArchivedSession(target, s);

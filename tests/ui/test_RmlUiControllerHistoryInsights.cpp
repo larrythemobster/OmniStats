@@ -629,6 +629,35 @@ TEST_F(RmlUiControllerStateTest, SeasonTabOpensEndedSeasonsAndTheirWrapped) {
     EXPECT_FALSE(back->IsVisible());
 }
 
+TEST(InsightsSessionView, RestartShowsMostRecentSavedSessionUntilTheFirstNewMatch) {
+    InsightsView view;
+    SessionRecap live{.valid = true, .account = "Steam|A"};
+    SessionRecap recent{.valid = true, .endedAtUnix = 1000, .id = 21, .account = "Steam|A"};
+    recent.totals.wins = 2;
+    recent.gamemodes["casual"] = {2, 0, 2};
+    auto older = recent;
+    older.id = 20;
+    view.SetLiveAndEndedSession(live, {}, false);
+    view.SetHistory(live.account, true, {}, {}, {}, {recent, older});
+    EXPECT_EQ(view.DisplayedRecap().id, 21);
+    EXPECT_FALSE(view.DisplayedIsLive());
+    EXPECT_EQ(view.RecapTitle(), "My last session");
+    EXPECT_EQ(view.RecapMmrLabel(), "Casual MMR change");
+    view.SetLiveAndEndedSession(live, {}, false);
+    EXPECT_EQ(view.DisplayedRecap().id, 21);
+    live.totals.losses = 1;
+    view.SetLiveAndEndedSession(live, {}, false);
+    EXPECT_TRUE(view.DisplayedIsLive());
+    EXPECT_EQ(view.DisplayedRecap().Games(), 1);
+    ASSERT_TRUE(view.OpenSessionById(20));
+    ++live.totals.wins;
+    view.SetLiveAndEndedSession(live, {}, false);
+    EXPECT_EQ(view.DisplayedRecap().id, 20);
+    view.ClearArchivedSelection();
+    view.SetLiveAndEndedSession({.valid = true, .account = "Steam|B"}, {}, false);
+    EXPECT_FALSE(view.RecapHasGames());
+}
+
 TEST(InsightsSessionView, HistoryRefreshRebindsDisplayedRecapAndComparisonById) {
     InsightsView view;
     SessionRecap selected{.valid = true, .endedAtUnix = 1000, .id = 11, .account = "Steam|A"};

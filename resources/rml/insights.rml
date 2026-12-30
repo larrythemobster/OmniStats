@@ -48,6 +48,8 @@
                     <div class="label mono" data-if="recap_can_step">{{recap_step_label}}</div>
                     <button class="ghost compact" data-if="recap_can_step" data-action="recap-prev-session" data-attrif-disabled="!recap_can_prev">Newer</button>
                     <div class="label grow review-date">{{recap_date}}</div>
+                    <button class="ghost compact" data-if="review_available && review_game.match_id != ''" data-action="history-open" data-source="recap" data-attr-data-match-id="review_game.match_id">Review game</button>
+                    <button class="ghost compact" data-if="recap_has_games" data-action="insights-tab" data-tab="trends">See trends</button>
                     <button class="ghost compact" data-if="recap_can_compare" data-action="recap-compare" data-class-active="recap_comparing">{{recap_comparing ? 'Hide comparison' : 'Compare with previous'}}</button>
                 </div>
                 <div id="recap-card" class="recap-card" data-class-comparing="recap_comparing">
