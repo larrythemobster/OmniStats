@@ -62,6 +62,7 @@ struct Totals {
     small: u32,
     stolen_big: u32,
     stolen_small: u32,
+    inferred: u32,
     pad_taken: Vec<u32>,
 }
 
@@ -77,25 +78,38 @@ impl Pad {
     }
 }
 
-fn nearest_pad(pads: &[Pad], x: f32, y: f32, big: bool) -> Option<usize> {
-    pads.iter()
-        .enumerate()
-        .filter(|(_, p)| p.big == big)
-        .map(|(i, p)| (i, p.distance(x, y)))
-        .filter(|(_, d)| *d <= SNAP_MAX_DISTANCE)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i)
+fn nearest_pad(pads: &[Pad], x: f32, y: f32, kind: BoostPickupPadType) -> Option<usize> {
+    let mut best = None;
+    let mut distance = f32::INFINITY;
+    for (i, pad) in pads.iter().enumerate() {
+        if kind != BoostPickupPadType::Ambiguous && pad.big != (kind == BoostPickupPadType::Big) {
+            continue;
+        }
+        let d = pad.distance(x, y);
+        if d > SNAP_MAX_DISTANCE {
+            continue;
+        }
+        if d < distance {
+            best = Some(i);
+            distance = d;
+        } else if d == distance {
+            best = None;
+        }
+    }
+    best
 }
 
 impl Totals {
     fn record(&mut self, pads: &[Pad], position: Option<[f32; 3]>, kind: BoostPickupPadType,
               detection: BoostPickupDetection, steal: bool) {
-        let big = kind == BoostPickupPadType::Big;
-        let pad = position.and_then(|[x, y, _]| nearest_pad(pads, x, y, big));
-        // A boost jump alone can be a delayed state correction far from any pickup.
-        if pad.is_none() && detection == BoostPickupDetection::InferredOnly {
+        let pad = position.and_then(|[x, y, _]| nearest_pad(pads, x, y, kind));
+        let inferred = detection == BoostPickupDetection::InferredOnly || kind == BoostPickupPadType::Ambiguous;
+        // An unlocated boost jump cannot establish that a pad was collected or which size it was.
+        if inferred && pad.is_none() {
             return;
         }
+        let big = pad.map_or(kind == BoostPickupPadType::Big, |i| pads[i].big);
+        self.inferred += u32::from(inferred);
         if let Some(index) = pad {
             self.pad_taken[index] += 1;
         }
@@ -151,18 +165,55 @@ impl Timeline {
 const COMMIT_WINDOW_SECONDS: f32 = 0.5;
 const COMMIT_MERGE_SECONDS: f32 = 1.0;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Attempt {
+    Touch,
+    Whiff,
+    Disrupted,
+}
+
 #[derive(Clone, Copy)]
 struct Commit<'a> {
     player: &'a RemoteId,
     blue: bool,
     time: f32,
     frame: usize,
-    touch: bool,
+    kind: Attempt,
 }
 
+#[derive(Default)]
 struct CommitCount {
-    plays: Vec<(usize, &'static str)>,
+    plays: Vec<(usize, &'static str, bool)>,
     last: f32,
+    whiffs: usize,
+    standalone: Vec<usize>,
+}
+
+impl CommitCount {
+    fn add(&mut self, miss: &Commit<'_>, role: &'static str, whiff: bool) {
+        if let Some(play) = self.plays.last_mut().filter(|_| miss.time - self.last <= COMMIT_MERGE_SECONDS) {
+            if role == "commit_touched" || play.1 == "commit_both_missed" {
+                play.1 = role;
+            }
+            play.2 |= whiff;
+        } else {
+            self.plays.push((miss.frame, role, whiff));
+        }
+        self.last = self.last.max(miss.time);
+    }
+
+    fn write(&self, result: &mut Value, moments: &mut Vec<Value>, timeline: &Timeline) {
+        result["doubleCommits"] = json!(self.plays.len());
+        result["whiffs"] = json!(self.whiffs);
+        for &(frame, role, whiff) in &self.plays {
+            let mut play = json!({"k": role});
+            if whiff {
+                play["whiff"] = json!(true);
+            }
+            moments.push(timeline.mark(frame, play));
+        }
+        moments.extend(self.standalone.iter().map(|&frame| timeline.mark(frame, json!({"k": "whiff"}))));
+    }
 }
 
 type TeamCommits<'a> = HashMap<&'a RemoteId, CommitCount>;
@@ -171,29 +222,40 @@ fn double_commits<'a>(
     mut events: Vec<Commit<'a>>,
     is_kickoff: impl Fn(f32) -> bool,
 ) -> TeamCommits<'a> {
-    events.retain(|e| !is_kickoff(e.time));
-    events.sort_unstable_by(|a, b| a.time.total_cmp(&b.time));
+    events.sort_unstable_by(|a, b| a.time.total_cmp(&b.time).then(a.frame.cmp(&b.frame)));
+    let nearby = |time: f32| {
+        let start = events.partition_point(|e| e.time < time - COMMIT_WINDOW_SECONDS);
+        let end = events.partition_point(|e| e.time <= time + COMMIT_WINDOW_SECONDS);
+        &events[start..end]
+    };
+    // Reject a contradicted miss as both an anchor and a partner.
+    let valid = |miss: &Commit<'_>| !nearby(miss.time).iter().any(|e| e.kind == Attempt::Touch && e.player == miss.player);
     let mut counts = TeamCommits::new();
-    for miss in events.iter().filter(|e| !e.touch) {
-        let start = events.partition_point(|e| e.time < miss.time - COMMIT_WINDOW_SECONDS);
-        let end = events.partition_point(|e| e.time <= miss.time + COMMIT_WINDOW_SECONDS);
-        let nearby = &events[start..end];
-        // A late miss marker can belong to a successful pass or follow-up.
-        if nearby.iter().any(|e| e.touch && e.player == miss.player) {
-            continue;
+    for miss in events.iter().filter(|e| e.kind != Attempt::Touch && valid(e)) {
+        let whiff = miss.kind == Attempt::Whiff;
+        if whiff {
+            counts.entry(miss.player).or_default().whiffs += 1;
         }
-        for other in nearby {
-            if miss.blue != other.blue || miss.player == other.player {
-                continue;
-            }
-            let roles = if other.touch { ["commit_missed", "commit_touched"] } else { ["commit_both_missed"; 2] };
-            for (player, role) in [miss.player, other.player].into_iter().zip(roles) {
-                let tally = counts.entry(player).or_insert(CommitCount { plays: Vec::new(), last: f32::NEG_INFINITY });
-                if miss.time - tally.last > COMMIT_MERGE_SECONDS {
-                    tally.plays.push((miss.frame, role));
+        let mut paired = false;
+        if !is_kickoff(miss.time) {
+            for other in nearby(miss.time) {
+                if miss.blue != other.blue || miss.player == other.player || is_kickoff(other.time) {
+                    continue;
                 }
-                tally.last = miss.time;
+                if other.kind == Attempt::Touch {
+                    counts.entry(miss.player).or_default().add(miss, "commit_missed", whiff);
+                    counts.entry(other.player).or_default().add(miss, "commit_touched", false);
+                } else if valid(other) {
+                    let first = if other.time < miss.time { other } else { miss };
+                    counts.entry(miss.player).or_default().add(first, "commit_both_missed", whiff);
+                } else {
+                    continue;
+                }
+                paired = true;
             }
+        }
+        if whiff && !paired {
+            counts.entry(miss.player).or_default().standalone.push(miss.frame);
         }
     }
     counts
@@ -205,9 +267,12 @@ fn team_commits(graph: &AnalysisGraph) -> Option<TeamCommits<'_>> {
     let kickoffs = graph.state::<KickoffCalculator>()?.events();
     let mut events = Vec::with_capacity(misses.len() + touches.len());
     events.extend(misses.iter().filter(|e| matches!(e.kind, WhiffEventKind::Whiff | WhiffEventKind::DisruptedAttempt))
-        .map(|e| Commit { player: &e.player, blue: e.is_team_0, time: e.time, frame: e.frame, touch: false }));
+        .map(|e| Commit {
+            player: &e.player, blue: e.is_team_0, time: e.time, frame: e.frame,
+            kind: if e.kind == WhiffEventKind::Whiff { Attempt::Whiff } else { Attempt::Disrupted },
+        }));
     events.extend(touches.iter().map(|e| Commit {
-        player: &e.player, blue: e.is_team_0, time: e.time, frame: e.frame, touch: true,
+        player: &e.player, blue: e.is_team_0, time: e.time, frame: e.frame, kind: Attempt::Touch,
     }));
     Some(double_commits(events, |time| kickoffs.iter().any(|k| (k.start_time..=k.end_time).contains(&time))))
 }
@@ -235,48 +300,58 @@ fn kickoff(event: &KickoffEvent, id: &RemoteId, blue: bool) -> Option<Value> {
 }
 
 fn defender_snapshot(
-    time: f32, ball: GoalContextPosition, players: &[GoalPlayerContext], id: &RemoteId, blue: bool,
+    time: f32, ball: GoalContextPosition, players: &[GoalPlayerContext], id: &RemoteId, blue: bool, team_size: usize,
 ) -> Option<Value> {
     let defender = players.iter().find(|p| &p.player == id && p.is_team_0 == blue)?;
     let position = defender.position?;
     let ahead = |p: GoalContextPosition| if blue { p.y > ball.y } else { p.y < ball.y };
-    let team_ahead = players.iter().filter(|p| p.is_team_0 == blue).filter_map(|p| p.position).all(ahead);
+    let mut known = 0;
+    let mut team_ahead = true;
+    for teammate in players.iter().filter(|p| p.is_team_0 == blue) {
+        if let Some(pos) = teammate.position {
+            known += 1;
+            team_ahead &= ahead(pos);
+        }
+    }
     let mut result = json!({
         "t": time, "x": position.x.round() as i32, "y": position.y.round() as i32,
         "ballX": ball.x.round() as i32, "ballY": ball.y.round() as i32,
-        "lastBack": defender.is_most_back, "aheadOfBall": ahead(position), "teamAhead": team_ahead,
+        "aheadOfBall": ahead(position),
     });
+    if known == team_size {
+        result["lastBack"] = json!(defender.is_most_back);
+        result["teamAhead"] = json!(team_ahead);
+    }
     if let Some(amount) = defender.boost_amount {
         result["boost"] = json!(boost_amount_to_percent(amount).clamp(0.0, 100.0).round() as u8);
     }
     Some(result)
 }
 
-fn goal_against(goal: &GoalContextEvent, id: &RemoteId, blue: bool, timeline: &Timeline) -> Option<Value> {
+fn goal_against(goal: &GoalContextEvent, id: &RemoteId, blue: bool, team_size: usize, timeline: &Timeline) -> Option<Value> {
     if goal.scoring_team_is_team_0 == blue {
         return None;
     }
-    if let Some(shot) = &goal.scorer_last_touch {
-        Some(timeline.mark(shot.frame, defender_snapshot(shot.time, shot.ball_position?, &shot.players, id, blue)?))
-    } else {
-        Some(timeline.mark(goal.frame, defender_snapshot(goal.time, goal.ball_position?, &goal.players, id, blue)?))
-    }
+    let snapshot = |time, frame, ball: Option<GoalContextPosition>, players: &[GoalPlayerContext], at_goal| {
+        let mut data = defender_snapshot(time, ball?, players, id, blue, team_size)?;
+        data["atGoal"] = json!(at_goal);
+        Some(timeline.mark(frame, data))
+    };
+    goal.scorer_last_touch.as_ref().and_then(|shot| {
+        snapshot(shot.time, shot.frame, shot.ball_position, &shot.players, false)
+    }).or_else(|| snapshot(goal.time, goal.frame, goal.ball_position, &goal.players, true))
 }
 
-fn plays(graph: &AnalysisGraph, id: &RemoteId, blue: bool, position: &PositioningStats,
+fn plays(graph: &AnalysisGraph, id: &RemoteId, blue: bool, team_size: usize, position: &PositioningStats,
          commits: Option<&TeamCommits<'_>>, timeline: &Timeline) -> Value {
     let mut result = json!({});
     let mut moments = Vec::new();
     if let Some(counts) = commits.filter(|_| position.tracked_time > position.time_no_teammates) {
-        let commits = counts.get(id).map_or(&[][..], |tally| &tally.plays);
-        result["doubleCommits"] = json!(commits.len());
-        moments.extend(commits.iter().map(|&(frame, role)| timeline.mark(frame, json!({"k": role}))));
-    }
-    if let Some(calc) = graph.state::<WhiffCalculator>() {
-        let before = moments.len();
+        counts.get(id).unwrap_or(&CommitCount::default()).write(&mut result, &mut moments, timeline);
+    } else if let Some(calc) = graph.state::<WhiffCalculator>() {
         moments.extend(calc.events().iter().filter(|e| &e.player == id && e.kind == WhiffEventKind::Whiff)
             .map(|e| timeline.mark(e.frame, json!({"k": "whiff"}))));
-        result["whiffs"] = json!(moments.len() - before);
+        result["whiffs"] = json!(moments.len());
     }
     result["moments"] = Value::Array(moments);
     if let Some(calc) = graph.state::<FiftyFiftyCalculator>() {
@@ -300,7 +375,7 @@ fn plays(graph: &AnalysisGraph, id: &RemoteId, blue: bool, position: &Positionin
         result["kickoffs"] = calc.events().iter().filter_map(|e| kickoff(e, id, blue)).collect();
     }
     if let Some(calc) = graph.state::<MatchStatsCalculator>() {
-        result["goalsAgainst"] = calc.goal_context_events().iter().filter_map(|g| goal_against(g, id, blue, timeline)).collect();
+        result["goalsAgainst"] = calc.goal_context_events().iter().filter_map(|g| goal_against(g, id, blue, team_size, timeline)).collect();
     }
     if let Some(calc) = graph.state::<BeatenToBallCalculator>() {
         result["beatenToBall"] = json!(calc.events().iter().filter(|e| &e.player == id).count());
@@ -418,12 +493,13 @@ pub fn analyze(bytes: &[u8]) -> Result<Value, String> {
             "name": p.name, "team": team, "platform": platform, "id": id,
             "big": t.big, "small": t.small,
             "stolen_big": t.stolen_big, "stolen_small": t.stolen_small,
-            "pad_taken": t.pad_taken,
+            "pad_taken": t.pad_taken, "inferred": t.inferred,
         });
         if let Some(position) = positioning_stats.get(&p.remote_id) {
             let rotation = projection.rotation.player_stats().get(&p.remote_id);
             if let Some(data) = positioning(position, rotation) {
-                player["plays"] = plays(graph, &p.remote_id, team == 0, position, commits.as_ref(), &timeline);
+                let team_size = if team == 0 { meta.team_zero.len() } else { meta.team_one.len() };
+                player["plays"] = plays(graph, &p.remote_id, team == 0, team_size, position, commits.as_ref(), &timeline);
                 player["positioning"] = data;
             }
         }
@@ -557,21 +633,75 @@ mod tests {
         counts.record(&pads, None, Big, ReportedOnly, true);
         assert_eq!(counts.big, 2);
         assert_eq!(counts.pad_taken, [0, 1]);
+        assert_eq!(counts.inferred, 1);
+    }
+
+    #[test]
+    fn boost_ambiguous_jumps_need_a_unique_pad_and_are_never_reported_as_exact() {
+        let pads = [Pad { x: 0.0, y: 0.0, big: false }, Pad { x: 1000.0, y: 0.0, big: true }];
+        let mut counts = Totals { pad_taken: vec![0, 0], ..Totals::default() };
+        for x in [500.0, 990.0, 9000.0] {
+            counts.record(&pads, Some([x, 0.0, 0.0]), BoostPickupPadType::Ambiguous, BoostPickupDetection::InferredOnly, false);
+        }
+        assert_eq!((counts.big, counts.small, counts.inferred), (1, 0, 1));
+        assert_eq!(counts.pad_taken, [0, 1]);
     }
 
     #[test]
     fn double_commit_credits_both_players_once_per_play() {
         let a = RemoteId::Steam(1);
         let b = RemoteId::Steam(2);
-        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 100, touch: false };
-        let touch = Commit { player: &b, time: 10.2, frame: 102, touch: true, ..miss };
+        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 100, kind: Attempt::Whiff };
+        let touch = Commit { player: &b, time: 10.2, frame: 102, kind: Attempt::Touch, ..miss };
         let events = vec![
             touch, miss, Commit { time: 10.3, ..touch },
             Commit { time: 15.0, frame: 150, ..miss }, Commit { player: &b, time: 14.8, frame: 148, ..miss },
         ];
         let counts = double_commits(events, |_| false);
-        assert_eq!(counts[&a].plays, [(100, "commit_missed"), (148, "commit_both_missed")]);
-        assert_eq!(counts[&b].plays, [(100, "commit_touched"), (148, "commit_both_missed")]);
+        assert_eq!(counts[&a].plays, [(100, "commit_missed", true), (148, "commit_both_missed", true)]);
+        assert_eq!(counts[&b].plays, [(100, "commit_touched", false), (148, "commit_both_missed", true)]);
+    }
+
+    #[test]
+    fn double_commit_rejects_contradicted_partner_and_merges_only_the_paired_whiff() {
+        let a = RemoteId::Steam(1);
+        let b = RemoteId::Steam(2);
+        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 100, kind: Attempt::Whiff };
+        let partner = Commit { player: &b, time: 9.8, frame: 98, ..miss };
+        let touch = Commit { time: 9.9, frame: 99, kind: Attempt::Touch, ..partner };
+        let later = Commit { time: 15.0, frame: 150, ..miss };
+        for events in [vec![partner, touch, miss, later], vec![later, miss, touch, partner]] {
+            let counts = double_commits(events, |_| false);
+            assert_eq!(counts[&b].plays, [(100, "commit_touched", false)]);
+            assert_eq!(counts[&b].whiffs, 0);
+            let mut result = json!({});
+            let mut moments = vec![];
+            let timeline = Timeline((0..200).map(|i| (i as f32, 300 - i, false)).collect());
+            counts[&a].write(&mut result, &mut moments, &timeline);
+            assert_eq!(result, json!({"doubleCommits":1,"whiffs":2}));
+            assert_eq!(moments, [
+                json!({"k":"commit_missed","whiff":true,"f":96,"c":200}),
+                json!({"k":"whiff","f":146,"c":150}),
+            ]);
+        }
+        // The touch can disprove the partner miss even outside the anchor's window.
+        let counts = double_commits(vec![partner, Commit { time: 9.4, ..touch }, miss], |_| false);
+        assert_eq!(counts[&a].standalone, [100]);
+        assert!(counts[&a].plays.is_empty());
+    }
+
+    #[test]
+    fn double_commit_prefers_a_teammate_touch_over_another_teammates_miss() {
+        let a = RemoteId::Steam(1);
+        let b = RemoteId::Steam(2);
+        let c = RemoteId::Steam(3);
+        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 100, kind: Attempt::Disrupted };
+        let other = Commit { player: &b, time: 10.1, frame: 101, ..miss };
+        let touch = Commit { player: &c, time: 10.2, frame: 102, kind: Attempt::Touch, ..miss };
+        let counts = double_commits(vec![miss, other, touch], |_| false);
+        assert_eq!(counts[&a].plays, [(100, "commit_missed", false)]);
+        assert_eq!(counts[&b].plays, [(100, "commit_missed", false)]);
+        assert_eq!(counts[&c].plays, [(100, "commit_touched", false)]);
     }
 
     #[test]
@@ -587,9 +717,9 @@ mod tests {
     fn double_commit_excludes_separate_attempts_passes_opponents_and_kickoffs() {
         let a = RemoteId::Steam(1);
         let b = RemoteId::Steam(2);
-        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 0, touch: false };
-        let touch = Commit { player: &b, time: 10.2, touch: true, ..miss };
-        let pass = Commit { time: 9.95, touch: true, ..miss };
+        let miss = Commit { player: &a, blue: true, time: 10.0, frame: 0, kind: Attempt::Disrupted };
+        let touch = Commit { player: &b, time: 10.2, kind: Attempt::Touch, ..miss };
+        let pass = Commit { time: 9.95, kind: Attempt::Touch, ..miss };
         for events in [
             vec![miss, Commit { time: 11.0, ..touch }],
             vec![pass, touch],
@@ -608,13 +738,15 @@ mod tests {
         let counts = TeamCommits::new();
         let timeline = Timeline(Vec::new());
         let mut p = PositioningStats { tracked_time: 30.0, time_no_teammates: 30.0, ..Default::default() };
-        let solo = plays(&graph, &id, true, &p, Some(&counts), &timeline);
+        let solo = plays(&graph, &id, true, 1, &p, Some(&counts), &timeline);
         assert!(solo.get("doubleCommits").is_none());
         p.time_no_teammates = 0.0;
-        let team = plays(&graph, &id, true, &p, Some(&counts), &timeline);
+        let team = plays(&graph, &id, true, 2, &p, Some(&counts), &timeline);
         assert_eq!(team["doubleCommits"], 0);
-        assert!(team.get("whiffs").is_none());
-        assert!(plays(&graph, &id, true, &p, None, &timeline).get("doubleCommits").is_none());
+        assert_eq!(team["whiffs"], 0);
+        let missing = plays(&graph, &id, true, 2, &p, None, &timeline);
+        assert!(missing.get("whiffs").is_none());
+        assert!(missing.get("doubleCommits").is_none());
     }
 
     #[test]
@@ -630,7 +762,7 @@ mod tests {
             };
             let mut players = [defender(1, 500.0), defender(2, 250.0)];
             let snapshot = |ps: &[GoalPlayerContext], id| {
-                defender_snapshot(1.0, ball, ps, &RemoteId::Steam(id), blue).unwrap()
+                defender_snapshot(1.0, ball, ps, &RemoteId::Steam(id), blue, 2).unwrap()
             };
             let first = snapshot(&players, 1);
             assert_eq!(first["aheadOfBall"], true);
@@ -641,8 +773,45 @@ mod tests {
             players[1] = defender(2, 400.0);
             assert_eq!(snapshot(&players, 1)["teamAhead"], true);
             players[1].position = None;
-            assert_eq!(snapshot(&players, 1)["teamAhead"], true);
+            for ps in [&players[..], &players[..1]] {
+                let missing = snapshot(ps, 1);
+                assert!(missing.get("teamAhead").is_none());
+                assert!(missing.get("lastBack").is_none());
+                assert_eq!(missing["aheadOfBall"], true);
+            }
         }
+    }
+
+    #[test]
+    fn defenders_use_the_goal_frame_only_when_the_touch_snapshot_is_missing() {
+        let id = RemoteId::Steam(1);
+        let ball = GoalContextPosition::default();
+        let player = GoalPlayerContext {
+            player: id.clone(), is_team_0: true, position: Some(ball), boost_amount: None,
+            average_boost_in_leadup: None, min_boost_in_leadup: None, is_most_back: true,
+        };
+        let timeline = Timeline((0..20).map(|i| (i as f32, 300 - i, false)).collect());
+        let mut goal = GoalContextEvent {
+            time: 12.0, frame: 12, scoring_team_is_team_0: false, scorer: None,
+            scoring_team_most_back_player: None, defending_team_most_back_player: None,
+            ball_position: Some(ball), ball_speed_at_goal: None, ball_air_time_before_goal: None,
+            pressure_duration_before_goal: None, time_after_kickoff: None, goal_buildup: Default::default(),
+            scorer_last_touch: None, players: vec![player.clone()], tags: vec![],
+        };
+        let snapshot = |goal: &GoalContextEvent| goal_against(goal, &id, true, 1, &timeline).unwrap();
+        let fallback = snapshot(&goal);
+        assert_eq!(fallback["atGoal"], true);
+        assert_eq!(fallback["c"], 288);
+        goal.scorer_last_touch = Some(subtr_actor::GoalTouchContext {
+            touch_id: None, time: 10.0, frame: 10, player: RemoteId::Steam(2), is_team_0: false,
+            ball_position: None, ball_speed_after_touch: None, player_position: None, players: vec![player],
+        });
+        assert_eq!(snapshot(&goal), fallback);
+        goal.scorer_last_touch.as_mut().unwrap().ball_position = Some(ball);
+        let shot = snapshot(&goal);
+        assert_eq!(shot["atGoal"], false);
+        assert_eq!(shot["c"], 290);
+        assert_eq!(shot["t"], 10.0);
     }
 
     #[test]

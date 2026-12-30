@@ -183,6 +183,23 @@ namespace {
         return nullptr;
     }
 
+    bool HasReplayPickups(const PlayerAnalytics& player) {
+        return player.replayPickups.has_value() || !player.padsTaken.empty();
+    }
+
+    bool HasPadCounts(const CarTelemetry& car) {
+        return !car.padsUnavailable && (car.padsFromPickupEvents || car.sampledSeconds > 0.0f);
+    }
+
+    std::string PadSource(const PlayerAnalytics& player) {
+        if (!HasPadCounts(*player.car)) return "Not measured";
+        if (!player.car->padsFromPickupEvents) return "Estimated from live data";
+        if (!HasReplayPickups(player)) return "Pickup events";
+        if (!player.inferredPickups) return "Replay, estimates possible";
+        if (*player.inferredPickups == 0) return "Replay pickup events";
+        return "Replay, " + std::to_string(*player.inferredPickups) + " inferred";
+    }
+
     int LocalTeam(const MatchDetail& detail, const PlayerAnalytics* me) {
         if (!detail.ourTeam.empty()) return detail.ourTeam.front().team == 1 ? 1 : 0;
         return me && me->team == 1 ? 1 : 0;
@@ -571,6 +588,7 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("boost_map_has_data", &m_boostMapHasData);
     constructor.Bind("boost_map_pads", &m_boostMapPads);
     constructor.Bind("boost_map_taken", &m_boostMapTaken);
+    constructor.Bind("boost_map_evidence", &m_boostMapEvidence);
     constructor.Bind("boost_map_top_pad", &m_boostMapTopPad);
 
     // Mechanics
@@ -1169,6 +1187,7 @@ void HistoryView::RebuildDetail() {
     m_boostMapHasData = false;
     m_boostMapPads.clear();
     m_boostMapTaken.clear();
+    m_boostMapEvidence.clear();
     m_boostMapTopPad.clear();
     m_hasMechanics = false;
     m_mechanicsColumns.clear();
@@ -1419,11 +1438,11 @@ void HistoryView::RebuildDetail() {
             return cls;
         };
 
+        int mapped = 0, mappedOnTheirHalf = 0;
         if (me && !d.analytics->boostPads.empty() && me->padsTaken.size() == d.analytics->boostPads.size()) {
             const auto& pads = d.analytics->boostPads;
             const auto top = std::max_element(me->padsTaken.begin(), me->padsTaken.end());
             const int mostTaken = std::max(1, *top);
-            int taken = 0, stolen = 0;
             const auto describe = [&](size_t i) {
                 const auto [x, y] = project(pads[i].x, pads[i].y);
                 return std::string(pads[i].big ? "Big pad, " : "Small pad, ") + (y < 0.5f ? "their half, " : "your half, ") +
@@ -1433,8 +1452,8 @@ void HistoryView::RebuildDetail() {
             for (size_t i = 0; i < pads.size(); ++i) {
                 const int t = me->padsTaken[i];
                 const auto [x, y] = project(pads[i].x, pads[i].y);
-                taken += t;
-                if (y < 0.5f) stolen += t;
+                mapped += t;
+                if (y < 0.5f) mappedOnTheirHalf += t;
 
                 HistoryBoostPad pad;
                 pad.x_pct = percent(x);
@@ -1445,15 +1464,30 @@ void HistoryView::RebuildDetail() {
                 pad.pad_class = std::string("boost-pad ") + (pads[i].big ? "big" : "small") + " use-" + std::to_string(level);
                 pad.tooltip_class = tooltipClass(x, y);
                 pad.title = describe(i);
-                pad.taken = t == 0 ? "Not taken" : t == 1 ? "Taken once"
-                                                          : "Taken " + std::to_string(t) + " times";
+                pad.taken = t == 0 ? "No pickups mapped" : t == 1 ? "1 pickup mapped"
+                                                                  : std::to_string(t) + " pickups mapped";
                 m_boostMapPads.push_back(std::move(pad));
             }
             m_boostMapHasData = true;
-            m_boostMapTaken = std::to_string(taken) + " pickups, " + std::to_string(stolen) + " on their half";
             if (*top > 0)
                 m_boostMapTopPad = "Most used: " + describe(static_cast<size_t>(top - me->padsTaken.begin())) + " (" +
                                    std::to_string(*top) + ")";
+        }
+
+        if (me && HasReplayPickups(*me)) {
+            auto total = me->replayPickups;
+            if (!total && me->car && me->car->padsFromPickupEvents)
+                total = me->car->bigPads + me->car->smallPads;
+            if (total) m_boostMapTaken = std::to_string(*total) + (*total == 1 ? " pickup, " : " pickups, ");
+            m_boostMapTaken += std::to_string(mapped) + " shown on the map";
+            if (me->inferredPickups)
+                m_boostMapEvidence = std::to_string(*me->inferredPickups) + " inferred from boost changes.";
+            else
+                m_boostMapEvidence = "This replay doesn't distinguish inferred pickups.";
+            if (total && *total > mapped)
+                m_boostMapEvidence += " " + std::to_string(*total - mapped) + " unmapped.";
+            if (mapped > 0)
+                m_boostMapEvidence += " " + std::to_string(mappedOnTheirHalf) + " mapped on their half.";
         }
 
         if (me && me->car.has_value()) {
@@ -1466,14 +1500,11 @@ void HistoryView::RebuildDetail() {
             m_carFullBoost = FormatSecAndPct(c.fullBoostSeconds, c.sampledSeconds);
             m_carBoostCollected = std::to_string(c.boostCollected);
             m_carBoostUsed = std::to_string(c.boostUsed);
-            const bool hasPads = c.padsFromPickupEvents || c.sampledSeconds > 0.0f;
+            const bool hasPads = HasPadCounts(c);
             m_carBigPads = hasPads ? std::to_string(c.bigPads) : DisplayText::kNoValue;
             m_carSmallPads = hasPads ? std::to_string(c.smallPads) : DisplayText::kNoValue;
-            m_carPadSource = !hasPads                  ? "Not measured"
-                             : !c.padsFromPickupEvents ? "Estimated from live data"
-                             : m_boostMapHasData       ? "Exact from replay"
-                                                       : "Exact from pickups";
-            m_carHasSteals = c.padsFromPickupEvents;
+            m_carPadSource = PadSource(*me);
+            m_carHasSteals = hasPads && c.padsFromPickupEvents;
             m_carStolenPads = std::to_string(c.stolenBigPads) + " big / " + std::to_string(c.stolenSmallPads) + " small";
             m_carAvgSpeed = DisplayText::Speed(c.AverageSpeed(), imperial);
             m_carMaxSpeed = DisplayText::Speed(c.maxSpeed, imperial);
@@ -1516,7 +1547,12 @@ void HistoryView::RebuildDetail() {
                 row.avg_boost = std::to_string(static_cast<int>(std::lround(t.AverageBoost())));
                 row.zero_boost = pct(t.zeroBoostSeconds);
                 row.full_boost = pct(t.fullBoostSeconds);
-                row.pads = (t.padsFromPickupEvents ? "" : "~") + std::to_string(t.bigPads) + " / " + std::to_string(t.smallPads);
+                if (HasPadCounts(t)) {
+                    const bool estimated = !t.padsFromPickupEvents || (HasReplayPickups(p) && p.inferredPickups != 0);
+                    row.pads = (estimated ? "~" : "") + std::to_string(t.bigPads) + " / " + std::to_string(t.smallPads);
+                } else {
+                    row.pads = DisplayText::kNoValue;
+                }
                 row.avg_speed = DisplayText::Speed(t.AverageSpeed(), imperial);
                 row.supersonic = pct(t.supersonicSeconds);
                 row.air = pct(t.airSeconds);

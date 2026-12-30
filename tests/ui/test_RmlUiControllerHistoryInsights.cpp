@@ -1500,15 +1500,58 @@ TEST_F(RmlUiControllerStateTest, HistoryBoostDistinguishesLiveEstimatesFromRepla
     ReplayBoostReport replay;
     replay.pads = {{0, 1024, false}};
     replay.players = {{"Me", 0, "Epic", "me", 0, 6, 0, 6, {6}}};
+    replay.players.front().inferredPickups = 0;
     ASSERT_EQ(ApplyReplayBoost(analytics, replay), 1);
-    show("Exact from replay");
+    auto& player = analytics.players.front();
+    show("Replay pickup events");
     auto* doc = HistoryDocument(controller);
     const auto* local = doc->QuerySelector(".history-scoreboard-row.self .history-car-cell.wide");
     ASSERT_NE(local, nullptr);
     EXPECT_EQ(local->GetInnerRML(), "0 / 6");
     EXPECT_NE(doc->GetInnerRML().find("~8 / 15"), std::string::npos);
-    analytics.players.front().car = CarTelemetry{};
+    const auto* count = doc->QuerySelector(".history-map-count");
+    const auto* evidence = doc->QuerySelector(".history-map-evidence");
+    ASSERT_NE(count, nullptr);
+    ASSERT_NE(evidence, nullptr);
+    EXPECT_EQ(count->GetInnerRML(), "6 pickups, 6 shown on the map");
+
+    player.car->smallPads = 8;
+    player.replayPickups = 8;
+    player.inferredPickups = 1;
+    show("Replay, 1 inferred");
+    EXPECT_EQ(count->GetInnerRML(), "8 pickups, 6 shown on the map");
+    EXPECT_NE(evidence->GetInnerRML().find("1 inferred"), std::string::npos);
+    EXPECT_NE(evidence->GetInnerRML().find("2 unmapped"), std::string::npos);
+    EXPECT_EQ(doc->QuerySelector(".history-scoreboard-row.self .history-car-cell.wide")->GetInnerRML(), "~0 / 8");
+
+    player.replayPickups.reset();
+    player.inferredPickups.reset();
+    show("Replay, estimates possible");
+    EXPECT_EQ(count->GetInnerRML(), "8 pickups, 6 shown on the map");
+    EXPECT_NE(evidence->GetInnerRML().find("2 unmapped"), std::string::npos);
+    player.car = CarTelemetry{};
     show("Not measured");
+    player.padsTaken.clear();
+    player.car->sampledSeconds = 300;
+    player.car->padsUnavailable = true;
+    show("Not measured");
+    EXPECT_EQ(doc->QuerySelector(".history-scoreboard-row.self .history-car-cell.wide")->GetInnerRML(), "–");
+
+    player.car.reset();
+    player.padsTaken = {6};
+    player.replayPickups = 8;
+    player.inferredPickups = 1;
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
+    controller.Render();
+    EXPECT_TRUE(count->IsVisible(true));
+    EXPECT_EQ(count->GetInnerRML(), "8 pickups, 6 shown on the map");
+    EXPECT_NE(evidence->GetInnerRML().find("1 inferred"), std::string::npos);
+    player.padsTaken.clear();
+    player.inferredPickups = 0;
+    view.SetDetail(std::make_shared<MatchDetail>(detail));
+    controller.Render();
+    EXPECT_FALSE(count->IsVisible(true));
+    EXPECT_NE(doc->GetInnerRML().find("8 pickups, 0 shown on the map"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryFieldHoverConnectsOnlyScoringRoundAndRotatesForOrange) {

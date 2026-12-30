@@ -1219,7 +1219,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     capture("history-boost.png");
     const auto* unused = find(".boost-pad.use-0");
     ASSERT_NE(unused, nullptr);
-    EXPECT_NE(unused->GetInnerRML().find("Not taken"), std::string::npos);
+    EXPECT_NE(unused->GetInnerRML().find("No pickups mapped"), std::string::npos);
     find(".boost-pad")->GetParentNode()->ScrollIntoView();
     capture("history-boost-map.png");
 

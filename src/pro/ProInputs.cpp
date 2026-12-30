@@ -401,7 +401,7 @@ ProEngine::FieldMapsInput ProInputs::FieldMaps(DatabaseManager& db, const std::s
         auto read = db.ReadConnection();
         input.matches = HistoryRepository::GetAnalysisHistory(read.Get(), primaryId, {now - days * 86400LL, now + 1, playlistId, true});
         Statement files(read.Get(), R"(
-            SELECT m.id, m.match_guid, r.file_path FROM ReplayUploads r JOIN Matches m ON m.match_guid = r.match_guid
+            SELECT m.id, m.match_guid, r.file_path FROM ReplayUploads r JOIN Matches m ON m.match_guid = r.match_guid COLLATE NOCASE
             WHERE r.match_guid <> '' AND m.playlist_id = ?1 AND m.timestamp >= datetime(?2,'unixepoch');
         )");
         files.Bind(1, playlistId);

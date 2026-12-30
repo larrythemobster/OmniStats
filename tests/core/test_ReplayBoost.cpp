@@ -39,7 +39,7 @@ namespace {
 TEST(ReplayBoost, ReplacesEstimatesOnlyForPlayersWithCarTelemetry) {
     MatchAnalytics a;
     a.players = {Player("Epic|me1|0", "Renamed", 0, true), Player("Steam|2|0", "Mate", 0, true), Player("Steam|765|0", "Twin", 1, false)};
-    EXPECT_EQ(ApplyReplayBoost(a, Report()), 2);
+    EXPECT_EQ(ApplyReplayBoost(a, Report()), 3);
     const auto& me = *a.players[0].car;
     EXPECT_TRUE(me.padsFromPickupEvents);
     EXPECT_EQ(me.bigPads, 4);
@@ -48,6 +48,8 @@ TEST(ReplayBoost, ReplacesEstimatesOnlyForPlayersWithCarTelemetry) {
     EXPECT_EQ(me.stolenSmallPads, 3);
     EXPECT_EQ(a.players[1].car->bigPads, 6);
     EXPECT_FALSE(a.players[2].car);
+    EXPECT_EQ(a.players[2].replayPickups, 3);
+    EXPECT_FALSE(a.players[2].inferredPickups.has_value());
 }
 
 TEST(ReplayBoost, LeavesAmbiguousOrUnknownPlayersEstimated) {
@@ -58,6 +60,91 @@ TEST(ReplayBoost, LeavesAmbiguousOrUnknownPlayersEstimated) {
     EXPECT_EQ(ApplyReplayBoost(a, report), 0);
     EXPECT_FALSE(a.players[0].car->padsFromPickupEvents);
     EXPECT_EQ(a.players[0].car->bigPads, 9);
+}
+
+TEST(ReplayBoost, NeverSharesAReplayRowBetweenSameNameTeammates) {
+    MatchAnalytics a;
+    a.players = {Player("Epic|left|0", "Mate", 0, true), Player("Steam|2|0", "Mate", 0, true)};
+    auto report = Report();
+    report.players[1].plays.emplace().whiffs = 2;
+    EXPECT_EQ(ApplyReplayBoost(a, report), 0);
+    for (const auto& player : a.players) {
+        EXPECT_EQ(player.car->bigPads, 9);
+        EXPECT_FALSE(player.replayPickups);
+        EXPECT_FALSE(player.plays);
+    }
+}
+
+TEST(ReplayBoost, ReservesAccountsBeforeMatchingRemainingNamesRegardlessOfOrder) {
+    auto report = Report();
+    report.players[0].name = "Mate";
+    for (int order = 0; order < 2; ++order) {
+        MatchAnalytics a;
+        a.players = {Player("Epic|me10|0", "Mate", 0, true), Player("Epic|me1|0", "Mate", 0, true)};
+        if (order) {
+            std::reverse(a.players.begin(), a.players.end());
+            std::reverse(report.players.begin(), report.players.end());
+        }
+        EXPECT_EQ(ApplyReplayBoost(a, report), 2);
+        EXPECT_EQ(a.FindPlayer("Epic|me1|0")->car->bigPads, 4);
+        EXPECT_EQ(a.FindPlayer("Epic|me10|0")->car->bigPads, 6);
+    }
+}
+
+TEST(ReplayBoost, AmbiguousAccountIdsCannotFallBackToNames) {
+    MatchAnalytics a;
+    a.players = {Player("Epic|me1|0", "Me", 0, true), Player("Epic|me1|1", "Mate", 0, true)};
+    auto report = Report();
+    EXPECT_EQ(ApplyReplayBoost(a, report), 0);
+    a.players.pop_back();
+    report.players.push_back(report.players.front());
+    report.players.back().name = "Renamed";
+    EXPECT_EQ(ApplyReplayBoost(a, report), 0);
+    EXPECT_FALSE(a.players.front().car->padsFromPickupEvents);
+}
+
+TEST(ReplayBoost, ReanalysisDropsUnverifiableReplayStatsWithoutErasingLiveTelemetry) {
+    MatchAnalytics a;
+    a.players = {Player("Steam|2|0", "Mate", 0, true)};
+    auto report = Report();
+    report.players[1].plays.emplace().whiffs = 5;
+    report.players[1].positioning.emplace().trackedSeconds = 140;
+    a.players[0].car->sampledSeconds = 120;
+    ASSERT_EQ(ApplyReplayBoost(a, report), 1);
+    a.players.push_back(Player("Epic|other|0", "Mate", 0, true));
+    EXPECT_EQ(ApplyReplayBoost(a, report), 1);
+    const auto restored = MatchAnalyticsFromJson(MatchAnalyticsToJson(a));
+    ASSERT_TRUE(restored);
+    const auto& player = restored->players.front();
+    EXPECT_FALSE(player.plays);
+    EXPECT_FALSE(player.positioning);
+    EXPECT_FALSE(player.replayPickups);
+    ASSERT_TRUE(player.car);
+    EXPECT_FALSE(player.car->padsFromPickupEvents);
+    EXPECT_TRUE(player.car->padsUnavailable);
+    EXPECT_FLOAT_EQ(player.car->sampledSeconds, 120);
+    EXPECT_FALSE(restored->players.back().car->padsUnavailable);
+}
+
+TEST(ReplayBoost, KeepsInferredCountsAndUnmappedPickupsWithoutLiveCarData) {
+    std::string error;
+    auto report = ParseReplayBoostJson(R"({"pads":[[0,1024,0]],"players":[
+        {"name":"Me","team":0,"big":1,"small":2,"inferred":1,"pad_taken":[2]},
+        {"name":"Mate","team":0,"big":0,"small":1,"inferred":0,"pad_taken":[0]}]})",
+                                       error);
+    ASSERT_TRUE(report) << error;
+    MatchAnalytics a;
+    a.players = {Player("Epic|me|0", "Me", 0, false), Player("Steam|2|0", "Mate", 0, true)};
+    ASSERT_EQ(ApplyReplayBoost(a, *report), 2);
+    const auto restored = MatchAnalyticsFromJson(MatchAnalyticsToJson(a));
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->players[0].replayPickups, 3);
+    EXPECT_EQ(restored->players[0].inferredPickups, 1);
+    EXPECT_EQ(restored->players[0].padsTaken, std::vector<int>{2});
+    EXPECT_FALSE(restored->players[0].car);
+    EXPECT_EQ(restored->players[1].replayPickups, 1);
+    EXPECT_EQ(restored->players[1].inferredPickups, 0);
+    EXPECT_EQ(restored->players[1].padsTaken, std::vector<int>{0});
 }
 
 TEST(ReplayBoost, StoresPadMapForEveryMatchedPlayer) {
@@ -177,15 +264,47 @@ TEST(ReplayBoost, StoresPlaysAndKeepsMissingCountsDistinctFromZero) {
     const auto& goal = plays.goalsAgainst->front();
     EXPECT_FLOAT_EQ(goal.seconds, 61.2f);
     EXPECT_FLOAT_EQ(goal.y, 4100);
-    EXPECT_TRUE(goal.lastBack);
+    EXPECT_EQ(goal.lastBack, true);
+    EXPECT_EQ(goal.teamAhead, false);
+    EXPECT_FALSE(goal.atGoal.has_value());
     EXPECT_EQ(goal.boost, 12.0f);
     EXPECT_FALSE(plays.goalsAgainst->back().boost);
-    EXPECT_TRUE(plays.goalsAgainst->back().teamAhead);
+    EXPECT_EQ(plays.goalsAgainst->back().teamAhead, true);
     EXPECT_EQ(goal.at, (ReplayClock{1500, 239}));
     EXPECT_FALSE(plays.goalsAgainst->back().at);
     ASSERT_EQ(plays.moments.size(), 2u);
     EXPECT_EQ(plays.moments[0].kind, "whiff");
     EXPECT_EQ(plays.moments[1].at, (ReplayClock{9000, 14, true}));
+}
+
+TEST(ReplayBoost, PreservesUnknownTeamDepthSnapshotSourceAndWhiffTags) {
+    std::string error;
+    const auto report = ParseReplayBoostJson(R"({"players":[{"name":"Me","team":0,"plays":{
+        "goalsAgainst":[{"t":10,"x":1,"y":2,"ballX":3,"ballY":4,"aheadOfBall":true,"atGoal":true},
+                        {"t":22,"x":3,"y":2,"ballX":1,"ballY":4,"lastBack":false,"teamAhead":false,"atGoal":false}],
+        "moments":[{"k":"commit_missed","whiff":true,"f":55,"c":290}]}}]})",
+                                             error);
+    ASSERT_TRUE(report) << error;
+    MatchAnalytics a;
+    a.players = {Player("Epic|me|0", "Me", 0, false)};
+    ASSERT_EQ(ApplyReplayBoost(a, *report), 1);
+    const auto restored = MatchAnalyticsFromJson(MatchAnalyticsToJson(a));
+    ASSERT_TRUE(restored && restored->players.front().plays);
+    const auto& plays = *restored->players.front().plays;
+    ASSERT_TRUE(plays.goalsAgainst);
+    ASSERT_EQ(plays.goalsAgainst->size(), 2u);
+    const auto& goal = plays.goalsAgainst->front();
+    EXPECT_EQ(goal.atGoal, true);
+    EXPECT_FALSE(goal.teamAhead.has_value());
+    EXPECT_FALSE(goal.lastBack.has_value());
+    EXPECT_TRUE(goal.aheadOfBall);
+    const auto& shot = plays.goalsAgainst->back();
+    EXPECT_EQ(shot.atGoal, false);
+    EXPECT_EQ(shot.teamAhead, false);
+    EXPECT_EQ(shot.lastBack, false);
+    ASSERT_EQ(plays.moments.size(), 1u);
+    EXPECT_EQ(plays.moments.front().kind, "commit_missed");
+    EXPECT_TRUE(plays.moments.front().whiff);
 }
 
 TEST(ReplayBoost, LoadsPrePositioningAnalytics) {
@@ -228,7 +347,10 @@ TEST(ReplayBoost, ReadsARealReplayWhenProvided) {
     for (const auto& p : report->players) {
         pads += p.bigPads + p.smallPads;
         ASSERT_EQ(p.padsTaken.size(), 34u);
-        EXPECT_EQ(std::accumulate(p.padsTaken.begin(), p.padsTaken.end(), 0), p.bigPads + p.smallPads) << "every pickup maps to a pad";
+        const int mapped = std::accumulate(p.padsTaken.begin(), p.padsTaken.end(), 0);
+        EXPECT_LE(mapped, p.bigPads + p.smallPads);
+        ASSERT_TRUE(p.inferredPickups);
+        EXPECT_LE(*p.inferredPickups, mapped);
         if (!p.positioning) continue;
         const auto& pos = *p.positioning;
         const auto thirds = std::accumulate(pos.thirdSeconds.begin(), pos.thirdSeconds.end(), 0.0f);

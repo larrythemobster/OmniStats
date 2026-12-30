@@ -423,6 +423,7 @@ class HistoryView {
     bool m_boostMapHasData = false;
     std::vector<HistoryBoostPad> m_boostMapPads;
     Rml::String m_boostMapTaken;
+    Rml::String m_boostMapEvidence;
     Rml::String m_boostMapTopPad;
 
     // Mechanics tab

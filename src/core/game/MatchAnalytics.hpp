@@ -43,8 +43,10 @@ struct CarTelemetry {
     int smallPads = 0;
     int stolenBigPads = 0;
     int stolenSmallPads = 0;
-    // True when pad counts come from BoostPickup events rather than boost deltas.
+    // Replay pickup counters can include inferred pickups.
     bool padsFromPickupEvents = false;
+    // A prior replay match overwrote the live counts and could not be verified.
+    bool padsUnavailable = false;
     float demolishedSeconds = 0.0f;
 
     float AverageSpeed() const;       // km/h
@@ -94,15 +96,20 @@ struct ReplayMoment {
     // "whiff", "commit_missed", "commit_touched" or "commit_both_missed".
     std::string kind;
     ReplayClock at;
+    bool whiff = false;
 };
 
-// Where the player was when a conceded shot was taken. Raw field uu; team 0 defends negative y.
+// Raw field uu at the scorer's last touch or the goal. Team 0 defends negative y.
 struct ReplayConceded {
     float seconds = 0.0f;
     float x = 0.0f, y = 0.0f, ballX = 0.0f, ballY = 0.0f;
-    bool lastBack = false, aheadOfBall = false, teamAhead = false;
+    std::optional<bool> lastBack;
+    bool aheadOfBall = false;
+    std::optional<bool> teamAhead;
     std::optional<float> boost;
     std::optional<ReplayClock> at;
+    // Older analyses did not distinguish the two snapshots.
+    std::optional<bool> atGoal;
 };
 
 // Plays detected in a saved replay. An empty field was not measured, which differs from zero.
@@ -138,6 +145,8 @@ struct PlayerAnalytics {
     // Empty unless a saved replay was analyzed.
     std::optional<ReplayPositioning> positioning;
     std::optional<ReplayPlays> plays;
+    // Total includes reported pickups without a map location.
+    std::optional<int> replayPickups, inferredPickups;
 
     float AverageHitSpeed() const;
     int StatEvent(const std::string& eventName) const;

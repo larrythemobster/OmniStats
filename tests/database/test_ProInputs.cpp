@@ -80,13 +80,14 @@ namespace {
         std::ofstream(kept) << "replay";
         database::sqlite::Connection raw(db.GetRawDb(), false);
         raw.Execute("UPDATE Matches SET timestamp=datetime('now','-1 day');");
-        for (const auto& [guid, path] : {std::pair<const char*, std::string>{"first", kept.string()}, {"second", kept.string() + ".gone.replay"}, {"baseline", "\\\\server\\share\\a.replay"}, {"other-playlist", kept.parent_path().string() + "\\.\\" + kept.filename().string()}}) {
+        for (const auto& [guid, path] : {std::pair<const char*, std::string>{"FIRST", kept.string()}, {"second", kept.string() + ".gone.replay"}, {"baseline", "\\\\server\\share\\a.replay"}, {"other-playlist", kept.parent_path().string() + "\\.\\" + kept.filename().string()}}) {
             database::sqlite::Statement add(raw, "INSERT INTO ReplayUploads(file_path,file_name,match_guid,created_at,updated_at) VALUES (?1,'r',?2,0,0);");
             add.Bind(1, path);
             add.Bind(2, std::string(guid));
             add.Execute();
         }
         EXPECT_EQ(ProInputs::FieldMaps(db, account, 11, 30).replays, (std::unordered_map<int64_t, std::string>{{4, "first"}}));
+        EXPECT_EQ(ProInputs::LocalReplay(db, "first"), kept.wstring());
         std::filesystem::remove(kept);
         EXPECT_TRUE(ProInputs::FieldMaps(db, account, 11, 30).replays.empty());
     }

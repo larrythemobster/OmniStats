@@ -495,7 +495,7 @@
                                             <div class="history-car-cell tooltip-host">Avg<div class="tooltip-bubble">Average boost held</div></div>
                                             <div class="history-car-cell tooltip-host">0%<div class="tooltip-bubble">Time at zero boost</div></div>
                                             <div class="history-car-cell tooltip-host">100%<div class="tooltip-bubble">Time at full boost</div></div>
-                                            <div class="history-car-cell wide tooltip-host">Pads<div class="tooltip-bubble">Big / small pads. A ~ marks live estimates for both counts. Other counts are exact.</div></div>
+                                            <div class="history-car-cell wide tooltip-host">Pads<div class="tooltip-bubble">Big / small pads. A ~ means the counts may include estimated pickups.</div></div>
                                             <div class="history-car-cell wide tooltip-host">Speed<div class="tooltip-bubble">Average speed</div></div>
                                             <div class="history-car-cell tooltip-host">SS<div class="tooltip-bubble">Time supersonic</div></div>
                                             <div class="history-car-cell tooltip-host">Air<div class="tooltip-bubble">Time in the air</div></div>
@@ -517,10 +517,11 @@
                                 </div>
                             </div>
 
-                            <div class="row gap-sm" data-if="!detail_loading && has_car_telemetry && !boost_map_has_data">
+                            <div class="row gap-sm" data-if="!detail_loading && has_car_telemetry && !boost_map_has_data && boost_map_taken == ''">
                                 <span class="label grow">For a boost map, save this match's replay and turn on Analyze saved replays.</span>
                                 <button class="ghost compact" data-action="open-replay-settings">Replay settings</button>
                             </div>
+                            <div class="callout" data-if="!boost_map_has_data && boost_map_taken != ''">{{boost_map_taken}}. {{boost_map_evidence}}</div>
                             <div data-if="boost_map_has_data">
                                 <div class="stat-section-title" style="margin-top:16dp;">YOUR BOOST MAP</div>
                                 <div class="pitch-outer">
@@ -542,7 +543,8 @@
                                     <div class="pitch-side-panel">
                                         <div class="pitch-summary">
                                             <div class="value">From the saved replay</div>
-                                            <div class="label">{{boost_map_taken}}</div>
+                                            <div class="label history-map-count">{{boost_map_taken}}</div>
+                                            <div class="label history-map-evidence">{{boost_map_evidence}}</div>
                                             <div class="label" data-if="boost_map_top_pad != ''">{{boost_map_top_pad}}</div>
                                         </div>
                                         <div class="pitch-legend-group" style="margin-top:16dp;">
@@ -550,7 +552,7 @@
                                                 <div class="pitch-legend-title">Pads</div>
                                                 <div class="pitch-legend-row"><span class="pitch-legend-pad use-3"></span><span class="label">Taken most</span></div>
                                                 <div class="pitch-legend-row"><span class="pitch-legend-pad use-1"></span><span class="label">Taken less</span></div>
-                                                <div class="pitch-legend-row"><span class="pitch-legend-pad use-0"></span><span class="label">Not taken</span></div>
+                                                <div class="pitch-legend-row"><span class="pitch-legend-pad use-0"></span><span class="label">No pickups mapped</span></div>
                                             </div>
                                         </div>
                                         <div class="pitch-map-help label">You attack upward. Big pads are the larger circles. Hover a pad for counts.</div>
@@ -587,7 +589,7 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="muted view-empty" data-if="!has_car_telemetry && !has_legacy_stats && !boost_map_has_data">No boost or movement telemetry was recorded for this match.</div>
+                            <div class="muted view-empty" data-if="!has_car_telemetry && !has_legacy_stats && boost_map_taken == ''">No boost or movement telemetry was recorded for this match.</div>
                         </div>
 
                         <!-- 4. MECHANICS TAB -->

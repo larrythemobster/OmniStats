@@ -27,7 +27,12 @@ namespace {
     template <typename T>
     void ReadOpt(const nlohmann::json& j, const char* key, std::optional<T>& out) {
         const auto* v = Child(j, key);
-        if (v && v->is_number()) out = v->get<T>();
+        if (!v) return;
+        if constexpr (std::is_same_v<T, bool>) {
+            if (v->is_boolean()) out = v->get<bool>();
+        } else {
+            if (v->is_number()) out = v->get<T>();
+        }
     }
 
     template <typename T>
@@ -136,9 +141,10 @@ namespace {
                                     {"y", std::round(g.y)},
                                     {"ballX", std::round(g.ballX)},
                                     {"ballY", std::round(g.ballY)},
-                                    {"lastBack", g.lastBack},
-                                    {"aheadOfBall", g.aheadOfBall},
-                                    {"teamAhead", g.teamAhead}};
+                                    {"aheadOfBall", g.aheadOfBall}};
+                if (g.lastBack) goal["lastBack"] = *g.lastBack;
+                if (g.teamAhead) goal["teamAhead"] = *g.teamAhead;
+                if (g.atGoal) goal["atGoal"] = *g.atGoal;
                 if (g.boost) goal["boost"] = std::round(*g.boost);
                 if (g.at) WriteClock(goal, *g.at);
                 goals.push_back(std::move(goal));
@@ -146,8 +152,11 @@ namespace {
         }
         if (!plays.moments.empty()) {
             auto& moments = j["moments"] = nlohmann::json::array();
-            for (const auto& m : plays.moments)
-                WriteClock(moments.emplace_back(nlohmann::json{{"k", m.kind}}), m.at);
+            for (const auto& m : plays.moments) {
+                auto& moment = moments.emplace_back(nlohmann::json{{"k", m.kind}});
+                WriteClock(moment, m.at);
+                if (m.whiff) moment["whiff"] = true;
+            }
         }
         return j;
     }
@@ -277,17 +286,22 @@ std::optional<ReplayPlays> ReplayPlaysFromJson(const nlohmann::json& player) {
             Read(row, "y", g.y);
             Read(row, "ballX", g.ballX);
             Read(row, "ballY", g.ballY);
-            Read(row, "lastBack", g.lastBack);
+            ReadOpt(row, "lastBack", g.lastBack);
             Read(row, "aheadOfBall", g.aheadOfBall);
-            Read(row, "teamAhead", g.teamAhead);
+            ReadOpt(row, "teamAhead", g.teamAhead);
+            ReadOpt(row, "atGoal", g.atGoal);
             ReadOpt(row, "boost", g.boost);
             g.at = ReadClock(row);
         }
     }
     if (const auto* rows = Child(*j, "moments"); rows && rows->is_array()) {
         plays.moments.reserve(rows->size());
-        for (const auto& row : *rows)
-            if (const auto at = row.is_object() ? ReadClock(row) : std::nullopt) plays.moments.push_back({String(row, "k"), *at});
+        for (const auto& row : *rows) {
+            if (const auto at = ReadClock(row)) {
+                auto& moment = plays.moments.emplace_back(String(row, "k"), *at);
+                Read(row, "whiff", moment.whiff);
+            }
+        }
     }
     return plays;
 }
@@ -346,8 +360,11 @@ nlohmann::json MatchAnalyticsToJson(const MatchAnalytics& a) {
                          {"stolenSmallPads", c.stolenSmallPads},
                          {"padsFromPickupEvents", c.padsFromPickupEvents},
                          {"demolishedSeconds", Round1(c.demolishedSeconds)}};
+            if (c.padsUnavailable) pj["car"]["padsUnavailable"] = true;
         }
         if (!p.padsTaken.empty()) pj["padsTaken"] = p.padsTaken;
+        if (p.replayPickups) pj["replayPickups"] = *p.replayPickups;
+        if (p.inferredPickups) pj["inferredPickups"] = *p.inferredPickups;
         if (p.positioning) {
             const auto& pos = *p.positioning;
             auto& data = pj["positioning"];
@@ -514,10 +531,13 @@ std::optional<MatchAnalytics> MatchAnalyticsFromJson(const nlohmann::json& j) {
                 Read(*cj, "stolenBigPads", c.stolenBigPads);
                 Read(*cj, "stolenSmallPads", c.stolenSmallPads);
                 Read(*cj, "padsFromPickupEvents", c.padsFromPickupEvents);
+                Read(*cj, "padsUnavailable", c.padsUnavailable);
                 Read(*cj, "demolishedSeconds", c.demolishedSeconds);
                 p.car = c;
             }
             if (!a.boostPads.empty()) p.padsTaken = ReadCounts(pj, "padsTaken", a.boostPads.size());
+            ReadOpt(pj, "replayPickups", p.replayPickups);
+            ReadOpt(pj, "inferredPickups", p.inferredPickups);
             p.positioning = ReplayPositioningFromJson(pj);
             p.plays = ReplayPlaysFromJson(pj);
             a.players.push_back(std::move(p));

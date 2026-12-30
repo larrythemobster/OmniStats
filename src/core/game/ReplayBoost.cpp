@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <memory>
+#include <string_view>
 
 extern "C" {
 char* omni_replay_analyze_boost(const unsigned char* data, size_t len);
@@ -57,9 +58,12 @@ std::optional<ReplayBoostReport> ParseReplayBoostJson(const std::string& text, s
     }
     for (const auto& p : j->value("players", nlohmann::json::array())) {
         if (!p.is_object()) continue;
-        report.players.push_back({p.value("name", ""), p.value("team", -1), p.value("platform", ""), p.value("id", ""),
-                                  p.value("big", 0), p.value("small", 0), p.value("stolen_big", 0), p.value("stolen_small", 0),
-                                  Counts(p, "pad_taken", report.pads.size()), ReplayPositioningFromJson(p), ReplayPlaysFromJson(p)});
+        auto& player = report.players.emplace_back(
+            p.value("name", ""), p.value("team", -1), p.value("platform", ""), p.value("id", ""),
+            p.value("big", 0), p.value("small", 0), p.value("stolen_big", 0), p.value("stolen_small", 0),
+            Counts(p, "pad_taken", report.pads.size()), ReplayPositioningFromJson(p), ReplayPlaysFromJson(p));
+        if (const auto it = p.find("inferred"); it != p.end() && it->is_number_integer())
+            player.inferredPickups = it->get<int>();
     }
     if (report.players.empty()) {
         error = "Replay has no player data";
@@ -85,52 +89,101 @@ std::optional<std::string> ReadReplayMatchGuid(std::span<const unsigned char> re
 }
 
 namespace {
-    const ReplayBoostPlayer* Match(const PlayerAnalytics& player, const ReplayBoostReport& report) {
-        for (const auto& r : report.players) {
-            if (!r.platform.empty() && !r.accountId.empty() && player.primaryId.starts_with(r.platform + "|" + r.accountId + "|"))
-                return &r;
+    bool SameAccount(std::string_view primaryId, const ReplayBoostPlayer& row) {
+        if (row.platform.empty() || row.accountId.empty() || !primaryId.starts_with(row.platform)) return false;
+        primaryId.remove_prefix(row.platform.size());
+        if (!primaryId.starts_with('|')) return false;
+        primaryId.remove_prefix(1);
+        return primaryId.substr(0, primaryId.find('|')) == row.accountId;
+    }
+
+    struct Candidate {
+        size_t index = 0;
+        int count = 0;
+        bool exact = false;
+    };
+
+    // Reserve even ambiguous account IDs so a name match cannot claim one of their rows.
+    std::vector<Candidate> Candidates(const MatchAnalytics& analytics, const ReplayBoostReport& report) {
+        std::vector<Candidate> live(analytics.players.size()), replay(report.players.size());
+        for (bool exact : {true, false}) {
+            for (size_t i = 0; i < live.size(); ++i) {
+                if (!exact && live[i].exact) continue;
+                const auto& player = analytics.players[i];
+                for (size_t j = 0; j < replay.size(); ++j) {
+                    const auto& row = report.players[j];
+                    if (exact) {
+                        if (!SameAccount(player.primaryId, row)) continue;
+                    } else if (replay[j].exact || row.team < 0 || row.team != player.team || row.name.empty() || row.name != player.name) {
+                        continue;
+                    }
+                    live[i] = {j, live[i].count + 1, exact};
+                    replay[j] = {i, replay[j].count + 1, exact};
+                }
+            }
         }
-        // Platform IDs can be missing or hashed; the in-game name and team identify the player within one match.
-        const ReplayBoostPlayer* found = nullptr;
-        for (const auto& r : report.players) {
-            if (r.name.empty() || r.name != player.name || r.team != player.team) continue;
-            if (found) return nullptr;
-            found = &r;
+        for (auto& candidate : live)
+            if (candidate.count == 1 && replay[candidate.index].count != 1) candidate.count = 0;
+        return live;
+    }
+
+    bool ClearReplay(PlayerAnalytics& player) {
+        if (player.padsTaken.empty() && !player.replayPickups && !player.positioning && !player.plays) return false;
+        player.padsTaken.clear();
+        player.replayPickups.reset();
+        player.inferredPickups.reset();
+        player.positioning.reset();
+        player.plays.reset();
+        if (player.car && player.car->padsFromPickupEvents) {
+            auto& car = *player.car;
+            car.padsFromPickupEvents = false;
+            car.padsUnavailable = true;
+            car.bigPads = car.smallPads = car.stolenBigPads = car.stolenSmallPads = 0;
         }
-        return found;
+        return true;
     }
 }
 
 int ApplyReplayBoost(MatchAnalytics& analytics, const ReplayBoostReport& report) {
     int applied = 0;
-    const bool hasMap = !report.pads.empty();
-    for (auto& player : analytics.players) {
-        const auto* r = Match(player, report);
-        if (!r) continue;
-        bool changed = false;
+    const auto matches = Candidates(analytics, report);
+    bool mapped = false;
+    for (size_t i = 0; i < matches.size(); ++i) {
+        auto& player = analytics.players[i];
+        if (matches[i].count != 1) {
+            applied += ClearReplay(player);
+            continue;
+        }
+        const auto& row = report.players[matches[i].index];
         if (player.car) {
             auto& car = *player.car;
             car.padsFromPickupEvents = true;
-            car.bigPads = r->bigPads;
-            car.smallPads = r->smallPads;
-            car.stolenBigPads = r->stolenBigPads;
-            car.stolenSmallPads = r->stolenSmallPads;
-            changed = true;
+            car.padsUnavailable = false;
+            car.bigPads = row.bigPads;
+            car.smallPads = row.smallPads;
+            car.stolenBigPads = row.stolenBigPads;
+            car.stolenSmallPads = row.stolenSmallPads;
         }
-        if (hasMap && !r->padsTaken.empty()) {
-            player.padsTaken = r->padsTaken;
-            changed = true;
+        const bool hasMap = !report.pads.empty() && row.padsTaken.size() == report.pads.size();
+        if (hasMap) {
+            player.padsTaken = row.padsTaken;
+            mapped = true;
+        } else {
+            player.padsTaken.clear();
         }
-        if (r->positioning) {
-            player.positioning = r->positioning;
-            changed = true;
-        }
-        if (r->plays) {
-            player.plays = r->plays;
-            changed = true;
-        }
-        applied += changed;
+        const int total = row.bigPads + row.smallPads;
+        if (player.car || hasMap || row.inferredPickups || total > 0)
+            player.replayPickups = total;
+        else
+            player.replayPickups.reset();
+        player.inferredPickups = row.inferredPickups;
+        player.positioning = row.positioning;
+        player.plays = row.plays;
+        if (player.replayPickups || player.positioning || player.plays) ++applied;
     }
-    if (hasMap && applied > 0) analytics.boostPads = report.pads;
+    if (mapped)
+        analytics.boostPads = report.pads;
+    else
+        analytics.boostPads.clear();
     return applied;
 }
