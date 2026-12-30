@@ -1155,6 +1155,10 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
         const bool controllerConnected = m_state->ui.controllerConnected;
         HashAppend(settingsHash, static_cast<uint64_t>(controllerConnected));
         HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.controllerIsGameController));
+        if (m_settingsPage == SettingsPage::Controls) {
+            HashAppend(settingsHash, m_state->ui.controllerRevision);
+            HashAppend(settingsHash, static_cast<uint64_t>(m_state->ui.globalShortcutUnavailable));
+        }
         const bool capturing = m_inputCaptureService.IsCapturing();
         if (capturing)
             HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(m_state->ui.lastKeyboardKeyPressed)));
@@ -1193,6 +1197,8 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
         HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
     }
     if (m_settingsPage == SettingsPage::Replays && m_state) {
+        if (m_inputCaptureService.ActiveTarget() == BindCaptureTarget::KeySaveReplay)
+            HashAppend(settingsHash, m_state->ui.shortcutError);
         HashAppend(settingsHash, m_state->status->replayUploadVersion.load(std::memory_order_relaxed));
         HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->ballchasingTokenRejected.load(std::memory_order_relaxed)));
         HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->replaySaveMissedKey.load(std::memory_order_relaxed)));

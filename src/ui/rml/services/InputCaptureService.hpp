@@ -16,6 +16,7 @@ enum class BindCaptureTarget {
     KeyGraphPanLeft,
     KeyGraphPanRight,
     KeyLifetimeGraph,
+    KeyGlobalMenu,
     GamepadOverlay,
     GamepadCycle,
     GamepadExpand,
@@ -33,7 +34,7 @@ class InputCaptureService {
     void FinishCapture(std::shared_ptr<UiState> state);
     void ClearBind(BindCaptureTarget target);
 
-    // Checks pending key/button presses in state; returns true if a bind was captured or cancelled.
+    // Also refreshes the row after a rejected key, while capture stays active.
     bool Update(std::shared_ptr<UiState> state);
 
     bool IsCapturing() const noexcept {

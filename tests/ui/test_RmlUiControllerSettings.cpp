@@ -949,7 +949,6 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     controller.Update(Config::Read(), true);
     controller.Render();
     auto* root = SettingsRoot(controller);
-    Rml::ElementList links;
     EXPECT_EQ(root->QuerySelector(".settings-nav [data-page='9']"), nullptr);
     EXPECT_NE(root->QuerySelector("[data-action='settings-page'][data-page='10']"), nullptr);
     auto* search = dynamic_cast<Rml::ElementFormControl*>(root->QuerySelector("[data-setting='settings_search']"));
@@ -977,12 +976,11 @@ TEST_F(RmlUiControllerStateTest, SettingsSearchNavigatesToRanksAndKeepsOtherSect
     EXPECT_EQ(search->GetValue(), "lifetime");
     ASSERT_EQ(RmlContext(controller)->GetFocusElement(), search);
     root = SettingsRoot(controller);
-    links.clear();
-    root->QuerySelectorAll(links, ".settings-nav [data-action='settings-page']");
-    ASSERT_EQ(links.size(), 1u);
-    EXPECT_EQ(links[0]->GetAttribute<int>("data-page", -1), 8);
+    auto* ranks = root->QuerySelector(".settings-nav [data-action='settings-page'][data-page='8']");
+    ASSERT_NE(ranks, nullptr);
+    EXPECT_NE(root->QuerySelector(".settings-nav [data-shortcut]"), nullptr);
     EXPECT_EQ(root->QuerySelector("[data-setting='settings_search']"), search);
-    Click(controller, links[0]);
+    Click(controller, ranks);
     controller.Update(Config::Read(), true);
     EXPECT_NE(root->QuerySelector("[data-setting='graph_default_lifetime']"), nullptr);
     auto* more = root->QuerySelector("[data-action='settings-more']");

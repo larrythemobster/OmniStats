@@ -4,6 +4,7 @@
 #include "platform/KeyPressSimulator.hpp"
 #include "core/config/Config.hpp"
 #include "ui/UiState.hpp"
+#include "ui/rml/services/ShortcutBindings.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
@@ -26,6 +27,50 @@ TEST(KeyPressSimulatorTest, ForegroundGuardRequiresRocketLeagueProcessNotTitle) 
     ASSERT_NE(impostor, nullptr);
     EXPECT_FALSE(IsRocketLeagueWindow(impostor));
     DestroyWindow(impostor);
+}
+
+TEST(InputShortcutTest, DefaultAndLegacyMenuKeysNeverClaimUnmodifiedWindowsInput) {
+    const ConfigData defaults;
+    EXPECT_EQ(defaults.key_menu, VK_F5);
+    InputBindings::GlobalMenu registration;
+    auto unexpected = [](auto...) { ADD_FAILURE() << "No Windows registration expected"; return false; };
+    EXPECT_TRUE(registration.Replace(defaults.key_menu_global, unexpected, unexpected));
+    EXPECT_FALSE(registration.Replace('A', unexpected, unexpected));
+    EXPECT_FALSE(registration.Replace(VK_TAB, unexpected, unexpected));
+
+    for (const int key : {VK_F5, static_cast<int>('A')}) {
+        InputBindings::KeyEdge edge;
+        EXPECT_FALSE(edge.Pressed(key, false, false));
+        EXPECT_FALSE(edge.Pressed(key, true, false));
+        EXPECT_FALSE(edge.Pressed(key, true, true));
+        EXPECT_FALSE(edge.Pressed(key, false, true));
+        EXPECT_TRUE(edge.Pressed(key, true, true));
+        EXPECT_FALSE(edge.Pressed(key, true, true));
+        EXPECT_FALSE(edge.Pressed(VK_F10, true, true));
+    }
+}
+
+TEST(InputShortcutTest, GlobalConflictKeepsThePreviousCombinationUntilReplacementSucceeds) {
+    InputBindings::GlobalMenu registration;
+    std::vector<int> released;
+    auto acquire = [](int, UINT modifiers, int key) {
+        EXPECT_EQ(modifiers, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT);
+        return key != VK_F8;
+    };
+    auto release = [&](int id) { released.push_back(id); };
+    ASSERT_TRUE(registration.Replace(VK_F10, acquire, release));
+    const int first = registration.id;
+    EXPECT_FALSE(registration.Replace(VK_F8, acquire, release));
+    EXPECT_TRUE(released.empty());
+    EXPECT_EQ(registration.id, first);
+    EXPECT_EQ(registration.key, VK_F10);
+    ASSERT_TRUE(registration.Replace(VK_F11, acquire, release));
+    EXPECT_NE(registration.id, first);
+    EXPECT_EQ(released, std::vector<int>{first});
+    const int second = registration.id;
+    ASSERT_TRUE(registration.Replace(-1, acquire, release));
+    EXPECT_EQ(released, (std::vector<int>{first, second}));
+    EXPECT_EQ(registration.key, -1);
 }
 
 class InputManagerActionTest : public ::testing::Test {
@@ -107,6 +152,41 @@ class InputManagerActionTest : public ::testing::Test {
     std::shared_ptr<TelemetryManager> m_telemetry = std::make_shared<TelemetryManager>();
     std::unique_ptr<InputManager> m_manager;
 };
+
+TEST_F(InputManagerActionTest, AltAndDuplicateKeysLeaveTheOverlayBindingIntact) {
+    Config::Update([](ConfigData& c) {
+        c.key_overlay = VK_TAB;
+        c.key_session = VK_F8;
+    },
+                   false);
+    InputCaptureService capture;
+    capture.BeginCapture(m_state, BindCaptureTarget::KeyOverlay);
+    for (int vk : {VK_MENU, VK_LMENU, VK_RMENU, VK_F8}) {
+        m_state->ui.lastKeyboardKeyPressed = vk;
+        ASSERT_TRUE(capture.Update(m_state));
+        EXPECT_TRUE(capture.IsCapturing());
+        EXPECT_FALSE(m_state->ui.shortcutError.empty());
+        EXPECT_EQ(Config::Read().key_overlay, VK_TAB);
+    }
+    EXPECT_NE(m_state->ui.shortcutError.find("Session view"), std::string::npos);
+    m_state->ui.lastKeyboardKeyPressed = VK_ESCAPE;
+    ASSERT_TRUE(capture.Update(m_state));
+    EXPECT_FALSE(capture.IsCapturing());
+    EXPECT_TRUE(m_state->ui.shortcutError.empty());
+}
+
+TEST_F(InputManagerActionTest, GlobalCaptureRejectsTypingAndDoesNotReplaceTheGameKey) {
+    const auto config = Config::Read();
+    InputCaptureService capture;
+    capture.BeginCapture(m_state, BindCaptureTarget::KeyGlobalMenu);
+    m_state->ui.lastKeyboardKeyPressed = 'J';
+    ASSERT_TRUE(capture.Update(m_state));
+    EXPECT_TRUE(capture.IsCapturing());
+    EXPECT_FALSE(m_state->ui.shortcutError.empty());
+    EXPECT_EQ(Config::Read().key_menu_global, config.key_menu_global);
+    EXPECT_EQ(Config::Read().key_menu, config.key_menu);
+    capture.FinishCapture(m_state);
+}
 
 TEST_F(InputManagerActionTest, SessionPanelTogglesWithoutOverlayActivation) {
     m_state->SetOverlayVisible(false);
@@ -389,7 +469,7 @@ TEST_F(InputManagerActionTest, F6TemporarilyOverridesFollowedGraphPlaylist) {
     EXPECT_TRUE(changed.auto_switch_mmr_category);
 }
 
-TEST_F(InputManagerActionTest, F6CyclesRosterAndManualGraphWhenFollowIsOff) {
+TEST_F(InputManagerActionTest, F6CyclesOnlyRosterWhenGraphFollowIsOff) {
     Config::Update([](ConfigData& config) {
         config.mmr_category = "best";
         config.auto_switch_mmr_category = true;
@@ -399,18 +479,16 @@ TEST_F(InputManagerActionTest, F6CyclesRosterAndManualGraphWhenFollowIsOff) {
                    false);
     m_state->SetOverlayVisible(false);
     m_state->ui.showSessionView = false;
+    m_state->ui.graphOffset = 5;
 
     Dispatch(InputManager::HotKeyCycle);
 
-    EXPECT_EQ(
-        m_state->ui.rosterMmrCategory,
-        MmrCategory::OneVOne);
-    EXPECT_EQ(
-        m_state->ui.graphMmrCategory,
-        MmrCategory::ThreeVThree);
+    EXPECT_EQ(m_state->ui.rosterMmrCategory, MmrCategory::OneVOne);
+    EXPECT_EQ(m_state->ui.graphMmrCategory, MmrCategory::TwoVTwo);
+    EXPECT_EQ(m_state->ui.graphOffset, 5);
     const ConfigData changed = Config::Read();
     EXPECT_EQ(changed.mmr_category, "1v1");
-    EXPECT_EQ(changed.graph_mmr_category, "3v3");
+    EXPECT_EQ(changed.graph_mmr_category, "2v2");
     EXPECT_FALSE(changed.graph_follow_current_playlist);
     EXPECT_TRUE(changed.auto_switch_mmr_category);
 }
@@ -429,9 +507,8 @@ TEST_F(InputManagerActionTest, F6PreservesHiddenExtraPlaylistRules) {
     EXPECT_EQ(
         m_state->ui.rosterMmrCategory,
         MmrCategory::Casual);
-    EXPECT_EQ(
-        m_state->ui.graphMmrCategory,
-        MmrCategory::Casual);
+    EXPECT_EQ(m_state->ui.graphMmrCategory, MmrCategory::ThreeVThree);
+    EXPECT_EQ(Config::Read().graph_mmr_category, "3v3");
 }
 
 class InputManagerShutdownTest : public ::testing::Test {

@@ -40,10 +40,13 @@ CONFIG_FIELD(int, key_cycle, VK_F6, Structure)
 CONFIG_FIELD(int, key_expand, VK_F7, Structure)
 CONFIG_FIELD(int, key_session, VK_F8, Structure)
 CONFIG_FIELD(int, key_menu, VK_F5, Stored)
+CONFIG_FIELD(int, key_menu_global, -1, Structure)
 CONFIG_FIELD(int, key_graph_pan_left, VK_LEFT, Stored)
 CONFIG_FIELD(int, key_graph_pan_right, VK_RIGHT, Stored)
 CONFIG_FIELD(int, key_lifetime_graph, VK_F9, Stored)
 
+CONFIG_FIELD(std::string, gamepad_device, "", ControlAndStructure)
+CONFIG_FIELD(std::string, gamepad_profiles, "", Stored)
 // SDL_CONTROLLER_BUTTON_BACK
 CONFIG_FIELD(int, gamepad_overlay, 4, Stored)
 CONFIG_FIELD(bool, gamepad_overlay_raw, false, Stored)

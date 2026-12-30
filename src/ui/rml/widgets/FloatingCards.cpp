@@ -156,7 +156,8 @@ std::string RmlUiController::RenderSessionView() {
         << (graph ? "{{mmr_graph.session_title}}" : "Session · {{mmr_graph.category_label}}")
         << "</div>" << (graph ? RenderGraphPanControls() : std::string{});
     if (config.key_expand > 0) out << "<span class='label'>" << Escape(GetKeyDisplayName(config.key_expand)) << " View</span>";
-    if (config.key_cycle > 0) out << "<span class='label'>" << Escape(GetKeyDisplayName(config.key_cycle)) << " Playlist</span>";
+    if (config.key_cycle > 0 && config.graph_follow_current_playlist)
+        out << "<span class='label'>" << Escape(GetKeyDisplayName(config.key_cycle)) << " Playlist</span>";
     out << "</div>";
     out << (graph ? RenderMmrGraph(false, false) : RenderSessionStats(true, true));
     out << "</div>";

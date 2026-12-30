@@ -3,6 +3,8 @@
 #include "core/config/Config.hpp"
 #include "core/state/LiveMatchStore.hpp"
 #include "ui/UiState.hpp"
+#include "ui/rml/services/ShortcutBindings.hpp"
+#include <nlohmann/json.hpp>
 #include "network/telemetry/TelemetryManager.hpp"
 #include "utils/ShutdownJoin.hpp"
 #define SDL_MAIN_HANDLED
@@ -13,7 +15,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
-#include <cstdio>
+#include <utility>
 #include <mutex>
 #include <stop_token>
 #include <string>
@@ -138,24 +140,18 @@ namespace {
         return MmrCategory::Best;
     }
 
-    MmrCategory NextGraphMmrCategory(MmrCategory current, bool showExtraPlaylists) {
-        MmrCategory next = NextMmrCategory(current, showExtraPlaylists);
-        return next == MmrCategory::Best ? MmrCategory::OneVOne : next;
-    }
-
     void CycleMmrCategory(UiState& state) {
         const auto config = Config::Read();
         const auto match = state.liveMatch->GetSnapshot();
         auto& ui = state.ui;
         ui.UpdateRankCategories(config, *match);
         const auto nextRoster = NextMmrCategory(ui.rosterMmrCategory, config.show_extra_playlists);
-        const auto nextGraph = NextGraphMmrCategory(ui.graphMmrCategory, config.show_extra_playlists);
         ui.SelectRosterCategory(nextRoster, match->activeMatchGeneration);
-        ui.SelectGraphCategory(nextGraph, match->activeMatchGeneration);
-        Config::Update([=](ConfigData& config) {
-            config.mmr_category = MmrCategoryToString(nextRoster);
-            if (!config.graph_follow_current_playlist) config.graph_mmr_category = MmrCategoryToString(nextGraph);
-        });
+        if (config.graph_follow_current_playlist) {
+            const auto next = NextMmrCategory(ui.graphMmrCategory, config.show_extra_playlists);
+            ui.SelectGraphCategory(next == MmrCategory::Best ? MmrCategory::OneVOne : next, match->activeMatchGeneration);
+        }
+        Config::Update([nextRoster](ConfigData& c) { c.mmr_category = MmrCategoryToString(nextRoster); });
     }
 
     void PanGraph(UiState& state, int direction) {
@@ -243,6 +239,69 @@ namespace {
     }
 } // namespace
 
+int InputBindings::SelectDevice(const std::vector<ControllerDevice>& devices, std::string_view preferred,
+                                const std::function<bool(int)>& open) {
+    for (bool mapped : {true, false}) {
+        for (int i = 0; i < static_cast<int>(devices.size()); ++i) {
+            const auto& device = devices[i];
+            if (device.mapped == mapped && (preferred.empty() || preferred == device.id) && open(i)) return i;
+        }
+    }
+    return -1;
+}
+
+void InputBindings::SwitchProfile(ConfigData& config, const ControllerDevice& device) {
+    using Json = nlohmann::json;
+    auto profiles = Json::parse(config.gamepad_profiles, nullptr, false);
+    if (!profiles.is_object()) profiles = Json::object();
+    const auto active = profiles.find("active");
+    const auto previous = active != profiles.end() && active->is_string() ? active->get<std::string>() : "legacy";
+    if (previous == device.id) return;
+
+    // The ordinary config fields are authoritative for the active device, including offline edits.
+    Json saved = Json::object();
+    for (const auto& bind : ShortcutBindings::Controller)
+        saved[bind.profileKey] = {config.*bind.button, config.*bind.raw, config.*bind.rawButton};
+    profiles[previous] = std::move(saved);
+    profiles["active"] = device.id;
+    const auto& layout = profiles.contains(device.id) ? profiles.at(device.id) : profiles["legacy"];
+    for (const auto& bind : ShortcutBindings::Controller) {
+        const auto values = layout.find(bind.profileKey);
+        if (values != layout.end() && values->is_array() && values->size() == 3 &&
+            (*values)[0].is_number_integer() && (*values)[1].is_boolean() && (*values)[2].is_number_integer()) {
+            config.*bind.button = (*values)[0].get<int>();
+            config.*bind.raw = (*values)[1].get<bool>();
+            config.*bind.rawButton = (*values)[2].get<int>();
+        } else {
+            config.*bind.button = -1;
+            config.*bind.raw = false;
+            config.*bind.rawButton = -1;
+        }
+        if (!device.mapped && !(config.*bind.raw)) {
+            // Back has an explicit legacy raw default. Mapped stick directions have no raw equivalent.
+            const bool back = bind.target == BindCaptureTarget::GamepadOverlay &&
+                              config.*bind.button == SDL_CONTROLLER_BUTTON_BACK && config.*bind.rawButton == 4;
+            config.*bind.raw = back;
+            config.*bind.button = -1;
+            if (!back) config.*bind.rawButton = -1;
+        }
+    }
+    config.gamepad_profiles = profiles.dump();
+}
+
+bool InputBindings::ApplyDevice(UiState& state, const ControllerDevice* device) {
+    auto& ui = state.ui;
+    const int instance = device ? device->instance : -1;
+    if (device && instance == ui.controllerInstance && ui.controllerIsGameController == device->mapped) return false;
+    ui.controllerInstance = instance;
+    ui.controllerDebugName = device ? device->name : "";
+    ui.controllerIsGameController = device && device->mapped;
+    ui.controllerConnected = device != nullptr;
+    state.status->lastControllerButtonPressed.store(-1);
+    state.status->lastRawControllerButtonPressed.store(-1);
+    return true;
+}
+
 struct InputManager::WorkerState {
     WorkerState(std::shared_ptr<UiStatus> status, WorkerHook beforeKeyboardLoop, WorkerHook beforeGamepadScan)
         : status(std::move(status)), beforeKeyboardLoop(std::move(beforeKeyboardLoop)),
@@ -259,15 +318,17 @@ struct InputManager::WorkerState {
     CallStatus gamepadCall;
     std::mutex bindingsMutex;
     BindingSnapshot bindings;
+    std::string preferredDevice;
+    std::atomic<bool> rescanDevices{false};
     std::condition_variable_any gamepadWake;
     std::mutex gamepadWakeMutex;
     struct ControllerStatus {
-        std::string name;
-        bool mapped = false;
-        bool connected = false;
+        std::vector<ControllerDevice> devices;
+        int selected = -1;
     };
     std::mutex controllerStatusMutex;
     ControllerStatus controllerStatus;
+    std::atomic<bool> controllerReady{false};
     std::atomic<bool> requestedOverlayVisible{false};
     std::atomic_flag overlayRefreshPending{};
 #if OMNISTATS_ENABLE_LOW_LEVEL_HOOK
@@ -294,12 +355,12 @@ struct InputManager::WorkerState {
         return !stop.stop_requested() && PostMessageW(window, msg, wParam, lParam);
     }
 
-    void PostControllerStatus(const char* name, bool mapped, bool connected) {
+    void PostControllerStatus(std::vector<ControllerDevice> devices, int selected) {
         if (!status || stop.stop_requested()) return;
-        {
-            std::lock_guard lock(controllerStatusMutex);
-            controllerStatus = {name ? name : "Unknown", mapped, connected};
-        }
+        std::lock_guard lock(controllerStatusMutex);
+        if (controllerStatus.devices == devices && controllerStatus.selected == selected) return;
+        controllerReady.store(false);
+        controllerStatus = {std::move(devices), selected};
         Post(ControllerStatusMessage);
     }
 
@@ -365,13 +426,19 @@ void InputManager::StartMessageWindow() {
     m_workers->stop = std::stop_source{};
     m_workers->requestedOverlayVisible.store(false);
     m_workers->overlayRefreshPending.clear();
+    m_workers->controllerStatus = {};
+    m_workers->controllerReady.store(false);
     m_overlayHolds = {};
     Config::SetRevisionNotificationWindow(m_window);
+    m_cachedConfigRevision = UINT64_MAX;
     PublishBindings();
 }
 
 InputManager::StopResult InputManager::Stop() {
-    if (g_instance == this) g_instance = nullptr;
+    if (g_instance == this) {
+        SetGlobalMenuKey(-1);
+        g_instance = nullptr;
+    }
     if (!m_window) return m_stopResult;
     const auto deadline = ShutdownJoin::Deadline();
     Config::SetRevisionNotificationWindow(nullptr);
@@ -389,8 +456,8 @@ InputManager::StopResult InputManager::Stop() {
 #endif
     if (m_state) {
         m_state->SetOverlayVisible(false);
-        m_state->ui.controllerIsGameController = false;
-        m_state->ui.controllerConnected = false;
+        m_state->ui.controllerDevices.clear();
+        InputBindings::ApplyDevice(*m_state, nullptr);
     }
 
     if (!keyboardStopped || !gamepadStopped) {
@@ -404,11 +471,27 @@ InputManager::StopResult InputManager::Stop() {
     return m_stopResult;
 }
 
+bool InputManager::SetGlobalMenuKey(int key) {
+    auto* owner = g_instance;
+    if (!owner) return false;
+    const HWND hwnd = owner->m_window;
+    const bool accepted = owner->m_globalMenu.Replace(key, [hwnd](int id, UINT modifiers, int vk) { return RegisterHotKey(hwnd, id, modifiers, vk); }, [hwnd](int id) { UnregisterHotKey(hwnd, id); });
+    if (accepted) {
+        owner->m_requestedGlobalKey = key;
+        if (owner->m_state) owner->m_state->ui.globalShortcutUnavailable = false;
+    }
+    return accepted;
+}
+
 void InputManager::PublishBindings() {
     const uint64_t revision = Config::Revision();
     if (m_cachedConfigRevision == revision) return;
 
     const ConfigData conf = Config::Read();
+    if (m_requestedGlobalKey != conf.key_menu_global && !SetGlobalMenuKey(conf.key_menu_global)) {
+        m_requestedGlobalKey = conf.key_menu_global;
+        if (m_state) m_state->ui.globalShortcutUnavailable = true;
+    }
     BindingSnapshot snapshot;
     snapshot[Action::Overlay] = {conf.key_overlay, conf.gamepad_overlay, conf.gamepad_overlay_raw, conf.gamepad_overlay_raw_button};
     snapshot[Action::Cycle] = {conf.key_cycle, conf.gamepad_cycle, conf.gamepad_cycle_raw, conf.gamepad_cycle_raw_button};
@@ -422,6 +505,10 @@ void InputManager::PublishBindings() {
 
     std::lock_guard lock(m_workers->bindingsMutex);
     m_workers->bindings = snapshot;
+    if (m_workers->preferredDevice != conf.gamepad_device) {
+        m_workers->preferredDevice = conf.gamepad_device;
+        m_workers->rescanDevices.store(true);
+    }
     m_cachedConfigRevision = revision;
 }
 
@@ -438,6 +525,11 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
     auto& worker = *owner->m_workers;
     const auto& uiState = owner->m_state;
     switch (msg) {
+    case WM_HOTKEY:
+        if (uiState && !worker.status->inputCaptureActive.load() &&
+            static_cast<int>(wParam) == owner->m_globalMenu.id && HIWORD(lParam) == owner->m_globalMenu.key)
+            ToggleSettingsMenu(*uiState);
+        return 0;
     case Config::RevisionChangedMessage:
         owner->PublishBindings();
         return 0;
@@ -467,15 +559,21 @@ LRESULT CALLBACK InputManager::WindowProc(HWND window, UINT msg, WPARAM wParam, 
             auto& ui = uiState->ui;
             std::lock_guard lock(worker.controllerStatusMutex);
             const auto& status = worker.controllerStatus;
-            ui.controllerDebugName = status.name;
-            ui.controllerIsGameController = status.mapped;
-            ui.controllerConnected = status.connected;
+            ui.controllerDevices = status.devices;
+            ++ui.controllerRevision;
+            const auto* device = status.selected >= 0 ? &status.devices[status.selected] : nullptr;
+            if (InputBindings::ApplyDevice(*uiState, device) && device) {
+                Config::Update([device](ConfigData& c) { InputBindings::SwitchProfile(c, *device); }, false);
+                owner->PublishBindings();
+            }
+            worker.controllerReady.store(true);
         }
         return 0;
     case HotKeyMessage:
         if (uiState && !worker.status->inputCaptureActive.load(std::memory_order_relaxed)) {
             auto& state = *uiState;
             const auto scope = static_cast<HotKeyScope>(lParam);
+            if (scope == HotKeyScope::Game && !IsRocketLeagueForeground()) return 0;
             if (scope == HotKeyScope::Overlay && !state.ui.showOverlay) return 0;
             if (scope == HotKeyScope::Graph && !state.ui.showGraphView) return 0;
             PerformHotKeyAction(state, static_cast<int>(wParam), owner->m_graphDefaultLifetime, owner->m_telemetry.get());
@@ -500,6 +598,12 @@ bool InputManager::HandleWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     if (msg != WM_KEYDOWN || (!state.ui.showMenu && !state.ui.dashboardLayoutEditMode)) return false;
+    if (wParam >= VK_F1 && wParam <= VK_F24 && !(GetKeyState(VK_CONTROL) & 0x8000) &&
+        !(GetKeyState(VK_SHIFT) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000) &&
+        static_cast<int>(wParam) == owner->m_workers->ReadBindings()[Action::Menu].key) {
+        if (!(lParam & (1L << 30))) ToggleSettingsMenu(state);
+        return true;
+    }
     if (wParam == VK_ESCAPE) {
         HandleEscape(state);
         return true;
@@ -544,107 +648,58 @@ void InputManager::KeyboardThreadLoop(std::shared_ptr<WorkerState> workers) {
     call.Run("UnhookWindowsHookEx", [&w] { w.Unhook(); });
     WorkerState::hookState = nullptr;
 #else
-    int registeredMenuKey = -1;
-    int registeredCycleKey = -1;
-    int registeredExpandKey = -1;
-    int registeredSessionKey = -1;
-    int registeredPanLeftKey = -1;
-    int registeredPanRightKey = -1;
-    int registeredLifetimeKey = -1;
+    std::array<InputBindings::KeyEdge, static_cast<size_t>(Action::Count)> edges{};
     bool overlayHeld = false;
-    auto unregisterRegisteredHotkeys = [&]() {
-        call.Run("UnregisterHotKey", [&] {
-            UnregisterHotKey(nullptr, HotKeyMenu);
-            UnregisterHotKey(nullptr, HotKeyCycle);
-            UnregisterHotKey(nullptr, HotKeyExpand);
-            UnregisterHotKey(nullptr, HotKeySession);
-            UnregisterHotKey(nullptr, HotKeyPanLeft);
-            UnregisterHotKey(nullptr, HotKeyPanRight);
-            UnregisterHotKey(nullptr, HotKeyLifetimeGraph);
-        });
-        registeredMenuKey = -1;
-        registeredCycleKey = -1;
-        registeredExpandKey = -1;
-        registeredSessionKey = -1;
-        registeredPanLeftKey = -1;
-        registeredPanRightKey = -1;
-        registeredLifetimeKey = -1;
-    };
-
-    auto registerHotKeyIfNeeded = [&](int id, int key, int& registeredKey) {
-        if (stop.stop_requested() || registeredKey == key) {
-            return;
-        }
-
-        if (registeredKey != -1) {
-            call.Run("UnregisterHotKey", UnregisterHotKey, nullptr, id);
-            registeredKey = -1;
-        }
-
-        if (key <= 0) {
-            return;
-        }
-
-        // RegisterHotKey suppresses held-key repeats at the OS message source.
-        if (call.Run("RegisterHotKey", RegisterHotKey, nullptr, id, MOD_NOREPEAT, static_cast<UINT>(key))) {
-            registeredKey = key;
-        } else {
-            char message[128];
-            std::snprintf(message, sizeof(message), "[Input] Failed to register hotkey %d for key %d. Error: %lu\n",
-                          id, key, GetLastError());
-            call.Run("OutputDebugString", OutputDebugStringA, message);
-        }
+    const auto down = [&](int key) {
+        return key > 0 && key < 256 && (call.Run("GetAsyncKeyState", GetAsyncKeyState, key) & 0x8000) != 0;
     };
 
     while (!stop.stop_requested()) {
-        const auto bindings = call.Run("bindings snapshot", [&] { return w.ReadBindings(); });
-        const bool inputCaptureActive = w.status && w.status->inputCaptureActive.load(std::memory_order_relaxed);
-        const bool inGame = !inputCaptureActive && call.Run("foreground window query", IsRocketLeagueForeground);
-        const bool graph = inGame && w.status && (w.status->inputView.load(std::memory_order_relaxed) & UiStatus::GraphView);
-        const auto key = [&](Action action) { return inGame ? bindings[action].key : -1; };
-        registerHotKeyIfNeeded(HotKeyMenu, inputCaptureActive ? -1 : bindings[Action::Menu].key, registeredMenuKey);
-        registerHotKeyIfNeeded(HotKeyCycle, key(Action::Cycle), registeredCycleKey);
-        registerHotKeyIfNeeded(HotKeyExpand, key(Action::Expand), registeredExpandKey);
-        registerHotKeyIfNeeded(HotKeySession, key(Action::Session), registeredSessionKey);
-        registerHotKeyIfNeeded(HotKeyLifetimeGraph, key(Action::Lifetime), registeredLifetimeKey);
-        registerHotKeyIfNeeded(HotKeyPanLeft, graph ? key(Action::PanLeft) : -1, registeredPanLeftKey);
-        registerHotKeyIfNeeded(HotKeyPanRight, graph ? key(Action::PanRight) : -1, registeredPanRightKey);
         while (!stop.stop_requested() &&
                call.Run("PeekMessage", PeekMessage, &msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
                 w.stop.request_stop();
                 break;
             }
-            if (msg.message == WM_HOTKEY) {
-                if (w.status && !w.status->inputCaptureActive.load(std::memory_order_relaxed) &&
-                    (msg.wParam == HotKeyMenu || IsRocketLeagueForeground())) {
-                    call.Run("post hotkey", [&] { PostHotKey(w, static_cast<int>(msg.wParam)); });
-                }
-            } else {
-                TranslateMessage(&msg);
-                call.Run("DispatchMessage", DispatchMessage, &msg);
-            }
+            TranslateMessage(&msg);
+            call.Run("DispatchMessage", DispatchMessage, &msg);
         }
+        if (stop.stop_requested()) break;
 
-        if (stop.stop_requested()) {
-            break;
+        // RegisterHotKey consumes input system-wide, even during the gap between focus polls.
+        const bool inGame = w.status && !w.status->inputCaptureActive.load(std::memory_order_relaxed) &&
+                            call.Run("foreground window query", IsRocketLeagueForeground);
+        bool held = false;
+        if (inGame) {
+            const auto bindings = w.ReadBindings();
+            const bool alt = down(VK_MENU);
+            const bool ctrl = down(VK_CONTROL);
+            const bool shift = down(VK_SHIFT);
+            const bool win = down(VK_LWIN) || down(VK_RWIN);
+            const bool graph = (w.status->inputView.load(std::memory_order_relaxed) & UiStatus::GraphView) != 0;
+            held = !alt && down(bindings[Action::Overlay].key);
+            auto dispatch = [&](Action action, HotKeyId id, bool enabled = true) {
+                const int key = bindings[action].key;
+                const bool plain = !win && (!alt || ShortcutBindings::IsAlt(key)) &&
+                                   (!ctrl || key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL) &&
+                                   (!shift || key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT);
+                if (edges[static_cast<size_t>(action)].Pressed(key, down(key), enabled && plain))
+                    PostHotKey(w, id, HotKeyScope::Game);
+            };
+            dispatch(Action::Menu, HotKeyMenu);
+            dispatch(Action::Cycle, HotKeyCycle);
+            dispatch(Action::Expand, HotKeyExpand);
+            dispatch(Action::Session, HotKeySession);
+            dispatch(Action::Lifetime, HotKeyLifetimeGraph);
+            dispatch(Action::PanLeft, HotKeyPanLeft, graph);
+            dispatch(Action::PanRight, HotKeyPanRight, graph);
+        } else {
+            edges = {};
         }
-
-        if (w.status) {
-            const int keyOverlay = key(Action::Overlay);
-            const bool keyboardHeld = keyOverlay > 0 && keyOverlay < 256 && !stop.stop_requested() &&
-                                      (call.Run("GetAsyncKeyState", GetAsyncKeyState, VK_MENU) & 0x8000) == 0 &&
-                                      (call.Run("GetAsyncKeyState", GetAsyncKeyState, keyOverlay) & 0x8000) != 0;
-            call.Run("post overlay hold", [&] { w.PostOverlayHeld(OverlayHoldSource::Keyboard, keyboardHeld, overlayHeld); });
-        }
-
-        // The overlay key is polled, so this wait bounds how late a press or release is seen.
-        if (!stop.stop_requested()) {
+        w.PostOverlayHeld(OverlayHoldSource::Keyboard, held, overlayHeld);
+        if (!stop.stop_requested())
             call.Run("MsgWaitForMultipleObjectsEx", MsgWaitForMultipleObjectsEx, 0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        }
     }
-
-    unregisterRegisteredHotkeys();
 #endif
     w.keyboardThreadId.store(0);
 }
@@ -660,11 +715,15 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
         const DWORD vk = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam)->vkCode;
         const bool keyDown = wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN;
         const bool capturing = w->status->inputCaptureActive.load(std::memory_order_relaxed);
-        if (keyDown && capturing) w->Post(CaptureKeyMessage, vk);
+        if (keyDown && capturing) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+            if (pid == GetCurrentProcessId()) w->Post(CaptureKeyMessage, vk);
+        }
 
         const auto bindings = w->ReadBindings();
         const auto key = [&](Action action) { return static_cast<DWORD>(bindings[action].key); };
-        const auto dispatch = [&](int id) { PostHotKey(*w, id); };
+        const auto dispatch = [&](int id) { PostHotKey(*w, id, HotKeyScope::Game); };
         const auto keyOverlay = key(Action::Overlay);
         if (static_cast<DWORD>(w->hookOverlayKey) != keyOverlay) {
             w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
@@ -684,19 +743,23 @@ LRESULT CALLBACK InputManager::LowLevelKeyboardProc(int nCode, WPARAM wParam, LP
             if (vk == keyOverlay && !keyDown) w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
             return;
         }
-        if (vk == key(Action::Menu)) {
-            if (keyDown && !w->menuKeyDown) dispatch(HotKeyMenu);
-            w->menuKeyDown = keyDown;
-            return;
-        }
-        if (!IsRocketLeagueForeground()) {
-            w->sessionKeyDown = false;
+        if (!IsRocketLeagueForeground() || (keyDown && ShortcutBindings::IsAlt(vk))) {
+            w->sessionKeyDown = w->menuKeyDown = false;
             if (w->hookOverlayHeld) w->PostOverlayHeld(OverlayHoldSource::Keyboard, false, w->hookOverlayHeld);
             return;
         }
         if (vk == keyOverlay) {
-            const bool isAltDown = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            const bool isAltDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
             w->PostOverlayHeld(OverlayHoldSource::Keyboard, keyDown && !isAltDown, w->hookOverlayHeld);
+            return;
+        }
+        if (keyDown && ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_SHIFT) |
+                         GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) &
+                        0x8000))
+            return;
+        if (vk == key(Action::Menu)) {
+            if (keyDown && !w->menuKeyDown) dispatch(HotKeyMenu);
+            w->menuKeyDown = keyDown;
             return;
         }
         if (wParam == WM_KEYDOWN) {
@@ -725,7 +788,8 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
 
     bool prevControllerStates[MAX_TRACKED_BUTTONS] = {false};
     bool prevRawControllerStates[256] = {false};
-    bool prevFallbackStates[256] = {false};
+    int instance = -1;
+    bool firstSample = true;
     bool overlayHeld = false;
     int lastReportedMapped = -1;
     int lastReportedRaw = -1;
@@ -733,60 +797,82 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
     auto resetPreviousStates = [&]() {
         std::fill_n(prevControllerStates, MAX_TRACKED_BUTTONS, false);
         std::fill_n(prevRawControllerStates, 256, false);
-        std::fill_n(prevFallbackStates, 256, false);
+        w.PostOverlayHeld(OverlayHoldSource::Gamepad, false, overlayHeld);
         lastReportedMapped = lastReportedRaw = -1;
     };
 
-    auto updateDebugInfo = [&](const char* name, bool mapped, bool connected) {
-        w.PostControllerStatus(name, mapped, connected);
+    auto closeDevice = [&] {
+        if (controller) call.Run("SDL_GameControllerClose", SDL_GameControllerClose, controller);
+        if (fallbackJoystick) call.Run("SDL_JoystickClose", SDL_JoystickClose, fallbackJoystick);
+        controller = nullptr;
+        fallbackJoystick = nullptr;
+        instance = -1;
+        firstSample = true;
+        resetPreviousStates();
     };
 
     while (!stop.stop_requested()) {
         const auto now = std::chrono::steady_clock::now();
 
-        if (controller == nullptr && fallbackJoystick == nullptr && now - lastScan >= std::chrono::seconds(2)) {
+        if (w.rescanDevices.exchange(false) || now - lastScan >= std::chrono::seconds(2)) {
             lastScan = now;
             if (w.beforeGamepadScan) call.Run("simulated joystick scan", [&] { w.beforeGamepadScan(w, stop); });
             if (stop.stop_requested()) break;
+            std::string preferred;
+            {
+                std::lock_guard lock(w.bindingsMutex);
+                preferred = w.preferredDevice;
+            }
+            call.Run("SDL_JoystickUpdate", SDL_JoystickUpdate);
+            if (stop.stop_requested()) break;
             // Device indices stay valid only while the joystick list is locked.
             call.Run("SDL_LockJoysticks", SDL_LockJoysticks);
-            const int deviceCount = stop.stop_requested() ? 0 : call.Run("SDL_NumJoysticks", SDL_NumJoysticks);
-
-            for (int i = 0; i < deviceCount && !stop.stop_requested(); ++i) {
-                if (call.Run("SDL_IsGameController", SDL_IsGameController, i) == SDL_TRUE && !stop.stop_requested()) {
-                    controller = call.Run("SDL_GameControllerOpen", SDL_GameControllerOpen, i);
-                    if (controller) break;
-                }
+            const int count = stop.stop_requested() ? 0 : call.Run("SDL_NumJoysticks", SDL_NumJoysticks);
+            std::vector<ControllerDevice> devices;
+            for (int i = 0; i < count && !stop.stop_requested(); ++i) {
+                const bool mapped = call.Run("SDL_IsGameController", SDL_IsGameController, i) == SDL_TRUE;
+                const char* name = call.Run("SDL_JoystickNameForIndex", SDL_JoystickNameForIndex, i);
+                char guid[33]{};
+                SDL_JoystickGetGUIDString(call.Run("SDL_JoystickGetDeviceGUID", SDL_JoystickGetDeviceGUID, i), guid, sizeof(guid));
+                const auto id = std::string(mapped ? "pad:" : "raw:") + guid;
+                int slot = 1;
+                for (const auto& other : devices)
+                    if (other.id.starts_with(id)) ++slot;
+                const auto suffix = slot > 1 ? " #" + std::to_string(slot) : std::string{};
+                devices.push_back({id + suffix, (name ? name : "Controller") + suffix,
+                                   call.Run("SDL_JoystickGetDeviceInstanceID", SDL_JoystickGetDeviceInstanceID, i), mapped});
             }
-
-            if (!controller) {
-                for (int i = 0; i < deviceCount && !stop.stop_requested(); ++i) {
-                    fallbackJoystick = call.Run("SDL_JoystickOpen", SDL_JoystickOpen, i);
-                    if (fallbackJoystick) break;
-                }
-            }
+            const int selected = InputBindings::SelectDevice(devices, preferred, [&](int index) {
+                if (stop.stop_requested() || devices[index].instance < 0) return false;
+                const auto& device = devices[index];
+                if (device.instance == instance && device.mapped == (controller != nullptr)) return true;
+                SDL_GameController* nextPad = nullptr;
+                SDL_Joystick* nextJoystick = nullptr;
+                if (device.mapped)
+                    nextPad = call.Run("SDL_GameControllerOpen", SDL_GameControllerOpen, index);
+                else
+                    nextJoystick = call.Run("SDL_JoystickOpen", SDL_JoystickOpen, index);
+                if (!nextPad && !nextJoystick) return false;
+                closeDevice();
+                controller = nextPad;
+                fallbackJoystick = nextJoystick;
+                instance = device.instance;
+                return true;
+            });
             call.Run("SDL_UnlockJoysticks", SDL_UnlockJoysticks);
-            if (!stop.stop_requested()) {
-                if (controller) {
-                    const char* name = call.Run("SDL_GameControllerName", SDL_GameControllerName, controller);
-                    call.Run("controller debug info", updateDebugInfo, name, true, true);
-                } else if (fallbackJoystick) {
-                    const char* name = call.Run("SDL_JoystickName", SDL_JoystickName, fallbackJoystick);
-                    call.Run("joystick debug info", updateDebugInfo, name, false, true);
-                }
-            }
+            if (stop.stop_requested()) break;
+            if (selected < 0 && instance >= 0) closeDevice();
+            w.PostControllerStatus(std::move(devices), selected);
         }
 
         if (stop.stop_requested()) break;
-        if (w.status) {
+        if (w.status && w.controllerReady.load()) {
             const auto& status = *w.status;
             const auto bindings = call.Run("bindings snapshot", [&] { return w.ReadBindings(); });
             const bool inputCaptureActive = status.inputCaptureActive.load(std::memory_order_relaxed);
             auto reportButtons = [&](int mapped, int raw) {
-                const bool reportMapped = mapped >= 0 && (mapped != lastReportedMapped ||
-                                                          (inputCaptureActive && mapped != status.lastControllerButtonPressed.load()));
-                const bool reportRaw = raw >= 0 && (raw != lastReportedRaw ||
-                                                    (inputCaptureActive && raw != status.lastRawControllerButtonPressed.load()));
+                const bool reportMapped = mapped >= 0 && (inputCaptureActive || mapped != lastReportedMapped);
+                const bool reportRaw = raw >= 0 && (inputCaptureActive || raw != lastReportedRaw);
                 if ((reportMapped || reportRaw) &&
                     w.Post(ControllerButtonsMessage, MAKEWPARAM(reportMapped ? mapped + 1 : 0, inputCaptureActive),
                            reportRaw ? raw + 1 : 0)) {
@@ -823,11 +909,9 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
 
             if (controller != nullptr) {
                 if (!call.Run("SDL_GameControllerGetAttached", SDL_GameControllerGetAttached, controller)) {
-                    call.Run("SDL_GameControllerClose", SDL_GameControllerClose, controller);
-                    controller = nullptr;
-                    resetPreviousStates();
+                    closeDevice();
+                    w.PostControllerStatus({}, -1);
                     lastScan = now - std::chrono::seconds(2);
-                    if (!stop.stop_requested()) call.Run("controller debug info", updateDebugInfo, "", false, false);
                 } else {
                     if (stop.stop_requested()) break;
                     call.Run("SDL_GameControllerUpdate", SDL_GameControllerUpdate);
@@ -841,7 +925,7 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX && b < MAX_TRACKED_BUTTONS && !stop.stop_requested(); ++b) {
                         currentStates[b] = call.Run("SDL_GameControllerGetButton", SDL_GameControllerGetButton,
                                                     controller, static_cast<SDL_GameControllerButton>(b)) != 0;
-                        if (currentStates[b]) lastMapped = b;
+                        if (currentStates[b] && !prevControllerStates[b]) lastMapped = b;
                     }
 
                     const auto axis = [&](SDL_GameControllerAxis a) {
@@ -863,7 +947,7 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     currentStates[GAMEPAD_STICK_RS_RIGHT] = rx > STICK_DEADZONE;
 
                     for (int i = GAMEPAD_STICK_LS_UP; i <= GAMEPAD_STICK_RS_RIGHT; ++i) {
-                        if (currentStates[i]) lastMapped = i;
+                        if (currentStates[i] && !prevControllerStates[i]) lastMapped = i;
                     }
 
                     SDL_Joystick* rawJoystick = call.Run("SDL_GameControllerGetJoystick", SDL_GameControllerGetJoystick, controller);
@@ -873,24 +957,25 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     for (int b = 0; b < rawButtonCount && b < 256 && !stop.stop_requested(); ++b) {
                         if (call.Run("SDL_JoystickGetButton", SDL_JoystickGetButton, rawJoystick, b)) {
                             currentRawControllerStates[b] = true;
-                            lastRaw = b;
+                            if (!prevRawControllerStates[b]) lastRaw = b;
                         }
                     }
 
                     if (stop.stop_requested()) break;
-                    reportButtons(lastMapped, lastRaw);
-                    call.Run("gamepad action", dispatchButtons, currentStates, prevControllerStates,
-                             MAX_TRACKED_BUTTONS, currentRawControllerStates, prevRawControllerStates);
+                    if (!firstSample) {
+                        reportButtons(lastMapped, lastRaw);
+                        call.Run("gamepad action", dispatchButtons, currentStates, prevControllerStates,
+                                 MAX_TRACKED_BUTTONS, currentRawControllerStates, prevRawControllerStates);
+                    }
+                    firstSample = false;
                     std::copy_n(currentStates, MAX_TRACKED_BUTTONS, prevControllerStates);
                     std::copy_n(currentRawControllerStates, 256, prevRawControllerStates);
                 }
             } else if (fallbackJoystick != nullptr) {
                 if (!call.Run("SDL_JoystickGetAttached", SDL_JoystickGetAttached, fallbackJoystick)) {
-                    call.Run("SDL_JoystickClose", SDL_JoystickClose, fallbackJoystick);
-                    fallbackJoystick = nullptr;
-                    resetPreviousStates();
+                    closeDevice();
+                    w.PostControllerStatus({}, -1);
                     lastScan = now - std::chrono::seconds(2);
-                    if (!stop.stop_requested()) call.Run("joystick debug info", updateDebugInfo, "", false, false);
                 } else {
                     if (stop.stop_requested()) break;
                     call.Run("SDL_JoystickUpdate", SDL_JoystickUpdate);
@@ -901,14 +986,16 @@ void InputManager::GamepadThreadLoop(std::shared_ptr<WorkerState> workers) {
                     int lastRaw = -1;
                     for (int b = 0; b < numButtons && b < 256 && !stop.stop_requested(); ++b) {
                         currentStates[b] = call.Run("SDL_JoystickGetButton", SDL_JoystickGetButton, fallbackJoystick, b) != 0;
-                        if (currentStates[b]) lastRaw = b;
+                        if (currentStates[b] && !prevRawControllerStates[b]) lastRaw = b;
                     }
 
                     if (stop.stop_requested()) break;
-                    reportButtons(lastRaw, lastRaw);
-                    call.Run("gamepad action", dispatchButtons, currentStates, prevFallbackStates,
-                             256, currentStates, prevFallbackStates);
-                    std::copy_n(currentStates, 256, prevFallbackStates);
+                    if (!firstSample) {
+                        reportButtons(-1, lastRaw);
+                        call.Run("gamepad action", dispatchButtons, nullptr, nullptr, 0, currentStates, prevRawControllerStates);
+                    }
+                    firstSample = false;
+                    std::copy_n(currentStates, 256, prevRawControllerStates);
                 }
             }
         }

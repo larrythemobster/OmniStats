@@ -19,6 +19,14 @@ struct StartupNotice {
     bool error = false;
 };
 
+struct ControllerDevice {
+    std::string id;
+    std::string name;
+    int instance = -1;
+    bool mapped = false;
+    bool operator==(const ControllerDevice&) const = default;
+};
+
 struct UiPresentation {
     std::vector<StartupNotice> startupNotices;
     // set by the app, so UI tests never depend on the current release notes
@@ -39,6 +47,11 @@ struct UiPresentation {
     MmrCategory rankProgressMmrCategory = MmrCategory::TwoVTwo;
 
     int lastKeyboardKeyPressed = -1;
+    std::string shortcutError;
+    bool globalShortcutUnavailable = false;
+    std::vector<ControllerDevice> controllerDevices;
+    uint64_t controllerRevision = 0;
+    int controllerInstance = -1;
     bool controllerIsGameController = false;
     bool controllerConnected = false;
     std::string controllerDebugName;

@@ -349,6 +349,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (action == "edit-card") m_showCardDetails = true;
         const bool fromSearch = !m_settingsSearch.empty();
         const char* destination = nullptr;
+        std::string shortcutSelector;
         const auto card = Attribute(target, "data-card");
         if (fromSearch) {
             if (m_settingsPage == SettingsPage::Statistics) {
@@ -359,9 +360,16 @@ void RmlUiController::HandleClick(Rml::Element* target) {
             const auto matches = [&](std::initializer_list<std::string_view> words) {
                 return std::any_of(words.begin(), words.end(), [&](auto word) { return query.find(word) != std::string::npos; });
             };
-            if (m_settingsPage == SettingsPage::Controls && matches({"controller", "gamepad"})) {
-                m_openSettingsGroups.insert("controller");
-                destination = "#controller-bindings";
+            if (m_settingsPage == SettingsPage::Controls) {
+                const auto shortcut = static_cast<BindCaptureTarget>(target->GetAttribute<int>("data-shortcut", 0));
+                if (shortcut >= BindCaptureTarget::GamepadOverlay || matches({"controller", "gamepad"})) {
+                    m_openSettingsGroups.insert("controller");
+                    destination = "#controller-bindings";
+                }
+                if (shortcut != BindCaptureTarget::None) {
+                    shortcutSelector = "[data-action='capture-bind'][data-bind='" + std::to_string(static_cast<int>(shortcut)) + "']";
+                    destination = shortcutSelector.c_str();
+                }
             }
             if (m_settingsPage == SettingsPage::More) {
                 if (matches({"update"}))
@@ -424,6 +432,10 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                     }
                 } else if (auto* match = destination ? body->QuerySelector(destination) : nullptr) {
                     auto* row = match->Closest(".setting-row");
+                    if (!shortcutSelector.empty()) {
+                        (row ? row : match)->SetClass("matched-card", true);
+                        match->Focus();
+                    }
                     (row ? row : match)->ScrollIntoView(true);
                 }
             }

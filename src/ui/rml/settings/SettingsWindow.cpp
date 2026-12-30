@@ -24,6 +24,7 @@
 #include "ui/streaming/StreamingUrls.hpp"
 #include "ui/rml/presenters/ReleaseBanners.hpp"
 #include "ui/rml/settings/SettingsNavigationMotion.hpp"
+#include "ui/rml/services/ShortcutBindings.hpp"
 #include "ui/rml/settings/SettingsPages.hpp"
 #include "network/api/AccountClient.hpp"
 
@@ -36,7 +37,7 @@ namespace {
             return current->GetAttribute<int>("data-page", -1) == desired->GetAttribute<int>("data-page", -1);
         if (desired->GetTagName() == "button" && (current->IsClassSet("search-result") || desired->IsClassSet("search-result"))) {
             if (current->IsClassSet("search-result") != desired->IsClassSet("search-result")) return false;
-            for (const char* key : {"data-page", "data-group", "data-card"})
+            for (const char* key : {"data-page", "data-group", "data-card", "data-shortcut"})
                 if (current->GetAttribute<Rml::String>(key, "") != desired->GetAttribute<Rml::String>(key, "")) return false;
         }
         for (const char* key : {"id", "data-setting", "data-action", "data-preview-key"}) {
@@ -318,11 +319,14 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     for (std::string word; query >> word;)
         terms.push_back(std::move(word));
     const bool searching = !terms.empty();
+    const auto shortcut = searching ? ShortcutBindings::Find(m_config, searchText) : BindCaptureTarget::None;
     const auto activeClass = !fullMotion || searching ? "active" : "active has-ink";
     const auto ink = !fullMotion || searching ? "" : "<span class='settings-rail-ink'></span>";
     const auto pageButton = [&](const NavEntry& entry, bool selected) {
         out << "<button class='" << (searching ? "search-result " : "") << (selected ? activeClass : "") << "' data-action='settings-page' data-page='" << static_cast<int>(entry.page) << "'";
         if (searching && entry.page == SettingsPage::Statistics) out << " data-group='" << static_cast<int>(entry.tab) << "'";
+        if (searching && entry.page == SettingsPage::Controls)
+            out << " data-shortcut='" << static_cast<int>(shortcut) << "'";
         const bool fonts = searching && searchText.find("font") != std::string::npos;
         out << ">" << (fonts && entry.page == SettingsPage::Streaming ? "OBS font" : fonts && entry.page == SettingsPage::Appearance ? "App fonts"
                                                                                                                                      : Escape(SettingsPageName(entry.page)))
@@ -342,8 +346,8 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
             if (card && entry.page == SettingsPage::Cards) continue;
             if (entry.page == previous) continue;
             auto haystack = ToLower(std::string(SettingsPageName(entry.page)) + " " + entry.keywords);
-            if (entry.page == SettingsPage::Controls) haystack += " " + ToLower(GetKeyDisplayName(m_config.key_menu));
-            if (!std::all_of(terms.begin(), terms.end(), [&](const auto& word) { return haystack.find(word) != std::string::npos; })) continue;
+            if (!(entry.page == SettingsPage::Controls && shortcut != BindCaptureTarget::None) &&
+                !std::all_of(terms.begin(), terms.end(), [&](const auto& word) { return haystack.find(word) != std::string::npos; })) continue;
             previous = entry.page;
             pageButton(entry, results++ == m_searchSelection);
         }
