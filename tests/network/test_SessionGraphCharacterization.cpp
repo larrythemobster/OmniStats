@@ -159,13 +159,13 @@ TEST_F(SessionGraphCharacterization, HiddenVoidedPointBreaksOtherwiseContiguousD
     ranks.Reply("after", 1221, 52);
 
     const auto raw = ReadRawGraph(*state);
-    EXPECT_EQ(raw.samples, (std::vector<float>{1210.0f, 1201.0f, 1221.0f}));
+    EXPECT_EQ(raw.samples, (std::vector<float>{1210.0f, 1210.0f, 1221.0f}));
     EXPECT_EQ(raw.opening, 1200);
     ASSERT_EQ(raw.matches.size(), 3u);
     const auto& before = raw.matches[0];
     const auto& after = raw.matches[2];
     EXPECT_EQ(before.guid, "before");
-    EXPECT_EQ(raw.matches[1], (RawPoint{"hidden", 1201, 1, false, true, true, {}, {}}));
+    EXPECT_EQ(raw.matches[1], (RawPoint{"hidden", 1210, 1, false, true, true, {}, {}}));
     EXPECT_EQ(after.guid, "after");
     ASSERT_TRUE(before.segment);
     EXPECT_EQ(after.segment, before.segment);
@@ -176,12 +176,12 @@ TEST_F(SessionGraphCharacterization, HiddenVoidedPointBreaksOtherwiseContiguousD
     EXPECT_TRUE(HasGraphTooltip(graph, "Session start \xC2\xB7 1200 MMR"));
     EXPECT_TRUE(HasGraphTooltip(graph, "Game 1 \xC2\xB7 1210 MMR (+10)"));
     EXPECT_TRUE(HasGraphTooltip(graph, "Game 2 \xC2\xB7 1221 MMR (+11)"));
-    EXPECT_FALSE(HasGraphTooltip(graph, "\xC2\xB7 1201 MMR"));
+    EXPECT_FALSE(HasGraphTooltip(graph, "Game 3"));
     ASSERT_EQ(graph.segments.size(), 1u);
     EXPECT_EQ(std::ranges::count(graph.segments.front().points, ';'), 1);
 }
 
-TEST_F(SessionGraphCharacterization, ImmediateEstimateStartsFromTheLastVisibleMatch) {
+TEST_F(SessionGraphCharacterization, HiddenTieDoesNotMoveTheNextOpening) {
     Enqueue("covered", true, 1200, 50);
     ranks.Reply("covered", 1210, 51);
     DestroyTiedMatch("hidden", 1210, 51);
@@ -189,7 +189,7 @@ TEST_F(SessionGraphCharacterization, ImmediateEstimateStartsFromTheLastVisibleMa
 
     const auto raw = ReadRawGraph(*state);
     ASSERT_EQ(raw.matches.size(), 3u);
-    EXPECT_EQ(raw.matches[1], (RawPoint{"hidden", 1201, 1, false, true, true, {}, {}}));
+    EXPECT_EQ(raw.matches[1], (RawPoint{"hidden", 1210, 1, false, true, true, {}, {}}));
     EXPECT_EQ(raw.matches[2], (RawPoint{"next", 1219, 2, false, true, false, {}, {}}));
 }
 
@@ -241,15 +241,15 @@ TEST_F(SessionGraphCharacterization, CoveredCorrectionReplacesANonTerminalSlot) 
     ranks.Reply("corrected", 1200, 50);
     Enqueue("newer", false, 1218, 51, true, true);
     const auto before = ReadRawGraph(*state);
-    EXPECT_EQ(before.samples, (std::vector<float>{1209.0f, 1200.0f}));
+    EXPECT_EQ(before.samples, (std::vector<float>{1209.0f, 1209.0f}));
     EXPECT_EQ(before.opening, 1200);
     ASSERT_EQ(before.matches.size(), 2u);
     EXPECT_EQ(before.matches[0], (RawPoint{"corrected", 1209, 0, false, true, false, {}, {}}));
-    EXPECT_EQ(before.matches[1], (RawPoint{"newer", 1200, 1, false, true, false, {}, {}}));
+    EXPECT_EQ(before.matches[1], (RawPoint{"newer", 1209, 1, false, true, false, {}, {}}));
 
     ranks.Reply("corrected", 1218, 51);
     const auto after = ReadRawGraph(*state);
-    EXPECT_EQ(after.samples, (std::vector<float>{1218.0f, 1200.0f}));
+    EXPECT_EQ(after.samples, (std::vector<float>{1218.0f, 1209.0f}));
     EXPECT_EQ(after.opening, before.opening);
     ASSERT_EQ(after.matches.size(), 2u);
     EXPECT_EQ(after.matches[0].guid, "corrected");
@@ -262,7 +262,7 @@ TEST_F(SessionGraphCharacterization, CoveredCorrectionReplacesANonTerminalSlot) 
     const auto& graph = DesktopGraph();
     EXPECT_TRUE(HasGraphTooltip(graph, "Session start \xC2\xB7 1200 MMR"));
     EXPECT_TRUE(HasGraphTooltip(graph, "Game 1 \xC2\xB7 1218 MMR (+18)"));
-    EXPECT_TRUE(HasGraphTooltip(graph, "Game 2 \xC2\xB7 1200 MMR \xC2\xB7 estimated MMR, awaiting confirmation"));
+    EXPECT_TRUE(HasGraphTooltip(graph, "Game 2 \xC2\xB7 1209 MMR \xC2\xB7 estimated MMR, awaiting confirmation"));
 }
 
 TEST_F(SessionGraphCharacterization, InactiveReplyUpdatesOnlyItsOwnAccountAndSurvivesSwitchBack) {

@@ -651,7 +651,8 @@ namespace database::repository {
                         next.pre.evidence->rosterMmr = old->pre.mmr;
                         next.pre.evidence->rosterReceivedAtMs = oldEvidence.receivedAtMs;
                     }
-                } else if (old->pre.state == RatingSideState::Estimated && old->pre.evidence) {
+                } else if (old->pre.state == RatingSideState::Estimated && old->pre.evidence &&
+                           (next.pre.state == RatingSideState::Estimated || next.coverage != RatingCoverage::Covered)) {
                     auto sample = old->pre;
                     if (next.pre.state == RatingSideState::Estimated) sample.SetEstimatedMmr(next.pre.mmr.value());
                     next.pre = std::move(sample);

@@ -1,4 +1,5 @@
 #include "network/mmr/MmrReconciler.hpp"
+#include "core/game/MmrCategories.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -26,6 +27,46 @@ namespace {
     constexpr int kEarlySeasonGames = 15;
     constexpr int kEarlySeasonMaxStep = 65;
     constexpr int64_t kLevelRatingSettleMs = 5'000;
+
+    constexpr int kMinRankedStep = 9;
+    constexpr int kMaxRankedStep = 11;
+
+    constexpr bool UseRankedSteps(std::string_view playlist, int count) {
+        return (count < 0 || count >= kEarlySeasonGames) && PlaylistMetadata::IsRankedMode(playlist);
+    }
+
+    constexpr void FitRankedSteps(int opening, int closing, std::span<int> path, const std::vector<bool>& results) {
+        const auto wins = std::count(results.begin(), results.end(), true);
+        const auto losses = static_cast<int64_t>(results.size()) - wins;
+        const auto total = closing - opening;
+        const auto fits = [&](int minimum) {
+            return total >= wins * minimum - losses * kMaxRankedStep &&
+                   total <= wins * kMaxRankedStep - losses * minimum;
+        };
+        // A small measured change can require smaller steps. Never explain a jump with one oversized estimate.
+        if (!fits(1)) {
+            for (size_t i = 0; i < path.size(); ++i) {
+                opening = (std::max)(1, opening + (results[i] ? kMinRankedStep : -kMinRankedStep));
+                path[i] = opening;
+            }
+            return;
+        }
+        const int minimum = fits(kMinRankedStep) ? kMinRankedStep : 1;
+        auto remainingMin = wins * minimum - losses * kMaxRankedStep;
+        auto remainingMax = wins * kMaxRankedStep - losses * minimum;
+        int64_t previous = opening;
+        for (size_t i = 0; i < path.size(); ++i) {
+            const int lower = results[i] ? minimum : -kMaxRankedStep;
+            const int upper = results[i] ? kMaxRankedStep : -minimum;
+            remainingMin -= lower;
+            remainingMax -= upper;
+            // Leave enough room for every remaining result to reach the measured endpoint.
+            const auto low = (std::max)(previous + lower, closing - remainingMax);
+            const auto high = (std::min)(previous + upper, closing - remainingMin);
+            previous = std::clamp<int64_t>(path[i], low, high);
+            path[i] = static_cast<int>((std::max)(int64_t{1}, previous));
+        }
+    }
 
     bool FinishedBeforeExit(const PendingPostMatchRecord& record) {
         return record.finishedBeforeExit && (record.localTeam == 0 || record.localTeam == 1);
@@ -152,9 +193,12 @@ int MmrReconciler::ResolvePostMatchBaseline(int requestedPreviousMmr,
     return requestedPreviousMmr;
 }
 
-int MmrReconciler::EstimatePostMatchMmr(int previousMmr, bool won, std::span<const float> recentHistory) {
-    const int baselineMmr = ResolvePostMatchBaseline(previousMmr, false, recentHistory);
+int MmrReconciler::EstimatePostMatchMmr(int previousMmr, bool won, std::span<const float> recentHistory,
+                                        bool establishedRanked) {
+    const int baselineMmr = ResolvePostMatchBaseline(previousMmr, true, recentHistory);
     if (baselineMmr <= 0) return 0;
+    const int minStep = establishedRanked ? kMinRankedStep : 3;
+    const int maxStep = establishedRanked ? kMaxRankedStep : 15;
     constexpr size_t kMaximumTransitions = 12;
     std::array<int, kMaximumTransitions> deltas;
     size_t count = 0;
@@ -165,7 +209,7 @@ int MmrReconciler::EstimatePostMatchMmr(int previousMmr, bool won, std::span<con
         const int current = static_cast<int>(std::lround(recentHistory[i]));
         const int previous = static_cast<int>(std::lround(recentHistory[i - 1]));
         const int delta = std::abs(current - previous);
-        if (delta >= 3 && delta <= 15) deltas[count++] = delta;
+        if (delta >= minStep && delta <= maxStep) deltas[count++] = delta;
     }
 
     int estimatedDelta = 9;
@@ -472,7 +516,8 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                                                                        const RankCounterScope& replyScope,
                                                                        int64_t receivedAtMs,
                                                                        bool resolveDestroyedMatches,
-                                                                       bool splitGaps) {
+                                                                       bool splitGaps,
+                                                                       int64_t minLevelSettleMs) {
     ReconcileResult result;
     if (fetchedMmr <= 0 || fetchedMatches < 0 || req.playlist.empty() || !replyScope || receivedAtMs <= 0)
         return result;
@@ -616,12 +661,12 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
                 const auto front = pendingGuids.front();
                 auto head = ReconcileTrackerResponse(req, opened.preMatchMmr, opened.preMatchMatchesPlayed, visibleTail,
                                                      currentSessionGeneration, myPrimaryId, inMatch, matchFinalized, rawRating,
-                                                     replyScope, opened.preReceivedAtMs, true, false);
+                                                     replyScope, opened.preReceivedAtMs, true, false, minLevelSettleMs);
                 if (GetRecord(front)) break;
                 Append(result, std::move(head));
                 Append(result, ReconcileTrackerResponse(req, fetchedMmr, fetchedMatches, visibleTail, currentSessionGeneration,
                                                         myPrimaryId, inMatch, matchFinalized, rawRating, replyScope,
-                                                        receivedAtMs, true, false));
+                                                        receivedAtMs, true, false, minLevelSettleMs));
                 return result;
             }
             int closingMmr = fetchedMmr;
@@ -650,6 +695,16 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 
     const auto covered = collect(coveredCount);
     const auto& targetRecord = *covered.back();
+    if (ratingBaseline > 0 && coveredCount == 1 && targetRecord.resultKnown &&
+        UseRankedSteps(req.playlist, publicationBaseline)) {
+        const int change = fetchedMmr - ratingBaseline;
+        if (change && (change > 0) != targetRecord.won) return result;
+        // The rating can already include another finished game while the count still lags.
+        if (eligible > 1 && std::abs(change) > kMaxRankedStep) {
+            const auto& next = m_postMatchRecordsByGuid.at(pendingGuids[1]);
+            if (next.resultKnown && next.won == targetRecord.won) return result;
+        }
+    }
     if (known(targetRecord) && targetRecord.preMatchMmrIsPlaylistSpecific &&
         targetRecord.counterScope == replyScope &&
         targetRecord.preMatchMatchesPlayed == fetchedMatches - 1 && fetchedMmr == targetRecord.preMatchMmr) {
@@ -663,7 +718,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         }
         const auto wins = std::ranges::count_if(covered, [](const auto* record) { return ExpectedWin(*record); });
         if (wins == 0 || wins == static_cast<std::ptrdiff_t>(coveredCount) ||
-            receivedAtMs - oldestRecord.levelSinceMs < kLevelRatingSettleMs) return result;
+            receivedAtMs - oldestRecord.levelSinceMs < (std::max)(kLevelRatingSettleMs, minLevelSettleMs)) return result;
     }
 
     // Observed rating after each covered match, or 0. A later match's opening rating settles the ones before it.
@@ -679,6 +734,12 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             next.preMatchMatchesPlayed != boundaryCount || next.preReceivedAtMs < record.endedAtUnixMs ||
             (index == spanStart && next.preMatchMmr == spanMmr) ||
             (published != m_publishedPostCounts.end() && published->second.contains(boundaryCount))) continue;
+        if (spanMmr > 0 && index == spanStart && record.resultKnown &&
+            UseRankedSteps(req.playlist, boundaryCount - 1)) {
+            const int change = next.preMatchMmr - spanMmr;
+            if ((change > 0) != record.won ||
+                (std::abs(change) > kMaxRankedStep && next.resultKnown && next.won == record.won)) continue;
+        }
         checkpoints[index] = next.preMatchMmr;
         spanMmr = next.preMatchMmr;
         spanStart = index + 1;
@@ -711,6 +772,7 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
 
     std::vector<int> reconciledPath(coveredCount, 0);
     forEachSpan([&](size_t start, size_t size, int openingMmr, int closingMmr) {
+        if (size == 1) return;
         std::vector<int> estimatedPath;
         estimatedPath.reserve(size);
         std::vector<bool> results;
@@ -719,8 +781,11 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         for (size_t index = start; index < start + size; ++index) {
             const bool won = covered[index]->won;
             results.push_back(won);
-            const auto point = rawRating ? rawRating(pendingGuids[index]) : std::nullopt;
-            if (point && point->mmr > 0 && point->estimated) {
+            const auto& saved = covered[index]->attribution.post;
+            if (saved.state == RatingSideState::Estimated && saved.mmr) {
+                lastEstimatedMmr = *saved.mmr;
+            } else if (const auto point = rawRating ? rawRating(pendingGuids[index]) : std::nullopt;
+                       point && point->mmr > 0 && point->estimated) {
                 lastEstimatedMmr = point->mmr;
             } else {
                 const int synthesizedMmr = lastEstimatedMmr + (won ? 9 : -9);
@@ -728,8 +793,12 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
             }
             estimatedPath.push_back(lastEstimatedMmr);
         }
-        std::ranges::copy(MmrServiceDetail::ReconcileEstimatedPath(openingMmr, closingMmr, estimatedPath, results),
-                          reconciledPath.begin() + static_cast<std::ptrdiff_t>(start));
+        auto path = MmrServiceDetail::ReconcileEstimatedPath(openingMmr, closingMmr, estimatedPath, results);
+        if (openingMmr > 0 && UseRankedSteps(req.playlist, publicationBaseline + static_cast<int>(start))) {
+            if (path.empty()) path = std::move(estimatedPath);
+            FitRankedSteps(openingMmr, closingMmr, path, results);
+        }
+        std::ranges::copy(path, reconciledPath.begin() + static_cast<std::ptrdiff_t>(start));
     });
     int chainMmr = ratingBaseline;
     RatingSide previousSide = usesCarried ? carried->second.side : RatingSide{};
@@ -772,7 +841,10 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         facts.segment = segment;
         facts.ordinal = firstOrdinal + static_cast<int64_t>(index);
         facts.coverage = RatingCoverage::Covered;
-        facts.pre = previousSide;
+        // Preserve the measured endpoint, but not a per-game delta across an unexplained jump.
+        const bool gap = evidence && previousSide.state == RatingSideState::Estimated &&
+                         reconciledPath[index] > 0 && reconciledPath[index] != resolvedMmr;
+        facts.pre = gap ? RatingSide{} : previousSide;
         facts.post = evidence ? Observed(resolvedMmr, std::move(*evidence)) : Estimated(resolvedMmr);
         if (index != 0 || usesCarried) facts.counterOriginJson.reset();
         facts.pendingOutcomeJson.reset();
@@ -805,6 +877,11 @@ MmrReconciler::ReconcileResult MmrReconciler::ReconcileTrackerResponse(const MMR
         if ((!next.counterScope || next.counterScope == replyScope) &&
             (!known(next) || (next.preMatchMatchesPlayed <= fetchedMatches && next.preReceivedAtMs <= receivedAtMs)) &&
             next.endedAtUnixMs >= *previousSide.evidence->effectiveToMs) {
+            // A delayed publication can replace the opening after we already estimated this match.
+            if (next.resultKnown && next.attribution.post.state == RatingSideState::Estimated &&
+                next.attribution.pre.mmr != fetchedMmr)
+                next.attribution.post = Estimated(EstimatePostMatchMmr(fetchedMmr, next.won, visibleTail,
+                                                                       UseRankedSteps(next.playlist, fetchedMatches)));
             SetOpening(next, head->second);
             if (next.capture) result.span.push_back(WriteFor(next));
         }
@@ -836,53 +913,41 @@ MmrReconciler::ProvisionalResult MmrReconciler::EnsureProvisionalPoint(const MMR
     if (recordIt == m_postMatchRecordsByGuid.end()) return result;
     auto& record = recordIt->second;
 
-    if (record.preMatchMmrIsPlaylistSpecific && record.preMatchMmr > 0) {
-        baselineMmr = record.preMatchMmr;
-    }
-    const int sessionStartMmr =
-        record.preMatchMmrIsPlaylistSpecific && record.preMatchMmr > 0 &&
-                !record.followsPreviousSessionMatch
-            ? record.preMatchMmr
-            : 0;
-    bool canApplyResultDirection =
-        record.resultKnown && record.preMatchMmrIsPlaylistSpecific && baselineMmr > 0;
-    if (!visibleTail.empty()) {
-        const int historyMmr = static_cast<int>(std::lround(visibleTail.back()));
-        if (historyMmr > 0) {
-            baselineMmr = historyMmr;
-            canApplyResultDirection = true;
-        }
-    }
-    if (!canApplyResultDirection && sessionInitialMmr > 0) {
-        baselineMmr = sessionInitialMmr;
-        canApplyResultDirection = true;
-    }
-    if (!canApplyResultDirection && fetchedMmr > 0) baselineMmr = fetchedMmr;
-    const int provisionalMmr = canApplyResultDirection
-                                   ? EstimatePostMatchMmr(baselineMmr, record.won, visibleTail)
-                                   : baselineMmr;
-    if (provisionalMmr <= 0) return result;
-
-    result.openingMmr = sessionStartMmr;
-    result.capturedCount = record.preMatchMatchesPlayed;
-    if (record.destroyedMatch && !record.databaseMatchFinalized) {
-        result.unresolvedMmr = provisionalMmr;
-    } else {
-        // A repeated counter can leave the roster one or more games behind the provisional path.
-        auto& pre = record.attribution.pre;
-        if (pre.state == RatingSideState::Estimated && pre.evidence && pre.mmr != baselineMmr && !visibleTail.empty() &&
-            record.counterScope && record.preMatchMatchesPlayed >= 0) {
+    auto& pre = record.attribution.pre;
+    // The graph skips unknown outcomes. Only chain a repeated roster sample to its immediate predecessor.
+    if (record.resultKnown && pre.state == RatingSideState::Estimated && pre.evidence &&
+        record.HasCounterOrigin() && !visibleTail.empty()) {
+        const int latest = static_cast<int>(std::lround(visibleTail.back()));
+        if (latest > 0 && pre.mmr != latest) {
             const auto& pending = m_pendingPostMatchesByPlaylist.at(PendingPostMatchKey(record.primaryId, record.playlist));
             const auto current = std::find(pending.rbegin(), pending.rend(), record.matchGuid);
             if (current + 1 != pending.rend()) {
                 const auto& prior = m_postMatchRecordsByGuid.at(*(current + 1));
-                if (prior.sessionGeneration == record.sessionGeneration && prior.endedAtUnixMs <= record.endedAtUnixMs &&
-                    prior.counterScope == record.counterScope && prior.preMatchMatchesPlayed == record.preMatchMatchesPlayed &&
-                    prior.attribution.pre.evidence && prior.preMatchMmr == record.preMatchMmr &&
-                    prior.attribution.post.state == RatingSideState::Estimated && prior.attribution.post.mmr == baselineMmr)
-                    pre.SetEstimatedMmr(baselineMmr);
+                if (prior.resultKnown && prior.sessionGeneration == record.sessionGeneration &&
+                    prior.endedAtUnixMs <= record.endedAtUnixMs && prior.counterScope == record.counterScope &&
+                    prior.preMatchMatchesPlayed == record.preMatchMatchesPlayed && prior.preMatchMmr == record.preMatchMmr &&
+                    prior.attribution.pre.evidence && prior.attribution.post.state == RatingSideState::Estimated &&
+                    prior.attribution.post.mmr == latest)
+                    pre.SetEstimatedMmr(latest);
             }
         }
+    }
+
+    int opening = pre.mmr.value_or(0);
+    if (opening <= 0) opening = ResolvePostMatchBaseline(sessionInitialMmr, false, visibleTail);
+    if (opening <= 0 && record.preMatchMmrIsPlaylistSpecific) opening = baselineMmr;
+    int provisionalMmr = opening > 0 ? opening : fetchedMmr > 0 ? fetchedMmr
+                                                                : baselineMmr;
+    if (record.resultKnown && opening > 0)
+        provisionalMmr = EstimatePostMatchMmr(opening, record.won, visibleTail,
+                                              UseRankedSteps(record.playlist, record.preMatchMatchesPlayed));
+    if (provisionalMmr <= 0) return result;
+
+    result.openingMmr = record.followsPreviousSessionMatch ? 0 : pre.mmr.value_or(0);
+    result.capturedCount = record.preMatchMatchesPlayed;
+    if (record.destroyedMatch && !record.databaseMatchFinalized) {
+        result.unresolvedMmr = provisionalMmr;
+    } else {
         record.attribution.post = Estimated(provisionalMmr);
         result.attribution = record.attribution;
         if (record.capture) result.pendingWrite = WriteFor(record);

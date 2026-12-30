@@ -151,7 +151,7 @@ void MatchState::ProjectSessionGraph() {
                         continue;
                     }
                     const bool broken = gap || (previous
-                                                    ? !point.ordinal || !previous->ordinal || point.segment != previous->segment ||
+                                                    ? !point.matchDelta || !point.ordinal || !previous->ordinal || point.segment != previous->segment ||
                                                           *point.ordinal != *previous->ordinal + 1
                                                     : !point.matchDelta || static_cast<float>(point.mmr - *point.matchDelta) !=
                                                                                static_cast<float>(series->OpeningMmr()));

@@ -243,11 +243,11 @@ TEST(MmrReconcilerTest, PendingLossUsesOnlyThePreviousEstimateFromTheSameCounter
         if (sameCounter) {
             EXPECT_EQ(row.pre.evidence->rosterMmr, 1222);
             EXPECT_EQ(row.pre.evidence->rosterReceivedAtMs, 1);
-            const auto delta = MatchRatingDelta(row);
-            ASSERT_TRUE(delta);
-            EXPECT_EQ(delta->value, -9);
-            EXPECT_TRUE(delta->estimated);
         }
+        const auto delta = MatchRatingDelta(row);
+        ASSERT_TRUE(delta);
+        EXPECT_EQ(delta->value, -9);
+        EXPECT_TRUE(delta->estimated);
     }
 }
 
@@ -292,6 +292,172 @@ namespace {
     MmrReconciler::ReconcileResult ReplyDoubles(MmrReconciler& reconciler, const std::string& guid, int mmr, int count, int64_t at) {
         return reconciler.ReconcileTrackerResponse(MakeRequest(guid), mmr, count, {}, 1, "Steam|123", false, true, {}, kDoubles, at);
     }
+}
+
+TEST(MmrReconcilerTest, UnverifiedDoublesLossDoesNotGainEightFromAStaleGraph) {
+    MmrReconciler reconciler;
+    reconciler.EnqueuePostMatch("Steam|123", "loss", "2v2", 1170, -1, true, false, 1, {}, 0, 40);
+    reconciler.SetCapture("loss", MatchRatingCapture{"session", 4});
+    const std::array tail{1151.0f, 1160.0f, 1169.0f, 1178.0f, 1187.0f};
+    const auto result = reconciler.EnsureProvisionalPoint(MakeRequest("loss"), 1170, 1179, tail, 1169);
+    ASSERT_TRUE(result.pendingWrite);
+    const auto& row = result.pendingWrite->attribution;
+    EXPECT_EQ(row.pre.mmr, 1170);
+    EXPECT_EQ(row.pre.state, RatingSideState::Estimated);
+    EXPECT_FALSE(row.pre.evidence);
+    EXPECT_FALSE(row.counterOriginJson);
+    EXPECT_EQ(row.post.state, RatingSideState::Estimated);
+    EXPECT_EQ(row.post.mmr, 1161);
+    const auto delta = MatchRatingDelta(row);
+    ASSERT_TRUE(delta);
+    EXPECT_EQ(delta->value, -9);
+    EXPECT_TRUE(delta->estimated);
+}
+
+TEST(MmrReconcilerTest, EstablishedRankedEstimateLearnsOnlyTypicalSingleGameSteps) {
+    struct Case {
+        const char* playlist;
+        int count;
+        int step;
+    };
+    // The visible history includes several jumps across missing matches and one normal step.
+    const std::array tail{1089.0f, 1103.0f, 1117.0f, 1132.0f, 1149.0f, 1167.0f, 1178.0f};
+    for (const auto& [playlist, count, step] : {Case{"2v2", 107, 11}, Case{"2v2", 3, 14},
+                                                Case{"2v2", -1, 11}, Case{"casual", 107, 14}}) {
+        SCOPED_TRACE(playlist);
+        SCOPED_TRACE(count);
+        MmrReconciler reconciler;
+        reconciler.EnqueuePostMatch("Steam|123", "win", playlist, 1160, count, true, true, 1, TrackerScope(playlist));
+        const auto win = reconciler.EnsureProvisionalPoint(MakeRequest("win", playlist), 1160, 1160, tail, 1089);
+        ASSERT_TRUE(win.attribution);
+        const auto delta = MatchRatingDelta(*win.attribution);
+        ASSERT_TRUE(delta);
+        EXPECT_TRUE(delta->estimated);
+        EXPECT_EQ(delta->value, step);
+    }
+}
+
+TEST(MmrReconcilerTest, ACombinedRatingWaitsForBothResultsAndSplitsAtTheRealOpening) {
+    for (const bool won : {true, false}) {
+        SCOPED_TRACE(won);
+        const int sign = won ? 1 : -1;
+        MmrReconciler reconciler;
+        reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1160, 112, true, won, 1, kDoubles, 1, 10);
+        reconciler.EnqueuePostMatch("Steam|123", "second", "2v2", 1160, 112, true, won, 1, kDoubles, 11, 20);
+        EXPECT_TRUE(ReplyDoubles(reconciler, "first", 1160 + sign * 18, 113, 30).updates.empty());
+        const auto reply = ReplyDoubles(reconciler, "second", 1160 + sign * 19, 114, 40);
+        ASSERT_EQ(reply.updates.size(), 2u);
+        int before = 1160;
+        for (const auto& update : reply.updates) {
+            const auto& row = update.attribution;
+            EXPECT_EQ(row.pre.mmr, before);
+            const auto delta = MatchRatingDelta(row);
+            ASSERT_TRUE(delta);
+            EXPECT_TRUE(delta->estimated);
+            EXPECT_GE(delta->value * sign, 9);
+            EXPECT_LE(delta->value * sign, 11);
+            before = *row.post.mmr;
+        }
+        EXPECT_EQ(before, 1160 + sign * 19);
+        EXPECT_EQ(reply.updates.back().attribution.post.state, RatingSideState::Observed);
+    }
+}
+
+TEST(MmrReconcilerTest, OpeningWithBothWinsAlreadyIncludedDoesNotStealTheSecondWin) {
+    MmrReconciler reconciler;
+    reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1160, 112, true, true, 1, kDoubles, 1, 10);
+    reconciler.EnqueuePostMatch("Steam|123", "second", "2v2", 1178, 113, true, true, 1, kDoubles, 11, 20);
+    const auto reply = ReplyDoubles(reconciler, "second", 1179, 114, 30);
+    ASSERT_EQ(reply.updates.size(), 2u);
+    EXPECT_EQ(reply.updates.front().attribution.post.state, RatingSideState::Estimated);
+    EXPECT_EQ(reply.updates.front().attribution.post.mmr, 1169);
+    EXPECT_EQ(reply.updates.back().attribution.pre.mmr, 1169);
+    EXPECT_EQ(reply.updates.back().attribution.post.mmr, 1179);
+}
+
+TEST(MmrReconcilerTest, ConfirmedSingleLossWaitsForTheRatingToCatchUpToTheCount) {
+    MmrReconciler reconciler;
+    reconciler.EnqueuePostMatch("Steam|123", "loss", "2v2", 1179, 114, true, false, 1, kDoubles, 1, 10);
+    EXPECT_TRUE(ReplyDoubles(reconciler, "loss", 1187, 115, 20).updates.empty());
+    const auto reply = ReplyDoubles(reconciler, "loss", 1170, 115, 30);
+    ASSERT_EQ(reply.updates.size(), 1u);
+    const auto delta = MatchRatingDelta(reply.updates.front().attribution);
+    ASSERT_TRUE(delta);
+    EXPECT_FALSE(delta->estimated);
+    EXPECT_EQ(delta->value, -9);
+}
+
+TEST(MmrReconcilerTest, EstablishedRankedLossUsesDefaultWhenAllStepsAreAtypical) {
+    MmrReconciler reconciler;
+    reconciler.EnqueuePostMatch("Steam|123", "loss", "2v2", 1179, 113, true, false, 1, kDoubles);
+    const std::array tail{1187.0f, 1193.0f, 1199.0f, 1203.0f, 1220.0f, 1238.0f};
+    const auto loss = reconciler.EnsureProvisionalPoint(MakeRequest("loss"), 1179, 1179, tail, 1187);
+    ASSERT_TRUE(loss.attribution);
+    EXPECT_EQ(loss.attribution->pre.mmr, 1179);
+    EXPECT_EQ(loss.attribution->post.mmr, 1170);
+}
+
+TEST(MmrReconcilerTest, HiddenTieOrLeadCannotChainTwoMatchingRosterSamples) {
+    for (const int localGoals : {1, 2}) {
+        SCOPED_TRACE(localGoals);
+        MmrReconciler reconciler;
+        reconciler.EnqueuePostMatch("Steam|123", "win", "2v2", 1160, 50, true, true, 1, kDoubles, 1, 10);
+        const auto win = reconciler.EnsureProvisionalPoint(MakeRequest("win"), 1160, 1160, {}, 1160);
+        ASSERT_TRUE(win.attribution);
+        ASSERT_EQ(win.attribution->post.mmr, 1169);
+        const std::array tail{1169.0f};
+        AddDestroyed(reconciler, "unknown", 1160, 50, 11, 20, {1, localGoals});
+        const auto hidden = reconciler.EnsureProvisionalPoint(MakeRequest("unknown"), 1160, 1160, tail, 1160);
+        EXPECT_EQ(hidden.unresolvedMmr, 1160);
+        EXPECT_FALSE(hidden.pendingWrite);
+        const auto* pending = reconciler.GetRecord("unknown");
+        ASSERT_NE(pending, nullptr);
+        EXPECT_FALSE(pending->resultKnown);
+        EXPECT_FALSE(MatchRatingDelta(pending->attribution));
+
+        reconciler.EnqueuePostMatch("Steam|123", "next", "2v2", 1160, 50, true, true, 1, kDoubles, 21, 30);
+        const auto next = reconciler.EnsureProvisionalPoint(MakeRequest("next"), 1160, 1160, tail, 1160);
+        ASSERT_TRUE(next.attribution);
+        EXPECT_EQ(next.attribution->pre.mmr, 1160);
+        EXPECT_EQ(next.attribution->post.mmr, 1169);
+    }
+}
+
+TEST(MmrReconcilerTest, MatchingNumbersFromAnotherCounterScopeCannotChainEstimates) {
+    for (const RankCounterScope& scope : {RankCounterScope{"Tracker", 11}, RankCounterScope{"ServerA", 12}}) {
+        MmrReconciler reconciler;
+        reconciler.EnqueuePostMatch("Steam|123", "first", "2v2", 1170, 50, true, true, 1, kDoubles, 1, 10);
+        const auto first = reconciler.EnsureProvisionalPoint(MakeRequest("first"), 1170, 1170, {}, 1170);
+        ASSERT_TRUE(first.attribution);
+        ASSERT_EQ(first.attribution->post.mmr, 1179);
+        reconciler.EnqueuePostMatch("Steam|123", "loss", "2v2", 1170, 50, true, false, 1, scope, 11, 20);
+        const auto loss = reconciler.EnsureProvisionalPoint(MakeRequest("loss"), 1170, 1170, std::array{1179.0f}, 1170);
+        ASSERT_TRUE(loss.attribution);
+        EXPECT_EQ(loss.attribution->pre.mmr, 1170);
+        EXPECT_EQ(loss.attribution->post.mmr, 1161);
+    }
+}
+
+TEST(MmrReconcilerTest, DelayedObservationRebasesAnExistingEstimateWithoutChangingTheObservedSide) {
+    MmrReconciler reconciler;
+    reconciler.EnqueuePostMatch("Steam|123", "win", "2v2", 1170, 50, true, true, 1, kDoubles, 1, 10);
+    reconciler.EnqueuePostMatch("Steam|123", "loss", "2v2", 1170, 50, true, false, 1, kDoubles, 11, 20);
+    reconciler.SetCapture("loss", MatchRatingCapture{"session", 2});
+    const auto loss = reconciler.EnsureProvisionalPoint(MakeRequest("loss"), 1170, 1170, {}, 1170);
+    ASSERT_TRUE(loss.pendingWrite);
+    ASSERT_EQ(loss.pendingWrite->attribution.post.mmr, 1161);
+
+    const auto reply = ReplyDoubles(reconciler, "win", 1181, 51, 30);
+    ASSERT_EQ(reply.updates.size(), 1u);
+    ASSERT_EQ(reply.span.size(), 1u);
+    const auto& reopened = reply.span.front().attribution;
+    EXPECT_EQ(reopened.pre, reply.updates.front().attribution.post);
+    EXPECT_EQ(reopened.pre.state, RatingSideState::Observed);
+    EXPECT_EQ(reopened.post.state, RatingSideState::Estimated);
+    EXPECT_EQ(reopened.post.mmr, 1172);
+    const auto retried = reconciler.EnsureProvisionalPoint(MakeRequest("loss"), 1170, 1170, std::array{1198.0f}, 1170);
+    ASSERT_TRUE(retried.pendingWrite);
+    EXPECT_EQ(retried.pendingWrite->attribution, reopened);
 }
 
 TEST(MmrReconcilerTest, LargeDropAcrossATiedAndALostMatchSettlesBothAsLosses) {
@@ -376,6 +542,26 @@ TEST(MmrReconcilerTest, LevelRatingSettlesALossAndAWinThatCancelOut) {
         EXPECT_EQ(reply.updates[0].attribution.post.mmr, 1180);
         EXPECT_EQ(reply.updates[1].attribution.post.mmr, 1189);
         EXPECT_EQ(reconciler.PendingPlaylistCount("Steam|123", "2v2"), 0u);
+    }
+}
+
+TEST(MmrReconcilerTest, LevelRatingWaitsForTheLongerOfCacheLifetimeAndSettleDelay) {
+    for (const int64_t minimum : {1'000, 30'000}) {
+        SCOPED_TRACE(minimum);
+        MmrReconciler reconciler;
+        AddDestroyed(reconciler, "left", 1189, 87, 1, 10, {5, 4});
+        reconciler.EnqueuePostMatch("Steam|123", "won", "2v2", 1189, 87, true, true, 1, kDoubles, 11, 20);
+        const auto reply = [&](int64_t at) {
+            return reconciler.ReconcileTrackerResponse(MakeRequest("won"), 1189, 89, {}, 1, "Steam|123",
+                                                       false, true, {}, kDoubles, at, true, true, minimum);
+        };
+        const int64_t ready = 30 + (minimum < 5'000 ? 5'000 : minimum);
+        EXPECT_TRUE(reply(30).span.empty());
+        EXPECT_TRUE(reply(ready - 1).span.empty());
+        const auto settled = reply(ready);
+        ASSERT_EQ(settled.confirmations.size(), 1u);
+        EXPECT_FALSE(settled.confirmations.front().won);
+        EXPECT_EQ(settled.updates.size(), 2u);
     }
 }
 

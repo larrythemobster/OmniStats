@@ -127,7 +127,8 @@ class MmrReconciler {
                                              const RankCounterScope& replyScope = {"Tracker", 11},
                                              int64_t receivedAtMs = 1,
                                              bool resolveDestroyedMatches = true,
-                                             bool splitGaps = true);
+                                             bool splitGaps = true,
+                                             int64_t minLevelSettleMs = 0);
 
     ProvisionalResult EnsureProvisionalPoint(const MMRRequest& req,
                                              int baselineMmr,
@@ -158,7 +159,8 @@ class MmrReconciler {
     }
 
     static int ResolvePostMatchBaseline(int requestedPreviousMmr, bool previousMmrIsPlaylistSpecific, std::span<const float> recentHistory);
-    static int EstimatePostMatchMmr(int previousMmr, bool won, std::span<const float> recentHistory);
+    static int EstimatePostMatchMmr(int previousMmr, bool won, std::span<const float> recentHistory,
+                                    bool establishedRanked = false);
 
   private:
     static std::string PendingPostMatchKey(const std::string& primaryId, const std::string& playlist) {
