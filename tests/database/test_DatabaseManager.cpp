@@ -885,7 +885,8 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     ASSERT_TRUE(inserted);
     EXPECT_TRUE(inserted->sessions.empty());
     ASSERT_EQ(inserted->mmrContext.size(), 1u);
-    EXPECT_EQ(inserted->mmrContext.front().teamAvg, 1200.0);
+    EXPECT_EQ(inserted->mmrContext.front().teamAvg, 1180.0);
+    EXPECT_EQ(inserted->mmrContext.front().oppAvg, 1200.0);
 
     using namespace database::repository;
     const auto observed = [](int mmr, int count, int time) {
@@ -896,7 +897,8 @@ TEST_F(DatabaseManagerTest, UpdatesSavedLocalPlayerMmrByMatchGuid) {
     const auto corrected = LoadInsights("Steam|opponent");
     ASSERT_TRUE(corrected);
     ASSERT_EQ(corrected->mmrContext.size(), 1u);
-    EXPECT_EQ(corrected->mmrContext.front().teamAvg, 1200.0);
+    EXPECT_EQ(corrected->mmrContext.front().teamAvg, 1180.0);
+    EXPECT_EQ(corrected->mmrContext.front().oppAvg, 1200.0);
 
     const auto matches = ReadStoredRecentMatches(*dbManager, pid, 10);
     ASSERT_EQ(matches.size(), 1u);

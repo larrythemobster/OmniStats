@@ -125,8 +125,8 @@ namespace {
 }
 
 TEST_F(SessionCoreOrdering, UntimedServerRosterAndPostPersistTheObservedLoss) {
-    const auto rank = [](int mmr, int count) {
-        return NormalizedProfileResult{.bestMmr = mmr, .playlistMMRs = {{"1v1", mmr}}, .playlistMatches = {{"1v1", count}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"1v1", 10}}};
+    const auto rank = [](int rating, int count) {
+        return NormalizedProfileResult{.bestMmr = rating, .playlistMMRs = {{"1v1", rating}}, .playlistMatches = {{"1v1", count}}, .rankVerificationSource = "ServerA", .counterBuckets = {{"1v1", 10}}};
     };
     Process(ProfileResult{{.primaryId = kLocalId}, rank(1179, 106)});
     StartMatch();
