@@ -10,6 +10,8 @@
 #include "ui/UiState.hpp"
 #include "core/pro/EntitlementService.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
+#include "network/api/ReplayUploader.hpp"
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -174,15 +176,11 @@ std::string SettingsPages::RenderReplays(
 
     const bool uploading = config.auto_upload_replays && config.ballchasing_upload_notice_accepted;
     const bool optionsOpen = openGroups.contains("uploads");
+    const bool consent = Config::HasCurrentConsent(config);
+    const bool rejected = state && state->status->ballchasingTokenRejected.load();
+    const bool validToken = uploading && consent && !rejected && !ReplayDestinationFingerprint(config.ballchasing_token).empty();
     out << SectionStart("Ballchasing uploads")
         << ToggleControl("auto_upload_replays", "Auto-upload new replays", "Send new replay files to your Ballchasing account.", uploading);
-    if (config.auto_upload_replays && !config.ballchasing_upload_notice_accepted) {
-        out << "<div class='setting-help loss'>Uploads are paused. Turn on auto-upload to review the replay privacy notice.</div>";
-    } else if (uploading && config.ballchasing_token.empty()) {
-        out << "<div class='setting-help loss'>Add an API token to start uploading replays.</div>";
-    } else if (uploading && state && state->status->ballchasingTokenRejected.load()) {
-        out << "<div class='setting-help loss'>Ballchasing rejected this token. Uploads are paused until you enter a valid one.</div>";
-    }
 
     const char* matches = config.ballchasing_filter_ranked_only
                               ? (config.ballchasing_filter_wins_only ? "Ranked wins only" : "Ranked matches only")
@@ -198,22 +196,59 @@ std::string SettingsPages::RenderReplays(
             << ToggleControl("ballchasing_filter_wins_only", "Wins only", "", config.ballchasing_filter_wins_only) << "</div>";
     }
 
+    if (config.auto_upload_replays && !config.ballchasing_upload_notice_accepted) {
+        out << "<div class='setting-help loss'>Uploads are paused. Turn on auto-upload to review the replay privacy notice.</div>";
+    } else if (uploading && !consent) {
+        out << "<div class='setting-help loss'>Review the current terms and privacy policy before uploading.</div>";
+    } else if (uploading && rejected) {
+        out << "<div class='setting-help loss'>Ballchasing rejected this token. Enter a new one in Upload settings.</div>";
+    } else if (uploading && !validToken) {
+        out << "<div class='setting-help loss'>Enter a valid API token in Upload settings to start uploading.</div>";
+    }
+
     if (state) {
         ReplayUploadStatus status;
         {
             std::lock_guard lock(state->status->replayUploadMutex);
             status = state->status->replayUploadStatus;
         }
-        if (status.uploadedToday > 0 || status.retrying > 0 || status.failed > 0) {
+        if (status.uploadedToday > 0 || status.retrying > 0 || status.failed > 0 || status.review > 0 || status.retryAt > 0) {
             out << "<div class='setting-row'><div class='setting-info'>"
                 << "<div class='setting-name'>Upload queue</div>"
                 << "<div class='setting-help'>" << status.uploadedToday << " uploaded today · "
-                << status.retrying << " retrying · "
-                << status.failed << " failed</div></div>";
-            if (status.failed > 0) {
-                out << "<button class='ghost' data-action='retry-failed-uploads'>Retry failed</button>";
+                << status.retrying << " retrying · " << status.failed << " failed";
+            if (status.review > 0) out << " · " << status.review << " awaiting review";
+            out << "</div>";
+            if (status.retryAt > 0) {
+                const auto time = static_cast<std::time_t>(status.retryAt);
+                std::tm local{};
+                char date[48]{};
+                out << "<div class='setting-help'>" << Escape(status.retryReason) << ". ";
+                if (localtime_s(&local, &time) == 0 && std::strftime(date, sizeof date, "%d %b %Y at %H:%M:%S", &local))
+                    out << "Next retry no earlier than " << Escape(date) << " local time.";
+                else
+                    out << "Uploads will wait for Ballchasing's limit to reset.";
+                out << "</div>";
             }
             out << "</div>";
+            if (status.failed > 0) out << Button("retry-failed-uploads", "Retry failed", "ghost");
+            out << "</div>";
+        }
+        if (status.review > 0 && status.reviewId > 0) {
+            const bool known = status.reviewVisibility == "private" || status.reviewVisibility == "unlisted" || status.reviewVisibility == "public";
+            out << "<div class='setting-row' id='replay-review-" << status.reviewId << "'><div class='setting-info'>"
+                << "<div class='setting-name' style='overflow-wrap:break-word'>Review " << Escape(status.reviewFileName) << "</div>"
+                << "<div class='setting-help'>Original visibility: " << (known ? status.reviewVisibility : "unknown")
+                << ". The account or audience changed, or the original settings are missing.</div>"
+                << "<div class='setting-help'>Discarding removes only this upload. The replay stays on your PC.</div>";
+            if (!uploading) out << "<div class='setting-help'>Turn on auto-upload to send this replay privately.</div>";
+            out << "<div class='row wrap gap-sm' style='margin-top:8dp'>";
+            if (validToken && (pendingToken.empty() || pendingToken == config.ballchasing_token)) {
+                out << "<button class='primary' data-action='replay-review-private' data-review-id='" << status.reviewId
+                    << "' data-config-revision='" << Config::Revision() << "'>Upload privately to current account</button>";
+            }
+            out << "<button class='ghost' data-action='replay-review-discard' data-review-id='" << status.reviewId
+                << "'>Discard upload</button></div></div></div>";
         }
     }
     out << SectionEnd();

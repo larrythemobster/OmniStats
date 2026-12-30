@@ -1334,7 +1334,8 @@ namespace database::repository {
         sql += "p.player_row_id ";
         sql += std::string("FROM Paged p JOIN Matches m ON m.id = p.id JOIN MatchPlayers me ON me.id = p.player_row_id ") + kRatingJoin;
         if (chronological) sql += "LEFT JOIN RatingUpgrade upgrade ON 1 ";
-        sql += "LEFT JOIN (SELECT match_guid, ballchasing_url FROM ReplayUploads WHERE match_guid IS NOT NULL AND match_guid != '' AND ballchasing_url IS NOT NULL AND ballchasing_url != '' GROUP BY match_guid) ru ON ru.match_guid = p.match_guid "
+        sql += "LEFT JOIN ReplayUploads ru ON ru.id = (SELECT id FROM ReplayUploads WHERE match_guid = p.match_guid COLLATE NOCASE "
+               "AND match_guid <> '' AND ballchasing_url <> '' ORDER BY id DESC LIMIT 1) "
                "LEFT JOIN MatchPlayerStats mps ON mps.match_id = p.id AND mps.primary_id = ?1 "
                "LEFT JOIN MatchLocalStats mls ON mls.match_id = p.id "
                "LEFT JOIN MatchAnalytics ma ON ma.match_id = p.id ";
@@ -1591,7 +1592,7 @@ namespace database::repository {
 
         if (!outDetail.matchGuid.empty()) {
             const char* bcSql =
-                "SELECT ballchasing_id, ballchasing_url FROM ReplayUploads WHERE match_guid = ?1 AND ballchasing_url IS NOT NULL AND ballchasing_url != '' ORDER BY id DESC LIMIT 1;";
+                "SELECT ballchasing_id, ballchasing_url FROM ReplayUploads WHERE match_guid = ?1 COLLATE NOCASE AND ballchasing_url <> '' ORDER BY id DESC LIMIT 1;";
             sqlite::Statement bcStmt(db, bcSql);
             bcStmt.Bind(1, outDetail.matchGuid);
             if (bcStmt.Step()) {

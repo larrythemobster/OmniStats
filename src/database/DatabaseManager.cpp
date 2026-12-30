@@ -1023,17 +1023,21 @@ bool DatabaseManager::HasMatchAnalytics(const std::string& matchGuid) {
 }
 
 bool DatabaseManager::RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid,
-                                             const std::string& initialState, const std::string& error) {
+                                             const std::string& initialState, const std::string& error,
+                                             const std::string& destinationFingerprint, const std::string& visibility) {
     auto lock = LockWriter();
-    if (!m_db.IsOpen()) return false;
-    return repository::ReplayRepository::RecordDiscoveredReplay(m_db, filePath, fileName, matchGuid, initialState, error);
+    if (!repository::ReplayRepository::RecordDiscoveredReplay(m_db, filePath, fileName, matchGuid, initialState, error,
+                                                              destinationFingerprint, visibility)) return false;
+    if (initialState != "skipped") ++m_replayQueueRevision;
+    return true;
 }
 
 bool DatabaseManager::UpdateReplayUploadState(int64_t id, const std::string& state, int attempts, int64_t nextAttemptAt, int lastHttpStatus,
-                                              const std::string& lastError, const std::string& ballchasingId, const std::string& ballchasingUrl) {
+                                              const std::string& lastError, const std::string& ballchasingId, const std::string& ballchasingUrl,
+                                              const std::string& cooldownReason) {
     auto lock = LockWriter();
-    if (!m_db.IsOpen()) return false;
-    if (!repository::ReplayRepository::UpdateReplayUploadState(m_db, id, state, attempts, nextAttemptAt, lastHttpStatus, lastError, ballchasingId, ballchasingUrl)) return false;
+    if (!repository::ReplayRepository::UpdateReplayUploadState(m_db, id, state, attempts, nextAttemptAt, lastHttpStatus, lastError,
+                                                               ballchasingId, ballchasingUrl, cooldownReason)) return false;
     if (!ballchasingUrl.empty()) {
         m_matchPage.InvalidateAll();
         m_matchDetail.InvalidateAll();
@@ -1041,10 +1045,21 @@ bool DatabaseManager::UpdateReplayUploadState(int64_t id, const std::string& sta
     return true;
 }
 
-bool DatabaseManager::SetReplayUploading(int64_t id) {
+bool DatabaseManager::SetReplayUploading(const ReplayUploadRecord& record) {
     auto lock = LockWriter();
-    if (!m_db.IsOpen()) return false;
-    return repository::ReplayRepository::SetReplayUploading(m_db, id);
+    return repository::ReplayRepository::SetReplayUploading(m_db, record);
+}
+
+bool DatabaseManager::PauseReplayUploadsForReview(const std::string& destinationFingerprint, const std::string& visibility) {
+    auto lock = LockWriter();
+    return repository::ReplayRepository::PauseReplayUploadsForReview(m_db, destinationFingerprint, visibility);
+}
+
+bool DatabaseManager::ResolveReplayReview(int64_t id, const std::string& destinationFingerprint) {
+    auto lock = LockWriter();
+    if (!repository::ReplayRepository::ResolveReplayReview(m_db, id, destinationFingerprint)) return false;
+    ++m_replayQueueRevision;
+    return true;
 }
 
 bool DatabaseManager::RecoverStuckUploadingReplays() {
@@ -1063,15 +1078,17 @@ std::optional<ReplayUploadRecord> DatabaseManager::GetReplayUploadByPath(const s
     return repository::ReplayRepository::GetReplayUploadByPath(read.Get(), filePath);
 }
 
-ReplayUploadStatus DatabaseManager::GetReplayUploadStatus() {
+ReplayUploadStatus DatabaseManager::GetReplayUploadStatus(const std::string& destinationFingerprint) {
     auto read = ReadConnection();
-    return repository::ReplayRepository::GetReplayUploadStatus(read.Get());
+    return repository::ReplayRepository::GetReplayUploadStatus(read.Get(), destinationFingerprint);
 }
 
 void DatabaseManager::AsyncRetryFailedReplayUploads() {
     if (!m_jobQueue.Enqueue([this] {
             auto lock = LockWriter();
-            if (!repository::ReplayRepository::RetryFailedReplayUploads(m_db))
+            if (repository::ReplayRepository::RetryFailedReplayUploads(m_db))
+                ++m_replayQueueRevision;
+            else
                 std::cerr << "[Database] Failed to retry replay uploads.\n";
         },
                             DbJobPriority::Critical)) {

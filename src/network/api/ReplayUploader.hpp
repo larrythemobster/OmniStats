@@ -38,6 +38,8 @@ struct ReplayUploadResponseDecision {
     std::string newState; // done, duplicate, failed, pending
     int nextAttemptDelaySeconds = 0;
     bool tokenInvalid = false;
+    bool quotaLimited = false;
+    std::string cooldownReason;
     std::string ballchasingId;
     std::string ballchasingUrl;
     std::string errorMessage;
@@ -52,6 +54,8 @@ ReplayUploadResponseDecision EvaluateUploadResponse(
     int jitterSeconds = 0);
 
 ReplayFilterResult EvaluateReplayFilter(const ReplayFilterContext& ctx);
+
+std::string ReplayDestinationFingerprint(const std::string& token);
 
 inline constexpr auto kSaveReplayDelay = std::chrono::seconds(3);
 // Rocket League writes the file when the match ends, usually within 15 seconds.
@@ -72,6 +76,7 @@ class ReplayUploader {
     struct WorkerState;
     void SetTasksForTests(std::function<void()> upload, std::function<bool(int, int)> saveKey);
     void ProcessPendingUploadsForTests(Http::IHttpClient& client);
+    void ScanReplayDirectoriesForTests(bool initialScan);
     void AnalyzeSavedReplaysForTests(std::chrono::steady_clock::time_point now);
     void SaveReplayTickForTests(std::chrono::steady_clock::time_point now);
     void SetReplayDirectoryForTests(const std::string& directory);

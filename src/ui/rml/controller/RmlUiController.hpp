@@ -330,6 +330,7 @@ class RmlUiController final : public Rml::EventListener {
     void SelectIdentity(const std::string& primaryId);
 
     void HandleClick(Rml::Element* target);
+    void ReviewReplayUpload(Rml::Element* target, bool discard);
     void SetCardEnabled(DashboardLayout::WidgetId widget, bool enabled);
     void HandleChange(Rml::Element* target, Rml::Event& event);
     void HandleInput(Rml::Element* target);

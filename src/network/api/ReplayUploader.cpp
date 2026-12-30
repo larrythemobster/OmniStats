@@ -1,4 +1,5 @@
 #include "network/api/ReplayUploader.hpp"
+#include "network/api/DeviceIdentity.hpp"
 #include "core/config/Config.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "platform/KeyPressSimulator.hpp"
@@ -19,6 +20,9 @@
 #include <string_view>
 #include <random>
 #include "network/http/CurlHttpClient.hpp"
+#include <curl/curl.h>
+#include <cctype>
+#include <limits>
 #include <windows.h>
 #include <filesystem>
 #include <vector>
@@ -33,9 +37,39 @@ static constexpr auto kAnalysisRetryDelay = std::chrono::seconds(30);
 // RL can write the replay before the match save reaches the database.
 static constexpr auto kAnalysisMatchWait = std::chrono::minutes(10);
 
+std::string ReplayDestinationFingerprint(const std::string& token) {
+    if (token.empty() || std::any_of(token.begin(), token.end(), [](unsigned char c) { return c <= ' ' || c == 127; })) return {};
+    return DeviceIdentity::Sha256Hex(token);
+}
+
 namespace {
-    bool AutoUploadEnabled() {
-        return Config::ReadFlag(&ConfigData::auto_upload_replays) && Config::ReadFlag(&ConfigData::ballchasing_upload_notice_accepted);
+    bool AutoUploadEnabled(const ConfigData& config) {
+        return config.auto_upload_replays && config.ballchasing_upload_notice_accepted && Config::HasCurrentConsent(config);
+    }
+
+    int VisibilityLevel(const std::string& visibility) {
+        if (visibility == "private") return 0;
+        if (visibility == "unlisted") return 1;
+        if (visibility == "public") return 2;
+        return -1;
+    }
+
+    bool AllowsDestination(const ReplayUploadRecord& record, const std::string& fingerprint, const std::string& visibility) {
+        const int level = VisibilityLevel(visibility);
+        return !fingerprint.empty() && fingerprint == record.destinationFingerprint && level >= 0 &&
+               (record.keepPrivate ? record.visibility == "private" : level <= VisibilityLevel(record.visibility));
+    }
+
+    int64_t UnixNow() {
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+
+    int RetryAfterSeconds(const Http::HttpResponse& response, int64_t now) {
+        if (response.retryAfterSeconds > 0) return static_cast<int>(response.retryAfterSeconds);
+        const auto header = response.headers.find("retry-after");
+        if (header == response.headers.end()) return 0;
+        const auto date = curl_getdate(header->second.c_str(), nullptr);
+        return static_cast<int>(std::clamp<int64_t>(date - now, 0, std::numeric_limits<int>::max()));
     }
 
     fs::path ReplayPath(const std::string& utf8) {
@@ -100,13 +134,6 @@ static bool WrittenWithin(const fs::path& path, std::chrono::minutes window) {
     return !ec && fs::file_time_type::clock::now() - written < window;
 }
 
-static std::string NormalizeVisibility(const std::string& visibility) {
-    if (visibility == "private" || visibility == "unlisted" || visibility == "public") {
-        return visibility;
-    }
-    return "unlisted";
-}
-
 ReplayUploadResponseDecision EvaluateUploadResponse(
     long httpStatus,
     const std::string& responseBody,
@@ -137,6 +164,36 @@ ReplayUploadResponseDecision EvaluateUploadResponse(
         return decision;
     }
 
+    if (httpStatus == 400 || httpStatus == 402 || httpStatus == 403 || httpStatus == 429) {
+        // Ballchasing can report limits as an error code or an English message.
+        std::string message = responseBody.substr(0, 4096);
+        for (auto& c : message)
+            c = (c == '-' || c == '_') ? ' ' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto mentions = [&](std::string_view term) { return message.find(term) != std::string::npos; };
+        const bool weekly = mentions("week");
+        const bool daily = mentions("daily") || mentions("day") || mentions("24 hour");
+        const bool quota = mentions("quota") || mentions("too many uploads") || mentions("too many replays") ||
+                           mentions("upload limit") || mentions("replay limit") ||
+                           ((weekly || daily) && (mentions("limit") || mentions("maximum") || mentions("exceeded")));
+        const bool throttled = (httpStatus == 429 && retryAfterHeaderSeconds > 0) ||
+                               (httpStatus == 403 && (mentions("rate limit") || mentions("too many requests") ||
+                                                      (retryAfterHeaderSeconds > 0 && !mentions("token") && !mentions("invalid"))));
+        if (quota || throttled) {
+            decision.newState = "pending";
+            decision.quotaLimited = true;
+            decision.cooldownReason = weekly  ? "Ballchasing weekly upload quota reached"
+                                      : daily ? "Ballchasing daily upload quota reached"
+                                      : quota ? "Ballchasing upload quota reached"
+                                              : "Ballchasing rate limit reached";
+            decision.errorMessage = decision.cooldownReason;
+            const int fallback = weekly ? 7 * 86400 : daily ? 86400
+                                                  : quota   ? 3600
+                                                            : 60;
+            decision.nextAttemptDelaySeconds = retryAfterHeaderSeconds > 0 ? retryAfterHeaderSeconds : fallback;
+            return decision;
+        }
+    }
+
     if (httpStatus == 401 || httpStatus == 403) {
         decision.newState = "pending";
         decision.tokenInvalid = true;
@@ -151,19 +208,19 @@ ReplayUploadResponseDecision EvaluateUploadResponse(
     }
 
     if (httpStatus == 429 || (httpStatus >= 500 && httpStatus <= 599) || httpStatus == 0) {
-        if (currentAttempts + 1 >= maxAttempts) {
+        const int backoff = 5 * (1 << std::clamp(currentAttempts, 0, 5)) + jitterSeconds;
+        if (httpStatus == 429 || retryAfterHeaderSeconds > 0) {
+            decision.cooldownReason = httpStatus == 429 ? "Ballchasing rate limit reached" : "Ballchasing asked us to wait";
+            decision.nextAttemptDelaySeconds = std::max(backoff, retryAfterHeaderSeconds);
+        }
+        if (currentAttempts >= maxAttempts - 1) {
             decision.newState = "failed";
             decision.errorMessage = "Exceeded retry limit (HTTP " + std::to_string(httpStatus) + ")";
             return decision;
         }
 
         decision.newState = "pending";
-        int exponent = std::min(currentAttempts, 5);
-        int delay = 5 * (1 << exponent) + jitterSeconds;
-        if (retryAfterHeaderSeconds > 0) {
-            delay = std::max(delay, retryAfterHeaderSeconds);
-        }
-        decision.nextAttemptDelaySeconds = delay;
+        decision.nextAttemptDelaySeconds = std::max(backoff, retryAfterHeaderSeconds);
         decision.errorMessage = "Retry scheduled (HTTP " + std::to_string(httpStatus) + ")";
         return decision;
     }
@@ -202,9 +259,9 @@ struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     // Reports a save key that Rocket League ignored.
     void CheckReplayWasSaved(std::chrono::steady_clock::time_point now);
     const std::vector<fs::path>& ReplayDirectories();
-    void ScanReplayDirectories(bool initialScan, bool uploadEnabled);
+    void ScanReplayDirectories(bool initialScan, bool uploadEnabled, uint64_t revision);
     void ProcessPendingUploads(Http::IHttpClient& client, std::stop_token stopToken);
-    void UploadReplayRecord(const ReplayUploadRecord& rec, std::span<const unsigned char> bytes, const ConfigData& conf,
+    bool UploadReplayRecord(const ReplayUploadRecord& rec, std::span<const unsigned char> bytes, const ConfigData& conf,
                             uint64_t revision, Http::IHttpClient& client, std::stop_token stopToken);
     // One full parse per call and never mid-match.
     bool AnalyzeSavedReplays(std::chrono::steady_clock::time_point now);
@@ -213,7 +270,15 @@ struct ReplayUploader::WorkerState : std::enable_shared_from_this<WorkerState> {
     std::atomic<ShutdownJoin::Clock::time_point> m_deadline{ShutdownJoin::Clock::time_point::max()};
     std::mutex m_mutex;
     std::condition_variable m_cv;
-    std::mutex m_publishMutex;
+    // Only the upload worker reconciles settings and publishes queue status.
+    uint64_t m_uploadRevision = 0;
+    uint64_t m_queueRevision = 0;
+    std::string m_destination;
+    std::string m_visibility;
+    bool m_uploadEnabled = false;
+    bool m_watchQueue = false;
+    bool m_tokenRejected = false;
+    int64_t m_retryAt = 0;
     std::function<void()> m_uploadTaskForTests;
     std::function<bool(int, int)> m_saveReplayKeyForTests;
     std::function<bool()> m_gameRunning = StatsApiConfig::IsRocketLeagueRunning;
@@ -266,6 +331,12 @@ void ReplayUploader::SetTasksForTests(std::function<void()> upload, std::functio
 
 void ReplayUploader::ProcessPendingUploadsForTests(Http::IHttpClient& client) {
     m_state->ProcessPendingUploads(client, {});
+}
+
+void ReplayUploader::ScanReplayDirectoriesForTests(bool initialScan) {
+    m_state->m_running = true;
+    m_state->ScanReplayDirectories(initialScan, AutoUploadEnabled(Config::Read()), Config::Revision());
+    m_state->m_running = false;
 }
 
 void ReplayUploader::AnalyzeSavedReplaysForTests(std::chrono::steady_clock::time_point now) {
@@ -399,13 +470,15 @@ void ReplayUploader::WorkerState::CheckReplayWasSaved(std::chrono::steady_clock:
     std::cout << "[ReplayUploader] Rocket League saved no replay after the Save Replay keystroke\n";
 }
 
-void ReplayUploader::WorkerState::ScanReplayDirectories(bool initialScan, bool uploadEnabled) {
+void ReplayUploader::WorkerState::ScanReplayDirectories(bool initialScan, bool uploadEnabled, uint64_t revision) {
     if (m_scanForTests) {
         m_scanForTests(initialScan);
         return;
     }
     if (!m_db) return;
     const bool enqueue = !initialScan && uploadEnabled;
+    std::optional<std::string> destination;
+    std::string visibility;
     for (const auto& dir : ReplayDirectories()) {
         std::error_code ec;
         for (auto it = fs::directory_iterator(dir, ec); it != fs::directory_iterator(); it.increment(ec)) {
@@ -413,10 +486,20 @@ void ReplayUploader::WorkerState::ScanReplayDirectories(bool initialScan, bool u
             if (_wcsicmp(it->path().extension().c_str(), L".replay") != 0 || !it->is_regular_file(ec) || it->is_symlink(ec)) continue;
             const auto path = Utf8Path(it->path());
             if (!initialScan && m_db->GetReplayUploadByPath(path)) continue;
-            if (!AutoUploadEnabled() && (enqueue || !Config::ReadFlag(&ConfigData::analyze_saved_replays))) return;
-            m_db->RecordDiscoveredReplay(path, Utf8Path(it->path().filename()), "", enqueue ? "pending" : "skipped",
-                                         enqueue ? "" : initialScan ? "Existing replay"
-                                                                    : "Auto-upload disabled");
+            if (enqueue) {
+                if (!destination) {
+                    const auto config = Config::Read();
+                    if (!AutoUploadEnabled(config)) return;
+                    destination = ReplayDestinationFingerprint(config.ballchasing_token);
+                    visibility = config.ballchasing_visibility;
+                }
+                if (Config::Revision() != revision) return;
+                m_db->RecordDiscoveredReplay(path, Utf8Path(it->path().filename()), "", "pending", "", *destination, visibility);
+            } else {
+                if (!uploadEnabled && !Config::ReadFlag(&ConfigData::analyze_saved_replays)) return;
+                m_db->RecordDiscoveredReplay(path, Utf8Path(it->path().filename()), "", "skipped",
+                                             initialScan ? "Existing replay" : "Auto-upload disabled");
+            }
         }
     }
 }
@@ -497,17 +580,45 @@ bool ReplayUploader::WorkerState::AnalyzeSavedReplays(std::chrono::steady_clock:
 void ReplayUploader::WorkerState::ProcessPendingUploads(Http::IHttpClient& client, std::stop_token stopToken) {
     if (!m_db) return;
     const auto revision = Config::Revision();
-    const auto conf = Config::Read();
-    if (!conf.auto_upload_replays || !conf.ballchasing_upload_notice_accepted || conf.ballchasing_token.empty()) return;
-    if (m_status && m_status->ballchasingTokenRejected.load()) return;
+    const auto queueRevision = m_db->ReplayQueueRevision();
+    if (m_uploadRevision != revision || m_queueRevision != queueRevision) {
+        auto config = Config::Read();
+        auto destination = ReplayDestinationFingerprint(config.ballchasing_token);
+        const bool reconcile = !m_uploadRevision || m_queueRevision != queueRevision || destination != m_destination ||
+                               m_visibility != config.ballchasing_visibility;
+        if (Config::Revision() != revision) return;
+        if (reconcile && !m_db->PauseReplayUploadsForReview(destination, config.ballchasing_visibility)) return;
+        if (m_tokenRejected && destination != m_destination) {
+            m_tokenRejected = false;
+            if (m_status) m_status->ballchasingTokenRejected.store(false);
+        }
+        m_uploadEnabled = AutoUploadEnabled(config);
+        m_uploadRevision = revision;
+        m_queueRevision = queueRevision;
+        if (reconcile) {
+            m_destination = std::move(destination);
+            m_visibility = std::move(config.ballchasing_visibility);
+            PublishUploadState();
+        }
+    }
+    if (m_retryAt && m_retryAt <= UnixNow()) PublishUploadState();
+    if (!m_uploadEnabled || m_destination.empty() || m_retryAt || stopToken.stop_requested()) return;
+    if (m_status ? m_status->ballchasingTokenRejected.load() : m_tokenRejected) return;
 
     auto pending = m_db->GetPendingReplayUploads(5);
+    if (pending.empty()) return;
+    const auto conf = Config::Read();
+    if (!AutoUploadEnabled(conf) || Config::Revision() != revision) return;
     for (auto& rec : pending) {
         if (stopToken.stop_requested() || Config::Revision() != revision ||
             (m_status && m_status->ballchasingTokenRejected.load())) break;
 
+        if (!AllowsDestination(rec, m_destination, conf.ballchasing_visibility)) {
+            m_db->UpdateReplayUploadState(rec.id, "review", rec.attempts, rec.nextAttemptAt, rec.lastHttpStatus, rec.lastError);
+            continue;
+        }
         const auto defer = [&](const char* reason) {
-            const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            const auto now = UnixNow();
             const auto age = now - rec.createdAt;
             const int delay = age > 1800 ? 3600 : age > 60 ? 30
                                                            : 5;
@@ -552,17 +663,19 @@ void ReplayUploader::WorkerState::ProcessPendingUploads(Http::IHttpClient& clien
             defer(ctx.isAttributed ? "Waiting for match result" : "Waiting for replay match ID");
         } else if (decision == ReplayFilterResult::Skip) {
             m_db->UpdateReplayUploadState(rec.id, "skipped", rec.attempts, 0, 0, "Filtered out by upload settings");
-        } else if (m_db->SetReplayUploading(rec.id)) {
-            UploadReplayRecord(rec, file.bytes, conf, revision, client, stopToken);
+        } else {
+            // Once a narrower request starts, even a crash must not restore the wider audience.
+            if (!rec.keepPrivate) rec.visibility = conf.ballchasing_visibility;
+            if (m_db->SetReplayUploading(rec) && !UploadReplayRecord(rec, file.bytes, conf, revision, client, stopToken)) break;
         }
     }
-    if (!pending.empty() && m_running.load()) PublishUploadState();
+    if (ShutdownJoin::Clock::now() < m_deadline.load()) PublishUploadState();
 }
 
-void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& rec, std::span<const unsigned char> bytes,
+bool ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& rec, std::span<const unsigned char> bytes,
                                                      const ConfigData& conf, uint64_t revision, Http::IHttpClient& client, std::stop_token stopToken) {
     Http::HttpRequest request;
-    request.url = "https://ballchasing.com/api/v2/upload?visibility=" + NormalizeVisibility(conf.ballchasing_visibility);
+    request.url = "https://ballchasing.com/api/v2/upload?visibility=" + rec.visibility;
     request.headers.emplace_back("Authorization: " + conf.ballchasing_token);
     request.multipartFile = bytes;
     request.multipartFileName = "replay.replay";
@@ -573,12 +686,12 @@ void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& r
     request.httpsOnly = true;
     request.followLocation = false;
     request.maxResponseBytes = 1024 * 1024;
-    request.shouldAbort = [stopToken, &conf, revision]() mutable {
-        if (stopToken.stop_requested()) return true;
+    request.shouldAbort = [this, stopToken, &conf, revision]() mutable {
+        if (stopToken.stop_requested() || (m_status && m_status->ballchasingTokenRejected.load())) return true;
         const auto latest = Config::Revision();
         if (latest == revision) return false;
         const auto current = Config::Read();
-        if (!current.auto_upload_replays || !current.ballchasing_upload_notice_accepted ||
+        if (!AutoUploadEnabled(current) ||
             current.ballchasing_token != conf.ballchasing_token || current.ballchasing_visibility != conf.ballchasing_visibility ||
             current.ballchasing_filter_ranked_only != conf.ballchasing_filter_ranked_only ||
             current.ballchasing_filter_wins_only != conf.ballchasing_filter_wins_only) return true;
@@ -586,11 +699,19 @@ void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& r
         return false;
     };
 
-    const auto response = client.Request(request);
-    if (ShutdownJoin::Clock::now() >= m_deadline.load()) return;
+    Http::HttpResponse response;
+    if (request.shouldAbort())
+        response.cancelled = true;
+    else
+        response = client.Request(request);
+    if (ShutdownJoin::Clock::now() >= m_deadline.load()) return false;
     if (response.cancelled) {
-        m_db->UpdateReplayUploadState(rec.id, "pending", rec.attempts, 0, 0, "Upload interrupted");
-        return;
+        const auto current = Config::Read();
+        const auto destination = ReplayDestinationFingerprint(current.ballchasing_token);
+        const bool safe = AllowsDestination(rec, destination, current.ballchasing_visibility);
+        m_db->UpdateReplayUploadState(rec.id, safe ? "pending" : "review", rec.attempts, 0, 0, "Upload interrupted");
+        if (!safe) m_db->PauseReplayUploadsForReview(destination, current.ballchasing_visibility);
+        return false;
     }
     long http_code = response.statusCode;
     if (response.transportError != 0) {
@@ -602,21 +723,22 @@ void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& r
     std::uniform_int_distribution<int> dist(0, 3);
     int jitter = dist(rng);
 
-    auto decision = EvaluateUploadResponse(http_code, response.body, rec.attempts, 5, static_cast<int>(response.retryAfterSeconds), jitter);
-
-    if (decision.tokenInvalid && m_status) {
-        m_status->ballchasingTokenRejected.store(true);
-        m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
+    const auto now = UnixNow();
+    const auto decision = EvaluateUploadResponse(http_code, response.body, rec.attempts, 5, RetryAfterSeconds(response, now), jitter);
+    if (decision.tokenInvalid && Config::Read().ballchasing_token == conf.ballchasing_token) {
+        m_tokenRejected = true;
+        if (m_status) {
+            m_status->ballchasingTokenRejected.store(true);
+            m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 
-    int64_t nextAttemptAt = 0;
-    if (decision.newState == "pending") {
-        nextAttemptAt = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count() + decision.nextAttemptDelaySeconds;
-    }
-
-    if (m_db) {
-        const int attempts = decision.tokenInvalid ? rec.attempts : rec.attempts + 1;
-        m_db->UpdateReplayUploadState(rec.id, decision.newState, attempts, nextAttemptAt, http_code, decision.errorMessage, decision.ballchasingId, decision.ballchasingUrl);
+    const int64_t nextAttemptAt = decision.nextAttemptDelaySeconds > 0 ? now + decision.nextAttemptDelaySeconds : 0;
+    const int attempts = decision.tokenInvalid || decision.quotaLimited ? rec.attempts : rec.attempts + 1;
+    if (!m_db->UpdateReplayUploadState(rec.id, decision.newState, attempts, nextAttemptAt, http_code, decision.errorMessage,
+                                       decision.ballchasingId, decision.ballchasingUrl, decision.cooldownReason)) {
+        std::cerr << "[ReplayUploader] Could not save the upload result.\n";
+        return false;
     }
 
     if (m_status && !rec.matchGuid.empty() && !decision.ballchasingUrl.empty() &&
@@ -630,15 +752,17 @@ void ReplayUploader::WorkerState::UploadReplayRecord(const ReplayUploadRecord& r
 
     std::cout << "[ReplayUploader] Upload result for " << PrivacyLog::Sensitive(rec.filePath, "replay path")
               << " -> state: " << decision.newState << " (HTTP " << http_code << ")\n";
+    return !decision.tokenInvalid && decision.cooldownReason.empty();
 }
 
 void ReplayUploader::WorkerState::PublishUploadState() {
-    if (!m_db || !m_status) return;
-    std::lock_guard publishLock(m_publishMutex);
-    const ReplayUploadStatus status = m_db->GetReplayUploadStatus();
+    auto status = m_db->GetReplayUploadStatus(m_destination);
+    m_watchQueue = status.review > 0 || status.failed > 0 || status.retryAt > 0;
+    m_retryAt = status.retryAt;
+    if (!m_status) return;
     std::lock_guard statusLock(m_status->replayUploadMutex);
     if (status == m_status->replayUploadStatus) return;
-    m_status->replayUploadStatus = status;
+    m_status->replayUploadStatus = std::move(status);
     m_status->replayUploadVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -660,7 +784,7 @@ void ReplayUploader::WorkerState::WorkerLoop() {
     while (m_running.load()) {
         const auto revision = Config::Revision();
         const bool analyze = Config::ReadFlag(&ConfigData::analyze_saved_replays);
-        const bool upload = AutoUploadEnabled();
+        const bool upload = Config::ReadFlag(&ConfigData::auto_upload_replays) && AutoUploadEnabled(Config::Read());
         const bool save = Config::ReadFlag(&ConfigData::auto_save_replays);
         if (!analyze) {
             analysisWasEnabled = false;
@@ -689,14 +813,13 @@ void ReplayUploader::WorkerState::WorkerLoop() {
             }
             if ((analyze || upload) && (gameRunning || gameWasRunning || (analyze && !analysisWasEnabled))) {
                 const bool initialScan = upload ? !uploadWasEnabled : !analysisWasEnabled;
-                ScanReplayDirectories(initialScan, upload);
+                ScanReplayDirectories(initialScan, upload, revision);
                 uploadWasEnabled = upload && gameRunning;
                 analysisWasEnabled = analyze;
                 analysisPending = analyze;
             }
             if (!m_running.load()) return;
             if (analysisPending) analysisPending = AnalyzeSavedReplays(std::chrono::steady_clock::now());
-            if (upload && (gameRunning || gameWasRunning)) PublishUploadState();
         } catch (const std::exception& e) {
             std::cout << "[ReplayUploader] Worker loop error: " << e.what() << "\n";
         }
@@ -714,30 +837,22 @@ void ReplayUploader::WorkerState::WorkerLoop() {
 void ReplayUploader::WorkerState::UploadLoop(std::stop_token stopToken) {
     Http::CurlHttpClient client;
     const auto subscription = WatchConfig();
-    bool published = false;
     while (m_running.load()) {
         const auto revision = Config::Revision();
-        if (!m_uploadTaskForTests && !AutoUploadEnabled()) {
-            published = false;
-            std::unique_lock lock(m_mutex);
-            m_cv.wait(lock, [&] { return !m_running.load() || Config::Revision() != revision; });
-            continue;
-        }
         try {
-            if (m_uploadTaskForTests) {
+            if (m_uploadTaskForTests)
                 m_uploadTaskForTests();
-            } else {
-                if (!published) {
-                    PublishUploadState();
-                    published = true;
-                }
+            else
                 ProcessPendingUploads(client, stopToken);
-            }
         } catch (const std::exception& e) {
             std::cout << "[ReplayUploader] Upload loop error: " << e.what() << "\n";
         }
 
-        std::unique_lock<std::mutex> lock(m_mutex);
-        m_cv.wait_for(lock, std::chrono::milliseconds(1000), [this]() { return !m_running.load(); });
+        std::unique_lock lock(m_mutex);
+        const auto wake = [&] { return !m_running.load() || Config::Revision() != revision; };
+        if (!m_uploadTaskForTests && !m_uploadEnabled && !m_watchQueue && (!m_db || m_uploadRevision == revision))
+            m_cv.wait(lock, wake);
+        else
+            m_cv.wait_for(lock, std::chrono::seconds(1), wake);
     }
 }

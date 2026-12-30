@@ -229,7 +229,7 @@ TEST_F(HistoryReadModels, ReplayLinksReloadBothSlotsButUploadStatusDoesNot) {
 
     const auto pageRevision = page.Read().revision;
     const auto detailRevision = detail.Read().revision;
-    ASSERT_TRUE(db.RecordDiscoveredReplay("second.replay", "second.replay", "second"));
+    ASSERT_TRUE(db.RecordDiscoveredReplay("second.replay", "second.replay", "second", "pending", "", std::string(64, 'a'), "private"));
     const auto replay = db.GetReplayUploadByPath("second.replay");
     ASSERT_TRUE(replay);
     ASSERT_TRUE(db.UpdateReplayUploadState(replay->id, "pending", 1, 0, 0, "retry"));
@@ -300,7 +300,7 @@ TEST_F(HistoryReadModels, ReplayOnlyMergeReloadsHistoryEvenWithoutNewMatches) {
     {
         DatabaseManager source;
         ASSERT_TRUE(source.Initialize(path));
-        ASSERT_TRUE(source.RecordDiscoveredReplay("import.replay", "import.replay", "second"));
+        ASSERT_TRUE(source.RecordDiscoveredReplay("import.replay", "import.replay", "second", "pending", "", std::string(64, 'a'), "private"));
         const auto replay = source.GetReplayUploadByPath("import.replay");
         ASSERT_TRUE(replay);
         ASSERT_TRUE(source.UpdateReplayUploadState(replay->id, "uploaded", 1, 0, 200, "", "import", url));

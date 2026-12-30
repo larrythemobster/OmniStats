@@ -184,7 +184,6 @@ bool RmlUiController::Initialize(HWND hwnd, ID3D11Device* device, ID3D11DeviceCo
         m_context->AddEventListener(event, this);
     }
     m_context->AddEventListener("blur", this, true);
-    if (m_pendingBallchasingToken.empty()) m_pendingBallchasingToken = m_config.ballchasing_token;
     SnapshotState();
     SyncPromptVisibility();
     UpdateThemeProperties();
@@ -701,6 +700,10 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         scaleChanged = SanitizedUiScale(config.ui_scale) != m_appliedUiScale;
         themeChanged = !Themes::Equal(Themes::Read(config), Themes::Read(m_config)) || m_fontService.FontsDifferFromApplied(config) ||
                        config.raised_cards != m_config.raised_cards || m_scaledCardFonts != std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
+        if (config.ballchasing_token != m_config.ballchasing_token) {
+            m_pendingBallchasingToken.clear();
+            m_showBallchasingToken = false;
+        }
         m_config = config;
     }
 
@@ -724,6 +727,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_themeEditor.Revert();
         FinishBindCapture();
         m_showBallchasingToken = false;
+        m_pendingBallchasingToken.clear();
         m_confirmReplayUploads = false;
         m_confirmDeleteHistory = false;
         m_confirmRotateKey = false;

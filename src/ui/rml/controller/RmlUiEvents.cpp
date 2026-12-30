@@ -24,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include "network/api/RemoteConfig.hpp"
+#include "network/api/ReplayUploader.hpp"
 #include "network/telemetry/TelemetryManager.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/window/KeyNames.hpp"
@@ -469,15 +470,15 @@ void RmlUiController::HandleClick(Rml::Element* target) {
         if (url.rfind("https://ballchasing.com/", 0) == 0) {
             ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
+    } else if (action == "replay-review-private" || action == "replay-review-discard") {
+        ReviewReplayUpload(target, action == "replay-review-discard");
     } else if (action == "retry-failed-uploads") {
-        if (m_dbManager) {
-            m_dbManager->AsyncRetryFailedReplayUploads();
+        if (!m_dbManager) {
+            ShowToast("Can't retry uploads. The database is unavailable.", Toast::Error);
+            return;
         }
-        if (m_state) {
-            m_state->status->ballchasingTokenRejected.store(false);
-        }
-        ShowToast("Retrying failed replay uploads.", Toast::Info);
-        RebuildSettings();
+        m_dbManager->AsyncRetryFailedReplayUploads();
+        ShowToast("Retry requested. Uploads still respect Ballchasing's limits.", Toast::Info);
     } else if (action == "update-app") {
         m_showUpdatePrompt = false;
         if (m_state && !m_state->ui.updateDownloading) ExternalUpdaterLauncher::StartInteractiveUpdate(*m_state);
@@ -796,6 +797,49 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     }
 }
 
+void RmlUiController::ReviewReplayUpload(Rml::Element* target, bool discard) {
+    if (!m_dbManager || !m_state) {
+        ShowToast("Can't update the upload queue. The database is unavailable.", Toast::Error);
+        return;
+    }
+    int64_t id;
+    {
+        std::lock_guard lock(m_state->status->replayUploadMutex);
+        id = m_state->status->replayUploadStatus.reviewId;
+    }
+    if (id <= 0 || Attribute(target, "data-review-id") != std::to_string(id)) {
+        ShowToast("The upload queue changed. Review the file again.", Toast::Info);
+        m_deferredSettingsRefresh = true;
+        return;
+    }
+
+    std::string destination;
+    if (!discard) {
+        const auto saved = Config::Read();
+        // A click can arrive before a changed account or consent setting has reached the page.
+        if (saved.ballchasing_token == m_config.ballchasing_token && Config::HasCurrentConsent(saved) &&
+            saved.auto_upload_replays && saved.ballchasing_upload_notice_accepted &&
+            !m_state->status->ballchasingTokenRejected.load() &&
+            Attribute(target, "data-config-revision") == std::to_string(Config::Revision())) {
+            destination = ReplayDestinationFingerprint(saved.ballchasing_token);
+        }
+        if (destination.empty()) {
+            ShowToast("Check the current account and upload settings before approving this replay.", Toast::Info);
+            m_deferredSettingsRefresh = true;
+            return;
+        }
+    }
+    StartBackgroundTask("Updating upload queue...", [this, db = m_dbManager, id, destination = std::move(destination)](std::stop_token) -> std::function<void()> {
+        const bool saved = db->ResolveReplayReview(id, destination);
+        return [this, saved, discard = destination.empty()] {
+            if (!saved)
+                ShowToast("Couldn't save your choice. Check the upload queue and try again.", Toast::Error);
+            else
+                ShowToast(discard ? "Upload discarded. The replay stays on your PC." : "Replay queued for private upload.", Toast::Success);
+        };
+    });
+}
+
 void RmlUiController::HandleInput(Rml::Element* target) {
     const std::string key = Attribute(target, "data-setting");
     if (key.empty()) return;
@@ -816,9 +860,10 @@ void RmlUiController::HandleInput(Rml::Element* target) {
     }
 
     if (key == "ballchasing_token") {
+        if (value == m_config.ballchasing_token) return;
         m_pendingBallchasingToken = value;
         Config::Update([&](ConfigData& c) { c.ballchasing_token = value; });
-        if (m_state) m_state->status->ballchasingTokenRejected.store(false);
+        if (m_config.auto_upload_replays) m_deferredSettingsRefresh = true;
     } else if (key == "statsapi_path") {
         // Validate the completed path on blur, not after each character.
         return;
@@ -977,11 +1022,7 @@ void RmlUiController::HandleChange(Rml::Element* target, Rml::Event& event) {
             c.imperial_units = value == "imperial";
         else if (key == "crossbar_display_mode")
             c.crossbar_display_mode = value == "speed" ? "speed" : "raw";
-        else if (key == "ballchasing_token") {
-            c.ballchasing_token = value;
-            m_pendingBallchasingToken = value;
-            if (m_state) m_state->status->ballchasingTokenRejected.store(false);
-        } else if (key == "statsapi_path")
+        else if (key == "statsapi_path")
             c.rocket_league_stats_api_config_path = value;
         else if (key.rfind("widget_vis_", 0) == 0 || key.rfind("overlay_vis_", 0) == 0) {
             const bool perWidget = key.rfind("widget_vis_", 0) == 0;

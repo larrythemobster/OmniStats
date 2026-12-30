@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../TestWait.hpp"
 #include "../database/TempDirectory.hpp"
 #include "network/api/ReplayUploader.hpp"
 #include "ui/UiState.hpp"
@@ -63,6 +64,10 @@ class ReplayUploaderTestAccess {
 
     static void ProcessPendingUploads(ReplayUploader& uploader, Http::IHttpClient& client) {
         uploader.ProcessPendingUploadsForTests(client);
+    }
+
+    static void Scan(ReplayUploader& uploader, bool initial = false) {
+        uploader.ScanReplayDirectoriesForTests(initial);
     }
 
     static void AnalyzeSavedReplays(ReplayUploader& uploader, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
@@ -182,8 +187,11 @@ namespace {
         void SetUp() override {
             ASSERT_TRUE(db->Initialize(":memory:"));
             Config::Update([](ConfigData& conf) {
+                conf.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+                conf.terms_accepted_version = Config::CurrentTermsVersion;
                 conf.auto_upload_replays = true;
                 conf.ballchasing_upload_notice_accepted = true;
+                conf.ballchasing_visibility = "private";
                 conf.auto_save_replays = false;
                 conf.analyze_saved_replays = false;
                 conf.ballchasing_token = "test-token";
@@ -199,7 +207,9 @@ namespace {
 
         std::string QueueReplay(const std::filesystem::path& relativePath, const std::string& attributed = "") {
             auto path = (dir.path / relativePath).string();
-            EXPECT_TRUE(db->RecordDiscoveredReplay(path, relativePath.filename().string(), attributed, "pending", ""));
+            const auto conf = Config::Read();
+            EXPECT_TRUE(db->RecordDiscoveredReplay(path, relativePath.filename().string(), attributed, "pending", "",
+                                                   ReplayDestinationFingerprint(conf.ballchasing_token), conf.ballchasing_visibility));
             return path;
         }
 
@@ -215,6 +225,18 @@ namespace {
             match.myPrimaryId = "Epic|local|0";
             match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Me", .team = 0};
             db->SaveMatch(match);
+        }
+
+        void OpenFileDb() {
+            db.reset();
+            db = std::make_shared<DatabaseManager>();
+            ASSERT_TRUE(db->Initialize((dir.path / "queue.db").string())) << db->InitializationError();
+        }
+
+        void RetryFailed() {
+            const auto revision = db->ReplayQueueRevision();
+            db->AsyncRetryFailedReplayUploads();
+            ASSERT_TRUE(WaitForTestCondition([&] { return db->ReplayQueueRevision() != revision; }));
         }
 
         void MakeDue(const std::string& path) {
@@ -241,10 +263,12 @@ namespace {
                     response.cancelled = true;
                     return response;
                 }
+                if (overrideResponse) return *overrideResponse;
                 response.statusCode = 201;
                 response.body = R"({"id":"uploaded-replay"})";
                 return response;
             }
+            std::optional<Http::HttpResponse> overrideResponse;
             std::vector<std::string> uploadedGuids;
             std::function<void(const Http::HttpRequest&)> onUpload;
         };
@@ -392,6 +416,252 @@ TEST_F(ReplayUploadQueueTest, UploadConsentAndChangesAreEnforcedForEachRequest) 
     EXPECT_EQ(db->GetReplayUploadByPath(first)->state, "pending");
     EXPECT_EQ(db->GetReplayUploadByPath(first)->attempts, 0);
     EXPECT_EQ(db->GetReplayUploadByPath(second)->state, "pending");
+}
+
+TEST_F(ReplayUploadQueueTest, CurrentAgreementIsRequiredAtStartAndDuringTransfer) {
+    const auto path = QueueReplay("waiting.replay");
+    WriteReplay(path, "waiting");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    Config::Update([](ConfigData& c) { c.terms_accepted_version.clear(); }, false);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_TRUE(client.uploadedGuids.empty());
+    Config::Update([](ConfigData& c) { c.terms_accepted_version = Config::CurrentTermsVersion; }, false);
+    client.onUpload = [](const Http::HttpRequest& request) {
+        Config::Update([](ConfigData& c) { c.privacy_policy_accepted_version.clear(); }, false);
+        EXPECT_TRUE(request.shouldAbort());
+    };
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"waiting"});
+    EXPECT_EQ(db->GetReplayUploadByPath(path)->state, "pending");
+}
+
+TEST_F(ReplayUploadQueueTest, DiscoveryPinsAudienceAndPrivateApprovalSurvivesRestart) {
+    OpenFileDb();
+    const auto path = (dir.path / "offline.replay").string();
+    const auto destination = ReplayDestinationFingerprint("test-token");
+    {
+        auto status = std::make_shared<UiStatus>();
+        ReplayUploader uploader(nullptr, status, db);
+        ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+        ReplayUploaderTestAccess::Scan(uploader, true);
+        WriteReplay(path, "offline");
+        ReplayUploaderTestAccess::Scan(uploader);
+        const auto queued = db->GetReplayUploadByPath(path);
+        ASSERT_TRUE(queued);
+        EXPECT_EQ(queued->visibility, "private");
+        EXPECT_EQ(queued->destinationFingerprint, destination);
+        EXPECT_EQ(queued->destinationFingerprint.find("test-token"), std::string::npos);
+        Config::Update([](ConfigData& c) { c.ballchasing_visibility = "unlisted"; }, false);
+        ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+        EXPECT_TRUE(client.uploadedGuids.empty());
+        EXPECT_EQ(status->replayUploadStatus.review, 1);
+        EXPECT_EQ(status->replayUploadStatus.reviewFileName, "offline.replay");
+        EXPECT_EQ(status->replayUploadStatus.reviewVisibility, "private");
+        EXPECT_FALSE(db->SetReplayUploading(*queued));
+    }
+    OpenFileDb();
+    const auto status = db->GetReplayUploadStatus();
+    ASSERT_EQ(status.review, 1);
+    ASSERT_TRUE(db->ResolveReplayReview(status.reviewId, destination));
+    EXPECT_FALSE(db->ResolveReplayReview(status.reviewId, ""));
+    OpenFileDb();
+    Config::Update([](ConfigData& c) { c.ballchasing_visibility = "public"; }, false);
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    client.onUpload = [](const Http::HttpRequest& request) {
+        EXPECT_EQ(request.url, "https://ballchasing.com/api/v2/upload?visibility=private");
+    };
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"offline"});
+    EXPECT_EQ(db->GetReplayUploadByPath(path)->state, "done");
+}
+
+TEST_F(ReplayUploadQueueTest, AccountSwitchCancelsBatchAndDoesNotCarryPrivateApprovalToAnotherToken) {
+    const auto first = QueueReplay("one.replay");
+    const auto second = QueueReplay("two.replay");
+    WriteReplay(first, "one");
+    WriteReplay(second, "two");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    client.onUpload = [](const Http::HttpRequest& request) {
+        Config::Update([](ConfigData& c) { c.ballchasing_token = "other"; }, false);
+        EXPECT_TRUE(request.shouldAbort());
+    };
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    client.onUpload = {};
+    ASSERT_EQ(db->GetReplayUploadStatus().review, 2);
+    const auto paused = db->GetReplayUploadByPath(first);
+    ASSERT_TRUE(paused);
+    EXPECT_EQ(paused->attempts, 0);
+    EXPECT_EQ(paused->destinationFingerprint, ReplayDestinationFingerprint("test-token"));
+    ASSERT_TRUE(db->ResolveReplayReview(paused->id, ReplayDestinationFingerprint("other")));
+    const auto approved = db->GetReplayUploadByPath(first);
+    ASSERT_TRUE(approved);
+    ASSERT_TRUE(approved->keepPrivate);
+    Config::Update([](ConfigData& c) { c.ballchasing_token = "third"; }, false);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(db->GetReplayUploadStatus().review, 2);
+    EXPECT_FALSE(db->SetReplayUploading(*approved));
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"one"});
+}
+
+TEST_F(ReplayUploadQueueTest, RetrySkipsUnboundReplaysAndDiscardDoesNotDeleteOrRediscoverTheFile) {
+    const auto path = (dir.path / "unbound.replay").string();
+    WriteReplay(path, "unbound");
+    ASSERT_TRUE(db->RecordDiscoveredReplay(path, "unbound.replay", "", "failed", "Old failure"));
+    ASSERT_TRUE(db->RecordDiscoveredReplay("legacy", "legacy.replay"));
+    RetryFailed();
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    const auto status = db->GetReplayUploadStatus();
+    ASSERT_EQ(status.review, 2);
+    EXPECT_EQ(status.failed, 0);
+    EXPECT_TRUE(status.reviewVisibility.empty());
+    EXPECT_FALSE(db->ResolveReplayReview(status.reviewId, "not-a-fingerprint"));
+    ASSERT_TRUE(db->ResolveReplayReview(status.reviewId, ""));
+    ReplayUploaderTestAccess::Scan(uploader);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(db->GetReplayUploadByPath(path)->state, "skipped");
+    EXPECT_TRUE(std::filesystem::exists(path));
+    EXPECT_EQ(db->GetReplayUploadStatus().reviewFileName, "legacy.replay");
+    EXPECT_TRUE(client.uploadedGuids.empty());
+}
+
+TEST_F(ReplayUploadQueueTest, NarrowerAudienceAppliesWithoutReassigningDestination) {
+    Config::Update([](ConfigData& c) { c.ballchasing_visibility = "public"; }, false);
+    WriteReplay(QueueReplay("narrow.replay"), "narrow");
+    Config::Update([](ConfigData& c) { c.ballchasing_visibility = "private"; }, false);
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    client.onUpload = [](const Http::HttpRequest& request) {
+        EXPECT_EQ(request.url, "https://ballchasing.com/api/v2/upload?visibility=private");
+    };
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"narrow"});
+}
+
+TEST_F(ReplayUploadQueueTest, RetryCannotReopenTheAudienceAfterAnInterruptedPrivateAttempt) {
+    Config::Update([](ConfigData& c) { c.ballchasing_visibility = "public"; }, false);
+    const auto path = QueueReplay("narrowed.replay");
+    WriteReplay(path, "narrowed");
+    Config::Update([](ConfigData& c) { c.ballchasing_visibility = "private"; }, false);
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    client.onUpload = [](const Http::HttpRequest& request) {
+        EXPECT_EQ(request.url, "https://ballchasing.com/api/v2/upload?visibility=private");
+        Config::Update([](ConfigData& c) { c.ballchasing_visibility = "public"; }, false);
+    };
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    RetryFailed();
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"narrowed"});
+    EXPECT_EQ(db->GetReplayUploadStatus().reviewVisibility, "private");
+}
+
+TEST_F(ReplayUploadQueueTest, ManualRetryStartsANewAllowanceWithoutLosingLifetimeAttempts) {
+    const auto path = QueueReplay("retry.replay");
+    WriteReplay(path, "retry");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    client.overrideResponse.emplace().statusCode = 503;
+    for (int attempt = 1; attempt <= 5; ++attempt) {
+        ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+        const auto result = db->GetReplayUploadByPath(path);
+        ASSERT_TRUE(result);
+        ASSERT_EQ(result->attempts, attempt);
+        ASSERT_EQ(result->lifetimeAttempts, attempt);
+        if (attempt < 5) {
+            ASSERT_EQ(result->state, "pending");
+            ASSERT_TRUE(db->UpdateReplayUploadState(result->id, "pending", attempt, 0, 503, result->lastError));
+        } else {
+            ASSERT_EQ(result->state, "failed");
+        }
+    }
+    RetryFailed();
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    const auto next = db->GetReplayUploadByPath(path);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->state, "pending");
+    EXPECT_EQ(next->attempts, 1);
+    EXPECT_EQ(next->lifetimeAttempts, 6);
+}
+
+TEST_F(ReplayUploadQueueTest, ProviderWaitSurvivesManualRetryAndBlocksOtherFilesInBatch) {
+    const auto first = QueueReplay("failed.replay");
+    WriteReplay(first, "failed");
+    const auto item = db->GetReplayUploadByPath(first);
+    ASSERT_TRUE(item);
+    ASSERT_TRUE(db->UpdateReplayUploadState(item->id, "pending", 4, 0, 503, "Unavailable"));
+    WriteReplay(QueueReplay("next.replay"), "next");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    auto& limit = client.overrideResponse.emplace();
+    limit.statusCode = 503;
+    limit.retryAfterSeconds = 7200;
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    const auto failed = db->GetReplayUploadByPath(first);
+    ASSERT_TRUE(failed);
+    ASSERT_EQ(failed->state, "failed");
+    ASSERT_GT(failed->nextAttemptAt, 0);
+    RetryFailed();
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(db->GetReplayUploadByPath(first)->attempts, 0);
+    EXPECT_EQ(db->GetReplayUploadByPath(first)->nextAttemptAt, failed->nextAttemptAt);
+    EXPECT_TRUE(db->GetPendingReplayUploads().empty());
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"failed"});
+}
+
+TEST_F(ReplayUploadQueueTest, RetryAfterHttpDateStopsTheWholeBatch) {
+    WriteReplay(QueueReplay("one.replay"), "one");
+    WriteReplay(QueueReplay("two.replay"), "two");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    auto& limit = client.overrideResponse.emplace();
+    limit.statusCode = 429;
+    limit.headers["retry-after"] = "Sat, 01 Jan 2050 00:00:00 GMT";
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"one"});
+    EXPECT_EQ(db->GetReplayUploadStatus(ReplayDestinationFingerprint("test-token")).retryAt, 2524608000LL);
+}
+
+TEST_F(ReplayUploadQueueTest, DailyQuotaPausesOnlyThatAccountAcrossRestart) {
+    OpenFileDb();
+    const auto path = QueueReplay("limited.replay");
+    WriteReplay(path, "limited");
+    WriteReplay(QueueReplay("second.replay"), "second");
+    {
+        auto status = std::make_shared<UiStatus>();
+        ReplayUploader uploader(nullptr, status, db);
+        ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+        auto& limit = client.overrideResponse.emplace();
+        limit.statusCode = 403;
+        limit.body = R"({"error":"DAILY_UPLOAD_QUOTA_EXCEEDED"})";
+        limit.retryAfterSeconds = 3600;
+        ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+        EXPECT_FALSE(status->ballchasingTokenRejected.load());
+        const auto item = db->GetReplayUploadByPath(path);
+        ASSERT_TRUE(item);
+        EXPECT_EQ(item->state, "pending");
+        EXPECT_EQ(item->attempts, 0);
+        EXPECT_EQ(item->lifetimeAttempts, 1);
+        EXPECT_EQ(status->replayUploadStatus.retryAt, item->nextAttemptAt);
+        EXPECT_NE(status->replayUploadStatus.retryReason.find("daily"), std::string::npos);
+    }
+    OpenFileDb();
+    client.overrideResponse.reset();
+    WriteReplay(QueueReplay("after.replay"), "after");
+    ReplayUploader uploader(nullptr, nullptr, db);
+    ReplayUploaderTestAccess::SetDirectory(uploader, dir);
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, std::vector<std::string>{"limited"});
+    Config::Update([](ConfigData& c) { c.ballchasing_token = "different-account"; }, false);
+    WriteReplay(QueueReplay("other.replay"), "other");
+    ReplayUploaderTestAccess::ProcessPendingUploads(uploader, client);
+    EXPECT_EQ(client.uploadedGuids, (std::vector<std::string>{"limited", "other"}));
+    EXPECT_EQ(db->GetReplayUploadStatus().review, 3);
 }
 
 TEST_F(ReplayUploadQueueTest, LocalOnlyFindsExistingReplaysWithoutRunningGameOrQueuingAnUpload) {
@@ -637,6 +907,8 @@ TEST(ReplayUploaderTest, ScansWhileGameRunsAndOnceAfterExit) {
         conf.analyze_saved_replays = false;
         conf.auto_upload_replays = true;
         conf.ballchasing_upload_notice_accepted = true;
+        conf.privacy_policy_accepted_version = Config::CurrentPrivacyPolicyVersion;
+        conf.terms_accepted_version = Config::CurrentTermsVersion;
     },
                    false);
     std::mutex mutex;
@@ -770,6 +1042,20 @@ TEST(ReplayUploaderTest, EvaluateUploadResponse429AndRetryAfter) {
     auto dAttempt2 = EvaluateUploadResponse(429, "", 2, 5, -1, 2);
     EXPECT_EQ(dAttempt2.newState, "pending");
     EXPECT_EQ(dAttempt2.nextAttemptDelaySeconds, 22);
+}
+
+TEST(ReplayUploaderTest, QuotaIsNotAnInvalidTokenOrAFailedAttempt) {
+    const auto daily = EvaluateUploadResponse(403, "Daily upload limit reached", 4, 5, 123);
+    EXPECT_TRUE(daily.quotaLimited);
+    EXPECT_FALSE(daily.tokenInvalid);
+    EXPECT_EQ(daily.newState, "pending");
+    EXPECT_EQ(daily.nextAttemptDelaySeconds, 123);
+    const auto weekly = EvaluateUploadResponse(429, R"({"error":"weekly-quota-exceeded"})", 4);
+    EXPECT_TRUE(weekly.quotaLimited);
+    EXPECT_EQ(weekly.newState, "pending");
+    EXPECT_EQ(weekly.nextAttemptDelaySeconds, 7 * 86400);
+    EXPECT_NE(weekly.cooldownReason.find("weekly"), std::string::npos);
+    EXPECT_TRUE(EvaluateUploadResponse(403, "Invalid API token", 0).tokenInvalid);
 }
 
 TEST(ReplayUploaderTest, EvaluateUploadResponse5xxAndNetworkError) {

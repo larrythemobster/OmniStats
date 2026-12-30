@@ -513,6 +513,35 @@ namespace database::repository {
             }
         }
 
+        bool ApplyMigrationV17(sqlite::Connection& db, std::string&) {
+            if (!db.TableHasColumn("ProCoachingReports", "goal_shown_at"))
+                db.Execute("ALTER TABLE ProCoachingReports ADD COLUMN goal_shown_at INTEGER;");
+            if (!db.TableHasColumn("ReplayUploads", "destination_fingerprint"))
+                db.Execute("ALTER TABLE ReplayUploads ADD COLUMN destination_fingerprint TEXT NOT NULL DEFAULT '';");
+            if (!db.TableHasColumn("ReplayUploads", "visibility"))
+                db.Execute("ALTER TABLE ReplayUploads ADD COLUMN visibility TEXT NOT NULL DEFAULT '';");
+            if (!db.TableHasColumn("ReplayUploads", "keep_private"))
+                db.Execute("ALTER TABLE ReplayUploads ADD COLUMN keep_private INTEGER NOT NULL DEFAULT 0;");
+            if (!db.TableHasColumn("ReplayUploads", "lifetime_attempts")) {
+                db.Execute("ALTER TABLE ReplayUploads ADD COLUMN lifetime_attempts INTEGER NOT NULL DEFAULT 0;");
+                db.Execute("UPDATE ReplayUploads SET lifetime_attempts = attempts WHERE attempts > 0;");
+            }
+            // Never infer who should receive an older replay from today's settings.
+            db.Execute(R"(
+                UPDATE ReplayUploads SET state = 'review'
+                WHERE state IN ('pending', 'uploading', 'failed')
+                  AND (destination_fingerprint = '' OR visibility NOT IN ('private', 'unlisted', 'public'));
+                DROP INDEX IF EXISTS idx_replay_uploads_match_guid;
+                CREATE INDEX idx_replay_uploads_match_guid ON ReplayUploads(match_guid COLLATE NOCASE);
+                CREATE TABLE IF NOT EXISTS ReplayUploadCooldowns (
+                    destination_fingerprint TEXT PRIMARY KEY,
+                    retry_at INTEGER NOT NULL,
+                    reason TEXT NOT NULL
+                );
+            )");
+            return true;
+        }
+
         const std::vector<MigrationStep> kMigrations = {
             {1, kMigrationV1Sql, ApplyMigrationV1},
             {2, kMigrationV2Sql},
@@ -530,6 +559,7 @@ namespace database::repository {
             {14, kMigrationV14Sql},
             {15, nullptr, ApplyMigrationV15},
             {16, kMigrationV16Sql},
+            {17, nullptr, ApplyMigrationV17},
         };
 
         // Older writers kept the roster sample instead of the reconciled opening of a covered match.
@@ -598,7 +628,9 @@ namespace database::repository {
                                     "overtime_seconds stats_version"},
                 {"Sessions", "id account started_at ended_at wins losses mmr_change_json totals_json source rating_generation"},
                 {"ReplayUploads", "id file_path file_name match_guid state attempts next_attempt_at last_http_status last_error "
-                                  "ballchasing_id ballchasing_url created_at updated_at analysis_version"},
+                                  "ballchasing_id ballchasing_url created_at updated_at analysis_version destination_fingerprint "
+                                  "visibility keep_private lifetime_attempts"},
+                {"ReplayUploadCooldowns", "destination_fingerprint retry_at reason"},
                 {"TrackedAccounts", "primary_id platform platform_account_id nickname last_known_name created_at last_seen_at "
                                     "last_refresh_attempt_at last_successful_refresh_at sort_order discovery_source"},
                 {"TrackedAccountRanks", "primary_id playlist_key mmr rank_tier matches_played source fetched_at"},
@@ -614,7 +646,7 @@ namespace database::repository {
                 {"ImportedEncounters", "account primary_id playlist_id name wins_with losses_with wins_against losses_against last_seen"},
                 {"MatchRatingAttributions", "player_row_id rating_key segment ordinal coverage counter_origin_json pending_outcome_json "
                                             "pre_state pre_mmr pre_evidence_json post_state post_mmr post_evidence_json"},
-                {"ProCoachingReports", "account playlist_id first_match_id last_match_at session_matches baseline_matches saved_at"},
+                {"ProCoachingReports", "account playlist_id first_match_id last_match_at session_matches baseline_matches saved_at goal_shown_at"},
                 {"ProCoachingFindings", "account playlist_id first_match_id finding_id kind severity value baseline sample_matches "
                                         "baseline_matches practice"},
                 {"ProChallenges", "id account playlist_id metric target baseline baseline_matches higher_is_better game_count status "

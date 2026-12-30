@@ -194,7 +194,7 @@ TEST(TournamentBracketModelTest, SqlFailureIsNotAnUnknownResultAndRecovers) {
 TEST(ReplayUploadRetryTest, QueuedRetryMakesFailedUploadsPending) {
     DatabaseManager db;
     ASSERT_TRUE(db.Initialize(":memory:"));
-    ASSERT_TRUE(db.RecordDiscoveredReplay("failed.replay", "failed.replay", "", "failed", "Upload failed"));
+    ASSERT_TRUE(db.RecordDiscoveredReplay("failed.replay", "failed.replay", "", "failed", "Upload failed", std::string(64, 'a'), "private"));
     ASSERT_TRUE(db.RecordDiscoveredReplay("done.replay", "done.replay", "", "done"));
 
     db.AsyncRetryFailedReplayUploads();

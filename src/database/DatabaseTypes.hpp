@@ -79,7 +79,7 @@ struct ReplayUploadRecord {
     std::string filePath;
     std::string fileName;
     std::string matchGuid;
-    std::string state; // pending, uploading, done, duplicate, failed, skipped
+    std::string state; // pending, uploading, done, duplicate, failed, skipped, review
     int attempts = 0;
     int64_t nextAttemptAt = 0;
     int lastHttpStatus = 0;
@@ -88,6 +88,10 @@ struct ReplayUploadRecord {
     std::string ballchasingUrl;
     int64_t createdAt = 0;
     int64_t updatedAt = 0;
+    std::string destinationFingerprint;
+    std::string visibility;
+    bool keepPrivate = false;
+    int lifetimeAttempts = 0;
 };
 
 struct ReplayMatchInfo {

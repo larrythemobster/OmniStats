@@ -196,15 +196,23 @@ class DatabaseManager {
     bool MarkReplayAnalyzed(int64_t id, int version, const std::string& matchGuid);
     bool HasMatchAnalytics(const std::string& matchGuid);
     bool RecordDiscoveredReplay(const std::string& filePath, const std::string& fileName, const std::string& matchGuid = "",
-                                const std::string& initialState = "pending", const std::string& error = "");
+                                const std::string& initialState = "pending", const std::string& error = "",
+                                const std::string& destinationFingerprint = "", const std::string& visibility = "");
     bool UpdateReplayUploadState(int64_t id, const std::string& state, int attempts, int64_t nextAttemptAt, int lastHttpStatus,
-                                 const std::string& lastError, const std::string& ballchasingId = "", const std::string& ballchasingUrl = "");
-    bool SetReplayUploading(int64_t id);
+                                 const std::string& lastError, const std::string& ballchasingId = "", const std::string& ballchasingUrl = "",
+                                 const std::string& cooldownReason = "");
+    bool SetReplayUploading(const ReplayUploadRecord& record);
+    bool PauseReplayUploadsForReview(const std::string& destinationFingerprint, const std::string& visibility);
+    // Empty destination discards this queue entry, not the replay on disk.
+    bool ResolveReplayReview(int64_t id, const std::string& destinationFingerprint);
     bool RecoverStuckUploadingReplays();
     std::vector<ReplayUploadRecord> GetPendingReplayUploads(int limit = 10);
     std::optional<ReplayUploadRecord> GetReplayUploadByPath(const std::string& filePath);
-    ReplayUploadStatus GetReplayUploadStatus();
+    ReplayUploadStatus GetReplayUploadStatus(const std::string& destinationFingerprint = "");
     void AsyncRetryFailedReplayUploads();
+    uint64_t ReplayQueueRevision() const {
+        return m_replayQueueRevision.load(std::memory_order_acquire);
+    }
     std::optional<ReplayMatchInfo> QueryMatchReplayInfo(const std::string& matchGuid);
     bool SetReplayMatchGuid(int64_t id, const std::string& matchGuid);
 

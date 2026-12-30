@@ -1456,9 +1456,11 @@ TEST_F(DatabaseManagerTest, MergeDatabaseCopiesOnlyFinishedReplayUploadsWithLink
                    ('X:/pending.replay', 'pending.replay', NULL, 'pending', 'https://ballchasing.com/replay/pending', 1, 1),
                    ('X:/uploading.replay', 'uploading.replay', NULL, 'uploading', 'https://ballchasing.com/replay/uploading', 1, 1),
                    ('X:/failed.replay', 'failed.replay', NULL, 'failed', 'https://ballchasing.com/replay/failed', 1, 1),
+                   ('X:/review.replay', 'review.replay', NULL, 'review', 'https://ballchasing.com/replay/review', 1, 1),
                    ('X:/skipped.replay', 'skipped.replay', NULL, 'skipped', 'https://ballchasing.com/replay/skipped', 1, 1),
                    ('X:/no-link.replay', 'no-link.replay', NULL, 'done', NULL, 1, 1),
                    ('X:/empty-link.replay', 'empty-link.replay', NULL, 'duplicate', '', 1, 1);
+            UPDATE ReplayUploads SET lifetime_attempts = 7, visibility = 'private', destination_fingerprint = 'source-only' WHERE state = 'done';
         )");
     }
 
@@ -1469,6 +1471,9 @@ TEST_F(DatabaseManagerTest, MergeDatabaseCopiesOnlyFinishedReplayUploadsWithLink
     EXPECT_EQ(done->state, "done");
     EXPECT_EQ(done->matchGuid, "match-done");
     EXPECT_EQ(done->ballchasingUrl, "https://ballchasing.com/replay/done");
+    EXPECT_EQ(done->lifetimeAttempts, 7);
+    EXPECT_EQ(done->visibility, "private");
+    EXPECT_TRUE(done->destinationFingerprint.empty());
     const auto duplicate = dbManager->GetReplayUploadByPath("X:/duplicate.replay");
     ASSERT_TRUE(duplicate);
     EXPECT_EQ(duplicate->state, "duplicate");
@@ -3708,13 +3713,36 @@ TEST_F(DatabaseManagerTest, MigrationV3ToV4CreatesReplayUploadsTable) {
     std::filesystem::remove(backupPath);
 }
 
+TEST_F(DatabaseManagerTest, MigrationFromV16PausesUnknownReplayDestinationsAndPreservesLifetimeAttempts) {
+    auto db = database::sqlite::Connection::OpenInMemory();
+    std::string error;
+    ASSERT_TRUE(database::repository::Migrations::Migrate(db, 0, error)) << error;
+    db.Execute(R"(
+        DROP TABLE ReplayUploadCooldowns;
+        ALTER TABLE ReplayUploads DROP COLUMN destination_fingerprint;
+        ALTER TABLE ReplayUploads DROP COLUMN visibility;
+        ALTER TABLE ReplayUploads DROP COLUMN keep_private;
+        ALTER TABLE ReplayUploads DROP COLUMN lifetime_attempts;
+        ALTER TABLE ProCoachingReports DROP COLUMN goal_shown_at;
+        INSERT INTO ReplayUploads(file_path, file_name, state, attempts, created_at, updated_at)
+        VALUES ('a', 'a', 'pending', 1, 1, 1), ('b', 'b', 'uploading', 3, 1, 1), ('c', 'c', 'failed', 5, 1, 1),
+               ('d', 'd', 'done', 1, 1, 1), ('e', 'e', 'skipped', 0, 1, 1);
+        PRAGMA user_version = 16;
+    )");
+    ASSERT_TRUE(database::repository::Migrations::Migrate(db, db.UserVersion(), error)) << error;
+    EXPECT_EQ(QueryIntScalar(db.Handle(), "SELECT COUNT(*) FROM ReplayUploads WHERE state = 'review' AND destination_fingerprint = '';"), 3);
+    EXPECT_EQ(QueryIntScalar(db.Handle(), "SELECT COUNT(*) FROM ReplayUploads WHERE state IN ('done', 'skipped');"), 2);
+    EXPECT_EQ(QueryIntScalar(db.Handle(), "SELECT lifetime_attempts FROM ReplayUploads WHERE file_path = 'c';"), 5);
+    EXPECT_TRUE(db.TableHasColumn("ProCoachingReports", "goal_shown_at"));
+}
+
 TEST_F(DatabaseManagerTest, RecoverStuckUploadingReplaysRestoresPending) {
-    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("path/to/demo1.replay", "demo1.replay", "guid-1", "pending"));
-    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("path/to/demo2.replay", "demo2.replay", "guid-2", "pending"));
+    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("path/to/demo1.replay", "demo1.replay", "guid-1", "pending", "", std::string(64, 'a'), "private"));
+    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("path/to/demo2.replay", "demo2.replay", "guid-2", "pending", "", std::string(64, 'a'), "private"));
 
     auto rec1 = dbManager->GetReplayUploadByPath("path/to/demo1.replay");
     ASSERT_TRUE(rec1.has_value());
-    EXPECT_TRUE(dbManager->SetReplayUploading(rec1->id));
+    EXPECT_TRUE(dbManager->SetReplayUploading(*rec1));
 
     auto rec1After = dbManager->GetReplayUploadByPath("path/to/demo1.replay");
     ASSERT_TRUE(rec1After.has_value());
@@ -3745,7 +3773,7 @@ TEST_F(DatabaseManagerTest, MatchDetailAndQueryMatchesReturnBallchasingInfoWhenJ
     snap.roster[pid] = PlayerData{.primaryId = pid, .name = "Hero", .team = 0, .mmr = 1100};
     dbManager->SaveMatch(snap);
 
-    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("C:\\Demos\\bc123.replay", "bc123.replay", guid, "pending"));
+    ASSERT_TRUE(dbManager->RecordDiscoveredReplay("C:\\Demos\\bc123.replay", "bc123.replay", "BC-GUID-123", "pending", "", std::string(64, 'a'), "private"));
     auto rec = dbManager->GetReplayUploadByPath("C:\\Demos\\bc123.replay");
     ASSERT_TRUE(rec.has_value());
     EXPECT_TRUE(dbManager->UpdateReplayUploadState(rec->id, "done", 1, 0, 201, "", "bc-upload-id-999", "https://ballchasing.com/replay/bc-upload-id-999"));

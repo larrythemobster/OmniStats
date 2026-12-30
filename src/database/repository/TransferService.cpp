@@ -497,9 +497,10 @@ namespace database::repository {
                 error = "Failed to open replay upload CSV export.";
                 return false;
             }
-            replaysCsv << "id,file_path,file_name,match_guid,state,attempts,next_attempt_at,last_http_status,last_error,ballchasing_id,ballchasing_url,created_at,updated_at\n";
+            replaysCsv << "id,file_path,file_name,match_guid,state,attempts,next_attempt_at,last_http_status,last_error,ballchasing_id,ballchasing_url,created_at,updated_at,lifetime_attempts,visibility\n";
             const char* ruSql =
-                "SELECT id, file_path, file_name, COALESCE(match_guid, ''), state, attempts, next_attempt_at, last_http_status, COALESCE(last_error, ''), COALESCE(ballchasing_id, ''), COALESCE(ballchasing_url, ''), created_at, updated_at "
+                "SELECT id, file_path, file_name, COALESCE(match_guid, ''), state, attempts, next_attempt_at, last_http_status, COALESCE(last_error, ''), "
+                "COALESCE(ballchasing_id, ''), COALESCE(ballchasing_url, ''), created_at, updated_at, lifetime_attempts, visibility "
                 "FROM ReplayUploads ORDER BY id ASC;";
             try {
                 sqlite::Statement ruStmt(db, ruSql);
@@ -517,6 +518,8 @@ namespace database::repository {
                     std::string ballchasingUrl = ruStmt.Get<std::string>(10);
                     int64_t createdAt = ruStmt.Get<int64_t>(11);
                     int64_t updatedAt = ruStmt.Get<int64_t>(12);
+                    const int lifetimeAttempts = ruStmt.Get<int>(13);
+                    const auto visibility = ruStmt.Get<std::string>(14);
 
                     nlohmann::json rObj;
                     rObj["id"] = rId;
@@ -525,6 +528,8 @@ namespace database::repository {
                     rObj["match_guid"] = matchGuid;
                     rObj["state"] = state;
                     rObj["attempts"] = attempts;
+                    rObj["lifetime_attempts"] = lifetimeAttempts;
+                    rObj["visibility"] = visibility;
                     rObj["next_attempt_at"] = nextAttemptAt;
                     rObj["last_http_status"] = lastHttpStatus;
                     rObj["last_error"] = lastError;
@@ -546,7 +551,9 @@ namespace database::repository {
                                << CsvEscape(ballchasingId) << ","
                                << CsvEscape(ballchasingUrl) << ","
                                << createdAt << ","
-                               << updatedAt << "\n";
+                               << updatedAt << ","
+                               << lifetimeAttempts << ","
+                               << CsvEscape(visibility) << "\n";
                 }
             } catch (...) {
                 error = "Failed to query replay uploads for export.";
@@ -1044,19 +1051,21 @@ namespace database::repository {
 
             {
                 const char* selReplaySql =
-                    "SELECT file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, ballchasing_id, ballchasing_url, created_at, updated_at "
-                    "FROM ReplayUploads WHERE ballchasing_url != '' AND state NOT IN ('pending', 'uploading', 'failed', 'skipped');";
+                    "SELECT file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, "
+                    "ballchasing_id, ballchasing_url, created_at, updated_at, lifetime_attempts, visibility "
+                    "FROM ReplayUploads WHERE ballchasing_url != '' AND state IN ('done', 'duplicate', 'uploaded');";
                 const char* insReplaySql =
-                    "INSERT OR IGNORE INTO ReplayUploads (file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, last_error, ballchasing_id, ballchasing_url, created_at, updated_at) "
-                    "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12);";
+                    "INSERT OR IGNORE INTO ReplayUploads (file_path, file_name, match_guid, state, attempts, next_attempt_at, last_http_status, "
+                    "last_error, ballchasing_id, ballchasing_url, created_at, updated_at, lifetime_attempts, visibility) "
+                    "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14);";
                 sqlite::Statement selReplayStmt(srcDb, selReplaySql);
                 sqlite::Statement insReplayStmt(db, insReplaySql);
                 while (selReplayStmt.Step()) {
                     insReplayStmt.Reset();
-                    for (int i = 0; i < 12; ++i) {
+                    for (int i = 0; i < selReplayStmt.ColumnCount(); ++i) {
                         if (selReplayStmt.IsNull(i)) {
                             insReplayStmt.BindNull(i + 1);
-                        } else if (i == 4 || i == 6) {
+                        } else if (i == 4 || i == 6 || i == 12) {
                             insReplayStmt.Bind(i + 1, selReplayStmt.Get<int>(i));
                         } else if (i == 5 || i == 10 || i == 11) {
                             insReplayStmt.Bind(i + 1, selReplayStmt.Get<int64_t>(i));

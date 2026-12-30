@@ -286,6 +286,12 @@ struct ReplayUploadStatus {
     int retrying = 0;
     int failed = 0;
     int total = 0;
+    int review = 0;
+    int64_t reviewId = 0;
+    std::string reviewFileName;
+    std::string reviewVisibility;
+    int64_t retryAt = 0;
+    std::string retryReason;
 
     bool operator==(const ReplayUploadStatus&) const = default;
 };
