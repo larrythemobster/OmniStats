@@ -10,11 +10,21 @@
 #include <sstream>
 #include <string>
 
-#include "utils/Storage.hpp"
-
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy) {
+std::string SettingsPages::BackupDescription(const database::AutoBackup::Entry& backup) {
+    const auto when = static_cast<std::time_t>(backup.createdAtUnix);
+    std::tm local{};
+    localtime_s(&local, &when);
+    char date[64]{};
+    std::strftime(date, sizeof(date), "%d %b %Y, %H:%M", &local);
+    const auto size = backup.bytes < 1048576 ? std::format("{:.1f} KB", backup.bytes / 1024.0)
+                                             : std::format("{:.1f} MB", backup.bytes / 1048576.0);
+    return std::format("{} · {} · {}", date, backup.replaced ? "Before a restore" : "Weekly backup", size);
+}
+
+std::string SettingsPages::RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy,
+                                      const std::optional<std::vector<database::AutoBackup::Entry>>& backups) {
     const std::string detailedSummary =
         (summary && summary->matchCount > 0 && !summary->sinceDate.empty())
             ? ("Detailed stats recorded since " + summary->sinceDate + " · " + std::to_string(summary->matchCount) + (summary->matchCount == 1 ? " match" : " matches"))
@@ -40,22 +50,21 @@ std::string SettingsPages::RenderData(const ConfigData& config, const DetailedSt
         << ActionRow("Merge another database", "Import matches from a backup or another PC's omnistats.db. OmniStats skips duplicates.",
                      Button("merge-database", "Choose database...", "ghost", busy))
         << SectionEnd();
-    out << SectionStart("Weekly backups")
-        << ToggleControl("auto_backups", "Back up match history every week", "Kept on this PC. OmniStats keeps the last four.", config.auto_backups);
-    const auto backups = database::AutoBackup::List(Storage::GetDataDirectory() + Storage::APP_NAME + ".db");
-    if (backups.empty()) out << "<div class='setting-help section-help'>No backups yet. OmniStats checks for one each time it starts.</div>";
-    for (const auto& backup : backups) {
-        const auto when = static_cast<std::time_t>(backup.createdAtUnix);
-        std::tm local{};
-        localtime_s(&local, &when);
-        char date[64]{};
-        std::strftime(date, sizeof(date), "%d %b %Y, %H:%M", &local);
-        out << ActionRow(date, std::format("{}{:.1f} MB", backup.replaced ? "Saved before a restore, " : "", static_cast<double>(backup.bytes) / 1048576.0),
-                         "<button class='ghost' data-action='restore-backup' data-file='" + Escape(backup.name) + "'" + (busy ? " disabled='disabled'" : "") + ">Restore...</button>");
+    out << SectionStart("Automatic backups")
+        << ToggleControl("auto_backups", "Back up match history every week", "OmniStats keeps the last four weekly backups on this PC.", config.auto_backups);
+    if (!backups) {
+        out << "<div class='setting-help section-help'>Looking for backups...</div>";
+    } else if (backups->empty()) {
+        out << "<div class='setting-help section-help'>No backups found. OmniStats checks for one each time it starts.</div>";
+    } else {
+        for (const auto& backup : *backups) {
+            out << ActionRow(BackupDescription(backup), backup.name,
+                             "<button class='ghost' data-action='restore-backup' data-file='" + Escape(backup.name) + "'" + (busy ? " disabled='disabled'" : "") + ">Restore...</button>");
+        }
     }
     out << SectionEnd();
     out << SectionStart("Delete history on this PC")
-        << "<div class='setting-help section-help'>Permanently removes match history, weekly backups and your saved account identity. Keeps settings, service tokens and tracked accounts.</div>"
+        << "<div class='setting-help section-help'>Review the records and automatic copies that will be deleted. This won't erase all personal data or delete your online account.</div>"
         << Button("delete-history", "Review deletion...", "danger", busy)
         << SectionEnd();
     return out.str();

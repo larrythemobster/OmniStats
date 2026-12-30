@@ -677,19 +677,13 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                 });
             }
         }
-    } else if (action == "delete-history") {
-        m_confirmDeleteHistory = true;
-        RebuildSettings();
-    } else if (action == "cancel-delete-history") {
-        m_confirmDeleteHistory = false;
-        RebuildSettings();
+    } else if (action == "delete-history" || action == "retry-history-review") {
+        if (action == "delete-history") m_dataReviewOpener = target->GetObserverPtr();
+        ReviewHistoryDeletion();
+    } else if (action == "cancel-delete-history" || action == "cancel-restore-backup") {
+        CancelDataReview();
     } else if (action == "confirm-delete-history") {
-        DeleteLocalHistory();
-        m_confirmDeleteHistory = false;
-        m_config = Config::Read();
-        SnapshotState();
-        RebuildSettings();
-        RebuildVisibleUi(true);
+        if (m_confirmDeleteHistory && m_historyReview) DeleteLocalHistory();
     } else if (action == "show-log") {
         const std::string path = Storage::GetDataDirectory() + Storage::APP_NAME + "_log.txt";
         const std::string arg = "/select,\"" + path + "\"";
@@ -745,11 +739,15 @@ void RmlUiController::HandleClick(Rml::Element* target) {
     } else if (action == "streaming-rotate-key" || action == "cancel-rotate-key") {
         m_confirmRotateKey = action == "streaming-rotate-key";
         RebuildSettings();
-    } else if (action == "restore-backup" || action == "cancel-restore-backup") {
-        m_confirmRestore = action == "restore-backup" ? Attribute(target, "data-file") : std::string{};
+    } else if (action == "restore-backup") {
+        if (!m_backups) return;
+        const auto backup = std::ranges::find(*m_backups, Attribute(target, "data-file"), &database::AutoBackup::Entry::name);
+        if (backup == m_backups->end()) return;
+        m_confirmRestore = *backup;
+        m_dataReviewOpener = target->GetObserverPtr();
         RebuildSettings();
     } else if (action == "confirm-restore-backup") {
-        RestoreBackup();
+        if (m_confirmRestore) RestoreBackup();
     } else if (action == "confirm-rotate-key") {
         m_confirmRotateKey = false;
         const auto token = Streaming::GenerateToken();

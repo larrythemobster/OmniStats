@@ -352,7 +352,12 @@ TEST(UiCapture, EmitGuideScreenshots) {
             result.installations = {{"Steam", result.path}, {"Epic Games", "D:\\Epic Games\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini"}};
             result.status = StatsApiConfig::Status::DisabledPacketSendRate;
         }
-        RmlUiController controller(state, nullptr);
+        std::shared_ptr<DatabaseManager> guideDb;
+        if (!wizard && !prompt) {
+            guideDb = std::make_shared<DatabaseManager>();
+            ASSERT_TRUE(guideDb->Initialize(":memory:"));
+        }
+        RmlUiController controller(state, guideDb);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));
         auto* context = Rml::GetContext("omnistats");
         ASSERT_NE(context, nullptr);
@@ -596,7 +601,8 @@ TEST(UiCapture, EmitGuideScreenshots) {
             review->ScrollIntoView(false);
             capture("privacy-delete-review.png");
             review->Click();
-            ASSERT_NE(find("[data-action='cancel-delete-history']"), nullptr);
+            ASSERT_TRUE(WaitForTestCondition([&] { return find("[data-action='confirm-delete-history']") != nullptr; }));
+            EXPECT_EQ(context->GetFocusElement(), find("[data-action='cancel-delete-history']"));
             capture("privacy-confirmation.png");
             EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
             EXPECT_EQ(find("[data-action='confirm-delete-history']"), nullptr);

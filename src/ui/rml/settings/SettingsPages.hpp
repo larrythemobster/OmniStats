@@ -10,6 +10,7 @@
 
 #include "core/config/Config.hpp"
 #include "core/pro/Entitlement.hpp"
+#include "database/AutoBackup.hpp"
 #include "network/api/DeviceAuthFlow.hpp"
 #include "ui/rml/services/InputCaptureService.hpp"
 
@@ -53,7 +54,9 @@ namespace SettingsPages {
                               const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget,
                               const std::set<std::string>& openGroups);
     std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError, bool showPath);
-    std::string RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy);
+    std::string BackupDescription(const database::AutoBackup::Entry& backup);
+    std::string RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy,
+                           const std::optional<std::vector<database::AutoBackup::Entry>>& backups);
     std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget, bool showController);
     std::string RenderRanks(const ConfigData& config, const RmlRenderSnapshot& snap);
 }

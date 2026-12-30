@@ -52,8 +52,10 @@ struct SelectIdentity {
     std::string primaryId;
 };
 
+struct LocalHistoryReview;
 struct ClearLocalIdentity {
     std::shared_ptr<std::promise<std::string>> completion;
+    std::shared_ptr<const LocalHistoryReview> reviewed;
 };
 
 struct ResetSession {};

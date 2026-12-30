@@ -837,7 +837,11 @@ namespace database::repository {
         std::error_code ec;
         for (const auto& entry : fs::directory_iterator(path.parent_path(), ec)) {
             const auto name = entry.path().filename();
-            if (name.native().starts_with(prefix) && entry.path() != path) fs::remove(entry.path(), ec);
+            const auto& file = name.native();
+            if (entry.path() == path || !file.starts_with(prefix) || file.size() == prefix.size() ||
+                file.find_first_not_of(L"0123456789", prefix.size()) != std::wstring::npos)
+                continue;
+            if (fs::is_regular_file(entry.symlink_status(ec))) fs::remove(entry.path(), ec);
         }
         return true;
     }

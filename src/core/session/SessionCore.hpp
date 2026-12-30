@@ -76,7 +76,7 @@ class SessionMailbox {
     };
 
     bool Post(SessionMessage::Payload payload, SessionTimestamp postedAt = SessionTimestamp::Now());
-    std::string DeleteLocalHistory();
+    std::string DeleteLocalHistory(std::shared_ptr<const LocalHistoryReview> reviewed = {});
     void Close();
     bool IsClosed() const;
     Metrics GetMetrics() const;

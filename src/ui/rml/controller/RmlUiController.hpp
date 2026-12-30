@@ -60,6 +60,7 @@ class DatabaseManager;
 class RemoteConfig;
 class TelemetryManager;
 struct DbMergeResult;
+struct LocalHistoryReview;
 class AccountManagerService;
 namespace Rml {
     class Context;
@@ -342,6 +343,8 @@ class RmlUiController final : public Rml::EventListener {
     void FinishBindCapture();
     void ClearBind(BindCaptureTarget target);
     void MoveDashboardWidget(DashboardLayout::WidgetId widget, DashboardLayout::Zone zone, int order = -1);
+    void ReviewHistoryDeletion();
+    void CancelDataReview();
     void DeleteLocalHistory();
     void SaveMatchResult();
     void FinishDatabaseMerge(const DbMergeResult& result);
@@ -610,8 +613,12 @@ class RmlUiController final : public Rml::EventListener {
     bool m_confirmReplayUploads = false;
     bool m_confirmDeleteHistory = false;
     bool m_confirmRotateKey = false;
-    // file name of the backup waiting for confirmation
-    std::string m_confirmRestore;
+    std::shared_ptr<const LocalHistoryReview> m_historyReview;
+    std::string m_historyReviewError;
+    Rml::ObserverPtr<Rml::Element> m_dataReviewOpener;
+    std::optional<database::AutoBackup::Entry> m_confirmRestore;
+    std::optional<std::vector<database::AutoBackup::Entry>> m_backups;
+    bool m_loadBackups = true;
     bool m_storageWarningVisible = false;
     bool m_whatsNew = false;
     bool m_whatsNewMore = false;
@@ -696,6 +703,7 @@ class RmlUiController final : public Rml::EventListener {
     std::shared_ptr<TelemetryManager> m_telemetry;
 
     BackgroundTaskService m_backgroundTaskService;
+    BackgroundTaskService m_backupListTask;
     BackgroundTaskService m_statsApiCheck;
     uint64_t m_statsApiGeneration = 0;
     std::optional<bool> m_pendingStatsApiCheck;

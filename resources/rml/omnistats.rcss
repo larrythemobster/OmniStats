@@ -1703,6 +1703,8 @@ button.compact.tooltip-host .tooltip-bubble { width: 210dp; }
 .debug-label { width: 135dp; color: #9da6b3; }
 .debug-value { flex-grow: 1; color: #eef1f5; font-family: "JetBrains Mono"; }
 .privacy-dialog { width: 520dp; max-width: 92%; }
+.data-review .history-review, .data-review .history-review > div { display: block; }
+.data-review .history-review > div { margin-bottom: 3dp; }
 
 /* Insights and onboarding documents. Each is its own RML document stacked
    above main.rml; the backdrop blocks input to the UI underneath. */

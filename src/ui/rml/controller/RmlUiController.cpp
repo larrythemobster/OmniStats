@@ -16,6 +16,7 @@
 #include "core/config/StatsApiConfig.hpp"
 #include "core/config/StatsApiIni.hpp"
 #include "database/AutoBackup.hpp"
+#include "database/DatabaseDetail.hpp"
 #include "database/DatabaseManager.hpp"
 #include "ui/UiState.hpp"
 #include "network/ExternalUpdaterLauncher.hpp"
@@ -273,6 +274,7 @@ void RmlUiController::Shutdown() {
 void RmlUiController::ShutdownBackgroundTasks() {
     m_pendingStatsApiCheck.reset();
     m_statsApiCheck.Shutdown();
+    m_backupListTask.Shutdown();
     m_backgroundTaskService.Shutdown();
 }
 
@@ -419,12 +421,18 @@ bool RmlUiController::ProcessWindowMessage(HWND hwnd, UINT message, WPARAM wPara
         auto* prompt = Root("prompt-root");
         const bool blocked = (prompt && prompt->GetFirstChild() && prompt->IsVisible(true)) ||
                              std::ranges::any_of(ModalDocuments(), &ModalDocument::IsVisible);
-        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey || !m_confirmRestore.empty())) {
+        if (!blocked && (m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey || m_confirmRestore)) {
             if (wParam == VK_ESCAPE) {
-                m_confirmReplayUploads = m_confirmDeleteHistory = m_confirmRotateKey = false;
-                m_confirmRestore.clear();
-                RebuildSettings();
+                m_confirmReplayUploads = m_confirmRotateKey = false;
+                CancelDataReview();
                 return true;
+            }
+            if (m_confirmDeleteHistory && (wParam == VK_UP || wParam == VK_DOWN)) {
+                if (auto* review = Root("settings-root")->QuerySelector(".history-review")) {
+                    review->SetScrollTop(review->GetScrollTop() + (wParam == VK_DOWN ? 40.f : -40.f) * m_dpiScale);
+                    m_renderDirty = true;
+                    return true;
+                }
             }
         } else if (!blocked) {
             auto* root = Root("settings-root");
@@ -498,7 +506,7 @@ void RmlUiController::LimitTabToFront(bool limit) {
     if (!m_document || !m_state) return;
     const auto* prompt = Root("prompt-root");
     const bool prompted = prompt->GetFirstChild() != nullptr;
-    const bool confirming = m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey || !m_confirmRestore.empty();
+    const bool confirming = m_confirmReplayUploads || m_confirmDeleteHistory || m_confirmRotateKey || m_confirmRestore;
     for (const char* id : {"dashboard-root", "overlay-root"})
         Root(id)->SetClass("tab-blocked", limit && (prompted || m_state->ui.showMenu));
     Root("settings-root")->SetClass("tab-blocked", limit && prompted);
@@ -731,7 +739,10 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         m_confirmReplayUploads = false;
         m_confirmDeleteHistory = false;
         m_confirmRotateKey = false;
-        m_confirmRestore.clear();
+        m_confirmRestore.reset();
+        m_historyReview.reset();
+        m_historyReviewError.clear();
+        m_dataReviewOpener = {};
         m_themeEditor.m_editColorKey.clear();
     } else {
         UpdateInputCapture();
@@ -1147,7 +1158,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     HashAppend(settingsHash, (m_tournamentService && m_tournamentService->Snapshot()) ? m_tournamentService->Snapshot()->version : 0);
     HashAppend(settingsHash, static_cast<uint64_t>(m_confirmDeleteHistory));
     HashAppend(settingsHash, static_cast<uint64_t>(m_confirmRotateKey));
-    HashAppend(settingsHash, m_confirmRestore);
+    HashAppend(settingsHash, static_cast<uint64_t>(m_confirmRestore.has_value()));
     HashAppend(settingsHash, m_themeEditor.m_editColorKey);
     HashAppend(settingsHash, static_cast<uint64_t>(m_themeEditor.Pending() || !m_themeEditor.m_invalidColors.empty()));
     HashAppend(settingsHash, m_statsApiPathError);
@@ -1208,6 +1219,8 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     }
     if (m_settingsPage == SettingsPage::DataSupport) {
         HashAppend(settingsHash, m_snap.detailedStatsSummary.revision);
+        HashAppend(settingsHash, static_cast<uint64_t>(m_backgroundTaskService.IsRunning()));
+        HashAppend(settingsHash, static_cast<uint64_t>(m_backups.has_value()));
     }
     if (m_settingsPage == SettingsPage::Replays && m_state) {
         if (m_inputCaptureService.ActiveTarget() == BindCaptureTarget::KeySaveReplay)
@@ -1725,21 +1738,39 @@ void RmlUiController::FinishDatabaseMerge(const DbMergeResult& result) {
 }
 
 void RmlUiController::RestoreBackup() {
-    const auto name = std::exchange(m_confirmRestore, {});
-    if (!database::AutoBackup::RequestRestore(Storage::GetDataDirectory() + Storage::APP_NAME + ".db", name)) {
-        ShowToast("Couldn't start the restore. Check that the OmniStats data folder is writable.", Toast::Error);
+    const bool started = StartBackgroundTask("Checking the backup...", [this, db = m_dbManager, selected = *m_confirmRestore](std::stop_token) -> std::function<void()> {
+        const auto dbPath = db->GetDatabasePath();
+        const auto entries = database::AutoBackup::List(dbPath);
+        const auto entry = std::ranges::find(entries, selected.name, &database::AutoBackup::Entry::name);
+        if (entry == entries.end() || entry->bytes != selected.bytes || entry->createdAtUnix != selected.createdAtUnix ||
+            entry->replaced != selected.replaced) {
+            return [this] {
+                m_loadBackups = true;
+                ShowToast("The backup changed or is missing. Select a backup again.", Toast::Error);
+            };
+        }
+        if (!database::AutoBackup::RequestRestore(dbPath, selected.name)) {
+            return [this] {
+                m_loadBackups = true;
+                ShowToast("Couldn't start the restore. Check that the OmniStats data folder is writable.", Toast::Error);
+            };
+        }
+        return [this] {
+            wchar_t path[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, path, MAX_PATH);
+            const std::wstring args = L"--wait-for-exit " + std::to_wstring(GetCurrentProcessId());
+            if (!m_hwnd || reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path, args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
+                ShowToast("Restart OmniStats to finish restoring the backup.", Toast::Info);
+                return;
+            }
+            PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        };
+    });
+    if (started) {
+        m_confirmRestore.reset();
+        m_dataReviewOpener = {};
         RebuildSettings();
-        return;
     }
-    RebuildSettings();
-    wchar_t path[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    const std::wstring args = L"--wait-for-exit " + std::to_wstring(GetCurrentProcessId());
-    if (!m_hwnd || reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path, args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32) {
-        ShowToast("Restart OmniStats to finish restoring the backup.", Toast::Info);
-        return;
-    }
-    PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
 }
 
 void RmlUiController::DeleteHistoryMatch() {
@@ -1789,22 +1820,60 @@ void RmlUiController::SaveMatchResult() {
     });
 }
 
+void RmlUiController::ReviewHistoryDeletion() {
+    const bool started = StartBackgroundTask({}, [this, db = m_dbManager](std::stop_token) -> std::function<void()> {
+        std::string error;
+        auto review = db ? db->ReviewLocalMatchHistory(error) : nullptr;
+        if (!db) error = "Database is unavailable.";
+        return [this, review = std::move(review), error = std::move(error)]() mutable {
+            if (!m_confirmDeleteHistory) return;
+            m_historyReview = std::move(review);
+            m_historyReviewError = std::move(error);
+            RebuildSettings();
+        };
+    });
+    if (started) {
+        m_confirmDeleteHistory = true;
+        m_historyReview.reset();
+        m_historyReviewError.clear();
+        RebuildSettings();
+    }
+}
+
+void RmlUiController::CancelDataReview() {
+    m_confirmDeleteHistory = false;
+    m_confirmRestore.reset();
+    m_historyReview.reset();
+    m_historyReviewError.clear();
+    RebuildSettings();
+    if (m_dataReviewOpener) {
+        if (!m_dataReviewOpener->HasAttribute("disabled"))
+            m_dataReviewOpener->Focus();
+        else if (auto* search = Root("settings-root")->QuerySelector(".settings-search"))
+            search->Focus();
+    }
+    m_dataReviewOpener = {};
+}
+
 void RmlUiController::DeleteLocalHistory() {
-    const bool started = StartBackgroundTask("Deleting match history...", [this](std::stop_token /*stop*/) -> std::function<void()> {
-        std::string error = m_state && m_dbManager ? m_state->mailbox->DeleteLocalHistory() : "Database is unavailable.";
-        const bool ok = error.empty();
-        if (ok) {
-            DeleteFileA((Storage::GetDataDirectory() + "matches.jsonl").c_str());
-            DeleteFileA((Storage::GetDataDirectory() + "mmr_history.jsonl").c_str());
-        }
-        return [this, ok, error = std::move(error)]() {
+    const bool started = StartBackgroundTask("Deleting match history...", [this, mailbox = m_state->mailbox, review = m_historyReview](std::stop_token) -> std::function<void()> {
+        std::string error = mailbox->DeleteLocalHistory(review);
+        return [this, error = std::move(error)] {
+            if (error.empty()) WatchUnsavedMatches();
             m_historyDeleteInProgress = false;
-            if (!ok) {
+            m_loadBackups = true;
+            if (!error.empty()) {
                 ObserveHistoryPage(true);
-                ShowToast("Delete failed: " + (error.empty() ? std::string("database is unavailable.") : error), Toast::Error);
-                RebuildSettings();
+                if (m_state->ui.showMenu && m_settingsPage == SettingsPage::DataSupport) {
+                    m_confirmDeleteHistory = true;
+                    m_historyReviewError = "Deletion stopped. Your history is still in the database. " + error;
+                    RebuildSettings();
+                } else {
+                    ShowToast("Deletion stopped. " + error, Toast::Error);
+                }
                 return;
             }
+            m_dataReviewOpener = {};
             m_state->ui.graphAccount.clear();
             m_config = Config::Read();
             m_insights.model.ClearArchivedSelection();
@@ -1816,10 +1885,12 @@ void RmlUiController::DeleteLocalHistory() {
             RefreshInsights(true);
             RebuildSettings();
             RebuildVisibleUi(true);
-            ShowToast("Deleted local history and identity.");
+            ShowToast("Deleted local history and saved player identity.");
         };
     });
     if (started) {
+        m_confirmDeleteHistory = false;
+        m_historyReview.reset();
         m_historyDeleteInProgress = true;
         m_history.model.CloseDetail();
         m_historyDetailKey = {};
@@ -1963,6 +2034,25 @@ bool RmlUiController::StartBackgroundTask(std::string startedToast, std::functio
 
 void RmlUiController::PublishBackgroundTaskCompletion() {
     m_backgroundTaskService.PublishCompletion();
+    m_backupListTask.PublishCompletion();
+    if (!m_state || !m_state->ui.showMenu || m_settingsPage != SettingsPage::DataSupport) {
+        m_loadBackups = true;
+        m_backups.reset();
+    } else if (m_loadBackups) {
+        m_backups.reset();
+        if (!m_dbManager || DatabaseDetail::IsInMemoryDbPath(m_dbManager->GetDatabasePath())) {
+            m_backups.emplace();
+            m_loadBackups = false;
+        } else if (m_backupListTask.StartTask({}, [this, db = m_dbManager](std::stop_token) -> std::function<void()> {
+                       auto backups = database::AutoBackup::List(db->GetDatabasePath());
+                       return [this, backups = std::move(backups)]() mutable {
+                           if (!m_loadBackups) m_backups = std::move(backups);
+                       };
+                   },
+                                              {})) {
+            m_loadBackups = false;
+        }
+    }
     m_statsApiCheck.PublishCompletion();
     if (m_pendingStatsApiCheck && !m_statsApiCheck.IsRunning()) CheckStatsApi(StatsApiAction::Check, *m_pendingStatsApiCheck);
 }

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <format>
 #include <iostream>
 #include <iterator>
 #include <mutex>
@@ -61,11 +62,17 @@ bool App::OfferBackup(const std::string& dbPath, const std::string& account) {
     localtime_s(&local, &when);
     wchar_t date[64]{};
     std::wcsftime(date, std::size(date), L"%d %b %Y, %H:%M", &local);
-    const std::wstring message = L"OmniStats could not open your match database.\n\n" + WideFromUtf8(m_dbManager->InitializationError()) +
-                                 L"\n\nRestore the backup from " + date + L"? The current file is kept in the backups folder.";
-    if (MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES) return false;
+    const auto message = std::format(L"OmniStats could not open your match database.\n\n{}\n\n"
+                                     L"Restore this {} from {}?\n{} ({:.1f} MiB)\n\nThe current file will be kept in the backups folder.",
+                                     WideFromUtf8(m_dbManager->InitializationError()), backup->replaced ? L"pre-restore copy" : L"weekly backup",
+                                     date, WideFromUtf8(backup->name), static_cast<double>(backup->bytes) / 1048576.0);
+    if (MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND) != IDYES) return false;
     const auto restored = database::AutoBackup::Restore(dbPath, backup->name);
-    if (!restored.ok || !m_dbManager->Initialize(dbPath, account)) return false;
+    if (!restored.ok) {
+        MessageBoxW(nullptr, WideFromUtf8(restored.error).c_str(), L"OmniStats could not restore this backup", MB_OK | MB_ICONERROR);
+        return false;
+    }
+    if (!m_dbManager->Initialize(dbPath, account)) return false;
     m_state->ui.startupNotices.push_back({"Restored your match history from the backup."});
     return true;
 }
@@ -114,20 +121,25 @@ int App::Run() {
     m_dbManager = std::make_shared<DatabaseManager>();
     const std::string dbPath = Storage::GetDataDirectory() + Storage::APP_NAME + ".db";
     if (const auto restored = database::AutoBackup::ApplyRequestedRestore(dbPath)) {
+        if (restored->pending) {
+            MessageBoxW(nullptr, WideFromUtf8(restored->error).c_str(), L"OmniStats restore still pending", MB_OK | MB_ICONWARNING);
+            return 1;
+        }
         if (restored->ok)
             m_state->ui.startupNotices.push_back({"Restored your match history from the backup."});
         else
             m_state->ui.startupNotices.push_back({"Couldn't restore the backup: " + restored->error + ". Your current history is unchanged.", true});
     }
     bool opened = m_dbManager->Initialize(dbPath, startupConf.last_primary_id);
-    if (!opened) opened = OfferBackup(dbPath, startupConf.last_primary_id);
+    if (!opened && !m_dbManager->RequiresNewerVersion()) opened = OfferBackup(dbPath, startupConf.last_primary_id);
     if (!opened) {
         std::cerr << "[Database] Initialization failed. Match recording is unavailable.\n";
-        const std::wstring message =
+        std::wstring message =
             L"OmniStats could not open your match database, so it cannot record matches.\n\n" +
-            WideFromUtf8(m_dbManager->InitializationError()) + L"\n\nDatabase file:\n" + WideFromUtf8(dbPath) +
-            L"\n\nIf the file is damaged, rename it and restart OmniStats to begin a new database. "
-            L"The renamed file keeps your existing history.";
+            WideFromUtf8(m_dbManager->InitializationError()) + L"\n\nDatabase file:\n" + WideFromUtf8(dbPath);
+        if (!m_dbManager->RequiresNewerVersion())
+            message += L"\n\nIf the file is damaged, rename it and restart OmniStats to begin a new database. "
+                       L"The renamed file keeps your existing history.";
         MessageBoxW(nullptr, message.c_str(), L"OmniStats database error", MB_OK | MB_ICONERROR);
         return 1;
     }

@@ -744,6 +744,27 @@ namespace database::repository {
         return true;
     }
 
+    HistoryReview TransferService::ReviewLocalMatchHistory(sqlite::Connection& db) {
+        sqlite::Statement counts(db, R"(
+            SELECT (SELECT count(*) FROM Matches), (SELECT count(*) FROM Sessions),
+                   (SELECT count(*) FROM ImportedEncounters), (SELECT count(*) FROM ProCoachingReports),
+                   (SELECT count(*) FROM ProChallenges), (SELECT count(*) FROM PlayerNotes),
+                   (SELECT count(*) FROM PlayerTags), (SELECT count(*) FROM ProRankGoals),
+                   (SELECT count(*) FROM ReplayUploads), (SELECT count(*) FROM TrackedAccounts);
+        )");
+        if (!counts.Step()) throw std::runtime_error("Could not count the records in match history.");
+        return {.matches = counts.Get<int64_t>(0),
+                .sessions = counts.Get<int64_t>(1),
+                .encounters = counts.Get<int64_t>(2),
+                .reports = counts.Get<int64_t>(3),
+                .challenges = counts.Get<int64_t>(4),
+                .notes = counts.Get<int64_t>(5),
+                .tags = counts.Get<int64_t>(6),
+                .rankGoals = counts.Get<int64_t>(7),
+                .uploads = counts.Get<int64_t>(8),
+                .trackedAccounts = counts.Get<int64_t>(9)};
+    }
+
     void TransferService::DeleteLocalMatchHistory(sqlite::Connection& db) {
         db.Execute(R"(
             DELETE FROM ProChallenges;

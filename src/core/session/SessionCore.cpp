@@ -331,10 +331,10 @@ bool SessionMailbox::Post(SessionMessage::Payload payload, SessionTimestamp post
     return true;
 }
 
-std::string SessionMailbox::DeleteLocalHistory() {
+std::string SessionMailbox::DeleteLocalHistory(std::shared_ptr<const LocalHistoryReview> reviewed) {
     auto completion = std::make_shared<std::promise<std::string>>();
     auto result = completion->get_future();
-    if (!Post(ClearLocalIdentity{std::move(completion)})) return "The session is shutting down.";
+    if (!Post(ClearLocalIdentity{std::move(completion), std::move(reviewed)})) return "The session is shutting down.";
     return result.get();
 }
 
@@ -456,7 +456,7 @@ void SessionCoreThread::Run() {
             // Drain earlier saves before clearing live state or accepting another result.
             deletion = std::move(clear->completion);
             std::string error;
-            if (!m_db || !m_db->DeleteLocalMatchHistory(error)) {
+            if (!m_db || !m_db->DeleteLocalMatchHistory(error, clear->reviewed.get())) {
                 if (deletion) deletion->set_value(error.empty() ? "Database is unavailable." : std::move(error));
                 continue;
             }

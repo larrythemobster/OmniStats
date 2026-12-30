@@ -1,5 +1,6 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
+#include "../database/TempDirectory.hpp"
 #include "core/session/SessionCore.hpp"
 #include <sqlite3.h>
 #include <ctime>
@@ -1214,6 +1215,112 @@ TEST_F(RmlUiControllerStateTest, HistoryLoadMoreRetainsRowsAndSelectionAfterWrit
     EXPECT_FLOAT_EQ(body->GetScrollTop(), scrollTop);
 }
 
+TEST_F(RmlUiControllerStateTest, HistoryDeletionReviewNamesLockedFilesAndRequiresASecondReview) {
+    WarpDevice warp;
+    if (!warp.Create(800, 600)) GTEST_SKIP() << "WARP not available.";
+    TempDirectory temp;
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((temp.path / "omnistats.db").string()));
+    database::sqlite::Connection(db->GetRawDb(), false).Execute(R"(
+        INSERT INTO Matches(id, match_guid) VALUES (1, 'one'), (2, 'two');
+        INSERT INTO PlayerNotes(platform, account_id, note, created_at, updated_at) VALUES ('Epic', 'foe', 'Fast', 1, 1);
+        INSERT INTO ProCoachingReports(account, playlist_id, first_match_id, last_match_at, session_matches, baseline_matches, saved_at)
+        VALUES ('Steam|self', 11, 1, 10, 2, 0, 10);
+    )");
+    const auto upgrade = temp.path / "omnistats.db.bak-v3";
+    const auto repair = temp.path / "omnistats.db.bak-fk-123";
+    std::ofstream(upgrade) << "old";
+    std::ofstream(repair) << "repair";
+    SessionCoreThread core(state, db);
+    core.Start();
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 800, 600, 1.25f));
+    SelectDataSettings(controller);
+    const auto violations = database::RenderThreadGuard::ViolationCount();
+    database::RenderThreadGuard renderThread;
+    controller.Update(Config::Read(), false);
+    auto* root = SettingsRoot(controller);
+    const auto confirm = [&] { return root->QuerySelector("[data-action='confirm-delete-history']"); };
+    const auto cancel = [&] { return root->QuerySelector("[data-action='cancel-delete-history']"); };
+    Click(controller, root->QuerySelector("[data-action='delete-history']"));
+    EXPECT_EQ(confirm(), nullptr);
+    ASSERT_TRUE(WaitForHistoryResponse(controller, confirm));
+    ASSERT_NE(cancel(), nullptr);
+    EXPECT_EQ(RmlContext(controller)->GetFocusElement(), cancel());
+    const auto review = root->QuerySelector(".history-review")->GetInnerRML();
+    for (const char* text : {"Removed", "Matches: 2", "Coaching reports: 1", "Challenges: 0", "Kept", "Notes: 1",
+                             "Rank goals: 0", "Replay upload records: 0", "omnistats.db.bak-v3", "omnistats.db.bak-fk-123"})
+        EXPECT_NE(review.find(text), std::string::npos) << text;
+    EXPECT_LE(confirm()->GetAbsoluteTop() + confirm()->GetOffsetHeight(), 600.f);
+    HANDLE locked = CreateFileW(upgrade.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(locked, INVALID_HANDLE_VALUE);
+    Click(controller, confirm());
+    const auto retry = [&] { return root->QuerySelector("[data-action='retry-history-review']"); };
+    const bool failed = WaitForHistoryResponse(controller, retry);
+    CloseHandle(locked);
+    ASSERT_TRUE(failed);
+    EXPECT_EQ(confirm(), nullptr);
+    EXPECT_NE(root->QuerySelector(".history-review")->GetInnerRML().find("omnistats.db.bak-v3"), std::string::npos);
+    EXPECT_TRUE(std::filesystem::exists(upgrade));
+    EXPECT_FALSE(std::filesystem::exists(repair));
+    Click(controller, retry());
+    ASSERT_TRUE(WaitForHistoryResponse(controller, confirm));
+    const auto remaining = root->QuerySelector(".history-review")->GetInnerRML();
+    EXPECT_NE(remaining.find("Matches: 2"), std::string::npos);
+    EXPECT_EQ(remaining.find("omnistats.db.bak-fk-123"), std::string::npos);
+    EXPECT_EQ(RmlContext(controller)->GetFocusElement(), cancel());
+    Click(controller, cancel());
+    EXPECT_EQ(confirm(), nullptr);
+    EXPECT_TRUE(std::filesystem::exists(upgrade));
+    EXPECT_EQ(database::RenderThreadGuard::ViolationCount(), violations);
+}
+
+TEST_F(RmlUiControllerStateTest, RestoreBackupConfirmsTheSelectedCopyAndRejectsAChangedFile) {
+    WarpDevice warp;
+    if (!warp.Create(800, 600)) GTEST_SKIP() << "WARP not available.";
+    TempDirectory temp;
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((temp.path / "omnistats.db").string()));
+    const auto folder = temp.path / "backups";
+    std::filesystem::create_directory(folder);
+    const auto file = folder / "before-restore-2024-01-02-120000.db";
+    std::ofstream(file, std::ios::binary) << std::string(2048, 'a');
+    std::tm local{.tm_min = 34, .tm_hour = 12, .tm_mday = 2, .tm_mon = 0, .tm_year = 124, .tm_isdst = -1};
+    const auto stamp = std::chrono::system_clock::from_time_t(std::mktime(&local));
+    std::filesystem::last_write_time(file, std::chrono::clock_cast<std::filesystem::file_time_type::clock>(stamp));
+    std::ofstream(folder / "omnistats-2024-01-03-120000.db") << "other";
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 800, 600, 1.25f));
+    SelectDataSettings(controller);
+    auto* root = SettingsRoot(controller);
+    const auto selected = [&] { return root->QuerySelector("[data-file='before-restore-2024-01-02-120000.db']"); };
+    ASSERT_TRUE(WaitForHistoryResponse(controller, selected));
+    Click(controller, selected());
+    auto* dialog = root->QuerySelector(".data-review");
+    ASSERT_NE(dialog, nullptr);
+    auto* cancel = dialog->QuerySelector("[data-action='cancel-restore-backup']");
+    ASSERT_NE(cancel, nullptr);
+    EXPECT_EQ(RmlContext(controller)->GetFocusElement(), cancel);
+    const auto text = dialog->GetInnerRML();
+    EXPECT_NE(text.find(file.filename().string()), std::string::npos);
+    EXPECT_NE(text.find("2024, 12:34"), std::string::npos);
+    EXPECT_NE(text.find("Before a restore"), std::string::npos);
+    EXPECT_NE(text.find("2.0 KB"), std::string::npos);
+    EXPECT_EQ(text.find("omnistats-2024-01-03"), std::string::npos);
+    EXPECT_TRUE(controller.ProcessWindowMessage(nullptr, WM_KEYDOWN, VK_ESCAPE, 0));
+    EXPECT_EQ(root->QuerySelector(".data-review"), nullptr);
+    EXPECT_EQ(RmlContext(controller)->GetFocusElement(), selected());
+    Click(controller, selected());
+    std::ofstream(file) << "different";
+    Click(controller, root->QuerySelector("[data-action='confirm-restore-backup']"));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller).find("changed or is missing") != std::string::npos; }));
+    EXPECT_FALSE(std::filesystem::exists(folder / "restore.txt"));
+}
+
 TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
@@ -1248,13 +1355,18 @@ TEST_F(RmlUiControllerStateTest, HistoryDeleteClosesDetailBeforeItsIdCanBeReused
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(history.Detail()); }));
     EXPECT_EQ(history.Detail()->matchGuid, "deleted-guid");
 
-    auto confirm = doc->CreateElement("button");
-    confirm->SetAttribute("data-action", "confirm-delete-history");
-    Click(controller, confirm.get());
+    state->ui.showMenu = true;
+    SelectDataSettings(controller);
+    controller.Update(Config::Read(), false);
+    auto* settings = SettingsRoot(controller);
+    Click(controller, settings->QuerySelector("[data-action='delete-history']"));
+    const auto confirm = [&] { return settings->QuerySelector("[data-action='confirm-delete-history']"); };
+    ASSERT_TRUE(WaitForHistoryResponse(controller, confirm));
+    Click(controller, confirm());
     EXPECT_FALSE(history.IsDetailOpen());
     Click(controller, open.get());
     EXPECT_FALSE(history.IsDetailOpen());
-    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller) == "Deleted local history and identity."; }));
+    ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller) == "Deleted local history and saved player identity."; }));
 
     save("reused-guid");
     MatchDetail newDetail;

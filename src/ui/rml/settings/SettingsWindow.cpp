@@ -215,7 +215,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         content << SettingsPages::RenderReplays(m_config, m_pendingBallchasingToken, m_showBallchasingToken, m_state, m_inputCaptureService.ActiveTarget(), m_openSettingsGroups);
         break;
     case SettingsPage::DataSupport:
-        content << SettingsPages::RenderData(m_config, m_snap.detailedStatsSummary.value.get(), m_backgroundTaskService.IsRunning());
+        content << SettingsPages::RenderData(m_config, m_snap.detailedStatsSummary.value.get(), m_backgroundTaskService.IsRunning(), m_backups);
         break;
     case SettingsPage::Troubleshooting:
         content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError, m_openSettingsGroups.contains("statsapi"));
@@ -388,14 +388,56 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         if (m_config.ballchasing_token.empty()) out << "<div class='setting-help loss' style='margin-top:8dp'>Add a Ballchasing API token before uploads can succeed.</div>";
         out << "<div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-replay-upload", "Enable uploads", "primary") << Button("cancel-replay-upload", "Cancel", "ghost") << "</div></div></div>";
     }
+    const bool focusCancel = (m_confirmDeleteHistory || m_confirmRestore) &&
+                             (!root->QuerySelector(".data-review") ||
+                              (m_historyReviewError.empty() && root->QuerySelector("[data-action='retry-history-review']")));
     if (m_confirmDeleteHistory) {
-        out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title loss'>Delete local history and saved identity?</div><div class='setting-help'>This removes local match history and your selected account identity, including weekly backups. Settings, service tokens, and tracked accounts in Accounts are kept. This cannot be undone.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-delete-history", "Delete", "danger") << Button("cancel-delete-history", "Cancel", "ghost") << "</div></div></div>";
+        const auto reviewHeight = std::max(80.f, settingsHeight / std::max(rmlScale, 0.01f) - 110.f);
+        out << "<div class='confirm-backdrop data-review'><div class='card privacy-dialog' style='padding:16dp'>"
+            << "<div class='card-title loss'>Delete history on this PC?</div>"
+            << "<div class='history-review' style='max-height:" << reviewHeight
+            << "dp;overflow-y:auto;overflow-wrap:break-word;font-size:13dp;line-height:1.45'>";
+        if (m_historyReview) {
+            const auto& counts = m_historyReview->records;
+            out << "<div class='setting-name' style='margin-top:6dp'>Removed</div>"
+                << "<div>Matches: " << counts.matches << " · Sessions: " << counts.sessions
+                << " · Imported encounters: " << counts.encounters << "</div>"
+                << "<div>Coaching reports: " << counts.reports << " · Challenges: " << counts.challenges
+                << " · Pending saves: " << m_historyReview->unsavedMatches << "</div>"
+                << "<div>Saved player identity and local match summaries.</div>"
+                << "<div class='setting-name' style='margin-top:10dp'>Kept</div>"
+                << "<div>Notes: " << counts.notes << " · Tags: " << counts.tags << " · Rank goals: " << counts.rankGoals << "</div>"
+                << "<div>Tracked accounts: " << counts.trackedAccounts << " · Replay upload records: " << counts.uploads << "</div>"
+                << "<div>Settings, service tokens, replay files, manual backups and exports. Online data won't change.</div>"
+                << "<div class='setting-name' style='margin-top:10dp'>Automatic files to delete: " << m_historyReview->copies.size() << "</div>";
+            for (const auto& file : m_historyReview->copies)
+                out << "<div>" << Escape(file) << "</div>";
+            out << "<div style='margin-top:8dp'>You can't undo this deletion.</div>";
+        } else if (!m_historyReviewError.empty()) {
+            out << "<div>" << Escape(m_historyReviewError) << "</div>"
+                << "<div style='margin-top:8dp'>If a file is in use, close the program using it before you review again.</div>";
+        } else {
+            out << "<div>Checking records and automatic copies...</div>";
+        }
+        out << "</div><div class='row wrap gap-sm' style='margin-top:12dp'>" << Button("cancel-delete-history", "Cancel", "ghost");
+        if (m_historyReview)
+            out << Button("confirm-delete-history", "Delete history", "danger");
+        else if (!m_historyReviewError.empty())
+            out << Button("retry-history-review", "Review again", "primary");
+        out << "</div></div></div>";
     }
     if (m_confirmRotateKey) {
         out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title'>Replace your source key?</div><div class='setting-help'>Every browser source you already added to OBS stops working until you copy its new URL. Do this if someone else has seen one of your URLs.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-rotate-key", "Replace key", "danger") << Button("cancel-rotate-key", "Cancel", "ghost") << "</div></div></div>";
     }
-    if (!m_confirmRestore.empty()) {
-        out << "<div class='confirm-backdrop'><div class='card' style='width:470dp'><div class='card-title'>Restore this backup?</div><div class='setting-help'>Your match history, notes and tracked accounts go back to how they were in the backup. Settings don't change. Your current history is saved as another backup first, so you can switch back.</div><div class='setting-help' style='margin-top:8dp'>OmniStats restarts to finish.</div><div class='row gap-sm' style='margin-top:12dp'>" << Button("confirm-restore-backup", "Restore and restart", "primary") << Button("cancel-restore-backup", "Cancel", "ghost") << "</div></div></div>";
+    if (m_confirmRestore) {
+        out << "<div class='confirm-backdrop data-review'><div class='card privacy-dialog' style='padding:16dp;font-size:13dp;line-height:1.45'>"
+            << "<div class='card-title'>Restore this backup?</div>"
+            << "<div class='setting-name'>" << Escape(SettingsPages::BackupDescription(*m_confirmRestore)) << "</div>"
+            << "<div style='overflow-wrap:break-word'>" << Escape(m_confirmRestore->name) << "</div>"
+            << "<div style='margin-top:10dp'>OmniStats saves a copy of your current database, then replaces it with this backup. "
+            << "Match history, notes, tracked accounts and upload records will return to this date. App preferences won't change.</div>"
+            << "<div class='row wrap gap-sm' style='margin-top:12dp'>" << Button("cancel-restore-backup", "Cancel", "ghost")
+            << Button("confirm-restore-backup", "Restore and restart", "primary") << "</div></div></div>";
     }
     const bool opening = !m_lastShowMenu && root->IsClassSet("window-entering");
     const bool navigating = fullMotion && pageChanged && !opening;
@@ -438,6 +480,10 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         }
     }
     m_document->UpdateDocument();
+    if (focusCancel) {
+        if (auto* cancel = root->QuerySelector(m_confirmRestore ? "[data-action='cancel-restore-backup']" : "[data-action='cancel-delete-history']"))
+            cancel->Focus();
+    }
     if (m_settingsPage == SettingsPage::Appearance) m_themeEditor.RefreshStatus();
     if (auto* page = root->QuerySelector(".settings-page")) {
         page->SetScrollTop(scrollTop);

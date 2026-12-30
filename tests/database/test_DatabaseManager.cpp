@@ -2021,12 +2021,18 @@ TEST_F(DatabaseManagerTest, SuccessfulMigrationBackupReplacesEarlierBackups) {
         source.Execute("CREATE TABLE Settings (key TEXT PRIMARY KEY, value TEXT);");
         auto earlier = Connection::Open(path + ".bak-v7");
         earlier.Execute("CREATE TABLE EarlierBackup (id INTEGER PRIMARY KEY);");
+        std::ofstream(path + ".bak-v7-export") << "chosen export";
+        std::ofstream(path + ".bak-v") << "unrelated";
+        ASSERT_TRUE(std::filesystem::create_directory(path + ".bak-v3"));
     }
 
     DatabaseManager upgraded;
     ASSERT_TRUE(upgraded.Initialize(path)) << upgraded.InitializationError();
     EXPECT_TRUE(std::filesystem::exists(path + ".bak-v0"));
     EXPECT_FALSE(std::filesystem::exists(path + ".bak-v7"));
+    EXPECT_TRUE(std::filesystem::exists(path + ".bak-v7-export"));
+    EXPECT_TRUE(std::filesystem::exists(path + ".bak-v"));
+    EXPECT_TRUE(std::filesystem::is_directory(path + ".bak-v3"));
 }
 
 TEST_F(DatabaseManagerTest, LegacyArenaNamesAreRepairedOnceWithoutCascading) {
@@ -4180,6 +4186,7 @@ TEST_F(DatabaseManagerTest, FutureSchemaIsRefusedBeforeAnyDatabaseChanges) {
     ASSERT_FALSE(db.Initialize(path));
     EXPECT_EQ(db.GetRawDb(), nullptr);
     EXPECT_NE(db.InitializationError().find("Update OmniStats"), std::string::npos);
+    EXPECT_TRUE(db.RequiresNewerVersion());
 
     auto source = Connection::OpenReadOnly(path);
     EXPECT_EQ(source.UserVersion(), 99);

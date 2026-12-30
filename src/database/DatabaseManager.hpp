@@ -73,6 +73,12 @@ struct PlayerScoutKey {
     bool operator==(const PlayerScoutKey&) const = default;
 };
 
+struct LocalHistoryReview {
+    database::repository::HistoryReview records;
+    int unsavedMatches = 0;
+    std::vector<std::string> copies;
+};
+
 class DatabaseManager {
   public:
     DatabaseManager();
@@ -94,6 +100,9 @@ class DatabaseManager {
     [[nodiscard]] bool Initialize(const std::string& dbPath, std::string preferredAccount = {});
     const std::string& InitializationError() const noexcept {
         return m_initializationError;
+    }
+    bool RequiresNewerVersion() const noexcept {
+        return m_requiresNewerVersion;
     }
 
     // A committed local result, independent of imported history and subsequent deletion.
@@ -163,7 +172,8 @@ class DatabaseManager {
     }
 
     bool ExportLocalData(LocalDataExport scope, std::string& exportPath, std::string& error);
-    bool DeleteLocalMatchHistory(std::string& error);
+    std::shared_ptr<const LocalHistoryReview> ReviewLocalMatchHistory(std::string& error);
+    bool DeleteLocalMatchHistory(std::string& error, const LocalHistoryReview* reviewed = nullptr);
     DbMergeResult MergeDatabase(const std::string& sourceDbPath);
     // BakkesMod DejaVu history is offered once per install and attributed to one local account.
     int CountDejaVuOffer(const std::filesystem::path& playerCounterPath);
@@ -311,7 +321,7 @@ class DatabaseManager {
     bool PersistSession(const SessionRecap& recap, const SessionBackfillContext* backfill, bool update,
                         bool journaled, int64_t* insertedId = nullptr);
     void SubmitSession(SessionRecap& recap, SessionBackfillContext* backfill, bool update);
-    bool DeleteHistoryOnWriter(std::string& error);
+    bool DeleteHistoryOnWriter(std::string& error, const LocalHistoryReview* reviewed);
     bool DeleteMatchOnWriter(int64_t matchId, const std::string& account, std::string& error);
     using WriteStatus = database::repository::MatchRepository::WriteStatus;
     using SaveOutcome = database::repository::MatchRepository::SaveOutcome;
@@ -338,6 +348,7 @@ class DatabaseManager {
     database::ReaderPool m_readerPool; // 2-4 read-only connections
     std::string m_dbPath;
     std::string m_initializationError;
+    bool m_requiresNewerVersion = false;
     std::mutex m_writeMutex;
     std::atomic<int64_t> m_firstRecordedMatchId{0};
     std::atomic<uint64_t> m_replayQueueRevision{0};

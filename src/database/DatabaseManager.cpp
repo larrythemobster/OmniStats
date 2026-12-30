@@ -127,6 +127,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     auto lock = LockWriter();
     m_dbPath = dbPath;
     m_initializationError.clear();
+    m_requiresNewerVersion = false;
 
     try {
         m_db = database::sqlite::Connection::Open(dbPath);
@@ -152,6 +153,7 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     }
 
     if (version > repository::Migrations::LatestVersion()) {
+        m_requiresNewerVersion = true;
         m_initializationError = "This database uses schema version " + std::to_string(version) +
                                 ", which is newer than this version of OmniStats supports. Update OmniStats to open it.";
         m_db.Close();
@@ -768,39 +770,65 @@ bool DatabaseManager::ExportLocalData(LocalDataExport scope, std::string& export
     return repository::TransferService::ExportLocalData(m_db, scope, exportPath, error);
 }
 
-bool DatabaseManager::DeleteLocalMatchHistory(std::string& error) {
-    database::RenderThreadGuard::Check();
-    auto deletion = std::make_shared<std::packaged_task<bool()>>([this, &error] { return DeleteHistoryOnWriter(error); });
-    auto result = deletion->get_future();
-    if (!m_jobQueue.Enqueue([deletion] { (*deletion)(); }, DbJobPriority::Critical)) {
-        error = "The database is shutting down.";
-        return false;
+std::shared_ptr<const LocalHistoryReview> DatabaseManager::ReviewLocalMatchHistory(std::string& error) {
+    auto review = std::make_shared<LocalHistoryReview>();
+    try {
+        auto reader = ReadConnection();
+        if (!reader.Get().IsOpen()) {
+            error = "Database is not open.";
+            return {};
+        }
+        review->records = repository::TransferService::ReviewLocalMatchHistory(reader.Get());
+        review->unsavedMatches = UnsavedMatchCount();
+    } catch (const std::exception& e) {
+        error = e.what();
+        return {};
     }
-    return result.get();
+    review->copies = database::AutoBackup::ManagedCopies(m_dbPath, error);
+    if (!error.empty()) return {};
+    return review;
 }
 
-bool DatabaseManager::DeleteHistoryOnWriter(std::string& error) {
+bool DatabaseManager::DeleteLocalMatchHistory(std::string& error, const LocalHistoryReview* reviewed) {
+    return RunOnWriter([&] { return DeleteHistoryOnWriter(error, reviewed); }, error);
+}
+
+bool DatabaseManager::DeleteHistoryOnWriter(std::string& error, const LocalHistoryReview* reviewed) {
     auto lock = LockWriter();
     if (!m_db.IsOpen()) {
         error = "Database is not open.";
         return false;
     }
+    bool filesCleared = false;
     try {
         sqlite::Transaction tx(m_db, sqlite::TransactionType::Immediate);
+        if (reviewed && (reviewed->unsavedMatches != UnsavedMatchCount() ||
+                         reviewed->records != repository::TransferService::ReviewLocalMatchHistory(m_db))) {
+            error = "History changed since you opened the review. Check the new counts before deleting.";
+            return false;
+        }
         repository::TransferService::DeleteLocalMatchHistory(m_db);
+        m_db.Execute("DELETE FROM Settings WHERE key='unsaved_match_writes_v1';");
+        // Keep checklist completion, but never link it to a reused match ID.
+        m_db.Execute("UPDATE Settings SET value='1' WHERE key='local_match_recorded';");
+        error = database::AutoBackup::DeleteAll(m_dbPath, reviewed ? &reviewed->copies : nullptr);
+        if (!error.empty()) return false;
+        filesCleared = true;
         if (m_summaries && !m_summaries->ClearMatchHistory()) {
-            error = "Could not clear match-summaries.json. Check free space and write access, then retry.";
+            error = "Automatic file cleanup finished, but OmniStats couldn't clear match-summaries.json. Check free space and write access, then retry.";
             return false;
         }
         tx.Commit();
     } catch (const std::exception& e) {
-        error = e.what();
+        error = filesCleared ? std::string("Automatic file cleanup finished, but the database couldn't save the deletion. ") + e.what() : e.what();
         return false;
     }
-    error.clear();
+    if (HasRecordedMatch()) m_firstRecordedMatchId.store(-1, std::memory_order_relaxed);
+    m_recoveredMatches.clear();
+    m_recoveredFirstResult = false;
     m_unsavedMatches.clear();
     m_unsavedMatchCount.store(0, std::memory_order_relaxed);
-    if (!DatabaseDetail::IsInMemoryDbPath(m_dbPath)) database::AutoBackup::DeleteAll(m_dbPath);
+    m_jobQueue.ScheduleRetry({}, {});
     m_historyOverlay.Clear();
     m_sessionIdByGeneration.clear();
     m_accountStats.DiscardAndRefresh();
