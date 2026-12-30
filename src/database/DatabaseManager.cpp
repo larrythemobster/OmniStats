@@ -116,7 +116,6 @@ DatabaseManager::DatabaseManager()
 
 DatabaseManager::~DatabaseManager() {
     m_jobQueue.StopAndDrain();
-    RetryUnsavedMatches();
 
     m_readerPool.Shutdown();
 
@@ -194,12 +193,31 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     }
     repository::Migrations::RepairArenaNames(m_db);
     try {
-        sqlite::Statement recorded(m_db, "SELECT 1 FROM Settings WHERE key = 'local_match_recorded';");
-        m_recordedMatch.store(recorded.Step(), std::memory_order_relaxed);
+        // Older installs stored only a flag, not a navigable match ID
+        sqlite::Statement recorded(m_db, R"(
+            SELECT CASE WHEN value LIKE 'id:%' THEN CAST(substr(value, 4) AS INTEGER) ELSE -1 END
+            FROM Settings WHERE key = 'local_match_recorded';
+        )");
+        m_firstRecordedMatchId.store(recorded.Step() ? recorded.Get<int64_t>(0) : 0, std::memory_order_relaxed);
     } catch (const sqlite::SqliteError& e) {
         std::cerr << "[Database] Failed to read first match status: " << e.what() << "\n";
     }
 
+    if (!DatabaseDetail::IsInMemoryDbPath(dbPath)) {
+        try {
+            m_unsavedMatches = database::PendingMatchWrite::Restore(m_db);
+        } catch (const std::exception& e) {
+            std::cerr << "[Database] Could not open saved match writes: " << e.what() << "\n";
+            m_initializationError = "Could not read the matches waiting to be saved.";
+            m_db.Close();
+            return false;
+        }
+        if (!m_unsavedMatches.empty()) {
+            lock.unlock();
+            RetryUnsavedMatches();
+            lock.lock();
+        }
+    }
     if (repository::SessionRepository::HasUnlinkedMatches(m_db) ||
         repository::SessionRepository::HasUnversionedBackfills(m_db)) {
         (void)m_jobQueue.Enqueue([this, account = std::move(preferredAccount)] {
@@ -215,27 +233,53 @@ bool DatabaseManager::Initialize(const std::string& dbPath, std::string preferre
     return true;
 }
 
-void DatabaseManager::MarkRecordedMatchOnWriter() {
+void DatabaseManager::SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
+    auto lock = LockWriter();
+    m_telemetry.store(tm);
+    if (!tm) return;
+    auto recovered = std::move(m_recoveredMatches);
+    const bool confirmed = std::exchange(m_recoveredFirstResult, false);
+    lock.unlock();
+    for (auto& attribution : recovered)
+        tm->RecordMatchTracked(std::move(attribution));
+    if (confirmed) tm->RecordMilestone(TelemetryManager::Milestone::FirstMatchConfirmed);
+}
+
+TelemetryManager::MatchAttribution DatabaseManager::CaptureMatchAttribution() const {
+    const auto telemetry = m_telemetry.load();
+    return telemetry ? telemetry->CaptureMatchAttribution() : TelemetryManager::MatchAttribution{};
+}
+
+void DatabaseManager::MarkRecordedMatchOnWriter(int64_t matchId) {
     if (HasRecordedMatch()) return;
-    try {
-        m_db.Execute("INSERT OR IGNORE INTO Settings (key, value) VALUES ('local_match_recorded', '1');");
-    } catch (const sqlite::SqliteError& e) {
-        std::cerr << "[Database] Failed to save first match status: " << e.what() << "\n";
-    }
-    m_recordedMatch.store(true, std::memory_order_relaxed);
+    m_firstRecordedMatchId.store(matchId, std::memory_order_relaxed);
+    if (const auto telemetry = m_telemetry.load())
+        telemetry->RecordMilestone(TelemetryManager::Milestone::FirstMatchConfirmed);
+    else
+        m_recoveredFirstResult = true;
 }
 
 bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill) {
+    auto attribution = CaptureMatchAttribution();
+    WriteStatus status;
+    return SaveMatchOnWriter(snapshot, backfill, attribution, status) != SaveOutcome::Failed;
+}
+
+DatabaseManager::SaveOutcome DatabaseManager::SaveMatchOnWriter(const MatchSaveSnapshot& snapshot,
+                                                                const std::optional<SessionBackfillContext>& backfill,
+                                                                TelemetryManager::MatchAttribution& attribution, WriteStatus& status) {
     std::shared_ptr<TelemetryManager> telemetry;
     bool needsBackfill = false;
     using Outcome = repository::MatchRepository::SaveOutcome;
     Outcome outcome;
     {
         auto lock = LockWriter();
-        outcome = repository::MatchRepository::SaveMatch(m_db, snapshot);
+        status.firstResult = !HasRecordedMatch();
+        outcome = repository::MatchRepository::SaveMatch(m_db, snapshot, &status);
         if (outcome == Outcome::Inserted) {
-            telemetry = m_telemetry;
-            // Queue before releasing the writer so a fast replay cannot arrive first.
+            telemetry = m_telemetry.load();
+            if (!telemetry && status.journaled) m_recoveredMatches.push_back(std::move(attribution));
+            // A replay can arrive as soon as the writer unlocks
             if (!snapshot.resultPending && m_summaries) m_summaries->OnMatchSaved(snapshot);
             const auto* playlist = PlaylistMetadata::Find(snapshot.playlistId);
             const bool affectsSeason = !PlaylistMetadata::HasAuthoritativeId(snapshot.playlistId) ||
@@ -254,12 +298,12 @@ bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
                 }
             }
         } else if (outcome == Outcome::Confirmed) {
-            // Confirmation uses the original saved roster, which can differ from this snapshot.
+            // The pending row can have a different roster
             m_accountStats.InvalidateAll();
             m_insights.InvalidateAll();
         }
-        const bool recorded = (outcome == Outcome::Inserted && !snapshot.resultPending) || outcome == Outcome::Confirmed;
-        if (recorded) MarkRecordedMatchOnWriter();
+        const bool recorded = outcome != Outcome::Failed && status.confirmedMatchId != 0;
+        if (recorded) MarkRecordedMatchOnWriter(status.confirmedMatchId);
         needsBackfill = backfill && recorded;
         if (outcome == Outcome::Confirmed || outcome == Outcome::Removed) {
             m_matchPage.InvalidateAll();
@@ -276,16 +320,16 @@ bool DatabaseManager::SaveMatch(const MatchSaveSnapshot& snapshot, const std::op
         if (outcome == Outcome::Inserted || outcome == Outcome::Confirmed || outcome == Outcome::Removed)
             m_matchDetail.InvalidateAll();
     }
-    // Run before another queued save can write matches outside the captured GUIDs.
+    // Later writes can contain matches outside the captured GUIDs
     if (needsBackfill) BackfillSessions(*backfill);
     if (telemetry) {
         try {
-            telemetry->RecordMatchTracked();
+            telemetry->RecordMatchTracked(std::move(attribution));
         } catch (const std::exception& e) {
             std::cerr << "[Database] Failed to record tracked match telemetry: " << e.what() << "\n";
         }
     }
-    return outcome != Outcome::Failed;
+    return outcome;
 }
 
 void DatabaseManager::AcceptHistoryEffects(const database::HistoryOverlayInput& input) {
@@ -303,21 +347,95 @@ database::ReadSnapshot<LifetimeMmrSeries> DatabaseManager::LifetimeHistory(Lifet
 }
 
 void DatabaseManager::AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill) {
-    if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot), context = std::move(backfill)] {
-            RetryUnsavedMatches();
-            if (SaveMatch(snap, context)) return;
-            m_unsavedMatches.emplace_back(snap, context);
-            m_unsavedMatchCount.store(static_cast<int>(m_unsavedMatches.size()), std::memory_order_relaxed);
+    if (!m_jobQueue.Enqueue([this, snap = std::move(snapshot), context = std::move(backfill),
+                             attribution = CaptureMatchAttribution()]() mutable {
+            WriteStatus status;
+            if (m_unsavedMatches.empty() && SaveMatchOnWriter(snap, context, attribution, status) != SaveOutcome::Failed) return;
+            DeferMatchWrite({database::PendingMatchWrite::Capture{std::move(snap), std::move(context), std::move(attribution)}});
         },
                             DbJobPriority::Critical)) {
         std::cerr << "[Database] Failed to enqueue match save during shutdown.\n";
     }
 }
 
+DatabaseManager::MatchWriteResult DatabaseManager::TryMatchWrite(database::PendingMatchWrite& write) {
+    using Write = database::PendingMatchWrite;
+    WriteStatus status{.journaled = write.journaled};
+    if (auto* save = std::get_if<Write::Capture>(&write.data)) {
+        const auto result = SaveMatchOnWriter(save->snapshot, save->backfill, save->attribution, status);
+        if (result == SaveOutcome::Failed) return MatchWriteResult::Deferred;
+        if (result != SaveOutcome::Skipped) return MatchWriteResult::Applied;
+    } else if (const auto* span = std::get_if<Write::Ratings>(&write.data)) {
+        if (ApplyRatingSpanOnWriter(*span, status)) return MatchWriteResult::Applied;
+    } else if (const auto* recap = std::get_if<Write::Recap>(&write.data)) {
+        const auto* context = recap->backfill ? &*recap->backfill : nullptr;
+        return PersistSession(recap->session, context, recap->update, write.journaled)
+                   ? MatchWriteResult::Applied
+                   : MatchWriteResult::Deferred;
+    } else {
+        const auto& decision = std::get<Write::Decision>(write.data);
+        if (SetMatchResultOnWriter(decision.matchId, decision.account, decision.won, status)) {
+            if (decision.committed) decision.committed();
+            return MatchWriteResult::Applied;
+        }
+    }
+    if (status.retry) return MatchWriteResult::Deferred;
+    if (write.journaled) {
+        // A duplicate or stale decision has no match transaction to consume its journal entry
+        auto lock = LockWriter();
+        try {
+            sqlite::Transaction tx(m_db, sqlite::TransactionType::Immediate);
+            Write::Acknowledge(m_db);
+            tx.Commit();
+        } catch (const sqlite::SqliteError& e) {
+            std::cerr << "[Database] Failed to retire a match write: " << e.what() << "\n";
+            return MatchWriteResult::Deferred;
+        }
+    }
+    return MatchWriteResult::Ignored;
+}
+
+void DatabaseManager::DeferMatchWrite(database::PendingMatchWrite&& write) {
+    const bool first = m_unsavedMatches.empty();
+    const bool canAppend = first || m_unsavedMatches.back().journaled;
+    m_unsavedMatches.push_back(std::move(write));
+    m_unsavedMatchCount.store(static_cast<int>(m_unsavedMatches.size()), std::memory_order_relaxed);
+    if (canAppend) JournalUnsavedMatches();
+    if (first) {
+        m_matchRetryDelay = std::chrono::seconds(1);
+        m_jobQueue.ScheduleRetry(m_matchRetryDelay, [this] { RetryUnsavedMatches(); });
+    }
+}
+
+void DatabaseManager::JournalUnsavedMatches() {
+    if (DatabaseDetail::IsInMemoryDbPath(m_dbPath) || m_unsavedMatches.back().journaled) return;
+    auto lock = LockWriter();
+    // A blocked writer has already waited through SQLite's busy timeout
+    m_db.BusyTimeout(0);
+    for (auto& write : m_unsavedMatches) {
+        if (write.journaled) continue;
+        write.AppendToJournal(m_db);
+        if (!write.journaled) break;
+    }
+    m_db.BusyTimeout(5000);
+}
+
 void DatabaseManager::RetryUnsavedMatches() {
     if (m_unsavedMatches.empty()) return;
-    std::erase_if(m_unsavedMatches, [this](const auto& unsaved) { return SaveMatch(unsaved.first, unsaved.second); });
+    const auto before = m_unsavedMatches.size();
+    while (!m_unsavedMatches.empty()) {
+        if (TryMatchWrite(m_unsavedMatches.front()) == MatchWriteResult::Deferred) break;
+        m_unsavedMatches.pop_front();
+    }
     m_unsavedMatchCount.store(static_cast<int>(m_unsavedMatches.size()), std::memory_order_relaxed);
+    if (m_unsavedMatches.empty()) {
+        m_jobQueue.ScheduleRetry({}, {});
+        return;
+    }
+    JournalUnsavedMatches();
+    m_matchRetryDelay = m_unsavedMatches.size() < before ? std::chrono::seconds(1)
+                                                         : (std::min)(m_matchRetryDelay * 2, std::chrono::seconds(60));
+    m_jobQueue.ScheduleRetry(m_matchRetryDelay, [this] { RetryUnsavedMatches(); });
 }
 
 void DatabaseManager::AsyncRetryUnsavedMatches() {
@@ -347,20 +465,37 @@ bool DatabaseManager::RunOnWriter(const std::function<bool()>& write, std::strin
 }
 
 bool DatabaseManager::DeleteMatch(int64_t matchId, const std::string& account, std::string& error) {
-    return RunOnWriter([&] { return DeleteMatchOnWriter(matchId, account, error); }, error);
+    return RunOnWriter([&] {
+        RetryUnsavedMatches();
+        if (!m_unsavedMatches.empty()) {
+            error = "Wait for your match history to finish saving, then try again.";
+            return false;
+        }
+        if (!DeleteMatchOnWriter(matchId, account, error)) return false;
+        if (FirstRecordedMatchId() == matchId) m_firstRecordedMatchId.store(-1, std::memory_order_relaxed);
+        return true;
+    },
+                       error);
 }
 
-bool DatabaseManager::SetMatchResult(int64_t matchId, const std::string& account, bool won, std::string& error) {
-    return RunOnWriter([&] { return SetMatchResultOnWriter(matchId, account, won, error); }, error);
-}
-
-bool DatabaseManager::SetMatchResultOnWriter(int64_t matchId, const std::string& account, bool won, std::string& error) {
-    auto lock = LockWriter();
-    if (!repository::MatchRepository::SetPendingResult(m_db, matchId, account, won)) {
-        error = "It may already have a result.";
+bool DatabaseManager::SetMatchResult(int64_t matchId, const std::string& account, bool won, std::string& error,
+                                     std::function<void()> committed) {
+    return RunOnWriter([&] {
+        database::PendingMatchWrite write{database::PendingMatchWrite::Decision{matchId, account, won, std::move(committed)}};
+        const auto result = m_unsavedMatches.empty() ? TryMatchWrite(write) : MatchWriteResult::Deferred;
+        if (result == MatchWriteResult::Applied) return true;
+        if (result == MatchWriteResult::Deferred) DeferMatchWrite(std::move(write));
+        error = result == MatchWriteResult::Deferred ? "OmniStats will try again automatically." : "It may already have a result.";
         return false;
-    }
-    MarkRecordedMatchOnWriter();
+    },
+                       error);
+}
+
+bool DatabaseManager::SetMatchResultOnWriter(int64_t matchId, const std::string& account, bool won, WriteStatus& status) {
+    auto lock = LockWriter();
+    status.firstResult = !HasRecordedMatch();
+    if (!repository::MatchRepository::SetPendingResult(m_db, matchId, account, won, &status)) return false;
+    MarkRecordedMatchOnWriter(matchId);
     try {
         database::sqlite::Statement saved(m_db, R"(
             SELECT m.match_guid, p.id, CAST(ROUND(unixepoch(m.timestamp, 'subsec') * 1000) AS INTEGER)
@@ -430,10 +565,16 @@ void DatabaseManager::AsyncAfterQueuedSaves(std::function<void()> job) {
 }
 
 bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
+    WriteStatus status;
+    return ApplyRatingSpanOnWriter(span, status);
+}
+
+bool DatabaseManager::ApplyRatingSpanOnWriter(std::span<const MatchRatingWrite> span, WriteStatus& status) {
     auto lock = LockWriter();
-    if (!m_db.IsOpen() || !repository::MatchRepository::ApplyRatingSpan(m_db, span)) return false;
-    if (std::any_of(span.begin(), span.end(), [](const auto& write) { return write.confirmedWin.has_value(); })) {
-        MarkRecordedMatchOnWriter();
+    status.firstResult = !HasRecordedMatch();
+    if (!m_db.IsOpen() || !repository::MatchRepository::ApplyRatingSpan(m_db, span, &status)) return false;
+    if (status.confirmedMatchId) {
+        MarkRecordedMatchOnWriter(status.confirmedMatchId);
         m_accountStats.InvalidateAll();
         m_recapMatches.InvalidateAll();
         m_matchPage.InvalidateAll();
@@ -459,7 +600,12 @@ bool DatabaseManager::ApplyRatingSpan(std::span<const MatchRatingWrite> span) {
 
 void DatabaseManager::AsyncApplyRatingSpan(std::vector<MatchRatingWrite> span) {
     if (span.empty()) return;
-    if (!m_jobQueue.Enqueue([this, span = std::move(span)] { ApplyRatingSpan(span); }, DbJobPriority::Critical))
+    if (!m_jobQueue.Enqueue([this, span = std::move(span)]() mutable {
+            WriteStatus status;
+            if (m_unsavedMatches.empty() && (ApplyRatingSpanOnWriter(span, status) || !status.retry)) return;
+            DeferMatchWrite({std::move(span)});
+        },
+                            DbJobPriority::Critical))
         std::cerr << "[Database] Failed to enqueue rating span during shutdown.\n";
 }
 
@@ -480,57 +626,60 @@ void DatabaseManager::InvalidateSessionInsights(const SessionRecap& recap) {
 }
 
 int64_t DatabaseManager::SaveSession(const SessionRecap& recap, const SessionBackfillContext& backfill) {
-    return SaveSessions({&recap, 1}, backfill);
+    int64_t id = 0;
+    PersistSession(recap, &backfill, false, false, &id);
+    return id;
 }
 
-int64_t DatabaseManager::SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill) {
-    int64_t savedId = 0;
+bool DatabaseManager::UpdateSession(const SessionRecap& recap, const SessionBackfillContext& backfill) {
+    return PersistSession(recap, &backfill, true, false);
+}
+
+bool DatabaseManager::PersistSession(const SessionRecap& recap, const SessionBackfillContext* backfill,
+                                     bool update, bool journaled, int64_t* insertedId) {
     bool needsBackfill;
     {
         auto lock = LockWriter();
-        // All accounts must be linked before backfill can claim unlinked matches.
-        for (const auto& recap : recaps) {
-            const auto id = repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration);
-            if (id <= 0) continue;
-            savedId = id;
-            InvalidateSessionInsights(recap);
+        try {
+            if (update) {
+                if (!repository::SessionRepository::UpdateSession(m_db, recap, &m_sessionIdByGeneration, journaled)) return false;
+            } else {
+                const auto id = repository::SessionRepository::SaveSession(m_db, recap, &m_sessionIdByGeneration, journaled);
+                if (id <= 0) return false;
+                if (insertedId) *insertedId = id;
+            }
+        } catch (const sqlite::SqliteError& e) {
+            std::cerr << "[Database] Failed to locate saved session: " << e.what() << "\n";
+            return false;
         }
-        needsBackfill = savedId > 0 && repository::SessionRepository::HasUnlinkedMatches(m_db);
+        InvalidateSessionInsights(recap);
+        needsBackfill = backfill && repository::SessionRepository::HasUnlinkedMatches(m_db);
     }
-    if (needsBackfill) BackfillSessions(backfill);
-    return savedId;
+    if (needsBackfill) BackfillSessions(*backfill);
+    return true;
+}
+
+void DatabaseManager::SubmitSession(SessionRecap& recap, SessionBackfillContext* backfill, bool update) {
+    if (!recap.valid && recap.Games() <= 0 && recap.id <= 0) return;
+    if (m_unsavedMatches.empty() && PersistSession(recap, backfill, update, false)) return;
+    std::optional<SessionBackfillContext> context;
+    if (backfill) context.emplace(std::move(*backfill));
+    DeferMatchWrite({database::PendingMatchWrite::Recap{std::move(recap), std::move(context), update}});
 }
 
 void DatabaseManager::AsyncSaveSession(SessionRecap recap, SessionBackfillContext backfill, std::vector<SessionRecap> others) {
-    if (others.empty()) {
-        (void)m_jobQueue.Enqueue([this, r = std::move(recap), context = std::move(backfill)] {
-            SaveSession(r, context);
-        },
-                                 DbJobPriority::Critical);
-        return;
-    }
-    others.push_back(std::move(recap));
-    (void)m_jobQueue.Enqueue([this, saved = std::move(others), context = std::move(backfill)] {
-        SaveSessions(saved, context);
+    (void)m_jobQueue.Enqueue([this, r = std::move(recap), context = std::move(backfill), additional = std::move(others)]() mutable {
+        // All accounts must be linked before backfill can claim unlinked matches
+        for (auto& other : additional)
+            SubmitSession(other, nullptr, false);
+        SubmitSession(r, &context, false);
     },
                              DbJobPriority::Critical);
 }
 
-bool DatabaseManager::UpdateSession(const SessionRecap& recap, const SessionBackfillContext& backfill) {
-    bool needsBackfill;
-    {
-        auto lock = LockWriter();
-        if (!repository::SessionRepository::UpdateSession(m_db, recap, &m_sessionIdByGeneration)) return false;
-        needsBackfill = repository::SessionRepository::HasUnlinkedMatches(m_db);
-        InvalidateSessionInsights(recap);
-    }
-    if (needsBackfill) BackfillSessions(backfill);
-    return true;
-}
-
 void DatabaseManager::AsyncUpdateSession(SessionRecap recap, SessionBackfillContext backfill) {
-    (void)m_jobQueue.Enqueue([this, r = std::move(recap), context = std::move(backfill)] {
-        UpdateSession(r, context);
+    (void)m_jobQueue.Enqueue([this, r = std::move(recap), context = std::move(backfill)]() mutable {
+        SubmitSession(r, &context, true);
     },
                              DbJobPriority::Critical);
 }

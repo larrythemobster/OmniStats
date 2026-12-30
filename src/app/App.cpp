@@ -272,6 +272,7 @@ void App::Stop() {
         m_uploader->Stop();
         std::cout << "[Main] ReplayUploader stopped.\n";
     }
+    if (m_dbManager && m_dbManager->UnsavedMatchCount() > 0) m_dbManager->AsyncRetryUnsavedMatches();
     if (m_tournamentService) {
         m_tournamentService->Stop();
     }

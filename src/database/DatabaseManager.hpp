@@ -1,11 +1,11 @@
 #pragma once
-class TelemetryManager;
 class SummaryService;
 
 #include "AcceptedHistoryOverlay.hpp"
 #include "DatabaseTypes.hpp"
 #include "HistoryReadTypes.hpp"
 #include "InsightsReadTypes.hpp"
+#include "PendingMatchWrite.hpp"
 #include "ReadModel.hpp"
 #include "ReaderPool.hpp"
 #include "RenderThreadGuard.hpp"
@@ -20,6 +20,8 @@ class SummaryService;
 #include "core/state/store/PlayerNotesStore.hpp"
 #include "core/accounts/PlayerNotes.hpp"
 #include "core/accounts/PlayerScout.hpp"
+#include "database/repository/MatchRepository.hpp"
+#include "database/repository/TransferService.hpp"
 #include "database/sqlite/Connection.hpp"
 #include <atomic>
 #include <cstdint>
@@ -82,10 +84,7 @@ class DatabaseManager {
         m_jobQueue.StopAndDrain();
     }
 
-    void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm) {
-        auto lock = LockWriter();
-        m_telemetry = std::move(tm);
-    }
+    void SetTelemetryManager(std::shared_ptr<TelemetryManager> tm);
     void SetSummaryService(std::shared_ptr<SummaryService> summaries) {
         auto lock = LockWriter();
         m_summaries = std::move(summaries);
@@ -99,9 +98,12 @@ class DatabaseManager {
 
     // A committed local result, independent of imported history and subsequent deletion.
     bool HasRecordedMatch() const noexcept {
-        return m_recordedMatch.load(std::memory_order_relaxed);
+        return m_firstRecordedMatchId.load(std::memory_order_relaxed) != 0;
     }
-    // False when the write failed. AsyncSaveMatch keeps such a match for AsyncRetryUnsavedMatches.
+    int64_t FirstRecordedMatchId() const noexcept {
+        const auto id = m_firstRecordedMatchId.load(std::memory_order_relaxed);
+        return id > 0 ? id : 0;
+    }
     bool SaveMatch(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill = SessionBackfillContext{});
     void AsyncSaveMatch(MatchSaveSnapshot snapshot, std::optional<SessionBackfillContext> backfill = SessionBackfillContext{});
     int UnsavedMatchCount() const noexcept {
@@ -109,8 +111,8 @@ class DatabaseManager {
     }
     void AsyncRetryUnsavedMatches();
     bool DeleteMatch(int64_t matchId, const std::string& account, std::string& error);
-    // Settles a pending match by hand.
-    bool SetMatchResult(int64_t matchId, const std::string& account, bool won, std::string& error);
+    bool SetMatchResult(int64_t matchId, const std::string& account, bool won, std::string& error,
+                        std::function<void()> committed = {});
     void AsyncBackUpIfDue();
     // Runs on the database queue after any match saves already queued.
     void AsyncAfterQueuedSaves(std::function<void()> job);
@@ -298,14 +300,29 @@ class DatabaseManager {
 
     using DbJobPriority = database::DatabaseJobQueue::Priority;
 
-    int64_t SaveSessions(std::span<const SessionRecap> recaps, const SessionBackfillContext& backfill);
+    bool PersistSession(const SessionRecap& recap, const SessionBackfillContext* backfill, bool update,
+                        bool journaled, int64_t* insertedId = nullptr);
+    void SubmitSession(SessionRecap& recap, SessionBackfillContext* backfill, bool update);
     bool DeleteHistoryOnWriter(std::string& error);
     bool DeleteMatchOnWriter(int64_t matchId, const std::string& account, std::string& error);
-    bool SetMatchResultOnWriter(int64_t matchId, const std::string& account, bool won, std::string& error);
+    using WriteStatus = database::repository::MatchRepository::WriteStatus;
+    using SaveOutcome = database::repository::MatchRepository::SaveOutcome;
+    enum class MatchWriteResult { Applied,
+                                  Ignored,
+                                  Deferred };
+
+    TelemetryManager::MatchAttribution CaptureMatchAttribution() const;
+    SaveOutcome SaveMatchOnWriter(const MatchSaveSnapshot& snapshot, const std::optional<SessionBackfillContext>& backfill,
+                                  TelemetryManager::MatchAttribution& attribution, WriteStatus& status);
+    bool SetMatchResultOnWriter(int64_t matchId, const std::string& account, bool won, WriteStatus& status);
+    bool ApplyRatingSpanOnWriter(std::span<const MatchRatingWrite> span, WriteStatus& status);
+    MatchWriteResult TryMatchWrite(database::PendingMatchWrite& write);
+    void DeferMatchWrite(database::PendingMatchWrite&& write);
+    void JournalUnsavedMatches();
     bool RunOnWriter(const std::function<bool()>& write, std::string& error);
     void RetryUnsavedMatches();
     void InvalidateMatchHistory();
-    void MarkRecordedMatchOnWriter();
+    void MarkRecordedMatchOnWriter(int64_t matchId);
     void InvalidateHistoryStats();
     void InvalidateSessionInsights(const SessionRecap& recap);
 
@@ -314,9 +331,11 @@ class DatabaseManager {
     std::string m_dbPath;
     std::string m_initializationError;
     std::mutex m_writeMutex;
-    std::atomic<bool> m_recordedMatch{false};
+    std::atomic<int64_t> m_firstRecordedMatchId{0};
+    std::atomic<uint64_t> m_replayQueueRevision{0};
     // touched only by the job queue
-    std::vector<std::pair<MatchSaveSnapshot, std::optional<SessionBackfillContext>>> m_unsavedMatches;
+    std::deque<database::PendingMatchWrite> m_unsavedMatches;
+    std::chrono::seconds m_matchRetryDelay{1};
     std::atomic<int> m_unsavedMatchCount{0};
 
     database::AcceptedHistoryOverlay m_historyOverlay;
@@ -326,7 +345,9 @@ class DatabaseManager {
     std::optional<DejaVuOffer> m_dejaVuOffer;
     stores::PlayerNotesStore m_playerNotes;
 
-    std::shared_ptr<TelemetryManager> m_telemetry;
+    std::atomic<std::shared_ptr<TelemetryManager>> m_telemetry;
+    std::vector<TelemetryManager::MatchAttribution> m_recoveredMatches;
+    bool m_recoveredFirstResult = false;
     std::shared_ptr<SummaryService> m_summaries;
     database::DatabaseJobQueue m_jobQueue;
     database::ReadModel<AccountStatsKey, AccountStats> m_accountStats;

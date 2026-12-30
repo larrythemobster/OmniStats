@@ -458,6 +458,7 @@ TEST_F(ServiceShutdownTest, ReferralBatchSurvivesLostRepliesNewMatchesAndRestart
         config.client_uuid = "32d07e96-57b8-4e35-9c3e-babf20462155";
         config.account_refresh_token = "refresh";
         config.account_device_public_id = "device";
+        config.account_holder_id = std::string(64, 'a');
         config.custom_api_key.clear();
         config.crash_reports_enabled = false;
     },
@@ -466,47 +467,255 @@ TEST_F(ServiceShutdownTest, ReferralBatchSurvivesLostRepliesNewMatchesAndRestart
     ASSERT_TRUE(db->Initialize((directory.path / "referrals.db").string()));
     auto account = std::make_shared<AccountClient>();
     account->SetCachedAccessTokenForTests("access", INT64_MAX);
-    std::vector<nlohmann::json> sent;
+    std::vector<nlohmann::json> referrals;
+    std::vector<std::string> receipts;
     OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
         if (request.op != OmniNet::Op::Heartbeat) return {.status = 200};
-        sent.push_back(nlohmann::json::parse(request.payload));
-        if (sent.back()["matches"] != 0) {
+        auto body = nlohmann::json::parse(request.payload);
+        EXPECT_EQ(request.payload.find(std::string(64, 'a')), std::string::npos);
+        if (body.contains("referral_matches")) {
             EXPECT_EQ(request.accessToken, "access");
             EXPECT_EQ(request.devicePublicId, "device");
+            EXPECT_FALSE(body.contains("matches"));
+            EXPECT_FALSE(body.contains("open_minutes"));
+            referrals.push_back(std::move(body));
+            if (referrals.size() <= 2) return {.transportError = 28};
         } else {
             EXPECT_TRUE(request.accessToken.empty());
-            EXPECT_FALSE(sent.back().contains("referral_report_id"));
+            EXPECT_TRUE(request.devicePublicId.empty());
+            EXPECT_FALSE(body.contains("referral_report_id"));
+            if (body.at("matches") != 0) {
+                EXPECT_EQ(body.at("matches"), 1);
+                receipts.push_back(body.at("match_report_id").get<std::string>());
+            }
         }
-        if (sent.size() <= 2) return {.transportError = 28};
         return {.status = 200};
     });
     {
         TelemetryManager telemetry;
         telemetry.Initialize(db, account);
-        telemetry.RecordMatchTracked();
+        telemetry.RecordMatchTracked(telemetry.CaptureMatchAttribution());
         telemetry.SendHeartbeat();
-        telemetry.RecordMatchTracked();
+        telemetry.RecordMatchTracked(telemetry.CaptureMatchAttribution());
         telemetry.Shutdown();
     }
+    ASSERT_EQ(referrals.size(), 2u);
+    const auto id = referrals[0].at("referral_report_id").get<std::string>();
+    ASSERT_NE(db->GetSetting("heartbeat_unreported_matches").find(id), std::string::npos);
     {
         TelemetryManager telemetry;
         telemetry.Initialize(db, account);
-        telemetry.SendHeartbeat();
-        telemetry.SendHeartbeat();
+        ASSERT_TRUE(WaitForTestCondition([&] {
+            const auto pending = db->GetSetting("heartbeat_unreported_matches");
+            return !pending.empty() && pending.find(id) == std::string::npos;
+        }));
         telemetry.Shutdown();
     }
-    ASSERT_EQ(sent.size(), 5u);
-    const auto id = sent[0].at("referral_report_id").get<std::string>();
-    ASSERT_EQ(id.size(), 36u);
-    EXPECT_EQ(id[14], '4');
+    ASSERT_EQ(receipts.size(), 2u);
+    EXPECT_NE(receipts[0], receipts[1]);
+    ASSERT_EQ(referrals.size(), 4u);
     for (size_t i = 0; i < 3; ++i) {
-        EXPECT_EQ(sent[i]["matches"], 1);
-        EXPECT_EQ(sent[i]["referral_report_id"], id);
+        EXPECT_EQ(referrals[i].at("referral_matches"), 1);
+        EXPECT_EQ(referrals[i].at("referral_report_id"), id);
     }
-    EXPECT_EQ(sent[3]["matches"], 1);
-    EXPECT_NE(sent[3].at("referral_report_id"), id);
-    EXPECT_EQ(sent[4]["matches"], 0);
+    EXPECT_EQ(referrals[3].at("referral_matches"), 1);
+    EXPECT_NE(referrals[3].at("referral_report_id"), id);
     EXPECT_EQ(db->GetSetting("heartbeat_unreported_matches"), "0");
+}
+
+TEST_F(ServiceShutdownTest, ReferralUsesTheHolderAtMatchTimeNotSaveOrDeliveryTime) {
+    Config::Update([](ConfigData& config) {
+        config.client_uuid = "32d07e96-57b8-4e35-9c3e-babf20462155";
+        config.account_refresh_token.clear();
+        config.account_holder_id.clear();
+        config.account_device_public_id = "shared-device";
+        config.custom_api_key.clear();
+        config.crash_reports_enabled = false;
+    },
+                   false);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((directory.path / "holders.db").string()));
+    auto account = std::make_shared<AccountClient>();
+    const auto select = [&](const std::string& id) {
+        Config::Update([&](ConfigData& c) {
+            c.account_refresh_token = id;
+            c.account_signed_in_name = "Same display name";
+            c.account_holder_id = id.empty() ? "" : std::string(64, id[0]);
+        },
+                       false);
+        account->SyncFromConfig();
+        account->SetCachedAccessTokenForTests(id, INT64_MAX);
+    };
+    int games = 0;
+    std::vector<std::string> credited;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op != OmniNet::Op::Heartbeat) return {.status = 200};
+        const auto body = nlohmann::json::parse(request.payload);
+        if (body.contains("matches")) {
+            EXPECT_TRUE(request.accessToken.empty());
+            games += body.at("matches").get<int>();
+        } else {
+            EXPECT_EQ(body.at("referral_matches"), 1);
+            credited.push_back(request.accessToken);
+        }
+        return {.status = 200};
+    });
+    {
+        TelemetryManager telemetry;
+        telemetry.Initialize(db, account);
+        auto guest = telemetry.CaptureMatchAttribution();
+        select("a");
+        auto savedLater = telemetry.CaptureMatchAttribution();
+        select("b");
+        telemetry.RecordMatchTracked(std::move(guest));
+        telemetry.RecordMatchTracked(std::move(savedLater));
+        telemetry.RecordMatchTracked(telemetry.CaptureMatchAttribution());
+        telemetry.SendHeartbeat();
+        select("");
+        telemetry.Shutdown();
+    }
+    EXPECT_EQ(games, 3);
+    EXPECT_EQ(credited, std::vector<std::string>{"b"});
+    select("a");
+    {
+        TelemetryManager telemetry;
+        telemetry.Initialize(db, account);
+        ASSERT_TRUE(WaitForTestCondition([&] { return db->GetSetting("heartbeat_unreported_matches") == "0"; }));
+        telemetry.Shutdown();
+    }
+    EXPECT_EQ(games, 3);
+    EXPECT_EQ(credited, (std::vector<std::string>{"b", "a"}));
+}
+
+TEST_F(ServiceShutdownTest, ReferralDoesNotRetryWithAnotherAccountAfterUnauthorized) {
+    Config::Update([](ConfigData& c) {
+        c.account_refresh_token = "refresh-a";
+        c.account_holder_id = std::string(64, 'a');
+        c.account_device_public_id = "shared-device";
+        c.custom_api_key.clear();
+        c.crash_reports_enabled = false;
+    },
+                   false);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((directory.path / "reauth.db").string()));
+    auto account = std::make_shared<AccountClient>();
+    account->SetCachedAccessTokenForTests("access-a", INT64_MAX);
+    std::vector<std::string> attempts;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        EXPECT_NE(request.op, OmniNet::Op::AuthRefresh);
+        if (request.op != OmniNet::Op::Heartbeat || request.accessToken.empty()) return {.status = 200};
+        attempts.push_back(request.accessToken);
+        Config::Update([](ConfigData& c) {
+            c.account_refresh_token = "refresh-b";
+            c.account_holder_id = std::string(64, 'b');
+        },
+                       false);
+        account->SyncFromConfig();
+        account->SetCachedAccessTokenForTests("access-b", INT64_MAX);
+        return {.status = 401};
+    });
+    TelemetryManager telemetry;
+    telemetry.Initialize(db, account);
+    telemetry.RecordMatchTracked(telemetry.CaptureMatchAttribution());
+    telemetry.SendHeartbeat();
+    telemetry.Shutdown();
+    EXPECT_EQ(attempts, std::vector<std::string>{"access-a"});
+    EXPECT_NE(db->GetSetting("heartbeat_unreported_matches"), "0");
+    EXPECT_TRUE(account->IsSignedIn());
+}
+
+TEST_F(ServiceShutdownTest, TelemetryStopsDuringStalledHeartbeatAndReplaysItsReceipt) {
+    Config::Update([](ConfigData& c) { c.crash_reports_enabled = false; }, false);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((directory.path / "heartbeat.db").string()));
+    ASSERT_TRUE(db->SetSetting("heartbeat_unreported_matches", "2"));
+    auto blocked = std::make_shared<BlockedRequest>();
+    auto cancelled = blocked->cancelled.get_future();
+    auto receipt = std::make_shared<std::string>();
+    OmniNet::SetTransportForTesting([blocked, receipt](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op != OmniNet::Op::Heartbeat) return {.status = 200};
+        *receipt = nlohmann::json::parse(request.payload).at("match_report_id").get<std::string>();
+        return blocked->Run(request);
+    });
+    {
+        auto telemetry = std::make_unique<TelemetryManager>(db);
+        ASSERT_EQ(blocked->entered.get_future().wait_for(1s), std::future_status::ready);
+        telemetry->RecordMatchTracked({});
+        const ShutdownJoin::Budget budget(30ms);
+        const auto start = ShutdownJoin::Clock::now();
+        telemetry.reset();
+        EXPECT_LT(ShutdownJoin::Clock::now() - start, 1s);
+    }
+    EXPECT_NE(db->GetSetting("heartbeat_unreported_matches").find(*receipt), std::string::npos);
+    blocked->release.set_value();
+    ASSERT_EQ(cancelled.wait_for(1s), std::future_status::ready);
+    EXPECT_TRUE(cancelled.get());
+
+    std::vector<nlohmann::json> sent;
+    OmniNet::SetTransportForTesting([&](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op == OmniNet::Op::Heartbeat) sent.push_back(nlohmann::json::parse(request.payload));
+        return {.status = 200};
+    });
+    TelemetryManager resumed(db);
+    ASSERT_TRUE(WaitForTestCondition([&] { return db->GetSetting("heartbeat_unreported_matches") == "1"; }));
+    resumed.Shutdown();
+    ASSERT_EQ(sent.size(), 2u);
+    EXPECT_EQ(sent[0].at("matches"), 2);
+    EXPECT_EQ(sent[0].at("match_report_id"), *receipt);
+    EXPECT_EQ(sent[1].at("matches"), 1);
+    EXPECT_NE(sent[1].at("match_report_id"), *receipt);
+    EXPECT_EQ(db->GetSetting("heartbeat_unreported_matches"), "0");
+}
+
+TEST_F(ServiceShutdownTest, TelemetryCancelsStalledReferralRefreshAndNeverRefreshesOnExit) {
+    Config::Update([](ConfigData& config) {
+        config.account_device_key.clear();
+        config.account_refresh_token = "refresh";
+        config.account_holder_id = std::string(64, 'a');
+        config.custom_api_key.clear();
+        config.crash_reports_enabled = false;
+    },
+                   false);
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize((directory.path / "refresh.db").string()));
+    auto account = std::make_shared<AccountClient>();
+    ASSERT_TRUE(account->EnsureDeviceKey());
+    OmniNet::SetTransportForTesting([](const OmniNet::Request& request) -> OmniNet::Response {
+        EXPECT_NE(request.op, OmniNet::Op::AuthRefresh);
+        return {.status = 200};
+    });
+    {
+        TelemetryManager telemetry;
+        telemetry.Initialize(db, account);
+        telemetry.RecordMatchTracked(telemetry.CaptureMatchAttribution());
+        telemetry.Shutdown();
+    }
+    auto blocked = std::make_shared<BlockedRequest>();
+    auto cancelled = blocked->cancelled.get_future();
+    OmniNet::SetTransportForTesting([blocked](const OmniNet::Request& request) -> OmniNet::Response {
+        if (request.op == OmniNet::Op::AuthRefresh) return blocked->Run(request);
+        return {.status = 200};
+    });
+    std::future<void> destroyed;
+    account->SetOpenUrlForTests([lifetime = ObserveWorkerLifetime(destroyed)](const std::string&) {
+        (void)lifetime;
+    });
+    auto telemetry = std::make_unique<TelemetryManager>();
+    telemetry->Initialize(db, account);
+    auto started = blocked->entered.get_future();
+    ASSERT_EQ(started.wait_for(2s), std::future_status::ready);
+    account.reset();
+    {
+        const ShutdownJoin::Budget budget(30ms);
+        const auto start = ShutdownJoin::Clock::now();
+        telemetry.reset();
+        EXPECT_LT(ShutdownJoin::Clock::now() - start, 1s);
+    }
+    blocked->release.set_value();
+    ASSERT_EQ(cancelled.wait_for(1s), std::future_status::ready);
+    EXPECT_TRUE(cancelled.get());
+    EXPECT_EQ(destroyed.wait_for(1s), std::future_status::ready);
+    EXPECT_NE(db->GetSetting("heartbeat_unreported_matches"), "0");
 }
 
 TEST_F(ServiceShutdownTest, ConfigSaverFlushesPendingUpdateOnShutdown) {

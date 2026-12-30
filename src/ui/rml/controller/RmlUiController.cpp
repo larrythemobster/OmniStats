@@ -215,6 +215,7 @@ void RmlUiController::Shutdown() {
         m_layoutMotion = {};
         m_controlMotion = {};
         m_notices.clear();
+        m_storageWarningVisible = false;
         m_noticeReflow = false;
         m_insightsMotion.Reset();
         m_recapMotion = {};
@@ -1661,22 +1662,25 @@ void RmlUiController::ShowStartupNotices() {
 }
 
 void RmlUiController::WatchUnsavedMatches() {
-    if (!m_dbManager) return;
-    const int unsaved = m_dbManager->UnsavedMatchCount();
-    const auto now = SteadyNowMs();
-    if (unsaved > m_unsavedMatches) {
-        ShowToast("Couldn't save your last match. Keep OmniStats open while it tries again, and check that your drive has free space.", Toast::Error);
-        m_unsavedRetryDelayMs = 15000;
-        m_nextUnsavedRetryMs = now + m_unsavedRetryDelayMs;
-    } else if (unsaved == 0 && m_unsavedMatches > 0) {
-        ShowToast(m_unsavedMatches == 1 ? "Saved the match that failed earlier." : "Saved the matches that failed earlier.");
+    if (!m_dbManager || !m_toastDocument) return;
+    const bool unsaved = m_dbManager->UnsavedMatchCount() > 0;
+    if (unsaved == m_storageWarningVisible) return;
+    auto* root = m_toastDocument->GetElementById("toast-root");
+    if (unsaved) {
+        auto item = m_toastDocument->CreateElement("div");
+        item->SetId("storage-warning");
+        item->SetClass("toast-item", true);
+        item->SetInnerRML("<div class='toast error compact' style='pointer-events:none'>"
+                          "<div class='toast-icon'>!</div><div class='toast-body'><div class='toast-text'>"
+                          "Match changes haven't saved. Check free space and keep OmniStats open while it retries."
+                          "</div></div></div>");
+        root->AppendChild(std::move(item));
+    } else {
+        root->RemoveChild(m_toastDocument->GetElementById("storage-warning"));
+        if (!m_historyDeleteInProgress) ShowToast("Match history is up to date.");
     }
-    m_unsavedMatches = unsaved;
-    if (unsaved > 0 && now >= m_nextUnsavedRetryMs) {
-        m_dbManager->AsyncRetryUnsavedMatches();
-        m_unsavedRetryDelayMs = std::min<int64_t>(m_unsavedRetryDelayMs * 2, 600000);
-        m_nextUnsavedRetryMs = now + m_unsavedRetryDelayMs;
-    }
+    m_storageWarningVisible = unsaved;
+    m_renderDirty = true;
 }
 
 std::string RmlUiController::ControlValue(Rml::Element* target) const {
@@ -1756,8 +1760,9 @@ void RmlUiController::SaveMatchResult() {
     const bool won = choice == "win";
     StartBackgroundTask("Saving result...", [this, db = m_dbManager, mailbox = m_state->mailbox, id = detail->matchId, guid = detail->matchGuid, account = m_history.model.Account(), won](std::stop_token) -> std::function<void()> {
         std::string error;
-        const bool ok = db->SetMatchResult(id, account, won, error);
-        if (ok && mailbox && !guid.empty()) mailbox->Post(MatchResultChosen{guid, won});
+        const bool ok = db->SetMatchResult(id, account, won, error, [mailbox, guid, won] {
+            if (mailbox && !guid.empty()) mailbox->Post(MatchResultChosen{guid, won});
+        });
         return [this, ok, id, won, error = std::move(error)] {
             if (!ok) {
                 ShowToast("Couldn't save the result: " + error, Toast::Error);

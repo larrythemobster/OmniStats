@@ -90,7 +90,7 @@ void EffectRouter::Route(SideEffects&& effects,
         effects.additionalSessionSaves.pop_back();
     }
     if (dbManager && (effects.persistSession || effects.saveMatch || effects.provisionalSaveSnapshot ||
-                      effects.updateSession || !effects.ratingSpans.empty())) {
+                      !effects.additionalMatchSaves.empty() || effects.updateSession || !effects.ratingSpans.empty())) {
         const auto live = sessionState && sessionState->liveMatch ? sessionState->liveMatch->GetSnapshot() : nullptr;
         const auto prepareSession = [&](SessionRecap& recap) {
             auto context = CaptureSessionBackfill(live.get());
@@ -103,15 +103,20 @@ void EffectRouter::Route(SideEffects&& effects,
             dbManager->AsyncSaveSession(std::move(*effects.persistSession), std::move(backfill),
                                         std::move(effects.additionalSessionSaves));
         }
+        if (effects.provisionalSaveSnapshot) {
+            const EffectTimer timer(timings, SaveProvisional);
+            dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot), std::nullopt);
+        }
         const auto saveMatch = [&](MatchSaveSnapshot snapshot) {
             const EffectTimer timer(timings, SaveMatch);
             const auto& guid = snapshot.matchGuid;
-            const bool confirmedInSpan = std::any_of(effects.ratingSpans.begin(), effects.ratingSpans.end(), [&](const auto& span) {
-                return std::any_of(span.begin(), span.end(), [&](const auto& write) {
-                    return write.matchGuid == guid && write.confirmedWin.has_value();
-                });
-            });
-            if (confirmedInSpan) return;
+            // A rating span settles its own pending row and session in one transaction
+            if (!snapshot.resultPending && snapshot.validResult && !guid.empty() &&
+                std::any_of(effects.ratingSpans.begin(), effects.ratingSpans.end(), [&](const auto& span) {
+                    return std::any_of(span.begin(), span.end(), [&](const auto& write) {
+                        return write.matchGuid == guid && write.account == snapshot.myPrimaryId && write.confirmedWin.has_value();
+                    });
+                })) return;
             const auto contains = [&](const auto& guids) {
                 return std::find(guids.rbegin(), guids.rend(), guid) != guids.rend();
             };
@@ -126,10 +131,6 @@ void EffectRouter::Route(SideEffects&& effects,
         if (effects.saveMatch) saveMatch(std::move(effects.saveSnapshot));
         for (auto& snapshot : effects.additionalMatchSaves)
             saveMatch(std::move(snapshot));
-        if (effects.provisionalSaveSnapshot) {
-            const EffectTimer timer(timings, SaveProvisional);
-            dbManager->AsyncSaveMatch(std::move(*effects.provisionalSaveSnapshot), std::nullopt);
-        }
         if (!effects.ratingSpans.empty()) {
             const EffectTimer timer(timings, UpdateRatings);
             for (auto& span : effects.ratingSpans)

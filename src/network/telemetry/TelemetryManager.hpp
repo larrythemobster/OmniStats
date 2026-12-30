@@ -1,11 +1,8 @@
 #pragma once
 
 #include <algorithm>
-#include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -63,6 +60,8 @@ class TelemetryManager {
         FreeCoachReport,
         ProCoachReport,
         ChallengeFinished,
+        OnboardingSkipped,
+        FirstMatchConfirmed,
         Count
     };
 
@@ -77,10 +76,14 @@ class TelemetryManager {
             return {"onboarding", "first_launch"};
         case Milestone::OnboardingCompleted:
             return {"onboarding", "onboarding_completed"};
+        case Milestone::OnboardingSkipped:
+            return {"onboarding", "onboarding_skipped"};
         case Milestone::StatsApiConnected:
             return {"onboarding", "stats_api_connected"};
         case Milestone::FirstMatchTracked:
             return {"onboarding", "first_match_tracked"};
+        case Milestone::FirstMatchConfirmed:
+            return {"onboarding", "first_match_confirmed"};
         case Milestone::AccountLinked:
             return {"onboarding", "account_linked"};
         case Milestone::OverlayToggle:
@@ -141,43 +144,17 @@ class TelemetryManager {
     struct MatchAttribution {
         std::string holder;
     };
-    void RecordMatchTracked();
+    MatchAttribution CaptureMatchAttribution() const;
+    void RecordMatchTracked(MatchAttribution attribution);
     void RecordUpdaterEvent(const std::string& event,
                             const std::string& targetVersion,
                             const std::string& errorCategory,
                             const std::string& version);
 
-    void FlushPendingMilestones(bool isShutdown = false);
-    void FlushPendingUpdaterEvents();
     void SendHeartbeat();
-    void CheckAndReportCrashes();
-    void SendTelemetryAsync();
-    void SendCrashAsync(const std::string& filePath);
 
   private:
-    bool PersistMatchesLocked();
-    bool SendHeartbeatInternal(bool isShutdown);
-    // True when the heartbeat request reached the server, whatever its status.
-    bool SendShutdownHeartbeat();
-
-    bool m_isTestMode = false;
-    std::unique_ptr<std::jthread> m_workerThread;
-    std::atomic<bool> m_isRunning{false};
-    uint64_t m_lastAccountingUnbiasedTime = 0;
-    std::mutex m_heartbeatMutex;
-    std::atomic<bool> m_shutdownHeartbeatSent{false};
-    std::mutex m_workerMutex;
-    std::condition_variable m_workerCv;
-
-    std::mutex m_milestonesMutex;
-    std::atomic<uint32_t> m_knownMask{0};
-    uint32_t m_reportedMask = 0;
-    uint32_t m_pendingMask = 0;
-    // The in-flight batch is a prefix of the unacknowledged matches.
-    std::mutex m_matchesMutex;
-    uint32_t m_unreportedMatches = 0;
-    uint32_t m_reportMatches = 0;
-    std::string m_reportId;
-    std::weak_ptr<AccountClient> m_account;
-    std::atomic<std::shared_ptr<DatabaseManager>> m_db;
+    struct WorkerState;
+    std::shared_ptr<WorkerState> m_state;
+    std::jthread m_workerThread;
 };

@@ -610,9 +610,7 @@ class RmlUiController final : public Rml::EventListener {
     bool m_confirmRotateKey = false;
     // file name of the backup waiting for confirmation
     std::string m_confirmRestore;
-    int m_unsavedMatches = 0;
-    int64_t m_nextUnsavedRetryMs = 0;
-    int64_t m_unsavedRetryDelayMs = 0;
+    bool m_storageWarningVisible = false;
     bool m_whatsNew = false;
     bool m_whatsNewMore = false;
     bool m_showUpdatePrompt = false;

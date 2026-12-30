@@ -67,6 +67,26 @@ TEST(TelemetryManagerTest, MilestoneDeduplicationAndValidation) {
 
     tm.Shutdown();
 }
+
+TEST(TelemetryManagerTest, SkippingDoesNotFinishSetupAndASaveDoesNotConfirmAMatch) {
+    const auto original = Config::Read().client_uuid;
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    using Milestone = TelemetryManager::Milestone;
+    TelemetryManager tm(db);
+    tm.RecordMilestone(Milestone::OnboardingSkipped);
+    tm.RecordMatchTracked({});
+    EXPECT_FALSE(tm.HasMilestone(Milestone::OnboardingCompleted));
+    EXPECT_FALSE(tm.HasMilestone(Milestone::FirstMatchConfirmed));
+    tm.RecordMilestone(Milestone::FirstMatchConfirmed);
+    const auto pending = PendingAfterDrain(*db, "separate_milestones").dump();
+    Config::Update([&](ConfigData& c) { c.client_uuid = original; }, false);
+    EXPECT_NE(pending.find("onboarding_skipped"), std::string::npos);
+    EXPECT_NE(pending.find("first_match_tracked"), std::string::npos);
+    EXPECT_NE(pending.find("first_match_confirmed"), std::string::npos);
+    EXPECT_EQ(pending.find("onboarding_completed"), std::string::npos);
+}
+
 TEST(TelemetryManagerTest, FirstLaunchDecisionFreshVsExistingUUID) {
     {
         Config::Update([](ConfigData& c) { c.client_uuid.clear(); }, false);
