@@ -57,13 +57,18 @@
                         <div class="grow value">{{stats_status}}</div>
                     </div>
                     <div class="setting-help">{{stats_message}}</div>
-                    <div class="label mono status-path" data-if="stats_path != ''">{{stats_path}}</div>
-                    <div class="setting-help" data-if="!stats_ok && !stats_can_fix && !stats_repairing">In TAGame\Config, choose TAStatsAPI.ini if present. Otherwise choose DefaultStatsAPI.ini.</div>
+                    <div class="row wrap gap-sm" data-if="stats_installation != '' || stats_choices" style="margin-top: 8dp;">
+                        <div class="setting-name" id="onboarding-selected-installation" data-if="stats_installation != ''">Selected: {{stats_installation}}</div>
+                        <button class="compact ghost" data-action="onboarding-toggle-path">{{show_stats_path ? 'Hide path' : 'Show full path'}}</button>
+                    </div>
+                    <div class="label mono status-path" data-if="show_stats_path">{{show_stats_path ? stats_path : ''}}</div>
+                    <div id="onboarding-installations"></div>
+                    <div class="setting-help" data-if="!stats_ok && !stats_can_fix && !stats_repairing && !stats_choices">In TAGame\Config, choose TAStatsAPI.ini if present. Otherwise choose DefaultStatsAPI.ini.</div>
                 </div>
-                <div class="row gap-sm view-actions" data-if="!stats_repairing">
+                <div class="row wrap gap-sm view-actions" data-if="!stats_repairing">
                     <button class="primary" data-if="stats_can_fix" data-action="onboarding-statsapi-fix">Set up live stats</button>
                     <button data-class-primary="!stats_can_fix && !stats_ok" data-action="onboarding-statsapi-check">Check again</button>
-                    <button class="ghost" data-if="!stats_ok && !stats_can_fix" data-action="onboarding-statsapi-browse">Choose file...</button>
+                    <button class="ghost" data-action="onboarding-statsapi-browse">{{stats_installation != '' ? 'Change installation' : 'Choose file...'}}</button>
                 </div>
                 <div class="setting-row" data-if="stats_can_fix && !stats_repairing">
                     <div class="setting-info">

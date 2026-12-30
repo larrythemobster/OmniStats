@@ -8,6 +8,7 @@
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include "utils/SupportBundle.hpp"
 
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -15,7 +16,7 @@
 
 using namespace RmlUiDetail;
 
-std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError) {
+std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError, bool showPath) {
     StatsApiConfig::CheckResult result;
     bool checked = false;
     if (state) {
@@ -35,15 +36,35 @@ std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const
     actions += Button("statsapi-check", checked ? "Check again" : "Check connection", !checked || (needsFile && !result.rlRunning) ? "primary" : "ghost", repairing);
 
     const auto& savedPath = config.rocket_league_stats_api_config_path;
-    std::string fileLabel = savedPath.empty() ? "Stats API file" : "Custom Stats API file";
-    if (checked && !result.path.empty()) fileLabel.append(" · ").append(StatsApiFileName(result.path));
     std::ostringstream out;
-    out << SectionStart("Rocket League connection")
-        << ActionRow(advice.title, advice.help, actions)
-        << ActionRow(fileLabel, needsFile ? "In TAGame\\Config, choose TAStatsAPI.ini if present. Otherwise choose DefaultStatsAPI.ini." : "Paste a Stats API file path or leave blank to find it automatically.",
-                     "<input class='text' style='width:190dp' data-setting='statsapi_path' value='" + Escape(savedPath) + "'" +
-                         (repairing ? " disabled='disabled'" : "") + "/>" +
-                         Button("statsapi-browse", "Browse...", needsFile && result.rlRunning ? "primary" : "ghost", repairing));
+    out << SectionStart("Rocket League connection");
+    const std::time_t lastEvent = state ? state->status->statsApiLastEventUnix.load(std::memory_order_relaxed) : 0;
+    std::tm utc{};
+    if (lastEvent > 0 && gmtime_s(&utc, &lastEvent) == 0) {
+        char stamp[32]{};
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M UTC", &utc);
+        out << "<div class='setting-help'>Last game event: " << stamp << "</div>";
+    } else {
+        out << "<div class='setting-help'>No game events received since startup.</div>";
+    }
+    const auto selected = OnboardingView::InstallationLabel(result.path, result.launcher);
+    if (!selected.empty())
+        out << "<div class='setting-name' style='margin-top:8dp'>Selected: " << Escape(selected) << "</div>";
+    out << OnboardingView::InstallationChoices(result, showPath)
+        << "<div class='row wrap gap-sm' style='margin:8dp 0'>"
+        << Button("statsapi-browse", selected.empty() ? "Choose file..." : "Change installation", needsFile && result.rlRunning ? "primary" : "ghost", repairing)
+        << Button("settings-group:statsapi", showPath ? "Hide path" : "Show full path", "ghost") << "</div>";
+    if (showPath) {
+        out << "<div id='options-statsapi'>";
+        if (!result.path.empty()) out << "<div class='label mono status-path'>" << Escape(result.path) << "</div>";
+        out << ActionRow("Custom Stats API file", "Paste a path or leave blank to find the game automatically.",
+                         "<input class='text' style='width:190dp' data-setting='statsapi_path' value='" + Escape(savedPath) + "'" +
+                             (repairing ? " disabled='disabled'" : "") + "/>")
+            << "</div>";
+    }
+    if (needsFile && result.installations.empty())
+        out << "<div class='setting-help'>In TAGame\\Config, choose TAStatsAPI.ini if present. Otherwise choose DefaultStatsAPI.ini.</div>";
+    out << ActionRow(advice.title, advice.help, actions);
     if (!statsApiPathError.empty())
         out << "<div class='setting-notice'>Path not saved. " << Escape(statsApiPathError) << "</div>";
     else if (canFix && result.repair == StatsApiConfig::RepairState::Failed)

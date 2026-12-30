@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <windows.h>
 
 namespace UpdaterStatsApiRepair {
 
@@ -10,7 +11,9 @@ namespace UpdaterStatsApiRepair {
     // 2 = missing or unrecognized Stats API INI (TAStatsAPI.ini or DefaultStatsAPI.ini)
     // 3 = backup/write preparation failed
     // 4 = read failed
-    // 5 = final write failed
-    int FixConfigStrictHeadless(const std::string& filePath, int expectedPort);
+    // 5 = write, verification or replacement failed
+    inline constexpr int kPermissionDenied = 6;
+
+    int FixConfigStrictHeadless(const std::string& filePath, int expectedPort, decltype(&::WriteFile) write = ::WriteFile);
 
 } // namespace UpdaterStatsApiRepair

@@ -218,7 +218,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         content << SettingsPages::RenderData(m_config, m_snap.detailedStatsSummary.value.get(), m_backgroundTaskService.IsRunning());
         break;
     case SettingsPage::Troubleshooting:
-        content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError);
+        content << SettingsPages::RenderTroubleshooting(m_config, m_state, m_statsApiPathError, m_openSettingsGroups.contains("statsapi"));
         break;
     case SettingsPage::Streaming:
         content << SettingsPages::RenderStreaming(m_config, m_state ? Streaming::ServerState(*m_state->status, m_config) : 0,

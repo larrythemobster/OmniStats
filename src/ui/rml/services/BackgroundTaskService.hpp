@@ -28,6 +28,11 @@ class BackgroundTaskService {
         return m_running.load(std::memory_order_relaxed);
     }
 
+    bool HasPendingTask() {
+        std::lock_guard lock(m_mutex);
+        return m_running.load() || m_completion;
+    }
+
     void Shutdown();
 
   private:

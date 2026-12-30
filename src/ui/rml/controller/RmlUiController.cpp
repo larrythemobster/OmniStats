@@ -1184,10 +1184,18 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
             (m_settingsPage == SettingsPage::Display && m_config.onboarding_checklist_pending)) {
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiChecked.load(std::memory_order_relaxed)));
             HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiConnection.load(std::memory_order_relaxed)));
+            if (m_settingsPage == SettingsPage::Troubleshooting)
+                HashAppend(settingsHash, static_cast<uint64_t>(m_state->status->statsApiLastEventUnix.load(std::memory_order_relaxed) / 60));
             std::lock_guard lock(m_state->status->statsApiMutex);
             const auto& result = m_state->status->statsApiResult;
             HashAppend(settingsHash, static_cast<uint64_t>(result.status));
             HashAppend(settingsHash, result.path);
+            HashAppend(settingsHash, result.launcher);
+            HashAppend(settingsHash, result.runningPath);
+            for (const auto& install : result.installations) {
+                HashAppend(settingsHash, install.launcher);
+                HashAppend(settingsHash, install.path);
+            }
             HashAppend(settingsHash, static_cast<uint64_t>(result.repair));
             HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.expectedPort)));
             HashAppend(settingsHash, static_cast<uint64_t>(static_cast<int64_t>(result.actualPort)));
@@ -1821,30 +1829,38 @@ void RmlUiController::DeleteLocalHistory() {
     RebuildSettings();
 }
 
+void RmlUiController::RecheckInterruptedSetup() {
+    if (!m_state || m_backgroundTaskService.HasPendingTask()) return;
+    {
+        std::lock_guard lock(m_state->status->statsApiMutex);
+        auto& repair = m_state->status->statsApiResult.repair;
+        if (repair != StatsApiConfig::RepairState::InProgress) return;
+        repair = StatsApiConfig::RepairState::Idle;
+    }
+    if (m_statsApiPrompt == StatsApiPrompt::Repairing) SetStatsApiPrompt(StatsApiPrompt::Hidden);
+    CheckStatsApi(StatsApiAction::Check, false);
+}
+
 bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
     if (!m_state) return false;
     std::string path;
     {
         std::lock_guard lock(m_state->status->statsApiMutex);
-        const auto& result = m_state->status->statsApiResult;
+        auto& result = m_state->status->statsApiResult;
         if (result.repair == StatsApiConfig::RepairState::InProgress) return false;
         if (action != StatsApiAction::Check) path = result.path.empty() ? m_config.rocket_league_stats_api_config_path : result.path;
+        if (action == StatsApiAction::Check || path.empty()) {
+            m_state->status->statsApiChecked.store(false);
+            result = {};
+        }
     }
     const auto generation = ++m_statsApiGeneration;
     m_pendingStatsApiCheck.reset();
     if (action == StatsApiAction::Check || path.empty()) {
         const auto started = m_statsApiCheck.StartTask({}, [this, generation, saved = m_config.rocket_league_stats_api_config_path, port = m_config.port, showToast](std::stop_token) -> std::function<void()> {
-            const auto resolved = StatsApiConfig::ResolveConfigPath(saved);
-            auto result = StatsApiConfig::VerifyConfig(resolved, port);
-            const bool clearSaved = !resolved.empty() && !saved.empty() && resolved != saved;
-            return [this, generation, saved, port, showToast, clearSaved, result = std::move(result)] {
+            auto result = StatsApiConfig::CheckConfig(saved, port);
+            return [this, generation, saved, port, showToast, result = std::move(result)] {
                 if (generation != m_statsApiGeneration || saved != m_config.rocket_league_stats_api_config_path || port != m_config.port) return;
-                if (clearSaved) {
-                    Config::Update([&](ConfigData& c) {
-                        if (c.rocket_league_stats_api_config_path == saved) c.rocket_league_stats_api_config_path.clear();
-                    });
-                    m_config = Config::Read();
-                }
                 {
                     std::lock_guard lock(m_state->status->statsApiMutex);
                     m_state->status->statsApiResult = result;
@@ -1868,15 +1884,15 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
         remember = optIn && optIn->IsVisible(true) && optIn->HasAttribute("checked");
     }
     // The elevated updater can wait on a UAC prompt indefinitely, so it never runs on the render thread.
-    const bool started = StartBackgroundTask({}, [this, path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
+    const bool started = StartBackgroundTask({}, [this, path, saved = m_config.rocket_league_stats_api_config_path, port = m_config.port, showToast, action, remember](std::stop_token stop) -> std::function<void()> {
         using Status = StatsApiConfig::Status;
         auto result = StatsApiConfig::VerifyConfig(path, port);
         bool repaired = false;
         if (result.CanRepair() && StatsApiIni::IsStatsApiFileName(result.path) && !stop.stop_requested()) {
             repaired = ExternalUpdaterLauncher::RepairStatsApiConfig(result.path, port, stop);
-            result = StatsApiConfig::VerifyConfig(path, port);
-            if (result.status != Status::Valid) result.repair = StatsApiConfig::RepairState::Failed;
         }
+        result = StatsApiConfig::CheckConfig(saved, port);
+        if (result.status != Status::Valid) result.repair = StatsApiConfig::RepairState::Failed;
         return [this, result = std::move(result), showToast, action, remember, repaired] {
             const bool valid = result.status == StatsApiConfig::Status::Valid;
             if (valid && repaired && remember) {
@@ -1922,7 +1938,7 @@ bool RmlUiController::CheckStatsApi(StatsApiAction action, bool showToast) {
 }
 
 void RmlUiController::BrowseStatsApiPath() {
-    const std::string selected = PromptForFile(m_hwnd, L"Select Rocket League's DefaultStatsAPI.ini (in TAGame\\Config)",
+    const std::string selected = PromptForFile(m_hwnd, L"Choose TAStatsAPI.ini or DefaultStatsAPI.ini in TAGame\\Config",
                                                L"Stats API config (*StatsAPI.ini)", L"*StatsAPI.ini");
     if (selected.empty()) return;
     std::string normalized;

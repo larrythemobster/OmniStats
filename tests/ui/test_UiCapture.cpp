@@ -346,8 +346,11 @@ TEST(UiCapture, EmitGuideScreenshots) {
         state->ui.showMenu = !wizard && !prompt;
         state->status->statsApiChecked = wizard || prompt;
         if (wizard || prompt) {
-            state->status->statsApiResult.path = "C:\\Games\\Rocket League\\TAGame\\Config\\DefaultStatsAPI.ini";
-            state->status->statsApiResult.status = StatsApiConfig::Status::DisabledPacketSendRate;
+            auto& result = state->status->statsApiResult;
+            result.path = "C:\\Steam\\steamapps\\common\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini";
+            result.launcher = "Steam";
+            result.installations = {{"Steam", result.path}, {"Epic Games", "D:\\Epic Games\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini"}};
+            result.status = StatsApiConfig::Status::DisabledPacketSendRate;
         }
         RmlUiController controller(state, nullptr);
         ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), width, height, 1.0f));

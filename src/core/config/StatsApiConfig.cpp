@@ -17,6 +17,27 @@ namespace StatsApiConfig {
         return std::filesystem::exists(path, error);
     }
 
+    static std::string ExistingConfig(const std::filesystem::path& path) {
+        const auto effective = StatsApiIni::EffectiveConfigPath(path);
+        std::error_code ec;
+        return std::filesystem::is_regular_file(effective, ec) ? effective.lexically_normal().string() : std::string{};
+    }
+
+    static bool SameConfig(const std::string& left, const std::string& right) {
+        if (left.empty() || right.empty()) return false;
+        std::error_code ec;
+        return left == right || std::filesystem::equivalent(left, right, ec);
+    }
+
+    static std::string LauncherFromPath(const std::filesystem::path& path) {
+        for (const auto& part : path) {
+            if (_wcsicmp(part.c_str(), L"steamapps") == 0) return "Steam";
+            if (_wcsicmp(part.c_str(), L"Epic Games") == 0) return "Epic Games";
+            if (_wcsicmp(part.c_str(), L"Heroic") == 0) return "Heroic";
+        }
+        return {};
+    }
+
     std::string GetStatusMessage(Status status) {
         switch (status) {
         case Status::Valid:
@@ -93,7 +114,7 @@ namespace StatsApiConfig {
                 if (installPath == game.end() || !installPath->is_string()) continue;
                 const std::string utf8 = installPath->get<std::string>();
                 const std::filesystem::path iniPath = std::filesystem::path(std::u8string(utf8.begin(), utf8.end())) / "TAGame" / "Config" / "DefaultStatsAPI.ini";
-                if (PathExists(iniPath)) return iniPath.string();
+                return ExistingConfig(iniPath);
             }
         } catch (...) {
         }
@@ -144,9 +165,7 @@ namespace StatsApiConfig {
 
         for (int i = 0; i < 5 && !current.empty(); ++i) {
             std::filesystem::path iniPath = current / "TAGame" / "Config" / "DefaultStatsAPI.ini";
-            if (std::filesystem::exists(iniPath, ec) && !std::filesystem::is_directory(iniPath, ec)) {
-                return iniPath.string();
-            }
+            if (auto existing = ExistingConfig(iniPath); !existing.empty()) return existing;
 
             if (candidate.empty()) {
                 std::filesystem::path configDir = current / "TAGame" / "Config";
@@ -260,128 +279,114 @@ namespace StatsApiConfig {
         return "";
     }
 
-    std::string DetectConfigPath() {
-        std::error_code error;
-        // 0. Try currently running Rocket League process first
-        std::string runningPath = DetectConfigPathFromRunningProcess();
-        if (!runningPath.empty()) {
-            return runningPath;
-        }
+    static std::vector<Installation> InstalledConfigs() {
+        namespace fs = std::filesystem;
+        std::vector<Installation> found;
+        const auto add = [&](const char* launcher, std::string path) {
+            if (path.empty()) return;
+            for (const auto& other : found)
+                if (SameConfig(path, other.path)) return;
+            found.push_back({launcher, std::move(path)});
+        };
+        const auto addRoot = [&](const char* launcher, const fs::path& root) {
+            if (!root.empty() && root.is_absolute()) add(launcher, ExistingConfig(root / "TAGame" / "Config" / "DefaultStatsAPI.ini"));
+        };
 
-        // 1. Try Steam Uninstall Registry Key
-        std::string steamInstall = GetUninstallInstallLocation("252950");
-        if (!steamInstall.empty()) {
-            std::string fullPath = steamInstall + "\\TAGame\\Config\\DefaultStatsAPI.ini";
-            if (PathExists(fullPath)) {
-                return fullPath;
-            }
-        }
-
-        // 2. Try Steam Path Registry Key + libraryfolders.vdf
+        addRoot("Steam", GetUninstallInstallLocation("252950"));
         std::string steamPath = ReadRegistryString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", 0);
-        if (steamPath.empty()) {
-            steamPath = ReadRegistryString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Valve\\Steam", L"InstallPath", KEY_WOW64_32KEY);
-        }
-
+        if (steamPath.empty()) steamPath = ReadRegistryString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Valve\\Steam", L"InstallPath", KEY_WOW64_32KEY);
         if (!steamPath.empty()) {
-            std::string libFoldersPath = steamPath + "\\steamapps\\libraryfolders.vdf";
-            if (PathExists(libFoldersPath)) {
-                std::ifstream file(libFoldersPath);
-                std::string line;
-                while (std::getline(file, line)) {
-                    size_t p = line.find("\"path\"");
-                    if (p != std::string::npos) {
-                        size_t firstQuote = line.find('"', p + 6);
-                        if (firstQuote != std::string::npos) {
-                            size_t secondQuote = line.find('"', firstQuote + 1);
-                            if (secondQuote != std::string::npos) {
-                                std::string pathVal = line.substr(firstQuote + 1, secondQuote - firstQuote - 1);
-                                std::string cleanPath = "";
-                                for (size_t k = 0; k < pathVal.length(); k++) {
-                                    if (pathVal[k] == '\\' && k + 1 < pathVal.length() && pathVal[k + 1] == '\\') {
-                                        cleanPath += '\\';
-                                        k++;
-                                    } else {
-                                        cleanPath += pathVal[k];
-                                    }
-                                }
-                                std::string fullPath = cleanPath + "\\steamapps\\common\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini";
-                                if (PathExists(fullPath)) {
-                                    return fullPath;
-                                }
-                            }
-                        }
-                    }
+            std::ifstream file(fs::path(steamPath) / "steamapps" / "libraryfolders.vdf");
+            for (std::string line; std::getline(file, line);) {
+                const auto key = line.find("\"path\"");
+                if (key == std::string::npos) continue;
+                const auto first = line.find('"', key + 6);
+                if (first == std::string::npos) continue;
+                const auto last = line.find('"', first + 1);
+                if (last == std::string::npos) continue;
+                std::string library;
+                for (size_t i = first + 1; i < last; ++i) {
+                    if (line[i] == '\\' && line[i + 1] == '\\') ++i;
+                    library += line[i];
                 }
+                addRoot("Steam", fs::path(library) / "steamapps" / "common" / "rocketleague");
             }
         }
 
-        // 3. Try Epic Launcher Manifests
-        std::string programData = EnvVar("ProgramData");
+        auto programData = EnvVar("ProgramData");
         if (programData.empty()) programData = "C:\\ProgramData";
-        std::string manifestsPath = programData + "\\Epic\\EpicGamesLauncher\\Data\\Manifests";
-        if (PathExists(manifestsPath)) {
-            for (auto it = std::filesystem::directory_iterator(manifestsPath, error);
-                 !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
-                const auto& entry = *it;
-                if (entry.path().extension() == ".item") {
-                    try {
-                        std::ifstream file(entry.path());
-                        nlohmann::json j;
-                        file >> j;
-                        bool isRL = false;
-                        if (j.contains("MandatoryAppFolderName") && j["MandatoryAppFolderName"] == "rocketleague") {
-                            isRL = true;
-                        } else if (j.contains("AppName") && j["AppName"] == "Sugar") {
-                            isRL = true;
-                        }
-                        if (isRL && j.contains("InstallLocation")) {
-                            std::string loc = j["InstallLocation"];
-                            std::string fullPath = loc + "\\TAGame\\Config\\DefaultStatsAPI.ini";
-                            if (PathExists(fullPath)) {
-                                return fullPath;
-                            }
-                        }
-                    } catch (...) {
-                    }
-                }
+        const auto manifests = fs::path(programData) / "Epic" / "EpicGamesLauncher" / "Data" / "Manifests";
+        std::error_code ec;
+        for (auto it = fs::directory_iterator(manifests, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            if (it->path().extension() != ".item") continue;
+            std::ifstream file(it->path());
+            if (!file) continue;
+            const auto item = nlohmann::json::parse(file, nullptr, false);
+            if (!item.is_object() || !item.contains("InstallLocation") || !item["InstallLocation"].is_string()) continue;
+            if ((item.contains("MandatoryAppFolderName") && item["MandatoryAppFolderName"] == "rocketleague") ||
+                (item.contains("AppName") && item["AppName"] == "Sugar")) {
+                addRoot("Epic Games", item["InstallLocation"].get<std::string>());
             }
         }
 
-        // 4. Heroic Games Launcher and standalone Legendary
-        const std::string appData = EnvVar("APPDATA");
-        const std::string userProfile = EnvVar("USERPROFILE");
-        std::vector<std::filesystem::path> legendaryManifests;
-        if (!appData.empty()) legendaryManifests.push_back(std::filesystem::path(appData) / "heroic" / "legendaryConfig" / "legendary" / "installed.json");
-        if (!userProfile.empty()) legendaryManifests.push_back(std::filesystem::path(userProfile) / ".config" / "legendary" / "installed.json");
-        for (const auto& manifest : legendaryManifests) {
-            std::string found = FindConfigPathInLegendaryInstalled(manifest);
-            if (!found.empty()) return found;
+        const fs::path appData = EnvVar("APPDATA");
+        const fs::path profile = EnvVar("USERPROFILE");
+        if (!appData.empty())
+            add("Heroic", FindConfigPathInLegendaryInstalled(appData / "heroic" / "legendaryConfig" / "legendary" / "installed.json"));
+        if (!profile.empty()) {
+            add("Legendary", FindConfigPathInLegendaryInstalled(profile / ".config" / "legendary" / "installed.json"));
+            addRoot("Heroic", profile / "Games" / "Heroic" / "rocketleague");
         }
 
-        // 5. Fallbacks
-        std::vector<std::string> fallbacks = {
-            "C:\\Program Files (x86)\\Steam\\steamapps\\common\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini",
-            "C:\\Program Files\\Epic Games\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini",
-            "C:\\Program Files\\Steam\\steamapps\\common\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini",
-            "D:\\SteamLibrary\\steamapps\\common\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini",
-            "E:\\SteamLibrary\\steamapps\\common\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini",
-            "D:\\Games\\Epic Games\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini",
-            "E:\\Games\\Epic Games\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini"};
-        if (!userProfile.empty()) fallbacks.push_back(userProfile + "\\Games\\Heroic\\rocketleague\\TAGame\\Config\\DefaultStatsAPI.ini");
+        for (const auto* library : {"C:\\Program Files (x86)\\Steam", "C:\\Program Files\\Steam", "D:\\SteamLibrary", "E:\\SteamLibrary"})
+            addRoot("Steam", fs::path(library) / "steamapps" / "common" / "rocketleague");
+        for (const auto* library : {"C:\\Program Files\\Epic Games", "D:\\Games\\Epic Games", "E:\\Games\\Epic Games"})
+            addRoot("Epic Games", fs::path(library) / "rocketleague");
+        return found;
+    }
 
-        for (const auto& path : fallbacks) {
-            if (PathExists(path)) {
-                return path;
-            }
-        }
+    Discovery DetectInstallations() {
+        return {DetectConfigPathFromRunningProcess(), InstalledConfigs()};
+    }
 
-        return "";
+    std::string DetectConfigPath() {
+        auto running = DetectConfigPathFromRunningProcess();
+        if (!running.empty()) return running;
+        auto installed = InstalledConfigs();
+        return installed.size() == 1 ? std::move(installed.front().path) : std::string{};
     }
 
     std::string ResolveConfigPath(const std::string& savedPath) {
-        if (!savedPath.empty() && PathExists(StatsApiIni::EffectiveConfigPath(savedPath))) return savedPath;
-        return DetectConfigPath();
+        return savedPath.empty() ? DetectConfigPath() : savedPath;
+    }
+
+    CheckResult CheckConfig(const std::string& savedPath, int expectedPort, Discovery discovery) {
+        auto& installed = discovery.installations;
+        auto& running = discovery.runningPath;
+        if (!running.empty()) running = StatsApiIni::EffectiveConfigPath(running).string();
+        const std::string& selected = !savedPath.empty() ? savedPath : running.empty() && installed.size() == 1 ? installed.front().path
+                                                                                                                : running;
+        auto result = VerifyConfig(selected, expectedPort);
+        if (selected.empty() && installed.size() > 1) result.message = "Choose which Rocket League installation to use.";
+        result.rlRunning = result.rlRunning || !running.empty();
+
+        const auto include = [&](std::string& path) {
+            if (path.empty()) return std::string{};
+            for (const auto& entry : installed) {
+                if (SameConfig(path, entry.path)) {
+                    path = entry.path;
+                    return entry.launcher;
+                }
+            }
+            auto launcher = LauncherFromPath(path);
+            if (!ExistingConfig(path).empty()) installed.push_back({launcher, path});
+            return launcher;
+        };
+        include(running);
+        result.launcher = include(result.path);
+        result.runningPath = std::move(running);
+        result.installations = std::move(installed);
+        return result;
     }
 
     static std::optional<std::vector<std::string>> ReadLines(const std::filesystem::path& path) {
@@ -390,6 +395,7 @@ namespace StatsApiConfig {
         std::vector<std::string> lines;
         for (std::string line; std::getline(file, line);)
             lines.push_back(std::move(line));
+        if (file.bad()) return std::nullopt;
         return lines;
     }
 

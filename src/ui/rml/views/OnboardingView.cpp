@@ -3,6 +3,7 @@
 #include "network/api/AccountClient.hpp"
 #include "network/omninet/OmniNet.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "ui/rml/services/ShortcutBindings.hpp"
 #include "ui/window/KeyNames.hpp"
 #include <RmlUi/Core/Context.h>
 
@@ -23,6 +24,62 @@ std::string_view RmlUiDetail::StatsApiFileName(std::string_view path) {
     return slash == std::string_view::npos ? path : path.substr(slash + 1);
 }
 
+std::string OnboardingView::InstallationLabel(std::string_view path, std::string_view launcher) {
+    if (path.empty()) return {};
+    if (launcher.empty()) {
+        auto normalized = RmlUiDetail::ToLower(std::string(path));
+        std::replace(normalized.begin(), normalized.end(), '\\', '/');
+        if (normalized.find("/steamapps/") != std::string::npos)
+            launcher = "Steam";
+        else if (normalized.find("/epic games/") != std::string::npos)
+            launcher = "Epic Games";
+        else
+            launcher = "Rocket League";
+    }
+    std::string label(launcher);
+    if (path.size() >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\')) label.append(" · ").append(path.substr(0, 2));
+    label.append(" · ").append(RmlUiDetail::StatsApiFileName(path));
+    return label;
+}
+
+bool OnboardingView::DifferentInstallationRunning(const StatsApiConfig::CheckResult& result) {
+    return !result.runningPath.empty() && !result.path.empty() && _stricmp(result.runningPath.c_str(), result.path.c_str()) != 0;
+}
+
+std::string OnboardingView::InstallationChoices(const StatsApiConfig::CheckResult& result, bool showPaths) {
+    using namespace RmlUiDetail;
+    std::string choices;
+    if (DifferentInstallationRunning(result))
+        choices = "<div class='setting-notice'>A different copy is running. Repairs only change the selected file.</div>";
+    if (result.repair == StatsApiConfig::RepairState::InProgress) return choices;
+    for (size_t i = 0; i < result.installations.size(); ++i) {
+        const auto& install = result.installations[i];
+        if (_stricmp(install.path.c_str(), result.path.c_str()) == 0) continue;
+        const bool running = _stricmp(install.path.c_str(), result.runningPath.c_str()) == 0;
+        choices += "<div style='margin-top:6dp'><button class='compact' data-action='onboarding-choose-installation' data-index='" +
+                   std::to_string(i) + "'>Use " + Escape(InstallationLabel(install.path, install.launcher)) +
+                   (running ? " (running)" : "") + "</button>";
+        if (showPaths) choices += "<div class='label mono status-path'>" + Escape(install.path) + "</div>";
+        choices += "</div>";
+    }
+    return choices;
+}
+
+bool OnboardingView::UpdateChoices(const StatsApiConfig::CheckResult& result) {
+    auto choices = InstallationChoices(result, m_showStatsPath);
+    if (choices == m_choices) return false;
+    m_choices = std::move(choices);
+    return true;
+}
+
+std::string OnboardingView::SettingsHint(const ConfigData& config) {
+    std::string hint = "Open Settings from the OmniStats icon in the system tray";
+    const auto keys = ShortcutBindings::MenuHint(config);
+    if (!keys.empty()) hint += " or press " + keys;
+    hint += ".";
+    return hint;
+}
+
 RmlUiDetail::StatsApiGuidance RmlUiDetail::DescribeStatsApi(const StatsApiConfig::CheckResult& result, bool checked, StatsApiConfig::Connection connection) {
     using Connection = StatsApiConfig::Connection;
     using Status = StatsApiConfig::Status;
@@ -30,6 +87,8 @@ RmlUiDetail::StatsApiGuidance RmlUiDetail::DescribeStatsApi(const StatsApiConfig
         return {"Fixing the Stats API file...", "Approve the Windows permission prompt if it appears. It may be behind another window."};
     if (!checked)
         return {"Check Rocket League's settings", "OmniStats needs the game's local Stats API to record live matches."};
+    if (result.path.empty() && result.installations.size() > 1)
+        return {"Choose a Rocket League installation", "Select the copy you play. OmniStats checks the file before asking to change it."};
     if (result.status == Status::Valid) {
         if (connection == Connection::Receiving)
             return {"Receiving Rocket League data", "Live match tracking is working."};
@@ -82,6 +141,9 @@ bool OnboardingView::Create(Rml::Context* context) {
     constructor.Bind("omninet_available", &m_omninetAvailable);
     constructor.Bind("step_title", &m_stepTitle);
     constructor.Bind("stats_status", &m_statsStatus);
+    constructor.Bind("stats_installation", &m_statsInstallation);
+    constructor.Bind("stats_choices", &m_statsChoices);
+    constructor.Bind("show_stats_path", &m_showStatsPath);
     constructor.Bind("stats_path", &m_statsPath);
     constructor.Bind("stats_message", &m_statsMessage);
     constructor.Bind("stats_ok", &m_statsOk);
@@ -118,6 +180,9 @@ void OnboardingView::Reset() {
     m_handle = {};
     m_bound = false;
     m_showFirstMatchSaved = false;
+    m_consentRequired = true;
+    m_choices.clear();
+    m_showStatsPath = false;
     m_accountShowFallback = false;
 }
 
@@ -132,9 +197,14 @@ void OnboardingView::SetStep(int step) {
     const int newStep = std::clamp(step, 0, StepCount() - 1);
     if (newStep != m_step) {
         Set(m_accountShowFallback, false, "account_show_fallback");
+        Set(m_showStatsPath, false, "show_stats_path");
     }
     Set(m_step, newStep, "step");
     Set(m_stepTitle, Rml::String(StepTitle(m_step, OmniNet::Available())), "step_title");
+}
+
+void OnboardingView::ToggleStatsPath() {
+    Set(m_showStatsPath, !m_showStatsPath, "show_stats_path");
 }
 
 void OnboardingView::ToggleFallback() {
@@ -150,7 +220,12 @@ void OnboardingView::Refresh(const ConfigData& config, const StatsApiConfig::Che
     auto advice = RmlUiDetail::DescribeStatsApi(statsApi, statsApiChecked, connection);
     Set(m_statsOk, statsApiChecked && statsApi.status == StatsApiConfig::Status::Valid, "stats_ok");
     Set(m_statsStatus, Rml::String(advice.title), "stats_status");
-    Set(m_statsPath, Rml::String(RmlUiDetail::StatsApiFileName(statsApi.path)), "stats_path");
+    if (m_statsPath != statsApi.path) {
+        Set(m_showStatsPath, false, "show_stats_path");
+        Set(m_statsPath, Rml::String(statsApi.path), "stats_path");
+    }
+    Set(m_statsInstallation, InstallationLabel(statsApi.path, statsApi.launcher), "stats_installation");
+    Set(m_statsChoices, !statsApi.installations.empty(), "stats_choices");
     Set(m_statsMessage, std::move(advice.help), "stats_message");
     Set(m_statsCanFix, statsApiChecked && statsApi.CanRepair(), "stats_can_fix");
     Set(m_statsRepairing, statsApi.repair == StatsApiConfig::RepairState::InProgress, "stats_repairing");

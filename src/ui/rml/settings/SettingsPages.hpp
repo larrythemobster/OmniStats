@@ -52,7 +52,7 @@ namespace SettingsPages {
     std::string RenderReplays(const ConfigData& config, const std::string& pendingToken, bool showToken,
                               const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget,
                               const std::set<std::string>& openGroups);
-    std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError);
+    std::string RenderTroubleshooting(const ConfigData& config, const std::shared_ptr<UiState>& state, const std::string& statsApiPathError, bool showPath);
     std::string RenderData(const ConfigData& config, const DetailedStatsSummary* summary, bool busy);
     std::string RenderShortcuts(const ConfigData& config, const std::shared_ptr<UiState>& state, BindCaptureTarget bindCaptureTarget, bool showController);
     std::string RenderRanks(const ConfigData& config, const RmlRenderSnapshot& snap);

@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <vector>
 namespace StatsApiConfig {
 
     enum class Status {
@@ -23,6 +24,16 @@ namespace StatsApiConfig {
                              InProgress,
                              Failed };
 
+    struct Installation {
+        std::string launcher;
+        std::string path;
+    };
+
+    struct Discovery {
+        std::string runningPath;
+        std::vector<Installation> installations;
+    };
+
     struct CheckResult {
         Status status = Status::NotFound;
         std::string path;
@@ -32,6 +43,9 @@ namespace StatsApiConfig {
         float packetSendRate = 0.0f;
         bool rlRunning = false;
         RepairState repair = RepairState::Idle;
+        std::string launcher;
+        std::string runningPath;
+        std::vector<Installation> installations;
 
         bool CanRepair() const {
             return !path.empty() && (status == Status::DisabledPacketSendRate || status == Status::WrongPacketSendRate ||
@@ -47,6 +61,8 @@ namespace StatsApiConfig {
     std::string FindConfigPathInLegendaryInstalled(const std::filesystem::path& installedJson);
     bool IsRocketLeagueRunning();
     CheckResult VerifyConfig(const std::string& filePath, int expectedPort);
+    Discovery DetectInstallations();
+    CheckResult CheckConfig(const std::string& savedPath, int expectedPort, Discovery discovery = DetectInstallations());
     // The WebSocket port the game takes commands on. 0 means it is turned off.
     int WebPort(const std::string& savedPath);
 

@@ -1,21 +1,12 @@
 #include <gtest/gtest.h>
 #include "core/config/StatsApiConfig.hpp"
 #include "updater/StatsApiRepair.hpp"
+#include "../database/TempDirectory.hpp"
 #include <fstream>
 #include <filesystem>
 
 class StatsApiConfigTest : public ::testing::Test {
   protected:
-    void SetUp() override {
-        tempDir = std::filesystem::temp_directory_path() / "OmniStatsTest";
-        std::filesystem::create_directories(tempDir);
-        testFilePath = tempDir / "DefaultStatsAPI.ini";
-    }
-
-    void TearDown() override {
-        std::filesystem::remove_all(tempDir);
-    }
-
     void WriteFile(const std::string& content) {
         std::ofstream file(testFilePath, std::ios::binary);
         file.write(content.data(), content.size());
@@ -26,8 +17,9 @@ class StatsApiConfigTest : public ::testing::Test {
         return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     }
 
-    std::filesystem::path tempDir;
-    std::filesystem::path testFilePath;
+    TempDirectory temporary;
+    const std::filesystem::path& tempDir = temporary.path;
+    const std::filesystem::path testFilePath = tempDir / "DefaultStatsAPI.ini";
 };
 
 TEST_F(StatsApiConfigTest, VerifyValidConfig) {
@@ -196,6 +188,72 @@ TEST_F(StatsApiConfigTest, FixConfigDoesNotOverwriteExistingBackup) {
     EXPECT_EQ(ReadFile(backupPath), existingBackupContent);
 }
 
+TEST_F(StatsApiConfigTest, EachRepairKeepsTheOriginalAndTheMostRecentSettings) {
+    const std::string first = "[TAGame.MatchStatsExporter_TA]\r\nPacketSendRate=0\r\nPort=1\r\n";
+    const std::string latest = "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=0\nWebPort=52000\nPort=2\n; player edit";
+    WriteFile(first);
+    ASSERT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123), 0);
+    WriteFile(latest);
+    ASSERT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123), 0);
+    EXPECT_EQ(ReadFile(testFilePath), "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=30\nWebPort=52000\nPort=49123\n; player edit");
+    ASSERT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123), 0);
+    EXPECT_EQ(ReadFile(testFilePath.string() + ".omnistats.bak"), first);
+    EXPECT_EQ(ReadFile(testFilePath.string() + ".omnistats.latest.bak"), latest);
+}
+
+TEST_F(StatsApiConfigTest, DiskFullDuringSecondRepairKeepsBothLiveAndBackedUpSettings) {
+    const std::string first = "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=0\n";
+    const std::string latest = "[TAGame.MatchStatsExporter_TA]\nWebPort=55555\nPacketSendRate=10\n";
+    WriteFile(first);
+    ASSERT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123), 0);
+    WriteFile(latest);
+    const auto diskFull = [](HANDLE file, LPCVOID data, DWORD size, LPDWORD written, LPOVERLAPPED overlap) -> BOOL {
+        ::WriteFile(file, data, size / 2, written, overlap);
+        SetLastError(ERROR_DISK_FULL);
+        return FALSE;
+    };
+    EXPECT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123, diskFull), 5);
+    EXPECT_EQ(ReadFile(testFilePath), latest);
+    EXPECT_EQ(ReadFile(testFilePath.string() + ".omnistats.bak"), first);
+    EXPECT_EQ(ReadFile(testFilePath.string() + ".omnistats.latest.bak"), first);
+    for (const auto& entry : std::filesystem::directory_iterator(tempDir))
+        EXPECT_NE(entry.path().extension(), ".tmp");
+}
+
+TEST_F(StatsApiConfigTest, RejectsCorruptStagedContentsAndUnsafeBackupBeforeReplacingTheFile) {
+    const std::string original = "[TAGame.MatchStatsExporter_TA]\nWebPort=54321\n";
+    WriteFile(original);
+    const auto corrupt = [](HANDLE file, LPCVOID data, DWORD size, LPDWORD written, LPOVERLAPPED overlap) -> BOOL {
+        std::string bytes(static_cast<const char*>(data), size);
+        bytes.front() = '?';
+        return ::WriteFile(file, bytes.data(), size, written, overlap);
+    };
+    EXPECT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123, corrupt), 5);
+    EXPECT_EQ(ReadFile(testFilePath), original);
+
+    const auto latest = testFilePath.string() + ".omnistats.latest.bak";
+    ASSERT_TRUE(std::filesystem::create_directory(latest));
+    EXPECT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123), 3);
+    EXPECT_EQ(ReadFile(testFilePath), original);
+    EXPECT_TRUE(std::filesystem::is_directory(latest));
+}
+
+TEST_F(StatsApiConfigTest, DistinguishesAccessDeniedFromSharingViolations) {
+    const std::string original = "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=0\n";
+    WriteFile(original);
+    const auto denied = [](HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED) -> BOOL {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    };
+    EXPECT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123, denied), UpdaterStatsApiRepair::kPermissionDenied);
+    const auto lock = CreateFileW(testFilePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    ASSERT_NE(lock, INVALID_HANDLE_VALUE);
+    EXPECT_EQ(UpdaterStatsApiRepair::FixConfigStrictHeadless(testFilePath.string(), 49123), 4);
+    CloseHandle(lock);
+    EXPECT_EQ(ReadFile(testFilePath), original);
+    EXPECT_FALSE(std::filesystem::exists(testFilePath.string() + ".omnistats.bak"));
+}
+
 TEST_F(StatsApiConfigTest, FixConfigStrictValidationErrors) {
     // 1. Filename must be exactly DefaultStatsAPI.ini
     std::filesystem::path wrongNamePath = tempDir / "WrongName.ini";
@@ -324,6 +382,57 @@ TEST_F(StatsApiConfigTest, FindConfigPathFromExecutable_MultipleInstallsDisambig
     EXPECT_EQ(StatsApiConfig::FindConfigPathFromExecutable(steamExe), steamConfig.string());
     // When Epic instance runs, it must return the Epic config path
     EXPECT_EQ(StatsApiConfig::FindConfigPathFromExecutable(epicExe), epicConfig.string());
+}
+
+TEST_F(StatsApiConfigTest, MultipleInstallsRequireAChoiceUnlessRocketLeagueIsRunning) {
+    const auto steam = tempDir / "Steam" / "DefaultStatsAPI.ini";
+    const auto epic = tempDir / "Custom install" / "TAStatsAPI.ini";
+    ASSERT_TRUE(std::filesystem::create_directory(steam.parent_path()));
+    ASSERT_TRUE(std::filesystem::create_directory(epic.parent_path()));
+    std::ofstream(steam) << "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=0\n";
+    std::ofstream(epic) << "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=30\nPort=49123\n";
+    StatsApiConfig::Discovery installs{"", {{"Steam", steam.string()}, {"Epic Games", epic.string()}}};
+    const auto ambiguous = StatsApiConfig::CheckConfig("", 49123, installs);
+    EXPECT_TRUE(ambiguous.path.empty());
+    EXPECT_FALSE(ambiguous.CanRepair());
+    EXPECT_EQ(ambiguous.installations.size(), 2u);
+
+    installs.runningPath = (epic.parent_path() / "DefaultStatsAPI.ini").string();
+    const auto active = StatsApiConfig::CheckConfig("", 49123, installs);
+    EXPECT_EQ(active.launcher, "Epic Games");
+    EXPECT_EQ(active.path, epic.string());
+    EXPECT_EQ(active.runningPath, active.path);
+    EXPECT_EQ(active.status, StatsApiConfig::Status::Valid);
+    EXPECT_EQ(active.installations.size(), 2u);
+
+    const auto manual = StatsApiConfig::CheckConfig(steam.string(), 49123, installs);
+    EXPECT_EQ(manual.launcher, "Steam");
+    EXPECT_EQ(manual.path, steam.string());
+    EXPECT_EQ(manual.runningPath, epic.string());
+    EXPECT_EQ(manual.status, StatsApiConfig::Status::DisabledPacketSendRate);
+
+    std::filesystem::remove(steam);
+    installs.installations.erase(installs.installations.begin());
+    const auto missing = StatsApiConfig::CheckConfig(steam.string(), 49123, installs);
+    EXPECT_EQ(missing.path, steam.string());
+    EXPECT_EQ(missing.status, StatsApiConfig::Status::NotFound);
+    EXPECT_FALSE(missing.CanRepair());
+    EXPECT_EQ(StatsApiConfig::ResolveConfigPath(steam.string()), steam.string());
+}
+
+TEST_F(StatsApiConfigTest, DiscoversAnOverrideEvenWhenTheInstallationHasNoDefaultIni) {
+    const auto game = tempDir / "steamapps" / "common" / "rocketleague";
+    const auto config = game / "TAGame" / "Config" / "TAStatsAPI.ini";
+    ASSERT_TRUE(std::filesystem::create_directories(config.parent_path()));
+    std::ofstream(config) << "[TAGame.MatchStatsExporter_TA]\nPacketSendRate=30\nPort=49123\n";
+    const auto exe = game / "Binaries" / "Win64" / "RocketLeague.exe";
+    const auto running = StatsApiConfig::FindConfigPathFromExecutable(exe);
+    ASSERT_EQ(running, config.string());
+    const auto result = StatsApiConfig::CheckConfig("", 49123, {running, {}});
+    ASSERT_EQ(result.installations.size(), 1u);
+    EXPECT_EQ(result.installations[0].launcher, "Steam");
+    EXPECT_EQ(result.installations[0].path, config.string());
+    EXPECT_EQ(result.status, StatsApiConfig::Status::Valid);
 }
 
 TEST_F(StatsApiConfigTest, FindConfigPathFromExecutable_CandidateDirectoryWhenFileMissing) {

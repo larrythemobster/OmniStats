@@ -54,6 +54,11 @@ void RmlUiController::RefreshOnboarding() {
     m_onboardingConnection = connection;
     m_onboarding.model.Refresh(m_config, result, checked, connection, !m_snap.myPrimaryId.empty(), m_accountClient ? m_accountClient->GetStatus() : AccountStatusSnapshot{});
 
+    if (auto* doc = m_onboarding.Document(); doc && m_onboarding.model.Step() == 0 && Config::HasCurrentConsent(m_config)) {
+        auto* slot = doc->GetElementById("onboarding-installations");
+        if (slot && m_onboarding.model.UpdateChoices(result))
+            SetElementRml(slot, m_onboarding.model.Choices(), false);
+    }
     // The account list changes with the live roster, so it is rendered with
     // the same select helper as Settings instead of a bound option list.
     if (Rml::Element* slot = m_onboarding.Document() ? m_onboarding.Document()->GetElementById("onboarding-identity") : nullptr) {

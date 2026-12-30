@@ -99,12 +99,7 @@ int App::Run() {
     else if (Config::LastLoadProblem() == Config::LoadProblem::Unreadable)
         m_state->ui.startupNotices.push_back({"Your settings file couldn't be read, so changes won't be saved. Close other programs that may be using it, then restart OmniStats.", true});
 
-    // Stats API config check
-    const auto apiPath = StatsApiConfig::ResolveConfigPath(startupConf.rocket_league_stats_api_config_path);
-    if (!startupConf.rocket_league_stats_api_config_path.empty() && apiPath != startupConf.rocket_league_stats_api_config_path && !apiPath.empty()) {
-        Config::Update([](ConfigData& c) { c.rocket_league_stats_api_config_path.clear(); });
-    }
-    StatsApiConfig::CheckResult checkRes = StatsApiConfig::VerifyConfig(apiPath, startupConf.port);
+    const auto checkRes = StatsApiConfig::CheckConfig(startupConf.rocket_league_stats_api_config_path, startupConf.port);
     {
         std::lock_guard<std::mutex> lock(m_state->status->statsApiMutex);
         m_state->status->statsApiResult = checkRes;

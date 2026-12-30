@@ -1,3 +1,4 @@
+#include <charconv>
 #include <io.h>
 #include <cstdio>
 #include <cstring>
@@ -470,8 +471,8 @@ namespace {
     }
 
     int RunStatsApiRepair(const std::string& filePath, int expectedPort, bool alreadyElevated) {
-        int result = UpdaterStatsApiRepair::FixConfigStrictHeadless(filePath, expectedPort);
-        if (result == 0 || alreadyElevated || !ShouldRetryStatsRepairElevated(result)) {
+        const int result = UpdaterStatsApiRepair::FixConfigStrictHeadless(filePath, expectedPort);
+        if (alreadyElevated || result != UpdaterStatsApiRepair::kPermissionDenied) {
             return result;
         }
 
@@ -555,11 +556,10 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--repair-stats-api" && i + 2 < argc) {
             repairStatsApi = true;
             statsApiPath = argv[++i];
-            try {
-                statsApiPort = std::stoi(argv[++i]);
-            } catch (...) {
-                statsApiPort = 49123;
-            }
+            const char* port = argv[++i];
+            const auto end = port + std::strlen(port);
+            const auto parsed = std::from_chars(port, end, statsApiPort);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return 2;
         } else if (arg == "--elevated") {
             elevatedRepair = true;
         } else if (arg == "--result-file" && i + 1 < argc) {
