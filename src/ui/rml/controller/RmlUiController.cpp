@@ -548,7 +548,9 @@ void RmlUiController::Render() {
     }
     m_recapMotion.BeforeUpdate(m_context, m_insights.model);
     m_context->Update();
-    if (FitPreviousGames()) m_context->Update();
+    bool refit = FitPreviousGames();
+    refit |= FitOverlayCards();
+    if (refit) m_context->Update();
     const bool sessionMotion = PlaySessionChanges();
     m_layoutMotion.Prune();
     m_controlMotion.Advance();
@@ -1014,7 +1016,15 @@ void RmlUiController::RebuildVisibleUi(bool force, bool configChanged, std::opti
         for (const int percent : m_config.card_text_percent)
             append(percent);
 
+        append(m_config.gamepad_expand);
+        append(m_config.gamepad_expand_raw);
+        append(m_config.gamepad_expand_raw_button);
         const auto& overlay = m_config.overlay_layout;
+        append(overlay.widgetVisibility.size());
+        for (const auto& [widget, visibility] : overlay.widgetVisibility) {
+            append(widget);
+            append(visibility.mode);
+        }
         append(overlay.version);
         append(overlay.toolboxOpen);
         append(overlay.disabledWidgets.size());

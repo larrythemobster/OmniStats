@@ -143,6 +143,29 @@ TEST(LayoutPresets, CompetitiveClearsAfterKickoffAndAnalystFitsScaledReviewAtMat
     EXPECT_FALSE(Enabled(config, Id::MmrGraph));
 }
 
+TEST(LayoutPresets, DefaultHoldExplainsDetailShortcutWithoutChangingExplicitRules) {
+    using LayoutPresets::OverlayPage;
+    ConfigData config;
+    config.gamepad_expand = -1;
+    config.key_expand = VK_F3;
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveRoster), OverlayPage::Roster);
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Details);
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LobbyRanks), OverlayPage::Details);
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::PreviousGames), OverlayPage::Details);
+    const auto overview = SettingsPages::RenderCards(config, false, false, 1280, 720, 1.f);
+    EXPECT_NE(overview.find("F3 for details"), std::string::npos);
+
+    config.overlay_layout.widgetVisibility[Id::LiveMatchStats] = {.mode = Visibility::KeyHeld};
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Both);
+    config.key_expand = 0;
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::PreviousGames), OverlayPage::Both);
+    config.gamepad_expand_raw = true;
+    config.gamepad_expand_raw_button = 8;
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::PreviousGames), OverlayPage::Details);
+    WidgetSettings::SetEnabled(config, Id::LiveRoster, false, false, 1280, 720);
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LobbyRanks), OverlayPage::Both);
+}
+
 TEST(LayoutPresets, NeverGrantsSharingOrRollsBackPrivacyWhenRestoringCards) {
     ConfigData config;
     config.custom_api_enabled = false;

@@ -17,6 +17,7 @@ namespace {
         std::string tier = "Unranked";
         int mmr = 0;
         int order = 0;
+        bool estimated = false;
     };
 
     // Playlists reach the same rank at different MMR, so ranks are compared before MMR.
@@ -25,8 +26,10 @@ namespace {
         if (p.playlists.empty()) {
             best.mmr = p.mmr;
             best.tier = p.rankTier;
-            if (p.mmr > 0 && (best.tier.empty() || best.tier == "Unranked"))
+            if (p.mmr > 0 && (best.tier.empty() || best.tier == "Unranked")) {
                 best.tier = RankTiers::GetRankTierForPlaylistMmr(best.playlist, p.mmr);
+                best.estimated = true;
+            }
             best.order = RankOrder(best.tier);
             return best;
         }
@@ -43,7 +46,7 @@ namespace {
             std::string tier = reported ? reportedTier->second : RankTiers::GetRankTierForPlaylistMmr(mode.key, mmr);
             const int order = RankOrder(tier);
             if (reported == bestReported && std::pair(order, mmr) <= std::pair(best.order, best.mmr)) continue;
-            best = {mode.key, std::move(tier), mmr, order};
+            best = {mode.key, std::move(tier), mmr, order, !reported};
             bestReported = reported;
         }
         return best;
@@ -151,6 +154,10 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
                 }
             }
             if (mmr > 0) {
+                if (showsBest) {
+                    row.rank_source = rankSource == "best" ? "Unknown" : MmrLabel(StringToMmrCategory(rankSource));
+                    if (entry.best.estimated) row.rank_source += " est.";
+                }
                 const auto matchesIt = p->playlistMatches.find(rankSource);
                 if (matchesIt != p->playlistMatches.end() && matchesIt->second > 0) {
                     const int count = matchesIt->second;

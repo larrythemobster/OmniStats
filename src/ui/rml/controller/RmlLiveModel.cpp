@@ -488,6 +488,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
         !player.RegisterMember("rank_color", &RosterPlayer::rank_color) ||
         !player.RegisterMember("rank_tip", &RosterPlayer::rank_tip) ||
         !player.RegisterMember("rank_icon", &RosterPlayer::rank_icon) ||
+        !player.RegisterMember("rank_source", &RosterPlayer::rank_source) ||
         !player.RegisterMember("divisions", &RosterPlayer::divisions) ||
         !player.RegisterMember("match_count", &RosterPlayer::match_count) ||
         !player.RegisterMember("wins", &RosterPlayer::wins) ||

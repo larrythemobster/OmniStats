@@ -1,5 +1,6 @@
 #include "ui/config/LayoutPresets.hpp"
 #include "core/config/Config.hpp"
+#include "ui/config/WidgetSettings.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
 #include <algorithm>
 #include <initializer_list>
@@ -94,6 +95,36 @@ namespace LayoutPresets {
             layout = std::move(incoming);
             profiles = std::move(next);
         }
+    }
+
+    bool AutoFit(const ConfigData& config, const OverlayLayout::ContainerConfig& card) {
+        if (Active(config, false) != Mode::Custom || card.userPositioned || card.alignRight || card.alignBottom) return false;
+        static const auto defaults = OverlayLayout::DefaultOverlayLayout();
+        const auto original = std::ranges::find(defaults.containers, card.id, &OverlayLayout::ContainerConfig::id);
+        return original != defaults.containers.end() && card.widgets == original->widgets &&
+               card.x == original->x && card.y == original->y && card.w == original->w && card.h == original->h;
+    }
+
+    OverlayPage PageFor(const ConfigData& config, Id widget) {
+        // Only the stock hold shortcut has two pages. Explicit rules stand alone,
+        // including a user choosing "While key held" for a detail card.
+        const int pad = config.gamepad_expand_raw ? config.gamepad_expand_raw_button : config.gamepad_expand;
+        if (Active(config, false) != Mode::Custom || (config.key_expand <= 0 && pad < 0)) return OverlayPage::Both;
+        const auto& layout = config.overlay_layout;
+        const auto stockHold = [&](Id id) {
+            if (layout.widgetVisibility.contains(id) || !WidgetSettings::Enabled(config, id, false)) return false;
+            for (const auto& card : layout.containers) {
+                if (std::ranges::find(card.widgets, id) != card.widgets.end())
+                    return card.visibility.mode == Visibility::KeyHeld && AutoFit(config, card);
+            }
+            return false;
+        };
+        if (widget != Id::LiveRoster && widget != Id::RankProgress && widget != Id::LiveMatchStats &&
+            widget != Id::LobbyRanks && widget != Id::PreviousGames) return OverlayPage::Both;
+        if (!stockHold(widget)) return OverlayPage::Both;
+        if (widget != Id::LiveRoster && !stockHold(Id::LiveRoster)) return OverlayPage::Both;
+        if (!stockHold(Id::LiveMatchStats) && !stockHold(Id::LobbyRanks) && !stockHold(Id::PreviousGames)) return OverlayPage::Both;
+        return widget == Id::LiveRoster || widget == Id::RankProgress ? OverlayPage::Roster : OverlayPage::Details;
     }
 
     Mode Active(const ConfigData& config, bool dashboard) {

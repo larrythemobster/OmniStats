@@ -29,6 +29,15 @@
 using namespace RmlUiDetail;
 
 namespace {
+    struct HudGuide {
+        const char* label;
+        int left, top, width, height;
+    };
+    constexpr HudGuide kCar{"Car", 32, 30, 36, 70};
+    constexpr HudGuide kBoost{"Boost", 80, 70, 20, 30};
+    constexpr HudGuide kChat{"Chat", 0, 4, 26, 26};
+    constexpr HudGuide kHudGuides[] = {{"Score", 35, 0, 30, 15}, kCar, kBoost, kChat};
+
     bool HasRankHint(DashboardLayout::WidgetId id) {
         using Id = DashboardLayout::WidgetId;
         return id == Id::LiveRoster || id == Id::LobbyRanks || id == Id::RankProgress;
@@ -167,7 +176,8 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
              << kPlatformAndScoutRml << kPlayerStatsRml
              << R"(</div></div><div class='player-records' data-if="player.with_record != '' || player.against_record != ''">)"
              << kEncountersRml << "</div>"
-             << R"(<div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}}</div>)"
+             << R"(<div class='mono value chip-mmr' data-if="player.rank_label != ''" data-class-named-rank="player.rank_icon == '' && player.rank_tip == ''" data-attr-data-rank-color='player.rank_color'>{{player.rank_label}})"
+                R"(<div class='label rank-source' style='font-family:Inter;font-size:10dp;white-space:normal;overflow-wrap:break-word;' data-if="player.rank_source != ''">{{player.rank_source}}</div></div>)"
              << "</div></div></div>";
         return html.str();
     }
@@ -246,7 +256,10 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
         if (state.editMode || settingsOpen) return true;
 
         const auto vis = OverlayLayout::GetWidgetVisibility(m_config.overlay_layout, widget);
-        return (widget != Id::LiveMatchStats || expanded) && OverlayLayout::IsVisibilityActive(vis, state, nowMs);
+        if (!OverlayLayout::IsVisibilityActive(vis, state, nowMs)) return false;
+        if (vis.mode != OverlayLayout::Visibility::KeyHeld) return true;
+        const auto page = LayoutPresets::PageFor(m_config, widget);
+        return page == LayoutPresets::OverlayPage::Both || expanded == (page == LayoutPresets::OverlayPage::Details);
     };
 
     const size_t size = container.widgets.size();
@@ -287,7 +300,9 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
         if (!visible) continue;
         if (count++ == 0) first = i;
         if (widget == Id::LiveRoster ||
-            (!state.editMode && widget == Id::RankProgress && previous != size && container.widgets[previous] == Id::LiveRoster))
+            (!state.editMode && widget == Id::RankProgress && previous != size && container.widgets[previous] == Id::LiveRoster) ||
+            (!state.editMode && !settingsOpen && widget == Id::LiveMatchStats &&
+             LayoutPresets::PageFor(m_config, widget) == LayoutPresets::OverlayPage::Details))
             footer = i;
         previous = i;
     }
@@ -304,6 +319,11 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     OverlayLayout::ContainerConfig visibleContainer;
     visibleContainer.w = container.w;
     visibleContainer.h = container.h;
+    const bool autoFit = LayoutPresets::AutoFit(m_config, container);
+    if (autoFit && !state.editMode) {
+        visibleContainer.w *= SanitizedScale(m_dpiScale);
+        if (container.id == "main_stack") visibleContainer.w = OverlayWidgetDefaultSize(Id::LiveRoster, m_dpiScale).first;
+    }
     auto& widgets = visibleContainer.widgets;
     widgets.reserve(count);
     for (size_t i = 0; i < size; ++i)
@@ -323,7 +343,8 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
     const float minHStored = minH / rmlScale;
     const bool clampStoredWidth = !scaledLobby && container.w > 1.0f && container.w < minWStored;
     const bool clampStoredHeight = container.h > 1.0f && container.h < minHStored;
-    if (clampStoredWidth || clampStoredHeight) {
+    if ((clampStoredWidth || clampStoredHeight) && !autoFit && !container.userPositioned &&
+        LayoutPresets::Active(m_config, false) == LayoutPresets::Mode::Custom) {
         const std::string containerId = container.id;
         Config::Update([containerId, clampStoredWidth, clampStoredHeight, minWStored, minHStored](ConfigData& c) {
             for (auto& stored : c.overlay_layout.containers) {
@@ -371,6 +392,86 @@ void RmlUiController::RefreshOverlayCards(const OverlayLayout::VisibilityState& 
     if (m_liveModel.SetOverlayExpanded(m_state && m_state->ui.h2hExpanded)) m_renderDirty = true;
 }
 
+bool RmlUiController::FitOverlayCards() {
+    if (m_config.second_monitor_mode || m_onboarding.IsVisible()) return false;
+    auto* root = Root("overlay-root");
+    if (!root) return false;
+    if (m_state && m_state->ui.dashboardLayoutEditMode) {
+        auto* warning = Root("overlay-hud-warning");
+        if (!warning) return false;
+        std::string covered;
+        for (const auto& guide : kHudGuides) {
+            for (auto* card = root->GetFirstChild(); card; card = card->GetNextSibling()) {
+                if (!card->IsClassSet("overlay-card") || !card->IsVisible()) continue;
+                const float x = card->GetAbsoluteLeft(), y = card->GetAbsoluteTop();
+                if (x >= (guide.left + guide.width) * m_width / 100.f || x + card->GetOffsetWidth() <= guide.left * m_width / 100.f ||
+                    y >= (guide.top + guide.height) * m_height / 100.f || y + card->GetOffsetHeight() <= guide.top * m_height / 100.f)
+                    continue;
+                covered += covered.empty() ? "Overlaps: " : ", ";
+                covered += guide.label;
+                break;
+            }
+        }
+        auto* text = dynamic_cast<Rml::ElementText*>(warning->GetFirstChild());
+        const std::string label = covered.empty() ? "Game areas clear" : std::move(covered);
+        if (text && text->GetText() == label) return false;
+        SetElementText(warning, label);
+        return true;
+    }
+    if (m_layoutDrag.m_drag.kind != DragKind::None) return false;
+
+    // Measure the unscaled content, never the box fitted on the previous frame.
+    // Each edge has its own budget so a long history can't shrink the roster.
+    const float gap = std::max(1.f, std::floor(m_height / 80.f));
+    const float width = std::max(1.f, kCar.left * m_width / 100.f - 2 * gap);
+    struct Rail {
+        float y, bottom;
+        float height = 0, widest = 0, scale = 1;
+        int count = 0;
+    };
+    Rail left{(kChat.top + kChat.height) * m_height / 100.f + gap, m_height - gap};
+    Rail right{gap, kBoost.top * m_height / 100.f - gap};
+    for (auto* card = root->GetFirstChild(); card; card = card->GetNextSibling()) {
+        if (!card->IsClassSet("overlay-fit") || !card->IsVisible()) continue;
+        auto& rail = card->IsClassSet("overlay-right") ? right : left;
+        auto* content = card->GetFirstChild();
+        rail.height += content->GetOffsetHeight();
+        rail.widest = std::max(rail.widest, content->GetOffsetWidth());
+        ++rail.count;
+    }
+    for (auto* rail : {&left, &right}) {
+        if (rail->height <= 0 || rail->widest <= 0) continue;
+        const float available = std::max(1.f, rail->bottom - rail->y - gap * (rail->count - 1));
+        rail->scale = std::min({1.f, width / rail->widest, available / rail->height});
+    }
+    bool changed = false;
+    for (auto* card = root->GetFirstChild(); card; card = card->GetNextSibling()) {
+        if (!card->IsClassSet("overlay-fit") || !card->IsVisible()) continue;
+        auto* content = card->GetFirstChild();
+        const bool onRight = card->IsClassSet("overlay-right");
+        auto& rail = onRight ? right : left;
+        const float scale = rail.scale;
+        const float w = std::round(content->GetOffsetWidth() * scale);
+        const float h = std::round(content->GetOffsetHeight() * scale);
+        const auto place = [&](Rml::PropertyId property, float current, float target) {
+            if (std::abs(current - target) < 0.5f) return;
+            card->SetProperty(property, {target, Rml::Unit::PX});
+            changed = true;
+        };
+        place(Rml::PropertyId::Left, card->GetAbsoluteLeft(), onRight ? m_width - gap - w : gap);
+        place(Rml::PropertyId::Top, card->GetAbsoluteTop(), std::round(rail.y));
+        place(Rml::PropertyId::Width, card->GetOffsetWidth(), w);
+        place(Rml::PropertyId::Height, card->GetOffsetHeight(), h);
+        if (content->GetAttribute<float>("data-scale", 1.f) != scale) {
+            content->SetAttribute("data-scale", scale);
+            content->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({Rml::Transforms::Scale2D(scale, scale)}));
+            changed = true;
+        }
+        rail.y += h + gap;
+    }
+    return changed;
+}
+
 std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::ContainerConfig& container, bool editMode,
                                                     size_t index, const OverlayCardView& card) {
     using Id = DashboardLayout::WidgetId;
@@ -381,19 +482,31 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
     const bool settingsOpen = m_state && m_state->ui.showMenu;
     const std::string binding = "overlay_cards[" + std::to_string(index) + "]";
     const bool containsRoster = std::find(container.widgets.begin(), container.widgets.end(), Id::LiveRoster) != container.widgets.end();
+    const bool fit = !editMode && LayoutPresets::AutoFit(m_config, container);
 
     std::ostringstream out;
     out << "<div class='card overlay-card";
+    if (fit) {
+        out << " overlay-fit";
+        if (containsRoster || container.id == "lobby_ranks") out << " overlay-right";
+    }
     if (settingsOpen || editMode) out << " interactive";
     if (editMode) out << " overlay-edit";
     out << "' data-container='" << Escape(container.id) << "'";
     if (settingsOpen || editMode) out << " data-action='overlay-drag'";
     if (!editMode)
         out << " data-class-overlay-concealed='!" << binding << ".visible' data-class-overlay-leaving='" << binding << ".leaving'";
-    out << " style='left:" << card.left << (container.alignBottom ? ";bottom:0dp" : ";top:" + card.top) << ";width:" << card.width << ";'"
-        << " data-if='" << binding << ".visible' data-style-left='" << binding << ".left'";
-    if (!container.alignBottom) out << " data-style-top='" << binding << ".top'";
-    out << " data-style-width='" << binding << ".width'>";
+    out << " data-if='" << binding << ".visible'";
+    if (fit) {
+        // RmlUi defaults to inline. FitOverlayCards needs one box spanning the full widget stack.
+        out << " style='min-width:0;padding:0;border-width:0;left:" << card.left << ";top:" << card.top << ";width:" << card.width << ";'>"
+            << "<div style='display:block;padding:8dp 10dp;transform-origin:left top;width:" << card.width << ";' data-style-width='" << binding << ".width'>";
+    } else {
+        out << " style='left:" << card.left << (container.alignBottom ? ";bottom:0dp" : ";top:" + card.top) << ";width:" << card.width << ";'"
+            << " data-style-left='" << binding << ".left'";
+        if (!container.alignBottom) out << " data-style-top='" << binding << ".top'";
+        out << " data-style-width='" << binding << ".width'>";
+    }
     for (size_t i = 0; i < container.widgets.size(); ++i) {
         const Id widget = container.widgets[i];
         if (!enabled(widget)) continue;
@@ -417,10 +530,11 @@ std::string RmlUiController::RenderOverlayContainer(const OverlayLayout::Contain
         out << "<div class='live-widget' data-live-widget='" << WidgetDomId(widget)
             << "' data-live-surface='overlay'>" << RenderWidget(widget, false) << "</div>";
         out << "</div>";
-        if (widget == Id::LiveRoster || (!editMode && containsRoster && widget == Id::RankProgress))
+        if (widget == Id::LiveRoster || (!editMode && containsRoster && (widget == Id::RankProgress || widget == Id::LiveMatchStats)))
             out << "<div class='card-text-" << m_config.CardTextPercent(Id::LiveRoster)
                 << "' data-if='" << widgetBinding << ".roster_footer'>" << RenderRosterFooter() << "</div>";
     }
+    if (fit) out << "</div>";
     if (editMode) out << "<div class='overlay-resize' data-action='overlay-resize' data-container='" << Escape(container.id) << "'></div>";
     out << "</div>";
     return out.str();
@@ -434,8 +548,17 @@ std::string RmlUiController::RenderRosterFooter() const {
         hints.append(label).append("</span>");
     };
     hint(m_config.key_cycle, "Cycle MMR");
-    if (WidgetSettings::Enabled(m_config, DashboardLayout::WidgetId::LiveMatchStats, false))
-        hint(m_config.key_expand, "{{overlay_expanded ? 'Hide stats' : 'Match stats'}}");
+    if (LayoutPresets::PageFor(m_config, DashboardLayout::WidgetId::LiveRoster) == LayoutPresets::OverlayPage::Roster) {
+        constexpr auto toggle = "{{overlay_expanded ? 'Roster' : 'Details'}}";
+        if (m_config.key_expand > 0) {
+            hint(m_config.key_expand, toggle);
+        } else {
+            const auto hold = GamepadBindName(m_config.gamepad_overlay, m_config.gamepad_overlay_raw, m_config.gamepad_overlay_raw_button);
+            const auto button = GamepadBindName(m_config.gamepad_expand, m_config.gamepad_expand_raw, m_config.gamepad_expand_raw_button);
+            if (hold != "None" && button != "None")
+                hints += "<span><b>" + Escape(hold + " + " + button) + "</b> " + toggle + "</span>";
+        }
+    }
     hint(m_config.key_session, "Session");
     return hints.empty() ? "" : "<div class='roster-footer'>" + hints + "</div>";
 }
@@ -632,6 +755,12 @@ void RmlUiController::RebuildOverlay() {
     out << "<div id='summary-slot'></div>";
     const bool editMode = m_state && m_state->ui.dashboardLayoutEditMode;
     const int64_t nowMs = SteadyNowMs();
+    if (editMode) {
+        for (const auto& guide : kHudGuides)
+            out << "<div class='hud-guide card' style='position:absolute;pointer-events:none;text-align:center;opacity:0.7;left:"
+                << guide.left << "%;top:" << guide.top << "%;width:" << guide.width << "%;height:" << guide.height << "%;'>"
+                << guide.label << "</div>";
+    }
     RefreshOverlayCards(OverlayLayout::SnapshotVisibilityState(*m_snap.live, m_state && m_state->ui.showOverlay, editMode), nowMs, true);
     const auto& containers = m_config.overlay_layout.containers;
     const auto& cards = m_liveModel.OverlayCards();
@@ -646,7 +775,8 @@ void RmlUiController::RebuildOverlay() {
         out << "<div id='overlay-snap-x' class='overlay-snap-guide vertical'></div>"
             << "<div id='overlay-snap-y' class='overlay-snap-guide horizontal'></div>"
             << "<div id='overlay-dock-indicator' class='overlay-dock-guide'></div>"
-            << "<div class='layout-position-toolbar card row'><span class='label'>Drag to snap. Shift + drag onto a panel to dock.</span>"
+            << "<div class='layout-position-toolbar card row wrap' style='max-width:95%;'><span id='overlay-hud-warning'></span>"
+            << "<span class='label'>Drag to snap. Shift + drag to dock.</span>"
             << Button("overlay-toggle-toolbox", "Cards", "ghost compact")
             << Button("finish-position", "Done", "primary compact") << "</div>";
     }

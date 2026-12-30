@@ -447,7 +447,8 @@ namespace {
             warp.context->ClearRenderTargetView(warp.target.Get(), clear);
             controller.Render();
             std::string error;
-            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, 1280, 900, 0.0f,
+            const auto dimensions = Rml::GetContext("omnistats")->GetDimensions();
+            EXPECT_TRUE(RmlCapture::SaveBoundRenderTargetRegion(warp.context.Get(), 0, 0, dimensions.x, dimensions.y, 0.0f,
                                                                 (std::filesystem::path(dir) / filename).wstring(), error))
                 << error;
         }

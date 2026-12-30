@@ -8,6 +8,9 @@
 #include <string_view>
 
 struct ConfigData;
+namespace OverlayLayout {
+    struct ContainerConfig;
+}
 
 namespace LayoutPresets {
     enum class Mode : size_t { Custom,
@@ -44,6 +47,12 @@ namespace LayoutPresets {
     Mode Active(const std::shared_ptr<const Profiles<Layout>>& profiles) {
         return profiles ? profiles->active : Mode::Custom;
     }
+
+    enum class OverlayPage { Both,
+                             Roster,
+                             Details };
+    bool AutoFit(const ConfigData& config, const OverlayLayout::ContainerConfig& card);
+    OverlayPage PageFor(const ConfigData& config, DashboardLayout::WidgetId widget);
 
     Mode Active(const ConfigData& config, bool dashboard);
     std::string_view Current(const ConfigData& config);

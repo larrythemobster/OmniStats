@@ -80,6 +80,20 @@ namespace {
         bool operator==(const CardTrigger&) const = default;
     };
 
+    std::string PageHelp(const ConfigData& config, CardId id) {
+        const auto page = LayoutPresets::PageFor(config, id);
+        if (page == LayoutPresets::OverlayPage::Both) return {};
+        std::string expand;
+        if (config.key_expand > 0) expand = GetKeyDisplayName(config.key_expand);
+        if ((config.gamepad_expand_raw ? config.gamepad_expand_raw_button : config.gamepad_expand) >= 0) {
+            if (!expand.empty()) expand += " or ";
+            expand += GamepadBindName(config.gamepad_expand, config.gamepad_expand_raw, config.gamepad_expand_raw_button);
+        }
+        return page == LayoutPresets::OverlayPage::Details
+                   ? "While holding, press " + expand + " for details."
+                   : "Press " + expand + " to switch between roster and details.";
+    }
+
     CardTrigger VisibilitySummary(const Visibility& vis, const std::string& bindings) {
         CardTrigger trigger;
         switch (vis.mode) {
@@ -194,8 +208,11 @@ namespace {
             legend.bindings = bindings;
             for (auto id : kCards) {
                 if (id == CardId::Tournaments && !signedIn) continue;
-                if (WidgetSettings::Enabled(config, id, false))
-                    add(VisibilitySummary(OverlayLayout::GetWidgetVisibility(config.overlay_layout, id), bindings), id);
+                if (!WidgetSettings::Enabled(config, id, false)) continue;
+                auto trigger = VisibilitySummary(OverlayLayout::GetWidgetVisibility(config.overlay_layout, id), bindings);
+                if (trigger.held && !bindings.empty() && LayoutPresets::PageFor(config, id) == LayoutPresets::OverlayPage::Details)
+                    trigger.detail = PageHelp(config, id);
+                add(std::move(trigger), id);
             }
         }
         if (count == 0)
@@ -334,8 +351,12 @@ std::string SettingsPages::RenderCards(const ConfigData& config, bool showDetail
             }
         }
         out << "</div>";
-        if (!dashboard && vis.mode != Visibility::KeyHeld && vis.mode != Visibility::Always)
+        if (!dashboard && vis.mode == Visibility::KeyHeld) {
+            const auto help = PageHelp(config, widget);
+            if (!help.empty()) out << "<div class='setting-help'>" << Escape(help) << "</div>";
+        } else if (!dashboard && vis.mode != Visibility::Always) {
             RenderTimingOptions(out, dom, vis);
+        }
         out << "</div>";
     }
     if (availableCount) {
@@ -399,7 +420,7 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
     if (group == StatGroup::Ranks) {
         const bool lobby = enabled(Id::LobbyRanks);
         out << SectionStart("Rank labels")
-            << ToggleControl("use_rank_icons", "Use rank & playlist icons", "", config.use_rank_icons)
+            << ToggleControl("use_rank_icons", "Use rank & playlist icons", "Best Rank shows each player's playlist. Est. means the rank comes from MMR, not a reported tier.", config.use_rank_icons)
             << ToggleControl("show_account_wins_overlay", "Account wins", "", config.show_account_wins_overlay)
             << SectionEnd()
             << SectionStart("Lobby rank playlists");

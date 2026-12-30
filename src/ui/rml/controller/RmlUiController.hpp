@@ -282,6 +282,7 @@ class RmlUiController final : public Rml::EventListener {
     void RebuildSettings(std::optional<uint64_t> settingsHash = {});
     void RebuildToast();
     bool FitPreviousGames();
+    bool FitOverlayCards();
 
     std::string RenderWidget(DashboardLayout::WidgetId id, bool dashboard);
     std::string RenderDashboardControls(DashboardLayout::WidgetId id) const;

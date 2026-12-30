@@ -527,6 +527,157 @@ TEST_F(RmlUiControllerStateTest, OverlayEditorHidesAndRestoresCardsWithoutLosing
     EXPECT_NEAR(roster->GetAbsoluteLeft(), start, 1.0f);
 }
 
+TEST_F(RmlUiControllerStateTest, OverlayLiveStatsHonorExplicitTimingWithoutRosterOrShortcuts) {
+    using Id = DashboardLayout::WidgetId;
+    using Visibility = OverlayLayout::Visibility;
+    WarpDevice warp;
+    if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto config = Config::Read();
+    config.ResetLayouts();
+    config.motion_level = 0;
+    config.key_expand = config.key_overlay = 0;
+    config.gamepad_expand = config.gamepad_overlay = -1;
+    config.gamepad_expand_raw_button = config.gamepad_overlay_raw_button = -1;
+    WidgetSettings::SetEnabled(config, Id::LiveRoster, false, false, 1280, 720);
+    auto& rule = config.overlay_layout.widgetVisibility[Id::LiveMatchStats];
+    rule = {.mode = Visibility::Always, .hideDuringReplay = true};
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.f));
+    const auto shown = [&] {
+        controller.Update(config);
+        controller.Render();
+        auto* stats = OverlayRoot(controller)->QuerySelector("[data-live-widget='live-match']");
+        return stats && stats->IsVisible(true);
+    };
+    EXPECT_TRUE(shown());
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.inMatch = true;
+        match.inGoalReplay = true;
+    });
+    EXPECT_FALSE(shown());
+    rule.mode = Visibility::AlwaysInMatch;
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.inGoalReplay = false; });
+    EXPECT_TRUE(shown());
+    rule = {.mode = Visibility::AfterEvent, .event = Visibility::FirstCountdown, .seconds = 5};
+    EXPECT_FALSE(shown());
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.firstCountdownOfMatchMs = RmlUiDetail::SteadyNowMs();
+    });
+    EXPECT_TRUE(shown());
+    rule = {.mode = Visibility::KeyHeld};
+    EXPECT_FALSE(shown());
+    state->SetOverlayVisible(true);
+    EXPECT_TRUE(shown());
+}
+
+TEST_F(RmlUiControllerStateTest, OverlayDefaultHoldAndDetailsFitMeasuredTeamsAcrossDpi) {
+    WarpDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto config = Config::Read();
+    config.ResetLayouts();
+    config.motion_level = 0;
+    config.enable_mmr_tracking = true;
+    config.key_expand = VK_F7;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.f));
+    controller.Update(config);
+    struct Screen {
+        int width, height;
+        float dpi;
+    };
+    for (const Screen screen : {Screen{1280, 720, 1.f}, {1366, 768, 1.25f}, {1920, 1080, 1.5f}, {1024, 768, 1.f}}) {
+        SCOPED_TRACE(screen.width);
+        controller.Resize(screen.width, screen.height, screen.dpi);
+        for (int count : {1, 3}) {
+            SCOPED_TRACE(count);
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [count](MatchState& match) {
+                match.inMatch = true;
+                match.playlistId = count == 1 ? 10 : 13;
+                match.roster.clear();
+                for (int i = 0; i < 2 * count; ++i) {
+                    PlayerData player;
+                    player.team = i % 2;
+                    player.primaryId = "Epic|player" + std::to_string(i);
+                    player.name = "LongNameWithNoSpaces" + std::to_string(i);
+                    player.fetched = player.hasLifetimeData = true;
+                    player.playlists = {{"1v1", 1000}, {"2v2", 1200}, {"3v3", 1150}};
+                    player.lifetimeWinsWith = 11;
+                    player.lifetimeLossesAgainst = 12;
+                    match.roster[player.primaryId] = player;
+                }
+            });
+            state->SetOverlayVisible(true);
+            const auto shown = [&](const char* selector) {
+                auto* widget = OverlayRoot(controller)->QuerySelector(selector);
+                return widget && widget->IsVisible(true);
+            };
+            for (bool details : {false, true, false}) {
+                SCOPED_TRACE(details);
+                state->ui.h2hExpanded = details;
+                controller.Update(config, false);
+                controller.Render();
+                EXPECT_EQ(shown("[data-live-widget='live-roster']"), !details);
+                EXPECT_EQ(shown("[data-live-widget='lobby-ranks']"), details);
+                EXPECT_EQ(shown("[data-live-widget='live-match']"), details);
+                EXPECT_EQ(shown("[data-live-widget='previous-games']"), details);
+                Rml::ElementList cards;
+                OverlayRoot(controller)->QuerySelectorAll(cards, ".overlay-card");
+                float leftBottom = 0.f, rightBottom = 0.f;
+                for (auto* card : cards) {
+                    if (!card->IsVisible(true)) continue;
+                    const float x = card->GetAbsoluteLeft(), y = card->GetAbsoluteTop();
+                    const float w = card->GetOffsetWidth(), h = card->GetOffsetHeight();
+                    EXPECT_GT(w, 0);
+                    EXPECT_GT(h, 0);
+                    EXPECT_GT(x, 0);
+                    EXPECT_LT(x + w, screen.width);
+                    const bool right = x > screen.width / 2.f;
+                    EXPECT_TRUE(right ? x >= screen.width * .68f : x + w <= screen.width * .32f);
+                    auto& bottom = right ? rightBottom : leftBottom;
+                    EXPECT_GT(y, bottom);
+                    bottom = y + h;
+                    EXPECT_LE(bottom, right ? screen.height * .70f : screen.height);
+                }
+                state->SetOverlayVisible(false);
+                controller.Update(config, false);
+                controller.Render();
+                EXPECT_FALSE(shown("[data-live-widget='live-roster']"));
+                EXPECT_FALSE(shown("[data-live-widget='live-match']"));
+                EXPECT_FALSE(shown("[data-live-widget='lobby-ranks']"));
+                EXPECT_TRUE(shown("[data-live-widget='demos']"));
+                state->SetOverlayVisible(true);
+            }
+        }
+    }
+}
+
+TEST_F(RmlUiControllerStateTest, OverlayEditorWarnsAboutCarWithoutMovingSavedCard) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto config = Config::Read();
+    config.ResetLayouts();
+    config.overlay_layout.containers.front().SetPosition(525, 400);
+    state->ui.dashboardLayoutEditMode = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.f));
+    controller.Update(config);
+    controller.Render();
+    auto* warning = OverlayRoot(controller)->QuerySelector("#overlay-hud-warning");
+    ASSERT_NE(warning, nullptr);
+    EXPECT_NE(warning->GetInnerRML().find("Car"), std::string::npos);
+    state->ui.dashboardLayoutEditMode = false;
+    state->SetOverlayVisible(true);
+    controller.Update(config, false);
+    controller.Render();
+    auto* moved = OverlayRoot(controller)->QuerySelector("[data-container='demo_tracker']");
+    ASSERT_NE(moved, nullptr);
+    EXPECT_NEAR(moved->GetAbsoluteLeft(), 525.f, 1.f);
+    EXPECT_NEAR(moved->GetAbsoluteTop(), 400.f, 1.f);
+}
+
 TEST_F(RmlUiControllerStateTest, OverlayKeyHoldKeepsCardIdentityAndRemovesHiddenCardFromHitTesting) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

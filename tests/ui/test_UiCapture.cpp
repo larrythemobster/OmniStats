@@ -896,6 +896,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         db->SaveMatch(pending);
         state->ui.showLifetimeGraph = !captureOverlay;
         state->SetOverlayVisible(captureOverlay);
+        state->ui.h2hExpanded = captureOverlay;
     }
     RmlUiController controller(state, db);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.0f));
@@ -946,8 +947,6 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
             ASSERT_NE(legacy, nullptr);
             EXPECT_NE(legacy->GetInnerRML().find("1250 (-10)"), std::string::npos);
             EXPECT_NE(legacy->GetInnerRML().find("Recorded by older versions"), std::string::npos);
-            capture("overlay-populated.png");
-            state->ui.h2hExpanded = true;
             LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
                 SeedEncounters(match);
                 match.currentMatch.goals = 3;
@@ -959,16 +958,25 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                 match.currentMatch.maxGoalSpeed = 132.0f;
                 match.currentMatch.maxGoalSpeedSelf = 95.0f;
             });
-            for (int width : {1920, 1280}) {
+            struct Screen {
+                int width, height;
+                float dpi;
+                const char* rosterImage;
+                const char* detailsImage;
+            };
+            for (const auto& [width, height, dpi, rosterImage, detailsImage] : {
+                     Screen{1920, 1080, 1.f, "overlay-populated.png", "overlay-expanded.png"},
+                     Screen{1280, 720, 1.f, "overlay-populated-720.png", "overlay-720.png"},
+                     Screen{1366, 768, 1.25f, "overlay-populated-scaled.png", "overlay-expanded-scaled.png"}}) {
                 SCOPED_TRACE(width);
-                const int height = width * 9 / 16;
-                controller.Resize(width, height, 1.0f);
-                auto* stats = find(".overlay-card .match-stats");
-                ASSERT_NE(stats, nullptr);
-                capture(width == 1920 ? "overlay-expanded.png" : "overlay-720.png");
-                EXPECT_LT(stats->GetOffsetHeight(), 220);
+                controller.Resize(width, height, dpi);
+                state->ui.h2hExpanded = false;
+                auto* roster = find(".overlay-card .roster-header");
+                ASSERT_NE(roster, nullptr);
+                ASSERT_TRUE(roster->IsVisible(true));
+                capture(rosterImage);
                 Rml::ElementList ratings;
-                stats->GetOwnerDocument()->QuerySelectorAll(ratings, ".overlay-card .chip-mmr");
+                roster->GetOwnerDocument()->QuerySelectorAll(ratings, ".overlay-card .chip-mmr");
                 int visibleRatings = 0;
                 int visibleRecords = 0;
                 for (auto* rating : ratings) {
@@ -979,7 +987,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                     auto* name = row->QuerySelector(".player-name-text");
                     ASSERT_NE(division, nullptr);
                     ASSERT_NE(name, nullptr);
-                    EXPECT_GE(name->GetAbsoluteLeft() - division->GetAbsoluteLeft() - division->GetOffsetWidth(), 10);
+                    EXPECT_GE(name->GetAbsoluteLeft() - division->GetAbsoluteLeft() - division->GetOffsetWidth(), 10 * dpi);
                     auto* platform = row->QuerySelector(".platform");
                     ASSERT_NE(platform, nullptr);
                     EXPECT_TRUE(platform->IsVisible(true));
@@ -993,11 +1001,18 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                         EXPECT_LT(record->GetAbsoluteLeft() + record->GetOffsetWidth(), rating->GetAbsoluteLeft());
                         EXPECT_LE(record->GetAbsoluteTop() + record->GetOffsetHeight(), row->GetAbsoluteTop() + row->GetOffsetHeight() + 1);
                     }
-                    EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() - 4, 1);
+                    EXPECT_NEAR(rating->GetAbsoluteLeft() + rating->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() - 4 * dpi, 1);
                     ++visibleRatings;
                 }
                 EXPECT_EQ(visibleRatings, 4);
                 EXPECT_EQ(visibleRecords, 3);
+                state->ui.h2hExpanded = true;
+                auto* stats = find(".overlay-card .match-stats");
+                ASSERT_NE(stats, nullptr);
+                EXPECT_TRUE(stats->IsVisible(true));
+                EXPECT_FALSE(roster->IsVisible(true));
+                EXPECT_LT(stats->GetOffsetHeight(), 220 * dpi);
+                capture(detailsImage);
                 Rml::ElementList cards;
                 stats->GetOwnerDocument()->QuerySelectorAll(cards, ".overlay-card");
                 std::erase_if(cards, [](auto* card) { return !card->IsVisible(true); });
@@ -1010,6 +1025,8 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
                     EXPECT_GT(y, 0);
                     EXPECT_LT(x + a->GetOffsetWidth(), width);
                     EXPECT_LT(y + a->GetOffsetHeight(), height);
+                    EXPECT_TRUE(x + a->GetOffsetWidth() <= width * .32f || x >= width * .68f);
+                    if (x > width * .5f) EXPECT_LE(y + a->GetOffsetHeight(), height * .70f);
                     for (size_t j = 0; j < i; ++j) {
                         auto* b = cards[j];
                         EXPECT_TRUE(x + a->GetOffsetWidth() <= b->GetAbsoluteLeft() || b->GetAbsoluteLeft() + b->GetOffsetWidth() <= x ||

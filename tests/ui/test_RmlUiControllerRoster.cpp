@@ -615,6 +615,9 @@ TEST_F(RmlUiControllerStateTest, RosterBestComparesRanksAcrossVisiblePlaylists) 
     expect("DropshotPlayer", "960", "Champion I Div III", "12 matches");
     expect("SnowDayPlayer", "925", "Champion I Div I", "12 matches");
     expect("UnplayedPlayer", "1000", "Diamond III Div I", "45 matches");
+    auto* hoops = RosterRow(DashboardRoot(controller), "HoopsPlayer");
+    ASSERT_NE(hoops, nullptr);
+    EXPECT_EQ(DirectText(hoops->QuerySelector(".chip-mmr .rank-source")), "Hoops");
     std::vector<std::string> names;
     for (auto* name : Elements(DashboardRoot(controller), "[data-live-widget='live-roster'] .player-name-text"))
         names.push_back(DirectText(name));
@@ -625,6 +628,51 @@ TEST_F(RmlUiControllerStateTest, RosterBestComparesRanksAcrossVisiblePlaylists) 
     RmlContext(controller)->Update();
     for (const char* name : {"HoopsPlayer", "RumblePlayer", "DropshotPlayer", "SnowDayPlayer", "UnplayedPlayer"})
         expect(name, "1000", "Diamond III Div I", "45 matches");
+}
+
+TEST_F(RmlUiControllerStateTest, RosterFollowsMatchUntilBestRankIsChosenAndLabelsEstimates) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    state->SetOverlayVisible(true);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.inMatch = true;
+        match.playlistId = 10;
+        match.activeMatchGeneration = 1;
+        PlayerData player;
+        player.primaryId = "Epic|placement";
+        player.name = "Placement";
+        player.team = 0;
+        player.fetched = true;
+        player.playlists = {{"1v1", 400}, {"3v3", 1200}};
+        player.playlistTiers["3v3"] = "Unranked";
+        match.roster[player.primaryId] = player;
+    });
+    auto config = Config::Read();
+    config.second_monitor_mode = false;
+    config.use_rank_icons = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 720, 1.f));
+    controller.Update(config);
+    controller.Render();
+    auto* row = RosterRow(OverlayRoot(controller), "Placement");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), "400");
+
+    state->ui.SelectRosterCategory(MmrCategory::Best, 1);
+    for (bool dashboard : {false, true}) {
+        config.second_monitor_mode = dashboard;
+        config.use_rank_icons = !dashboard;
+        controller.Update(config);
+        controller.Render();
+        row = RosterRow(dashboard ? DashboardRoot(controller) : OverlayRoot(controller), "Placement");
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(DirectText(row->QuerySelector(".chip-mmr")), "1200");
+        auto* source = row->QuerySelector(".chip-mmr .rank-source");
+        ASSERT_NE(source, nullptr);
+        EXPECT_TRUE(source->IsVisible(true));
+        EXPECT_EQ(DirectText(source), "3v3 est.");
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnrankedPlacementPlayers) {
@@ -714,6 +762,7 @@ TEST_F(RmlUiControllerStateTest, IdentitySelectorExcludesUnknownLobbyIdsButKeeps
 TEST_F(RmlUiControllerStateTest, LobbyRanksContainerWidthGrowsWithEnabledColumns) {
     auto state = std::make_shared<UiState>();
     state->SetOverlayVisible(true);
+    state->ui.h2hExpanded = true;
     RmlUiController controller(state, nullptr);
 
     OverlayLayout::ContainerConfig container;
