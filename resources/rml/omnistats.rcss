@@ -2627,28 +2627,31 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .accounts-filter-row { align-items: center; }
 .accounts-filter-label { margin-left: 2dp; margin-right: 4dp; font-size: 11dp; font-weight: 600; }
 .accounts-body { display: block; flex-grow: 1; min-height: 0; padding: 12dp 16dp; overflow-y: auto; }
-.accounts-table { display: block; border: 1dp #eef1f51a; border-radius: 6dp; overflow-x: auto; }
-.accounts-row { display: flex; flex-direction: row; align-items: center; min-width: 660dp; min-height: 44dp; padding: 6dp 12dp; border-top: 1dp #eef1f50f; font-size: 12dp; box-sizing: border-box; }
+.accounts-table { display: block; border: 1dp #eef1f51a; border-radius: 6dp; }
+.accounts-row { display: flex; align-items: center; min-height: 44dp; padding: 6dp 10dp; border-top: 1dp #eef1f50f; font-size: 12dp; box-sizing: border-box; }
+.accounts-row-main { flex: 1 1 0; min-width: 0; }
+.accounts-row-ranks { flex: 0 1 228dp; min-width: 0; }
+.accounts-table.extra .accounts-row-ranks { flex-basis: 504dp; }
+.accounts-table.extra .accounts-row.header { text-transform: none; }
 .accounts-row:first-child { border-top: 0; }
 .accounts-row.header { min-height: 30dp; background-color: #eef1f508; color: #9da6b3; font-size: 11dp; font-weight: 600; text-transform: uppercase; }
 .accounts-row.header .sortable { cursor: pointer; }
 .accounts-row.header .sortable:hover { color: #f2f3f7; }
 .accounts-row.item { cursor: pointer; }
 .accounts-row.item:hover { background-color: #eef1f50d; }
-.accounts-cell-account { display: block; flex: 1 1 140dp; min-width: 100dp; padding-right: 12dp; box-sizing: border-box; }
-.accounts-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex-shrink: 1; }
-.accounts-sub-label { display: block; font-size: 10dp; margin-top: 2dp; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-cell-account { display: block; flex: 1 1 130dp; min-width: 0; padding-right: 6dp; box-sizing: border-box; }
+.accounts-name, .accounts-sub-label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-sub { margin-top: 2dp; }
+.accounts-sub-label { font-size: 11dp; }
 .accounts-active-dot { width: 6dp; height: 6dp; border-radius: 3dp; flex-shrink: 0; }
-.accounts-active-label { font-size: 10dp; font-weight: 600; margin-left: 2dp; padding: 1dp 5dp; border: 1dp #ef1734; border-radius: 8dp; flex-shrink: 0; }
-.accounts-cell-mmr { display: block; flex: 0 1 76dp; min-width: 48dp; padding-left: 6dp; text-align: right; box-sizing: border-box; }
-.accounts-table.extra .accounts-row { min-width: 932dp; }
-.accounts-table.extra .accounts-cell-mmr { flex: 0 0 84dp; }
+.accounts-active-label { font-size: 11dp; font-weight: 600; padding: 1dp 5dp; border: 1dp #ef1734; border-radius: 8dp; flex-shrink: 0; white-space: nowrap; }
+.accounts-cell-mmr { display: block; flex: 1 1 0; min-width: 0; padding: 0 2dp; text-align: center; box-sizing: border-box; }
+.accounts-cell-playlist { display: none; font-size: 11dp; }
 .accounts-mmr-val { display: block; font-size: 13dp; font-weight: 700; }
-.accounts-tier-val { display: block; font-size: 10dp; margin-top: 1dp; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.accounts-cell-updated { display: block; flex: 0 1 64dp; min-width: 56dp; text-align: right; }
-.accounts-cell-status { display: block; flex: 0 1 96dp; min-width: 80dp; padding-left: 6dp; text-align: center; box-sizing: border-box; }
-.accounts-status-badge { font-size: 10dp; padding: 2dp 6dp; border-radius: 3dp; font-weight: 600; }
-.status-updated { visibility: hidden; }
+.accounts-tier-val { display: block; font-size: 11dp; margin-top: 1dp; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-cell-updated { display: block; flex: 0 0 112dp; text-align: center; }
+.accounts-status-badge { display: inline-block; font-size: 11dp; padding: 1dp 4dp; border-radius: 3dp; font-weight: 600; }
+.status-updated { color: #9da6b3; }
 .status-stale { color: #e5b94c; background-color: #e5b94c1a; }
 .status-failed { color: #ff5a5a; background-color: #ff5a5a1a; }
 .status-warning { color: #e5b94c; background-color: #e5b94c1a; }
@@ -2656,11 +2659,18 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .status-fetching { color: #6dc2f0; }
 .status-queued { color: #9da6b3; }
 .status-idle { color: #9da6b3; }
-.accounts-cell-actions { width: 222dp; flex-shrink: 0; flex-wrap: wrap; padding-left: 8dp; justify-content: flex-end; text-align: right; box-sizing: border-box; }
-.accounts-action-btn { padding: 0 6dp; min-height: 22dp; height: 22dp; line-height: 20dp; font-size: 11dp; }
+.accounts-cell-actions { flex: 0 0 256dp; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
+button.compact.accounts-action-btn { padding: 0 6dp; min-height: 28dp; height: 28dp; line-height: 26dp; }
+.accounts-window .view-header .row, .accounts-provider-banner .grow { min-width: 0; }
+.accounts-detail-identity { flex: 1 1 370dp; min-width: 0; }
+.accounts-detail-identity .brand-title, .accounts-detail-identity .accounts-meta-value, .accounts-import-row .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-detail-menu { flex: 0 1 auto; }
+.accounts-detail-menu button.compact { min-height: 28dp; height: 28dp; line-height: 26dp; }
+.accounts-detail-card .accounts-input { min-width: 0; flex: 1 1 120dp; }
 .sort-arrow { font-size: 9dp; margin-left: 3dp; }
 .accounts-empty { padding: 40dp 0; text-align: center; }
-.accounts-dialog-card { width: 480dp; margin: auto; padding: 20dp; }
+.accounts-dialog-card { width: 520dp; max-width: 100%; max-height: 100%; box-sizing: border-box; margin: auto; padding: 20dp; overflow-y: auto; }
+.accounts-form-row .row { flex-wrap: wrap; }
 .accounts-input { min-height: 28dp; padding: 4dp 8dp; font-size: 12dp; }
 .accounts-dialog-header { display: block; padding-bottom: 12dp; margin-bottom: 4dp; border-bottom: 1dp #eef1f517; }
 .accounts-dialog-header .brand-title { font-size: 17dp; }
@@ -2669,7 +2679,8 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .accounts-form-row .setting-help { display: block; font-size: 11dp; line-height: 1.35; }
 .accounts-detail-card { width: 100%; height: 100%; }
 .accounts-canonical-id { font-size: 11dp; color: #c9cfd8; }
-.accounts-detail-meta, .accounts-detail-status-row { align-items: baseline; }
+.accounts-detail-meta, .accounts-detail-status-row { align-items: baseline; flex-wrap: wrap; }
+.accounts-detail-status-row { flex-shrink: 0; margin-top: 8dp; }
 .accounts-meta-value { color: #eef1f5; font-size: 12dp; font-weight: 600; }
 .accounts-detail-col-playlist { width: 160dp; flex-shrink: 0; font-weight: 600; }
 .accounts-detail-col-tier { width: 140dp; flex-shrink: 0; }
@@ -2696,7 +2707,11 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 
 /* Tracked-account MMR history: the dashboard graph classes draw the chart; these only lay out the panel. */
 .accounts-history-panel { display: block; padding: 14dp; border: 1dp #eef1f51a; border-radius: 6dp; margin-top: 14dp; }
-.accounts-history-heading { align-items: flex-start; margin-bottom: 10dp; }
+.accounts-history-heading { align-items: center; gap: 8dp; margin-bottom: 10dp; }
+.accounts-history-heading .grow { flex: 1 1 0; min-width: 0; }
+.accounts-history-heading .row, .accounts-history-heading button { flex-shrink: 0; }
+.rank-selection { display: none; }
+.active .rank-selection { display: inline; }
 .accounts-history-chips { flex-wrap: wrap; margin-bottom: 8dp; }
 .accounts-history-chips.accounts { margin: 10dp 0 0 0; }
 .accounts-history-graph { height: 270dp; }
@@ -2707,17 +2722,57 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .accounts-history-entry { min-height: 30dp; padding: 4dp 12dp; border-top: 1dp #eef1f50f; font-size: 12dp; }
 .accounts-history-entry:first-child { border-top: 0; }
 .accounts-history-entry.header { min-height: 24dp; background-color: #eef1f508; color: #9da6b3; font-size: 10dp; font-weight: 600; text-transform: uppercase; }
-.accounts-history-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.accounts-history-rank { display: flex; align-items: center; width: 170dp; flex-shrink: 0; white-space: nowrap; }
+.accounts-history-primary { flex: 1 1 0; min-width: 0; }
+.accounts-history-secondary { flex: 0 0 436dp; margin-left: 24dp; }
+.accounts-history-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-history-rank { display: flex; align-items: center; flex: 1 1 0; min-width: 0; }
+.accounts-history-rank span { min-width: 0; }
 .accounts-history-icon { width: 30dp; height: 20dp; margin-right: 6dp; flex-shrink: 0; }
 .accounts-history-num { width: 64dp; flex-shrink: 0; text-align: right; }
-.accounts-history-last { width: 120dp; flex-shrink: 0; text-align: right; }
+.accounts-history-last { width: 132dp; flex-shrink: 0; text-align: right; }
 .accounts-history-stale { color: #e3a33b; }
+.accounts-history-caption { display: none; }
+@media (max-width: 1020dp) {
+    .accounts-table.extra .accounts-row-main { flex-direction: column; align-items: stretch; gap: 6dp; }
+    .accounts-table.extra .accounts-cell-account { flex: none; }
+    .accounts-table.extra .accounts-row-ranks { flex: none; flex-wrap: wrap; row-gap: 6dp; }
+    .accounts-table.extra .accounts-cell-mmr { flex: 1 0 32%; }
+    .accounts-table.extra .accounts-cell-playlist { display: block; }
+}
+@media (max-width: 920dp) {
+    .accounts-cell-actions { flex-basis: 70dp; }
+    .accounts-cell-actions .quick { display: none; }
+    .accounts-history-entry { flex-direction: column; align-items: stretch; padding: 6dp 10dp; gap: 3dp; }
+    .accounts-history-primary, .accounts-history-secondary { flex: none; margin-left: 0; }
+    .accounts-history-entry.header .accounts-history-secondary { display: none; }
+    .accounts-history-caption { display: inline; }
+    .accounts-history-secondary .accounts-history-num { width: 80dp; }
+    .accounts-history-last { width: 152dp; }
+    .accounts-history-rank { font-size: 12dp; }
+    .accounts-window .history-detail-backdrop { padding: 10dp; }
+    .accounts-detail-card { padding: 12dp; }
+    .accounts-detail-col-playlist { width: 20%; }
+    .accounts-detail-col-tier { width: 29%; }
+    .accounts-detail-col-mmr, .accounts-detail-col-matches { width: 12%; }
+    .accounts-detail-col-source { min-width: 0; }
+}
+@media (max-width: 720dp) {
+    .accounts-window .view-header { padding: 8dp 10dp; }
+    .accounts-toolbar { padding: 8dp 10dp 0; }
+    .accounts-body { padding: 8dp 10dp; }
+    .accounts-row { padding: 6dp; }
+    .accounts-cell-updated { flex-basis: 98dp; }
+    .accounts-row-ranks { flex-basis: 188dp; }
+    .accounts-history-panel { padding: 10dp; margin-top: 10dp; }
+    .accounts-window .tab-button.pill, .profile-window .tab-button.pill { padding: 0 8dp; font-size: 12dp; }
+    .accounts-detail-identity { flex-basis: 100%; }
+}
 
 /* rank_chart.rml, shared by the player window and the Accounts graph. */
 .rank-chart-tick { position: absolute; top: 100%; width: 90dp; margin-left: -45dp; line-height: 18dp; font-size: 11dp; text-align: center; white-space: nowrap; pointer-events: none; }
 .rank-chart-tick.first { margin-left: 0; text-align: left; }
-.rank-chart-tick.last { margin-left: -84dp; text-align: right; }
+.rank-chart-tick.last { margin-left: -90dp; text-align: right; }
+.rank-chart-gap { margin-top: 6dp; }
 .rank-chart-grid-label { right: 5dp; margin-top: -16dp; }
 .rank-chart-column { position: absolute; top: 0; bottom: 0; z-index: 5; pointer-events: auto; }
 .rank-chart-column:hover { z-index: 8; }
@@ -2731,7 +2786,9 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .rank-chart-time { margin-bottom: 4dp; }
 .rank-chart-row { display: block; margin-top: 4dp; }
 .rank-chart-row-head { display: flex; align-items: center; }
-.rank-chart-name { flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-chart-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-chart-earlier { margin: 0 5dp; font-size: 11dp; white-space: nowrap; }
+.rank-chart-mmr, .rank-chart-earlier, .rank-chart-change { flex-shrink: 0; }
 .rank-chart-change { margin: 0 8dp; }
 .rank-chart-rank { margin-left: 14dp; font-size: 11dp; }
 .rank-chart-lead { margin-right: 5dp; font-size: 17dp; }
@@ -2743,7 +2800,8 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 .rank-chart-peak.end { margin-left: -84dp; text-align: right; }
 
 .profile-window { width: 860dp; height: 800dp; }
-.profile-identity { min-width: 0; }
+.profile-identity { flex: 1 1 0; min-width: 0; }
+.profile-actions { flex-shrink: 0; }
 .profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-together { display: flex; flex-wrap: wrap; gap: 3dp 15dp; margin-top: 5dp; font-size: 12dp; }
 .profile-fact { display: flex; align-items: baseline; gap: 5dp; white-space: nowrap; }
@@ -2771,16 +2829,20 @@ button.profile-playlist.active { border-color: #eef1f5; background-color: #eef1f
 .profile-figure .value { font-size: 18dp; line-height: 1.3; }
 .profile-graph { height: 250dp; }
 .profile-empty { height: 100%; align-items: center; text-align: center; }
-.profile-graph-foot { align-items: center; margin-top: 8dp; gap: 12dp; }
-.profile-graph-foot .label { min-width: 0; }
-.profile-graph-foot .tab-button { flex-shrink: 0; }
-.profile-graph-foot .row { flex-shrink: 0; }
+.profile-graph-head { margin-bottom: 8dp; gap: 12dp; }
+.profile-graph-head .label { min-width: 0; }
+.profile-graph-head .row, .profile-graph-head .tab-button { flex-shrink: 0; }
+.profile-graph-foot { margin-top: 6dp; }
 .profile-changes-title { margin: 18dp 0 8dp; }
 .profile-changes { display: block; border: 1dp #eef1f51a; border-radius: 6dp; }
 .profile-day { display: block; border-top: 1dp #eef1f50f; }
 .profile-day:first-child { border-top: 0; }
 button.profile-day-head { display: flex; align-items: center; width: 100%; box-sizing: border-box; min-height: 32dp; padding: 3dp 10dp; border-width: 0; border-radius: 0; background-color: transparent; font-size: 12dp; font-weight: 400; text-align: left; }
 button.profile-day-head.can-open:hover { background-color: #eef1f50d; }
+#app button.profile-day-head.can-open:focus-visible { background-color: #eef1f526; }
+#app button.profile-playlist:focus-visible .label { text-decoration: underline; }
+.profile-day-when { flex-shrink: 0; }
+.profile-day-tier { flex: 1 1 0; min-width: 0; }
 .profile-day-toggle { width: 18dp; height: 10dp; flex-shrink: 0; }
 .profile-day-toggle img { display: block; width: 10dp; height: 10dp; transform: rotate(-90deg); }
 .profile-day.open .profile-day-toggle img { transform: rotate(0deg); }
@@ -2798,8 +2860,25 @@ button.profile-day-head.can-open:hover { background-color: #eef1f50d; }
     button.profile-playlist { padding: 6dp; }
     .profile-playlist-icon { width: 36dp; height: 24dp; margin-right: 6dp; }
     .profile-playlist-trend { margin-left: 6dp; }
-    .profile-day-date { width: 58dp; }
-    .profile-change { padding-left: 86dp; }
+    .profile-day-when, .profile-day-tier { flex-direction: column; align-items: flex-start; }
+    .profile-day-from { margin-left: 0; }
+    .profile-change { padding-left: 28dp; }
+    .profile-change-time { width: 82dp; }
+    .profile-rank-name { font-size: 16dp; }
+    .rank-chart-tip { width: 190dp; padding: 6dp 8dp; }
+}
+@media (max-width: 580dp) {
+    .profile-window .view-header { flex-direction: column; align-items: stretch; }
+    .profile-identity { flex: none; }
+    .rank-chart-tick.middle { display: none; }
+    .rank-chart-tip { width: 164dp; padding: 6dp; }
+    .accounts-history-heading { flex-direction: column; align-items: flex-start; }
+    .accounts-history-heading .grow { flex: none; }
+    .accounts-history-secondary { flex-wrap: wrap; }
+    .accounts-history-rank { flex: 1 1 164dp; }
+    .accounts-history-secondary .accounts-history-last { margin-left: auto; }
+    .accounts-cell-updated { flex-basis: 90dp; }
+    .accounts-row-ranks { flex-basis: 144dp; }
 }
 
 .tournament-countdown { gap: 10dp; min-height: 24dp; font-size: 16dp; font-weight: 700; }

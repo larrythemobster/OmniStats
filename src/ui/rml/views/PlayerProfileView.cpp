@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <ctime>
-#include <sstream>
+#include <span>
 
 #include "core/accounts/TrackedAccounts.hpp"
 #include "ui/Formatting.hpp"
@@ -35,16 +35,20 @@ namespace {
         return (value > 0 ? "+" : "") + std::to_string(value);
     }
 
-    // The part of the history inside the period, starting from the rating held when it began.
-    std::vector<RankObservation> Since(const std::vector<RankObservation>& series, int64_t since) {
-        std::vector<RankObservation> visible;
-        const auto first = std::find_if(series.begin(), series.end(), [&](const auto& reading) { return reading.observedAtUnix >= since; });
-        if (first != series.begin()) {
-            visible.push_back(*std::prev(first));
-            visible.back().observedAtUnix = since;
-        }
-        visible.insert(visible.end(), first, series.end());
-        return visible;
+    struct Period {
+        std::span<const RankObservation> readings;
+        std::optional<int> change;
+    };
+
+    Period Since(const std::vector<RankObservation>& series, int64_t since) {
+        const auto first = std::lower_bound(series.begin(), series.end(), since,
+                                            [](const auto& reading, int64_t at) { return reading.observedAtUnix < at; });
+        if (first == series.end()) return {};
+        Period period{{first, series.end()}, std::nullopt};
+        // Use the prior rating for the delta, but never move its timestamp into the chart.
+        if (series.size() > 1)
+            period.change = series.back().mmr - (first == series.begin() ? first : std::prev(first))->mmr;
+        return period;
     }
 
     std::string WithoutDivision(const std::string& rank) {
@@ -101,6 +105,7 @@ bool PlayerProfileView::Create(Rml::Context* context) {
     constructor.RegisterArray<std::vector<ProfileDay>>();
 
     constructor.Bind("open", &m_open);
+    constructor.Bind("self", &m_request.self);
     constructor.Bind("can_note", &m_canNote);
     constructor.Bind("primary_id", &m_request.primaryId);
     constructor.Bind("player_name", &m_playerName);
@@ -145,6 +150,7 @@ void PlayerProfileView::Dirty(const char* name) {
 void PlayerProfileView::Open(PlayerProfileRequest request) {
     m_request = std::move(request);
     m_history = {m_request.primaryId, State::Loading, {}};
+    m_nowUnix = 0;
     m_ratings.clear();
     m_open = true;
     m_canNote = m_request.canNote;
@@ -166,7 +172,7 @@ void PlayerProfileView::Open(PlayerProfileRequest request) {
     if (const auto identity = TrackedAccounts::FromPrimaryId(m_request.primaryId))
         m_accountLabel = "Account " + TrackedAccounts::MaskedAccountId(identity->accountId);
     m_playerName = m_request.name.empty() ? "Unknown player" : m_request.name;
-    for (const char* name : {"open", "can_note", "primary_id", "player_name", "platform_label", "platform_class",
+    for (const char* name : {"open", "self", "can_note", "primary_id", "player_name", "platform_label", "platform_class",
                              "account_label", "tracker_url", "window", "line_color", "together"})
         Dirty(name);
     Rebuild();
@@ -184,6 +190,7 @@ void PlayerProfileView::SetRatings(ProfileRatings ratings, int64_t nowUnix) {
     if (ratings == m_ratings) return;
     m_ratings = std::move(ratings);
     m_nowUnix = nowUnix;
+    m_ratingsAtUnix = nowUnix > 0 ? nowUnix : static_cast<int64_t>(std::time(nullptr));
     Rebuild();
 }
 
@@ -283,12 +290,13 @@ void PlayerProfileView::Rebuild() {
         std::vector<RankObservation> series;
         if (const auto saved = m_history.playlists.find(playlist.key); saved != m_history.playlists.end()) series = saved->second;
         if (const auto live = m_ratings.find(playlist.key);
-            live != m_ratings.end() && live->second.mmr > 0 && (series.empty() || series.back().mmr != live->second.mmr)) {
+            live != m_ratings.end() && live->second.mmr > 0 &&
+            (series.empty() || (series.back().observedAtUnix <= m_ratingsAtUnix && series.back().mmr != live->second.mmr))) {
             RankObservation observation;
             observation.playlistKey = playlist.key;
             observation.mmr = live->second.mmr;
             observation.rankTier = live->second.tier;
-            observation.observedAtUnix = now;
+            observation.observedAtUnix = m_ratingsAtUnix;
             series.push_back(std::move(observation));
         }
         if (series.empty()) continue;
@@ -299,14 +307,15 @@ void PlayerProfileView::Rebuild() {
         card.mmr = std::to_string(series.back().mmr);
         if (playlist.standard) {
             const auto visible = Since(series, since);
-            const int change = visible.back().mmr - visible.front().mmr;
-            card.change = series.size() > 1 ? Signed(change) : DisplayText::kNoValue;
-            card.change_class = ToneClass(change);
-            std::vector<int> ratings;
-            ratings.reserve(visible.size());
-            for (const auto& reading : visible)
-                ratings.push_back(reading.mmr);
-            card.points = SparklinePoints(ratings);
+            card.change = visible.change ? Signed(*visible.change) : DisplayText::kNoValue;
+            card.change_class = ToneClass(visible.change.value_or(0));
+            if (visible.readings.size() > 1) {
+                std::vector<int> ratings;
+                ratings.reserve(visible.readings.size());
+                for (const auto& reading : visible.readings)
+                    ratings.push_back(reading.mmr);
+                card.points = SparklinePoints(ratings);
+            }
         }
         (playlist.standard ? m_cards : m_extraCards).push_back(std::move(card));
         readings.emplace(playlist.key, std::move(series));
@@ -325,7 +334,6 @@ void PlayerProfileView::Rebuild() {
     m_mmr.clear();
     m_change.clear();
     m_peak.clear();
-    bool grows = false;
     if (const auto selected = readings.find(m_playlist); selected != readings.end()) {
         const auto& series = selected->second;
         for (auto* cards : {&m_cards, &m_extraCards})
@@ -342,11 +350,9 @@ void PlayerProfileView::Rebuild() {
         m_peak = std::to_string(std::max_element(series.begin(), series.end(), [](const auto& a, const auto& b) { return a.mmr < b.mmr; })->mmr);
 
         const auto visible = Since(series, since);
-        grows = series.size() > 1;
-        const int change = visible.back().mmr - visible.front().mmr;
-        m_change = grows ? Signed(change) : DisplayText::kNoValue;
-        m_changeClass = ToneClass(change);
-        const RankChartSeries line{m_playlistLabel, m_request.lineColor, visible};
+        m_change = visible.change ? Signed(*visible.change) : DisplayText::kNoValue;
+        m_changeClass = ToneClass(visible.change.value_or(0));
+        const RankChartSeries line{m_playlistLabel, m_request.lineColor, visible.readings};
         m_chart = BuildRankChart(std::span(&line, 1), m_playlist, now, kChartHeight, m_request.romanNumerals);
         // The header shows the all-time peak, so a lower high in this period gets another name.
         for (auto& peak : m_chart.peaks)
@@ -365,10 +371,14 @@ void PlayerProfileView::Rebuild() {
         m_note = "Couldn't load saved rank history. Close this window and open the player again to retry.";
         break;
     case State::Ready:
-        m_note = readings.empty()    ? "No rank history yet. It starts the next time OmniStats looks this player up."
-                 : !grows            ? "Only one rank saved so far. The line will grow as their MMR changes."
-                 : m_chart.shortened ? "Rank changes OmniStats has seen. Long stretches without a reading are shortened."
-                                     : "Rank changes OmniStats has seen. Hover the graph for details.";
+        if (readings.empty())
+            m_note = "No rank history yet. It starts the next time OmniStats looks this player up.";
+        else if (!m_chart.has_points)
+            m_note = "No readings in this period. Last reading " + LocalTime(readings.at(m_playlist).back().observedAtUnix, "%d %b %Y, %H:%M") + ". Choose All to see it.";
+        else if (m_chart.columns.size() == 1)
+            m_note = "Only one rank saved in this period.";
+        else
+            m_note = "Hover over a reading for details.";
         break;
     }
     for (const char* name : {"cards", "extra_cards", "playlist_label", "rank_icon", "rank", "rank_color", "mmr", "change", "change_class",

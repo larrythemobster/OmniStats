@@ -7,12 +7,12 @@
 <body id="app" class="view-document" data-model="accounts">
     <div class="view-backdrop">
         <div class="view-window accounts-window">
-            <div class="view-header row">
+            <div class="view-header row wrap gap-sm">
                 <div class="grow">
                     <div class="brand-title">Accounts</div>
                     <div class="label">{{subtitle}}</div>
                 </div>
-                <div class="row gap-sm">
+                <div class="row wrap gap-sm">
                     <button class="ghost compact" data-action="accounts-auto-detect" data-if="has_service">Auto-detect</button>
                     <button class="ghost compact" data-action="accounts-refresh-all" data-if="loaded && rows.size > 0">Refresh all</button>
                     <button class="ghost compact" data-action="accounts-open-import" data-if="has_import_candidates">Import known</button>
@@ -29,8 +29,8 @@
             <div class="accounts-toolbar" data-if="loaded && rows.size > 0">
                 <div class="row gap-sm accounts-filter-row">
                     <span class="label accounts-filter-label">Playlists</span>
-                    <button class="tab-button pill" data-action="accounts-column-set" data-set="competitive" data-class-active="column_set == 'competitive'">Competitive</button>
-                    <button class="tab-button pill" data-action="accounts-column-set" data-set="extra" data-class-active="column_set == 'extra'">Extra modes</button>
+                    <button class="tab-button pill" data-action="accounts-column-set" data-set="competitive" data-class-active="column_set == 'competitive'"><span class="rank-selection">&#x2713; </span>Competitive</button>
+                    <button class="tab-button pill" data-action="accounts-column-set" data-set="extra" data-class-active="column_set == 'extra'"><span class="rank-selection">&#x2713; </span>Extra modes</button>
                 </div>
             </div>
 
@@ -47,43 +47,53 @@
 
                 <div class="accounts-table" data-class-extra="column_set == 'extra'" data-if="loaded && rows.size > 0">
                     <div class="accounts-row header">
-                        <div class="accounts-cell-account sortable" data-action="accounts-sort" data-sort="nickname">
-                            <span>Account</span>
-                            <span class="sort-arrow" data-if="sort_col == 'nickname'">{{sort_dir_arrow}}</span>
-                        </div>
-                        <div class="accounts-cell-mmr sortable" data-for="col : playlist_columns" data-action="accounts-sort" data-attr-data-sort="col.key">
-                            <span>{{col.short_label}}</span>
-                            <span class="sort-arrow" data-if="sort_col == col.key">{{sort_dir_arrow}}</span>
+                        <div class="row accounts-row-main">
+                            <div class="accounts-cell-account sortable" data-action="accounts-sort" data-sort="nickname">
+                                <span>Account</span>
+                                <span class="sort-arrow" data-if="sort_col == 'nickname'">{{sort_dir_arrow}}</span>
+                            </div>
+                            <div class="row accounts-row-ranks">
+                                <div class="accounts-cell-mmr sortable" data-for="col : playlist_columns" data-action="accounts-sort" data-attr-data-sort="col.key">
+                                    <span>{{col.short_label}}</span>
+                                    <span class="sort-arrow" data-if="sort_col == col.key">{{sort_dir_arrow}}</span>
+                                </div>
+                            </div>
                         </div>
                         <div class="accounts-cell-updated sortable" data-action="accounts-sort" data-sort="updated">
                             <span>Updated</span>
                             <span class="sort-arrow" data-if="sort_col == 'updated'">{{sort_dir_arrow}}</span>
                         </div>
-                        <div class="accounts-cell-status">Status</div>
                         <div class="accounts-cell-actions">Actions</div>
                     </div>
                     <div class="accounts-row item" data-for="row : rows" data-action="accounts-open-detail" data-attr-data-id="row.primary_id">
-                        <div class="accounts-cell-account">
-                            <div class="row gap-xs" style="align-items:center">
-                                <span class="accounts-active-dot" data-if="row.is_active"></span>
-                                <span class="accounts-name value">{{row.display_label}}</span>
-                                <span class="accounts-active-label" data-if="row.is_active">Active</span>
+                        <div class="row accounts-row-main">
+                            <div class="accounts-cell-account">
+                                <div class="row gap-xs">
+                                    <span class="accounts-active-dot" data-if="row.is_active"></span>
+                                    <span class="accounts-name value">{{row.display_label}}</span>
+                                </div>
+                                <div class="row gap-xs accounts-sub">
+                                    <span class="accounts-active-label" data-if="row.is_active">Active</span>
+                                    <span class="label accounts-sub-label">{{row.sub_label}}</span>
+                                </div>
                             </div>
-                            <div class="label accounts-sub-label">{{row.sub_label}}</div>
+                            <div class="row accounts-row-ranks">
+                                <div class="accounts-cell-mmr" data-for="cell : row.ranks">
+                                    <div class="label accounts-cell-playlist">{{cell.short_label}}</div>
+                                    <div class="mono accounts-mmr-val" data-class-muted="cell.is_stale || !cell.has_mmr">{{cell.mmr}}</div>
+                                    <div class="accounts-tier-val" data-attr-data-rank-color="cell.tier_color" data-if="cell.tier != ''">{{cell.tier}}</div>
+                                </div>
+                            </div>
                         </div>
-                        <div class="accounts-cell-mmr" data-for="cell : row.ranks">
-                            <div class="mono accounts-mmr-val" data-class-muted="cell.is_stale || !cell.has_mmr">{{cell.mmr}}</div>
-                            <div class="accounts-tier-val" data-attr-data-rank-color="cell.tier_color" data-if="cell.tier != ''">{{cell.tier}}</div>
-                        </div>
-                        <div class="accounts-cell-updated label">{{row.updated_relative}}</div>
-                        <div class="accounts-cell-status">
-                            <span class="accounts-status-badge" data-attr-class="row.status_class">{{row.status_text}}</span>
+                        <div class="accounts-cell-updated">
+                            <div class="label">{{row.updated_relative}}</div>
+                            <div data-attr-class="row.status_class">{{row.status_text}}</div>
                         </div>
                         <div class="accounts-cell-actions row gap-xs">
-                            <button class="ghost compact accounts-action-btn" data-action="accounts-view-graph" data-attr-data-id="row.primary_id">View graph</button>
-                            <button class="ghost compact accounts-action-btn" data-action="accounts-use" data-attr-data-id="row.primary_id" data-if="!row.is_active">Use</button>
-                            <button class="ghost compact accounts-action-btn" data-action="accounts-refresh-row" data-attr-data-id="row.primary_id">Refresh</button>
-                            <button class="ghost compact accounts-action-btn" data-action="accounts-open-detail" data-attr-data-id="row.primary_id">&#x22EF;</button>
+                            <button class="ghost compact accounts-action-btn quick" data-action="accounts-view-graph" data-attr-data-id="row.primary_id">View graph</button>
+                            <button class="ghost compact accounts-action-btn quick" data-action="accounts-use" data-attr-data-id="row.primary_id" data-if="!row.is_active">Use</button>
+                            <button class="ghost compact accounts-action-btn quick" data-action="accounts-refresh-row" data-attr-data-id="row.primary_id">Refresh</button>
+                            <button class="ghost compact accounts-action-btn" data-action="accounts-open-detail" data-attr-data-id="row.primary_id">Actions</button>
                         </div>
                     </div>
                 </div>
@@ -92,18 +102,18 @@
                     <div class="row accounts-history-heading">
                         <div class="grow">
                             <div class="stat-section-title">MMR HISTORY</div>
-                            <div class="label">Readings from this PC, plus rank changes OmniStats saved from lookups. Compare up to five accounts.<span data-if="chart.shortened"> Long stretches without a reading are shortened.</span></div>
+                            <div class="label">Compare up to five accounts using local readings and saved lookups.</div>
                         </div>
                         <div class="row gap-xs">
-                            <button class="tab-button pill" data-action="accounts-history-range" data-window="day" data-class-active="history_window == 'day'">Day</button>
-                            <button class="tab-button pill" data-action="accounts-history-range" data-window="week" data-class-active="history_window == 'week'">Week</button>
-                            <button class="tab-button pill" data-action="accounts-history-range" data-window="month" data-class-active="history_window == 'month'">Month</button>
-                            <button class="tab-button pill" data-action="accounts-history-range" data-window="all" data-class-active="history_window == 'all'">All</button>
+                            <button class="tab-button pill" data-action="accounts-history-range" data-window="day" data-class-active="history_window == 'day'"><span class="rank-selection">&#x2713; </span>Day</button>
+                            <button class="tab-button pill" data-action="accounts-history-range" data-window="week" data-class-active="history_window == 'week'"><span class="rank-selection">&#x2713; </span>Week</button>
+                            <button class="tab-button pill" data-action="accounts-history-range" data-window="month" data-class-active="history_window == 'month'"><span class="rank-selection">&#x2713; </span>Month</button>
+                            <button class="tab-button pill" data-action="accounts-history-range" data-window="all" data-class-active="history_window == 'all'"><span class="rank-selection">&#x2713; </span>All</button>
                         </div>
                     </div>
                     <div class="row gap-xs accounts-history-chips">
                         <button class="tab-button pill" data-for="col : history_playlists" data-action="accounts-history-playlist"
-                            data-attr-data-playlist="col.key" data-class-active="history_playlist == col.key">{{col.short_label}}</button>
+                            data-attr-data-playlist="col.key" data-class-active="history_playlist == col.key"><span class="rank-selection">&#x2713; </span>{{col.short_label}}</button>
                     </div>
                     <div class="graph-wrap numbered accounts-history-graph" data-if="chart.has_points">
                         <template src="rank_chart" />
@@ -111,30 +121,39 @@
                     <div class="graph-wrap accounts-history-graph" data-if="!chart.has_points">
                         <div class="graph-empty accounts-history-empty"><div class="muted">{{history_status}}</div></div>
                     </div>
+                    <div class="label rank-chart-gap" data-if="chart.gap != ''">{{chart.gap}}</div>
                     <div class="accounts-history-legend" data-if="chart.has_points">
                         <div class="row accounts-history-entry header">
-                            <span class="accounts-history-swatch"></span>
-                            <span class="grow">Account</span>
-                            <span class="accounts-history-rank"><span>Rank</span></span>
-                            <span class="accounts-history-num">MMR</span>
-                            <span class="accounts-history-num">Change</span>
-                            <span class="accounts-history-num">Peak</span>
-                            <span class="accounts-history-last">Last reading</span>
+                            <div class="row accounts-history-primary">
+                                <span class="grow">Account</span>
+                                <span class="accounts-history-num">MMR</span>
+                                <span class="accounts-history-num">Change</span>
+                            </div>
+                            <div class="row accounts-history-secondary">
+                                <span class="accounts-history-rank"><span>Rank</span></span>
+                                <span class="accounts-history-num">Peak</span>
+                                <span class="accounts-history-last">Last reading</span>
+                            </div>
                         </div>
                         <div class="row accounts-history-entry" data-for="p : history_plots">
-                            <span class="accounts-history-swatch" data-style-background-color="p.color"></span>
-                            <span class="value grow accounts-history-name">{{p.label}}</span>
-                            <span class="accounts-history-rank"><img class="accounts-history-icon" data-if="p.has_points" data-attr-src="p.icon" /><span data-attr-data-rank-color="p.rank_color">{{p.rank}}</span></span>
-                            <span class="mono value accounts-history-num">{{p.mmr}}</span>
-                            <span class="mono accounts-history-num" data-class-win="p.rising" data-class-loss="p.falling">{{p.change}}</span>
-                            <span class="mono accounts-history-num">{{p.high}}</span>
-                            <span class="label accounts-history-last">{{p.last_seen}}<span class="accounts-history-stale" data-if="p.stale"> &#xB7; stale</span></span>
+                            <div class="row accounts-history-primary">
+                                <span class="accounts-history-swatch" data-style-background-color="p.color"></span>
+                                <span class="value accounts-history-name">{{p.label}}</span>
+                                <span class="accounts-active-label" data-if="p.is_active">Active</span>
+                                <span class="mono value accounts-history-num">{{p.mmr}}</span>
+                                <span class="mono accounts-history-num" data-class-win="p.rising" data-class-loss="p.falling">{{p.change}}</span>
+                            </div>
+                            <div class="row accounts-history-secondary">
+                                <span class="accounts-history-rank"><img class="accounts-history-icon" data-if="p.has_points" data-attr-src="p.icon" /><span data-attr-data-rank-color="p.rank_color">{{p.rank}}</span></span>
+                                <span class="accounts-history-num"><span class="label accounts-history-caption">Peak </span><span class="mono">{{p.high}}</span></span>
+                                <span class="label accounts-history-last"><span class="accounts-history-caption" data-if="p.has_points">Read </span>{{p.last_seen}}<span class="accounts-history-stale" data-if="p.stale"> &#xB7; stale</span></span>
+                            </div>
                         </div>
                     </div>
                     <div class="row gap-xs accounts-history-chips accounts">
                         <button class="tab-button pill accounts-history-choice" data-for="acc : history_choices"
                             data-action="accounts-history-toggle" data-attr-data-id="acc.primary_id"
-                            data-class-active="acc.selected"><span class="accounts-history-swatch" data-if="acc.selected"
+                            data-class-active="acc.selected"><span class="rank-selection">&#x2713; </span><span class="accounts-history-swatch" data-if="acc.selected"
                             data-style-background-color="acc.color"></span>{{acc.label}}</button>
                     </div>
                 </div>
@@ -142,10 +161,11 @@
 
             <div id="accounts-detail-modal" class="history-detail-backdrop" data-if="detail_open">
                 <div class="history-detail-card accounts-detail-card">
-                    <div class="history-detail-header row">
-                        <div class="grow">
-                            <div class="row gap-sm" style="align-items:center">
+                    <div class="history-detail-header row wrap gap-sm">
+                        <div class="accounts-detail-identity">
+                            <div class="row gap-sm wrap">
                                 <span class="brand-title" data-if="!detail_renaming">{{detail_nickname}}</span>
+                                <span class="accounts-active-label" data-if="detail_active">Active</span>
                                 <span data-attr-class="detail_platform_class">{{detail_platform}}</span>
                                 <button class="ghost compact" data-action="accounts-detail-start-rename" data-if="!detail_renaming">Rename</button>
                             </div>
@@ -165,7 +185,9 @@
                                 <span class="mono accounts-canonical-id">{{detail_canonical_id}}</span>
                             </div>
                         </div>
-                        <div class="row gap-sm">
+                        <div class="row gap-sm wrap accounts-detail-menu">
+                            <button class="ghost compact" data-action="accounts-view-graph" data-attr-data-id="detail_primary_id">View graph</button>
+                            <button class="ghost compact" data-action="accounts-use" data-attr-data-id="detail_primary_id" data-if="!detail_active">Use account</button>
                             <button class="ghost compact" data-action="accounts-detail-refresh">Refresh</button>
                             <button class="ghost compact" data-action="accounts-detail-copy-id">Copy ID</button>
                             <button class="danger compact" data-action="accounts-detail-start-remove" data-if="!detail_confirm_remove">Remove</button>

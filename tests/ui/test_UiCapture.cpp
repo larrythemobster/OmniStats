@@ -1396,15 +1396,57 @@ static void CaptureRankHistory(int width, int height, const std::string& suffix)
         return together && together->IsVisible();
     }));
     capture("player-profile");
-    auto* day = find("[data-action='player-profile-day']");
+    auto* body = find(".profile-window .view-body");
+    ASSERT_NE(body, nullptr);
+    const auto bottom = [](Rml::Element* element) { return element->GetAbsoluteTop() + element->GetOffsetHeight(); };
+    const auto reveal = [&](Rml::Element* element) {
+        const float overflow = bottom(element) - (body->GetAbsoluteTop() + body->GetClientHeight());
+        if (overflow <= 0) return;
+        body->SetScrollTop(body->GetScrollTop() + overflow + 14.0f);
+        controller.RequestRender();
+        Settle(controller);
+    };
+    const auto inView = [&](Rml::Element* element) {
+        const auto at = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto viewport = body->GetAbsoluteOffset(Rml::BoxArea::Padding);
+        return element->IsVisible() && element->GetOffsetWidth() > 0 && element->GetOffsetHeight() > 0 &&
+               at.x >= viewport.x && at.x + element->GetOffsetWidth() <= viewport.x + body->GetClientWidth() &&
+               at.y >= viewport.y && bottom(element) <= viewport.y + body->GetClientHeight();
+    };
+    const auto moveTo = [&](Rml::Element* element) {
+        const auto at = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto position = MAKELPARAM(static_cast<int>(at.x + element->GetOffsetWidth() * 0.5f),
+                                         static_cast<int>(at.y + element->GetOffsetHeight() * 0.5f));
+        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, position);
+        return position;
+    };
+
+    auto* day = body->QuerySelector("[data-action='player-profile-day']");
     ASSERT_NE(day, nullptr);
-    day->Click();
+    reveal(day);
+    ASSERT_TRUE(inView(day));
+    const auto position = moveTo(day);
+    controller.ProcessWindowMessage(nullptr, WM_LBUTTONDOWN, MK_LBUTTON, position);
+    controller.ProcessWindowMessage(nullptr, WM_LBUTTONUP, 0, position);
+    controller.Update(Config::Read(), false);
+    Settle(controller);
+    auto* opened = body->QuerySelector(".profile-day.open");
+    ASSERT_NE(opened, nullptr);
+    reveal(opened);
     capture("player-profile-day");
-    if (auto* window = find(".profile-window")) {
-        const auto at = window->GetAbsoluteOffset();
-        controller.ProcessWindowMessage(nullptr, WM_MOUSEMOVE, 0, MAKELPARAM(static_cast<int>(at.x + window->GetOffsetWidth() * 0.62f), static_cast<int>(at.y + 330.0f)));
-        capture("player-profile-hover");
-    }
+    ASSERT_TRUE(inView(opened));
+    Rml::ElementList changes;
+    opened->QuerySelectorAll(changes, ".profile-change");
+    EXPECT_GE(std::ranges::count_if(changes, inView), 2);
+
+    auto* column = body->QuerySelector(".profile-graph .rank-chart-column.end");
+    ASSERT_NE(column, nullptr);
+    ASSERT_TRUE(inView(column));
+    moveTo(column);
+    capture("player-profile-hover");
+    Rml::ElementList tips;
+    column->QuerySelectorAll(tips, ".rank-chart-tip");
+    EXPECT_TRUE(std::ranges::any_of(tips, inView));
     service->Stop();
 }
 

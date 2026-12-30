@@ -302,6 +302,72 @@ TEST_F(AccountsViewTest, LongNicknameBounded) {
     service->Stop();
 }
 
+TEST_F(AccountsViewTest, CompactComparisonKeepsActionsAndLegendInsideTheWindow) {
+    WarpDevice warp;
+    if (!warp.Create(640, 760)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 640, 760, 1.0f));
+    controller.OpenAccounts();
+    controller.Update(Config::Read(), false);
+    auto* doc = AccountsDocument(controller);
+    ASSERT_NE(doc, nullptr);
+
+    const std::string main = "Steam|76561198000000001";
+    const std::string other = "Steam|76561198000000002";
+    AccountManagerService::Snapshot snapshot;
+    snapshot.loaded = true;
+    snapshot.history.loaded = true;
+    snapshot.history.playlistKey = "2v2";
+    snapshot.history.window = "week";
+    snapshot.history.accountIds = {main, other};
+    for (const auto& id : snapshot.history.accountIds) {
+        auto& account = snapshot.accounts.emplace_back();
+        account.record = TrackedAccounts::MakeRecord(*TrackedAccounts::FromPrimaryId(id), std::string(40, 'W'), "", TrackedAccounts::DiscoverySource::Manual);
+        account.record.lastSuccessfulRefreshAtUnix = simulatedTime;
+        auto& series = snapshot.history.series.emplace_back();
+        series.primaryId = id;
+        series.highestObservedMmr = 1750;
+        series.observations.push_back({id, "2v2", 1750, "Grand Champion III Div III", 10, "Tracker", simulatedTime - 11 * 3600});
+    }
+    auto& model = AccountsModel(controller);
+    model.UpdateSnapshot(snapshot, main, 0, simulatedTime);
+    doc->GetContext()->Update();
+    controller.Render();
+    auto* body = doc->QuerySelector(".accounts-body");
+    ASSERT_NE(body, nullptr);
+    auto* legend = doc->QuerySelector(".accounts-history-name");
+    auto* rank = doc->QuerySelector(".accounts-history-entry .accounts-history-icon");
+    auto* change = doc->QuerySelector(".accounts-history-primary .accounts-history-num");
+    ASSERT_NE(legend, nullptr);
+    ASSERT_NE(rank, nullptr);
+    ASSERT_NE(change, nullptr);
+    EXPECT_GT(legend->GetOffsetWidth(), 80.0f);
+    EXPECT_GE(rank->GetAbsoluteTop(), legend->GetAbsoluteTop() + legend->GetOffsetHeight() - 1.0f);
+    EXPECT_LE(legend->GetAbsoluteLeft() + legend->GetOffsetWidth(), change->GetAbsoluteLeft() + 1.0f);
+    EXPECT_LE(body->GetScrollWidth(), body->GetClientWidth() + 1.0f);
+    for (const char* mode : {"competitive", "extra"}) {
+        model.SetColumnSet(mode);
+        doc->GetContext()->Update();
+        auto* action = doc->QuerySelector(".accounts-cell-actions [data-action='accounts-open-detail'][data-id='Steam|76561198000000002']");
+        ASSERT_NE(action, nullptr);
+        ASSERT_TRUE(action->IsVisible(true));
+        EXPECT_LE(action->GetAbsoluteLeft() + action->GetOffsetWidth(), body->GetAbsoluteLeft() + body->GetClientWidth() + 1.0f);
+    }
+    Click(controller, doc->QuerySelector(".accounts-cell-actions [data-action='accounts-open-detail'][data-id='Steam|76561198000000002']"));
+    doc->GetContext()->Update();
+    ASSERT_TRUE(model.IsDetailOpen());
+    auto* menu = doc->QuerySelector(".accounts-detail-menu");
+    ASSERT_NE(menu, nullptr);
+    for (const char* selector : {"[data-action='accounts-use']", "[data-action='accounts-view-graph']", "[data-action='accounts-detail-refresh']"}) {
+        auto* action = menu->QuerySelector(selector);
+        ASSERT_NE(action, nullptr);
+        EXPECT_TRUE(action->IsVisible(true));
+        EXPECT_LE(action->GetAbsoluteLeft() + action->GetOffsetWidth(), 640.0f);
+    }
+    EXPECT_EQ(menu->QuerySelector("[data-action='accounts-use']")->GetAttribute<Rml::String>("data-id", ""), other);
+}
+
 TEST_F(AccountsViewTest, SortingByPlaylistDescWithMissingValuesLastAndNickname) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";
@@ -806,19 +872,25 @@ TEST(AccountsViewHistory, BuildsDistinctAccountSeriesAndSeparatesUnobservedGaps)
     alt.totalObservations = 1;
     alt.observations.push_back({b, "2v2", 1400, "Champion", 11, "OmniStats API", 1711000000});
     snapshot.history.series = {main, alt};
-    view.UpdateSnapshot(snapshot, "", 0, 1713000000);
+    view.UpdateSnapshot(snapshot, a, 0, 1713000000);
     ASSERT_EQ(view.HistoryPlots().size(), 2u);
     EXPECT_EQ(view.HistoryPlots()[0].label, "Main");
     EXPECT_EQ(view.HistoryPlots()[0].change, "+70");
     EXPECT_EQ(view.HistoryPlots()[0].high, "1270");
     EXPECT_EQ(view.HistoryPlots()[1].label, "Alt");
     EXPECT_TRUE(view.HistoryPlots()[1].has_points);
+    EXPECT_TRUE(view.HistoryPlots()[0].is_active);
+    EXPECT_FALSE(view.HistoryPlots()[1].is_active);
+    EXPECT_TRUE(view.HistoryPlots()[1].stale); // the account refreshed recently but its 2v2 reading is old
+    EXPECT_FALSE(view.Chart().gap.empty());
     const auto& lines = view.Chart().lines;
     const auto count = [&](const std::string& color, const char* style) {
         return std::count_if(lines.begin(), lines.end(), [&](const auto& line) { return line.color == color && line.css_class == style; });
     };
     EXPECT_EQ(count(view.HistoryPlots()[0].color, "graph-polyline"), 1);
-    EXPECT_EQ(count(view.HistoryPlots()[1].color, "graph-polyline"), 1);
+    EXPECT_EQ(count(view.HistoryPlots()[1].color, "graph-polyline"), 0);
+    ASSERT_EQ(view.Chart().ends.size(), 2u);
+    EXPECT_EQ(view.Chart().ends[1].x, "50%");
     EXPECT_TRUE(view.ToggleHistoryAccount(b));
     ASSERT_EQ(view.HistoryAccountIds().size(), 1u);
     EXPECT_EQ(view.HistoryAccountIds().front(), a);

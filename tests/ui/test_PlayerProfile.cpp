@@ -39,7 +39,7 @@ namespace {
     }
 }
 
-TEST(RankHistoryChart, ShortensTimeWithoutReadings) {
+TEST(RankHistoryChart, KeepsElapsedTimeAndBreaksTheLineBetweenDistantReadings) {
     const auto build = [](const std::vector<TrackedAccounts::RankObservation>& readings) {
         const RankChartSeries series{"Main", "#111111", readings};
         return BuildRankChart(std::span(&series, 1), "2v2", kNow, 250.0f, false);
@@ -51,21 +51,28 @@ TEST(RankHistoryChart, ShortensTimeWithoutReadings) {
     for (int i = 0; i < 6; ++i)
         readings.push_back(At(1100 + i * 9, kNow - (15 - i) * kDay));
     const auto chart = build(readings);
-    EXPECT_TRUE(chart.shortened);
-    ASSERT_EQ(chart.lines.size(), 1u);
-    const auto xs = LineX(chart.lines[0]);
-    ASSERT_EQ(xs.size(), readings.size() + 1);
-    EXPECT_FLOAT_EQ(xs.front(), 0.0f);
-    EXPECT_FLOAT_EQ(xs.back(), 1.0f);
-    for (size_t i = 1; i < xs.size(); ++i) {
-        EXPECT_GT(xs[i], xs[i - 1]);
-        EXPECT_LT(xs[i] - xs[i - 1], 0.13f);
-    }
+    EXPECT_NE(chart.gap.find("60 days without readings"), std::string::npos);
+    ASSERT_EQ(chart.lines.size(), 2u);
+    const auto before = LineX(chart.lines[0]);
+    const auto after = LineX(chart.lines[1]);
+    ASSERT_EQ(before.size(), 6u);
+    ASSERT_EQ(after.size(), 6u);
+    EXPECT_FLOAT_EQ(before.front(), 0.0f);
+    EXPECT_FLOAT_EQ(before.back(), 5.0f / 70.0f);
+    EXPECT_FLOAT_EQ(after.front(), 65.0f / 70.0f);
+    EXPECT_FLOAT_EQ(after.back(), 1.0f);
+    EXPECT_EQ(chart.breaks.size(), 2u);
+    EXPECT_TRUE(chart.stale);
+    EXPECT_NE(chart.ticks.back().text, "Now");
 
-    std::vector<TrackedAccounts::RankObservation> steady;
-    for (int i = 0; i < 10; ++i)
-        steady.push_back(At(1000 + i, kNow - (10 - i) * kDay));
-    EXPECT_FALSE(build(steady).shortened);
+    const auto steady = build({At(1000, kNow - kDay), At(1001, kNow - 11 * 3600), At(1001, kNow)});
+    EXPECT_TRUE(steady.gap.empty());
+    ASSERT_EQ(steady.lines.size(), 1u);
+    const auto xs = LineX(steady.lines.front());
+    ASSERT_EQ(xs.size(), 3u);
+    EXPECT_FLOAT_EQ(xs[1], 13.0f / 24.0f);
+    EXPECT_FLOAT_EQ(xs.back(), 1.0f);
+    EXPECT_FALSE(steady.stale);
 }
 
 TEST(RankHistoryChart, ReportsEveryAccountInTheHoverDetails) {
@@ -75,19 +82,27 @@ TEST(RankHistoryChart, ReportsEveryAccountInTheHoverDetails) {
     const auto chart = BuildRankChart(series, "2v2", kNow, 250.0f, false);
     ASSERT_TRUE(chart.has_points);
     EXPECT_FALSE(chart.bands.empty());
-    EXPECT_EQ(chart.ends.size(), 2u);
-    EXPECT_EQ(chart.lines.size(), 2u);
+    ASSERT_EQ(chart.ends.size(), 2u);
+    EXPECT_EQ(chart.ends[0].x, "100%");
+    EXPECT_NEAR(std::stof(chart.ends[1].x), 100.0f / (40.0f - 1.0f / 24.0f), 0.001f);
+    ASSERT_EQ(chart.lines.size(), 1u); // the singleton account is a dot, never a line
+    EXPECT_EQ(chart.lines.front().color, series.front().color);
+    EXPECT_LT(LineX(chart.lines.front()).back(), 0.06f);
 
-    ASSERT_EQ(chart.columns.size(), 3u); // the repeated 1020 is not a change
+    ASSERT_EQ(chart.columns.size(), 4u);
     EXPECT_EQ(chart.columns[0].rows.size(), 1u);
     ASSERT_EQ(chart.columns[1].rows.size(), 2u);
     EXPECT_EQ(chart.columns[1].rows[0].change, "+20");
-    EXPECT_EQ(chart.columns[2].rows[0].change, "-30");
-    EXPECT_EQ(chart.columns[2].rows[1].mmr, "1100");
-    EXPECT_EQ(chart.columns[2].rows[1].change, "");
-    // Only an account read at that moment gets a dot on its line.
+    EXPECT_EQ(chart.columns[2].rows[0].change, "");
     EXPECT_EQ(chart.columns[2].rows[0].dot_class, "rank-chart-dot");
-    EXPECT_EQ(chart.columns[2].rows[1].dot_class, "rank-chart-dot off");
+    const auto& latest = chart.columns.back().rows;
+    ASSERT_EQ(latest.size(), 2u);
+    EXPECT_EQ(latest[0].change, "-30");
+    EXPECT_EQ(latest[1].mmr, "1100");
+    EXPECT_EQ(latest[1].change, "");
+    EXPECT_EQ(latest[1].earlier, "38d earlier");
+    EXPECT_EQ(latest[0].dot_class, "rank-chart-dot");
+    EXPECT_EQ(latest[1].dot_class, "rank-chart-dot off");
 }
 
 TEST(RankHistoryChart, HandlesNoReadingsOneReadingAndVeryLongHistories) {
@@ -100,6 +115,9 @@ TEST(RankHistoryChart, HandlesNoReadingsOneReadingAndVeryLongHistories) {
     const auto single = build({At(1000, kNow)});
     EXPECT_TRUE(single.has_points);
     EXPECT_EQ(single.columns.size(), 1u);
+    EXPECT_TRUE(single.lines.empty());
+    ASSERT_EQ(single.ends.size(), 1u);
+    EXPECT_EQ(single.ends[0].x, "100%");
 
     std::vector<TrackedAccounts::RankObservation> many;
     for (int i = 0; i < 480; ++i)
@@ -107,9 +125,10 @@ TEST(RankHistoryChart, HandlesNoReadingsOneReadingAndVeryLongHistories) {
     const auto dense = build(many);
     EXPECT_LE(dense.columns.size(), 72u);
     EXPECT_EQ(dense.columns.back().rows[0].mmr, std::to_string(many.back().mmr));
+    EXPECT_EQ(dense.columns.back().rows[0].change, "+1");
 }
 
-TEST(PlayerProfileView, AddsTheLiveRatingAndStartsEachPeriodFromTheRatingHeldAtThatTime) {
+TEST(PlayerProfileView, UsesPriorRatingForChangeWithoutDrawingAnInventedReading) {
     auto view = Opened();
     view.SetHistory(History({At(1000, kNow - 20 * kDay), At(1040, kNow - 10 * kDay), At(1030, kNow - 2 * kDay)}), kNow);
     view.SetRatings({{"2v2", {1050, "Champion I Div I"}}, {"1v1", {800, {}}}}, kNow);
@@ -124,13 +143,39 @@ TEST(PlayerProfileView, AddsTheLiveRatingAndStartsEachPeriodFromTheRatingHeldAtT
 
     view.SelectWindow("week");
     ASSERT_FALSE(view.Chart().columns.empty());
-    EXPECT_EQ(view.Chart().columns.front().rows[0].mmr, "1040");
+    EXPECT_EQ(view.Chart().columns.front().rows[0].mmr, "1030");
     EXPECT_EQ(view.Cards()[1].change, "+10");
 
     view.SelectPlaylist("1v1");
     EXPECT_EQ(view.SelectedPlaylist(), "1v1");
     view.SelectPlaylist("3v3"); // nothing to show there
     EXPECT_EQ(view.SelectedPlaylist(), "1v1");
+}
+
+TEST(PlayerProfileView, EmptyWindowHasNoFabricatedBaselineAndAllRestoresTheLastReading) {
+    auto view = Opened();
+    view.SetHistory(History({At(1000, kNow - 40 * kDay), At(1050, kNow - 35 * kDay)}), kNow);
+    EXPECT_FALSE(view.Chart().has_points);
+    ASSERT_EQ(view.Cards().size(), 1u);
+    EXPECT_TRUE(view.Cards().front().points.empty());
+    EXPECT_NE(view.Note().find("Choose All"), std::string::npos);
+    view.SelectWindow("all");
+    EXPECT_TRUE(view.Chart().has_points);
+    EXPECT_TRUE(view.Chart().stale);
+    ASSERT_EQ(view.Chart().columns.size(), 2u);
+    EXPECT_EQ(view.Chart().columns.back().rows.front().mmr, "1050");
+}
+
+TEST(PlayerProfileView, HistoryRefreshDoesNotMoveARosterReadingForwardInTime) {
+    auto view = Opened();
+    view.SetRatings({{"2v2", {1050, {}}}}, kNow);
+    const auto original = view.Chart().last_reading;
+    view.SetHistory(History({At(1000, kNow - kDay)}), kNow + 11 * 3600);
+    EXPECT_EQ(view.Chart().last_reading, original);
+    EXPECT_TRUE(view.Chart().stale);
+    view.SetHistory(History({At(1085, kNow + 12 * 3600)}), kNow + 12 * 3600);
+    ASSERT_EQ(view.Cards().size(), 1u);
+    EXPECT_EQ(view.Cards().front().mmr, "1085");
 }
 
 TEST(PlayerProfileView, GroupsChangesByDayAndNamesRankMoves) {

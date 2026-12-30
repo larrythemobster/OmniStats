@@ -130,6 +130,7 @@ bool AccountsView::Create(Rml::Context* context) {
 
     if (auto cell = constructor.RegisterStruct<AccountsPlaylistRankCell>()) {
         cell.RegisterMember("playlist_key", &AccountsPlaylistRankCell::playlist_key);
+        cell.RegisterMember("short_label", &AccountsPlaylistRankCell::short_label);
         cell.RegisterMember("mmr", &AccountsPlaylistRankCell::mmr);
         cell.RegisterMember("tier", &AccountsPlaylistRankCell::tier);
         cell.RegisterMember("tier_color", &AccountsPlaylistRankCell::tier_color);
@@ -174,6 +175,7 @@ bool AccountsView::Create(Rml::Context* context) {
     constructor.RegisterArray<std::vector<AccountHistoryChoice>>();
     if (auto plot = constructor.RegisterStruct<AccountHistoryPlot>()) {
         plot.RegisterMember("label", &AccountHistoryPlot::label);
+        plot.RegisterMember("is_active", &AccountHistoryPlot::is_active);
         plot.RegisterMember("color", &AccountHistoryPlot::color);
         plot.RegisterMember("mmr", &AccountHistoryPlot::mmr);
         plot.RegisterMember("high", &AccountHistoryPlot::high);
@@ -224,6 +226,7 @@ bool AccountsView::Create(Rml::Context* context) {
     constructor.Bind("detail_open", &m_detailOpen);
     constructor.Bind("detail_primary_id", &m_detailPrimaryId);
     constructor.Bind("detail_nickname", &m_detailNickname);
+    constructor.Bind("detail_active", &m_detailActive);
     constructor.Bind("detail_platform", &m_detailPlatform);
     constructor.Bind("detail_platform_class", &m_detailPlatformClass);
     constructor.Bind("detail_last_known_name", &m_detailLastKnownName);
@@ -428,8 +431,7 @@ void AccountsView::BuildHistory() {
         for (const auto& account : m_lastSnapshot.accounts) {
             if (account.record.primaryId != s.primaryId) continue;
             plot.label = TrackedAccounts::DisplayLabel(account.record);
-            plot.stale = account.record.lastSuccessfulRefreshAtUnix <= 0 ||
-                         m_lastNowUnix - account.record.lastSuccessfulRefreshAtUnix > AccountManagerService::kStaleAfterSeconds;
+            plot.is_active = s.primaryId == m_activePrimaryId;
             break;
         }
         plot.high = s.highestObservedMmr ? std::to_string(*s.highestObservedMmr) : DisplayText::kNoValue;
@@ -452,6 +454,7 @@ void AccountsView::BuildHistory() {
                 plot.falling = delta < 0;
             }
             plot.last_seen = FormatRelativeTime(last.observedAtUnix, m_lastNowUnix);
+            plot.stale = m_lastNowUnix - last.observedAtUnix > AccountManagerService::kStaleAfterSeconds;
         }
         lines.push_back({plot.label, plot.color, s.observations});
         m_historyPlots.push_back(std::move(plot));
@@ -529,7 +532,7 @@ void AccountsView::RebuildPlaylistColumns() {
     m_playlistColumns.clear();
     m_historyPlaylists.clear();
     for (const auto& col : TrackedAccounts::SupportedPlaylists()) {
-        m_historyPlaylists.push_back({col.key, col.label, col.shortLabel});
+        m_historyPlaylists.push_back({col.key, col.label, col.shortLabel == "Tournament Match" ? "Tournament" : col.shortLabel});
     }
     Dirty("history_playlists");
     const bool competitive = (m_columnSet == "competitive");
@@ -538,7 +541,7 @@ void AccountsView::RebuildPlaylistColumns() {
             AccountsPlaylistColumn c;
             c.key = col.key;
             c.label = col.label;
-            c.short_label = col.shortLabel;
+            c.short_label = col.shortLabel == "Tournament Match" ? "Tournament" : col.shortLabel;
             m_playlistColumns.push_back(std::move(c));
         }
     }
@@ -614,6 +617,7 @@ void AccountsView::RebuildRows() {
         for (const auto& col : m_playlistColumns) {
             AccountsPlaylistRankCell cell;
             cell.playlist_key = col.key;
+            cell.short_label = col.short_label;
             auto it = v->record.ranks.find(std::string(col.key.c_str()));
             if (it != v->record.ranks.end() && it->second.mmr.has_value()) {
                 cell.mmr = std::to_string(*it->second.mmr);
@@ -731,6 +735,7 @@ void AccountsView::RebuildDetail() {
 
     const auto& rec = found->record;
     m_detailNickname = TrackedAccounts::DisplayLabel(rec);
+    m_detailActive = rec.primaryId == m_activePrimaryId;
     m_detailPlatform = TrackedAccounts::PlatformLabel(rec.platform);
     m_detailPlatformClass = PlatformCssClass(rec.platform);
     m_detailLastKnownName = rec.lastKnownName.empty() ? "\xE2\x80\x94" : rec.lastKnownName;
@@ -787,6 +792,8 @@ void AccountsView::RebuildDetail() {
     }
 
     Dirty("detail_nickname");
+    Dirty("detail_active");
+    Dirty("detail_primary_id");
     Dirty("detail_platform");
     Dirty("detail_platform_class");
     Dirty("detail_last_known_name");

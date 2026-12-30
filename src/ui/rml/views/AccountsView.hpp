@@ -25,6 +25,7 @@ struct AccountsPlaylistColumn {
 
 struct AccountsPlaylistRankCell {
     Rml::String playlist_key;
+    Rml::String short_label;
     Rml::String mmr;
     Rml::String tier;
     Rml::String tier_color;
@@ -65,6 +66,7 @@ struct AccountHistoryChoice {
 };
 struct AccountHistoryPlot {
     Rml::String label;
+    bool is_active = false;
     Rml::String color;
     Rml::String mmr;
     Rml::String high;
@@ -238,6 +240,7 @@ class AccountsView {
     bool m_detailOpen = false;
     std::string m_detailPrimaryId;
     Rml::String m_detailNickname;
+    bool m_detailActive = false;
     Rml::String m_detailPlatform;
     Rml::String m_detailPlatformClass;
     Rml::String m_detailLastKnownName;

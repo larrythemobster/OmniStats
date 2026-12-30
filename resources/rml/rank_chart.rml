@@ -15,6 +15,7 @@
         <div class="graph-track">
             <div data-for="tick : chart.ticks" data-attr-class="tick.css_class" data-style-left="tick.x">{{tick.text}}</div>
             <mmrgraphlines data-for="line : chart.lines" data-attr-class="line.css_class" smooth="1" data-attr-fill-to="line.fill" data-attr-points="line.points" data-style-color="line.color"></mmrgraphlines>
+            <div data-for="point : chart.breaks" data-attr-class="'graph-point'" data-style-left="point.x" data-style-top="point.y" data-style-background-color="point.color"></div>
             <div data-for="end : chart.ends" data-attr-class="'graph-point-halo'" data-style-left="end.x" data-style-top="end.y" data-style-background-color="end.color"></div>
             <div data-for="end : chart.ends" data-attr-class="'graph-point current'" data-style-left="end.x" data-style-top="end.y" data-style-background-color="end.color"></div>
             <img data-for="mark : chart.rank_ups" data-attr-class="mark.css_class" data-attr-src="mark.icon" data-style-left="mark.x" data-style-top="mark.y" />
@@ -40,7 +41,8 @@
                             <div class="rank-chart-row-head">
                                 <span class="accounts-history-swatch" data-style-background-color="row.color"></span>
                                 <span class="value rank-chart-name">{{row.label}}</span>
-                                <span data-attr-class="row.change_class">{{row.change}}</span>
+                                <span class="label rank-chart-earlier" data-if="row.earlier != ''">{{row.earlier}}</span>
+                                <span data-attr-class="row.change_class" data-if="row.change != ''">{{row.change}}</span>
                                 <span class="mono value rank-chart-mmr">{{row.mmr}}</span>
                             </div>
                             <div class="rank-chart-rank" data-attr-data-rank-color="row.rank_color">{{row.rank}}</div>

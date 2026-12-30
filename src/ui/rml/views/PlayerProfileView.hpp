@@ -110,6 +110,7 @@ class PlayerProfileView {
     AccountManagerService::PlayerHistory m_history;
     ProfileRatings m_ratings;
     int64_t m_nowUnix = 0;
+    int64_t m_ratingsAtUnix = 0;
     bool m_playlistChosen = false;
 
     bool m_open = false;

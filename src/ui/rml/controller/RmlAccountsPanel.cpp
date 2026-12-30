@@ -168,7 +168,10 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
         return true;
     } else if (action == "accounts-history-toggle") {
         const std::string id = Attribute(target, "data-id");
-        if (m_accounts.model.ToggleHistoryAccount(id)) RefreshAccounts(true);
+        if (m_accounts.model.ToggleHistoryAccount(id))
+            RefreshAccounts(true);
+        else if (m_accounts.model.HistoryAccountIds().size() >= 5)
+            ShowToast("Deselect an account before comparing another. You can compare up to five.", Toast::Info);
         return true;
     } else if (action == "accounts-history-playlist") {
         const std::string playlist = Attribute(target, "data-playlist");

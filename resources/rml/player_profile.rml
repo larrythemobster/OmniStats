@@ -11,6 +11,7 @@
                 <div class="grow profile-identity">
                     <div class="row gap-sm" style="align-items:center">
                         <span class="brand-title profile-name">{{player_name}}</span>
+                        <span class="accounts-active-label" data-if="self">Active</span>
                         <span data-attr-class="platform_class" data-if="platform_label != ''">{{platform_label}}</span>
                     </div>
                     <div class="label">{{account_label}}</div>
@@ -20,16 +21,18 @@
                         <div class="profile-fact"><span class="label">Last seen</span><span class="value">{{scout_last}}</span></div>
                     </div>
                 </div>
-                <button class="ghost compact" data-action="open-player-tracker" data-attr-data-url="tracker_url" data-if="tracker_url != ''">Tracker Network</button>
-                <button class="ghost compact" data-action="player-note-open" data-attr-data-pid="primary_id" data-attr-data-name="player_name" data-if="can_note">Scout notes</button>
-                <button class="ghost compact" data-action="player-profile-close">Close</button>
+                <div class="row gap-sm profile-actions">
+                    <button class="ghost compact" data-action="open-player-tracker" data-attr-data-url="tracker_url" data-if="tracker_url != ''">Tracker Network</button>
+                    <button class="ghost compact" data-action="player-note-open" data-attr-data-pid="primary_id" data-attr-data-name="player_name" data-if="can_note">Scout notes</button>
+                    <button class="ghost compact" data-action="player-profile-close">Close</button>
+                </div>
             </div>
             <div class="view-body">
                 <div class="profile-playlists" data-if="cards.size > 0">
                     <button class="profile-playlist" data-for="card : cards" data-class-active="card.active" data-action="player-profile-playlist" data-attr-data-playlist="card.key">
                         <img class="profile-playlist-icon" data-attr-src="card.icon" />
                         <span class="profile-playlist-text">
-                            <span class="label">{{card.label}}</span>
+                            <span class="label"><span class="rank-selection">&#x2713; </span>{{card.label}}</span>
                             <span class="mono value profile-playlist-mmr">{{card.mmr}}</span>
                         </span>
                         <span class="profile-playlist-trend">
@@ -41,7 +44,7 @@
                 <div class="profile-playlists profile-extras">
                     <button class="profile-playlist extra" data-for="card : extra_cards" data-class-active="card.active" data-action="player-profile-playlist" data-attr-data-playlist="card.key">
                         <img class="profile-extra-icon" data-attr-src="card.icon" />
-                        <span class="label">{{card.label}}</span>
+                        <span class="label"><span class="rank-selection">&#x2713; </span>{{card.label}}</span>
                         <span class="mono value profile-extra-mmr">{{card.mmr}}</span>
                     </button>
                 </div>
@@ -52,38 +55,47 @@
                         <div class="label">{{playlist_label}}</div>
                         <div class="profile-rank-name" data-attr-data-rank-color="rank_color">{{rank}}</div>
                     </div>
-                    <div class="profile-figure"><span class="label">MMR</span><span class="mono value">{{mmr}}</span></div>
+                    <div class="profile-figure"><span class="label">Last MMR</span><span class="mono value">{{mmr}}</span></div>
                     <div class="profile-figure"><span class="label">Change</span><span data-attr-class="change_class">{{change}}</span></div>
                     <div class="profile-figure"><span class="label">Peak seen</span><span class="mono value">{{peak}}</span></div>
                 </div>
 
+                <div class="row profile-graph-head" data-if="mmr != ''">
+                    <div class="label grow">
+                        <span data-if="chart.has_points">Last reading {{chart.last_reading}}</span>
+                        <span class="accounts-history-stale" data-if="chart.stale"> &#xB7; stale</span>
+                        <span data-if="!chart.has_points">MMR history</span>
+                    </div>
+                    <div class="row gap-xs">
+                        <button class="tab-button pill" data-action="player-profile-range" data-window="week" data-class-active="window == 'week'"><span class="rank-selection">&#x2713; </span>Week</button>
+                        <button class="tab-button pill" data-action="player-profile-range" data-window="month" data-class-active="window == 'month'"><span class="rank-selection">&#x2713; </span>Month</button>
+                        <button class="tab-button pill" data-action="player-profile-range" data-window="all" data-class-active="window == 'all'"><span class="rank-selection">&#x2713; </span>All</button>
+                    </div>
+                </div>
                 <div class="graph-wrap numbered profile-graph" data-if="chart.has_points">
                     <template src="rank_chart" />
                 </div>
                 <div class="graph-wrap profile-graph" data-if="!chart.has_points">
                     <div class="graph-empty profile-empty"><div class="muted">{{note}}</div></div>
                 </div>
-                <div class="row profile-graph-foot" data-if="chart.has_points">
-                    <span class="label grow">{{note}}</span>
-                    <div class="row gap-xs">
-                        <button class="tab-button pill" data-action="player-profile-range" data-window="week" data-class-active="window == 'week'">Week</button>
-                        <button class="tab-button pill" data-action="player-profile-range" data-window="month" data-class-active="window == 'month'">Month</button>
-                        <button class="tab-button pill" data-action="player-profile-range" data-window="all" data-class-active="window == 'all'">All</button>
-                    </div>
-                </div>
+                <div class="label rank-chart-gap" data-if="chart.gap != ''">{{chart.gap}}</div>
+                <div class="label profile-graph-foot" data-if="chart.has_points">{{note}}</div>
 
                 <div data-if="days.size > 0">
-                    <div class="stat-section-title profile-changes-title">RANK CHANGES</div>
+                    <div class="stat-section-title profile-changes-title">RANK CHANGES &#xB7; ALL PERIODS</div>
                     <div class="profile-changes">
                         <div class="profile-day" data-for="day : days" data-class-open="day.rows.size > 0">
                             <button class="profile-day-head" data-class-can-open="day.can_open" data-attr-data-action="day.action" data-attr-data-day="day.key">
                                 <span class="profile-day-toggle"><img data-if="day.can_open" src="res://images/chevron.png" /></span>
-                                <span class="profile-day-date">{{day.date}}</span>
-                                <span class="label profile-day-count">{{day.summary}}</span>
+                                <span class="row profile-day-when">
+                                    <span class="profile-day-date">{{day.date}}</span>
+                                    <span class="label profile-day-count">{{day.summary}}</span>
+                                </span>
                                 <img class="profile-change-icon" data-attr-src="day.icon" />
-                                <span class="profile-change-rank" data-attr-data-rank-color="day.rank_color">{{day.rank}}</span>
-                                <span class="label profile-day-from">{{day.moved_from}}</span>
-                                <span class="grow"></span>
+                                <span class="row profile-day-tier">
+                                    <span class="profile-change-rank" data-attr-data-rank-color="day.rank_color">{{day.rank}}</span>
+                                    <span class="label profile-day-from" data-if="day.moved_from != ''">{{day.moved_from}}</span>
+                                </span>
                                 <span class="mono value profile-change-mmr">{{day.mmr}}</span>
                                 <span class="profile-change-delta"><span data-attr-class="day.change_class">{{day.change}}</span></span>
                             </button>
