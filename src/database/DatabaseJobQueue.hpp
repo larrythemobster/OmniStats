@@ -24,6 +24,7 @@ namespace database {
         DatabaseJobQueue& operator=(const DatabaseJobQueue&) = delete;
 
         [[nodiscard]] bool Enqueue(std::function<void()> job, Priority priority = Priority::Normal, std::string coalesceKey = {});
+        void ScheduleRetry(std::chrono::steady_clock::duration delay, std::function<void()> retry);
         void StopAndDrain(std::chrono::steady_clock::duration warningAfter = std::chrono::seconds(10));
         void SuppressRefreshes() {
             m_suppressRefreshes.store(true, std::memory_order_relaxed);
@@ -47,6 +48,9 @@ namespace database {
         std::condition_variable m_cv;
         bool m_stopping = false;
         bool m_drained = false;
+        bool m_finalRetry = false;
+        std::chrono::steady_clock::time_point m_retryAt;
+        std::function<void()> m_retry;
         std::atomic<bool> m_suppressRefreshes{false};
         std::jthread m_worker;
     };

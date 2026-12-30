@@ -3,6 +3,7 @@
 #include "core/config/Config.hpp"
 #include "core/game/MatchAnalytics.hpp"
 #include "core/game/PlaylistMetadata.hpp"
+#include "database/PendingMatchWrite.hpp"
 #include "database/repository/HistoryRepository.hpp"
 #include "database/repository/SessionRepository.hpp"
 #include "database/sqlite/Statement.hpp"
@@ -246,7 +247,10 @@ namespace database::repository {
                 everyMatchSaved = match.Get<bool>(6);
             }
             EraseMatchRows(db, matchId);
-            if (!SessionRepository::ResolveRatingMember(db, generation, guid, std::nullopt, false)) return false;
+            sqlite::Statement unlink(db, "UPDATE Settings SET value = '1' WHERE key = 'local_match_recorded' AND value = 'id:' || ?1;");
+            unlink.Bind(1, matchId);
+            unlink.Execute();
+            if (!SessionRepository::ResolveRatingMember(db, generation, guid, matchId, std::nullopt, false)) return false;
             if (sessionId > 0) {
                 sqlite::Statement remaining(db, "SELECT COUNT(*) FROM Matches WHERE session_id = ?1;");
                 remaining.Bind(1, sessionId);
@@ -274,23 +278,37 @@ namespace database::repository {
         }
     }
 
-    bool MatchRepository::SetPendingResult(sqlite::Connection& db, int64_t matchId, const std::string& account, bool won) {
+    void MatchRepository::WriteStatus::BeforeCommit(sqlite::Connection& db, int64_t matchId) {
+        if (matchId && firstResult) {
+            sqlite::Statement record(db, "INSERT OR IGNORE INTO Settings (key, value) VALUES ('local_match_recorded', 'id:' || ?1);");
+            record.Bind(1, matchId);
+            record.Execute();
+        }
+        if (journaled) PendingMatchWrite::Acknowledge(db);
+        confirmedMatchId = matchId;
+    }
+
+    bool MatchRepository::SetPendingResult(sqlite::Connection& db, int64_t matchId, const std::string& account, bool won,
+                                           WriteStatus* status) {
         if (!db.IsOpen() || matchId <= 0) return false;
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-            std::string generation, guid, mode;
+            std::string generation, guid;
             int64_t sessionId = 0;
             {
                 sqlite::Statement match(db, R"(
-                    SELECT COALESCE(rating_generation, ''), COALESCE(match_guid, ''), COALESCE(gamemode, ''), COALESCE(session_id, 0)
-                    FROM Matches WHERE id = ?1 AND COALESCE(result_pending, 0) = 1;
+                    SELECT rating_generation, match_guid, session_id
+                    FROM Matches WHERE id = ?1 AND COALESCE(result_pending, 0) = 1
+                      AND EXISTS (SELECT 1 FROM MatchPlayers p WHERE p.match_id = ?1 AND p.primary_id = ?2
+                                  AND COALESCE(p.is_opponent, 0) = 0)
+                      AND ?2 = COALESCE(rating_owner, (SELECT primary_id FROM MatchPlayers WHERE match_id = ?1 ORDER BY id LIMIT 1));
                 )");
                 match.Bind(1, matchId);
+                match.Bind(2, account);
                 if (!match.Step()) return false;
                 generation = match.Get<std::string>(0);
                 guid = match.Get<std::string>(1);
-                mode = match.Get<std::string>(2);
-                sessionId = match.Get<int64_t>(3);
+                sessionId = match.Get<int64_t>(2);
             }
             if (generation.empty()) {
                 // Old builds stored the rating from before the match, which would read as no change once it's settled.
@@ -311,20 +329,25 @@ namespace database::repository {
             )");
             outcome.Bind(1, matchId);
             outcome.Execute();
-            if (!generation.empty()) {
-                if (!SessionRepository::ResolveRatingMember(db, generation, guid, won, false)) return false;
-            } else if (sessionId > 0 && !SessionRepository::CountLegacyResult(db, sessionId, account, mode, won)) {
+            const bool counted = generation.empty()
+                                     ? sessionId <= 0 || SessionRepository::CountLegacyResult(db, sessionId, account, matchId, won)
+                                     : SessionRepository::ResolveRatingMember(db, generation, guid, matchId, won, false);
+            if (!counted) {
+                if (status) status->retry = true;
                 return false;
             }
+            if (status) status->BeforeCommit(db, matchId);
             tx.Commit();
             return true;
         } catch (const std::exception& e) {
+            if (status) status->retry = dynamic_cast<const sqlite::SqliteError*>(&e) != nullptr;
             std::cerr << "[Database] Failed to set the result of match " << matchId << ": " << e.what() << "\n";
             return false;
         }
     }
 
-    MatchRepository::SaveOutcome MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId, const MatchSaveSnapshot& snapshot) {
+    MatchRepository::SaveOutcome MatchRepository::ResolvePendingMatch(sqlite::Connection& db, int64_t matchId,
+                                                                      const MatchSaveSnapshot& snapshot, WriteStatus* status) {
         const bool validResult =
             snapshot.validResult &&
             (snapshot.myTeam == 0 || snapshot.myTeam == 1) &&
@@ -339,9 +362,10 @@ namespace database::repository {
                 const auto sessionId = generation.Get<int64_t>(1);
                 generation.Reset();
                 EraseMatchRows(db, matchId);
-                if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, std::nullopt, false))
+                if (!SessionRepository::ResolveRatingMember(db, token, snapshot.matchGuid, matchId, std::nullopt, false))
                     return SaveOutcome::Failed;
                 SessionRepository::RefreshMixedRating(db, sessionId);
+                if (status) status->BeforeCommit(db, 0);
                 tx.Commit();
                 std::cout << "[Database] Removed pending match voided on confirmation. ID: " << matchId
                           << (snapshot.voidReason.empty() ? "" : ", reason=" + snapshot.voidReason) << "\n";
@@ -358,43 +382,47 @@ namespace database::repository {
 
         try {
             sqlite::Transaction tx(db, sqlite::TransactionType::Immediate);
-            const char* sql = "UPDATE Matches SET win = ?, our_score = ?, their_score = ?, result_pending = 0 WHERE id = ?;";
+            const char* sql = "UPDATE Matches SET win = ?, our_score = ?, their_score = ?, result_pending = 0 "
+                              "WHERE id = ? AND result_pending = 1 RETURNING rating_generation, session_id;";
             sqlite::Statement stmt(db, sql);
             stmt.Bind(1, win ? 1 : 0);
             stmt.Bind(2, ourScore);
             stmt.Bind(3, theirScore);
             stmt.Bind(4, matchId);
-            stmt.Execute();
-            if (snapshot.ratingCapture) {
+            if (!stmt.Step()) return SaveOutcome::Skipped;
+            const auto generation = stmt.Get<std::string>(0);
+            const auto sessionId = stmt.Get<int64_t>(1);
+            stmt.Reset();
+            if (!UpsertMatchStats(db, matchId, snapshot) ||
+                !InsertMatchEvents(db, matchId, snapshot) ||
+                !UpsertMatchAnalytics(db, matchId, snapshot))
+                return SaveOutcome::Failed;
+
+            if (!generation.empty()) {
                 sqlite::Statement clear(db, R"(
                     UPDATE MatchRatingAttributions SET pending_outcome_json = NULL
                     WHERE player_row_id IN (SELECT id FROM MatchPlayers WHERE match_id = ?1);
                 )");
                 clear.Bind(1, matchId);
                 clear.Execute();
-                if (!SessionRepository::ResolveRatingMember(db, snapshot.ratingCapture->generation,
-                                                            snapshot.matchGuid, win, false))
+                if (!SessionRepository::ResolveRatingMember(db, generation, snapshot.matchGuid, matchId, win, false))
                     return SaveOutcome::Failed;
+            } else if (sessionId > 0 && !SessionRepository::CountLegacyResult(db, sessionId, snapshot.myPrimaryId, matchId, win)) {
+                return SaveOutcome::Failed;
             }
-
-            if (UpsertMatchStats(db, matchId, snapshot) &&
-                InsertMatchEvents(db, matchId, snapshot) &&
-                UpsertMatchAnalytics(db, matchId, snapshot)) {
-                tx.Commit();
-                std::cout << "Pending match confirmed in database. ID: " << matchId
-                          << " Result: " << (win ? "win" : "loss") << "\n";
-                return SaveOutcome::Confirmed;
-            } else {
-                tx.Rollback();
-                std::cerr << "[Database] Failed to confirm pending match.\n";
-            }
+            if (status) status->BeforeCommit(db, matchId);
+            tx.Commit();
+            std::cout << "Pending match confirmed in database. ID: " << matchId
+                      << " Result: " << (win ? "win" : "loss") << "\n";
+            return SaveOutcome::Confirmed;
         } catch (const std::exception& e) {
             std::cerr << "[Database] Failed to confirm pending match: " << e.what() << "\n";
         }
         return SaveOutcome::Failed;
     }
 
-    MatchRepository::SaveOutcome MatchRepository::SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot) {
+    MatchRepository::SaveOutcome MatchRepository::SaveMatch(sqlite::Connection& db, const MatchSaveSnapshot& snapshot,
+                                                            WriteStatus* status) {
         if (!db.IsOpen()) return SaveOutcome::Failed;
         if (snapshot.arenaName.empty()) return SaveOutcome::Skipped;
 
@@ -417,12 +445,14 @@ namespace database::repository {
                     std::cout << "[Database] Skipping duplicate match GUID.\n";
                     return SaveOutcome::Skipped;
                 }
-            } catch (...) {
+            } catch (const sqlite::SqliteError& e) {
+                std::cerr << "[Database] Failed to check match identity: " << e.what() << "\n";
+                return SaveOutcome::Failed;
             }
         }
 
         if (pendingMatchId != 0) {
-            return ResolvePendingMatch(db, pendingMatchId, snapshot);
+            return ResolvePendingMatch(db, pendingMatchId, snapshot, status);
         }
 
         if (!snapshot.validResult) {
@@ -543,6 +573,7 @@ namespace database::repository {
                 return SaveOutcome::Failed;
             }
 
+            if (status) status->BeforeCommit(db, snapshot.resultPending ? 0 : matchId);
             tx.Commit();
             std::cout << "Match saved to database. ID: " << matchId << " Gamemode: " << gamemode << "\n";
             return SaveOutcome::Inserted;
@@ -552,7 +583,7 @@ namespace database::repository {
         }
     }
 
-    bool MatchRepository::ApplyRatingSpan(sqlite::Connection& db, std::span<const MatchRatingWrite> span) {
+    bool MatchRepository::ApplyRatingSpan(sqlite::Connection& db, std::span<const MatchRatingWrite> span, WriteStatus* status) {
         if (span.empty()) return false;
         struct Row {
             int64_t matchId;
@@ -653,8 +684,10 @@ namespace database::repository {
             }
 
             sqlite::Statement confirm(db, "UPDATE Matches SET win = ?1, result_pending = 0 WHERE id = ?2;");
+            int64_t confirmed = 0;
             for (const auto& row : rows) {
                 if (!row.confirm) continue;
+                if (!confirmed) confirmed = row.matchId;
                 confirm.Reset();
                 confirm.Bind(1, *row.confirm ? 1 : 0);
                 confirm.Bind(2, row.matchId);
@@ -669,8 +702,10 @@ namespace database::repository {
             for (size_t i = 0; i < rows.size(); ++i) {
                 const auto& write = span[i];
                 if (rows[i].confirm && !SessionRepository::ResolveRatingMember(db, write.capture.generation, write.matchGuid,
-                                                                               rows[i].confirm, write.restored))
+                                                                               rows[i].matchId, rows[i].confirm, write.restored)) {
+                    if (status) status->retry = true;
                     return false;
+                }
             }
             std::set<int64_t> sessions;
             for (const auto& row : rows) {
@@ -678,9 +713,11 @@ namespace database::repository {
             }
             for (const auto id : sessions)
                 SessionRepository::RefreshMixedRating(db, id);
+            if (changed && status) status->BeforeCommit(db, confirmed);
             tx.Commit();
             return changed;
         } catch (const std::exception& e) {
+            if (status) status->retry = dynamic_cast<const sqlite::SqliteError*>(&e) != nullptr;
             std::cerr << "[Database] Failed to commit rating span: " << e.what() << "\n";
             return false;
         }

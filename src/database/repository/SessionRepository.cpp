@@ -2,6 +2,7 @@
 #include "core/state/SessionAggregate.hpp"
 #include "core/game/GamemodeUtils.hpp"
 #include "core/game/Insights.hpp"
+#include "database/PendingMatchWrite.hpp"
 #include "database/repository/MatchRatingAttributions.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "database/sqlite/Statement.hpp"
@@ -460,7 +461,8 @@ namespace database::repository {
     }
 
     int64_t SessionRepository::SaveSession(sqlite::Connection& db, const SessionRecap& recap,
-                                           std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration) {
+                                           std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration,
+                                           bool journaled) {
         if (!db.IsOpen()) return 0;
         if (recap.totals.wins + recap.totals.losses <= 0 && !recap.valid) return 0;
 
@@ -469,7 +471,7 @@ namespace database::repository {
             if (const auto exact = ExactSession(db, recap.ratingGeneration); exact > 0) {
                 SessionRecap updated = recap;
                 updated.id = exact;
-                return UpdateSession(db, updated, sessionIdByGeneration) ? exact : 0;
+                return UpdateSession(db, updated, sessionIdByGeneration, journaled) ? exact : 0;
             }
         }
 
@@ -483,7 +485,7 @@ namespace database::repository {
                 SessionRecap withId = recap;
                 withId.id = it->second.first;
                 withId.account = account;
-                if (!UpdateSession(db, withId, sessionIdByGeneration)) return 0;
+                if (!UpdateSession(db, withId, sessionIdByGeneration, journaled)) return 0;
                 return it->second.first;
             }
         }
@@ -531,6 +533,7 @@ namespace database::repository {
                 updStart.Execute();
             }
 
+            if (journaled) PendingMatchWrite::Acknowledge(db);
             tx.Commit();
 
             if (recap.ratingGeneration.empty() && source == "live" && sessionIdByGeneration) {
@@ -544,7 +547,8 @@ namespace database::repository {
     }
 
     bool SessionRepository::UpdateSession(sqlite::Connection& db, const SessionRecap& recap,
-                                          std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration) {
+                                          std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration,
+                                          bool journaled) {
         if (!db.IsOpen()) return false;
 
         const auto& account = recap.account.empty() ? recap.mmrOwnerPrimaryId : recap.account;
@@ -558,7 +562,7 @@ namespace database::repository {
             }
         }
         if (sessionId <= 0) {
-            return SaveSession(db, recap, sessionIdByGeneration) > 0;
+            return SaveSession(db, recap, sessionIdByGeneration, journaled) > 0;
         }
 
         const std::string mmrJson = recap.ratingGeneration.empty() ? SerializeMmrChangeJson(recap.totals.mmrChangeByPlaylist) : "{}";
@@ -595,6 +599,7 @@ namespace database::repository {
                 RefreshMixedRating(db, sessionId);
             }
 
+            if (journaled) PendingMatchWrite::Acknowledge(db);
             tx.Commit();
             return true;
         } catch (const std::exception& e) {
@@ -603,30 +608,45 @@ namespace database::repository {
         }
     }
 
-    namespace {
-        void AddModeResult(Json& totals, const std::string& mode, bool won) {
-            if (!GamemodeUtils::IsSessionBreakdownMode(mode)) return;
+    static int FoldStoredMatches(sqlite::Connection& db, SessionRecap& recap, int64_t matchId);
+
+    static bool AddConfirmedMatch(sqlite::Connection& db, int64_t id, const std::string& account, int64_t matchId, Json& totals) {
+        SessionRecap recap;
+        recap.id = id;
+        recap.account = account;
+        ForEachOrdinaryField([&](const char* name, auto, auto member, OrdinaryFoldKind) {
+            recap.totals.*member = totals.value(name, recap.totals.*member);
+        });
+        if (FoldStoredMatches(db, recap, matchId) != 1) return false;
+        // A saved game lacks some live counters. Keep their previous values rather than zeroing them.
+        ForEachOrdinaryField([&](const char* name, auto, auto member, OrdinaryFoldKind) {
+            if (!recap.ordinaryUnknownFields.contains(name)) totals[name] = recap.totals.*member;
+        });
+        for (const auto& [mode, result] : recap.gamemodes) {
             auto& data = totals["gamemodes"][mode];
             if (!data.is_object()) data = Json::object();
-            const char* field = won ? "wins" : "losses";
-            data[field] = data.value(field, 0) + 1;
-            data["total"] = data.value("total", 0) + 1;
+            data["wins"] = data.value("wins", 0) + result.wins;
+            data["losses"] = data.value("losses", 0) + result.losses;
+            data["total"] = data.value("total", 0) + result.total;
         }
+        return true;
     }
 
-    bool SessionRepository::CountLegacyResult(sqlite::Connection& db, int64_t id, const std::string& account, const std::string& mode, bool won) {
-        sqlite::Statement saved(db, "SELECT COALESCE(NULLIF(account, ''), ?2), totals_json, source FROM Sessions WHERE id = ?1;");
+    bool SessionRepository::CountLegacyResult(sqlite::Connection& db, int64_t id, const std::string& account, int64_t matchId, bool won) {
+        sqlite::Statement saved(db, "SELECT COALESCE(NULLIF(account, ''), ?2), totals_json, source, wins, losses FROM Sessions WHERE id = ?1;");
         saved.Bind(1, id);
         saved.Bind(2, account);
         if (!saved.Step()) return true;
         const auto owner = saved.Get<std::string>(0);
         auto totals = Json::parse(saved.Get<std::string>(1), nullptr, false);
         const bool backfill = saved.Get<std::string>(2) == "backfill";
+        if (!totals.is_object()) totals = Json::object();
+        totals["wins"] = saved.Get<int>(3);
+        totals["losses"] = saved.Get<int>(4);
         saved.Reset();
         if (backfill) return RecomputeBackfillSession(db, id, owner);
-        if (!totals.is_object()) totals = Json::object();
-        AddModeResult(totals, mode, won);
-        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = wins + ?3, losses = losses + ?4 WHERE id = ?2;");
+        if (!AddConfirmedMatch(db, id, owner, matchId, totals)) return false;
+        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = COALESCE(wins, 0) + ?3, losses = COALESCE(losses, 0) + ?4 WHERE id = ?2;");
         update.Bind(1, totals.dump());
         update.Bind(2, id);
         update.Bind(3, won ? 1 : 0);
@@ -637,7 +657,7 @@ namespace database::repository {
     }
 
     bool SessionRepository::ResolveRatingMember(sqlite::Connection& db, const std::string& generation,
-                                                const std::string& guid, std::optional<bool> won, bool reconstruct) {
+                                                const std::string& guid, int64_t matchId, std::optional<bool> won, bool reconstruct) {
         if (generation.empty()) return true;
         auto id = ExactSession(db, generation);
         if (!id) {
@@ -653,14 +673,16 @@ namespace database::repository {
             id = db.LastInsertRowId();
         }
         LinkNativeMatches(db, id, generation);
-        sqlite::Statement saved(db, "SELECT account, totals_json, source FROM Sessions WHERE id = ?1;");
+        sqlite::Statement saved(db, "SELECT account, totals_json, source, wins, losses FROM Sessions WHERE id = ?1;");
         saved.Bind(1, id);
         if (!saved.Step()) return false;
         const auto account = saved.Get<std::string>(0);
         auto totals = Json::parse(saved.Get<std::string>(1), nullptr, false);
         const bool backfill = saved.Get<std::string>(2) == "backfill";
-        saved.Reset();
         if (!totals.is_object()) return false;
+        totals["wins"] = saved.Get<int>(3);
+        totals["losses"] = saved.Get<int>(4);
+        saved.Reset();
 
         if (totals.value("ratingLedgerVersion", 0) == 1 && totals.contains("ratingMembers") &&
             totals["ratingMembers"].is_array()) {
@@ -669,6 +691,11 @@ namespace database::repository {
                 return entry.is_array() && entry.size() == 5 && entry[3] == guid;
             });
             if (it != members.end()) {
+                // A live recap can already include a result whose match write was delayed
+                if (won && !backfill && (*it)[4] == false) {
+                    RefreshMixedRating(db, id);
+                    return true;
+                }
                 if (won)
                     (*it)[4] = false;
                 else
@@ -678,14 +705,8 @@ namespace database::repository {
             totals["ratingLedgerVersion"] = 1;
             totals["ratingMembers"] = RatingMembership(NativeMembers(db, id, generation));
         }
-        if (won && !backfill) {
-            sqlite::Statement match(db, "SELECT gamemode FROM Matches WHERE session_id = ?1 AND match_guid = ?2;");
-            match.Bind(1, id);
-            match.Bind(2, guid);
-            if (!match.Step()) return false;
-            AddModeResult(totals, match.Get<std::string>(0), *won);
-        }
-        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = wins + ?3, losses = losses + ?4 WHERE id = ?2;");
+        if (won && !backfill && !AddConfirmedMatch(db, id, account, matchId, totals)) return false;
+        sqlite::Statement update(db, "UPDATE Sessions SET totals_json = ?1, wins = COALESCE(wins, 0) + ?3, losses = COALESCE(losses, 0) + ?4 WHERE id = ?2;");
         update.Bind(1, totals.dump());
         update.Bind(2, id);
         update.Bind(3, won && *won && !backfill ? 1 : 0);
@@ -696,9 +717,7 @@ namespace database::repository {
         return true;
     }
 
-    bool SessionRepository::RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account, bool ordinaryOnly) {
-        if (!db.IsOpen() || sessionId <= 0) return false;
-
+    static int FoldStoredMatches(sqlite::Connection& db, SessionRecap& recap, int64_t matchId) {
         const char* sql = R"(
             SELECT CAST(strftime('%s', m.timestamp) AS INTEGER),
                    m.win, m.our_score, m.gamemode,
@@ -719,22 +738,17 @@ namespace database::repository {
             FROM Matches m
             LEFT JOIN MatchPlayers mp ON mp.match_id = m.id AND mp.primary_id = ?2
             LEFT JOIN MatchPlayerStats mps ON mps.match_id = m.id AND mps.primary_id = ?2
-            LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id
-            WHERE m.session_id = ?1 ORDER BY m.timestamp ASC, m.id ASC;
+            LEFT JOIN MatchLocalStats mls ON mls.match_id = m.id AND COALESCE(mp.is_opponent, 0) = 0
+              AND COALESCE(m.rating_owner, (SELECT primary_id FROM MatchPlayers WHERE match_id = m.id ORDER BY id LIMIT 1), ?2) = ?2
+            WHERE m.session_id = ?1 AND (?3 = 0 OR m.id = ?3) ORDER BY m.timestamp ASC, m.id ASC;
         )";
-        SessionRecap recap;
-        recap.id = sessionId;
-        recap.account = account;
-        recap.mmrOwnerPrimaryId = account;
-        recap.source = "backfill";
-        recap.valid = true;
-
         int rowCount = 0;
 
         try {
             sqlite::Statement stmt(db, sql);
-            stmt.Bind(1, sessionId);
-            stmt.Bind(2, account);
+            stmt.Bind(1, recap.id);
+            stmt.Bind(2, recap.account);
+            stmt.Bind(3, matchId);
 
             while (stmt.Step()) {
                 const int64_t ts = stmt.Get<int64_t>(0);
@@ -797,11 +811,23 @@ namespace database::repository {
                 }
             }
         } catch (const std::exception& e) {
-            std::cerr << "[Database] RecomputeBackfillSession query failed: " << e.what() << "\n";
-            return false;
+            std::cerr << "[Database] Session match query failed: " << e.what() << "\n";
+            return -1;
         }
+        return rowCount;
+    }
 
-        if (rowCount == 0 && !ordinaryOnly) return false;
+    bool SessionRepository::RecomputeBackfillSession(sqlite::Connection& db, int64_t sessionId, const std::string& account, bool ordinaryOnly) {
+        if (!db.IsOpen() || sessionId <= 0) return false;
+        SessionRecap recap;
+        recap.id = sessionId;
+        recap.account = account;
+        recap.mmrOwnerPrimaryId = account;
+        recap.source = "backfill";
+        recap.valid = true;
+
+        const int rowCount = FoldStoredMatches(db, recap, 0);
+        if (rowCount < 0 || (rowCount == 0 && !ordinaryOnly)) return false;
         for (const char* field : {"savesTotal", "shotsTotal", "demosTotal", "assistsTotal", "crossbarsTotal", "ownGoals",
                                   "maxGoalSpeed", "maxBallSpeed", "maxImpactForce", "fastestGoalTime"})
             recap.ordinaryUnknownFields.insert(field);

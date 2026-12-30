@@ -17,14 +17,16 @@ namespace database::repository {
         static int UpgradeUnversionedBackfills(sqlite::Connection& db);
 
         static int64_t SaveSession(sqlite::Connection& db, const SessionRecap& recap,
-                                   std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration);
+                                   std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration,
+                                   bool journaled = false);
         static bool UpdateSession(sqlite::Connection& db, const SessionRecap& recap,
-                                  std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration);
+                                  std::map<std::pair<std::string, uint64_t>, std::pair<int64_t, int64_t>>* sessionIdByGeneration,
+                                  bool journaled = false);
         static void RefreshMixedRating(sqlite::Connection& db, int64_t id);
         static bool ResolveRatingMember(sqlite::Connection& db, const std::string& generation, const std::string& guid,
-                                        std::optional<bool> won, bool reconstruct);
+                                        int64_t matchId, std::optional<bool> won, bool reconstruct);
         // For a match saved before native ratings, which has no rating member to resolve.
-        static bool CountLegacyResult(sqlite::Connection& db, int64_t id, const std::string& account, const std::string& mode, bool won);
+        static bool CountLegacyResult(sqlite::Connection& db, int64_t id, const std::string& account, int64_t matchId, bool won);
 
         static std::vector<SessionRecap> ListSessions(sqlite::Connection& db, const std::string& account, int offset = 0, int limit = 50);
         static SessionRecap GetSession(sqlite::Connection& db, int64_t id);

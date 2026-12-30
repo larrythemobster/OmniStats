@@ -138,6 +138,9 @@ class TelemetryManager {
     bool HasMilestone(Milestone m) const;
     void RecordSetupFriction(Milestone m);
     void RecordStatsApiCheck(StatsApiConfig::Status status);
+    struct MatchAttribution {
+        std::string holder;
+    };
     void RecordMatchTracked();
     void RecordUpdaterEvent(const std::string& event,
                             const std::string& targetVersion,
