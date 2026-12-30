@@ -28,10 +28,8 @@ bool RmlLiveModel::RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int c
             card.css_class += match.pendingTrackerConfirmation ? "match-pending" : match.win ? "match-win"
                                                                                              : "match-loss";
             card.css_class += i % 2 == 0 ? " match-even" : " match-odd";
-            if (!match.pendingTrackerConfirmation) {
-                card.action = "history-open";
-                if (match.matchId > 0) card.match_id = std::to_string(match.matchId);
-            }
+            card.action = "history-open";
+            if (match.matchId > 0) card.match_id = std::to_string(match.matchId);
             card.guid = RmlUiDetail::SanitizeRmlText(match.matchGuid);
             card.playlist = match.ranked ? "R " : "C ";
             if (match.mode.empty())
@@ -40,10 +38,14 @@ bool RmlLiveModel::RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int c
                 card.playlist += RmlUiDetail::SanitizeRmlText(match.mode);
             // The last observed score can precede a confirmed result, including a forfeit.
             const bool scoreMatchesResult = match.win ? match.ourScore > match.theirScore : match.ourScore < match.theirScore;
-            if (!match.pendingTrackerConfirmation && !scoreMatchesResult) {
+            if (match.pendingTrackerConfirmation) {
+                card.score = "Pending";
+                card.last_score = match.hasScore ? "Last score " + std::to_string(match.ourScore) + '-' + std::to_string(match.theirScore)
+                                                 : "No score recorded";
+            } else if (!match.hasScore || !scoreMatchesResult) {
                 card.score = match.win ? "Win" : "Loss";
             } else {
-                if (!match.pendingTrackerConfirmation) card.score = match.win ? "W " : "L ";
+                card.score = match.win ? "W " : "L ";
                 card.score += std::to_string(match.ourScore) + '-' + std::to_string(match.theirScore);
             }
             const auto status = match.mmrStatus == HistoryRatingStatus::Legacy ? HistoryRatingStatus::Legacy : match.mmrEstimated ? HistoryRatingStatus::Estimated

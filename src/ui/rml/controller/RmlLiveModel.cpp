@@ -434,6 +434,7 @@ bool RmlLiveModel::BindHistoryWidgets(Rml::DataModelConstructor& constructor) {
         !card.RegisterMember("guid", &PreviousGameCard::guid) ||
         !card.RegisterMember("playlist", &PreviousGameCard::playlist) ||
         !card.RegisterMember("score", &PreviousGameCard::score) ||
+        !card.RegisterMember("last_score", &PreviousGameCard::last_score) ||
         !card.RegisterMember("rating", &PreviousGameCard::rating) ||
         !card.RegisterMember("time", &PreviousGameCard::time) ||
         !card.RegisterMember("legacy", &PreviousGameCard::legacy) ||

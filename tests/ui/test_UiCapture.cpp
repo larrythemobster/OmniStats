@@ -936,7 +936,11 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         EXPECT_EQ(find(observed)->GetInnerRML(), "1271 (+11)");
         EXPECT_EQ(find(estimated)->GetInnerRML(), "~1281 (+10)");
         EXPECT_EQ(find(unknown)->GetInnerRML(), "–");
-        EXPECT_EQ(find(pending)->GetInnerRML(), "Pending");
+        EXPECT_EQ(find(pending)->GetInnerRML(), "–");
+        const auto* pendingResult = find("[data-match-guid='capture-pending'] .match-score");
+        ASSERT_NE(pendingResult, nullptr);
+        EXPECT_EQ(pendingResult->GetInnerRML(), "Pending");
+        ASSERT_NE(find("[data-match-guid='capture-pending'] .match-review-action"), nullptr);
         if (captureOverlay) {
             auto* legacy = find("[data-match-guid='capture-match-3'] .match-mmr");
             ASSERT_NE(legacy, nullptr);

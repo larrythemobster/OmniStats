@@ -109,7 +109,8 @@ namespace {
         R"(<div class='match-mode'>{{card.playlist}}</div><div class='match-score'>{{card.score}}</div>)"
         R"(<div data-class-match-mmr='card.legacy.size == 0' data-if='card.legacy.size == 0'>{{card.rating}}</div>)"
         R"(<div data-for='legacy : card.legacy' data-attr-class="'match-mmr tooltip-host'">{{card.rating}}<span class='tooltip-bubble'>{{legacy_rating_tooltip}}</span></div>)"
-        R"(<div class='match-time'>{{card.time}}</div></div></div>)"
+        R"(<div class='match-time'>{{card.time}}</div>)"
+        R"(<div class='row match-review-line' data-if="card.last_score != ''"><span class='grow'>{{card.last_score}}</span><span class='match-review-action'>Review</span></div></div></div>)"
         R"(<div class='previous-games-footer'><div>Current session: <span class='win'>W:<span data-roll='session_wins'>{{session_wins}}</span></span> <span class='loss'>L:<span data-roll='session_losses'>{{session_losses}}</span></span></div>)"
         R"(<div class='dim'>Stored locally</div></div>)";
 

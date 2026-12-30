@@ -13,6 +13,8 @@
                         <span class="label">{{loading && rows.size > 0 ? 'Updating matches...' : subtitle}}</span>
                         <span class="label" data-if="has_more">{{rows.size}} shown</span>
                         <span class="label" data-if="rows.size > 0 && has_estimates">~ estimated MMR</span>
+                        <span class="label" data-if="result_filter == 'pending'">Open a match to review it. Pending games don't count as wins or losses.</span>
+                        <span class="label" data-if="result_filter == 'all'">Confirmed results only</span>
                     </div>
                 </div>
                 <div class="row wrap gap-md">
@@ -94,7 +96,7 @@
                 <div id="history-table" class="history-table" data-class-by-day="by_day" data-if="rows.size > 0">
                     <div class="history-row header muted">
                         <div class="history-cell-result">Result</div>
-                        <div class="history-cell-score">Score</div>
+                        <div class="history-cell-score">{{result_filter == 'pending' ? 'Last score' : 'Score'}}</div>
                         <div class="history-cell-mmr tooltip-host">MMR +/-<div class="tooltip-bubble">Change in matchmaking rating</div></div>
                         <div class="history-cell-playlist">Playlist</div>
                         <div class="history-cell-stats tooltip-host">
@@ -148,10 +150,19 @@
             <div id="history-detail-modal" class="history-detail-backdrop" data-if="detail_open">
                 <div class="history-detail-card">
                     <div class="history-detail-header row wrap gap-sm">
-                        <div class="grow">
+                        <div class="grow history-sample" data-if="detail_tab == 'review' && review_preview">
+                            <div class="row wrap gap-md">
+                                <span class="history-sample-title">Sample match review</span>
+                                <span class="history-sample-score mono">3-2 win</span>
+                                <span class="badge">OT 0:16</span>
+                            </div>
+                            <div class="label history-detail-meta">This fictional game is separate from your saved match.</div>
+                        </div>
+                        <div class="grow" data-if="detail_tab != 'review' || !review_preview">
                             <div class="value" data-if="detail_result == ''">Match details</div>
                             <div class="row wrap gap-md" data-if="detail_result != ''">
                                 <span class="history-detail-result" data-class-win="detail_win" data-class-loss="!detail_win && !detail_pending">{{detail_result}}</span>
+                                <span class="label" data-if="detail_pending && detail_has_score">Last score</span>
                                 <span class="history-detail-score" data-class-mono="detail_has_score" data-class-label="!detail_has_score">{{detail_score}}</span>
                                 <span class="badge">{{detail_playlist}}</span>
                                 <span class="mono" data-if="detail_mmr_change != ''" data-class-win="detail_mmr_tone == 1" data-class-loss="detail_mmr_tone == -1" data-class-tooltip-host="detail_legacy_mmr">MMR: {{detail_mmr_change}}<span class="tooltip-bubble" data-if="detail_legacy_mmr">Recorded by older versions</span></span>
@@ -164,7 +175,8 @@
                         </div>
                         <div class="col gap-sm history-detail-actions">
                             <div class="row gap-sm">
-                                <div class="row gap-sm" data-if="detail_position > 0 && total_count > 1">
+                                <button class="ghost" data-if="detail_tab == 'review' && review_preview" data-action="history-detail-tab" data-tab="overview">Return to your match</button>
+                                <div class="row gap-sm" data-if="detail_position > 0 && total_count > 1 && (detail_tab != 'review' || !review_preview)">
                                     <button id="history-previous" class="ghost" data-action="history-open" data-attr-data-match-id="previous_match_id" data-attrif-disabled="previous_match_id == ''">Previous</button>
                                     <span class="label mono">{{detail_position}} / {{total_count}}</span>
                                     <button id="history-next" class="ghost" data-if="next_match_id != '' || !has_more" data-action="history-open" data-attr-data-match-id="next_match_id" data-attrif-disabled="next_match_id == ''">Next</button>
@@ -172,21 +184,11 @@
                                 </div>
                                 <button class="ghost" data-action="history-close-detail">Back to history</button>
                             </div>
-                            <div class="row gap-sm" data-if="detail_result != ''">
+                            <div class="row wrap gap-sm" data-if="detail_result != '' && (detail_tab != 'review' || !review_preview)">
                                 <button class="ghost compact" data-if="detail_ballchasing_url != ''" data-action="open-ballchasing-url" data-attr-data-url="detail_ballchasing_url">Open on ballchasing</button>
                                 <button class="ghost compact tooltip-host" data-action="history-copy">Copy summary<span class="tooltip-bubble align-right">Includes player names and stats</span></button>
                                 <button class="ghost compact tooltip-host" data-if="detail_has_score && !detail_pending" data-action="history-share-card">Share card<span class="tooltip-bubble align-right">Open in your browser and copy the link</span></button>
                                 <button class="ghost compact" data-if="!detail_confirm_delete" data-action="history-delete-match">Delete match</button>
-                            </div>
-                            <div class="row gap-sm history-delete-confirm" data-if="detail_pending && !detail_confirm_delete && chosen_result == ''">
-                                <span class="label">How did this match end?</span>
-                                <button class="compact" data-action="history-choose-result" data-choice="win">I won</button>
-                                <button class="compact" data-action="history-choose-result" data-choice="loss">I lost</button>
-                            </div>
-                            <div class="row gap-sm history-delete-confirm" data-if="detail_pending && !detail_confirm_delete && chosen_result != ''">
-                                <span class="label">Save as a {{chosen_result}}? You can't change it later.</span>
-                                <button class="compact" data-action="history-save-result">Save</button>
-                                <button class="ghost compact" data-action="history-choose-result" data-choice="">Cancel</button>
                             </div>
                             <div class="row gap-sm history-delete-confirm" data-if="detail_result != '' && detail_confirm_delete">
                                 <span class="label">Delete this match for good?</span>
@@ -208,6 +210,21 @@
 
                     <div class="muted view-empty" data-if="detail_result == ''">{{detail_loading ? 'Loading match details...' : 'Match details are unavailable.'}}</div>
                     <div id="history-detail-body" class="history-detail-body" data-if="detail_result != ''">
+                        <div class="history-pending-result" data-if="detail_pending && (detail_tab != 'review' || !review_preview)">
+                            <div class="value history-pending-status" data-if="can_set_result">{{pending_status}}</div>
+                            <div class="value" data-if="!can_set_result">Only the account that recorded this match can set the result.</div>
+                            <div class="label">Pending games don't count as wins or losses. If you're unsure, leave this match pending.</div>
+                            <div class="row wrap gap-sm history-result-choice" data-if="can_set_result && !detail_confirm_delete && chosen_result == ''">
+                                <span class="value">Result for {{pending_account}}</span>
+                                <button data-action="history-choose-result" data-choice="win">I won</button>
+                                <button data-action="history-choose-result" data-choice="loss">I lost</button>
+                            </div>
+                            <div class="row wrap gap-sm history-result-choice" data-if="can_set_result && !detail_confirm_delete && chosen_result != ''">
+                                <span class="value">Save a {{chosen_result}} for {{pending_account}}? You can't change it later.</span>
+                                <button class="ghost" id="history-cancel-result" data-action="history-choose-result" data-choice="">Cancel</button>
+                                <button data-action="history-save-result">Save {{chosen_result}}</button>
+                            </div>
+                        </div>
                         <div class="callout" data-if="has_v1_note && (detail_tab == 'overview' || detail_tab == 'scoreboard')">{{detail_v1_note}}</div>
 
                         <div data-if="review_visible && detail_tab == 'review'">

@@ -20,6 +20,9 @@ namespace Rml {
     class Context;
 }
 
+struct LiveMatchSnapshot;
+struct PendingRankStatusEntry;
+
 struct HistoryFilterOption {
     Rml::String id;
     Rml::String label;
@@ -250,6 +253,10 @@ class HistoryView {
 
     void OpenDetail();
     void SetDeleteConfirm(bool confirm);
+    bool UpdatePendingStatus(const LiveMatchSnapshot& live);
+    bool CanSetResult() const {
+        return m_detailOpen && m_canSetResult && !m_detailConfirmDelete && !(m_reviewPreview && m_detailTab == "review");
+    }
     void ChooseResult(const std::string& result);
     const Rml::String& ChosenResult() const {
         return m_chosenResult;
@@ -340,6 +347,10 @@ class HistoryView {
     Rml::String m_detailResult;
     bool m_detailWin = false;
     bool m_detailPending = false;
+    bool m_canSetResult = false;
+    Rml::String m_pendingAccount;
+    Rml::String m_pendingStatus;
+    std::shared_ptr<const std::vector<PendingRankStatusEntry>> m_pendingChecks;
     Rml::String m_chosenResult;
     Rml::String m_detailScore;
     bool m_detailHasScore = false;

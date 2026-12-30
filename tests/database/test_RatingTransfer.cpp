@@ -173,7 +173,7 @@ TEST(RatingTransfer, MergeKeepsV14HistoryAndArchivesOpenWork) {
             .text;
     };
     EXPECT_EQ(recentRating((*targetRecent)[1]), "1128 (-18)");
-    EXPECT_EQ(recentRating(targetRecent->front()), "Pending");
+    EXPECT_EQ(recentRating(targetRecent->front()), DisplayText::kNoValue);
 
     const auto open = target.LoadOpenRatingWork();
     ASSERT_EQ(open.size(), 1u);

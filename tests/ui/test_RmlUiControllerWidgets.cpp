@@ -142,16 +142,32 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     ASSERT_NE(widget(), nullptr);
     auto* pendingCard = widget()->QuerySelector(".match-pending");
     ASSERT_NE(pendingCard, nullptr);
-    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-mmr")), "Pending");
-    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-score")), "1-1");
+    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-mmr")), "–");
+    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-score")), "Pending");
+    EXPECT_EQ(DirectText(pendingCard->QuerySelector(".match-review-line .grow")), "Last score 1-1");
     EXPECT_EQ(pendingCard->GetAttribute<Rml::String>("data-match-guid", ""), "pending-card");
-    EXPECT_TRUE(pendingCard->GetAttribute<Rml::String>("data-action", "").empty());
+    EXPECT_EQ(pendingCard->GetAttribute<Rml::String>("data-action", ""), "history-open");
     EXPECT_TRUE(pendingCard->GetAttribute<Rml::String>("data-match-id", "").empty());
     EXPECT_EQ(widget()->QuerySelector(".match-loss"), nullptr);
     EXPECT_EQ(widget()->QuerySelector(".match-win"), nullptr);
     EXPECT_EQ(widget()->QuerySelector("[data-match-guid='other-card']"), nullptr);
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
+    auto* review = pendingCard->QuerySelector(".match-review-action");
+    ASSERT_NE(review, nullptr);
+    Click(controller, review);
+    ASSERT_TRUE(IsHistoryVisible(controller));
+    ASSERT_TRUE(HistoryModel(controller).IsDetailOpen());
     db->SaveMatch(match);
+    ASSERT_TRUE(WaitForTestCondition([&] {
+        controller.Update(config, false);
+        return static_cast<bool>(HistoryModel(controller).Detail());
+    }));
+    const auto& detail = *HistoryModel(controller).Detail();
+    EXPECT_EQ(detail.matchGuid, "pending-card");
+    EXPECT_EQ(detail.accountPrimaryId, "Steam|A");
+    EXPECT_TRUE(detail.pending);
+    EXPECT_TRUE(HistoryModel(controller).CanSetResult());
+    Click(controller, HistoryDocument(controller)->QuerySelector("[data-action='history-close']"));
     ASSERT_TRUE(WaitForTestCondition([&] { return recent.Read().state == database::ReadState::Ready; }));
     controller.Update(config, false);
     ASSERT_EQ(Snapshot(controller).recentSavedMatches.size(), 1u);
@@ -195,6 +211,28 @@ TEST_F(RmlUiControllerStateTest, PreviousGamesReplacesTheMatchingPendingCardWith
     context->Update();
     ASSERT_NE(widget(), nullptr);
     EXPECT_EQ(DirectText(widget()->QuerySelector(".muted")), "Loading saved match history...");
+}
+
+TEST_F(RmlUiControllerStateTest, PreviousGamesDoesNotInventScoresForMissingObservations) {
+    WarpDevice warp;
+    if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
+    RmlUiController controller(std::make_shared<UiState>(), nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
+    controller.Update(HistoryWidgetsConfig());
+    RmlRenderSnapshot snap;
+    snap.recentMatchesRevision = 1;
+    snap.recentSavedMatchesLoaded = true;
+    snap.recentSavedMatches = {
+        {.matchId = 7, .mmr = 1200, .win = true, .pendingTrackerConfirmation = true, .mmrDelta = 8, .hasScore = false},
+        {.matchId = 6, .ourScore = 3, .win = true, .hasScore = false},
+    };
+    RefreshPreviousGamesBinding(controller, snap);
+    auto* row = DashboardRoot(controller)->QuerySelector(".match-pending");
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->GetAttribute<Rml::String>("data-match-id", ""), "7");
+    EXPECT_EQ(DirectText(row->QuerySelector(".match-review-line .grow")), "No score recorded");
+    EXPECT_EQ(DirectText(row->QuerySelector(".match-mmr")), "–");
+    EXPECT_EQ(DirectText(DashboardRoot(controller)->QuerySelector(".match-win .match-score")), "Win");
 }
 
 TEST_F(RmlUiControllerStateTest, RecentCardsUseMatchOwnedDeltas) {

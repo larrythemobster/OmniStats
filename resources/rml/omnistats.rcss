@@ -1465,6 +1465,10 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .match-data:hover { background-color: #1f1f1fcc; }
 .match-win .match-score, .match-win .match-mmr { color: #2ecc71; }
 .match-loss .match-score, .match-loss .match-mmr { color: #e74c3c; }
+.match-data.match-pending { position: relative; min-height: 40dp; padding-bottom: 18dp; cursor: pointer; }
+.match-pending .match-score { font-family: "Inter"; font-weight: 700; white-space: nowrap; }
+.match-review-line { position: absolute; left: 6dp; right: 6dp; bottom: 3dp; }
+.match-review-action { text-decoration: underline; font-weight: 700; }
 .previous-games-footer .loss { margin-left: 8dp; }
 .previous-games-footer {
     display: flex;
@@ -2280,8 +2284,8 @@ body.recap-export .recap-foot { display: block; padding: 0 20dp 12dp; margin-top
 button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; text-align: left; line-height: 1.25; }
 .history-row.item:hover, .history-row.item:focus { background-color: #eef1f50d; }
 .history-row.item:focus .history-cell-score { text-decoration: underline; }
-.history-cell-result { width: 44dp; flex-shrink: 0; font-weight: 700; text-align: center; }
-.history-cell-score { width: 60dp; flex-shrink: 0; text-align: center; }
+.history-cell-result { width: 60dp; flex-shrink: 0; font-weight: 700; text-align: center; }
+.history-cell-score { width: 64dp; flex-shrink: 0; text-align: center; }
 .history-cell-mmr { width: 68dp; flex-shrink: 0; text-align: center; font-weight: 700; }
 .history-cell-playlist { width: 68dp; flex-shrink: 0; margin-left: 6dp; font-weight: 600; }
 .history-row.item .history-cell-result, .history-row.item .history-cell-mmr { font-size: 14dp; }
@@ -2326,8 +2330,7 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
     .history-filter-label { width: 44dp; }
     .history-row { min-height: 37dp; padding: 2dp 6dp; }
     .history-row.header { min-height: 28dp; }
-    .history-cell-result { width: 40dp; }
-    .history-cell-score { width: 56dp; }
+    .history-cell-result { width: 56dp; }
     .history-cell-mmr { width: 60dp; }
     .history-cell-playlist { width: 54dp; }
     .history-cell-arena { display: none; }
@@ -2369,8 +2372,13 @@ button.history-row.item { width: 100%; border-width: 1dp 0 0; border-radius: 0; 
 }
 .history-detail-actions { align-items: flex-end; margin-left: auto; }
 .history-delete-confirm { align-items: center; }
-.history-detail-result { font-family: "Russo One"; font-size: 20dp; }
-.history-detail-score { font-size: 20dp; font-weight: 700; }
+.history-pending-result { padding: 0 0 12dp; margin-bottom: 12dp; border-bottom: 1dp #eef1f517; }
+.history-pending-result .label { margin-top: 4dp; line-height: 1.4; }
+.history-result-choice { margin-top: 8dp; }
+.history-result-choice .value { min-width: 0; overflow-wrap: break-word; }
+.history-result-choice button { min-height: 36dp; padding: 6dp 14dp; flex-shrink: 0; }
+.history-detail-result, .history-sample-title { font-family: "Russo One"; font-size: 20dp; }
+.history-detail-score, .history-sample-score { font-size: 20dp; font-weight: 700; }
 .history-detail-score.label { font-size: 14dp; font-weight: 500; }
 .history-detail-meta { margin-top: 4dp; font-size: 12dp; align-items: center; }
 .history-scoreboard-block { display: block; margin-bottom: 12dp; }

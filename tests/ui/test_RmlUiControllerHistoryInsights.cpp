@@ -2,6 +2,8 @@
 #include "../LiveMatchStoreTestAccess.hpp"
 #include "../database/TempDirectory.hpp"
 #include "core/session/SessionCore.hpp"
+#include "core/state/MatchCardUrl.hpp"
+#include <RmlUi/Core/ElementText.h>
 #include <sqlite3.h>
 #include <ctime>
 
@@ -1393,7 +1395,7 @@ TEST_F(RmlUiControllerStateTest, HistoryPendingFilterLetsYouSetTheResult) {
         match.validResult = true;
         match.resultPending = pending;
         match.myPrimaryId = "Steam|pending";
-        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .team = 0, .mmr = 1200};
+        match.roster[match.myPrimaryId] = PlayerData{.primaryId = match.myPrimaryId, .name = "Nova", .team = 0, .mmr = 1200};
         db->SaveMatch(match);
     }
     LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|pending");
@@ -1407,13 +1409,48 @@ TEST_F(RmlUiControllerStateTest, HistoryPendingFilterLetsYouSetTheResult) {
     Click(controller, doc->QuerySelector("[data-result='pending']"));
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading() && history.Rows().size() == 1 && history.Rows().front().pending; }));
     EXPECT_EQ(history.Rows().front().result, "Pending");
+    EXPECT_EQ(history.Rows().front().mmr_delta, "–");
+    EXPECT_TRUE(history.Rows().front().day_record.empty());
     Click(controller, doc->QuerySelector(".history-row.item"));
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return static_cast<bool>(history.Detail()); }));
     controller.Update(Config::Read(), false);
     EXPECT_EQ(doc->QuerySelector(".history-detail-result")->GetInnerRML(), "PENDING");
 
     controller.Render();
+    auto* status = doc->QuerySelector(".history-pending-status");
+    ASSERT_NE(status, nullptr);
+    const auto statusText = [&] {
+        const auto* text = dynamic_cast<Rml::ElementText*>(status->GetFirstChild());
+        return text ? text->GetText() : Rml::String{};
+    };
+    EXPECT_EQ(statusText(), "Can't confirm automatically");
+    const auto publish = [&](std::vector<PendingRankStatusEntry> checks) {
+        LiveMatchStoreTestAccess::Update(*state->liveMatch, [&](MatchState& ms) {
+            ms.pendingRankChecks = std::make_shared<const std::vector<PendingRankStatusEntry>>(std::move(checks));
+        });
+        controller.Update(Config::Read(), false);
+        controller.Render();
+    };
+    publish({{"Steam|pending", "left-early", PendingRankCheck::Checking}});
+    EXPECT_EQ(statusText(), "Checking for an updated rank");
+    publish({{"Steam|pending", "left-early", PendingRankCheck::Waiting}});
+    EXPECT_EQ(statusText(), "Waiting for the next rank update");
+    publish({{"Steam|other", "left-early", PendingRankCheck::Checking},
+             {"Steam|pending", "other-game", PendingRankCheck::Waiting}});
+    EXPECT_EQ(statusText(), "Can't confirm automatically");
+    auto* resultBlock = doc->QuerySelector(".history-pending-result");
+    ASSERT_NE(resultBlock, nullptr);
+    EXPECT_NE(resultBlock->GetInnerRML().find("Result for Nova"), std::string::npos);
+    EXPECT_EQ(resultBlock->QuerySelector("[data-action='history-delete-match']"), nullptr);
     ASSERT_TRUE(doc->QuerySelector("[data-choice='loss']")->IsVisible(true));
+    Click(controller, doc->QuerySelector("[data-choice='win']"));
+    controller.Render();
+    EXPECT_EQ(doc->QuerySelector("[data-action='history-save-result']")->GetInnerRML(), "Save win");
+    Click(controller, doc->GetElementById("history-cancel-result"));
+    controller.Render();
+    EXPECT_TRUE(history.ChosenResult().empty());
+    EXPECT_TRUE(history.Detail()->pending);
+    EXPECT_FALSE(doc->QuerySelector("[data-action='history-save-result']")->IsVisible(true));
     Click(controller, doc->QuerySelector("[data-choice='loss']"));
     controller.Update(Config::Read(), false);
     controller.Render();
@@ -1421,6 +1458,8 @@ TEST_F(RmlUiControllerStateTest, HistoryPendingFilterLetsYouSetTheResult) {
     auto* save = doc->QuerySelector("[data-action='history-save-result']");
     ASSERT_NE(save, nullptr);
     EXPECT_TRUE(save->IsVisible(true));
+    EXPECT_EQ(save->GetInnerRML(), "Save loss");
+    EXPECT_NE(resultBlock->GetInnerRML().find("Save a loss for Nova?"), std::string::npos);
     Click(controller, save);
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return ToastMessage(controller) == "Saved as a loss."; }));
     EXPECT_FALSE(history.IsDetailOpen());
@@ -1428,6 +1467,44 @@ TEST_F(RmlUiControllerStateTest, HistoryPendingFilterLetsYouSetTheResult) {
     Click(controller, doc->QuerySelector("[data-result='loss']"));
     ASSERT_TRUE(WaitForHistoryResponse(controller, [&] { return !history.IsLoading() && history.Rows().size() == 1; }));
     EXPECT_EQ(history.Rows().front().result, "Loss");
+}
+
+TEST(HistoryView, PendingConfirmationRequiresTheRecorderAndClearsWhenContextChanges) {
+    HistoryView view;
+    view.SetAccount("Steam|A");
+    view.OpenDetail();
+    MatchDetail detail{.found = true, .matchId = 1, .matchGuid = "first", .accountPrimaryId = "Steam|B", .pending = true, .canSetResult = true};
+    const auto load = [&] { view.SetDetail(std::make_shared<MatchDetail>(detail)); };
+    load();
+    view.ChooseResult("win");
+    EXPECT_TRUE(view.ChosenResult().empty());
+
+    detail.accountPrimaryId = "Steam|A";
+    detail.canSetResult = false;
+    load();
+    view.ChooseResult("loss");
+    EXPECT_TRUE(view.ChosenResult().empty());
+
+    detail.canSetResult = true;
+    load();
+    view.ChooseResult("win");
+    load();
+    EXPECT_EQ(view.ChosenResult(), "win");
+    detail.matchId = 2;
+    detail.matchGuid = "second";
+    load();
+    EXPECT_TRUE(view.ChosenResult().empty());
+    view.ChooseResult("loss");
+    detail.pending = false;
+    load();
+    EXPECT_FALSE(view.CanSetResult());
+    EXPECT_TRUE(view.ChosenResult().empty());
+    detail.pending = true;
+    load();
+    view.ChooseResult("loss");
+    view.SetAccount("Steam|B");
+    EXPECT_FALSE(view.CanSetResult());
+    EXPECT_TRUE(view.ChosenResult().empty());
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
@@ -1482,6 +1559,43 @@ TEST_F(RmlUiControllerStateTest, HistoryShowsRetryToastOncePerFailedRead) {
             return rejectDetail ? static_cast<bool>(history.Detail()) : !history.IsLoading() && !history.Rows().empty();
         }));
     }
+}
+
+TEST_F(RmlUiControllerStateTest, HistoryReviewPreviewSeparatesTheSampleFromTheSelectedGame) {
+    WarpDevice warp;
+    if (!warp.Create(1280, 900)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    controller.Update(Config::Read(), false);
+    controller.OpenHistory();
+    auto& view = HistoryModel(controller);
+    view.SetReviewMode(ProInsightsView::Mode::Preview, 1);
+    view.OpenDetail();
+    MatchDetail match{.found = true, .matchId = 1, .ourScore = 3, .theirScore = 4, .overtimeSeconds = 14.0f};
+    view.SetDetail(std::make_shared<MatchDetail>(match));
+    view.SetDetailTab("review");
+    controller.Render();
+    auto* doc = HistoryDocument(controller);
+    auto* sample = doc->QuerySelector(".history-sample");
+    ASSERT_NE(sample, nullptr);
+    ASSERT_TRUE(sample->IsVisible(true));
+    EXPECT_NE(sample->GetInnerRML().find("3-2 win"), std::string::npos);
+    EXPECT_NE(sample->GetInnerRML().find("OT 0:16"), std::string::npos);
+    EXPECT_NE(doc->QuerySelector(".history-event-list")->GetInnerRML().find("OT 0:16"), std::string::npos);
+    for (const auto* selector : {".history-detail-result", ".history-detail-score", "[data-action='history-delete-match']",
+                                 "[data-action='history-copy']", "[data-action='history-share-card']"}) {
+        auto* element = doc->QuerySelector(selector);
+        ASSERT_NE(element, nullptr);
+        EXPECT_FALSE(element->IsVisible(true)) << selector;
+    }
+    Click(controller, doc->QuerySelector(".history-detail-actions [data-tab='overview']"));
+    controller.Render();
+    EXPECT_FALSE(sample->IsVisible(true));
+    EXPECT_TRUE(doc->QuerySelector(".history-detail-result")->IsVisible(true));
+    EXPECT_EQ(doc->QuerySelector(".history-detail-result")->GetInnerRML(), "LOSS");
+    EXPECT_EQ(doc->QuerySelector(".history-detail-score")->GetInnerRML(), "3 - 4");
+    EXPECT_TRUE(doc->QuerySelector("[data-action='history-delete-match']")->IsVisible(true));
 }
 
 TEST_F(RmlUiControllerStateTest, HistoryReviewOffersConnectionSettingsOnlyForMissingLiveAnalytics) {

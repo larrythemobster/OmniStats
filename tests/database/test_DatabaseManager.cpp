@@ -1048,8 +1048,113 @@ TEST_F(DatabaseManagerTest, AsyncSavePublishesOrderedStreakForObservedParticipan
                stats.value->currentWins == 1 && stats.value->longestLosses == 3;
     }));
     const auto stats = model.Read().value;
-    EXPECT_EQ(stats->currentWins, 0);
-    EXPECT_EQ(stats->longestLosses, 1);
+    EXPECT_EQ(stats->currentLosses, 0);
+    EXPECT_EQ(stats->longestWins, 1);
+}
+
+TEST_F(DatabaseManagerTest, OpponentSeesOwnResultScoreboardAndFilters) {
+    using History = database::repository::HistoryRepository;
+    database::sqlite::Connection db(dbManager->GetRawDb(), false);
+    db.Execute(R"(
+        INSERT INTO Matches(id, timestamp, win, match_guid, gamemode, playlist_id, our_score, their_score)
+        VALUES (1, datetime(1700000000,'unixepoch'), 1, 'other-side', '2v2', 11, 3, 1);
+        INSERT INTO MatchPlayers(match_id, primary_id, name, team, mmr, is_opponent) VALUES
+            (1, 'Steam|recording', 'Recorder', 1, 1100, 0),
+            (1, 'Steam|other', 'Other', 1, 1300, 0),
+            (1, 'Steam|selected', 'Selected', 0, 900, 1),
+            (1, 'Steam|mate', 'Mate', 0, 1100, 1);
+        INSERT INTO MatchPlayerStats(match_id, primary_id, goals, score) VALUES (1, 'Steam|selected', 1, 700);
+        INSERT INTO MatchLocalStats(match_id, boost_collected, duration_seconds) VALUES (1, 250, 320);
+    )");
+    const std::string account = "Steam|selected";
+    const auto expectLoss = [](const auto& match) {
+        EXPECT_FALSE(match.win);
+        EXPECT_EQ(match.ourScore, 1);
+        EXPECT_EQ(match.theirScore, 3);
+    };
+    const auto stats = History::LoadAccountStats(db, account);
+    EXPECT_EQ(stats.currentLosses, 1);
+    EXPECT_EQ(stats.longestWins, 0);
+    EXPECT_EQ(stats.gamemodes.at("2v2").losses, 1);
+    EXPECT_EQ(stats.gamemodes.at("2v2").wins, 0);
+    const auto recent = History::GetRecentMatchHistory(db, account, 10);
+    ASSERT_EQ(recent.size(), 1u);
+    expectLoss(recent.front());
+    const auto series = History::GetPlayerStatSeries(db, account);
+    ASSERT_EQ(series.size(), 1u);
+    expectLoss(series.front());
+    EXPECT_EQ(series.front().goals, 1);
+    EXPECT_FALSE(series.front().hasLocalStats);
+    EXPECT_EQ(series.front().boostCollected, 0);
+    EXPECT_EQ(series.front().durationSeconds, 320);
+    const auto analytics = History::GetAnalyticsMatches(db, account);
+    ASSERT_EQ(analytics.size(), 1u);
+    expectLoss(analytics.front());
+    EXPECT_FALSE(analytics.front().localStats);
+    EXPECT_EQ(analytics.front().durationSeconds, 320);
+    const auto analysis = History::GetAnalysisHistory(db, account, {});
+    ASSERT_EQ(analysis.size(), 1u);
+    expectLoss(analysis.front());
+
+    std::vector<MatchOutcome> outcomes;
+    History::GetMatchOutcomes(db, account, outcomes);
+    ASSERT_EQ(outcomes.size(), 1u);
+    EXPECT_FALSE(outcomes.front().win);
+    std::vector<MatchMmrContext> context;
+    History::GetMatchMmrContext(db, account, context);
+    ASSERT_EQ(context.size(), 1u);
+    EXPECT_FALSE(context.front().win);
+    EXPECT_EQ(context.front().teamAvg, 1000);
+    EXPECT_EQ(context.front().oppAvg, 1200);
+
+    MatchQuery query;
+    query.account = account;
+    query.win = false;
+    query.withPlayer = "Mate";
+    query.againstPlayer = "Steam|recording";
+    int total = 0;
+    std::vector<MatchRow> rows;
+    History::QueryMatches(db, query, rows, total);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(total, 1);
+    expectLoss(rows.front());
+    EXPECT_FALSE(rows.front().mvp);
+    EXPECT_EQ(rows.front().teammates, std::vector<std::string>{"Mate"});
+    query.offset = 1;
+    History::QueryMatches(db, query, rows, total);
+    EXPECT_TRUE(rows.empty());
+    EXPECT_EQ(total, 1);
+    query.offset = 0;
+    query.win = true;
+    History::QueryMatches(db, query, rows, total);
+    EXPECT_EQ(total, 0);
+
+    MatchDetail detail;
+    ASSERT_TRUE(History::GetMatchDetail(db, 1, detail, account));
+    expectLoss(detail);
+    EXPECT_FALSE(detail.hasLocalStats);
+    ASSERT_EQ(detail.ourTeam.size(), 2u);
+    EXPECT_TRUE(detail.ourTeam.front().isMe);
+    EXPECT_FALSE(detail.ourTeam.front().isOpponent);
+    ASSERT_EQ(detail.theirTeam.size(), 2u);
+    EXPECT_EQ(detail.theirTeam.front().primaryId, "Steam|recording");
+    EXPECT_TRUE(detail.theirTeam.front().isOpponent);
+    ASSERT_TRUE(History::GetMatchDetail(db, 1, detail, "Steam|recording"));
+    EXPECT_TRUE(detail.win);
+    EXPECT_EQ(detail.ourScore, 3);
+    EXPECT_TRUE(detail.hasLocalStats);
+
+    db.Execute("UPDATE Matches SET result_pending = 1, win = NULL WHERE id = 1;");
+    ASSERT_TRUE(History::GetMatchDetail(db, 1, detail, "Steam|recording"));
+    EXPECT_TRUE(detail.canSetResult);
+    ASSERT_TRUE(History::GetMatchDetail(db, 1, detail, "Steam|other"));
+    EXPECT_FALSE(detail.canSetResult);
+    History::QueryMatches(db, {.account = "Steam|other", .pending = true}, rows, total);
+    EXPECT_EQ(total, 0);
+    const auto pending = History::GetRecentMatchHistory(db, account, 1);
+    ASSERT_EQ(pending.size(), 1u);
+    EXPECT_TRUE(pending.front().pendingTrackerConfirmation);
+    EXPECT_TRUE(pending.front().hasScore);
 }
 
 TEST_F(DatabaseManagerTest, EarlyLossPersistsOnceBeforeFollowingWin) {

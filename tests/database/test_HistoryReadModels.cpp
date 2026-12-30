@@ -922,7 +922,8 @@ TEST_F(HistoryReadModels, StuckLegacyMatchSharesTheChangeToTheNextRealRatingByRe
     ASSERT_EQ(recent->size(), 5u);
     const auto& stuck = (*recent)[2];
     EXPECT_EQ(stuck.matchId, 3);
-    EXPECT_FALSE(stuck.pendingTrackerConfirmation);
+    EXPECT_TRUE(stuck.pendingTrackerConfirmation);
+    EXPECT_FALSE(stuck.hasScore);
     EXPECT_FALSE(stuck.win);
     EXPECT_EQ(stuck.mmr, 1165);
     EXPECT_EQ(stuck.mmrStatus, HistoryRatingStatus::Estimated);
@@ -1012,7 +1013,8 @@ TEST_F(HistoryReadModels, StuckLegacyMatchWithNoLaterRatingKeepsItsOwnPointWitho
     ASSERT_TRUE(WaitForTestCondition([&] { return db.RecentMatchesModel().Read().state == ReadState::Ready; }));
     const auto stuck = db.RecentHistory(recentKey).value->front();
     EXPECT_EQ(stuck.matchId, 3);
-    EXPECT_FALSE(stuck.pendingTrackerConfirmation);
+    EXPECT_TRUE(stuck.pendingTrackerConfirmation);
+    EXPECT_FALSE(stuck.hasScore);
     EXPECT_EQ(stuck.mmr, 1190);
     EXPECT_EQ(stuck.mmrStatus, HistoryRatingStatus::Estimated);
     EXPECT_FALSE(stuck.mmrDelta);

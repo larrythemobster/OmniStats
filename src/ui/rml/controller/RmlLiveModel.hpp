@@ -363,7 +363,7 @@ class RmlLiveModel {
 
     struct PreviousGameCard {
         Rml::String css_class, action, match_id, guid;
-        Rml::String playlist, score, rating, time;
+        Rml::String playlist, score, rating, time, last_score;
         LegacyRatingCell legacy;
         bool operator==(const PreviousGameCard&) const = default;
     };

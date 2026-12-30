@@ -21,7 +21,7 @@ namespace RmlUiDetail {
     inline RatingCell FormatRatingCell(RatingCellStyle style, std::optional<int> rating, HistoryRatingStatus status,
                                        std::optional<int> delta = {}, HistoryRatingStatus deltaStatus = HistoryRatingStatus::Unknown,
                                        bool pending = false) {
-        if (pending) return {"Pending"};
+        if (pending) return {DisplayText::kNoValue};
 
         const bool postEstimated = rating && status == HistoryRatingStatus::Estimated;
         const bool standaloneDelta = style == RatingCellStyle::History && !rating;

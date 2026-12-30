@@ -542,13 +542,15 @@ namespace database::repository {
             summary.matchId = stmt.Get<int64_t>(10);
             summary.mode = DescribeMatchPlaylist(stmt, 3, 4, 8, summary.ranked);
             summary.matchGuid = stmt.Get<std::string>(7);
+            summary.hasScore = !stmt.IsNull(0) && !stmt.IsNull(1);
             summary.ourScore = stmt.Get<int>(0);
             summary.theirScore = stmt.Get<int>(1);
             const bool storedPending = stmt.Get<bool>(24);
-            summary.pendingTrackerConfirmation = storedPending && !stmt.IsNull(12);
+            summary.pendingTrackerConfirmation = storedPending;
             summary.account = primaryId;
             summary.nativeRating = MatchRatingAttributions::ReadJoined(stmt, 12);
-            if (!summary.pendingTrackerConfirmation) {
+            // An old save can have an estimated rating without a confirmed result.
+            if (!storedPending || stmt.IsNull(12)) {
                 MatchRow rating;
                 SetMatchRating(rating, stmt, 6, 11, 12);
                 summary.win = stmt.Get<int>(2) != 0;
@@ -1308,8 +1310,7 @@ namespace database::repository {
         }
         sql += " FROM MatchPlayers me JOIN Matches m ON m.id = me.match_id ";
         if (sortByDelta) sql += kRatingJoin;
-        // Results are stored from the recording account's side, so only that side may be asked to settle one.
-        const std::string pendingSql = query.pending ? " AND COALESCE(m.result_pending, 0) = 1 AND COALESCE(me.is_opponent, 0) = 0"
+        const std::string pendingSql = query.pending ? std::string(" AND m.result_pending = 1 AND ") + kRecorder
                                                      : " AND COALESCE(m.result_pending, 0) = 0";
         sql += " WHERE me.primary_id = ?1" + pendingSql + whereSql +
                "), " + LegacyRatings("?1");

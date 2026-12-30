@@ -98,6 +98,7 @@ void RmlUiController::OpenHistoryDetail(int64_t matchId, const std::string& matc
     else
         m_historyDetailKey.match = matchGuid;
     m_history.model.OpenDetail();
+    if (auto* body = m_history.Document()->GetElementById("history-detail-body")) body->SetScrollTop(0.f);
     if (m_dbManager)
         ObserveHistoryDetail(true);
     else
@@ -112,15 +113,23 @@ void RmlUiController::ObserveHistoryDetail(bool refreshView) {
     m_historyDetailKey.account = view.Account();
     const auto snapshot = m_dbManager->MatchDetailModel().Use(m_historyDetailKey);
     const bool changed = std::exchange(m_lastHistoryDetailRevision, snapshot.revision) != snapshot.revision;
-    if (!changed && !refreshView) return;
-    if (snapshot.value) {
-        if (view.Detail() != snapshot.value) view.SetDetail(snapshot.value);
-    } else {
-        view.SetDetail({}, true);
+    if (changed || refreshView) {
+        if (snapshot.value) {
+            if (view.Detail() != snapshot.value) view.SetDetail(snapshot.value);
+        } else {
+            view.SetDetail({}, true);
+        }
+        if (changed && snapshot.state == database::ReadState::Failed)
+            ShowToast("Couldn't load match details. Retrying.", Toast::Error);
+        m_renderDirty = true;
     }
-    if (changed && snapshot.state == database::ReadState::Failed)
-        ShowToast("Couldn't load match details. Retrying.", Toast::Error);
-    m_renderDirty = true;
+    if (m_config.onboarding_checklist_pending && m_history.IsVisible() && !m_onboarding.IsVisible() && view.DetailTab() != "review" &&
+        view.Detail() && !view.Detail()->pending && view.Detail()->matchId > 0 && view.Detail()->matchId == m_dbManager->FirstRecordedMatchId()) {
+        Config::Update([](ConfigData& c) { c.onboarding_checklist_pending = false; });
+        m_config.onboarding_checklist_pending = false;
+        m_onboarding.model.ShowFirstMatchSaved(false);
+    }
+    m_renderDirty |= view.UpdatePendingStatus(*m_snap.live);
 }
 
 bool RmlUiController::RefreshHistorySeasonOptions(bool force) {
@@ -296,7 +305,7 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         if (detail && std::ranges::any_of(m_snap.live->sessionMatchGuids, [&](const auto& guid) { return _stricmp(guid.c_str(), detail->matchGuid.c_str()) == 0; }))
             ShowToast("This match is part of your current session. You can delete it once the session ends.", Toast::Info);
         else if (detail && detail->pending && detail->ratingTracked)
-            ShowToast("Set this match as a win or loss before you delete it.", Toast::Info);
+            ShowToast("You can't delete this match until it has a result. Leave it pending if you're unsure.", Toast::Info);
         else
             m_history.model.SetDeleteConfirm(true);
         m_renderDirty = true;
@@ -309,7 +318,8 @@ bool RmlUiController::HandleHistoryAction(const std::string& action, Rml::Elemen
         m_history.model.ChooseResult(Attribute(target, "data-choice"));
         m_renderDirty = true;
     } else if (action == "history-save-result") {
-        SaveMatchResult();
+        if (m_history.model.CanSetResult() && m_history.model.Account() == EffectivePrimaryId())
+            SaveMatchResult();
     } else if (action == "history-share-card") {
         const auto& detailOpt = m_history.model.Detail();
         if (detailOpt) {

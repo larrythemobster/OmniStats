@@ -16,6 +16,7 @@
 #include "core/game/MatchStory.hpp"
 #include "core/game/PlaylistMetadata.hpp"
 #include "core/config/Config.hpp"
+#include "core/state/LiveMatchSnapshot.hpp"
 #include "ui/Formatting.hpp"
 #include "ui/rml/controller/RatingCellFormat.hpp"
 #include "ui/rml/controller/RmlUiController.hpp"
@@ -502,6 +503,9 @@ bool HistoryView::Create(Rml::Context* context) {
     constructor.Bind("detail_result", &m_detailResult);
     constructor.Bind("detail_win", &m_detailWin);
     constructor.Bind("detail_pending", &m_detailPending);
+    constructor.Bind("can_set_result", &m_canSetResult);
+    constructor.Bind("pending_account", &m_pendingAccount);
+    constructor.Bind("pending_status", &m_pendingStatus);
     constructor.Bind("chosen_result", &m_chosenResult);
     constructor.Bind("detail_score", &m_detailScore);
     constructor.Bind("detail_has_score", &m_detailHasScore);
@@ -667,6 +671,11 @@ void HistoryView::Reset() {
     m_detailOpen = false;
     m_detailLoading = false;
     m_detailTab = "overview";
+    m_canSetResult = false;
+    m_pendingAccount.clear();
+    m_pendingStatus.clear();
+    m_pendingChecks.reset();
+    m_chosenResult.clear();
     SetReviewMode(ProInsightsView::Mode::Hidden, 0);
     m_detailOurTeam.clear();
     m_hasV1Note = false;
@@ -891,18 +900,38 @@ void HistoryView::OpenDetail() {
     SetDetail({}, true);
 }
 
+bool HistoryView::UpdatePendingStatus(const LiveMatchSnapshot& live) {
+    if (!m_canSetResult || (!m_pendingStatus.empty() && m_pendingChecks == live.pendingRankChecks)) return false;
+    m_pendingChecks = live.pendingRankChecks;
+    const auto check = live.PendingRankStatus(m_account, m_detailSource->matchGuid);
+    const char* status = check == PendingRankCheck::Checking  ? "Checking for an updated rank"
+                         : check == PendingRankCheck::Waiting ? "Waiting for the next rank update"
+                                                              : "Can't confirm automatically";
+    if (m_pendingStatus == status) return false;
+    m_pendingStatus = status;
+    Dirty("pending_status");
+    return true;
+}
+
 void HistoryView::ChooseResult(const std::string& result) {
-    m_chosenResult = result == "win" || result == "loss" ? result : std::string{};
+    m_chosenResult = CanSetResult() && (result == "win" || result == "loss") ? result : std::string{};
     Dirty("chosen_result");
 }
 
 void HistoryView::SetDeleteConfirm(bool confirm) {
     m_detailConfirmDelete = confirm;
+    if (confirm) ChooseResult({});
     Dirty("detail_confirm_delete");
 }
 
 void HistoryView::SetDetail(std::shared_ptr<const MatchDetail> detail, bool loading) {
     m_detailLoading = loading;
+    if (!detail || !detail->found || !detail->pending || !detail->canSetResult || detail->accountPrimaryId != m_account ||
+        !m_detailSource || detail->matchId != m_detailSource->matchId || detail->matchGuid != m_detailSource->matchGuid) {
+        if (!m_chosenResult.empty()) ChooseResult({});
+        m_pendingStatus.clear();
+        m_pendingChecks.reset();
+    }
     m_detailSource = detail && detail->found ? std::move(detail) : nullptr;
     UpdateDetailNavigation();
     ResetReview();
@@ -914,6 +943,9 @@ void HistoryView::CloseDetail(Rml::ElementDocument* document) {
     m_detailOpen = false;
     m_detailLoading = false;
     m_detailSource.reset();
+    m_pendingStatus.clear();
+    m_pendingChecks.reset();
+    ChooseResult({});
     UpdateDetailNavigation();
     ResetReview();
     m_detailEvents.clear();
@@ -929,6 +961,10 @@ void HistoryView::SetDetailTab(const std::string& tab) {
     } else {
         m_detailTab = "overview";
     }
+    if (m_reviewPreview && m_detailTab == "review") {
+        ChooseResult({});
+        SetDeleteConfirm(false);
+    }
     Dirty("detail_tab");
 }
 
@@ -941,7 +977,7 @@ bool HistoryView::SetReviewMode(ProInsightsView::Mode mode, int64_t checkedAtUni
     m_reviewCheckedAt = checkedAtUnix;
     Dirty("review_visible");
     Dirty("review_preview");
-    if (!visible && m_detailTab == "review") SetDetailTab("overview");
+    if (m_detailTab == "review") SetDetailTab(visible ? "review" : "overview");
     ResetReview();
     return true;
 }
@@ -1057,13 +1093,13 @@ void HistoryView::SetPage(std::span<const MatchRow> rows, int totalCount) {
         if (src.overtime || (src.scoreline && src.scoreline->overtime)) {
             row.badges.push_back({"OT", "badge badge-ot"});
         }
-        if (src.scoreline && src.scoreline->comeback) {
+        if (!src.pending && src.scoreline && src.scoreline->comeback) {
             row.badges.push_back({"Comeback", "badge badge-comeback"});
         }
-        if (src.scoreline && src.scoreline->blownLead) {
+        if (!src.pending && src.scoreline && src.scoreline->blownLead) {
             row.badges.push_back({"Blown lead", "badge badge-blown"});
         }
-        if (src.win && src.scoreline && src.scoreline->lateWinner) {
+        if (row.win && src.scoreline && src.scoreline->lateWinner) {
             row.badges.push_back({"Late win", "badge badge-late"});
         }
         if (src.endedEarly) {
@@ -1140,7 +1176,7 @@ void HistoryView::UpdatePageBindings() {
         m_emptyMessage = m_playlistFilter != "All" || m_resultFilter != "all" || m_dateFilter != "all" ||
                                  !m_withPlayer.empty() || !m_againstPlayer.empty() || !m_arenaFilter.empty() || !m_nameSearch.empty()
                              ? "No matches fit these filters."
-                             : "No matches saved for this account yet.";
+                             : "No confirmed results yet. Check Pending for games without a result.";
     }
 
     for (const char* name : {"rows", "by_day", "loading", "has_more", "has_highlights", "has_estimates",
@@ -1196,6 +1232,8 @@ void HistoryView::RebuildDetail() {
     m_fieldDots.clear();
     m_fieldGoals.clear();
 
+    m_canSetResult = false;
+    m_pendingAccount.clear();
     if (!m_detailSource) {
         m_detailResult.clear();
         m_detailWin = false;
@@ -1218,6 +1256,18 @@ void HistoryView::RebuildDetail() {
                                                        : "LOSS";
         m_detailWin = d.win && !d.pending;
         m_detailPending = d.pending;
+        m_canSetResult = d.pending && d.canSetResult && d.matchId > 0 && !m_account.empty() && d.accountPrimaryId == m_account;
+        if (m_canSetResult) {
+            const auto self = std::ranges::find(d.ourTeam, m_account, &MatchDetailPlayer::primaryId);
+            if (self != d.ourTeam.end() && !self->name.empty() && self->name != m_account)
+                m_pendingAccount = TrackedAccounts::NormalizeLabel(self->name, TrackedAccounts::kMaxDisplayNameLength);
+            if (m_pendingAccount.empty()) {
+                const auto identity = TrackedAccounts::FromPrimaryId(m_account);
+                m_pendingAccount = identity ? std::string(TrackedAccounts::PlatformLabel(identity->platform)) + " " +
+                                                  TrackedAccounts::MaskedAccountId(identity->accountId)
+                                            : "this account";
+            }
+        }
         m_detailHasScore = d.hasScore;
         m_detailScore = d.hasScore ? std::to_string(d.ourScore) + " - " + std::to_string(d.theirScore) : "No score";
         m_detailPlaylist = (d.ranked ? "Ranked " : "") + (d.playlist.empty() ? std::string("Match") : d.playlist);
@@ -1791,7 +1841,8 @@ void HistoryView::RebuildDetail() {
     }
 
     for (const char* name : {
-             "boost_map_has_data", "boost_map_pads", "boost_map_taken", "boost_map_top_pad",
+             "boost_map_has_data", "boost_map_pads", "boost_map_taken", "boost_map_evidence", "boost_map_top_pad",
+             "can_set_result", "pending_account",
              "detail_open", "detail_loading", "detail_tab", "detail_result", "detail_win", "detail_pending", "detail_score", "detail_has_score",
              "detail_playlist", "detail_arena", "detail_time", "detail_mmr_change", "detail_mmr_tone", "detail_legacy_mmr",
              "detail_duration", "detail_v1_note", "detail_our_team", "detail_their_team",
