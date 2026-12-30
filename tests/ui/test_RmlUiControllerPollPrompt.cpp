@@ -2,6 +2,7 @@
 
 #include "../LiveMatchStoreTestAccess.hpp"
 #include "network/api/PollService.hpp"
+#include "ui/rml/views/PollView.hpp"
 
 #include <chrono>
 #include <ctime>
@@ -22,7 +23,7 @@ namespace {
     nlohmann::json PollJson(const std::string& id, const std::string& kind, const std::string& results = "after_vote") {
         nlohmann::json poll{{"id", id},
                             {"question", "What should we build next for Pro?"},
-                            {"description", "Pick the one you'd use most. Results show after you vote."},
+                            {"description", "Pick the one you'd use most."},
                             {"kind", kind},
                             {"max_choices", 1},
                             {"options", {{{"id", "review"}, {"label", "Match review with timestamps"}}, {{"id", "weekly"}, {"label", "Weekly progress report"}}, {{"id", "heatmaps"}, {"label", "Position heatmaps"}}, {{"id", "obs"}, {"label", "OBS widgets"}}}},
@@ -106,6 +107,38 @@ namespace {
         },
                        true);
     }
+}
+
+TEST(PollViewTest, RestrictsBreakdownsToEligibleVoters) {
+    PollPrompt prompt;
+    prompt.poll.allowComment = true;
+    prompt.poll.endsAt = kNow + 3600;
+    prompt.poll.results = Poll::Results::Hidden;
+    const auto asking = PollView::Render(prompt, kNow);
+    EXPECT_NE(asking.find("comment for staff only"), std::string::npos);
+    EXPECT_NE(asking.find("Only staff"), std::string::npos);
+    EXPECT_EQ(asking.find("Discord"), std::string::npos);
+
+    prompt.stage = PollPrompt::Stage::Done;
+    prompt.outcome.emplace();
+    prompt.outcome->status = PollVoteOutcome::Status::Voted;
+    auto& results = prompt.outcome->results.emplace();
+    results.total = 10;
+    results.enough = true;
+    results.options.push_back({"review", 10, 100});
+    EXPECT_EQ(PollView::Render(prompt, kNow).find("100%"), std::string::npos);
+    prompt.poll.results = Poll::Results::AfterClose;
+    const auto delayed = PollView::Render(prompt, kNow);
+    EXPECT_EQ(delayed.find("100%"), std::string::npos);
+    EXPECT_NE(delayed.find("10 responses"), std::string::npos);
+    EXPECT_NE(delayed.find("may share"), std::string::npos);
+
+    prompt.poll.results = Poll::Results::AfterVote;
+    EXPECT_NE(PollView::Render(prompt, kNow).find("100%"), std::string::npos);
+    results.total = 9;
+    const auto belowThreshold = PollView::Render(prompt, kNow);
+    EXPECT_EQ(belowThreshold.find("100%"), std::string::npos);
+    EXPECT_NE(belowThreshold.find("won't refresh"), std::string::npos);
 }
 
 TEST_F(RmlUiControllerStateTest, PollPromptAnimatesOnlyWhenItOpensClosesOrShowsResults) {

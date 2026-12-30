@@ -86,18 +86,26 @@ namespace PollView {
             return std::to_string(static_cast<int>(std::lround(value))) + "%";
         }
 
+        const char* ResultPolicy(Poll::Results mode) {
+            if (mode == Poll::Results::Hidden) return "<div class='poll-note'>Only staff can see the results.</div>";
+            if (mode == Poll::Results::AfterClose)
+                return "<div class='poll-note'>No in-app results. With at least 10 responses, staff may share totals on Discord after the poll closes.</div>";
+            return "<div class='poll-note'>With at least 10 responses, voters see totals when they vote. Staff may share those totals on Discord after the poll closes.</div>";
+        }
+
         std::string Results(const PollPrompt& prompt, int64_t now) {
             const auto& poll = prompt.poll;
             const auto& outcome = *prompt.outcome;
             std::string html;
             const auto& results = *outcome.results;
             const std::string closes = Lower(ClosesIn(poll.endsAt, now));
-            const std::string votes = std::to_string(results.total) + (results.total == 1 ? " vote" : " votes");
-            html += "<div class='poll-desc'>" + Escape(votes + " \xC2\xB7 " + closes) + "</div>";
-            if (!results.enough) {
-                html += "<div class='poll-note'>Results appear after 10 votes.</div>";
+            const std::string responses = std::to_string(results.total) + (results.total == 1 ? " dashboard response" : " dashboard responses");
+            html += "<div class='poll-desc'>" + Escape(responses + " \xC2\xB7 " + closes) + "</div>";
+            if (!results.enough || results.total < 10) {
+                html += "<div class='poll-note'>A breakdown needs at least 10 responses. This view won't refresh.</div>";
                 return html;
             }
+            if (poll.kind == Poll::Kind::Multi) html += "<div class='poll-desc'>Each response could include multiple choices.</div>";
             for (const auto& option : results.options) {
                 std::string label = option.id;
                 for (const auto& o : poll.options)
@@ -114,7 +122,8 @@ namespace PollView {
             if (results.average) {
                 char average[16];
                 std::snprintf(average, sizeof average, "%.1f", *results.average);
-                html += "<div class='poll-note'>Average " + std::string(average) + " out of 5.</div>";
+                html += "<div class='poll-note'>Average " + std::string(average) + " out of 5. 1 = " + Escape(poll.scaleMinLabel) +
+                        ", 5 = " + Escape(poll.scaleMaxLabel) + ".</div>";
             }
             return html;
         }
@@ -125,10 +134,12 @@ namespace PollView {
             switch (outcome.status) {
             case PollVoteOutcome::Status::Voted:
                 html += Head("Thanks for voting", true) + Question(prompt.poll);
-                if (outcome.results)
+                if (prompt.poll.results != Poll::Results::AfterVote)
+                    html += ResultPolicy(prompt.poll.results);
+                else if (outcome.results)
                     html += Results(prompt, now);
-                else if (prompt.poll.results == Poll::Results::AfterClose)
-                    html += "<div class='poll-note'>Results are posted when the poll closes.</div>";
+                else
+                    html += "<div class='poll-note'>Your vote counted. Results aren't available right now.</div>";
                 break;
             case PollVoteOutcome::Status::AlreadyVoted:
                 html += Head("Poll", false) + Question(prompt.poll) + "<div class='poll-note'>You already voted in this poll.</div>";
@@ -150,12 +161,12 @@ namespace PollView {
 
         html += Head(ClosesIn(poll.endsAt, now), false) + Question(poll) + Options(prompt);
         if (poll.allowComment) {
-            html += "<div class='poll-comment-label'>Anything else? (optional)</div><textarea class='poll-comment' data-setting='poll_comment' maxlength='" +
+            html += "<div class='poll-comment-label'>Optional comment for staff only</div><textarea class='poll-comment' data-setting='poll_comment' maxlength='" +
                     std::to_string(PollService::kMaxCommentChars) + "' rows='2' cols='40'>" + Escape(prompt.answer.comment) + "</textarea>";
         }
-        if (prompt.stage == PollPrompt::Stage::Failed) html += "<div class='poll-error'>Couldn't send your vote. Check your connection and try again.</div>";
-
         const bool sending = prompt.stage == PollPrompt::Stage::Sending;
+        html += sending ? "<div class='poll-note'>Sending your vote. This can take a few seconds.</div>" : ResultPolicy(poll.results);
+        if (prompt.stage == PollPrompt::Stage::Failed) html += "<div class='poll-error'>Couldn't send your vote. Check your connection and try again.</div>";
         const bool ready = AnswerReady(poll, prompt.answer);
         const char* label = sending ? "Sending..." : prompt.stage == PollPrompt::Stage::Failed ? "Try again"
                                                                                                : "Vote";
