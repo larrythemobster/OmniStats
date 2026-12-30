@@ -22,8 +22,7 @@ function Assert-Rejected([scriptblock]$Action, [string]$Reason) {
     throw "Expected rejection: $Reason"
 }
 
-function Test-Response([string]$File, [string]$Fault) {
-    $name = [IO.Path]::GetFileName($File)
+function Test-Response([string]$File, [string]$Fault, [string]$Name = [IO.Path]::GetFileName($File)) {
     $request = [Text.Encoding]::ASCII.GetBytes("GET /${name}?t=123 HTTP/1.1`r`nHost: 127.0.0.1`r`n`r`n")
     $stream = [IO.MemoryStream]::new()
     try {
@@ -61,21 +60,23 @@ try {
     }
     Push-Location $client
     try {
-        & wix build -ext WixToolset.UI.wixext -d "Version=$version" -d "SourceDir=$work" `
+        & wix build -arch x64 -ext WixToolset.UI.wixext -d "Version=$version" -d "SourceDir=$work" `
             -d "ResourceDir=$client\resources" -pdbtype none -out $msi 'tools\installer\wix\installer.wxs'
         if ($LASTEXITCODE) { throw "WiX failed: $LASTEXITCODE" }
     } finally { Pop-Location }
     $info = Get-InstallerInfo $msi
     if (!$info.TransactionalRemoval) { throw 'A failed upgrade can uninstall the working version outside rollback.' }
     if (!$info.BlocksDowngrade) { throw 'The package no longer rejects downgrades.' }
-    Write-Host 'Passed: guest isolation, MSI rollback sequence and downgrade prevention.'
+    if (!$info.Windows10X64) { throw "Missing Windows 10 launch condition or wrong MSI platform: $($info.Template)." }
+    if (!$info.UninstallCleanup) { throw 'Updater cleanup must run under the user account on committed uninstall only.' }
+    Write-Host 'Passed: guest isolation, x64 platform, rollback, uninstall cleanup and downgrade prevention.'
     if (!$Distributed) { return }
     $Distributed = (Resolve-Path -LiteralPath $Distributed).Path
     $release = & $runner -Distributed $Distributed
     Test-Response "$Distributed\meta\release-manifest.json" ''
     Test-Response "$Distributed\meta\release-manifest.json.sig" ''
     foreach ($fault in 'upgrade', 'unavailable', 'interrupt', 'truncated', 'corrupt') {
-        Test-Response "$Distributed\bin\OmniStats.msi" $fault
+        Test-Response "$Distributed\bin\OmniStats.msi" $fault $release.MsiPath
     }
     Write-Host 'Passed: exact HTTP payloads, HTTP 503, interrupted, truncated and corrupt responses.'
     Assert-Rejected { & $runner -Distributed $Distributed -Candidate $Distributed } 'strictly increasing versions'

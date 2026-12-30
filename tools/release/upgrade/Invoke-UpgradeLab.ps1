@@ -7,8 +7,9 @@ Checks existing deploy_dist artifacts against the project's release key and cert
 Uses only the verify command of the local windows-release OmniStatsReleaseSigner.exe. A project
 certificate pin does not establish public publisher trust. No signing keys or certificate installs
 are needed. Only -RunInSandbox starts a disposable Windows Sandbox. Supply one, two or three
-complete releases in order. One release exercises failure recovery and uninstall rollback,
-not a version upgrade. The first hop uses --install-update, the second uses --prepare-update.
+complete releases in order. Only the first can be a legacy Intel package. The first hop uses
+--install-update, the second uses --prepare-update. The final release must pass uninstall
+rollback, actual uninstall and reinstall with local data intact.
 Close the Sandbox window after the result. Only the fresh results folder is writable by the guest.
 #>
 [CmdletBinding()]
@@ -43,12 +44,17 @@ try {
                 throw 'Supply strictly increasing versions with distinct MSI product codes.'
             }
             if (!$release.TransactionalRemoval) { throw "MSI $($release.Version) removes the old client outside rollback." }
+            if (!$release.Windows10X64) { throw "MSI $($release.Version) must target x64 and require Windows 10 or later." }
+            if (!$release.UninstallCleanup) { throw "MSI $($release.Version) must clean up only on committed uninstall." }
         }
         $plan += $release
         Remove-Item -LiteralPath "$dir\bin\OmniStats.exe", "$dir\bin\OmniStatsUpdater.exe" -Force
     }
     $plan
     if (!$RunInSandbox) { return }
+    if (!$plan[-1].Windows10X64 -or !$plan[-1].UninstallCleanup) {
+        throw 'For a legacy distributed package, supply a Windows 10 x64 candidate with uninstall cleanup.'
+    }
     $feature = Get-CimInstance Win32_OptionalFeature -Filter "Name='Containers-DisposableClientVM'"
     if (!$feature -or $feature.InstallState -ne 1) { throw 'Windows Sandbox is not enabled.' }
     foreach ($scope in 'HKEY_CURRENT_USER', 'HKEY_LOCAL_MACHINE') {

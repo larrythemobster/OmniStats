@@ -6,6 +6,9 @@ function Get-InstallerInfo([string]$Path) {
     $db = $installer.OpenDatabase($Path, 0) # msiOpenDatabaseModeReadOnly
     $fields = @{}
     try {
+        $summary = $db.SummaryInformation(0)
+        try { $template = $summary.Property(7) }
+        finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary) }
         foreach ($query in 'SELECT Property, Value FROM Property',
                            'SELECT Action, Sequence FROM InstallExecuteSequence',
                            'SELECT FileName, Version FROM File',
@@ -22,6 +25,27 @@ function Get-InstallerInfo([string]$Path) {
                 [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
             }
         }
+        $cleanupOnCommit = $false
+        $view = $db.OpenView('SELECT `Type`, `Target` FROM `CustomAction` WHERE `Action` = ''CleanUpOmniStats''')
+        try {
+            [void]$view.Execute()
+            $action = $view.Fetch()
+            # In-script, commit, and impersonating the user who installed the package.
+            $cleanupOnCommit = $action -and ($action.IntegerData(1) -band 0xE00) -eq 0x600 -and $action.StringData(2) -ceq '--cleanup-uninstall'
+        } finally {
+            [void]$view.Close()
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+        }
+        $view = $db.OpenView('SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action` = ''CleanUpOmniStats''')
+        try {
+            [void]$view.Execute()
+            $sequence = $view.Fetch()
+            $cleanupOnCommit = $cleanupOnCommit -and $sequence -and
+                $sequence.StringData(1) -ceq 'Installed AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE'
+        } finally {
+            [void]$view.Close()
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+        }
         $view = $db.OpenView('SELECT VersionMin, Attributes, ActionProperty FROM Upgrade')
         try {
             [void]$view.Execute()
@@ -37,6 +61,10 @@ function Get-InstallerInfo([string]$Path) {
         [pscustomobject]@{
             ProductName = $fields.ProductName
             ProductCode = $fields.ProductCode
+            Template = $template
+            Windows10X64 = $template -cmatch '^x64;' -and
+                $fields.ContainsKey('Installed OR (VersionNT64 AND MsiAMD64 AND OMNISTATS_WINDOWS_BUILD >= 10240)')
+            UninstallCleanup = $cleanupOnCommit
             UpgradeCode = $fields.UpgradeCode
             Version = $fields.ProductVersion
             AppVersion = $fields['OmniStats.exe']
@@ -74,15 +102,15 @@ function Assert-SignedFile([string]$Path, [string[]]$Pins) {
     return 'Project pin matched. Windows does not trust the certificate root.'
 }
 
-function Get-VerifiedRelease([string]$Directory) {
+function Get-VerifiedRelease([string]$Directory, [ValidateNotNullOrEmpty()][string]$Verifier = "$PSScriptRoot\..\..\..\out\windows-release\Release\OmniStatsReleaseSigner.exe") {
     $client = (Resolve-Path "$PSScriptRoot\..\..\..").Path
     $config = Get-Content -LiteralPath "$client\src\network\http\SigningConfig.hpp" -Raw
-    $verifier = "$client\out\windows-release\Release\OmniStatsReleaseSigner.exe"
+    $Verifier = (Resolve-Path -LiteralPath $Verifier).Path
     $manifest = "$Directory\meta\release-manifest.json"
     $valid = $false
     foreach ($key in Get-Pins $config 'RELEASE_PUBLIC_KEY_HEX') {
         $arguments = "verify `"$manifest`" `"$manifest.sig`" $key"
-        $start = [Diagnostics.ProcessStartInfo]::new($verifier, $arguments)
+        $start = [Diagnostics.ProcessStartInfo]::new($Verifier, $arguments)
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $process = [Diagnostics.Process]::Start($start)
@@ -93,8 +121,9 @@ function Get-VerifiedRelease([string]$Directory) {
     }
     if (!$valid) { throw 'Invalid release manifest signature.' }
     $release = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-    if ($release.version -cnotmatch '^\d+\.\d+\.\d+$' -or $release.msi_url -cne 'OmniStats.msi') {
-        throw 'Expected a three-part version and a local OmniStats.msi URL.'
+    if ($release.version -cnotmatch '^\d+\.\d+\.\d+$' -or
+        $release.msi_url -cnotin 'OmniStats.msi', "releases/v$($release.version)/OmniStats.msi") {
+        throw 'Expected a three-part version and a local OmniStats.msi URL for that version.'
     }
     $msi = "$Directory\bin\OmniStats.msi"
     if ((Get-FileHash -LiteralPath $msi).Hash -ne $release.msi_sha256) { throw 'MSI does not match signed manifest.' }
@@ -117,6 +146,10 @@ function Get-VerifiedRelease([string]$Directory) {
     [pscustomobject]@{
         Version = $release.version
         ProductCode = $package.ProductCode
+        MsiPath = $release.msi_url
+        Template = $package.Template
+        Windows10X64 = $package.Windows10X64
+        UninstallCleanup = $package.UninstallCleanup
         TransactionalRemoval = $package.TransactionalRemoval
         Manifest = 'Verified with a project release key. MSI SHA-256 matches.'
         MsiSignature = $msiStatus

@@ -10,7 +10,13 @@ function Log([string]$Text) {
     Add-Content -LiteralPath 'C:\Results\steps.txt' -Value "$(Get-Date -Format o) $Text"
 }
 
-function Assert-Installed($Release) {
+function Assert-RetainedFiles {
+    foreach ($path in $retained) {
+        if ((Get-Content -LiteralPath $path -Raw) -cne $marker) { throw "Local data changed: $path" }
+    }
+}
+
+function Assert-Installed($Release, [string]$ExpectedStartup = $startup) {
     foreach ($item in $plan) {
         $registered = [Upgrade.LabMsi]::MsiQueryProductState($item.ProductCode) -eq 5
         if ($registered -ne ($item.ProductCode -eq $Release.ProductCode)) { throw "Unexpected registration for $($item.Version)." }
@@ -18,7 +24,10 @@ function Assert-Installed($Release) {
     foreach ($name in 'OmniStats.exe', 'OmniStatsUpdater.exe') {
         if ((Get-FileHash -LiteralPath "$install\$name").Hash -ne $Release.Images.$name) { throw "Wrong installed $name." }
     }
-    if ((Get-Content -LiteralPath $canary -Raw) -cne $marker) { throw 'Local data changed.' }
+    Assert-RetainedFiles
+    if ([string][Microsoft.Win32.Registry]::GetValue($runKey, 'OmniStats', '') -cne $ExpectedStartup) {
+        throw 'Installation changed the Windows startup preference.'
+    }
 }
 
 function Test-Rollback($Current, [string]$Msi, $Target) {
@@ -42,6 +51,50 @@ function Test-Rollback($Current, [string]$Msi, $Target) {
     if ($rc) { throw "MSI rollback failed: $rc" }
     Assert-Installed $Current
     Log "Rollback restored $($Current.Version)"
+}
+
+function Test-UninstallAndReinstall($Release, [string]$Msi) {
+    $options = 'REBOOT=ReallySuppress OMNISTATS_AUTOSTART=0'
+    $disposable = @("$install\updates\OmniStatsUpdateWorker.exe", $download, "$data\updates\libcurl-impersonate.tar.gz",
+                    "$data\omnistats_msi_update.log", "$data\omnistats_updater_log.txt", "$data\updater_events.jsonl",
+                    "$data\updater_events.jsonl.sending")
+    foreach ($worker in Get-Process -Name OmniStatsUpdateWorker -ErrorAction SilentlyContinue) {
+        if (!$worker.WaitForExit(5000)) { throw 'Update worker did not exit.' }
+    }
+    foreach ($path in $disposable) { [IO.File]::WriteAllText($path, $marker) }
+    $saved = @{}
+    foreach ($name in 'omnistats.db', 'config.json') {
+        if (Test-Path -LiteralPath "$data\$name") { $saved[$name] = (Get-FileHash -LiteralPath "$data\$name").Hash }
+    }
+    Test-Rollback $Release $Msi $null
+    foreach ($path in $disposable) {
+        if ((Get-Content -LiteralPath $path -Raw) -cne $marker) { throw "Rollback lost $path." }
+    }
+
+    $rc = [Upgrade.LabMsi]::MsiInstallProduct($Msi, "$options REMOVE=ALL")
+    if ($rc -or [Upgrade.LabMsi]::MsiQueryProductState($Release.ProductCode) -eq 5) { throw "Uninstall failed: $rc" }
+    foreach ($path in $disposable + @($app, $updater, "$data\libcurl-impersonate.dll", "$data\zlib.dll")) {
+        if (Test-Path -LiteralPath $path) { throw "Uninstall left $path." }
+    }
+    if ($null -ne [Microsoft.Win32.Registry]::GetValue($runKey, 'OmniStats', $null)) { throw 'Uninstall left the startup command.' }
+    Assert-RetainedFiles
+    Log 'Committed uninstall removed the binaries, updater files and Windows startup entry.'
+
+    $rc = [Upgrade.LabMsi]::MsiInstallProduct($Msi, $options)
+    if ($rc) { throw "Reinstall failed: $rc" }
+    Assert-Installed $Release ''
+    foreach ($name in $saved.Keys) {
+        if ((Get-FileHash -LiteralPath "$data\$name").Hash -ne $saved[$name]) { throw "Reinstall changed $name." }
+    }
+    Log 'Reinstall kept local data without re-enabling startup.'
+
+    $foreign = '"C:\Other\OmniStats.exe"'
+    [Microsoft.Win32.Registry]::SetValue($runKey, 'OmniStats', $foreign)
+    $rc = [Upgrade.LabMsi]::MsiInstallProduct($Msi, "$options REMOVE=ALL")
+    if ($rc -or [Microsoft.Win32.Registry]::GetValue($runKey, 'OmniStats', '') -cne $foreign) {
+        throw 'Uninstall removed an unrelated startup command.'
+    }
+    Assert-RetainedFiles
 }
 
 function Send-Response([string]$Path, [string]$File, [string]$Fault) {
@@ -91,7 +144,7 @@ function Invoke-Scenario([string]$Case, [int]$Index, [int]$ParentId = $PID) {
         Send-Response 'release-manifest.json' "$dir\meta\release-manifest.json" ''
         $fault = if ($Case -eq 'badSignature') { 'corrupt' } else { '' }
         Send-Response 'release-manifest.json.sig' "$dir\meta\release-manifest.json.sig" $fault
-        if (!$check) { Send-Response 'OmniStats.msi' "$work\$Index.msi" $Case }
+        if (!$check) { Send-Response $plan[$Index].MsiPath "$work\$Index.msi" $Case }
         if (!$process.WaitForExit(20000)) { throw "Updater timed out on $Case." }
         $exitCode = $process.ExitCode
         if ($Case -eq 'check') {
@@ -124,7 +177,9 @@ try {
     $app = "$install\OmniStats.exe"
     $updater = "$install\OmniStatsUpdater.exe"
     $download = "$data\updates\OmniStats.msi"
-    $canary = "$data\history-preservation.txt"
+    $runKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
+    $startup = "`"$app`""
+    $retained = @("$data\history-preservation.txt", "$data\backups\player.dat", "$install\updates\other.exe", "$data\updates\other.msi")
     $marker = [guid]::NewGuid().ToString()
     if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $data)) { throw 'Expected a fresh sandbox.' }
     [void][IO.Directory]::CreateDirectory($work)
@@ -145,7 +200,12 @@ try {
     Log "Installing $($plan[0].Version)"
     $rc = [Upgrade.LabMsi]::MsiInstallProduct("$work\0.msi", 'REBOOT=ReallySuppress OMNISTATS_AUTOSTART=0')
     if ($rc) { throw "Initial installation failed: $rc" }
-    [IO.File]::WriteAllText($canary, $marker)
+    if ($null -ne [Microsoft.Win32.Registry]::GetValue($runKey, 'OmniStats', $null)) { throw 'Fresh install enabled startup.' }
+    [Microsoft.Win32.Registry]::SetValue($runKey, 'OmniStats', $startup)
+    foreach ($path in $retained) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        [IO.File]::WriteAllText($path, $marker)
+    }
     Assert-Installed $plan[0]
     $current = $plan[0]
     $first = if ($plan.Count -eq 1) { 0 } else { 1 }
@@ -176,6 +236,7 @@ try {
             $running = Get-Process -Name OmniStats -ErrorAction SilentlyContinue | Where-Object Path -eq $app
         } until ($running -and [Upgrade.LabMsi]::MsiQueryProductState($plan[$i].ProductCode) -eq 5)
         Assert-Installed $plan[$i]
+        if (!(Test-Path -LiteralPath $download)) { throw 'Upgrade deleted its installer while the worker was active.' }
         Copy-Item -LiteralPath "$data\omnistats_msi_update.log" -Destination "C:\Results\upgrade-$i.log"
         $running.Kill()
         if (!$running.WaitForExit(5000)) { throw 'Client did not exit.' }
@@ -184,6 +245,7 @@ try {
         Log "Upgrade and downgrade refusal passed for $($plan[$i].Version)"
         $current = $plan[$i]
     }
+    Test-UninstallAndReinstall $current "$work\$($plan.Count - 1).msi"
     Log 'Completed'
 } catch {
     $errorText = "$_ $($_.ScriptStackTrace)"

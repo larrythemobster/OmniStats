@@ -100,6 +100,7 @@ id_ed25519.*
 !tools/release/upgrade/Invoke-UpgradeLab.ps1
 !tools/release/upgrade/Invoke-UpgradeGuest.ps1
 !tests/integration/Test-UpgradeLab.ps1
+!tests/integration/Test-ReleaseChecks.ps1
 deploy.local.ps1
 config.local.json
 secrets.*

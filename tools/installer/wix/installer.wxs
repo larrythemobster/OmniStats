@@ -1,11 +1,22 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <?if $(sys.BUILDARCH) != x64 ?>
+    <?error OmniStats requires wix build -arch x64 ?>
+  <?endif?>
   <Package Name="OmniStats"
            Version="$(var.Version)"
            Manufacturer="OmniStats Project"
            UpgradeCode="bf1ea8b0-8c2f-48eb-bf8c-1e24bc30cdff"
            Scope="perUser">
 
+    <SummaryInformation Description="OmniStats for 64-bit Windows 10 and later" />
+    <!-- VersionNT64 can report 603 on Windows 10 and 11. -->
+    <Property Id="OMNISTATS_WINDOWS_BUILD">
+      <RegistrySearch Id="WindowsBuildNumber" Root="HKLM" Bitness="always64"
+                      Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentBuildNumber" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR (VersionNT64 AND MsiAMD64 AND OMNISTATS_WINDOWS_BUILD &gt;= 10240)"
+            Message="OmniStats requires 64-bit Windows 10 or later on an x64 PC." />
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of OmniStats is already installed." />
     <MediaTemplate EmbedCab="yes" />
@@ -15,13 +26,15 @@
     <Property Id="ARPHELPLINK" Value="https://omnistats.org/setup" />
     <Property Id="ARPURLINFOABOUT" Value="https://omnistats.org" />
     <Property Id="OMNISTATS_AUTOSTART" Value="0" />
+    <Property Id="ARPCOMMENTS" Value="Uninstall keeps history, backups, settings and account tokens in %APPDATA%\omnistats. To delete history first, open Settings &gt; Data &amp; privacy." />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Uninstall keeps history, backups, settings and account tokens in %APPDATA%\omnistats. To remove history before uninstalling, open Settings &gt; Data &amp; privacy &gt; Delete history on this PC." />
 
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="tools/installer/wix/license.rtf" />
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="OmniStats">
-        <Component Id="ApplicationFiles" Guid="A7A9073A-EE86-4F2F-B955-C178D0B7583D">
+        <Component Id="ApplicationFiles" Guid="BA82FDFD-4DC2-4AF1-89DB-AA5C80069E6D">
           <File Id="OmniStatsExe" Source="$(var.SourceDir)\OmniStats.exe" KeyPath="yes" />
           <File Id="OmniStatsUpdaterExe" Source="$(var.SourceDir)\OmniStatsUpdater.exe" />
           <Shortcut Id="StartMenuShortcut"
@@ -38,11 +51,11 @@
                     Icon="LogoIcon" />
           <RegistryValue Root="HKCU" Key="Software\OmniStats" Name="installed" Type="integer" Value="1" />
         </Component>
-        <Component Id="ThirdPartyNotices" Guid="5E8D7E2B-3C7A-4F35-9B61-8D2B6A4C1F07">
+        <Component Id="ThirdPartyNotices" Guid="25D645FF-34F1-4268-BF46-220B5FB05A9C">
           <File Id="ThirdPartyNoticesTxt" Source="$(var.SourceDir)\THIRD_PARTY_NOTICES.txt" KeyPath="yes" />
           <RegistryValue Root="HKCU" Key="Software\OmniStats" Name="notices_installed" Type="integer" Value="1" />
         </Component>
-        <Component Id="DiscordSocialSdk" Guid="6438C7C9-58BA-4D41-9145-26608507C113">
+        <Component Id="DiscordSocialSdk" Guid="0E53F10D-744F-4CE6-A130-9DBC2135EF20">
           <File Id="DiscordSocialSdkDll" Source="$(var.SourceDir)\discord_partner_sdk.dll" KeyPath="yes" />
         </Component>
       </Directory>
@@ -50,17 +63,25 @@
 
     <StandardDirectory Id="AppDataFolder">
       <Directory Id="AppDataOmniStatsFolder" Name="omnistats">
-        <Component Id="CurlDll" Guid="C9A9073A-EE86-4F2F-B955-C178D0B7583F">
+        <Component Id="CurlDll" Guid="4D2C6A14-69AF-4608-B6C7-17DD06CD067A">
           <File Id="CurlImpersonateDll" Source="$(var.SourceDir)\libcurl-impersonate.dll" KeyPath="yes" />
           <RegistryValue Root="HKCU" Key="Software\OmniStats" Name="curl_installed" Type="integer" Value="1" />
         </Component>
-        <Component Id="ZlibDll" Guid="D0A9073A-EE86-4F2F-B955-C178D0B75840">
+        <Component Id="ZlibDll" Guid="3657E522-D26C-44C1-AF14-FD1ADA092CD3">
           <File Id="ZlibDllFile" Source="$(var.SourceDir)\zlib.dll" KeyPath="yes" />
           <RegistryValue Root="HKCU" Key="Software\OmniStats" Name="zlib_installed" Type="integer" Value="1" />
         </Component>
       </Directory>
     </StandardDirectory>
 
+    <!-- The installed updater is gone by the time uninstall commits. -->
+    <Binary Id="UninstallHelper" SourceFile="$(var.SourceDir)\OmniStatsUpdater.exe" />
+    <CustomAction Id="CleanUpOmniStats"
+                  BinaryRef="UninstallHelper"
+                  ExeCommand="--cleanup-uninstall"
+                  Execute="commit"
+                  Return="ignore"
+                  Impersonate="yes" />
 
     <CustomAction Id="LaunchOmniStatsAfterUpdate"
                   FileRef="OmniStatsExe"
@@ -70,6 +91,9 @@
                   Impersonate="yes" />
 
     <InstallExecuteSequence>
+      <Custom Action="CleanUpOmniStats"
+              Before="InstallFinalize"
+              Condition="Installed AND REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="LaunchOmniStatsAfterUpdate"
               After="InstallFinalize"
               Condition="OMNISTATS_AUTOSTART = 1 AND NOT REMOVE~=&quot;ALL&quot;" />
