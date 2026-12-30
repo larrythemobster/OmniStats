@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
+#include "core/config/StatsApiConfig.hpp"
 #include "utils/SupportBundle.hpp"
 #include "utils/ZipWriter.hpp"
 
 #include <sqlite3.h>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -26,7 +28,7 @@ namespace {
         std::filesystem::path testDir;
     };
 
-    TEST_F(SupportBundleTest, ConfigRedactionRemovesEverySecretKeyAndKeepsNonSecretKeys) {
+    TEST_F(SupportBundleTest, ConfigExportsOnlySupportedDiagnosticValues) {
         nlohmann::json input = {
             {"port", 49123},
             {"host", "127.0.0.1"},
@@ -45,65 +47,112 @@ namespace {
             {"account_signed_in_name", "MyRLPlayerName"},
             {"client_uuid", "01234567-89ab-cdef-0123-456789abcdef"},
             {"last_primary_id", "steam:76561198000000000"},
-            {"known_primary_ids", {"steam:76561198000000000", "epic:e123456789"}}};
+            {"known_primary_ids", {"steam:76561198000000000", "epic:e123456789"}},
+            {"optin_install_id", "summary-device-72"},
+            {"poll_install_id", "poll-device-29"},
+            {"seen_poll_ids", "survey-a,survey-b"},
+            {"unrecognized_setting", true},
+            {"future_preferences", {{"contact", "test@example.invalid"}}}};
 
-        const nlohmann::json redacted = SupportBundle::RedactConfig(input);
-
-        EXPECT_FALSE(redacted.contains("ballchasing_token"));
-        EXPECT_FALSE(redacted.contains("streaming_token"));
-        EXPECT_FALSE(redacted.contains("custom_api_key"));
-        EXPECT_FALSE(redacted.contains("pro_api_key"));
-        EXPECT_FALSE(redacted.contains("account_device_key"));
-        EXPECT_FALSE(redacted.contains("account_device_public_id"));
-        EXPECT_FALSE(redacted.contains("account_refresh_token"));
-        EXPECT_FALSE(redacted.contains("account_access_token"));
-        EXPECT_FALSE(redacted.contains("account_signed_in_name"));
-        EXPECT_FALSE(redacted.contains("client_uuid"));
-        EXPECT_FALSE(redacted.contains("last_primary_id"));
-        EXPECT_FALSE(redacted.contains("known_primary_ids"));
-
-        EXPECT_TRUE(redacted.contains("port"));
-        EXPECT_EQ(redacted["port"], 49123);
-        EXPECT_TRUE(redacted.contains("host"));
-        EXPECT_EQ(redacted["host"], "127.0.0.1");
-        EXPECT_TRUE(redacted.contains("debug_logging"));
-        EXPECT_EQ(redacted["debug_logging"], false);
-        EXPECT_TRUE(redacted.contains("require_rl_focus"));
-        EXPECT_EQ(redacted["require_rl_focus"], true);
-        EXPECT_TRUE(redacted.contains("position"));
-        EXPECT_EQ(redacted["position"], "top-right");
-        EXPECT_TRUE(redacted.contains("themeAccent"));
+        const nlohmann::json expected = {
+            {"port", 49123}, {"host", "127.0.0.1"}, {"debug_logging", false}, {"require_rl_focus", true}};
+        EXPECT_EQ(SupportBundle::RedactConfig(input), expected);
     }
 
-    TEST_F(SupportBundleTest, LogRedactionScrubsPlantedTokenClientUuidAndBearerHeader) {
-        const std::string plantedToken = "plant_token_sec_999";
-        const std::string plantedUuid = "44556677-8899-aabb-ccdd-eeff00112233";
+    TEST_F(SupportBundleTest, ConfigRejectsMalformedDataAndUnexpectedTypesEvenForKnownKeys) {
+        EXPECT_EQ(SupportBundle::RedactConfigString(R"({"port": 49123, "name":)"), "{}");
+        EXPECT_EQ(SupportBundle::RedactConfigString(R"(["Private Person", "example-key"])"), "{}");
+        EXPECT_EQ(SupportBundle::RedactConfigString(R"("private")"), "{}");
+        EXPECT_EQ(SupportBundle::RedactConfigString(R"({
+            "debug_logging": {"access": "test"},
+            "require_rl_focus": ["TestPlayer"],
+            "streaming_enabled": "test-token",
+            "port": 76561198000000000,
+            "streaming_port": 49123.5,
+            "host": "private-host.example.invalid"
+        })"),
+                  "{}");
+    }
 
+    TEST_F(SupportBundleTest, LogRetainsEventsWithoutCredentialsOrLegacyClientIds) {
         const std::string rawLog =
             "[10:00:00] [Network] Connecting with Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig\n"
             "[10:00:01] [Network] Request headers include X-API-Key: super_secret_omnistats_key_123\n"
-            "[10:00:02] [Telemetry] Initialized client_uuid: " +
-            plantedUuid + "\n"
-                          "[10:00:03] [Uploader] Ballchasing token: " +
-            plantedToken + " verified successfully.\n";
-
-        const std::vector<std::string> secrets = {plantedToken, plantedUuid};
-        const std::string scrubbed = SupportBundle::RedactLog(rawLog, secrets);
-
-        EXPECT_NE(scrubbed.find("Bearer [redacted]"), std::string::npos);
-        EXPECT_NE(scrubbed.find("X-API-Key: [redacted]"), std::string::npos);
-        EXPECT_NE(scrubbed.find("client_uuid: [redacted]"), std::string::npos);
-        EXPECT_NE(scrubbed.find("[redacted] verified successfully"), std::string::npos);
-
-        EXPECT_EQ(scrubbed.find("eyJhbGciOiJIUzI1NiJ9"), std::string::npos);
-        EXPECT_EQ(scrubbed.find("super_secret_omnistats_key_123"), std::string::npos);
-        EXPECT_EQ(scrubbed.find(plantedUuid), std::string::npos);
-        EXPECT_EQ(scrubbed.find(plantedToken), std::string::npos);
+            "[10:00:02] [Telemetry] Initialized client_uuid: 44556677-8899-aabb-ccdd-eeff00112233\n"
+            "[10:00:03] [Uploader] Ballchasing token: plant_token_sec_999 verified successfully.\n"
+            "[10:00:04] [StatsClient] Connection error: Authorization: Basic dGVzdA==\n"
+            "[Config] Failed to decrypt account_device_key=fictional-device-key\n"
+            "[StatsClient] Connected to Rocket League!\n";
+        EXPECT_EQ(SupportBundle::RedactLog(rawLog),
+                  "[StatsClient] Connection error\n[Config] Failed to decrypt\n"
+                  "[StatsClient] Connected to Rocket League!\nOther lines omitted: 4\n");
     }
 
     TEST_F(SupportBundleTest, RemovesUnknownScorersFromRotatedVerboseLogs) {
         const auto log = SupportBundle::RedactLog("[Event] OWN GOAL by Untracked player!\r\n[Event] GOAL SCORED!\n[Event] OWN GOAL by Second");
         EXPECT_EQ(log, "[Event] OWN GOAL!\r\n[Event] GOAL SCORED!\n[Event] OWN GOAL!");
+    }
+
+    TEST_F(SupportBundleTest, ArchiveFiltersCurrentAndRotatedLogsWithoutRelyingOnSavedAccounts) {
+        std::ofstream(testDir / "config.json") << R"({
+            "port": 49123,
+            "streaming_enabled": true,
+            "account_signed_in_name": "Fixture Player",
+            "account_access_token": "fictional-access-token",
+            "rocket_league_stats_api_config_path": "C:\\Users\\Private Folder\\Fixture.ini",
+            "optin_install_id": "fixture-summary-id",
+            "poll_install_id": "fixture-poll-id",
+            "seen_poll_ids": "poll-one,poll-two",
+            "unsupported_key": "private-setting"
+        })";
+        std::ofstream(testDir / "omnistats_log.txt", std::ios::binary)
+            << "[Identity] Identified local player: Fixture Player\n"
+               "[ReplayUploader] Could not analyze replay C:\\Users\\Private Folder\\Fixture.replay\n"
+               "[Telemetry] Heartbeat failed (HTTP 400) optin_install_id=fixture-summary-id\n"
+               "poll_install_id=fixture-poll-id seen_poll_ids=poll-one,poll-two\n";
+        std::ofstream(testDir / "omnistats_log.1.txt", std::ios::binary)
+            << "[Config] Failed to parse config.json: {\"pro_api_key\":\"old-secret\"}\n"
+               "[Accounts] Registered local account steam:76561198000000000\n"
+               "[Event] OWN GOAL by Zy!\n"
+               "[Telemetry] Loaded existing client UUID: 44556677-8899-aabb-ccdd-eeff00112233\n";
+        std::ofstream(testDir / "omnistats_log.5.txt", std::ios::binary)
+            << "[Storage] Failed to create data directory: \\\\test-share\\Old Name\\logs\n"
+               "[RmlUi] Failed to load font D:/Documents/Private Folder/font.ttf\n"
+               "[TelemetryReducer] MatchCreated: old-match-guid\n"
+               "[StatsClient] Connecting to https://example.invalid?token=rotated-secret";
+        std::ofstream(testDir / "omnistats_log.6.txt") << "[Event] GOAL SCORED!\n";
+        std::ofstream(testDir / "crash_pending.dmp") << "never export dumps";
+
+        StatsApiConfig::CheckResult check;
+        check.status = StatsApiConfig::Status::WrongPort;
+        check.path = R"(C:\Users\Private Folder\Fixture.ini)";
+        check.message = "Can't read Fixture Player's file at " + check.path;
+        check.expectedPort = 49123;
+        check.actualPort = 49124;
+        const auto destination = testDir / "support.zip";
+        ASSERT_TRUE(SupportBundle::WriteArchive(testDir, destination, check));
+
+        std::ifstream in(destination, std::ios::binary);
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<Core::ZipEntryInfo> entries;
+        ASSERT_TRUE(Core::ReadZipEntries(bytes, entries));
+        ASSERT_EQ(entries.size(), 5u);
+        EXPECT_EQ(entries[0].filename, "summary.txt");
+        EXPECT_NE(entries[0].data.find("Actual Port: 49124"), std::string::npos);
+        EXPECT_EQ(entries[0].data.find("Private Folder"), std::string::npos);
+        EXPECT_EQ(entries[0].data.find("Fixture"), std::string::npos);
+        EXPECT_EQ(entries[1].filename, "config.json");
+        const nlohmann::json expected = {{"port", 49123}, {"streaming_enabled", true}};
+        EXPECT_EQ(nlohmann::json::parse(entries[1].data), expected);
+        EXPECT_EQ(entries[2].filename, "omnistats_log.txt");
+        EXPECT_EQ(entries[2].data, "[Identity] Identified local player\n[ReplayUploader] Could not analyze replay\n"
+                                   "[Telemetry] Heartbeat failed\nOther lines omitted: 1\n");
+        EXPECT_EQ(entries[3].filename, "omnistats_log.1.txt");
+        EXPECT_EQ(entries[3].data, "[Config] Failed to parse config.json\n[Accounts] Registered local account\n"
+                                   "[Event] OWN GOAL!\nOther lines omitted: 1\n");
+        EXPECT_EQ(entries[4].filename, "omnistats_log.5.txt");
+        EXPECT_EQ(entries[4].data, "[Storage] Failed to create data directory\n[RmlUi] Failed to load font\n"
+                                   "[TelemetryReducer] MatchCreated\n[StatsClient] Connecting");
     }
 
     TEST_F(SupportBundleTest, ZipWriterRoundTripReadable) {
@@ -173,19 +222,19 @@ namespace {
         char* errMsg = nullptr;
         const char* sql =
             "PRAGMA user_version = 42;"
-            "CREATE TABLE TestMatches (id INTEGER PRIMARY KEY, note TEXT);"
-            "INSERT INTO TestMatches VALUES (1, 'SecretPlayerA');"
-            "INSERT INTO TestMatches VALUES (2, 'SecretPlayerB');"
-            "INSERT INTO TestMatches VALUES (3, 'SecretPlayerC');";
+            "CREATE TABLE Matches (id INTEGER PRIMARY KEY, note TEXT);"
+            "CREATE TABLE SecretPlayerTable (id INTEGER PRIMARY KEY);"
+            "INSERT INTO Matches VALUES (1, 'SecretPlayerA');"
+            "INSERT INTO Matches VALUES (2, 'SecretPlayerB');"
+            "INSERT INTO Matches VALUES (3, 'SecretPlayerC');";
         ASSERT_EQ(sqlite3_exec(db, sql, nullptr, nullptr, &errMsg), SQLITE_OK);
         sqlite3_close(db);
 
         const std::string summary = SupportBundle::GetDatabaseSummary(dbPath);
 
         EXPECT_NE(summary.find("Schema Version (user_version): 42"), std::string::npos);
-        EXPECT_NE(summary.find("TestMatches: 3 rows"), std::string::npos);
-        EXPECT_EQ(summary.find("SecretPlayerA"), std::string::npos);
-        EXPECT_EQ(summary.find("SecretPlayerB"), std::string::npos);
+        EXPECT_NE(summary.find("Matches: 3 rows"), std::string::npos);
+        EXPECT_EQ(summary.find("SecretPlayer"), std::string::npos);
     }
 
 } // namespace

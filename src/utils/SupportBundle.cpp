@@ -8,28 +8,21 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
-#include <wincrypt.h>
 
 #ifdef small
 #undef small
 #endif
 
-#include <sqlite3.h>
 #include "database/sqlite/Connection.hpp"
 #include "database/sqlite/Statement.hpp"
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <ctime>
-#include <fstream>
 #include <iomanip>
-#include <regex>
 #include <sstream>
-#include <unordered_set>
 
 #include "core/config/AppVersion.hpp"
 #include "core/config/Config.hpp"
-#include "utils/PrivacyLog.hpp"
 #include "core/config/StatsApiConfig.hpp"
 #include "utils/Storage.hpp"
 #include "utils/ZipWriter.hpp"
@@ -39,51 +32,7 @@ namespace SupportBundle {
 
     namespace {
 
-        const std::unordered_set<std::string> kSecretConfigKeys = {
-            "ballchasing_token",
-            "streaming_token",
-            "custom_api_key",
-            "pro_api_key",
-            "account_device_key",
-            "account_device_public_id",
-            "account_refresh_token",
-            "account_access_token",
-            "account_signed_in_name",
-            "rocket_league_stats_api_config_path",
-            "client_uuid",
-            "last_primary_id",
-            "known_primary_ids"};
-
-        bool IsDpapiHexBlob(const std::string& str) {
-            if (str.size() < 32 || (str.size() % 2) != 0) {
-                return false;
-            }
-            for (char c : str) {
-                if (!std::isxdigit(static_cast<unsigned char>(c))) {
-                    return false;
-                }
-            }
-            std::string bytes;
-            bytes.reserve(str.size() / 2);
-            for (size_t i = 0; i < str.size(); i += 2) {
-                const char pair[3] = {str[i], str[i + 1], '\0'};
-                bytes.push_back(static_cast<char>(std::strtoul(pair, nullptr, 16)));
-            }
-
-            DATA_BLOB inBlob;
-            inBlob.pbData = reinterpret_cast<BYTE*>(bytes.data());
-            inBlob.cbData = static_cast<DWORD>(bytes.size());
-
-            DATA_BLOB outBlob{};
-            if (CryptUnprotectData(&inBlob, nullptr, nullptr, nullptr, nullptr, 0, &outBlob)) {
-                LocalFree(outBlob.pbData);
-                return true;
-            }
-            return false;
-        }
-
         std::string ReadFileShared(const std::filesystem::path& path) {
-            fflush(stdout);
             HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ,
                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -120,108 +69,128 @@ namespace SupportBundle {
             return ss.str();
         }
 
-        void ReplaceAll(std::string& str, const std::string& from, const std::string& to) {
-            if (from.empty()) return;
-            size_t startPos = 0;
-            while ((startPos = str.find(from, startPos)) != std::string::npos) {
-                str.replace(startPos, from.length(), to);
-                startPos += to.length();
+        // Old logs can contain names, tokens and paths that are no longer in the current
+        // config or account database. Export event labels, never the free-form payload.
+        std::string_view DiagnosticEvent(std::string_view line) {
+            if (!line.starts_with('[')) return {};
+            if (line.size() >= 11 && line[3] == ':' && line[6] == ':' && line.substr(9, 2) == "] ") {
+                line.remove_prefix(11);
             }
+            if (line.starts_with("[Event] OWN GOAL by ")) return "[Event] OWN GOAL!";
+            static constexpr std::string_view events[] = {
+                "[StatsClient] Background thread started.",
+                "[StatsClient] Connecting",
+                "[StatsClient] Connected to Rocket League!",
+                "[StatsClient] Connection error",
+                "[StatsClient] Error processing line",
+                "[StatsClient] Error: Network packet buffer exceeded 1MB.",
+                "[StatsApiConfig] Rocket League Stats API config check failed",
+                "[StatsApiConfig] Rocket League Stats API config is valid.",
+                "[Config] No config found.",
+                "[Config] Loaded config.json successfully.",
+                "[Config] config.json could not be read.",
+                "[Config] Failed to parse config.json",
+                "[Config] Failed to write config.json",
+                "[Config] Failed to decrypt",
+                "[Config] DPAPI encryption failed",
+                "[Config] DPAPI decryption failed",
+                "[Storage] Failed to create data directory",
+                "[Database] Failed to open SQLite database",
+                "[Database] Database file is unreadable",
+                "[Database] Initialization failed.",
+                "[Database] Queue full",
+                "[Database] Job exception",
+                "[Database] Weekly backup failed",
+                "[Accounts] Failed to save tracked account",
+                "[Accounts] Registered local account",
+                "[Identity] Identified local player",
+                "[Identity] Detected account switch.",
+                "[Identity] Missed saved ID",
+                "[Event] GOAL SCORED!",
+                "[Event] OWN GOAL!",
+                "[Event] MATCH VOIDED",
+                "[Event] Match Destroyed",
+                "[TelemetryReducer] MatchCreated",
+                "[TelemetryReducer] Telemetry disconnected",
+                "[Telemetry] Heartbeat sent",
+                "[Telemetry] Heartbeat failed",
+                "[Telemetry] Worker error",
+                "[DeviceAuthFlow] Sign-in could not reach OmniStats",
+                "[DeviceAuthFlow] Sign-in start failed",
+                "[TokenStore] Refresh failed",
+                "[TokenStore] Refresh rejected",
+                "[MmrService] Rate limited by Tracker.gg (HTTP 429)",
+                "[MmrService] Tracker.gg blocked requests (HTTP 403)",
+                "[MmrService] Tracker.gg requests recovered",
+                "[ReplayUploader] Could not analyze replay",
+                "[ReplayUploader] Rocket League saved no replay",
+                "[ReplayUploader] Upload loop error",
+                "[ReplayUploader] curl error",
+                "[Input] Failed to register hotkey",
+                "[RmlUi] Failed to initialize UI.",
+                "[RmlUi] Failed to load font",
+                "[Overlay] Failed to register window class.",
+                "[UpdaterLauncher] Installed updater check failed",
+                "[Main] Shutting down components...",
+                "[Main] Cleanup complete.",
+            };
+            for (const auto event : events) {
+                if (line.starts_with(event)) return event;
+            }
+            return {};
+        }
+
+        StatsApiConfig::CheckResult CheckStatsApi() {
+            const ConfigData conf = Config::Read();
+            return StatsApiConfig::VerifyConfig(StatsApiConfig::ResolveConfigPath(conf.rocket_league_stats_api_config_path), conf.port);
         }
 
     } // namespace
 
     nlohmann::json RedactConfig(const nlohmann::json& config) {
-        if (!config.is_object()) {
-            return config;
+        auto result = nlohmann::json::object();
+        if (!config.is_object()) return result;
+
+        for (const auto* key : {"debug_logging", "require_rl_focus", "streaming_enabled", "streaming_lan",
+                                "enable_mmr_tracking", "enable_auto_updates", "auto_save_replays", "analyze_saved_replays"}) {
+            const auto value = config.find(key);
+            if (value != config.end() && value->is_boolean()) result[key] = *value;
         }
-        nlohmann::json redacted = config;
-
-        std::vector<std::string> keysToErase;
-        for (auto it = redacted.begin(); it != redacted.end(); ++it) {
-            const std::string& key = it.key();
-
-            if (kSecretConfigKeys.contains(key)) {
-                keysToErase.push_back(key);
-                continue;
-            }
-
-            std::string lowerKey = key;
-            std::transform(lowerKey.begin(), lowerKey.end(), lowerKey.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-            if (lowerKey.find("token") != std::string::npos ||
-                lowerKey.find("secret") != std::string::npos ||
-                lowerKey.find("password") != std::string::npos ||
-                lowerKey.find("api_key") != std::string::npos ||
-                lowerKey.find("private_key") != std::string::npos) {
-                keysToErase.push_back(key);
-                continue;
-            }
-
-            if (it->is_string()) {
-                const std::string val = it->get<std::string>();
-                if (IsDpapiHexBlob(val)) {
-                    keysToErase.push_back(key);
-                }
-            }
+        for (const auto* key : {"port", "streaming_port"}) {
+            const auto value = config.find(key);
+            if (value != config.end() && value->is_number_integer() && *value > 0 && *value <= 65535) result[key] = *value;
         }
-
-        for (const auto& key : keysToErase) {
-            redacted.erase(key);
+        const auto host = config.find("host");
+        if (host != config.end() && (*host == "127.0.0.1" || *host == "::1" || *host == "localhost")) {
+            result["host"] = *host;
         }
-
-        return redacted;
+        return result;
     }
 
     std::string RedactConfigString(const std::string& jsonText) {
-        try {
-            nlohmann::json j = nlohmann::json::parse(jsonText, nullptr, true, true);
-            return RedactConfig(j).dump(2);
-        } catch (...) {
-            return "{}";
-        }
+        return RedactConfig(nlohmann::json::parse(jsonText, nullptr, false, true)).dump(2);
     }
 
-    std::string RedactLog(const std::string& logText, const std::vector<std::string>& knownSecrets) {
-        std::string result = logText;
-        // Older verbose logs include untracked players who aren't in the local account list.
-        constexpr std::string_view scorer = "[Event] OWN GOAL by ";
-        for (size_t pos = 0; (pos = result.find(scorer, pos)) != std::string::npos;) {
-            const auto end = result.find_first_of("\r\n", pos);
-            result.replace(pos, end - pos, "[Event] OWN GOAL!");
-        }
-
-        for (const auto& secret : knownSecrets) {
-            if (secret.size() >= 4) {
-                ReplaceAll(result, secret, "[redacted]");
+    std::string RedactLog(std::string_view logText) {
+        std::string result;
+        size_t omitted = 0;
+        while (!logText.empty()) {
+            const auto end = logText.find('\n');
+            const auto line = logText.substr(0, end);
+            const auto event = DiagnosticEvent(line);
+            if (event.empty()) {
+                ++omitted;
+            } else {
+                result.append(event);
+                if (end != std::string_view::npos) result.append(line.ends_with('\r') ? "\r\n" : "\n");
             }
+            if (end == std::string_view::npos) break;
+            logText.remove_prefix(end + 1);
         }
-
-        try {
-            const std::regex bearerPattern(R"(Bearer\s+[A-Za-z0-9\-._~+/]+=*)");
-            result = std::regex_replace(result, bearerPattern, "Bearer [redacted]");
-        } catch (...) {
+        if (omitted) {
+            if (!result.empty() && result.back() != '\n') result.push_back('\n');
+            result.append("Other lines omitted: ").append(std::to_string(omitted)).append("\n");
         }
-
-        try {
-            const std::regex apiKeyPattern(R"((?:X-API-Key|x-api-key|X-Api-Key)\s*[:=]\s*[^\r\n\s]+)");
-            result = std::regex_replace(result, apiKeyPattern, "X-API-Key: [redacted]");
-        } catch (...) {
-        }
-
-        try {
-            const std::regex clientUuidPattern(R"((?:client_uuid|Client_UUID|clientUuid)\s*[:=]\s*["']?([0-9a-fA-F-]{32,36})["']?)");
-            result = std::regex_replace(result, clientUuidPattern, "client_uuid: [redacted]");
-        } catch (...) {
-        }
-
-        try {
-            const std::regex authPattern(R"((Authorization\s*:\s*)(?:Basic\s+[A-Za-z0-9+/=]+))");
-            result = std::regex_replace(result, authPattern, "$1[redacted]");
-        } catch (...) {
-        }
-
         return result;
     }
 
@@ -231,49 +200,27 @@ namespace SupportBundle {
             return "Database file not found.\n";
         }
 
-        database::sqlite::Connection db;
         try {
-            db = database::sqlite::Connection::OpenReadOnly(dbPath.string());
-        } catch (const std::exception& e) {
-            return "Failed to open database read-only: " + std::string(e.what()) + "\n";
-        }
-
-        int userVersion = db.UserVersion();
-        std::vector<std::string> tableNames;
-        try {
-            database::sqlite::Statement stmt(db, "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name;");
-            while (stmt.Step()) {
-                tableNames.push_back(stmt.Get<std::string>(0));
+            auto db = database::sqlite::Connection::OpenReadOnly(dbPath.string());
+            std::ostringstream out;
+            out << "Schema Version (user_version): " << db.UserVersion() << "\n";
+            database::sqlite::Statement tables(db,
+                                               "SELECT name FROM sqlite_master WHERE type='table' AND name IN ("
+                                               "'ImportedEncounters','MatchAnalytics','MatchEvents','Matches','MatchLocalStats','MatchPlayers',"
+                                               "'MatchPlayerStats','MatchRatingAttributions','PlayerNotes','PlayerTags','ProChallengeMatches',"
+                                               "'ProChallenges','ProCoachingFindings','ProCoachingReports','ProRankGoals','RankedSeasonObservation',"
+                                               "'ReplayUploads','Seasons','Sessions','Settings','TrackedAccountRankObservations','TrackedAccountRanks',"
+                                               "'TrackedAccountRewards','TrackedAccounts') ORDER BY name;");
+            out << "Table row counts:\n";
+            while (tables.Step()) {
+                const auto name = tables.Get<std::string>(0);
+                database::sqlite::Statement count(db, "SELECT COUNT(*) FROM \"" + name + "\";");
+                if (count.Step()) out << "  " << name << ": " << count.Get<int64_t>(0) << " rows\n";
             }
-        } catch (...) {
+            return out.str();
+        } catch (const std::exception&) {
+            return "Failed to read database summary.\n";
         }
-
-        std::ostringstream out;
-        out << "Schema Version (user_version): " << userVersion << "\n";
-        out << "Tables (" << tableNames.size() << "):\n";
-        for (const auto& tbl : tableNames) {
-            bool safeName = !tbl.empty();
-            for (char c : tbl) {
-                if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') {
-                    safeName = false;
-                    break;
-                }
-            }
-            if (!safeName) continue;
-
-            int64_t rowCount = 0;
-            try {
-                const std::string countSql = "SELECT COUNT(*) FROM \"" + tbl + "\";";
-                database::sqlite::Statement stmt(db, countSql);
-                if (stmt.Step()) {
-                    rowCount = stmt.Get<int64_t>(0);
-                }
-            } catch (...) {
-            }
-            out << "  " << tbl << ": " << rowCount << " rows\n";
-        }
-
-        return out.str();
     }
 
     std::string GetWindowsVersionInfo() {
@@ -327,7 +274,8 @@ namespace SupportBundle {
         return verString;
     }
 
-    std::string BuildDiagnosticsSummary(const RemoteConfig* remoteConfig) {
+    static std::string BuildSummary(const std::filesystem::path& dataDir, const StatsApiConfig::CheckResult& statsCheck,
+                                    const RemoteConfig* remoteConfig) {
         std::ostringstream out;
         out << "OmniStats Diagnostics Summary\n";
         out << "=============================\n";
@@ -338,22 +286,14 @@ namespace SupportBundle {
         out << "OS: " << GetWindowsVersionInfo() << "\n\n";
 
         out << "[Rocket League Connection]\n";
-        const ConfigData conf = Config::Read();
-        const auto statsPath = StatsApiConfig::ResolveConfigPath(conf.rocket_league_stats_api_config_path);
-        const auto statsCheck = StatsApiConfig::VerifyConfig(statsPath, conf.port);
         out << "Configuration: " << StatsApiConfig::GetStatusMessage(statsCheck.status) << "\n";
-        out << "Config file: " << (statsCheck.path.empty() ? "(none)" : std::filesystem::path(statsCheck.path).filename().string()) << "\n";
-        if (!statsCheck.message.empty()) {
-            out << "Message: " << statsCheck.message << "\n";
-        }
         out << "Expected Port: " << statsCheck.expectedPort << "\n";
         out << "Actual Port: " << statsCheck.actualPort << "\n";
         out << "Packet Send Rate: " << statsCheck.packetSendRate << "\n";
         out << "Rocket League Running: " << (statsCheck.rlRunning ? "Yes" : "No") << "\n\n";
 
         out << "[Database]\n";
-        const std::string dbPath = Storage::GetDataDirectory() + Storage::APP_NAME + ".db";
-        out << GetDatabaseSummary(dbPath) << "\n";
+        out << GetDatabaseSummary(dataDir / (std::string(Storage::APP_NAME) + ".db")) << "\n";
 
         out << "[Remote Config & Announcements]\n";
         if (remoteConfig) {
@@ -361,15 +301,32 @@ namespace SupportBundle {
             out << "Schema: " << remoteSnap.schema << "\n";
             out << "TTL Seconds: " << remoteSnap.ttl_seconds << "\n";
             out << "Min Supported Version: " << (remoteSnap.min_supported_version.empty() ? "(none)" : remoteSnap.min_supported_version) << "\n";
-            const auto announcements = remoteConfig->ActiveAnnouncements();
-            out << "Active Announcements: " << announcements.size() << "\n";
-            for (const auto& ann : announcements) {
-                out << "  - [" << ann.severity << "] " << ann.id << ": " << ann.title << "\n";
-            }
+            out << "Active Announcements: " << remoteConfig->ActiveAnnouncements().size() << "\n";
         } else {
             out << "Remote config unavailable.\n";
         }
         return out.str();
+    }
+
+    std::string BuildDiagnosticsSummary(const RemoteConfig* remoteConfig) {
+        return BuildSummary(Storage::GetDataDirectory(), CheckStatsApi(), remoteConfig);
+    }
+
+    bool WriteArchive(const std::filesystem::path& dataDir, const std::filesystem::path& zipPath,
+                      const StatsApiConfig::CheckResult& statsCheck, const RemoteConfig* remoteConfig) {
+        Core::ZipWriter zip;
+        if (!zip.AddFile("summary.txt", BuildSummary(dataDir, statsCheck, remoteConfig)) ||
+            !zip.AddFile("config.json", RedactConfigString(ReadFileShared(dataDir / "config.json")))) {
+            return false;
+        }
+
+        const std::string base = std::string(Storage::APP_NAME) + "_log";
+        for (int i = 0; i <= 5; ++i) {
+            const auto name = base + (i == 0 ? "" : "." + std::to_string(i)) + ".txt";
+            const auto log = ReadFileShared(dataDir / name);
+            if (!log.empty() && !zip.AddFile(name, RedactLog(log))) return false;
+        }
+        return zip.WriteToFile(zipPath);
     }
 
     bool CreateSupportBundle(std::string& outZipPath, std::string& outError, const RemoteConfig* remoteConfig) {
@@ -394,71 +351,8 @@ namespace SupportBundle {
             zipPath = targetDir / ("omnistats-support-" + timestamp + "_" + std::to_string(counter++) + ".zip");
         }
 
-        const ConfigData conf = Config::Read();
-        std::vector<std::string> secrets;
-        if (!conf.ballchasing_token.empty()) secrets.push_back(conf.ballchasing_token);
-        if (!conf.streaming_token.empty()) secrets.push_back(conf.streaming_token);
-        if (!conf.custom_api_key.empty()) secrets.push_back(conf.custom_api_key);
-        if (!conf.account_device_key.empty()) secrets.push_back(conf.account_device_key);
-        if (!conf.account_refresh_token.empty()) secrets.push_back(conf.account_refresh_token);
-        if (!conf.account_device_public_id.empty()) secrets.push_back(conf.account_device_public_id);
-        if (!conf.account_signed_in_name.empty()) secrets.push_back(conf.account_signed_in_name);
-        if (!conf.client_uuid.empty()) secrets.push_back(conf.client_uuid);
-        for (const auto& id : conf.known_primary_ids) {
-            if (!id.empty()) secrets.push_back(id);
-        }
-        if (!conf.last_primary_id.empty()) secrets.push_back(conf.last_primary_id);
-        const std::string dbPath = Storage::GetDataDirectory() + Storage::APP_NAME + ".db";
-        try {
-            database::sqlite::Connection db = database::sqlite::Connection::OpenReadOnly(dbPath);
-            if (db.TableExists("TrackedAccounts")) {
-                database::sqlite::Statement selStmt(db, "SELECT primary_id, platform_account_id, nickname, last_known_name FROM TrackedAccounts;");
-                while (selStmt.Step()) {
-                    for (int col = 0; col < 4; ++col) {
-                        if (!selStmt.IsNull(col)) {
-                            std::string val = selStmt.Get<std::string>(col);
-                            if (val.size() >= 3) {
-                                secrets.push_back(std::move(val));
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (...) {
-        }
-
-        Core::ZipWriter zip;
-
-        const std::string summaryText = BuildDiagnosticsSummary(remoteConfig);
-        zip.AddFile("summary.txt", summaryText);
-
-        const std::filesystem::path configPath = Storage::GetDataDirectory() + "config.json";
-        std::string configContent = ReadFileShared(configPath);
-        if (configContent.empty()) {
-            configContent = "{}";
-        }
-        const std::string redactedConfig = RedactConfigString(configContent);
-        zip.AddFile("config.json", redactedConfig);
-
-        const std::string dataDir = Storage::GetDataDirectory();
-        const std::filesystem::path currentLogPath = dataDir + Storage::APP_NAME + "_log.txt";
-        if (std::filesystem::exists(currentLogPath, ec)) {
-            const std::string rawCurrent = ReadFileShared(currentLogPath);
-            const std::string redactedCurrent = RedactLog(rawCurrent, secrets);
-            zip.AddFile(Storage::APP_NAME + std::string("_log.txt"), redactedCurrent);
-        }
-
-        for (int i = 1; i <= 5; ++i) {
-            const std::filesystem::path rotatedLogPath = dataDir + Storage::APP_NAME + "_log." + std::to_string(i) + ".txt";
-            if (std::filesystem::exists(rotatedLogPath, ec)) {
-                const std::string rawRotated = ReadFileShared(rotatedLogPath);
-                const std::string redactedRotated = RedactLog(rawRotated, secrets);
-                zip.AddFile(Storage::APP_NAME + std::string("_log.") + std::to_string(i) + ".txt", redactedRotated);
-            }
-        }
-
-        if (!zip.WriteToFile(zipPath)) {
-            outError = "Failed to write support bundle zip archive to " + zipPath.string();
+        if (!WriteArchive(Storage::GetDataDirectory(), zipPath, CheckStatsApi(), remoteConfig)) {
+            outError = "Failed to write the support ZIP.";
             return false;
         }
 

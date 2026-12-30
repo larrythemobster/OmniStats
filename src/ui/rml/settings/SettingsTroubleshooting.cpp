@@ -6,6 +6,7 @@
 #include "ui/UiState.hpp"
 #include "ui/WhatsNew.hpp"
 #include "ui/rml/controller/RmlUiHelpers.hpp"
+#include "utils/SupportBundle.hpp"
 
 #include <memory>
 #include <mutex>
@@ -54,7 +55,7 @@ std::string SettingsPages::RenderTroubleshooting(const ConfigData& config, const
     out << SectionStart("Diagnostics and logs")
         << ActionRow("Diagnostics summary", "Start here for support. Copies app and Windows versions, connection checks and database counts.",
                      Button("copy-diagnostics-summary", "Copy summary", "ghost"))
-        << ActionRow("Support bundle", "Saves a ZIP with the summary, settings and logs. Logs may contain personal details. Review it before sharing privately with support.",
+        << ActionRow("Support bundle", SupportBundle::ContentsPreview,
                      Button("create-support-bundle", "Save ZIP", "ghost", repairing))
         << (WhatsNew::Current().empty() ? std::string{} : ActionRow("What's new", std::string("Changes in version ") + AppVersion::Current + ".", Button("whats-new-open", "Show changes", "ghost")))
         << ActionRow("Log file", "Check for personal details before sharing.", Button("show-log", "Show in folder", "ghost"))
