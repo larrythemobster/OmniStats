@@ -450,8 +450,8 @@ namespace {
         static const std::vector<CompareDef> defs = {
             {"zero_boost_share", "Time on zero boost", false, true, true},
             {"supersonic_share", "Supersonic time", true, true, true},
-            {"kickoff_possession_won_rate", "Kickoff possession", true, true, true, "kickoff_possession_won"},
-            {"kickoff_first_touch_won_rate", "Kickoff first touch", true, true, false, "kickoff_first_touch_won"},
+            {"kickoff_possession_won_rate", "Team possession 3s after kickoff", true, true, true, "kickoff_possession_won"},
+            {"kickoff_first_touch_won_rate", "Team first touch at kickoff", true, true, false, "kickoff_first_touch_won"},
             {"possession_share", "Team possession", true, true, false},
             {"slow_share", "Slow driving", false, true, false},
             {"demos_in", "Demos taken per game", false, false, false},
@@ -637,7 +637,7 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
             const double value = y->second;
             auto& row = rows.emplace_back();
             row.label = def.label;
-            // For kickoffs the rate counts events, but the raw win count has one reading per measured game.
+            // Both rates average games equally. The rate key also carries the total attempts.
             const auto sample = in.samples.find(def.key);
             const auto games = def.kickoffGamesKey ? in.samples.find(def.kickoffGamesKey) : sample;
             if (def.kickoffGamesKey && sample != in.samples.end())
@@ -668,7 +668,7 @@ void ProInsightsView::SetComparison(const ProComparisonInput& in) {
     const std::string bucket = in.playlist + " at " + RankLabel(in.rankGroup);
     if (!rows.empty()) {
         mode = "ready";
-        message = "Estimates compare your averages with games at this rank. Sample sizes vary by stat.";
+        message = "Estimates compare your averages with games at this rank. Each measured game counts equally, including for team kickoff rates.";
         if (provisional) message += std::format(" Each stat stays provisional until you have {} measured games.", minimum);
     } else if (in.state == State::Ready) {
         mode = "message";

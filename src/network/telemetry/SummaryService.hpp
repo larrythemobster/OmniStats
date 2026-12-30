@@ -43,14 +43,15 @@ class SummaryService {
 
     [[nodiscard]] bool ClearMatchHistory();
     void OnMatchSaved(const MatchSaveSnapshot& match);
-    void OnReplayAnalyzed(std::string_view matchGuid, const CarTelemetry* localCar);
+    void OnReplayAnalyzed(std::string_view matchGuid, std::string_view primaryId, const CarTelemetry* localCar);
     enum class PromptEvent { Displayed,
                              Accepted,
                              Declined };
     void RecordPrompt(PromptEvent event);
     // The server currently accepts shared summaries, so asking players to share makes sense.
     bool AcceptingShares() const;
-    Benchmarks Snapshot() const;
+    // Only this player's games in their latest measured playlist and rank group.
+    Benchmarks Snapshot(std::string_view primaryId) const;
     // Selects the target for background refresh and returns its current snapshot.
     std::shared_ptr<const RankBenchmark> RequestTarget(int playlist, std::string rankGroup);
     uint64_t TargetRevision() const;

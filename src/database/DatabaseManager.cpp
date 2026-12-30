@@ -967,8 +967,9 @@ std::optional<int> DatabaseManager::ApplyReplayBoost(const ReplayBoostReport& re
             const int changed = ::ApplyReplayBoost(*analytics, report);
             if (m_summaries) {
                 // MatchRepository inserts the local player first even without a rating capture.
-                const auto* me = analytics->FindPlayer(select.Get<std::string>(3));
-                m_summaries->OnReplayAnalyzed(select.Get<std::string>(2), me && me->car ? &*me->car : nullptr);
+                const auto owner = select.Get<std::string>(3);
+                const auto* me = analytics->FindPlayer(owner);
+                m_summaries->OnReplayAnalyzed(select.Get<std::string>(2), owner, me && me->car ? &*me->car : nullptr);
             }
             if (changed == 0) continue;
             applied += changed;

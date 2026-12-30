@@ -187,7 +187,9 @@ namespace Config {
     void Update(std::function<void(ConfigData&)> fn, bool saveToDisk) {
         std::unique_lock<std::shared_mutex> lock(Mutex);
         const bool dashboard = Current.second_monitor_mode;
+        const bool sharing = Current.optin_summaries;
         if (fn) fn(Current);
+        if (sharing && !Current.optin_summaries) Current.optin_install_id.clear();
         if (Current.onboarding_checklist_pending && dashboard != Current.second_monitor_mode)
             Current.onboarding_layout_chosen = true;
 

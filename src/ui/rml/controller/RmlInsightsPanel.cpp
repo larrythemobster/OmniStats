@@ -146,7 +146,7 @@ void RmlUiController::RefreshComparison(const EntitlementSnapshot& entitlement) 
     const int64_t now = SteadyNowMs();
     if (now - m_proCompareAtMs < 1000) return;
     m_proCompareAtMs = now;
-    const auto bench = m_state->summaries->Snapshot();
+    const auto bench = m_state->summaries->Snapshot(EffectivePrimaryId());
     ProComparisonInput in;
     in.state = static_cast<ProComparisonInput::State>(bench.state);
     in.playlist = bench.playlist == 10 ? "1v1" : bench.playlist == 11 ? "2v2"
