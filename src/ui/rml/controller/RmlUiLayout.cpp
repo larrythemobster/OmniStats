@@ -195,18 +195,16 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
     }
     case DashboardLayout::WidgetId::StreaksStats:
         return kStreaksStatsRml;
-    case DashboardLayout::WidgetId::GamemodeBreakdown: {
-        std::string html = "<div class='col gamemode-breakdown'>";
-        if (dashboard)
-            html += "<div class='row gamemode-header' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
-                    "<span class='label'>W-L</span><span class='label right' style='width:70dp'>Win rate</span>"
-                    "<span class='label right' style='width:58dp'>Games</span></div>";
-        return html + "<div class='row' data-for='mode : gamemodes.rows'>"
-                      "<div class='grow value'>{{mode.mode}}</div><span class='mono'>{{mode.wins}}-{{mode.losses}}</span>"
-                      "<span class='label' style='width:70dp;text-align:right'>{{mode.percent}}</span>"
-                      "<span class='label' style='width:58dp;text-align:right'>{{mode.total}}</span></div>"
-                      "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
-    }
+    case DashboardLayout::WidgetId::GamemodeBreakdown:
+        return "<div class='col gamemode-breakdown'>"
+               "<div class='row gamemode-header' data-if='gamemodes.rows.size != 0'><span class='label grow'>Playlist</span>"
+               "<span class='label'>W-L</span><span class='label right' style='width:70dp'>Win rate</span>"
+               "<span class='label right' style='width:58dp'>Games</span></div>"
+               "<div class='row' data-for='mode : gamemodes.rows'>"
+               "<div class='grow value'>{{mode.mode}}</div><span class='mono'>{{mode.wins}}-{{mode.losses}}</span>"
+               "<span class='label' style='width:70dp;text-align:right'>{{mode.percent}}</span>"
+               "<span class='label' style='width:58dp;text-align:right'>{{mode.total}}</span></div>"
+               "<div class='muted' data-if='gamemodes.rows.size == 0'>No gamemodes selected.</div></div>";
     case DashboardLayout::WidgetId::LobbyRanks: {
         if (dashboard) return kLobbyRanksRml;
         // Roster and lobby can appear independently as the overlay visibility keys change.
@@ -301,7 +299,7 @@ bool RmlUiController::UpdateOverlayCard(OverlayCardView& card, const OverlayLayo
         if (count++ == 0) first = i;
         if (widget == Id::LiveRoster ||
             (!state.editMode && widget == Id::RankProgress && previous != size && container.widgets[previous] == Id::LiveRoster) ||
-            (!state.editMode && !settingsOpen && widget == Id::LiveMatchStats &&
+            (!state.editMode && !settingsOpen && footer == size && widget == Id::LiveMatchStats &&
              LayoutPresets::PageFor(m_config, widget) == LayoutPresets::OverlayPage::Details))
             footer = i;
         previous = i;
@@ -548,8 +546,9 @@ std::string RmlUiController::RenderRosterFooter() const {
         hints.append(label).append("</span>");
     };
     hint(m_config.key_cycle, "Cycle MMR");
-    if (LayoutPresets::PageFor(m_config, DashboardLayout::WidgetId::LiveRoster) == LayoutPresets::OverlayPage::Roster) {
-        constexpr auto toggle = "{{overlay_expanded ? 'Roster' : 'Details'}}";
+    const bool pages = LayoutPresets::PageFor(m_config, DashboardLayout::WidgetId::LiveRoster) == LayoutPresets::OverlayPage::Roster;
+    if (pages || LayoutPresets::PageFor(m_config, DashboardLayout::WidgetId::LiveMatchStats) == LayoutPresets::OverlayPage::Details) {
+        const auto* toggle = pages ? "{{overlay_expanded ? 'Roster' : 'Details'}}" : "{{overlay_expanded ? 'Hide stats' : 'Match stats'}}";
         if (m_config.key_expand > 0) {
             hint(m_config.key_expand, toggle);
         } else {
@@ -878,7 +877,7 @@ void RmlUiController::RebuildDashboard() {
                                             !zoneWidgets(DashboardLayout::Zone::Bottom).empty();
     const bool isMaximized = m_hwnd && IsZoomed(m_hwnd);
     std::ostringstream out;
-    out << "<div class='dashboard-shell" << (m_config.compact_dashboard ? "" : " dashboard-tiles")
+    out << "<div class='dashboard-shell" << (m_config.compact_dashboard ? "" : " dashboard-tiles live-tiles")
         << (editMode ? " dashboard-edit-active" : "")
         << (isMaximized ? " maximized" : "") << "'><div class='dashboard-topbar'><img class='brand-logo' data-action='logo' src='res://images/Logo.png'/>"
         << "<div class='row grow' style='align-items:center'><div class='brand-cluster'><div class='brand-title'>OmniStats <span class='version'>v" << Escape(AppVersion::Current) << "</span></div>";

@@ -169,6 +169,6 @@ std::string RmlUiController::RenderSessionStats(bool compact, bool includeStreak
 }
 
 std::string RmlUiController::RenderDemoTracker() {
-    return "<div class='metric-pair'>" + BoundKdMetric("GAME K/D", "demo_game_count", "demo_game_kd", "demo_game_tone") +
-           BoundKdMetric("SESSION K/D", "demo_session_count", "demo_session_kd", "demo_session_tone") + "</div>";
+    return "<div class='metric-pair'>" + BoundKdMetric("Game K/D", "demo_game_count", "demo_game_kd", "demo_game_tone") +
+           BoundKdMetric("Session K/D", "demo_session_count", "demo_session_kd", "demo_session_tone") + "</div>";
 }

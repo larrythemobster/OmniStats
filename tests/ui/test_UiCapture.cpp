@@ -76,6 +76,29 @@ namespace {
         } while (controller.ShouldRender() && std::chrono::steady_clock::now() < deadline);
     }
 
+    void CheckMetricTiles(Rml::Element& root) {
+        Rml::ElementList rows;
+        root.QuerySelectorAll(rows, ".glance-metrics .metric-row, .metric-pair .mini-metric");
+        int visible = 0;
+        for (auto* row : rows) {
+            if (!row->IsVisible(true)) continue;
+            ++visible;
+            auto* label = row->QuerySelector(".metric-label, .label");
+            auto* value = row->QuerySelector(".metric-value, .value");
+            ASSERT_NE(label, nullptr);
+            ASSERT_NE(value, nullptr);
+            SCOPED_TRACE(label->GetInnerRML());
+            EXPECT_LE(label->GetAbsoluteTop() + label->GetOffsetHeight(), value->GetAbsoluteTop() + 1);
+            for (auto* line : {label, value}) {
+                EXPECT_NEAR(line->GetAbsoluteLeft() + line->GetOffsetWidth() / 2, row->GetAbsoluteLeft() + row->GetOffsetWidth() / 2, 1);
+                EXPECT_EQ(line->GetComputedValues().text_align(), Rml::Style::TextAlign::Center);
+                EXPECT_LE(line->GetAbsoluteLeft() + line->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() + 1);
+            }
+            EXPECT_LE(value->GetAbsoluteTop() + value->GetOffsetHeight(), row->GetAbsoluteTop() + row->GetOffsetHeight() + 1);
+        }
+        EXPECT_GT(visible, 0);
+    }
+
     void SeedEncounters(MatchState& match) {
         auto& mate = match.roster.at("Epic|mate_01");
         mate.hasLifetimeData = true;
@@ -990,6 +1013,18 @@ static void CaptureHistory(bool native, CardCapture cardCapture = CardCapture::N
                 ASSERT_NE(roster, nullptr);
                 ASSERT_TRUE(roster->IsVisible(true));
                 capture(rosterImage);
+                for (const auto* selector : {".overlay-card [data-live-widget='demos']", ".overlay-card [data-live-widget='streaks']"}) {
+                    auto* widget = find(selector);
+                    ASSERT_NE(widget, nullptr);
+                    auto* title = widget->GetParentNode()->QuerySelector(".overlay-widget-title");
+                    ASSERT_NE(title, nullptr);
+                    EXPECT_GT(title->GetOffsetHeight(), 0.f);
+                    EXPECT_LE(title->GetAbsoluteTop() + title->GetOffsetHeight(), widget->GetAbsoluteTop() + 1);
+                    CheckMetricTiles(*widget);
+                }
+                Rml::ElementList streaks;
+                roster->GetOwnerDocument()->QuerySelectorAll(streaks, ".overlay-card .player-streak");
+                EXPECT_EQ(std::ranges::count_if(streaks, [](auto* streak) { return streak->IsVisible(true); }), 3);
                 Rml::ElementList ratings;
                 roster->GetOwnerDocument()->QuerySelectorAll(ratings, ".overlay-card .chip-mmr");
                 int visibleRatings = 0;
@@ -1029,6 +1064,9 @@ static void CaptureHistory(bool native, CardCapture cardCapture = CardCapture::N
                 EXPECT_FALSE(roster->IsVisible(true));
                 EXPECT_LT(stats->GetOffsetHeight(), 220 * dpi);
                 capture(detailsImage);
+                auto* lobby = find(".overlay-card .lobby-rank-table");
+                ASSERT_NE(lobby, nullptr);
+                EXPECT_LE(lobby->GetScrollWidth(), lobby->GetClientWidth() + 1);
                 Rml::ElementList cards;
                 stats->GetOwnerDocument()->QuerySelectorAll(cards, ".overlay-card");
                 std::erase_if(cards, [](auto* card) { return !card->IsVisible(true); });
@@ -1051,8 +1089,15 @@ static void CaptureHistory(bool native, CardCapture cardCapture = CardCapture::N
                     }
                 }
             }
-            state->ui.dashboardLayoutEditMode = true;
             controller.Resize(1920, 1080, 1.0f);
+            state->ui.showSessionView = true;
+            state->ui.showGraphView = false;
+            auto* session = find("[data-card='session-view']");
+            ASSERT_NE(session, nullptr);
+            capture("overlay-session.png");
+            CheckMetricTiles(*session);
+            state->ui.showSessionView = false;
+            state->ui.dashboardLayoutEditMode = true;
             controller.Update(config, true);
             capture("overlay-edit.png");
             return;
@@ -1131,23 +1176,7 @@ static void CaptureHistory(bool native, CardCapture cardCapture = CardCapture::N
                         EXPECT_LE(card->GetAbsoluteTop() + card->GetOffsetHeight(), body->GetAbsoluteTop() + body->GetClientHeight() + 1);
                     }
                 }
-                Rml::ElementList rows;
-                body->QuerySelectorAll(rows, ".glance-metrics .metric-row, .metric-pair .mini-metric");
-                ASSERT_FALSE(rows.empty());
-                for (auto* row : rows) {
-                    if (!row->IsVisible(true)) continue;
-                    auto* label = row->QuerySelector(".metric-label, .label");
-                    auto* value = row->QuerySelector(".metric-value, .value");
-                    ASSERT_NE(label, nullptr);
-                    ASSERT_NE(value, nullptr);
-                    EXPECT_LE(label->GetAbsoluteTop() + label->GetOffsetHeight(), value->GetAbsoluteTop() + 1);
-                    for (auto* line : {label, value}) {
-                        EXPECT_NEAR(line->GetAbsoluteLeft() + line->GetOffsetWidth() / 2, row->GetAbsoluteLeft() + row->GetOffsetWidth() / 2, 1);
-                        EXPECT_EQ(line->GetComputedValues().text_align(), Rml::Style::TextAlign::Center);
-                    }
-                    EXPECT_LE(value->GetAbsoluteLeft() + value->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() + 1);
-                    EXPECT_LE(value->GetAbsoluteTop() + value->GetOffsetHeight(), row->GetAbsoluteTop() + row->GetOffsetHeight() + 1);
-                }
+                CheckMetricTiles(*body);
             };
             preview(1135, 1568, "dashboard-portrait.png");
             preview(1920, 1080, "dashboard-desktop.png");

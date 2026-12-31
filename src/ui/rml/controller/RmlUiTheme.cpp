@@ -441,6 +441,11 @@ void RmlUiController::UpdateThemeProperties() {
     // Top bar and graph panel are their own layers, deliberately not derived
     // from the shell background so each stays configurable on its own.
     rule(".dashboard-topbar", "background-color", topbar);
+    rule(".topbar-actions button.ghost", "color", labelOn(config.themeButtonText, config.themeTopbar));
+    rule(".topbar-actions button.ghost:hover", "background-color", CssColor(config.themeRowHover));
+    rule(".topbar-actions button.ghost:hover", "color", labelOn(config.themeButtonText, Themes::Composite(config.themeRowHover, config.themeTopbar)));
+    rule(".topbar-actions button.ghost:active", "background-color", CssColor(config.themeSelection));
+    rule(".topbar-actions button.ghost:active", "color", labelOn(config.themeText, config.themeSelection));
     rule(".win-icon-restore .restore-front", "background-color", topbar);
     rule(".graph-wrap", "background-color", graphPanel);
     rule(".graph-band-label, .graph-band-short, .graph-rank-label, .graph-label", "font-effect",
@@ -480,7 +485,7 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selectors, "border-right-color", side);
         rule(selectors, "border-bottom-color", CssColor({0, 0, 0, (light ? 0.24f : 0.70f) * strength}));
     };
-    const std::string raisedCards = ".dashboard-widget, .overlay-card, .whats-new-card, .whats-new-tile, .appearance-preview";
+    const std::string raisedCards = ".dashboard-widget, .overlay-card, [data-card='session-view'], .whats-new-card, .whats-new-tile, .appearance-preview";
     if (raised) {
         bevel(raisedCards + ", .team-block .player-row", 1.f);
         rule(raisedCards, "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
@@ -492,7 +497,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule(".whats-new-head", "decorator", "horizontal-gradient(" + CssColor({accentFill.r, accentFill.g, accentFill.b, 0.38f}) + " " + CssColor({accentFill.r, accentFill.g, accentFill.b, 0.04f}) + ")");
     rule(".whats-new-title, .whats-new-name", "color", text);
     rule(".whats-new-version, .whats-new-detail, .whats-new-section", "color", muted);
-    rule(".overlay-edit", "border-color", accent);
+    rule(".overlay-card.overlay-edit", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "border-color", accent);
     rule(".overlay-card.dock-hover-target", "background-color", CssColor(MixThemeColor(m_config.themeBg, accentFill, 0.12f)));
     rule(".dashboard-edit-active .dashboard-widget", "border-color", line);
@@ -530,19 +535,22 @@ void RmlUiController::UpdateThemeProperties() {
         for (const auto& swatch : kPlatformPalette)
             rule(team.block + "." + swatch.className, "color", CssColor(AccentOn(SwatchColor(swatch.color), team.row)));
     }
-    constexpr std::string_view tiles = ".dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .mini-metric";
-    rule(".dashboard-tiles .dashboard-widget", "decorator",
+    constexpr std::string_view tiles = ".live-tiles .glance-metrics > .metric-row, .live-tiles .mini-metric";
+    constexpr std::string_view liveCards = ".live-tiles .dashboard-widget, .overlay-card, [data-card='session-view']";
+    rule(liveCards, "decorator",
          light ? gradient(ink(0.02f), ink(0.08f)) : gradient(ink(0.08f), ink(0.02f)));
     rule(tiles, "decorator", light ? gradient(ink(0.035f), ink(0.12f)) : gradient(ink(0.12f), ink(0.035f)));
     if (raised) {
         bevel(tiles, 0.8f);
     } else {
         rule(tiles, "border-color", "transparent");
-        rule(".dashboard-tiles .dashboard-widget", "border-color", "transparent");
+        rule(liveCards, "border-color", "transparent");
     }
     if (config.font_display.empty())
-        rule(".dashboard-tiles .dashboard-widget-title .name", "font-family", "\"Inter\"");
-    rule(".dashboard-tiles .lobby-rank-table .lobby-rank-row.self", "decorator", gradient(ink(0.065f), ink(0.065f)));
+        rule(".live-tiles .dashboard-widget-title .name, .live-tiles .overlay-widget-title, .live-tiles .card-title", "font-family", "\"Inter\"");
+    rule(".live-tiles .lobby-rank-table .lobby-rank-row.self", "decorator", gradient(ink(0.065f), ink(0.065f)));
+    rule(".roster-footer b", "background-color", CssColor(ink(0.09f)));
+    rule(".roster-footer b", "color", labelOn(config.themeText, config.themeBg));
 
     for (const char* selector : {".note-badge", ".chip.chip-tag", ".scout-tag"}) {
         rule(selector, "background-color", CssColor(m_config.themeScoutTag));
@@ -551,7 +559,7 @@ void RmlUiController::UpdateThemeProperties() {
     }
     rule(".note-badge:hover, .scout-tag:hover", "border-color", scaledColor(m_config.themeScoutTag, 1.9f, 1.0f));
     rule(".player-chip", "background-color", scaledColor(m_config.themeRosterCard, 1.3f, 0.85f));
-    rule(".stat-cell, .mini-metric, .dashboard-tiles .glance-metrics > .metric-row", "background-color", CssColor(m_config.themeStatBox));
+    rule(".stat-cell, .mini-metric, .live-tiles .glance-metrics > .metric-row", "background-color", CssColor(m_config.themeStatBox));
     rule(".match-data", "background-color", CssColor(m_config.themeMatchRow));
     rule(".match-data.match-even", "background-color", CssColor(m_config.themeMatchRow));
     rule(".match-data.match-odd", "background-color", CssColor(m_config.themeMatchRowAlt));
