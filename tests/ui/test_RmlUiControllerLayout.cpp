@@ -653,6 +653,55 @@ TEST_F(RmlUiControllerStateTest, OverlayDefaultHoldAndDetailsFitMeasuredTeamsAcr
     }
 }
 
+TEST_F(RmlUiControllerStateTest, MatchStatsShortcutWorksAfterMovingOrUndockingCards) {
+    using Id = DashboardLayout::WidgetId;
+    WarpDevice warp;
+    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    for (const bool undocked : {false, true}) {
+        SCOPED_TRACE(undocked);
+        auto state = std::make_shared<UiState>();
+        auto config = Config::Read();
+        config.ResetLayouts();
+        config.motion_level = 0;
+        config.key_expand = VK_F7;
+        auto& layout = config.overlay_layout;
+        for (auto& card : layout.containers) {
+            card.SetPosition(card.x, card.y);
+            if (card.id != "main_stack") continue;
+            card.alignRight = true;
+            if (undocked) std::erase(card.widgets, Id::LiveMatchStats);
+        }
+        if (undocked) {
+            layout.containers.push_back({.id = "stats", .x = 500.f, .y = 300.f, .widgets = {Id::LiveMatchStats}, .userPositioned = true});
+            layout.widgetVisibility[Id::LiveMatchStats] = {};
+        }
+        RmlUiController controller(state, nullptr);
+        ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1920, 1080, 1.f));
+        state->SetOverlayVisible(true);
+        controller.Update(config);
+        const auto shown = [&](const char* selector) {
+            auto* widget = OverlayRoot(controller)->QuerySelector(selector);
+            return widget && widget->IsVisible(true);
+        };
+        for (const bool expanded : {false, true, false}) {
+            SCOPED_TRACE(expanded);
+            state->ui.h2hExpanded = expanded;
+            controller.Update(config, false);
+            controller.Render();
+            EXPECT_EQ(shown("[data-live-widget='live-match']"), expanded);
+            EXPECT_TRUE(shown("[data-live-widget='live-roster']"));
+            EXPECT_TRUE(shown("[data-live-widget='lobby-ranks']"));
+            Rml::ElementList footers;
+            OverlayRoot(controller)->QuerySelectorAll(footers, ".roster-footer");
+            std::erase_if(footers, [](auto* footer) { return !footer->IsVisible(true); });
+            ASSERT_EQ(footers.size(), 1u);
+            const auto hint = footers.front()->GetInnerRML();
+            EXPECT_NE(hint.find("F7"), std::string::npos);
+            EXPECT_NE(hint.find(expanded ? "Hide stats" : "Match stats"), std::string::npos);
+        }
+    }
+}
+
 TEST_F(RmlUiControllerStateTest, OverlayEditorWarnsAboutCarWithoutMovingSavedCard) {
     WarpDevice warp;
     if (!warp.Create(1280, 720)) GTEST_SKIP() << "WARP not available.";

@@ -166,6 +166,34 @@ TEST(LayoutPresets, DefaultHoldExplainsDetailShortcutWithoutChangingExplicitRule
     EXPECT_EQ(LayoutPresets::PageFor(config, Id::LobbyRanks), OverlayPage::Both);
 }
 
+TEST(LayoutPresets, MovedCardsKeepTheMatchStatsShortcut) {
+    using LayoutPresets::OverlayPage;
+    ConfigData config;
+    config.key_expand = VK_F7;
+    for (auto& card : config.overlay_layout.containers)
+        card.SetPosition(card.x, card.y);
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Details);
+    for (Id id : {Id::LiveRoster, Id::RankProgress, Id::LobbyRanks, Id::PreviousGames})
+        EXPECT_EQ(LayoutPresets::PageFor(config, id), OverlayPage::Both);
+
+    // Undocking a card saves its inherited rule.
+    config.overlay_layout.widgetVisibility[Id::LiveMatchStats] = {.mode = Visibility::KeyHeld};
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Details);
+
+    config.overlay_layout.widgetVisibility[Id::LiveMatchStats] = {.mode = Visibility::AlwaysInMatch};
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Both);
+    config.overlay_layout.widgetVisibility.erase(Id::LiveMatchStats);
+
+    WidgetSettings::SetEnabled(config, Id::LiveRoster, false, false, 1280, 720);
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Both);
+    WidgetSettings::SetEnabled(config, Id::LiveRoster, false, true, 1280, 720);
+
+    config.key_expand = 0;
+    config.gamepad_expand = -1;
+    config.gamepad_expand_raw = false;
+    EXPECT_EQ(LayoutPresets::PageFor(config, Id::LiveMatchStats), OverlayPage::Both);
+}
+
 TEST(LayoutPresets, NeverGrantsSharingOrRollsBackPrivacyWhenRestoringCards) {
     ConfigData config;
     config.custom_api_enabled = false;

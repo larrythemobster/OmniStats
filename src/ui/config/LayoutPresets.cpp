@@ -106,10 +106,10 @@ namespace LayoutPresets {
     }
 
     OverlayPage PageFor(const ConfigData& config, Id widget) {
-        // Only the stock hold shortcut has two pages. Explicit rules stand alone,
+        // Only the stock hold layout has two pages. Explicit rules stand outside them,
         // including a user choosing "While key held" for a detail card.
         const int pad = config.gamepad_expand_raw ? config.gamepad_expand_raw_button : config.gamepad_expand;
-        if (Active(config, false) != Mode::Custom || (config.key_expand <= 0 && pad < 0)) return OverlayPage::Both;
+        if (config.key_expand <= 0 && pad < 0) return OverlayPage::Both;
         const auto& layout = config.overlay_layout;
         const auto stockHold = [&](Id id) {
             if (layout.widgetVisibility.contains(id) || !WidgetSettings::Enabled(config, id, false)) return false;
@@ -121,10 +121,15 @@ namespace LayoutPresets {
         };
         if (widget != Id::LiveRoster && widget != Id::RankProgress && widget != Id::LiveMatchStats &&
             widget != Id::LobbyRanks && widget != Id::PreviousGames) return OverlayPage::Both;
-        if (!stockHold(widget)) return OverlayPage::Both;
-        if (widget != Id::LiveRoster && !stockHold(Id::LiveRoster)) return OverlayPage::Both;
-        if (!stockHold(Id::LiveMatchStats) && !stockHold(Id::LobbyRanks) && !stockHold(Id::PreviousGames)) return OverlayPage::Both;
-        return widget == Id::LiveRoster || widget == Id::RankProgress ? OverlayPage::Roster : OverlayPage::Details;
+        if (stockHold(Id::LiveRoster) && (stockHold(Id::LiveMatchStats) || stockHold(Id::LobbyRanks) || stockHold(Id::PreviousGames))) {
+            if (!stockHold(widget)) return OverlayPage::Both;
+            return widget == Id::LiveRoster || widget == Id::RankProgress ? OverlayPage::Roster : OverlayPage::Details;
+        }
+        // Any other layout keeps its cards up and only toggles match stats. The roster carries the shortcut hint.
+        const bool toggled = widget == Id::LiveMatchStats && WidgetSettings::Enabled(config, widget, false) &&
+                             WidgetSettings::Enabled(config, Id::LiveRoster, false) &&
+                             OverlayLayout::GetWidgetVisibility(layout, widget).mode == Visibility::KeyHeld;
+        return toggled ? OverlayPage::Details : OverlayPage::Both;
     }
 
     Mode Active(const ConfigData& config, bool dashboard) {
