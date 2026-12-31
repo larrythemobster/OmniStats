@@ -418,18 +418,6 @@ namespace RmlUiDetail {
         return 0;
     }
 
-    int DivisionColorResourceIndex(const std::string& tier) {
-        const int index = TierResourceIndex(tier);
-        if (index >= 1 && index <= 3) return 1;
-        if (index >= 4 && index <= 6) return 2;
-        if (index >= 7 && index <= 9) return 3;
-        if (index >= 10 && index <= 12) return 4;
-        if (index >= 13 && index <= 15) return 5;
-        if (index >= 16 && index <= 18) return 6;
-        if (index >= 19 && index <= 22) return 7;
-        return 0;
-    }
-
     int PlaylistResourceIndex(const std::string& playlist) {
         const std::string p = ToLower(playlist);
         if (p == "1v1" || p == "duel") return 0;

@@ -696,10 +696,11 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     },
                    true);
     auto state = std::make_shared<UiState>();
-    std::vector<float> ratings;
-    for (int i = 0; i < 40; ++i)
-        ratings.push_back(800.0f + i * 2.0f);
-    SeedGraph(*state, "casual", std::move(ratings), 878, "", 100);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.myPrimaryId = match.mmrOwnerPrimaryId = kSelfId;
+        for (int i = 0; i < 40; ++i)
+            AddGraphFixtureMatch(match, kSelfId, "casual", "pan-" + std::to_string(i), 800 + i * 2, i + 1, 2, 798);
+    });
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 1000, 1.0f));
     controller.Render();
@@ -741,8 +742,9 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     EXPECT_EQ(state->ui.graphOffset, 0);
 
     EXPECT_EQ(TextOf(graph->QuerySelector(".graph-range")), "16-40 of 40");
-    EXPECT_EQ(TextOf(graph->QuerySelector(".graph-first")), "Game 16: 830");
-    EXPECT_EQ(TextOf(graph->QuerySelector(".graph-last")), "Latest 878");
+    EXPECT_EQ(graph->QuerySelector(".graph-header"), nullptr);
+    EXPECT_TRUE(HasDomGraphTooltip(graph, "830 MMR"));
+    EXPECT_TRUE(HasDomGraphTooltip(graph, "878 MMR"));
     EXPECT_EQ(graph->QuerySelector("[data-action='graph-zoom-in']"), nullptr);
     EXPECT_EQ(graph->QuerySelector("[data-action='graph-zoom-out']"), nullptr);
     EXPECT_EQ(graph->QuerySelector("[data-action='graph-mode']"), nullptr);
@@ -759,8 +761,7 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
         EXPECT_TRUE(plot->HasAttribute("data-retained-graph"));
         EXPECT_EQ(TextOf(graph->QuerySelector(".graph-range")),
                   std::to_string(16 - offset) + '-' + std::to_string(40 - offset) + " of 40");
-        EXPECT_EQ(TextOf(graph->QuerySelector(".graph-last")),
-                  "Game " + std::to_string(40 - offset) + ": " + std::to_string(878 - 2 * offset));
+        EXPECT_TRUE(HasDomGraphTooltip(graph, std::to_string(878 - 2 * offset) + " MMR"));
         const auto& visible = GraphView(controller);
         ASSERT_FALSE(visible.points.empty());
         EXPECT_EQ(visible.baseline, visible.points.front().y);
@@ -770,6 +771,70 @@ TEST_F(RmlUiControllerStateTest, PannedGraphUsesVisibleRatingsAndDisablesBoundar
     EXPECT_TRUE(older->HasAttribute("disabled"));
     Click(controller, older);
     EXPECT_EQ(state->ui.graphOffset, 15);
+}
+
+TEST_F(RmlUiControllerStateTest, NarrowDashboardKeepsPlaylistAndPanButtonsOnTheTitleRow) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1200, 900));
+    auto config = Config::Read();
+    config.second_monitor_mode = true;
+    config.graph_default_lifetime = true;
+    config.dashboard_layout = DashboardLayout::DefaultLayout();
+    auto state = std::make_shared<UiState>();
+    state->ui.showLifetimeGraph = true;
+    LiveMatchStoreTestAccess::SetLocalPrimaryId(*state->liveMatch, "Steam|graph");
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    std::vector<int> ratings;
+    for (int i = 0; i < 71; ++i)
+        ratings.push_back(1113 + i * 2);
+    SeedLifetimeGraph(*db, ratings);
+    RmlUiController controller(state, db);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.f));
+    controller.Update(config, true);
+    ASSERT_TRUE(WaitForLifetimeGraph(*db));
+    for (const auto [width, height] : {std::pair{1200, 900}, {806, 498}, {800, 500}, {984, 900}, {1200, 900}}) {
+        SCOPED_TRACE(width);
+        controller.Resize(width, height, 1.f);
+        controller.Update(config, true);
+        controller.Render();
+        auto* root = DashboardRoot(controller);
+        for (const char* id : {"live-roster", "mmr-graph"}) {
+            SCOPED_TRACE(id);
+            auto* card = root->QuerySelector(std::string(".dashboard-widget[data-widget='") + id + "']");
+            ASSERT_NE(card, nullptr);
+            auto* title = card->QuerySelector(".dashboard-widget-title .name");
+            auto* menu = card->QuerySelector(".widget-controls select");
+            ASSERT_TRUE(title && menu);
+            const auto right = [](Rml::Element* e) { return e->GetAbsoluteLeft() + e->GetOffsetWidth(); };
+            const auto fits = [&](Rml::Element* control) {
+                EXPECT_TRUE(control->IsVisible(true));
+                EXPECT_GE(control->GetAbsoluteLeft(), right(title));
+                EXPECT_LT(control->GetAbsoluteTop(), title->GetAbsoluteTop() + title->GetOffsetHeight());
+                EXPECT_LE(right(control), right(card));
+            };
+            fits(menu);
+            if (card->GetAttribute<Rml::String>("data-widget", "") != "mmr-graph") continue;
+            auto* newer = card->QuerySelector("[data-action='graph-pan-newer']");
+            auto* older = card->QuerySelector("[data-action='graph-pan-older']");
+            auto* range = card->QuerySelector(".graph-range");
+            auto* plot = card->QuerySelector(".graph-wrap");
+            ASSERT_TRUE(newer && older && range && plot);
+            fits(older);
+            fits(newer);
+            EXPECT_GE(older->GetAbsoluteLeft(), right(menu));
+            EXPECT_GE(newer->GetAbsoluteLeft(), right(older));
+            EXPECT_EQ(TextOf(range), "47-71 of 71");
+            EXPECT_LE(right(range), right(card));
+            if (width <= 984) {
+                EXPECT_GE(range->GetAbsoluteTop(), plot->GetAbsoluteTop() + plot->GetOffsetHeight());
+                EXPECT_LE(range->GetAbsoluteTop() + range->GetOffsetHeight(), card->GetAbsoluteTop() + card->GetOffsetHeight());
+            } else {
+                fits(range);
+            }
+        }
+        if (width == 806) CaptureKickoffView(warp, controller, "dashboard-narrow-pan.png");
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, LifetimeGraphDefaultSwitchesBothSurfacesAndAllowsTemporaryOverride) {

@@ -154,11 +154,10 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             if (showRank && config.use_rank_icons) {
                 const int tierIndex = (settled || mmr > 0) ? TierResourceIndex(tier) : 23;
                 row.rank_icon = "res://images/Tiers/" + std::to_string(tierIndex) + ".png";
-                const int division = (settled || mmr > 0) ? DivisionLevel(tier) : 0;
+                const int division = tierIndex > 0 && tierIndex < 22 ? DivisionLevel(tier) : 0;
                 if (division > 0) {
-                    const int filled = DivisionColorResourceIndex(tier);
-                    for (int d = 4; d >= 1; --d)
-                        row.divisions[4 - d] = "res://images/Divisions/" + std::to_string(d <= division ? filled : 0) + ".png";
+                    const int emblem = division - 1 + (config.use_roman_numerals ? 0 : 4);
+                    row.division_icon = "res://images/Divisions/" + std::to_string(emblem) + ".png";
                 }
             }
             if (mmr > 0) {

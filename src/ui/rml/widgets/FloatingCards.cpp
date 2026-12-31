@@ -159,7 +159,7 @@ std::string RmlUiController::RenderSessionView() {
     if (config.key_cycle > 0 && config.graph_follow_current_playlist)
         out << "<span class='label'>" << Escape(GetKeyDisplayName(config.key_cycle)) << " Playlist</span>";
     out << "</div>";
-    out << (graph ? RenderMmrGraph(false, false) : RenderSessionStats(true, true));
+    out << (graph ? RenderMmrGraph(GraphSurface::Floating) : RenderSessionStats(true, true));
     out << "</div>";
     return out.str();
 }

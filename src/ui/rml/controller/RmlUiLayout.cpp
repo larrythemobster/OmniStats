@@ -61,7 +61,7 @@ namespace {
         R"(</div><div class='muted label' data-if='team.players.size == 0'>Waiting for players...</div>)"
         R"(<div class='player-row' data-for='player : team.players' data-class-self='player.self'>)"
         R"(<div class='player-crest' data-if="player.rank_icon != ''"><span class='rank-badge tooltip-host'><img class='rank-icon' data-attr-src='player.rank_icon'/>)"
-        R"(<span class='division-stack' data-if="player.divisions[0] != ''"><img class='division-pill' data-for='pill : player.divisions' data-attr-src='pill'/></span>)"
+        R"(<img class='division-emblem' data-if="player.division_icon != ''" data-attr-src='player.division_icon' data-attr-data-rank-color='player.rank_color'/>)"
         R"(<span class='tooltip-bubble' data-if="player.rank_tip != ''">{{player.rank_tip}}</span></span></div>)"
         R"(<div class='player-identity'><div class='player-headline'><span class='value player-name-text' data-class-player-link="player.profile_action != ''" data-attr-data-action='player.profile_action' data-attr-data-pid='player.profile_id' data-attr-data-name='player.name'>{{player.name}}</span>)";
 
@@ -189,9 +189,9 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         return RenderSessionStats(true, true);
     case DashboardLayout::WidgetId::MmrGraph: {
         if (dashboard && m_telemetry) m_telemetry->RecordMilestone(TelemetryManager::Milestone::MmrGraphView);
-        if (!dashboard) return RenderMmrGraph(true, true);
-        return RenderMmrGraph(false, false) + "<div class='graph-resize-handle' data-action='graph-resize' "
-                                              "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
+        if (!dashboard) return RenderMmrGraph(GraphSurface::Overlay);
+        return RenderMmrGraph(GraphSurface::Dashboard) + "<div class='graph-resize-handle' data-class-has-range='mmr_graph.pan.size != 0' data-action='graph-resize' "
+                                                         "title='Drag to resize the graph'><div class='graph-resize-grip'></div></div>";
     }
     case DashboardLayout::WidgetId::StreaksStats:
         return kStreaksStatsRml;

@@ -145,7 +145,7 @@ struct MmrGraphView {
     };
 
     Rml::String category, category_label, mode, session_title, viewing_account, height;
-    Rml::String empty_text, empty_hint, alternate_category, latest_delta;
+    Rml::String empty_text, empty_hint, alternate_category;
     Rml::String baseline, upgrade_x;
     Rml::String first_label, last_label, neutral_label;
     Rml::String halo_class, halo_x, halo_y;
@@ -272,7 +272,7 @@ class RmlLiveModel {
         std::string name, primary_id, profile_id, profile_action;
         std::string platform, platform_class;
         std::string rank_label, rank_color, rank_tip, rank_icon, rank_source;
-        std::array<std::string, 4> divisions;
+        std::string division_icon;
         std::string match_count, wins;
         std::string streak_label;
         int streak = 0;

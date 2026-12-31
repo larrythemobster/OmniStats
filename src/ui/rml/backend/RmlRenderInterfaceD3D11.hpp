@@ -49,7 +49,7 @@ class RmlRenderInterfaceD3D11 final : public Rml::RenderInterface {
     };
 
     bool CreatePipeline();
-    bool CreateTextureFromRgba(const unsigned char* rgba, int width, int height, Rml::TextureHandle& handle);
+    bool CreateTextureFromRgba(const unsigned char* rgba, int width, int height, Rml::TextureHandle& handle, bool mipmaps = false);
     bool LoadEmbeddedPng(const std::string& source, Rml::TextureHandle& handle, Rml::Vector2i& dimensions);
     bool LoadDiskPng(const std::string& source, Rml::TextureHandle& handle, Rml::Vector2i& dimensions);
     // Color-picker gradients. RmlUi paints CSS gradients through render-interface

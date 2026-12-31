@@ -82,7 +82,6 @@ namespace {
         R"(<mmrgraphlines class='graph-baseline' dashed='1'></mmrgraphlines><span class='graph-first'>{{mmr_graph.first_label}}</span></div>)"
         R"(<div class='row graph-reading' data-if="mmr_graph.last_label != ''">)"
         R"(<span class='mono'>&#x2192;</span><span class='graph-last'>{{mmr_graph.last_label}}</span></div>)"
-        R"(<span class='graph-change mono' data-if="mmr_graph.latest_delta != ''">{{mmr_graph.latest_delta}}</span>)"
         R"(<div class='row graph-reading muted' data-if="mmr_graph.neutral_label != ''">)"
         R"(<span class='graph-point neutral'></span><span class='graph-neutral-label'>{{mmr_graph.neutral_label}}</span></div>)"
         R"(<span class='label graph-interaction' data-if="mmr_graph.last_label != ''">Hover a point for details</span>)";
@@ -297,11 +296,6 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
                 delta = series.lifetime->deltas[timeIdx].value;
                 estimatedDelta = series.lifetime->deltas[timeIdx].status == HistoryRatingStatus::Estimated;
             }
-            if (current && !window.canPanNewer && delta) {
-                if (estimatedDelta) view.latest_delta = "~";
-                if (*delta > 0) view.latest_delta += '+';
-                view.latest_delta += std::to_string(*delta) + " last game";
-            }
             hasFlat |= delta == 0;
             hasMissingDelta |= !delta;
             estimatedValue = sample ? sample->valueEstimated
@@ -381,19 +375,22 @@ std::string RmlUiController::RenderGraphPanControls() const {
     return kGraphPanRml;
 }
 
-std::string RmlUiController::RenderMmrGraph(bool showCategoryBadge, bool showPanControls) {
+std::string RmlUiController::RenderMmrGraph(GraphSurface surface) {
     std::string rml;
     if (LayoutPresets::Active(m_config, m_config.second_monitor_mode) != LayoutPresets::Mode::Streamer)
         rml = R"(<div class='label' data-if="mmr_graph.viewing_account != ''">{{mmr_graph.viewing_account}}</div>)";
-    rml += showCategoryBadge ? R"(<div class='row wrap graph-header'><span class='badge'>{{mmr_graph.category_label}}</span>)"
-                             : R"(<div class='row wrap graph-header' data-if='mmr_graph.has_points'>)";
-    rml += kGraphKeyRml;
-    if (showPanControls) {
-        rml += R"(<div class='row graph-navigation' data-if='mmr_graph.pan.size != 0'>)";
-        rml += kGraphPanRml;
+    if (surface != GraphSurface::Dashboard) {
+        const bool overlay = surface == GraphSurface::Overlay;
+        rml += overlay ? R"(<div class='row wrap graph-header'><span class='badge'>{{mmr_graph.category_label}}</span>)"
+                       : R"(<div class='row wrap graph-header' data-if='mmr_graph.has_points'>)";
+        rml += kGraphKeyRml;
+        if (overlay) {
+            rml += R"(<div class='row graph-navigation' data-if='mmr_graph.pan.size != 0'>)";
+            rml += kGraphPanRml;
+            rml += "</div>";
+        }
         rml += "</div>";
     }
-    rml += "</div>";
     rml += kGraphWrapRml;
     // The match summary can remount the floating plot before the same frame publishes the result.
     rml += "<mmrgraphlines class='graph-plot' plot='1' arrival='";

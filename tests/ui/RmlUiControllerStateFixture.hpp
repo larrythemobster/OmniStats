@@ -136,7 +136,7 @@ class RmlUiControllerStateTest : public ::testing::Test {
         });
     }
     std::string GraphMarkup(RmlUiController& controller) {
-        return controller.RenderMmrGraph(true, true);
+        return controller.RenderMmrGraph(RmlUiController::GraphSurface::Overlay);
     }
     std::string RenderCompactSession(RmlUiController& controller) {
         return controller.RenderSessionStats(true, false);

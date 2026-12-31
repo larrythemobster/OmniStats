@@ -164,8 +164,8 @@ div.value { display: block; }
     background-color: #141414b0;
 }
 .player-row.self { border-color: #3a2731; background-color: #191019c0; }
-.player-crest { display: flex; flex-shrink: 0; align-items: center; width: 56dp; margin-right: 12dp; }
-.player-crest .rank-badge { margin-right: 0; }
+.player-crest { display: flex; flex-shrink: 0; align-items: center; width: 58dp; margin-right: 12dp; }
+.player-crest .rank-badge { margin: 0 0 0 -3dp; }
 .player-identity { display: flex; flex-direction: column; flex-grow: 1; min-width: 0; width: 0; }
 .player-headline { display: flex; flex-direction: row; align-items: center; gap: 6dp; min-width: 0; }
 .player-name-text {
@@ -306,7 +306,7 @@ div.value { display: block; }
 }
 .lobby-rank-header { min-height: 22dp; font-size: 9dp; font-weight: 700; letter-spacing: 0.3dp; color: #8993a2; }
 .lobby-rank-header .player-name { display: flex; align-items: center; }
-.rank-icon { width: 39dp; height: 26dp; margin-right: 5dp; }
+.rank-icon { width: 45dp; height: 30dp; margin-right: -3dp; }
 
 .lobby-rank-heading { display: block; width: 100%; text-align: center; }
 .lobby-rank-header .player-name .lobby-rank-heading { text-align: left; }
@@ -546,7 +546,7 @@ button.version-update .tooltip-bubble {
 .roster-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7dp; margin-top: 4dp; padding-top: 5dp; border-top: 1dp #2a2a2a88; color: #9aa4b2; font-size: 11dp; }
 .roster-footer span { white-space: nowrap; }
 .dashboard-widget-title { display: flex; flex-flow: row wrap; align-items: center; margin-bottom: 4dp; }
-.dashboard-widget-title .name { font-family: "Russo One"; font-size: 15dp; letter-spacing: 0.4dp; }
+.dashboard-widget-title .name { font-family: "Russo One"; font-size: 14dp; letter-spacing: 0.2dp; }
 .dashboard-content { display: block; width: 100%; flex-grow: 1; flex-basis: 0; min-height: 0; padding: 6dp 8dp; box-sizing: border-box; overflow-y: auto; }
 .dashboard-zone-top { display: block; width: 100%; margin-bottom: 6dp; box-sizing: border-box; }
 .dashboard-columns { display: flex; flex-direction: row; width: 100%; gap: 8dp; align-items: flex-start; box-sizing: border-box; }
@@ -1271,7 +1271,6 @@ scrollbarvertical sliderbar:active { background-color: #ff0021cc; }
 .graph-reading { flex: 0 0 auto; gap: 5dp; font-size: 12dp; font-weight: 600; white-space: nowrap; }
 .graph-reading.muted { font-weight: 400; }
 .graph-interaction { font-size: 11dp; }
-.graph-change { display: none; }
 .graph-empty button { align-self: flex-start; }
 .overlay-card .graph-interaction { display: none; }
 .graph-reading .graph-baseline { position: static; flex: 0 0 24dp; width: 24dp; height: 2dp; opacity: 0.8; }
@@ -1548,9 +1547,6 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-widget .gamemode-breakdown .value, .dashboard-widget .gamemode-breakdown .label,
 .dashboard-widget .gamemode-breakdown .mono { font-size: 12dp; }
 .dashboard-widget .rank-progress { margin-bottom: 0; }
-.dashboard-widget .graph-header { margin-bottom: 2dp; min-height: 18dp; }
-.dashboard-widget .graph-last { font-size: 16dp; font-weight: 700; }
-.dashboard-widget .graph-change { display: block; font-size: 12dp; }
 .dashboard-widget .mini-metric { flex-direction: row; gap: 8dp; min-height: 26dp; padding: 2dp 4dp; }
 .dashboard-widget .mini-metric .label { margin-bottom: 0; }
 
@@ -1580,8 +1576,9 @@ body.toast-document { z-index: 100; pointer-events: none; }
 
 @media (max-width: 1500dp) {
     .dashboard-widget .team-block .player-row { padding: 4dp; min-height: 48dp; }
-    .dashboard-widget .team-block .player-crest { width: 46dp; margin-right: 10dp; }
-    .dashboard-widget .player-crest .rank-icon { width: 30dp; height: 20dp; margin-right: 2dp; }
+    .dashboard-widget .team-block .player-crest { width: 48dp; margin-right: 10dp; }
+    .dashboard-widget .player-crest .rank-icon { width: 36dp; height: 24dp; margin-right: -2dp; }
+    .dashboard-widget .player-crest .division-emblem { width: 17dp; height: 25dp; }
     .dashboard-widget .team-block .player-name-text { font-size: 14dp; }
     .dashboard-widget .team-block .chip-mmr { font-size: 17dp; flex-basis: 2.6em; }
     .dashboard-widget .player-records { margin: 0 4dp; }
@@ -1594,7 +1591,7 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-tiles .dashboard-zone-top { margin-bottom: 0; }
 .dashboard-tiles .dashboard-widget { padding: 13dp 15dp; margin-bottom: 12dp; border-radius: 13dp; }
 .dashboard-tiles .dashboard-widget-title { margin-bottom: 10dp; row-gap: 5dp; }
-.dashboard-tiles .dashboard-widget-title .name { font-size: 17dp; font-weight: 700; line-height: 1.2; letter-spacing: 0; }
+.dashboard-tiles .dashboard-widget-title .name { font-size: 16dp; font-weight: 700; line-height: 1.2; letter-spacing: 0; }
 .dashboard-tiles .widget-controls { gap: 7dp; }
 .dashboard-tiles .dashboard-widget-title .label { font-size: 12.5dp; margin-right: 5dp; }
 
@@ -1688,7 +1685,6 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-tiles [data-widget="rank-progress"] .dashboard-widget-title { margin-bottom: 4dp; }
 .dashboard-tiles .rank-progress-names { margin-bottom: 2dp; }
 .dashboard-tiles .rank-progress-note { text-align: left; margin-top: 2dp; font-size: 12dp; }
-.dashboard-tiles .dashboard-widget .graph-header { margin-bottom: 7dp; }
 .dashboard-tiles .graph-wrap { border-radius: 8dp; }
 
 /* Pack adjacent short cards in their saved order. Edit mode keeps one drop target per row. */
@@ -1712,7 +1708,6 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-tiles .dashboard-widget-title { margin-bottom: 6dp; }
     .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 41dp; padding: 1dp 5dp; }
     .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 18dp; }
-    .dashboard-tiles .dashboard-widget .graph-header { margin-bottom: 3dp; }
     .dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 1dp 4dp; }
     .dashboard-tiles .gamemode-breakdown .row { min-height: 22dp; }
 }
@@ -1724,7 +1719,7 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-tiles .dashboard-widget[data-widget="lobby-ranks"] { flex-basis: 21em; }
     .dashboard-tiles .dashboard-widget[data-widget="gamemodes"] { flex-basis: 18em; }
     .dashboard-tiles .dashboard-widget-title { margin-bottom: 4dp; }
-    .dashboard-tiles .dashboard-widget-title .name { font-size: 16dp; }
+    .dashboard-tiles .dashboard-widget-title .name { font-size: 15dp; }
     .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 5dp; }
     .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 36dp; padding: 1dp 4dp; gap: 0; }
     .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 12dp; }
@@ -1753,7 +1748,7 @@ body.toast-document { z-index: 100; pointer-events: none; }
 @media (max-height: 920dp) {
     .dashboard-tiles .dashboard-widget { padding: 3dp 7dp; margin-bottom: 4dp; }
     .dashboard-tiles .dashboard-widget-title { margin-bottom: 2dp; }
-    .dashboard-tiles .dashboard-widget-title .name { font-size: 15dp; }
+    .dashboard-tiles .dashboard-widget-title .name { font-size: 14dp; }
     .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 4dp; }
     .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 34dp; padding: 1dp 3dp; }
     .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 11dp; }
@@ -1802,9 +1797,21 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-tiles .lobby-rank-table .lobby-rank-value span.mono { font-size: 12dp; }
 }
 
+@media (max-width: 1100dp) {
+    .dashboard-widget-title .widget-controls { gap: 5dp; }
+    .dashboard-widget-title .widget-controls .label { font-size: 11dp; margin-right: 0; }
+    .dashboard-widget-title[data-widget="live-roster"] .compact-select,
+    .dashboard-widget-title[data-widget="mmr-graph"] .compact-select { width: 108dp; min-width: 108dp; }
+    .dashboard-widget-title .compact-select selectvalue { padding-left: 6dp; padding-right: 21dp; }
+    .dashboard-widget-title .compact-select selectarrow { right: 2dp; }
+    /* Keep the range in the resize strip so both pan buttons stay beside the selector. */
+    .dashboard-widget[data-widget="mmr-graph"] { position: relative; }
+    .dashboard-widget .widget-controls .graph-range { position: absolute; right: 10dp; bottom: 5dp; margin: 0; pointer-events: none; }
+    .dashboard-widget .graph-resize-handle.has-range { height: 18dp; }
+}
 @media (max-width: 980dp) {
     .dashboard-tiles .dashboard-columns { gap: 9dp; }
-    .dashboard-tiles .dashboard-widget-title .name { font-size: 16dp; }
+    .dashboard-tiles .dashboard-widget-title .name { font-size: 14dp; }
     .dashboard-tiles .team-block .player-crest { margin-right: 6dp; }
     .dashboard-tiles .team-block .player-meta, .dashboard-tiles .team-block .player-counts { column-gap: 5dp; }
     .dashboard-tiles .player-meta .player-count { font-size: 11dp; }
@@ -1882,11 +1889,8 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .platform { font-weight: 700; }
 .badge.platform { border-color: #ffffff33; }
 
-/* Native rank badge parity: tier crest + four-step Rocket League division stack. */
 .rank-badge { display: flex; flex-direction: row; align-items: center; flex-shrink: 0; margin-right: 8dp; min-width: 45dp; }
-.rank-badge .rank-icon { margin-right: 3dp; }
-.division-stack { width: 14dp; display: flex; flex-direction: column; justify-content: center; gap: 1dp; }
-.division-pill { width: 14dp; height: 4dp; }
+.division-emblem { width: 19dp; height: 28dp; flex-shrink: 0; }
 .tooltip-host { position: relative; }
 .tooltip-bubble {
     display: none;

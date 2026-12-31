@@ -289,7 +289,10 @@ class RmlUiController final : public Rml::EventListener {
     std::string RenderDashboardControls(DashboardLayout::WidgetId id) const;
     std::string RenderLiveMatchStats();
     std::string RenderSessionStats(bool compact = false, bool includeStreak = true);
-    std::string RenderMmrGraph(bool showCategoryBadge, bool showPanControls);
+    enum class GraphSurface { Dashboard,
+                              Overlay,
+                              Floating };
+    std::string RenderMmrGraph(GraphSurface surface);
     std::string RenderGraphPanControls() const;
 
     std::string RenderDemoTracker();

@@ -33,7 +33,7 @@ function graph(points,baseline){
  return append(node("div","graph mono"),scale,svg,range);
 }
 function selectedFields(items,options){const fields=options.fields==null?null:options.fields.split(",");return items.filter(([id])=>!fields||fields.includes(id)).map(([,label,v,cls])=>metric(label,v,cls));}
-function lobbyRoster(players,options){
+function lobbyRoster(players,options,romanDivisions=true){
  const roster=node("div","stream-roster"+(options.layout==="horizontal"?" roster-horizontal":""));
  let anonymousIndex=0;
  for(const [team,label] of [[0,"BLUE"],[1,"ORANGE"]]){
@@ -45,10 +45,11 @@ function lobbyRoster(players,options){
    const card=node("div","roster-player"+(p.self?" self":""));
    const crest=append(node("div","roster-crest"),icon(p.tierIcon));
    const div=Number(p.division)||0, tier=Number(p.tierIcon)||0;
-   if(div>=1&&div<=4&&tier>=1&&tier<=21){
-    const stack=node("span","division-stack");
-    for(let n=4;n>=1;n--){const img=node("img");img.alt="";img.src=new URL("../images/Divisions/"+(n<=div?Math.ceil(tier/3):0)+".png",scriptUrl).href;stack.append(img);}
-    crest.append(stack);
+   if(Number.isInteger(div)&&div>=1&&div<=4&&tier>=1&&tier<=21){
+    const emblem=node("img","division-emblem");
+    emblem.alt="Division "+(romanDivisions?["I","II","III","IV"][div-1]:div);
+    emblem.src=new URL("../images/Divisions/"+(div-1+(romanDivisions?0:4))+".png",scriptUrl).href;
+    crest.append(emblem);
    }
    const name=options.hideNames==="1"?(p.self?"You":"Player "+(++anonymousIndex)):p.name||"Player";
    const headline=append(node("div","roster-headline"),node("strong","roster-name",name));
@@ -87,7 +88,7 @@ function render(kind,d,options={}){
            metrics(...selectedFields([["goals","Goals",m.goals],["assists","Assists",m.assists],["saves","Saves",m.saves],["shots","Shots",m.shots]],options)));
   break;
  }
- case "lobby":if(!d.lobby?.length){w.append(empty("Lobby unavailable"));break;}w.append(lobbyRoster(d.lobby,options));break;
+ case "lobby":if(!d.lobby?.length){w.append(empty("Lobby unavailable"));break;}w.append(lobbyRoster(d.lobby,options,d.romanDivisions));break;
  case "streak":w.append(metrics(metric("Current streak",s.streak==null?"–":s.streak===0?"0":Math.abs(s.streak)+(s.streak>0?" W":" L"),resultClass(s.streak))));break;
  default:w.append(empty("Unknown widget"));
  }
@@ -114,6 +115,7 @@ function theme(root,palette={},opts={}){
  const rgb=parseInt(text.slice(1,7),16);
  const dark=Number.isFinite(rgb)&&.213*(rgb>>16)+.715*((rgb>>8)&255)+.072*(rgb&255)<118;
  root.style.setProperty("--halo",dark?"white":"black");
+ root.style.setProperty("--division-ink",`brightness(${dark?0.18:1})${translucent?" drop-shadow(0 0 1px var(--halo))":""}`);
  root.style.setProperty("--edge",translucent?"0 0 1px var(--halo),0 0 2px var(--halo),0 1px 3px var(--halo)":"0 0 transparent");
  root.style.setProperty("--plot-edge",translucent?"drop-shadow(0 0 1px var(--halo)) drop-shadow(0 0 2px var(--halo))":"none");
  if(!/^#[0-9a-f]{6}$/i.test(opts.graph||"")&&CSS.supports("color","color-mix(in srgb, black, white)")){

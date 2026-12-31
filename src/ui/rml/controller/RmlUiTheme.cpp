@@ -509,7 +509,7 @@ void RmlUiController::UpdateThemeProperties() {
     rule("select selectbox option:checked", "background-color", accentDark);
     rule("select selectbox option:hover, select selectbox option:checked", "color", CssColor(config.themeInputText));
     // The rank art is mostly white, so it needs shading to show on a light card.
-    if (light) rule(".rank-badge img, .review-rank-icon", "image-color", "#9a94a8");
+    if (light) rule(".rank-badge .rank-icon, .review-rank-icon", "image-color", "#9a94a8");
     rule(".player-row", "background-color", CssColor(m_config.themeRosterCard));
     rule(".player-row.self", "background-color", CssColor(m_config.themeRosterCardSelf));
     struct TeamTint {
@@ -727,13 +727,16 @@ void RmlUiController::UpdateThemeProperties() {
     const auto scaledChipBackground = MixThemeColor(config.themeSettingsPanel, Themes::ReadableText(config.themeSettingsPanel), 0.08f);
     for (const char* tier : {"Unranked", "Bronze", "Silver", "Gold", "Platinum", "Diamond", "Champion", "Grand Champion", "Supersonic Legend"}) {
         const ColorRGBA rank = Format::RankColor(tier);
-        rule("[data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, config.themeSettingsPanel)));
-        for (const auto& team : teamTints)
-            rule(team.block + "[data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, team.row)));
-        rule(".chip[data-rank-color='" + CssColor(rank) + "']", "color",
-             CssColor(AccentOn(rank, scaledChipBackground)));
+        const auto selector = "[data-rank-color='" + CssColor(rank) + "']";
+        rule(selector, "color", CssColor(AccentOn(rank, config.themeSettingsPanel)));
+        for (const auto& team : teamTints) {
+            rule(team.block + selector, "color", CssColor(AccentOn(rank, team.row)));
+            const auto division = MixThemeColor(rank, Themes::ReadableText(team.row), 0.55f);
+            rule(team.block + ".division-emblem" + selector, "image-color", CssColor(AccentOn(division, team.row)));
+        }
+        rule(".chip" + selector, "color", CssColor(AccentOn(rank, scaledChipBackground)));
         const auto band = Themes::Composite(ColorRGBA{rank.r, rank.g, rank.b, 0.17f}, config.themeGraphPanel);
-        rule(".graph-band [data-rank-color='" + CssColor(rank) + "']", "color", CssColor(AccentOn(rank, band)));
+        rule(".graph-band " + selector, "color", CssColor(AccentOn(rank, band)));
     }
     rule(".graph-label", "color", labelOn(config.themeText, config.themeGraphPanel));
     rule(".settings-footer button.ghost", "color", labelOn(config.themeButtonText, config.themeSettingsPanel));

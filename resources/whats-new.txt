@@ -10,9 +10,9 @@ fix: Missing MMR | Previous Games now checks your saved ranks to fill in missing
 fix: F5 in other apps | OmniStats no longer takes over F5 outside Rocket League, so you can refresh your browser again.
 fix: Settings that didn't save | Settings now tells you when a change didn't save and how to try again.
 more: Accounts | Sign in to OmniStats, then open Accounts > Add account and enter an Epic display name, Xbox gamertag or PlayStation online ID.
-more: Dashboard | Team names and player cards use team colors, and smaller stat tiles and match rows leave more room for Lobby Ranks.
+more: Dashboard | Team names and player cards use team colors, and smaller titles, stat tiles and match rows leave more room for other cards and controls.
 more: Lobby Ranks | Settings > Statistics now separates Live roster from Lobby ranks, and selected columns stay visible even when ratings are missing.
-more: Ranks | Lobby Ranks divisions now use Roman numerals when you turn them on in Settings > Formatting.
+more: Ranks | Live Match & Roster has larger, smoother rank icons and shares the Roman numeral setting with Lobby Ranks in Settings > Formatting.
 more: Appearance | Switching 3D card edges on or off in Settings > Appearance now changes the shading right away.
 more: Insights | Recap now opens on your last session when you haven't played yet, and your free weekly Coach report can come from any playlist you played in a session.
 more: Replays | Match details now tell you when boost pads weren't measured.

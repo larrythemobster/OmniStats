@@ -1017,7 +1017,17 @@ TEST_F(RmlUiControllerStateTest, RosterSwitchesBetweenNumericAndNamedRanks) {
     auto* icon = row->QuerySelector(".rank-icon");
     ASSERT_NE(icon, nullptr);
     EXPECT_EQ(icon->GetAttribute<Rml::String>("src", ""), "res://images/Tiers/" + std::to_string(RmlUiDetail::TierResourceIndex("Champion I Div II")) + ".png");
+    const auto emblem = [&] {
+        auto* badge = RosterRow(DashboardRoot(controller), "TestPlayer")->QuerySelector(".division-emblem");
+        return badge && badge->IsVisible(true) ? badge->GetAttribute<Rml::String>("src", "") : Rml::String{};
+    };
+    EXPECT_EQ(emblem(), "res://images/Divisions/1.png");
+    config.use_roman_numerals = false;
+    controller.Update(config);
+    RmlContext(controller)->Update();
+    EXPECT_EQ(emblem(), "res://images/Divisions/5.png");
 
+    config.use_roman_numerals = true;
     config.use_rank_icons = false;
     controller.Update(config);
     RmlContext(controller)->Update();

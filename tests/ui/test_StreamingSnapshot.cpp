@@ -22,6 +22,9 @@ TEST(StreamingSnapshotTest, RetainsLastMatchAndFiltersPrivateData) {
     ASSERT_EQ(lobby["lobby"].size(), 1);
     EXPECT_EQ(lobby["lobby"][0]["name"], "You");
     EXPECT_EQ(lobby["lobby"][0]["tier"], "GC2.III");
+    EXPECT_EQ(lobby["romanDivisions"], true);
+    config.use_roman_numerals = false;
+    EXPECT_EQ(builder.Build(config, {}, "lobby", "2v2", true)["romanDivisions"], false);
     EXPECT_EQ(lobby["lobby"][0]["tierIcon"], 20);
     EXPECT_EQ(lobby["lobby"][0]["division"], 3);
     EXPECT_FALSE(lobby.contains("rank"));

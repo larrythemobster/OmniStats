@@ -241,6 +241,7 @@ namespace Streaming {
                     players.push_back(std::move(player));
                 }
             }
+            result["romanDivisions"] = c.use_roman_numerals;
             result["lobby"] = std::move(players);
         }
         return result;

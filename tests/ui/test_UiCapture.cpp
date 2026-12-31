@@ -998,9 +998,10 @@ static void CaptureHistory(bool native, CardCapture cardCapture = CardCapture::N
                     if (!rating->IsVisible(true)) continue;
                     auto* row = rating->Closest(".player-row");
                     ASSERT_NE(row, nullptr);
-                    auto* division = row->QuerySelector(".division-stack");
+                    auto* division = row->QuerySelector(".division-emblem");
                     auto* name = row->QuerySelector(".player-name-text");
                     ASSERT_NE(division, nullptr);
+                    EXPECT_TRUE(division->IsVisible(true));
                     ASSERT_NE(name, nullptr);
                     EXPECT_GE(name->GetAbsoluteLeft() - division->GetAbsoluteLeft() - division->GetOffsetWidth(), 10 * dpi);
                     auto* platform = row->QuerySelector(".platform");

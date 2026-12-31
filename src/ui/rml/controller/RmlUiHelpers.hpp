@@ -89,7 +89,6 @@ namespace RmlUiDetail {
     std::string RankPart(const std::string& tier);
     int TierResourceIndex(const std::string& tier);
     int DivisionLevel(const std::string& tier);
-    int DivisionColorResourceIndex(const std::string& tier);
     int PlaylistResourceIndex(const std::string& playlist);
 
     struct StatsApiGuidance {

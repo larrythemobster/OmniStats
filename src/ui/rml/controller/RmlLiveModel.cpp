@@ -303,7 +303,6 @@ bool RmlLiveModel::BindMmrGraph(Rml::DataModelConstructor& constructor) {
            graph.RegisterMember("empty_text", &Graph::empty_text) &&
            graph.RegisterMember("empty_hint", &Graph::empty_hint) &&
            graph.RegisterMember("alternate_category", &Graph::alternate_category) &&
-           graph.RegisterMember("latest_delta", &Graph::latest_delta) &&
            graph.RegisterMember("baseline", &Graph::baseline) &&
            graph.RegisterMember("first_label", &Graph::first_label) &&
            graph.RegisterMember("last_label", &Graph::last_label) &&
@@ -463,8 +462,6 @@ bool RmlLiveModel::BindHistoryWidgets(Rml::DataModelConstructor& constructor) {
 }
 
 bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
-    if (!constructor.RegisterArray<decltype(RosterPlayer::divisions)>()) return false;
-
     auto label = constructor.RegisterStruct<DisplayLabel>();
     if (!label ||
         !label.RegisterMember("text", &DisplayLabel::text)) return false;
@@ -491,7 +488,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
         !player.RegisterMember("rank_tip", &RosterPlayer::rank_tip) ||
         !player.RegisterMember("rank_icon", &RosterPlayer::rank_icon) ||
         !player.RegisterMember("rank_source", &RosterPlayer::rank_source) ||
-        !player.RegisterMember("divisions", &RosterPlayer::divisions) ||
+        !player.RegisterMember("division_icon", &RosterPlayer::division_icon) ||
         !player.RegisterMember("match_count", &RosterPlayer::match_count) ||
         !player.RegisterMember("wins", &RosterPlayer::wins) ||
         !player.RegisterMember("streak", &RosterPlayer::streak) ||

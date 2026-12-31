@@ -324,6 +324,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
 
     D3D11_SAMPLER_DESC samplerDesc{};
     samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    samplerDesc.MipLODBias = -0.45f;
     samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(m_device->CreateSamplerState(&samplerDesc, &m_sampler))) return false;
@@ -486,22 +487,30 @@ void RmlRenderInterfaceD3D11::RenderToClipMask(Rml::ClipMaskOperation operation,
     m_scissorRectDirty = true;
 }
 
-bool RmlRenderInterfaceD3D11::CreateTextureFromRgba(const unsigned char* rgba, int width, int height, Rml::TextureHandle& handle) {
+bool RmlRenderInterfaceD3D11::CreateTextureFromRgba(const unsigned char* rgba, int width, int height, Rml::TextureHandle& handle, bool mipmaps) {
     if (!m_device || !rgba || width <= 0 || height <= 0) return false;
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = static_cast<UINT>(width);
     desc.Height = static_cast<UINT>(height);
-    desc.MipLevels = 1;
+    desc.MipLevels = mipmaps ? 0 : 1;
     desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.Usage = mipmaps ? D3D11_USAGE_DEFAULT : D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA data{rgba, static_cast<UINT>(width * 4), 0};
+    if (mipmaps) {
+        desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    }
+    const D3D11_SUBRESOURCE_DATA data{rgba, static_cast<UINT>(width * 4), 0};
     ComPtr<ID3D11Texture2D> texture;
-    if (FAILED(m_device->CreateTexture2D(&desc, &data, &texture))) return false;
+    if (FAILED(m_device->CreateTexture2D(&desc, mipmaps ? nullptr : &data, &texture))) return false;
     ID3D11ShaderResourceView* srv = nullptr;
     if (FAILED(m_device->CreateShaderResourceView(texture.Get(), nullptr, &srv))) return false;
+    if (mipmaps) {
+        m_context->UpdateSubresource(texture.Get(), 0, nullptr, rgba, data.SysMemPitch, 0);
+        m_context->GenerateMips(srv);
+    }
     handle = reinterpret_cast<Rml::TextureHandle>(srv);
     return true;
 }
@@ -542,7 +551,7 @@ bool RmlRenderInterfaceD3D11::LoadEmbeddedPng(const std::string& source, Rml::Te
     stream->Release();
     if (!decoded) return false;
     dimensions = {width, height};
-    return CreateTextureFromRgba(rgba.data(), width, height, handle);
+    return CreateTextureFromRgba(rgba.data(), width, height, handle, true);
 }
 
 bool RmlRenderInterfaceD3D11::LoadDiskPng(const std::string& source, Rml::TextureHandle& handle, Rml::Vector2i& dimensions) {
@@ -552,7 +561,7 @@ bool RmlRenderInterfaceD3D11::LoadDiskPng(const std::string& source, Rml::Textur
     int width = 0, height = 0;
     if (!DecodePng(bitmap, rgba, width, height)) return false;
     dimensions = {width, height};
-    return CreateTextureFromRgba(rgba.data(), width, height, handle);
+    return CreateTextureFromRgba(rgba.data(), width, height, handle, true);
 }
 
 // `gen://sv?h=<degrees>` renders a saturation/value square for one hue and

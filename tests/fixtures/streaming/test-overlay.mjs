@@ -61,6 +61,15 @@ test('a titleless live clock becomes explicitly final in overtime',()=>{
     const idle=render('match',{match:{active:false}},{title:'0'});
     assert.equal(descendants(idle,n=>n.className==='phase').length,0);
 });
+test('roster division labels respect numeral format and exclude unranked and SSL',()=>{
+    const lobby=[1,2,3,4].map(division=>({team:0,tierIcon:17,division}));
+    lobby.push({team:1,tierIcon:0,division:1},{team:1,tierIcon:22,division:4},{team:1,tierIcon:18,division:0});
+    for(const romanDivisions of [true,false]){
+        const badges=descendants(render('lobby',{lobby,romanDivisions}),n=>n.className==='division-emblem');
+        assert.deepEqual(badges.map(b=>b.alt), (romanDivisions?['I','II','III','IV']:['1','2','3','4']).map(n=>'Division '+n));
+        assert.deepEqual(badges.map(b=>new URL(b.src).pathname), (romanDivisions?[0,1,2,3]:[4,5,6,7]).map(n=>'/images/Divisions/'+n+'.png'));
+    }
+});
 test('roster shows signed streaks and leaves unknown streaks blank',()=>{
     const lobby=[3,-2,0,undefined].map(streak=>({team:0,streak}));
     const labels=descendants(render('lobby',{lobby}),n=>n.className.includes('roster-streak'));
