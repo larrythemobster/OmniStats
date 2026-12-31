@@ -16,6 +16,7 @@ namespace OmniNet {
         AuthLogout,
         Ranks,
         RankHistory,
+        PlayerSearch,
         TournamentSchedule,
         ClientConfig,
         Telemetry,

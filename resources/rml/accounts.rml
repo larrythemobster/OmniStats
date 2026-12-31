@@ -246,7 +246,6 @@
                 <div class="card accounts-dialog-card">
                     <div class="accounts-dialog-header">
                         <div class="brand-title">Add account</div>
-                        <div class="label">Track a Rocket League account by its platform ID</div>
                     </div>
 
                     <div class="accounts-form-row">
@@ -261,7 +260,7 @@
                     </div>
 
                     <div class="accounts-form-row">
-                        <div class="label" style="margin-bottom:4dp">Account ID</div>
+                        <div class="label" style="margin-bottom:4dp">{{add_id_label}}</div>
                         <input type="text" class="text accounts-input" style="width:100%" data-setting="accounts_add_id" data-attr-value="add_id_value" />
                         <div class="setting-help" style="margin-top:4dp">{{add_id_help}}</div>
                     </div>
@@ -269,6 +268,17 @@
                     <div class="accounts-form-row">
                         <div class="label" style="margin-bottom:4dp">Nickname (optional)</div>
                         <input type="text" class="text accounts-input" style="width:100%" data-setting="accounts_add_nickname" data-attr-value="add_nickname_value" maxlength="40" />
+                    </div>
+
+                    <div class="accounts-form-row" data-if="add_matches.size > 1">
+                        <div class="label">Choose the account to track</div>
+                        <div class="accounts-import-list">
+                            <div class="accounts-import-row row gap-sm" data-for="player : add_matches">
+                                <div class="grow value">{{player.name}}</div>
+                                <div class="mono label">{{player.identity.account_id}}</div>
+                                <button class="compact" data-action="accounts-add-match" data-attr-data-id="player.identity.primary_id">Add</button>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="callout warning" data-if="add_already_tracked" style="margin-top:12dp">
@@ -280,7 +290,7 @@
 
                     <div class="row gap-sm" style="justify-content:flex-end;margin-top:16dp">
                         <button class="ghost" data-action="accounts-add-close">Cancel</button>
-                        <button class="primary" data-action="accounts-add-submit">Add account</button>
+                        <button class="primary" data-action="accounts-add-submit" data-if="add_matches.size == 0" data-attrif-disabled="add_searching">{{add_searching ? 'Searching...' : 'Add account'}}</button>
                     </div>
                 </div>
             </div>

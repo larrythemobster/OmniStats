@@ -1539,6 +1539,13 @@ static void CaptureRankHistory(int width, int height, const std::string& suffix)
     capture("accounts-history");
     if (auto* legend = find(".accounts-history-chips.accounts")) legend->ScrollIntoView(false);
     capture("accounts-history-legend");
+    auto* add = find("[data-action='accounts-open-add']");
+    ASSERT_NE(add, nullptr);
+    add->Click();
+    capture("accounts-add");
+    auto* cancel = find("[data-action='accounts-add-close']");
+    ASSERT_NE(cancel, nullptr);
+    cancel->Click();
 
     auto* player = find("[data-action='player-profile-open']");
     ASSERT_NE(player, nullptr);

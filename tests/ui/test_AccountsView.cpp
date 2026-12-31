@@ -5,6 +5,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -163,6 +164,113 @@ TEST_F(AccountsViewTest, EmptyStateRenders) {
     EXPECT_FALSE(AccountsDocument(controller)->QuerySelector(".accounts-table")->IsVisible());
 
     service->Stop();
+}
+
+TEST_F(AccountsViewTest, AddingByNameTracksOnlyCurrentAndSelectedMatches) {
+    class SearchSource final : public IPlayerSearch {
+      public:
+        Result Search(TrackedAccounts::Platform platform, const std::string& name, const std::function<bool()>&) override {
+            using TrackedAccounts::FromPrimaryId;
+            using TrackedAccounts::Platform;
+            Result result;
+            if (platform == Platform::Epic && name == "Cafe")
+                result.players.push_back({*FromPrimaryId("Epic|0123456789abcdef0123456789abcdef"), "CaFe"});
+            if (platform == Platform::PlayStation && name == "Kick_Off")
+                result.players.push_back({*FromPrimaryId("PS4|125"), "Kick_Off"});
+            if (platform == Platform::Xbox && name == "Goal Line") {
+                result.players.push_back({*FromPrimaryId("XboxOne|124"), "Goal Line#11"});
+                result.players.push_back({*FromPrimaryId("XboxOne|125"), "Goal Line#12"});
+            }
+            return result;
+        }
+    };
+
+    WarpDevice warp;
+    if (!warp.Create(960, 720)) GTEST_SKIP() << "WARP not available.";
+    auto state = std::make_shared<UiState>();
+    auto db = std::make_shared<DatabaseManager>();
+    ASSERT_TRUE(db->Initialize(":memory:"));
+    auto network = std::make_shared<WorkQueue>();
+    auto service = std::make_shared<AccountManagerService>(db, nullptr, nullptr, worker, nullptr, network, std::make_shared<SearchSource>());
+    service->Start();
+    worker->Drain();
+    RmlUiController controller(state, db, service);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 960, 720, 1.0f));
+    controller.OpenAccounts();
+    auto* doc = AccountsDocument(controller);
+    ASSERT_NE(doc, nullptr);
+    const auto update = [&] {
+        network->Drain();
+        controller.Update(Config::Read(), false);
+        controller.Render();
+        worker->Drain();
+    };
+    const auto click = [&](const char* selector) {
+        auto* element = doc->QuerySelector(selector);
+        ASSERT_NE(element, nullptr) << selector;
+        Click(controller, element);
+        controller.Render();
+    };
+    const auto enter = [&](const char* key, const char* value) {
+        auto* input = dynamic_cast<Rml::ElementFormControlInput*>(doc->QuerySelector(std::string("[data-setting='") + key + "']"));
+        ASSERT_NE(input, nullptr);
+        input->SetValue(value);
+        input->DispatchEvent("change", Rml::Dictionary{});
+    };
+    const auto submit = [&](const char* value) {
+        enter("accounts_add_id", value);
+        click("[data-action='accounts-add-submit']");
+    };
+    update();
+    click("[data-action='accounts-open-add']");
+    submit("Cafe");
+    EXPECT_TRUE(AccountsModel(controller).IsSearching());
+    click("[data-action='accounts-add-close']");
+    update();
+    EXPECT_TRUE(db->ListTrackedAccounts().empty());
+
+    click("[data-action='accounts-open-add']");
+    submit("Cafe");
+    click("[data-platform='playstation']");
+    update();
+    EXPECT_TRUE(db->ListTrackedAccounts().empty());
+    submit("Kick_Off");
+    enter("accounts_add_id", "Nobody");
+    update();
+    EXPECT_TRUE(db->ListTrackedAccounts().empty());
+    submit("Nobody");
+    update();
+    EXPECT_TRUE(doc->QuerySelector("#accounts-add-modal .callout.error")->IsVisible(true));
+    submit("Kick_Off");
+    update();
+    ASSERT_TRUE(db->GetTrackedAccount("PS4|125").has_value());
+    EXPECT_FALSE(AccountsModel(controller).IsAddOpen());
+
+    click("[data-action='accounts-open-add']");
+    click("[data-platform='xbox']");
+    submit("Goal Line");
+    update();
+    ASSERT_EQ(db->ListTrackedAccounts().size(), 1u);
+    click("[data-action='accounts-add-match'][data-id='XboxOne|125']");
+    update();
+    EXPECT_FALSE(db->GetTrackedAccount("XboxOne|124").has_value());
+    const auto xbox = db->GetTrackedAccount("XboxOne|125");
+    ASSERT_TRUE(xbox.has_value());
+    EXPECT_EQ(xbox->lastKnownName, "Goal Line#12");
+
+    click("[data-action='accounts-open-add']");
+    enter("accounts_add_nickname", "Alt");
+    submit("  Cafe  ");
+    update();
+    const auto epic = db->GetTrackedAccount("Epic|0123456789abcdef0123456789abcdef");
+    ASSERT_TRUE(epic.has_value());
+    EXPECT_EQ(epic->nickname, "Alt");
+    EXPECT_EQ(epic->lastKnownName, "CaFe");
+    click("[data-action='accounts-open-add']");
+    submit("Cafe");
+    update();
+    EXPECT_EQ(AccountsModel(controller).AddExistingId(), epic->primaryId);
+    EXPECT_EQ(db->ListTrackedAccounts().size(), 3u);
 }
 
 TEST_F(AccountsViewTest, SingleAccountRenders) {

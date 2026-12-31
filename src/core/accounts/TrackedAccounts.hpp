@@ -49,6 +49,7 @@ namespace TrackedAccounts {
 
     struct ParseResult {
         std::optional<Identity> identity;
+        std::string searchName;
         InputError error = InputError::None;
         std::string message;
     };
@@ -57,6 +58,7 @@ namespace TrackedAccounts {
     inline constexpr size_t kMaxNicknameLength = 40;
     inline constexpr size_t kMaxDisplayNameLength = 64;
 
+    bool IsValidSearchName(std::string_view name);
     ParseResult ParseManualInput(Platform platform, std::string_view input);
     std::string NormalizeLabel(std::string_view text, size_t maxCodePoints);
 

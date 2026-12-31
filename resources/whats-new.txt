@@ -9,6 +9,7 @@ fix: Matches stuck as pending | Leaving a ranked match while you're behind now c
 fix: Missing MMR | Previous Games now checks your saved ranks to fill in missing MMR.
 fix: F5 in other apps | OmniStats no longer takes over F5 outside Rocket League, so you can refresh your browser again.
 fix: Settings that didn't save | Settings now tells you when a change didn't save and how to try again.
+more: Accounts | Sign in to OmniStats, then open Accounts > Add account and enter an Epic display name, Xbox gamertag or PlayStation online ID.
 more: Dashboard | Team names and player cards use team colors, and smaller stat tiles and match rows leave more room for Lobby Ranks.
 more: Lobby Ranks | Settings > Statistics now separates Live roster from Lobby ranks, and selected columns stay visible even when ratings are missing.
 more: Appearance | Switching 3D card edges on or off in Settings > Appearance now changes the shading right away.

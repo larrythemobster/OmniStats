@@ -61,13 +61,27 @@ TEST(TrackedAccountIdentity, RejectsUnknownMalformedAndUnsupportedIdentities) {
     EXPECT_FALSE(FromPrimaryId(std::string(400, '7')).has_value());
 }
 
-TEST(TrackedAccountIdentity, ManualInputExplainsDisplayNamesAndUnresolvableLinks) {
-    auto result = ParseManualInput(Platform::Epic, "CoolPlayer123");
-    EXPECT_FALSE(result.identity.has_value());
-    EXPECT_EQ(result.error, InputError::DisplayName);
-    EXPECT_FALSE(result.message.empty());
+TEST(TrackedAccountIdentity, NameSearchPreservesSpellingAndNeverReinterpretsExplicitIds) {
+    EXPECT_EQ(ParseManualInput(Platform::Epic, "  Cafe  ").searchName, "Cafe");
+    EXPECT_EQ(ParseManualInput(Platform::Epic, "12345").searchName, "12345");
+    EXPECT_EQ(ParseManualInput(Platform::Xbox, "Major Nelson#1234").searchName, "Major Nelson#1234");
+    EXPECT_EQ(ParseManualInput(Platform::PlayStation, "Goal_0-1").searchName, "Goal_0-1");
+    EXPECT_TRUE(ParseManualInput(Platform::Epic, "Epic|Invalid").searchName.empty());
+    EXPECT_TRUE(ParseManualInput(Platform::Xbox, "000").searchName.empty());
+    EXPECT_TRUE(ParseManualInput(Platform::PlayStation, std::string(21, '1')).searchName.empty());
+    EXPECT_TRUE(ParseManualInput(Platform::Steam, "Player").searchName.empty());
+    EXPECT_TRUE(ParseManualInput(Platform::Switch, "Player").searchName.empty());
+    const auto name = std::string(31, 'a') + "\xC3\xA9";
+    EXPECT_EQ(ParseManualInput(Platform::Epic, name).searchName, name);
+    for (const std::string& bad : {name + "b", std::string("two\nlines"), std::string("bad\xFF"), std::string("bad\xC2\x80")}) {
+        const auto parsed = ParseManualInput(Platform::Epic, bad);
+        EXPECT_TRUE(parsed.searchName.empty());
+        EXPECT_FALSE(parsed.message.empty());
+    }
+}
 
-    result = ParseManualInput(Platform::Steam, "https://steamcommunity.com/id/vanityname");
+TEST(TrackedAccountIdentity, ManualInputExplainsUnresolvableLinks) {
+    auto result = ParseManualInput(Platform::Steam, "https://steamcommunity.com/id/vanityname");
     EXPECT_EQ(result.error, InputError::UnresolvableUrl);
 
     result = ParseManualInput(Platform::Steam, "https://steamcommunity.com/profiles/" + kSteamId + "/?l=en");
@@ -92,9 +106,6 @@ TEST(TrackedAccountIdentity, ManualInputExplainsDisplayNamesAndUnresolvableLinks
 
     result = ParseManualInput(Platform::Steam, std::string(kMaxInputLength + 1, '7'));
     EXPECT_EQ(result.error, InputError::TooLong);
-
-    result = ParseManualInput(Platform::Xbox, "Major Nelson");
-    EXPECT_EQ(result.error, InputError::DisplayName);
 }
 
 TEST(TrackedAccountIdentity, SameAccountIdOnDifferentPlatformsIsDistinct) {

@@ -72,20 +72,14 @@ namespace TrackedAccounts {
         std::string InvalidIdMessage(Platform platform, std::string_view accountId) {
             switch (platform) {
             case Platform::Epic:
-                if (!IsHex(accountId))
-                    return "That looks like a display name. Epic accounts need the 32-character account ID shown in your Epic Games account settings.";
                 return "Epic account IDs are exactly 32 hexadecimal characters.";
             case Platform::Steam:
                 if (!IsDigits(accountId))
                     return "Steam names and custom profile URLs can't be resolved. Enter the 17-digit SteamID64.";
                 return "Steam needs the 17-digit SteamID64, which starts with 7656119.";
             case Platform::PlayStation:
-                if (!IsDigits(accountId))
-                    return "PSN Online IDs aren't unique identifiers. Enter the numeric PlayStation account ID.";
                 return "PlayStation account IDs are numeric (up to 20 digits).";
             case Platform::Xbox:
-                if (!IsDigits(accountId))
-                    return "Gamertags aren't unique identifiers. Enter the numeric Xbox user ID (XUID).";
                 return "Xbox user IDs (XUIDs) are numeric (up to 20 digits).";
             case Platform::Switch:
                 return "Switch account IDs are hexadecimal (up to 32 characters).";
@@ -97,9 +91,7 @@ namespace TrackedAccounts {
             const std::string accountId = NormalizeAccountId(platform, rawId);
             if (accountId.empty()) return Fail(InputError::Empty, "Enter an account ID.");
             if (!IsValidAccountId(platform, accountId)) {
-                const bool displayName =
-                    (platform == Platform::Epic && !IsHex(accountId)) ||
-                    ((platform == Platform::Steam || platform == Platform::PlayStation || platform == Platform::Xbox) && !IsDigits(accountId));
+                const bool displayName = platform == Platform::Steam && !IsDigits(accountId);
                 return Fail(displayName ? InputError::DisplayName : InputError::InvalidAccountId, InvalidIdMessage(platform, accountId));
             }
             ParseResult result;
@@ -141,7 +133,7 @@ namespace TrackedAccounts {
                     const std::string_view ident = *(profile + 2);
                     if (trackerPlatform == "steam") return requireSteam(ident);
                 }
-                return Fail(InputError::UnresolvableUrl, "Tracker links for this platform use display names, which can't identify an account. Enter the platform account ID instead.");
+                return Fail(InputError::UnresolvableUrl, "This Tracker link isn't supported. Enter the player name or account ID directly.");
             }
             return Fail(InputError::UnresolvableUrl, "Unsupported link. Enter the platform account ID instead.");
         }
@@ -261,10 +253,41 @@ namespace TrackedAccounts {
         return CanonicalPrimaryId(primaryId);
     }
 
+    namespace {
+        size_t Utf8Length(std::string_view text) {
+            const auto lead = static_cast<unsigned char>(text[0]);
+            if (lead < 0x80) return 1;
+            if (lead < 0xC2 || lead > 0xF4) return 0;
+            const size_t length = lead < 0xE0 ? 2 : lead < 0xF0 ? 3
+                                                                : 4;
+            if (text.size() < length) return 0;
+            for (size_t k = 1; k < length; ++k)
+                if ((static_cast<unsigned char>(text[k]) & 0xC0) != 0x80) return 0;
+            // Reject overlong forms, UTF-16 surrogates and code points above U+10FFFF.
+            const auto second = static_cast<unsigned char>(text[1]);
+            if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) ||
+                (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second > 0x8F)) return 0;
+            return length;
+        }
+    }
+
+    bool IsValidSearchName(std::string_view name) {
+        size_t count = 0;
+        while (!name.empty()) {
+            const size_t length = Utf8Length(name);
+            const auto lead = static_cast<unsigned char>(name[0]);
+            if (!length || ++count > 32 || lead < 0x20 || lead == 0x7F ||
+                (lead == 0xC2 && static_cast<unsigned char>(name[1]) < 0xA0)) return false;
+            name.remove_prefix(length);
+        }
+        return count != 0;
+    }
+
     ParseResult ParseManualInput(Platform platform, std::string_view input) {
-        if (input.size() > kMaxInputLength) return Fail(InputError::TooLong, "That input is too long to be an account ID.");
+        if (input.size() > kMaxInputLength) return Fail(InputError::TooLong, "That input is too long.");
         input = Trim(input);
-        if (input.empty()) return Fail(InputError::Empty, "Enter an account ID.");
+        const bool searchable = platform == Platform::Epic || platform == Platform::PlayStation || platform == Platform::Xbox;
+        if (input.empty()) return Fail(InputError::Empty, searchable ? "Enter a player name or account ID." : "Enter an account ID.");
         if (LooksLikeUrl(input)) return ParseUrl(platform, input);
         if (input.find('|') != std::string_view::npos) {
             const size_t delim = input.find('|');
@@ -274,6 +297,13 @@ namespace TrackedAccounts {
                 return Fail(InputError::PlatformMismatch, std::string("That ID belongs to ") + PlatformLabel(*embedded) + ". Select " + PlatformLabel(*embedded) + " first.");
             std::string_view rest = input.substr(delim + 1);
             return ParseRawId(platform, rest.substr(0, rest.find('|')));
+        }
+        if (searchable && !IsValidAccountId(platform, input) && (platform == Platform::Epic || !IsDigits(input))) {
+            if (!IsValidSearchName(input))
+                return Fail(InputError::InvalidAccountId, "Enter a player name of up to 32 printable characters or a valid account ID.");
+            ParseResult result;
+            result.searchName = input;
+            return result;
         }
         return ParseRawId(platform, input);
     }
@@ -286,30 +316,8 @@ namespace TrackedAccounts {
         bool pendingSpace = false;
         while (i < text.size() && codePoints < maxCodePoints) {
             const unsigned char lead = static_cast<unsigned char>(text[i]);
-            size_t length = 0;
-            if (lead < 0x80)
-                length = 1;
-            else if ((lead & 0xE0) == 0xC0 && lead >= 0xC2)
-                length = 2;
-            else if ((lead & 0xF0) == 0xE0)
-                length = 3;
-            else if ((lead & 0xF8) == 0xF0 && lead <= 0xF4)
-                length = 4;
-            if (length == 0 || i + length > text.size()) {
-                ++i;
-                continue;
-            }
-            bool valid = true;
-            for (size_t k = 1; k < length; ++k) {
-                if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) valid = false;
-            }
-            if (length > 2) {
-                // Overlong forms, UTF-16 surrogates and code points above U+10FFFF are invalid UTF-8.
-                const unsigned char second = static_cast<unsigned char>(text[i + 1]);
-                if ((lead == 0xE0 && second < 0xA0) || (lead == 0xED && second > 0x9F) ||
-                    (lead == 0xF0 && second < 0x90) || (lead == 0xF4 && second > 0x8F)) valid = false;
-            }
-            if (!valid) {
+            const size_t length = Utf8Length(text.substr(i));
+            if (!length) {
                 ++i;
                 continue;
             }

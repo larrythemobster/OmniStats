@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "utils/WorkQueue.hpp"
+#include "core/accounts/PlayerSearch.hpp"
 #include "core/accounts/RankHistorySource.hpp"
 #include "core/accounts/TrackedAccounts.hpp"
 #include "network/mmr/IRankProvider.hpp"
@@ -70,15 +71,22 @@ class AccountManagerService {
         HistorySnapshot history;
     };
 
+    struct PendingSearch {
+        IPlayerSearch::Result result;
+        std::atomic<bool> ready{false};
+    };
+
     struct AddResult {
         enum class Status {
             Added,
             AlreadyTracked,
+            Searching,
             Invalid
         };
         Status status = Status::Invalid;
         std::string primaryId;
         std::string message;
+        std::shared_ptr<PendingSearch> search;
     };
 
     enum class RefreshRequest {
@@ -105,7 +113,8 @@ class AccountManagerService {
                           std::function<int64_t()> clock = nullptr,
                           std::shared_ptr<WorkQueue> worker = nullptr,
                           std::shared_ptr<IRankHistorySource> historySource = nullptr,
-                          std::shared_ptr<WorkQueue> historyWorker = nullptr);
+                          std::shared_ptr<WorkQueue> historyWorker = nullptr,
+                          std::shared_ptr<IPlayerSearch> playerSearch = nullptr);
     ~AccountManagerService();
     AccountManagerService(const AccountManagerService&) = delete;
     AccountManagerService& operator=(const AccountManagerService&) = delete;
@@ -121,6 +130,7 @@ class AccountManagerService {
     AddResult AddManual(TrackedAccounts::Platform platform,
                         std::string_view accountInput,
                         std::string_view nickname);
+    AddResult AddResolved(const IPlayerSearch::Match& player, std::string_view nickname);
     bool Rename(const std::string& primaryId, std::string_view nickname);
     bool Remove(const std::string& primaryId);
 
@@ -201,6 +211,7 @@ class AccountManagerService {
 
     std::shared_ptr<WorkQueue> m_worker;
     std::shared_ptr<IRankHistorySource> m_historySource;
+    std::shared_ptr<IPlayerSearch> m_playerSearch;
     std::atomic<bool> m_stopping{false};
     // Separate from m_worker so a slow request never delays database work.
     std::shared_ptr<WorkQueue> m_historyWorker;

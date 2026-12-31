@@ -173,8 +173,12 @@ class AccountsView {
     const std::string& AddNickname() const {
         return m_addNickname;
     }
-    void SetAddError(const std::string& err);
-    void SetAddAlreadyTracked(const std::string& existingId, const std::string& message);
+    bool IsSearching() const {
+        return m_addSearching;
+    }
+    void ApplyAddResult(AccountManagerService::AddResult result);
+    const IPlayerSearch::Match* FinishSearch();
+    const IPlayerSearch::Match* FindMatch(const std::string& primaryId) const;
     const std::string& AddExistingId() const {
         return m_addExistingId;
     }
@@ -198,6 +202,7 @@ class AccountsView {
     void RebuildRows();
     void RebuildDetail();
     void UpdateAddHelp();
+    void ClearAddFeedback();
     void BuildHistory();
     void RebuildHistory();
 
@@ -259,7 +264,11 @@ class AccountsView {
     TrackedAccounts::Platform m_addPlatformEnum = TrackedAccounts::Platform::Epic;
     std::string m_addAccountId;
     std::string m_addNickname;
-    Rml::String m_addIdHelp = "The 32-character account ID from your Epic Games account settings. Display names can't be used.";
+    Rml::String m_addIdLabel;
+    Rml::String m_addIdHelp;
+    bool m_addSearching = false;
+    std::shared_ptr<AccountManagerService::PendingSearch> m_addSearch;
+    std::vector<IPlayerSearch::Match> m_addMatches;
     Rml::String m_addError;
     bool m_addAlreadyTracked = false;
     Rml::String m_addExistingId;

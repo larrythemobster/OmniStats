@@ -65,11 +65,12 @@ AccountManagerService::AccountManagerService(std::shared_ptr<DatabaseManager> db
                                              std::function<int64_t()> clock,
                                              std::shared_ptr<WorkQueue> worker,
                                              std::shared_ptr<IRankHistorySource> historySource,
-                                             std::shared_ptr<WorkQueue> historyWorker)
+                                             std::shared_ptr<WorkQueue> historyWorker,
+                                             std::shared_ptr<IPlayerSearch> playerSearch)
     : m_db(std::move(dbManager)), m_fetcher(std::move(mmrFetcher)), m_sinkGuard(std::make_shared<SinkGuard>()),
       m_clock(std::move(clock)), m_worker(worker ? std::move(worker) : std::make_shared<WorkQueue>()),
-      m_historySource(std::move(historySource)), m_historyWorker(std::move(historyWorker)) {
-    if (m_historySource && !m_historyWorker) m_historyWorker = std::make_shared<WorkQueue>();
+      m_historySource(std::move(historySource)), m_playerSearch(std::move(playerSearch)), m_historyWorker(std::move(historyWorker)) {
+    if ((m_historySource || m_playerSearch) && !m_historyWorker) m_historyWorker = std::make_shared<WorkQueue>();
     m_sinkGuard->owner = this;
 }
 
@@ -433,13 +434,36 @@ AccountManagerService::AddResult AccountManagerService::RegisterLocked(const Ide
 AccountManagerService::AddResult AccountManagerService::AddManual(TrackedAccounts::Platform platform,
                                                                   std::string_view accountInput,
                                                                   std::string_view nickname) {
-    const auto parsed = TrackedAccounts::ParseManualInput(platform, accountInput);
-    if (!parsed.identity) {
-        AddResult result;
-        result.message = parsed.message;
+    auto parsed = TrackedAccounts::ParseManualInput(platform, accountInput);
+    if (parsed.identity) return AddResolved({std::move(*parsed.identity), {}}, nickname);
+
+    AddResult result;
+    if (parsed.searchName.empty()) {
+        result.message = std::move(parsed.message);
         return result;
     }
+    if (m_playerSearch) {
+        auto pending = std::make_shared<PendingSearch>();
+        if (m_historyWorker->Enqueue([this, weak = std::weak_ptr(pending), platform, name = std::move(parsed.searchName)] {
+                const auto cancelled = [&] { return m_stopping || weak.expired(); };
+                if (cancelled()) return;
+                auto found = m_playerSearch->Search(platform, name, cancelled);
+                if (auto lookup = weak.lock()) {
+                    lookup->result = std::move(found);
+                    lookup->ready.store(true, std::memory_order_release);
+                    Publish();
+                }
+            })) {
+            result.status = AddResult::Status::Searching;
+            result.search = std::move(pending);
+            return result;
+        }
+    }
+    result.message = "Player search is unavailable. Enter the account ID instead.";
+    return result;
+}
 
+AccountManagerService::AddResult AccountManagerService::AddResolved(const IPlayerSearch::Match& player, std::string_view nickname) {
     AddResult result;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -447,15 +471,18 @@ AccountManagerService::AddResult AccountManagerService::AddManual(TrackedAccount
             result.message = "Accounts are still loading. Try again in a moment.";
             return result;
         }
-        if (const AccountView* existing = FindLocked(parsed.identity->primaryId)) {
+        if (const AccountView* existing = FindLocked(player.identity.primaryId)) {
             result.status = AddResult::Status::AlreadyTracked;
             result.primaryId = existing->record.primaryId;
             result.message = "This account is already tracked as \"" + TrackedAccounts::DisplayLabel(existing->record) + "\".";
             return result;
         }
         const int64_t now = NowUnix();
-        result = RegisterLocked(*parsed.identity, nickname, {}, DiscoverySource::Manual, now);
-        PostResolveNames({result.primaryId}, true);
+        result = RegisterLocked(player.identity, nickname, player.displayName, DiscoverySource::Manual, now);
+        if (player.displayName.empty())
+            PostResolveNames({result.primaryId}, true);
+        else
+            RefreshLocked(m_accounts.back(), now, false);
     }
     Publish();
     return result;

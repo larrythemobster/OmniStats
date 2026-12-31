@@ -244,6 +244,18 @@ bool AccountsView::Create(Rml::Context* context) {
     constructor.Bind("add_platform", &m_addPlatform);
     constructor.Bind("add_id_value", &m_addAccountId);
     constructor.Bind("add_nickname_value", &m_addNickname);
+    if (auto identity = constructor.RegisterStruct<TrackedAccounts::Identity>()) {
+        identity.RegisterMember("account_id", &TrackedAccounts::Identity::accountId);
+        identity.RegisterMember("primary_id", &TrackedAccounts::Identity::primaryId);
+    }
+    if (auto match = constructor.RegisterStruct<IPlayerSearch::Match>()) {
+        match.RegisterMember("identity", &IPlayerSearch::Match::identity);
+        match.RegisterMember("name", &IPlayerSearch::Match::displayName);
+    }
+    constructor.RegisterArray<std::vector<IPlayerSearch::Match>>();
+    constructor.Bind("add_searching", &m_addSearching);
+    constructor.Bind("add_matches", &m_addMatches);
+    constructor.Bind("add_id_label", &m_addIdLabel);
     constructor.Bind("add_id_help", &m_addIdHelp);
     constructor.Bind("add_error", &m_addError);
     constructor.Bind("add_already_tracked", &m_addAlreadyTracked);
@@ -313,9 +325,7 @@ void AccountsView::Reset() {
     m_addAccountId.clear();
     m_addNickname.clear();
     UpdateAddHelp();
-    m_addError.clear();
-    m_addAlreadyTracked = false;
-    m_addExistingId.clear();
+    ClearAddFeedback();
 
     m_importOpen = false;
     m_importCandidates.clear();
@@ -811,80 +821,116 @@ void AccountsView::OpenAdd() {
     m_addPlatformEnum = TrackedAccounts::Platform::Epic;
     m_addAccountId.clear();
     m_addNickname.clear();
-    m_addError.clear();
-    m_addAlreadyTracked = false;
-    m_addExistingId.clear();
+    ClearAddFeedback();
     UpdateAddHelp();
     Dirty("add_open");
     Dirty("add_platform");
     Dirty("add_id_value");
     Dirty("add_nickname_value");
-    Dirty("add_id_help");
-    Dirty("add_error");
-    Dirty("add_already_tracked");
-    Dirty("add_existing_id");
 }
 
 void AccountsView::CloseAdd() {
     m_addOpen = false;
-    m_addError.clear();
-    m_addAlreadyTracked = false;
-    m_addExistingId.clear();
+    ClearAddFeedback();
     Dirty("add_open");
 }
 
 void AccountsView::SetAddPlatform(const std::string& platformKey) {
     const auto platform = TrackedAccounts::ParsePlatform(platformKey);
-    if (!platform) return;
+    if (!platform || *platform == m_addPlatformEnum) return;
     m_addPlatformEnum = *platform;
     m_addPlatform = TrackedAccounts::PlatformKey(*platform);
+    ClearAddFeedback();
     UpdateAddHelp();
     Dirty("add_platform");
-    Dirty("add_id_help");
 }
 
 void AccountsView::SetAddAccountId(const std::string& id) {
+    if (m_addAccountId == id) return;
     m_addAccountId = id;
+    ClearAddFeedback();
 }
 
 void AccountsView::SetAddNickname(const std::string& nick) {
     m_addNickname = nick;
 }
 
-void AccountsView::SetAddError(const std::string& err) {
-    m_addError = err;
+void AccountsView::ClearAddFeedback() {
+    m_addSearch.reset();
+    m_addSearching = false;
+    m_addMatches.clear();
+    m_addError.clear();
     m_addAlreadyTracked = false;
-    Dirty("add_error");
-    Dirty("add_already_tracked");
-}
-
-void AccountsView::SetAddAlreadyTracked(const std::string& existingId, const std::string& message) {
-    m_addError = message;
-    m_addAlreadyTracked = true;
-    m_addExistingId = existingId;
+    m_addExistingId.clear();
+    Dirty("add_searching");
+    Dirty("add_matches");
     Dirty("add_error");
     Dirty("add_already_tracked");
     Dirty("add_existing_id");
 }
 
+void AccountsView::ApplyAddResult(AccountManagerService::AddResult result) {
+    using Status = AccountManagerService::AddResult::Status;
+    if (result.status == Status::Added) {
+        CloseAdd();
+        return;
+    }
+    m_addSearch = std::move(result.search);
+    m_addSearching = result.status == Status::Searching;
+    m_addError = std::move(result.message);
+    m_addAlreadyTracked = result.status == Status::AlreadyTracked;
+    m_addExistingId = std::move(result.primaryId);
+    Dirty("add_searching");
+    Dirty("add_error");
+    Dirty("add_already_tracked");
+    Dirty("add_existing_id");
+}
+
+const IPlayerSearch::Match* AccountsView::FinishSearch() {
+    if (!m_addSearch || !m_addSearch->ready.load(std::memory_order_acquire)) return nullptr;
+    auto result = std::move(m_addSearch->result);
+    m_addSearch.reset();
+    m_addSearching = false;
+    Dirty("add_searching");
+    if (!result.error.empty() || result.players.empty()) {
+        m_addError = result.error.empty() ? "No account found. Check the platform and spelling, or enter the account ID." : std::move(result.error);
+        Dirty("add_error");
+        return nullptr;
+    }
+    m_addMatches = std::move(result.players);
+    Dirty("add_matches");
+    return m_addMatches.size() == 1 ? &m_addMatches.front() : nullptr;
+}
+
+const IPlayerSearch::Match* AccountsView::FindMatch(const std::string& primaryId) const {
+    for (const auto& player : m_addMatches)
+        if (player.identity.primaryId == primaryId) return &player;
+    return nullptr;
+}
+
 void AccountsView::UpdateAddHelp() {
+    m_addIdHelp = "Name searches require an OmniStats sign-in. You can add an ID without signing in.";
     switch (m_addPlatformEnum) {
     case TrackedAccounts::Platform::Epic:
-        m_addIdHelp = "The 32-character account ID from your Epic Games account settings. Display names can't be used.";
+        m_addIdLabel = "Epic display name or account ID";
         break;
     case TrackedAccounts::Platform::Steam:
-        m_addIdHelp = "The 17-digit SteamID64, or a steamcommunity.com/profiles/ link.";
+        m_addIdLabel = "SteamID64 or profile link";
+        m_addIdHelp = "Enter the 17-digit SteamID64 or a steamcommunity.com/profiles/ link.";
         break;
     case TrackedAccounts::Platform::PlayStation:
-        m_addIdHelp = "The numeric PlayStation account ID. Online IDs can't be used.";
+        m_addIdLabel = "PSN online ID or numeric account ID";
         break;
     case TrackedAccounts::Platform::Xbox:
-        m_addIdHelp = "The numeric Xbox user ID (XUID). Gamertags can't be used.";
+        m_addIdLabel = "Xbox gamertag or XUID";
         break;
     case TrackedAccounts::Platform::Switch:
-        m_addIdHelp = "The hexadecimal Nintendo account ID.";
+        m_addIdLabel = "Nintendo account ID";
+        m_addIdHelp = "Enter the hexadecimal Nintendo account ID.";
         break;
     }
+    Dirty("add_id_label");
+    Dirty("add_id_help");
 }
 
 void AccountsView::OpenImport(const std::vector<AccountManagerService::ImportCandidate>& candidates) {

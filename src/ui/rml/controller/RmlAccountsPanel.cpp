@@ -54,6 +54,10 @@ void RmlUiController::RefreshAccounts(bool force) {
     m_lastAccountsRelativeRender = nowSteady;
     m_lastAccountsActive = canonicalActive;
 
+    if (const auto* player = m_accounts.model.FinishSearch()) {
+        m_accounts.model.ApplyAddResult(m_accountsService->AddResolved(*player, m_accounts.model.AddNickname()));
+        if (!m_accounts.model.IsAddOpen()) ShowToast("Account added.");
+    }
     auto snapshot = m_accountsService->GetSnapshot();
     auto candidates = m_accountsService->ImportCandidates();
     m_accounts.model.SetRomanNumerals(m_config.use_roman_numerals);
@@ -251,21 +255,21 @@ bool RmlUiController::HandleAccountsAction(const std::string& action, Rml::Eleme
             m_renderDirty = true;
         }
         return true;
-    } else if (action == "accounts-add-submit") {
-        if (m_accountsService) {
-            auto res = m_accountsService->AddManual(m_accounts.model.AddPlatform(), m_accounts.model.AddAccountId(), m_accounts.model.AddNickname());
-            if (res.status == AccountManagerService::AddResult::Status::Added) {
-                m_accounts.model.CloseAdd();
-                ShowToast("Account added.");
-                RefreshAccounts(true);
-            } else if (res.status == AccountManagerService::AddResult::Status::AlreadyTracked) {
-                m_accounts.model.SetAddAlreadyTracked(res.primaryId, res.message);
-                m_renderDirty = true;
-            } else {
-                m_accounts.model.SetAddError(res.message);
-                m_renderDirty = true;
-            }
+    } else if (action == "accounts-add-submit" || action == "accounts-add-match") {
+        auto& model = m_accounts.model;
+        if (!m_accountsService || !model.IsAddOpen() || model.IsSearching()) return true;
+        if (action == "accounts-add-match") {
+            const auto* player = model.FindMatch(Attribute(target, "data-id"));
+            if (!player) return true;
+            model.ApplyAddResult(m_accountsService->AddResolved(*player, model.AddNickname()));
+        } else {
+            model.ApplyAddResult(m_accountsService->AddManual(model.AddPlatform(), model.AddAccountId(), model.AddNickname()));
         }
+        if (!model.IsAddOpen()) {
+            ShowToast("Account added.");
+            RefreshAccounts(true);
+        }
+        m_renderDirty = true;
         return true;
     } else if (action == "accounts-add-rename-existing") {
         std::string existingId = Attribute(target, "data-id");
