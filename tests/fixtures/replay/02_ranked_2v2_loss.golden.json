@@ -214,8 +214,8 @@
         "rating": {
           "coverage": 0,
           "post_count": null,
-          "post_mmr": null,
-          "post_state": 0,
+          "post_mmr": 1191,
+          "post_state": 1,
           "pre_mmr": 1200,
           "pre_state": 1
         },

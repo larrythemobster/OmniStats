@@ -33,7 +33,8 @@ inline void SeedGraphFixtureSeries(MatchState& match, const std::string& account
                                    std::span<const float> values, int opening = 0) {
     for (size_t i = 0; i < values.size(); ++i) {
         const int mmr = static_cast<int>(values[i]);
-        const auto delta = i == 0 && opening > 0 ? std::optional{mmr - opening} : std::nullopt;
+        const int previous = i > 0 ? static_cast<int>(values[i - 1]) : opening;
+        const auto delta = previous > 0 ? std::optional{mmr - previous} : std::nullopt;
         AddGraphFixtureMatch(match, account, playlist, "graph-fixture-" + playlist + "-" + std::to_string(i),
                              mmr, static_cast<int64_t>(i + 1), delta, opening);
     }
