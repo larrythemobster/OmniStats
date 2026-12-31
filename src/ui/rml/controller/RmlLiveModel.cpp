@@ -557,7 +557,6 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
 
     auto progress = constructor.RegisterStruct<RankProgressViewModel>();
     if (!progress ||
-        !progress.RegisterMember("playlist", &RankProgressViewModel::playlist) ||
         !progress.RegisterMember("empty_text", &RankProgressViewModel::empty_text) ||
         !progress.RegisterMember("rank", &RankProgressViewModel::rank) ||
         !progress.RegisterMember("rank_color", &RankProgressViewModel::rank_color) ||

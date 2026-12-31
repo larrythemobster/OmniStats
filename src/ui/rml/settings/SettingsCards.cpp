@@ -389,12 +389,13 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
     using Id = DashboardLayout::WidgetId;
     const auto enabled = [&](Id id) { return WidgetSettings::Enabled(config, id, config.second_monitor_mode); };
     std::ostringstream out;
-    out << "<div class='row gap-sm stats-groups'>";
+    out << "<div class='row wrap gap-sm stats-groups'>";
     const auto tab = [&](StatGroup id, const char* label) {
         out << "<button class='" << (group == id ? "primary" : "ghost") << "' data-action='stats-group' data-group='"
             << static_cast<int>(id) << "'>" << label << "</button>";
     };
     tab(StatGroup::Session, "Session");
+    tab(StatGroup::Roster, "Live roster");
     tab(StatGroup::Ranks, "Lobby ranks");
     tab(StatGroup::Details, "Other cards");
     out << "</div>";
@@ -420,15 +421,18 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
         out << SectionEnd();
         return out.str();
     }
+    if (group == StatGroup::Roster) {
+        out << SectionStart("Live Match & Roster")
+            << ToggleControl("use_rank_icons", "Show rank and playlist icons", "Show rank icons instead of rank names beside each player.", config.use_rank_icons)
+            << ToggleControl("show_account_wins_overlay", "Show account wins", "Show each player's total wins beside their match count.", config.show_account_wins_overlay)
+            << SectionEnd();
+        return out.str();
+    }
     if (group == StatGroup::Ranks) {
-        const bool lobby = enabled(Id::LobbyRanks);
-        out << SectionStart("Rank labels")
-            << ToggleControl("use_rank_icons", "Use rank & playlist icons", "Best Rank shows each player's playlist. Est. means the rank comes from MMR, not a reported tier.", config.use_rank_icons)
-            << ToggleControl("show_account_wins_overlay", "Account wins", "", config.show_account_wins_overlay)
-            << SectionEnd()
-            << SectionStart("Lobby rank playlists");
-        if (lobby) {
-            out << "<div class='row wrap stat-fields'>";
+        out << SectionStart("Lobby Ranks columns");
+        if (enabled(Id::LobbyRanks)) {
+            out << "<div class='setting-help section-help'>Choose which playlists appear in the table. A dash means no rating is available.</div>"
+                << "<div class='row wrap stat-fields'>";
             for (const auto& mode : PlaylistMetadata::kRatingModes) {
                 if (!*mode.lobbySetting || (mode.extra && !config.show_extra_playlists)) continue;
                 RenderField(out, mode.lobbySetting, mode.label, config.LobbyRankColumn(mode.category));

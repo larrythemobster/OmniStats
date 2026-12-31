@@ -205,7 +205,7 @@ class RmlLiveModel {
     }
     bool RefreshPreviousGames(const RmlRenderSnapshot& snapshot, int configuredLimit, uint64_t historyVersion);
     bool RefreshStreaksStats(const RmlRenderSnapshot& snapshot, bool showLongestLoss);
-    bool RefreshMmrGraph(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category, int offset);
+    bool RefreshMmrGraph(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category, int offset, float heightScale);
     const MmrGraphView& MmrGraph() const {
         return m_mmrGraph;
     }
@@ -326,7 +326,7 @@ class RmlLiveModel {
     };
 
     struct RankProgressViewModel {
-        std::string playlist, empty_text, rank, rank_color, next_rank, next_color;
+        std::string empty_text, rank, rank_color, next_rank, next_color;
         std::string note, position, track_color;
         RankDelta lower, upper;
         bool available = false;

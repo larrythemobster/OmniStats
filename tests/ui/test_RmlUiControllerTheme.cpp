@@ -1,6 +1,55 @@
 #include "RmlUiControllerStateFixture.hpp"
 #include "../LiveMatchStoreTestAccess.hpp"
 
+TEST_F(RmlUiControllerStateTest, CardEdgesToggleImmediatelyWithoutMovingDashboardStats) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1568, 874));
+    Config::Update([](ConfigData& c) {
+        c.second_monitor_mode = true;
+        c.dashboard_layout = DashboardLayout::DefaultLayout();
+        c.compact_dashboard = false;
+        c.raised_cards = true;
+        c.show_session_record = true;
+    },
+                   false);
+    auto state = std::make_shared<UiState>();
+    state->ui.showMenu = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1568, 874, 1.f));
+    SetSettingsPage(controller, 2);
+    controller.Update(Config::Read(), true);
+    controller.Render();
+
+    auto* dashboard = DashboardRoot(controller);
+    const auto tile = [&] { return dashboard->QuerySelector("[data-live-widget='session'] .metric-row"); };
+    const auto toggle = [&](const char* selector) {
+        auto* input = SettingsRoot(controller)->QuerySelector(selector);
+        ASSERT_NE(input, nullptr);
+        input->Click();
+        controller.Update(Config::Read(), true, Config::Revision());
+        controller.Render();
+    };
+    ASSERT_NE(tile(), nullptr);
+    const auto size = tile()->GetBox().GetSize(Rml::BoxArea::Border);
+    for (const bool raised : {false, true}) {
+        ASSERT_NO_FATAL_FAILURE(toggle("[data-setting='raised_cards']"));
+        EXPECT_EQ(Config::Read().raised_cards, raised);
+        ASSERT_NE(tile(), nullptr);
+        EXPECT_EQ(tile()->GetBox().GetSize(Rml::BoxArea::Border), size);
+        for (auto* surface : {tile(), tile()->Closest(".dashboard-widget"), SettingsRoot(controller)->QuerySelector(".appearance-preview")}) {
+            ASSERT_NE(surface, nullptr);
+            EXPECT_GT(surface->GetBox().GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Top), 0.f);
+            EXPECT_EQ(surface->GetProperty<Rml::Colourb>("border-top-color") != surface->GetProperty<Rml::Colourb>("border-bottom-color"), raised);
+        }
+    }
+    ASSERT_NO_FATAL_FAILURE(toggle("[data-setting='compact_dashboard']"));
+    ASSERT_NE(tile(), nullptr);
+    EXPECT_LT(tile()->GetOffsetHeight(), size.y);
+    ASSERT_NO_FATAL_FAILURE(toggle("[data-setting='compact_dashboard']"));
+    ASSERT_NE(tile(), nullptr);
+    EXPECT_EQ(tile()->GetBox().GetSize(Rml::BoxArea::Border), size);
+}
+
 TEST_F(RmlUiControllerStateTest, ThemePreviewSurvivesConfigEchoAndOnlyApplyPersistsColors) {
     WarpDevice warp;
     if (!warp.Create(1280, 800)) GTEST_SKIP() << "WARP not available.";

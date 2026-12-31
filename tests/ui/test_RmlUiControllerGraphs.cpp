@@ -1110,6 +1110,26 @@ TEST_F(RmlUiControllerStateTest, DashboardGraphResizePersistsAndSurvivesLiveRefr
                 1.0f, 1.0f);
     EXPECT_NEAR(area->GetAbsoluteTop() - graph()->GetAbsoluteTop(), 1.0f, 1.0f);
     EXPECT_EQ(graph()->QuerySelector(".graph-axis-label"), nullptr);
+
+    controller.Resize(1280, 720, 1.f);
+    controller.Update(config, false);
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 210.f, 2.f);
+    handle = DashboardRoot(controller)->QuerySelector("[data-action='graph-resize']");
+    ASSERT_NE(handle, nullptr);
+    parameters["mouse_y"] = 300.f;
+    handle->DispatchEvent("mousedown", parameters);
+    parameters["mouse_y"] = 330.f;
+    handle->DispatchEvent("mousemove", parameters);
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 240.f, 2.f);
+    controller.ProcessWindowMessage(nullptr, WM_CAPTURECHANGED, 0, 0);
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 210.f, 2.f);
+    controller.Resize(1280, 1000, 1.f);
+    controller.Update(config, false);
+    controller.Render();
+    EXPECT_NEAR(graph()->GetOffsetHeight(), 420.f, 2.f);
     if (const char* dir = std::getenv("OMNISTATS_CAPTURE_DIR"); dir && *dir) {
         std::filesystem::create_directories(dir);
         graph()->ScrollIntoView();

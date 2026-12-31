@@ -618,9 +618,8 @@ TEST_F(RmlUiControllerStateTest, DashboardCardControlsShareTheTitleRowAndStayIns
             auto* controls = card->QuerySelector(".dashboard-widget-title .widget-controls");
             ASSERT_TRUE(name && controls);
             const float right = controls->GetAbsoluteLeft() + controls->GetOffsetWidth();
-            const float cardRight = card->GetAbsoluteLeft() + card->GetOffsetWidth();
-            EXPECT_LE(right, cardRight);
-            EXPECT_GE(right, cardRight - 12.0f);
+            const float contentRight = card->GetAbsoluteOffset(Rml::BoxArea::Content).x + card->GetBox().GetSize().x;
+            EXPECT_NEAR(right, contentRight, 1.0f);
             if (width == 1200) {
                 EXPECT_LT(controls->GetAbsoluteTop(), name->GetAbsoluteTop() + name->GetOffsetHeight());
                 EXPECT_GE(controls->GetAbsoluteLeft(), name->GetAbsoluteLeft() + name->GetOffsetWidth());

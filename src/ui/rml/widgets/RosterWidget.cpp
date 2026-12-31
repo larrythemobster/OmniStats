@@ -236,13 +236,11 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
     RankProgressViewModel view;
     const auto progress = RankProgressFor(self, playlist, mmr);
     using RankProgress::Status;
-    const auto playlistLabel = MmrLabel(StringToMmrCategory(playlist));
     if (progress.status == Status::Unavailable) {
-        view.empty_text = "No rank to show for " + playlistLabel + ".";
+        view.empty_text = "No rank to show for " + MmrLabel(StringToMmrCategory(playlist)) + ".";
         return view;
     }
     view.available = true;
-    view.playlist = playlistLabel + " · " + std::to_string(progress.mmr) + " MMR";
     const auto rankName = [&](const std::string& label) { return Format::RankTier(label, config.use_roman_numerals); };
     view.rank = rankName(progress.rank);
     view.rank_color = CssColor(Format::RankColor(progress.rank));
@@ -268,7 +266,7 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
             view.lower = {"0", "At lower boundary of " + floorText + ". Rocket League's demotion buffer can delay the drop to " + rankName(progress.previous->label) + ".", loss};
         } else {
             view.lower = {"Protected", "Rocket League gives you a grace period before demoting you, so falling below the MMR threshold does not immediately remove your rank.", neutral};
-            view.note = "Demotion protection: " + std::to_string(-progress.aboveFloor) + " MMR below " + floorName;
+            view.note = std::to_string(-progress.aboveFloor) + " MMR below " + floorName;
         }
     }
     if (progress.floor) {
@@ -291,7 +289,6 @@ RmlLiveModel::RankProgressViewModel RmlLiveModel::BuildRankProgress(const RmlRen
             view.note = "Reported: " + view.rank + " · " + std::to_string(progress.mmr) + " MMR";
         } else {
             const auto amount = std::to_string(progress.toNext);
-            view.playlist += " · Next at " + std::to_string(progress.next->mmr);
             view.upper = {"+" + amount, "Gain " + amount + " MMR to reach " + view.next_rank + " (starts at " + std::to_string(progress.next->mmr) + " MMR).", win};
         }
     }

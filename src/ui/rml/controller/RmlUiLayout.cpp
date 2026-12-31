@@ -55,7 +55,7 @@ namespace {
     // RmlUi keeps hidden data-for templates in the DOM, so selectors must match the generated elements only.
     constexpr auto kRosterTeamsRml =
         R"(<div class='muted label' data-if='!roster.has_players'>Waiting for players...</div>)"
-        R"(<div class='glance-columns' data-if='roster.has_players'><div data-for='team : roster.teams' data-attr-class='team.css_class'><div class='team-header'><div class='team-line'></div><div class='grow value'>{{team.label}}</div>)";
+        R"(<div class='glance-columns' data-if='roster.has_players'><div data-for='team : roster.teams' data-attr-class='team.css_class'><div class='team-header'><div class='grow value'>{{team.label}}</div>)";
 
     constexpr auto kRosterPlayerRml =
         R"(</div><div class='muted label' data-if='team.players.size == 0'>Waiting for players...</div>)"
@@ -227,9 +227,7 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
                kPreviousGamesControlsRml + "</div>" + kPreviousGamesBodyRml;
     case DashboardLayout::WidgetId::RankProgress:
         if (dashboard)
-            return std::string(R"(<div class='label' data-if='!rank_progress.available'>{{rank_progress.empty_text}}</div>)"
-                               R"(<div class='row rank-progress-card-head' data-if='rank_progress.available'><span class='value'>{{rank_progress.playlist}}</span></div>)") +
-                   kRankProgressRml;
+            return std::string(R"(<div class='label' data-if='!rank_progress.available'>{{rank_progress.empty_text}}</div>)") + kRankProgressRml;
         return std::string("<div class='roster-rank-progress' data-if='rank_progress.available'>") + kRankProgressRml + "</div>";
     case DashboardLayout::WidgetId::Tournaments: {
         static const Tournaments::ScheduleSnapshot empty;
@@ -878,7 +876,8 @@ void RmlUiController::RebuildDashboard() {
                                             !zoneWidgets(DashboardLayout::Zone::Bottom).empty();
     const bool isMaximized = m_hwnd && IsZoomed(m_hwnd);
     std::ostringstream out;
-    out << "<div class='dashboard-shell" << (editMode ? " dashboard-edit-active" : "")
+    out << "<div class='dashboard-shell" << (m_config.compact_dashboard ? "" : " dashboard-tiles")
+        << (editMode ? " dashboard-edit-active" : "")
         << (isMaximized ? " maximized" : "") << "'><div class='dashboard-topbar'><img class='brand-logo' data-action='logo' src='res://images/Logo.png'/>"
         << "<div class='row grow' style='align-items:center'><div class='brand-cluster'><div class='brand-title'>OmniStats <span class='version'>v" << Escape(AppVersion::Current) << "</span></div>";
     if (updateAvailable) {

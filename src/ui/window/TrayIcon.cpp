@@ -46,7 +46,6 @@ HICON LoadAppIcon(int width, int height) {
 #define ID_TRAY_HISTORY 1004
 #define ID_TRAY_ACCOUNTS 1005
 #define ID_TRAY_SETTINGS 1006
-#define ID_TRAY_RECOVER_DASHBOARD 1007
 #define ID_TRAY_CANCEL_UPDATE 1008
 #define WM_TRAY_NOTIFY (WM_APP + 4)
 struct TrayIcon::WorkerState {
@@ -241,6 +240,21 @@ void TrayIcon::WorkerState::RemoveIcon() {
     }
 }
 
+HMENU TrayIcon::CreateMenu(bool dashboard, bool updatePending) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return nullptr;
+    AppendMenuW(menu, MF_STRING, ID_TRAY_SETTINGS, L"Settings");
+    AppendMenuW(menu, MF_STRING | (dashboard ? MF_CHECKED : MF_UNCHECKED), ID_TRAY_TOGGLE_MODE,
+                dashboard ? L"Second Monitor Dashboard: On" : L"Second Monitor Dashboard: Off");
+    AppendMenuW(menu, MF_STRING, ID_TRAY_INSIGHTS, L"Insights");
+    AppendMenuW(menu, MF_STRING, ID_TRAY_HISTORY, L"History");
+    AppendMenuW(menu, MF_STRING, ID_TRAY_ACCOUNTS, L"Accounts");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (updatePending) AppendMenuW(menu, MF_STRING, ID_TRAY_CANCEL_UPDATE, L"Cancel update");
+    AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"Exit");
+    return menu;
+}
+
 void TrayIcon::WorkerState::ThreadFunc() {
     {
         std::lock_guard<std::mutex> lock(m_startupMutex);
@@ -267,27 +281,12 @@ void TrayIcon::WorkerState::ThreadFunc() {
                 POINT pt{};
                 GetCursorPos(&pt);
 
-                HMENU hMenu = CreatePopupMenu();
+                HMENU hMenu = TrayIcon::CreateMenu(Config::ReadFlag(&ConfigData::second_monitor_mode),
+                                                   self->m_updatePending.load(std::memory_order_relaxed));
                 if (!hMenu) {
                     std::cout << "[Tray] CreatePopupMenu failed. Error=" << GetLastError() << "\n";
                     return 0;
                 }
-
-                ConfigData conf = Config::Read();
-                UINT modeFlags = MF_STRING;
-                if (conf.second_monitor_mode) modeFlags |= MF_CHECKED;
-                std::wstring menuText = conf.second_monitor_mode ? L"Second Monitor Dashboard: On" : L"Second Monitor Dashboard: Off";
-                AppendMenuW(hMenu, MF_STRING, ID_TRAY_SETTINGS, L"Settings");
-                AppendMenuW(hMenu, modeFlags, ID_TRAY_TOGGLE_MODE, menuText.c_str());
-                if (conf.second_monitor_mode)
-                    AppendMenuW(hMenu, MF_STRING, ID_TRAY_RECOVER_DASHBOARD, L"Move dashboard to main screen");
-                AppendMenuW(hMenu, MF_STRING, ID_TRAY_INSIGHTS, L"Insights");
-                AppendMenuW(hMenu, MF_STRING, ID_TRAY_HISTORY, L"History");
-                AppendMenuW(hMenu, MF_STRING, ID_TRAY_ACCOUNTS, L"Accounts");
-                AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-                if (self->m_updatePending.load(std::memory_order_relaxed))
-                    AppendMenuW(hMenu, MF_STRING, ID_TRAY_CANCEL_UPDATE, L"Cancel update");
-                AppendMenuW(hMenu, MF_STRING, ID_TRAY_EXIT, L"Exit");
 
                 ShowWindow(hWnd, SW_SHOW);
                 SetForegroundWindow(hWnd);
@@ -309,9 +308,6 @@ void TrayIcon::WorkerState::ThreadFunc() {
                     break;
                 case ID_TRAY_TOGGLE_MODE:
                     self->PostToMainWindow(WM_TOGGLE_MODE);
-                    break;
-                case ID_TRAY_RECOVER_DASHBOARD:
-                    self->PostToMainWindow(WM_RECOVER_DASHBOARD);
                     break;
                 case ID_TRAY_CANCEL_UPDATE:
                     self->PostToMainWindow(WM_CANCEL_UPDATE);

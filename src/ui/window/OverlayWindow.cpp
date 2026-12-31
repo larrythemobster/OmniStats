@@ -111,7 +111,7 @@ void OverlayWindow::UpdateStyle(bool secondMonitorMode, bool showMenu, bool comp
     }
 }
 
-void OverlayWindow::ApplySetupFrame(int width, int height, bool compositionEnabled, bool onPrimary) {
+void OverlayWindow::ApplySetupFrame(int width, int height, bool compositionEnabled) {
     if (!m_hwnd) return;
 
     LONG style = GetWindowLongW(m_hwnd, GWL_STYLE);
@@ -135,8 +135,7 @@ void OverlayWindow::ApplySetupFrame(int width, int height, bool compositionEnabl
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
     RECT work{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-    const HMONITOR monitor = onPrimary ? MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)
-                                       : MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTOPRIMARY);
+    const HMONITOR monitor = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTOPRIMARY);
     if (GetMonitorInfoW(monitor, &mi)) work = mi.rcWork;
     const int workW = work.right - work.left;
     const int workH = work.bottom - work.top;
@@ -188,33 +187,22 @@ namespace {
     }
 }
 
-bool OverlayWindow::PositionDashboardBounds(const RECT& desired) {
-    const HMONITOR monitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONULL);
-    MONITORINFO info{sizeof(info)};
-    if (!monitor || !GetMonitorInfoW(monitor, &info)) return false;
-    const RECT rect = FitDashboardToWorkArea(desired, info.rcWork, MonitorScale(monitor, m_dpiScale));
-    return SetWindowPos(m_hwnd, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                        SWP_NOACTIVATE | SWP_NOZORDER) != FALSE;
+void OverlayWindow::PositionDashboardBounds(const RECT& desired) {
+    int width = desired.right - desired.left;
+    int height = desired.bottom - desired.top;
+    ClampSecondMonitorSize(width, height, MonitorScale(MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST), m_dpiScale));
+    SetWindowPos(m_hwnd, nullptr, desired.left, desired.top, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
-void OverlayWindow::CenterDashboardOnPrimary() {
+void OverlayWindow::PositionDashboard(const ConfigData& config) {
     m_overlayMonitor = nullptr;
-    CenterDashboard(m_hwnd, MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), m_dpiScale);
-}
-
-void OverlayWindow::PositionDashboard(const ConfigData& config, bool resetPlacement) {
-    m_overlayMonitor = nullptr;
-    if (!resetPlacement) {
-        if (IsIconic(m_hwnd) || IsZoomed(m_hwnd)) return;
-        RECT current{};
-        if (GetWindowRect(m_hwnd, &current) && PositionDashboardBounds(current)) return;
-    } else if (config.second_monitor_has_bounds && config.second_monitor_w > 0 && config.second_monitor_h > 0 &&
-               config.second_monitor_x <= LONG_MAX - config.second_monitor_w &&
-               config.second_monitor_y <= LONG_MAX - config.second_monitor_h) {
-        const RECT saved{config.second_monitor_x, config.second_monitor_y,
-                         config.second_monitor_x + config.second_monitor_w,
-                         config.second_monitor_y + config.second_monitor_h};
-        if (PositionDashboardBounds(saved)) return;
+    if (config.second_monitor_has_bounds && config.second_monitor_w > 0 && config.second_monitor_h > 0 &&
+        config.second_monitor_x <= LONG_MAX - config.second_monitor_w &&
+        config.second_monitor_y <= LONG_MAX - config.second_monitor_h) {
+        PositionDashboardBounds({config.second_monitor_x, config.second_monitor_y,
+                                 config.second_monitor_x + config.second_monitor_w,
+                                 config.second_monitor_y + config.second_monitor_h});
+        return;
     }
 
     HMONITOR monitor = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);

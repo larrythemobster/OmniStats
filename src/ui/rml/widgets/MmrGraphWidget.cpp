@@ -343,7 +343,7 @@ MmrGraphView RmlLiveModel::BuildMmrGraph(const RmlRenderSnapshot& snap, const Mm
     return view;
 }
 
-bool RmlLiveModel::RefreshMmrGraph(const RmlRenderSnapshot& snap, const ConfigData& config, MmrCategory category, int offset) {
+bool RmlLiveModel::RefreshMmrGraph(const RmlRenderSnapshot& snap, const ConfigData& config, MmrCategory category, int offset, float heightScale) {
     float height = DashboardLayout::GraphHeight(0.0f);
     if (config.second_monitor_mode) {
         const auto& widgets = config.dashboard_layout.widgets;
@@ -354,7 +354,7 @@ bool RmlLiveModel::RefreshMmrGraph(const RmlRenderSnapshot& snap, const ConfigDa
     }
     MmrGraphInput input{snap.showLifetimeGraph ? nullptr : snap.live->sessionGraph,
                         snap.showLifetimeGraph ? snap.lifetimeMmr.value : nullptr, category, offset,
-                        config.key_lifetime_graph, height, snap.showLifetimeGraph, config.use_roman_numerals, config.show_extra_playlists};
+                        config.key_lifetime_graph, height * heightScale, snap.showLifetimeGraph, config.use_roman_numerals, config.show_extra_playlists};
     const auto& defaultOwner = input.lifetime ? snap.myPrimaryId : input.projection->mmrOwnerPrimaryId;
     const auto& owner = snap.graphAccount.empty() ? defaultOwner : snap.graphAccount;
     if (m_lastMmrGraphInput == input && m_mmrGraphAccount == owner && m_mmrGraphAccountLabel == snap.graphAccountLabel) return false;

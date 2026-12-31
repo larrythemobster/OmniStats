@@ -67,8 +67,8 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     Overlay* overlay = nullptr;
     const LONG_PTR ptr = GetWindowLongPtrW(hWnd, GWLP_USERDATA);
     if (ptr != 0) overlay = reinterpret_cast<Overlay*>(ptr);
-    if (overlay && msg == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA && overlay->UsesDesktopWindow())
-        overlay->UpdateWindowPosition(false);
+    if (overlay && msg == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA && overlay->m_setupWindow)
+        overlay->UpdateWindowStyle();
 
     if (overlay && overlay->m_rmlUi && IsRmlInputMessage(msg) &&
         overlay->m_rmlUi->ProcessWindowMessage(hWnd, msg, wParam, lParam)) {
@@ -85,14 +85,6 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
 
     case WM_SIZE:
-        if (overlay && overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow && !overlay->m_applyingWindowFrame) {
-            if (wParam == SIZE_MINIMIZED || wParam == SIZE_MAXIMIZED) overlay->m_restoreDashboardPending = true;
-            if (wParam == SIZE_RESTORED && std::exchange(overlay->m_restoreDashboardPending, false)) {
-                overlay->UpdateWindowPosition(false);
-                RECT client{};
-                if (GetClientRect(hWnd, &client)) lParam = MAKELPARAM(client.right, client.bottom);
-            }
-        }
         if (wParam != SIZE_MINIMIZED && overlay) {
             const int width = static_cast<int>(LOWORD(lParam));
             const int height = static_cast<int>(HIWORD(lParam));
@@ -117,14 +109,14 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_EXITSIZEMOVE:
         if (overlay) {
             overlay->m_inSizeMove = false;
-            if (overlay->m_frameConfig.second_monitor_mode && !overlay->m_setupWindow)
-                overlay->UpdateWindowPosition(false);
+            overlay->SaveSecondMonitorWindowBounds(true);
         }
         return 0;
 
     case WM_DISPLAYCHANGE:
-        if (overlay) overlay->UpdateWindowPosition(false);
-        return 0;
+        if (overlay && (overlay->m_setupWindow || !overlay->m_frameConfig.second_monitor_mode))
+            overlay->UpdateWindowPosition();
+        break;
 
     case WM_DPICHANGED:
         if (overlay) overlay->HandleDpiChanged(LOWORD(wParam), reinterpret_cast<const RECT*>(lParam));
@@ -182,10 +174,6 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_OPEN_SETTINGS:
         if (overlay) overlay->m_openSettingsRequested = true;
-        return 0;
-
-    case WM_RECOVER_DASHBOARD:
-        if (overlay) overlay->m_recoverDashboardRequested = true;
         return 0;
 
     case WM_CANCEL_UPDATE:
@@ -417,16 +405,12 @@ void Overlay::RunLoop() {
         const bool configChanged = configDirty;
         if (m_frameConfig.second_monitor_mode != m_lastSecondMonitorMode) {
             m_lastSecondMonitorMode = m_frameConfig.second_monitor_mode;
-            m_restoreDashboardPending = false;
             UpdateWindowStyle();
             UpdateWindowPosition();
         }
 
-        const bool recoverDashboard = std::exchange(m_recoverDashboardRequested, false) && m_frameConfig.second_monitor_mode;
-        if (recoverDashboard) RecoverDashboard();
         const bool isRLActive = m_foreground->IsRocketLeagueActive();
         const HWND cachedRlHwnd = m_foreground->CachedRocketLeagueWindow();
-        if (cachedRlHwnd || !m_frameConfig.second_monitor_mode) m_showRecoveredDashboard = false;
         if (!UsesDesktopWindow()) m_window->FollowGameWindow(cachedRlHwnd);
 
         if (m_resizePending.exchange(false, std::memory_order_acq_rel)) {
@@ -447,12 +431,12 @@ void Overlay::RunLoop() {
         const bool requestedSettings = std::exchange(m_openSettingsRequested, false);
         if (requestedSettings) m_rmlUi->OpenSettings();
         const bool explicitUi = m_rmlUi->HasExplicitUi();
-        const bool activate = requestedSettings || recoverDashboard || (explicitUi && !hadExplicitUi);
+        const bool activate = requestedSettings || (explicitUi && !hadExplicitUi);
         hadExplicitUi = explicitUi;
 
         bool shouldDraw = true;
         if (m_frameConfig.require_rl_focus) {
-            shouldDraw = m_frameConfig.second_monitor_mode ? cachedRlHwnd != nullptr || m_showRecoveredDashboard : isRLActive;
+            shouldDraw = m_frameConfig.second_monitor_mode ? cachedRlHwnd != nullptr : isRLActive;
         }
         if (!shouldDraw && m_rmlUi->WantsAttention()) shouldDraw = true;
         if (!shouldDraw) {
@@ -605,7 +589,7 @@ void Overlay::Shutdown() {
     m_hwnd = nullptr;
 }
 
-void Overlay::UpdateWindowPosition(bool resetSecondMonitorPlacement) {
+void Overlay::UpdateWindowPosition() {
     if (!m_window || !m_hwnd) return;
     if (m_setupWindow) {
         UpdateWindowStyle();
@@ -613,34 +597,15 @@ void Overlay::UpdateWindowPosition(bool resetSecondMonitorPlacement) {
     }
     if (m_frameConfig.second_monitor_mode) {
         m_applyingWindowFrame = true;
-        m_window->PositionDashboard(m_frameConfig, resetSecondMonitorPlacement);
+        m_window->PositionDashboard(m_frameConfig);
         m_applyingWindowFrame = false;
-        if (!resetSecondMonitorPlacement || m_frameConfig.second_monitor_has_bounds)
-            SaveSecondMonitorWindowBounds(true);
     } else {
         m_window->FollowGameWindow(m_foreground->CachedRocketLeagueWindow(), true);
     }
 }
 
-void Overlay::RecoverDashboard() {
-    m_applyingWindowFrame = true;
-    m_restoreDashboardPending = false;
-    if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
-    if (IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
-    if (m_setupWindow) {
-        m_window->ApplySetupFrame(SetupWindowPixels(680.0f), SetupWindowPixels(540.0f),
-                                  m_d3d11->DCompDevice() != nullptr, true);
-    } else {
-        m_window->CenterDashboardOnPrimary();
-        m_showRecoveredDashboard = true;
-    }
-    m_applyingWindowFrame = false;
-    SaveSecondMonitorWindowBounds(true);
-    m_rmlUi->RequestRender();
-}
-
 void Overlay::SaveSecondMonitorWindowBounds(bool force) {
-    if (!m_hwnd || m_applyingWindowFrame || m_restoreDashboardPending || m_setupWindow || IsIconic(m_hwnd) || IsZoomed(m_hwnd)) return;
+    if (!m_hwnd || m_applyingWindowFrame || m_setupWindow || IsIconic(m_hwnd) || IsZoomed(m_hwnd)) return;
     if (!force && GetForegroundWindow() != m_hwnd && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) return;
 
     const ConfigData& config = m_frameConfig;
@@ -677,7 +642,7 @@ void Overlay::HandleDpiChanged(UINT dpi, const RECT* suggestedRect) {
     } else if (m_frameConfig.second_monitor_mode && !m_applyingWindowFrame && suggestedRect &&
                !IsIconic(m_hwnd) && !IsZoomed(m_hwnd)) {
         m_applyingWindowFrame = true;
-        if (!m_window->PositionDashboardBounds(*suggestedRect)) m_window->CenterDashboardOnPrimary();
+        m_window->PositionDashboardBounds(*suggestedRect);
         m_applyingWindowFrame = false;
         if (!m_inSizeMove) SaveSecondMonitorWindowBounds(true);
     }

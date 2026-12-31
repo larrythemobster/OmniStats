@@ -161,7 +161,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
                     << "<span class='setting-help grow'>" << Escape(details) << "</span><span class='destination-arrow'>&#x203A;</span></button>";
         };
         content << "<div class='settings-directory'>";
-        destination(SettingsPage::Statistics, "Session recap, tracked stats and lobby ranks");
+        destination(SettingsPage::Statistics, "Session stats, live roster and lobby ranks");
         destination(SettingsPage::Formatting, "Speed units and rank numerals");
         destination(SettingsPage::Reminders, "Seasons, rewards and tournaments");
         destination(SettingsPage::Replays, "Saving, local analysis and uploads");
@@ -231,7 +231,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
     if (m_settingsPage == SettingsPage::Statistics || m_settingsPage == SettingsPage::Formatting ||
         m_settingsPage == SettingsPage::Reminders) {
         content << SectionStart("Defaults")
-                << ActionRow("Restore defaults", m_settingsPage == SettingsPage::Statistics ? "Resets all three Statistics tabs. Your layouts and match history are kept." : "Resets preferences on this page only. Your accounts, layouts and match history are kept.",
+                << ActionRow("Restore defaults", m_settingsPage == SettingsPage::Statistics ? "Resets all Statistics tabs. Your layouts and match history are kept." : "Resets preferences on this page only. Your accounts, layouts and match history are kept.",
                              Button("settings-reset-page", "Reset this page", "ghost"))
                 << SectionEnd();
     }
@@ -332,11 +332,12 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         {SettingsPage::More, More, "app behavior focus running indicator startup launch windows automatic updates post match summary"},
         {SettingsPage::Display, Main, "general quick setup in-game overlay dashboard monitor display mode shortcut checklist presets position"},
         {SettingsPage::Cards, Main, "widgets cards move positions drag layout resize visibility overlay fit on one screen balance dashboard columns show hide during goal replays key held presets competitive analyst streamer minimal custom"},
-        {SettingsPage::Appearance, Main, "themes presets colors colours accent dark light fonts card text size scale ui typography animations motion transitions 3d raised edges shading depth bevel flat import export advanced hex saved custom manage load copy code reset delete"},
+        {SettingsPage::Appearance, Main, "themes presets colors colours accent dark light fonts card text size scale ui typography animations motion transitions compact dashboard tiles 3d raised edges shading depth bevel flat import export advanced hex saved custom manage load copy code reset delete"},
         {SettingsPage::Controls, Main, "keyboard controller shortcuts hotkeys keybind bindings gamepad settings menu"},
         {SettingsPage::Ranks, Main, "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
         {SettingsPage::Statistics, More, "session stats record goals saves demos assists boost participation recap reset mmr change"},
-        {SettingsPage::Statistics, More, "stats lobby ranks playlists icons account wins", Group::Ranks},
+        {SettingsPage::Statistics, More, "stats lobby ranks columns playlists 1v1 2v2 3v3 casual tournament tourney", Group::Ranks},
+        {SettingsPage::Statistics, More, "stats live match roster rank icons playlist account wins", Group::Roster},
         {SettingsPage::Statistics, More, "stats other cards details previous games longest loss streaks gamemode breakdown scope 1v1 2v2 3v3", Group::Details},
         {SettingsPage::Formatting, More, "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
         {SettingsPage::Reminders, More, "season tournament reminders reward countdown region schedule sound"},

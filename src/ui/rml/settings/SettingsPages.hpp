@@ -38,7 +38,8 @@ namespace SettingsPages {
     std::string RenderFormatting(const ConfigData& config);
     enum class StatGroup { Session,
                            Ranks,
-                           Details };
+                           Details,
+                           Roster };
     std::string OverlayBindings(const ConfigData& config);
     std::optional<DashboardLayout::WidgetId> FindCardByName(std::string_view query, bool dashboard);
     std::string RenderStatistics(const ConfigData& config, StatGroup group, bool showSessionFields);

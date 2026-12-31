@@ -5,6 +5,7 @@
 #include "core/config/Config.hpp"
 #include "ui/window/D3D11Device.hpp"
 #include "ui/window/OverlayWindow.hpp"
+#include "ui/window/TrayIcon.hpp"
 #include "ui/window/WindowUtils.hpp"
 
 TEST(WindowUtils, IdleWaitWakesForAnAlreadyInspectedHotkeyWithoutConsumingIt) {
@@ -27,60 +28,43 @@ TEST(WindowUtils, ComputeCenteredRect_CentersCorrectly) {
     EXPECT_EQ(r.top, (1080 - 768) / 2);
 }
 
-TEST(WindowUtils, DashboardRestoresHeaderAfterUpperMonitorDisconnects) {
-    const RECT work{0, 48, 1920, 1080};
-    const RECT saved{300, -716, 1324, 52};
-    const auto fitted = FitDashboardToWorkArea(saved, work, 1.0f);
-    EXPECT_EQ(fitted.left, saved.left);
-    EXPECT_EQ(fitted.top, work.top);
-    EXPECT_EQ(fitted.bottom - fitted.top, 768);
-    EXPECT_EQ(fitted.right, saved.right);
+TEST(WindowUtils, TrayDashboardToggleIsTheOnlyDashboardCommandInBothModes) {
+    for (const bool dashboard : {false, true}) {
+        std::unique_ptr<std::remove_pointer_t<HMENU>, decltype(&DestroyMenu)> menu(TrayIcon::CreateMenu(dashboard, false), DestroyMenu);
+        ASSERT_TRUE(menu);
+        int commands = 0;
+        for (int i = 0; i < GetMenuItemCount(menu.get()); ++i) {
+            wchar_t label[128]{};
+            GetMenuStringW(menu.get(), i, label, 128, MF_BYPOSITION);
+            if (FindStringOrdinal(FIND_FROMSTART, label, -1, L"dashboard", -1, TRUE) < 0) continue;
+            ++commands;
+            EXPECT_EQ((GetMenuState(menu.get(), i, MF_BYPOSITION) & MF_CHECKED) != 0, dashboard);
+        }
+        EXPECT_EQ(commands, 1);
+    }
 }
 
-TEST(WindowUtils, DashboardFitsAfterDpiIncreaseWithoutCoveringTaskbar) {
-    const RECT work{-1600, 0, -40, 960};
-    const auto scaled = FitDashboardToWorkArea({-850, 500, -50, 1000}, work, 1.5f);
-    EXPECT_EQ(scaled.right, work.right);
-    EXPECT_EQ(scaled.bottom, work.bottom);
-    EXPECT_EQ(scaled.right - scaled.left, 1200);
-    EXPECT_EQ(scaled.bottom - scaled.top, 750);
-
-    const auto oversized = FitDashboardToWorkArea(scaled, work, 2.0f);
-    EXPECT_TRUE(EqualRect(&oversized, &work));
-}
-
-TEST(WindowUtils, DashboardKeepsReachableBoundsOnNegativeCoordinateScreen) {
-    const RECT work{-1920, -1080, 0, -40};
-    const RECT saved{-1720, -850, -620, -200};
-    const auto fitted = FitDashboardToWorkArea(saved, work, 1.25f);
-    EXPECT_TRUE(EqualRect(&fitted, &saved));
-}
-
-TEST(WindowUtils, DashboardRecoveryCentersOnMainWorkAreaAndClearsStalePlacement) {
-    MONITORINFO monitor{sizeof(monitor)};
-    ASSERT_TRUE(GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &monitor));
-    const RECT& work = monitor.rcWork;
+TEST(WindowUtils, DashboardRetainsSavedPlacementOutsideTheCurrentDesktop) {
     OverlayWindow window;
     ASSERT_TRUE(window.Create(nullptr, nullptr, DefWindowProcW));
-    ASSERT_TRUE(SetWindowPos(window.Handle(), nullptr, -29000, -29000, 900, 600, SWP_NOACTIVATE | SWP_NOZORDER));
-    window.CenterDashboardOnPrimary();
-    RECT actual{};
-    ASSERT_TRUE(GetWindowRect(window.Handle(), &actual));
-    EXPECT_GE(actual.left, work.left);
-    EXPECT_GE(actual.top, work.top);
-    EXPECT_LE(actual.right, work.right);
-    EXPECT_LE(actual.bottom, work.bottom);
-    EXPECT_NEAR(actual.left - work.left, work.right - actual.right, 1);
-    EXPECT_NEAR(actual.top - work.top, work.bottom - actual.bottom, 1);
+    ConfigData config;
+    config.second_monitor_has_bounds = true;
+    config.second_monitor_x = GetSystemMetrics(SM_XVIRTUALSCREEN) - 4096;
+    config.second_monitor_y = GetSystemMetrics(SM_YVIRTUALSCREEN) - 4096;
+    config.second_monitor_w = 1920;
+    config.second_monitor_h = 1200;
+    window.PositionDashboard(config);
+    RECT saved{};
+    ASSERT_TRUE(GetWindowRect(window.Handle(), &saved));
+    EXPECT_EQ(saved.left, config.second_monitor_x);
+    EXPECT_EQ(saved.top, config.second_monitor_y);
 
-    ConfigData stale;
-    stale.second_monitor_has_bounds = true;
-    stale.second_monitor_x = -29000;
-    stale.second_monitor_y = -29000;
-    window.PositionDashboard(stale, false);
-    RECT restored{};
-    ASSERT_TRUE(GetWindowRect(window.Handle(), &restored));
-    EXPECT_TRUE(EqualRect(&actual, &restored));
+    const RECT suggested{saved.left + 30, saved.top + 20, saved.right, saved.bottom};
+    window.PositionDashboardBounds(suggested);
+    RECT moved{};
+    ASSERT_TRUE(GetWindowRect(window.Handle(), &moved));
+    EXPECT_EQ(moved.left, suggested.left);
+    EXPECT_EQ(moved.top, suggested.top);
 }
 
 TEST(WindowUtils, ResizeRecoversWhenNoDrawableTargetSurvives) {
@@ -119,7 +103,7 @@ TEST(WindowUtils, OverlayFollowsGameMonitorAndReclaimsFullBoundsAfterDashboard) 
         testing::Test::RecordProperty("display_dpi_" + std::to_string(++display), static_cast<int>(dpi));
         EXPECT_EQ(GetDpiForWindow(overlay.Handle()), dpi);
 
-        overlay.PositionDashboard(dashboard, true);
+        overlay.PositionDashboard(dashboard);
         overlay.FollowGameWindow(game.get());
         ASSERT_TRUE(GetWindowRect(overlay.Handle(), &actual));
         EXPECT_TRUE(EqualRect(&bounds, &actual));

@@ -481,7 +481,7 @@ void RmlUiController::UpdateThemeProperties() {
         rule(selectors, "border-right-color", bevelSide);
         rule(selectors, "border-bottom-color", bevelBottom);
     };
-    const std::string raisedCards = ".dashboard-widget, .overlay-card, .whats-new-card, .whats-new-tile";
+    const std::string raisedCards = ".dashboard-widget, .overlay-card, .whats-new-card, .whats-new-tile, .appearance-preview";
     if (raised) {
         bevel(raisedCards + ", .team-block .player-row");
         rule(raisedCards, "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
@@ -524,12 +524,28 @@ void RmlUiController::UpdateThemeProperties() {
         // The tint is a decorator so the user's row colors stay in effect underneath it.
         rule(team.block + ".player-row", "decorator", gradient(tint(0.24f), tint(0.14f)));
         rule(team.block + ".player-row", "border-left-color", CssColor(team.color));
+        rule(team.block + ".team-header .value", "color", CssColor(AccentOn(team.color, config.themeBg)));
         rule(team.block + ".player-count", "color", CssColor(AccentOn(config.themeMuted, team.row)));
         rule(team.block + ".encounter-with", "color", CssColor(AccentOn({0.22f, 0.741f, 0.973f, 1.0f}, team.row)));
         rule(team.block + ".encounter-against", "color", CssColor(AccentOn({0.984f, 0.749f, 0.141f, 1.0f}, team.row)));
         for (const auto& swatch : kPlatformPalette)
             rule(team.block + "." + swatch.className, "color", CssColor(AccentOn(SwatchColor(swatch.color), team.row)));
     }
+    const auto ink = [light](float alpha) { return light ? ColorRGBA{0, 0, 0, alpha} : ColorRGBA{1, 1, 1, alpha}; };
+    constexpr std::string_view tiles = ".dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .mini-metric";
+    rule(".dashboard-tiles .dashboard-widget", "decorator",
+         light ? gradient(ink(0.02f), ink(0.08f)) : gradient(ink(0.08f), ink(0.02f)));
+    rule(tiles, "decorator", light ? gradient(ink(0.025f), ink(0.13f)) : gradient(ink(0.13f), ink(0.025f)));
+    if (raised) {
+        bevel(tiles);
+    } else {
+        rule(tiles, "border-color", "transparent");
+        rule(".dashboard-tiles .dashboard-widget", "border-color", "transparent");
+    }
+    if (config.font_display.empty())
+        rule(".dashboard-tiles .dashboard-widget-title .name", "font-family", "\"Inter\"");
+    rule(".dashboard-tiles .lobby-rank-table .lobby-rank-row.self", "decorator", gradient(ink(0.065f), ink(0.065f)));
+
     for (const char* selector : {".note-badge", ".chip.chip-tag", ".scout-tag"}) {
         rule(selector, "background-color", CssColor(m_config.themeScoutTag));
         rule(selector, "color", CssColor(Themes::ReadableText(Themes::Composite(m_config.themeScoutTag, m_config.themeRosterCard))));
@@ -537,8 +553,7 @@ void RmlUiController::UpdateThemeProperties() {
     }
     rule(".note-badge:hover, .scout-tag:hover", "border-color", scaledColor(m_config.themeScoutTag, 1.9f, 1.0f));
     rule(".player-chip", "background-color", scaledColor(m_config.themeRosterCard, 1.3f, 0.85f));
-    rule(".stat-cell", "background-color", CssColor(m_config.themeStatBox));
-    rule(".mini-metric", "background-color", CssColor(m_config.themeStatBox));
+    rule(".stat-cell, .mini-metric, .dashboard-tiles .glance-metrics > .metric-row", "background-color", CssColor(m_config.themeStatBox));
     rule(".match-data", "background-color", CssColor(m_config.themeMatchRow));
     rule(".match-data.match-even", "background-color", CssColor(m_config.themeMatchRow));
     rule(".match-data.match-odd", "background-color", CssColor(m_config.themeMatchRowAlt));
@@ -759,6 +774,7 @@ void RmlUiController::UpdateThemeProperties() {
         // The view documents link the same packaged RCSS, so one combined
         // sheet serves all of them.
         m_document->SetStyleSheetContainer(combined);
+        m_appliedRaisedCards = raised;
         if (m_toastDocument) m_toastDocument->SetStyleSheetContainer(combined);
         for (auto* view : ModalDocuments())
             if (auto* document = view->Document()) document->SetStyleSheetContainer(combined);

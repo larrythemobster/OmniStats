@@ -268,6 +268,7 @@ class RmlUiController final : public Rml::EventListener {
     void RebuildVisibleUi(bool force = false, bool configChanged = false, std::optional<DashboardLayout::WidgetId> moved = {});
     void UpdateMotionPreference();
     void RefreshLiveUi(bool allowStructural, bool rebuiltMainStructure = false);
+    float DashboardGraphScale() const;
     void RefreshMmrGraph();
     void ReplayPointerAfterLayout();
     void SetElementRml(Rml::Element* element, const std::string& rml, bool replayPointer = false);
@@ -469,6 +470,7 @@ class RmlUiController final : public Rml::EventListener {
     std::string m_baseStyleSheetSource;
     std::string m_scaledCardStyleSheetSource;
     bool m_scaledCardFonts = false;
+    bool m_appliedRaisedCards = false;
     bool m_rmlInitialized = false;
     bool m_rmlInterfacesInstalled = false;
     std::unique_ptr<Rml::ElementInstancer> m_graphLineInstancer;

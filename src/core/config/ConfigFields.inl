@@ -189,6 +189,7 @@ CONFIG_FIELD(int, second_monitor_h, 768, Stored)
 
 CONFIG_FIELD(float, ui_scale, 1.0f, Structure)
 CONFIG_FIELD(int, motion_level, 2, Control, {0, 2, true})
+CONFIG_FIELD(bool, compact_dashboard, false, ControlAndStructure)
 CONFIG_FIELD(bool, raised_cards, true, Control)
 
 // empty uses the bundled font for the corresponding role

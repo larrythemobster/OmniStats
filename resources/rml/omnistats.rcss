@@ -151,9 +151,6 @@ div.value { display: block; }
 
 .team-block { margin-top: 6dp; }
 .team-header { display: flex; flex-direction: row; align-items: center; margin-bottom: 4dp; }
-.team-line { width: 3dp; height: 14dp; margin-right: 7dp; border-radius: 2dp; }
-.team-block.blue .team-line { background-color: #4a96ff; }
-.team-block.orange .team-line { background-color: #ff963e; }
 
 .player-row {
     display: flex;
@@ -315,10 +312,8 @@ div.value { display: block; }
 .dashboard-widget .lobby-rank-table { overflow-x: auto; }
 .overlay-card { position: absolute; pointer-events: none; min-width: 220dp; border-radius: 8dp; }
 .overlay-card .team-block { margin-top: 4dp; }
-.overlay-card .team-block > .muted { padding-left: 14dp; }
 .overlay-card .team-header { margin-bottom: 0; min-height: 20dp; }
 .overlay-card .team-header .value { font-size: 12dp; }
-.overlay-card .team-line { width: 8dp; height: 8dp; margin-right: 6dp; border-radius: 4dp; }
 .overlay-card .team-block .player-row {
     min-height: 40dp;
     margin: 0 0 2dp 0;
@@ -1442,7 +1437,6 @@ scrollbarcorner { background-color: #0e0e0eaa; }
 .rank-progress-shine { display: block; position: absolute; left: 0; top: 0; width: 28%; height: 6dp; opacity: 0; border-radius: 3dp; background-color: #ffffff; }
 .rank-progress-glow { display: block; position: absolute; left: -3dp; right: -3dp; top: -3dp; height: 12dp; opacity: 0; border-radius: 6dp; background-color: #ffffff; }
 .summary-result > .value { transform-origin: left center; }
-.rank-progress-card-head { margin-bottom: 6dp; }
 .player-note-actions button.disabled { opacity: 0.45; cursor: unavailable; }
 .rank-progress .tooltip-bubble { width: 240dp; min-width: 0; max-width: 240dp; margin-left: 0; left: 0; white-space: normal; line-height: 1.35; }
 .rank-progress .tooltip-bubble.align-right { left: auto; right: 0; }
@@ -1552,8 +1546,6 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-widget .gamemode-breakdown .row { min-height: 20dp; }
 .dashboard-widget .gamemode-breakdown .value, .dashboard-widget .gamemode-breakdown .label,
 .dashboard-widget .gamemode-breakdown .mono { font-size: 12dp; }
-.dashboard-widget .rank-progress-card-head { margin-bottom: 2dp; }
-.dashboard-widget .rank-progress-card-head .value { font-size: 13dp; }
 .dashboard-widget .rank-progress { margin-bottom: 0; }
 .dashboard-widget .graph-header { margin-bottom: 2dp; min-height: 18dp; }
 .dashboard-widget .graph-last { font-size: 16dp; font-weight: 700; }
@@ -1563,9 +1555,8 @@ body.toast-document { z-index: 100; pointer-events: none; }
 
 /* The scoreboard keeps the rating at the right edge even when the player's details wrap. */
 .dashboard-widget .team-header { padding: 0 8dp; min-height: 24dp; }
-.dashboard-widget .team-line { width: 9dp; height: 9dp; border-radius: 5dp; }
 .dashboard-widget .team-header .label { font-weight: 700; }
-.dashboard-widget .team-block > .muted { padding-left: 24dp; }
+.dashboard-widget .team-block > .muted { padding-left: 8dp; }
 .dashboard-widget .team-block .player-row { min-height: 56dp; margin-bottom: 2dp; border-width: 1dp 0 1dp 3dp; border-radius: 6dp; padding: 6dp 8dp; }
 .dashboard-widget .team-block .player-name-text { font-size: 16dp; white-space: normal; overflow-wrap: break-word; }
 .dashboard-widget .team-block .player-flags { min-width: 0; margin-left: 0; }
@@ -1595,6 +1586,239 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-widget .player-records { margin: 0 4dp; }
     .dashboard-widget .player-records .encounter { font-size: 11dp; }
     .dashboard-widget .player-counts, .dashboard-widget .player-meta .player-count { font-size: 11dp; }
+}
+
+.dashboard-tiles .dashboard-content { padding: 14dp 16dp; }
+.dashboard-tiles .dashboard-columns { gap: 14dp; }
+.dashboard-tiles .dashboard-zone-top { margin-bottom: 0; }
+.dashboard-tiles .dashboard-widget { padding: 13dp 15dp; margin-bottom: 12dp; border-radius: 13dp; }
+.dashboard-tiles .dashboard-widget-title { margin-bottom: 10dp; row-gap: 5dp; }
+.dashboard-tiles .dashboard-widget-title .name { font-size: 17dp; font-weight: 700; line-height: 1.2; letter-spacing: 0; }
+.dashboard-tiles .widget-controls { gap: 7dp; }
+.dashboard-tiles .dashboard-widget-title .label { font-size: 12.5dp; margin-right: 5dp; }
+
+.dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 8dp; flex-wrap: wrap; align-items: stretch; }
+.dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric {
+    min-height: 51dp;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1dp;
+    padding: 3dp 7dp;
+    border: 1dp transparent;
+    border-radius: 8dp;
+}
+/* Keep at most three columns, with room for larger card text to wrap onto fewer columns. */
+.dashboard-tiles .glance-metrics > .metric-row { flex: 1 1 8.5em; min-width: 30%; }
+.dashboard-tiles .metric-pair .mini-metric { flex: 1 1 10em; }
+.dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .glance-metrics .metric-value,
+.dashboard-tiles .mini-metric .label, .dashboard-tiles .mini-metric .value {
+    flex: 0 0 auto;
+    width: 100%;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+.dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 12.5dp; line-height: 1.2; }
+.dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 22dp; font-weight: 700; line-height: 1.15; }
+
+.dashboard-tiles .glance-columns { column-gap: 14dp; row-gap: 12dp; }
+.dashboard-tiles .glance-columns > .team-block { flex: 1 1 22em; max-width: none; margin-top: 0; }
+.dashboard-tiles .team-block .team-header { padding: 0 12dp 0 2dp; margin-bottom: 5dp; min-height: 20dp; }
+.dashboard-tiles .team-block > .muted { padding-left: 2dp; }
+.dashboard-tiles .team-header .value { font-size: 13dp; font-weight: 700; letter-spacing: 1dp; }
+.dashboard-tiles .team-header .label { font-size: 12dp; font-weight: 600; }
+.dashboard-tiles .team-block .player-row { min-height: 64dp; margin-bottom: 0; padding: 6dp 11dp; border-width: 1dp; border-radius: 9dp; }
+.dashboard-tiles .team-block .player-row + .player-row { margin-top: 6dp; }
+.dashboard-tiles .team-block .player-name-text { font-size: 18dp; }
+.dashboard-tiles .player-flags .badge { padding: 2dp 6dp; }
+.dashboard-tiles .team-block .player-meta { margin-top: 2dp; }
+.dashboard-tiles .team-block .player-counts { max-height: none; font-size: 12dp; }
+.dashboard-tiles .player-meta .player-count { font-size: 12dp; }
+.dashboard-tiles .team-block .player-records { margin: 0 6dp; }
+.dashboard-tiles .team-block .player-records .encounter { font-size: 12dp; }
+.dashboard-tiles .team-block .chip-mmr { font-size: 26dp; flex-basis: 2.9em; }
+.dashboard-tiles .team-block .chip-mmr.named-rank { font-size: 14dp; flex-basis: 35%; white-space: normal; overflow-wrap: break-word; }
+
+.dashboard-tiles .match-stats { column-gap: 22dp; row-gap: 6dp; }
+.dashboard-tiles .glance-columns > .match-group { flex-basis: 17em; }
+.dashboard-tiles .glance-columns > .match-group.highlights { flex-basis: 21em; }
+.dashboard-tiles .match-stats .match-group .match-stat-value { flex-basis: 22%; }
+#app .dashboard-tiles .match-stats .match-group,
+#app .dashboard-tiles .lobby-rank-table,
+#app .dashboard-tiles .gamemode-breakdown { background-color: transparent; border-width: 0; }
+#app .dashboard-tiles .match-stats .match-stat-header,
+#app .dashboard-tiles .lobby-rank-table .lobby-rank-header,
+#app .dashboard-tiles .gamemode-breakdown .gamemode-header { background-color: transparent; }
+.dashboard-tiles .match-stats .match-group .metric-row,
+.dashboard-tiles .gamemode-breakdown .row,
+.dashboard-tiles .dashboard-widget .match-row,
+.dashboard-tiles .lobby-rank-table .lobby-rank-row {
+    min-height: 25dp;
+    padding-left: 0;
+    padding-right: 0;
+    border-top-width: 0;
+    border-bottom: 1dp #80808033;
+    border-radius: 0;
+}
+.dashboard-tiles .match-stats .match-group .metric-row { min-height: 22dp; padding: 0; }
+.dashboard-tiles .match-stats .match-group .metric-row:last-child,
+.dashboard-tiles .lobby-rank-table .lobby-rank-row:last-child,
+.dashboard-tiles .gamemode-breakdown .row:last-child { border-bottom-width: 0; }
+.dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 4dp; }
+.dashboard-tiles .lobby-rank-table .lobby-rank-header { padding: 1dp 4dp; }
+.dashboard-tiles .lobby-rank-table .lobby-rank-matches { font-size: 11dp; font-weight: 400; }
+.dashboard-tiles .gamemode-breakdown .mono { white-space: nowrap; text-align: right; }
+.dashboard-tiles .match-stats .match-group .match-stat-value,
+.dashboard-tiles .match-stats .match-group .metric-label,
+.dashboard-tiles .dashboard-widget .match-row,
+.dashboard-tiles .dashboard-widget .match-time,
+.dashboard-tiles .gamemode-breakdown .value,
+.dashboard-tiles .gamemode-breakdown .label,
+.dashboard-tiles .gamemode-breakdown .mono { font-size: 13dp; font-weight: 600; }
+.dashboard-tiles .match-stats .match-group .match-stat-header .metric-label,
+.dashboard-tiles .match-stats .match-group .match-stat-header .match-stat-value,
+.dashboard-tiles .dashboard-widget .match-header,
+.dashboard-tiles .dashboard-widget .match-header .match-time,
+.dashboard-tiles .gamemode-breakdown .gamemode-header .label,
+.dashboard-tiles .lobby-rank-table .lobby-rank-heading { font-weight: 400; }
+.dashboard-tiles .dashboard-widget .match-pending { min-height: 44dp; }
+.dashboard-tiles .dashboard-widget .previous-games-footer { border-top-width: 0; margin-top: 6dp; padding: 0 6dp; font-size: 12dp; }
+.dashboard-tiles [data-widget="rank-progress"] .dashboard-widget-title { margin-bottom: 4dp; }
+.dashboard-tiles .rank-progress-names { margin-bottom: 2dp; }
+.dashboard-tiles .rank-progress-note { text-align: left; margin-top: 2dp; font-size: 12dp; }
+.dashboard-tiles .dashboard-widget .graph-header { margin-bottom: 7dp; }
+.dashboard-tiles .graph-wrap { border-radius: 8dp; }
+
+/* Pack adjacent short cards in their saved order. Edit mode keeps one drop target per row. */
+@media (max-height: 1450dp) {
+    .dashboard-tiles .dashboard-zone-left, .dashboard-tiles .dashboard-zone-right {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 8dp;
+        align-items: flex-start;
+    }
+    .dashboard-tiles.dashboard-edit-active .dashboard-zone-left,
+    .dashboard-tiles.dashboard-edit-active .dashboard-zone-right { display: block; }
+    .dashboard-tiles .dashboard-widget { min-width: 0; flex: 1 1 100%; padding: 9dp 12dp; margin-bottom: 8dp; }
+    .dashboard-tiles .dashboard-widget[data-widget="lobby-ranks"] { flex: 2 1 26em; }
+    .dashboard-tiles .dashboard-widget[data-widget="gamemodes"] { flex-basis: 19em; }
+    .dashboard-tiles .dashboard-widget-title[data-widget="gamemodes"] { flex-wrap: nowrap; column-gap: 4dp; }
+    .dashboard-tiles [data-widget="gamemodes"] .name { flex: 1 1 0; min-width: 0; font-size: 14dp; }
+    .dashboard-tiles [data-widget="gamemodes"] .widget-controls { flex-shrink: 0; gap: 4dp; }
+    .dashboard-tiles [data-widget="gamemodes"] .widget-controls .label { margin-right: 0; }
+    .dashboard-tiles [data-widget="gamemodes"] .compact-select { min-width: 126dp; width: 126dp; }
+    .dashboard-tiles .dashboard-widget-title { margin-bottom: 6dp; }
+    .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 6dp; }
+    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 46dp; padding: 2dp 6dp; }
+    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 20dp; }
+    .dashboard-tiles .dashboard-widget .graph-header { margin-bottom: 3dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 1dp 4dp; }
+    .dashboard-tiles .gamemode-breakdown .row { min-height: 22dp; }
+}
+
+@media (max-height: 1100dp) {
+    .dashboard-tiles .dashboard-content { padding: 6dp 10dp 0; }
+    .dashboard-tiles .dashboard-columns { gap: 10dp; }
+    .dashboard-tiles .dashboard-widget { padding: 5dp 10dp; margin-bottom: 6dp; border-radius: 10dp; }
+    .dashboard-tiles .dashboard-widget[data-widget="lobby-ranks"] { flex-basis: 21em; }
+    .dashboard-tiles .dashboard-widget[data-widget="gamemodes"] { flex-basis: 18em; }
+    .dashboard-tiles .dashboard-widget-title { margin-bottom: 4dp; }
+    .dashboard-tiles .dashboard-widget-title .name { font-size: 16dp; }
+    .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 5dp; }
+    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 40dp; padding: 1dp 4dp; }
+    .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 12dp; }
+    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 18dp; line-height: 1.1; }
+    .dashboard-tiles .match-stats { column-gap: 16dp; }
+    .dashboard-tiles .glance-columns > .match-group { flex-basis: 13em; }
+    .dashboard-tiles .glance-columns > .match-group.highlights { flex-basis: 20em; }
+    .dashboard-tiles .team-block .team-header { padding-right: 8dp; }
+    .dashboard-tiles .team-block .player-row { min-height: 52dp; padding: 3dp 7dp; }
+    .dashboard-tiles .team-block .player-name-text { font-size: 16dp; }
+    .dashboard-tiles .team-block .chip-mmr { font-size: 21dp; }
+    .dashboard-tiles .match-stats .match-group .metric-row { min-height: 19dp; }
+    .dashboard-tiles .match-stats .match-group .metric-label, .dashboard-tiles .match-stats .match-group .match-stat-value { font-size: 12dp; }
+    .dashboard-tiles .dashboard-widget .match-row { min-height: 22dp; }
+    .dashboard-tiles .dashboard-widget .match-pending { min-height: 40dp; }
+    .dashboard-tiles .graph-resize-handle { height: 10dp; }
+    .dashboard-tiles .glance-columns > .team-block { flex-basis: 18em; }
+    .dashboard-tiles .team-block .player-crest { margin-right: 6dp; }
+    .dashboard-tiles .team-block .player-records { margin: 0 4dp; }
+    .dashboard-tiles .team-block .player-records .encounter, .dashboard-tiles .player-meta .player-count { font-size: 11dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-row { min-height: 30dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-header { min-height: 20dp; }
+    .dashboard-tiles .gamemode-breakdown .row { min-height: 20dp; }
+}
+
+@media (max-height: 920dp) {
+    .dashboard-tiles .dashboard-widget { padding: 3dp 7dp; margin-bottom: 4dp; }
+    .dashboard-tiles .dashboard-widget-title { margin-bottom: 2dp; }
+    .dashboard-tiles .dashboard-widget-title .name { font-size: 15dp; }
+    .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 4dp; }
+    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 38dp; padding: 1dp 3dp; gap: 0; }
+    .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 11dp; }
+    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 16dp; }
+    .dashboard-tiles .dashboard-widget .match-row { min-height: 19dp; padding-top: 0; padding-bottom: 0; }
+    .dashboard-tiles .dashboard-widget .match-data.match-pending { padding-bottom: 18dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 0 3dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-value span.mono { font-size: 12dp; }
+    .dashboard-tiles .dashboard-widget .match-pending { min-height: 38dp; }
+    .dashboard-tiles .dashboard-widget .previous-games-footer { margin-top: 2dp; }
+    .dashboard-tiles .team-block .player-row { min-height: 44dp; padding: 2dp 6dp; }
+    .dashboard-tiles .team-block .player-name-text { font-size: 14dp; }
+    .dashboard-tiles .team-block .chip-mmr { font-size: 17dp; }
+    .dashboard-tiles .team-block .team-header { margin-bottom: 2dp; }
+    .dashboard-tiles .team-block .player-row + .player-row { margin-top: 3dp; }
+}
+
+@media (max-height: 800dp) {
+    .dashboard-tiles .dashboard-widget[data-widget="streaks"],
+    .dashboard-tiles .dashboard-widget[data-widget="demos"] { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10dp; }
+    .dashboard-tiles [data-live-widget="streaks"], .dashboard-tiles [data-live-widget="demos"] { flex: 1 1 20em; min-width: 0; }
+    .dashboard-tiles .dashboard-widget[data-widget="lobby-ranks"] { flex-basis: 24em; }
+    .dashboard-tiles .dashboard-widget[data-widget="gamemodes"] { flex-basis: 15em; }
+    .dashboard-tiles [data-widget="gamemodes"] .widget-controls .label { display: none; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-row { min-height: 19dp; }
+    .dashboard-tiles .lobby-rank-row .player-name { flex-basis: 86dp; line-height: 1.1; }
+    .dashboard-tiles .lobby-rank-row .player-name > .value,
+    .dashboard-tiles .lobby-rank-row .player-name .label,
+    .dashboard-tiles .lobby-rank-table .lobby-rank-value,
+    .dashboard-tiles .lobby-rank-table .lobby-rank-value span.mono { font-size: 11dp; line-height: 1.1; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-heading { font-size: 11dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-matches { font-size: 10dp; margin-left: 2dp; }
+}
+
+@media (max-width: 1160dp) and (max-height: 1100dp) {
+    .dashboard-tiles .dashboard-widget { padding: 4dp 9dp; margin-bottom: 5dp; }
+    .dashboard-tiles .dashboard-widget-title { margin-bottom: 3dp; }
+    .dashboard-tiles .glance-columns { row-gap: 6dp; }
+    .dashboard-tiles .team-block .team-header { margin-bottom: 2dp; min-height: 18dp; }
+    .dashboard-tiles .team-block .player-row { min-height: 44dp; padding: 2dp 6dp; }
+    .dashboard-tiles .team-block .player-row + .player-row { margin-top: 3dp; }
+    .dashboard-tiles .dashboard-widget .match-row { min-height: 20dp; }
+    .dashboard-tiles .dashboard-widget .match-pending { min-height: 38dp; }
+    .dashboard-tiles .dashboard-widget .previous-games-footer { margin-top: 2dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 0 3dp; }
+    .dashboard-tiles .lobby-rank-table .lobby-rank-value span.mono { font-size: 12dp; }
+}
+
+@media (max-width: 980dp) {
+    .dashboard-tiles .dashboard-columns { gap: 9dp; }
+    .dashboard-tiles .dashboard-widget-title .name { font-size: 16dp; }
+    .dashboard-tiles .team-block .player-crest { margin-right: 6dp; }
+    .dashboard-tiles .team-block .player-meta, .dashboard-tiles .team-block .player-counts { column-gap: 5dp; }
+    .dashboard-tiles .player-meta .player-count { font-size: 11dp; }
+    .dashboard-tiles .team-block .player-records { margin: 0 4dp; }
+    .dashboard-tiles .team-block .player-records .encounter { font-size: 11dp; }
+    .dashboard-tiles .dashboard-widget .match-row, .dashboard-tiles .dashboard-widget .match-time { font-size: 12dp; }
+    .dashboard-tiles .match-row .match-mode { flex-basis: 26%; }
+    .dashboard-tiles .match-row .match-score { flex-basis: 19%; }
+    .dashboard-tiles .match-row .match-mmr { flex-basis: 28%; }
+    .dashboard-tiles .match-row .match-time { flex-basis: 27%; }
+    .dashboard-tiles .glance-metrics > .metric-row { flex-basis: 7em; }
+    .dashboard-tiles .team-block .team-header { padding-right: 6dp; }
+    .dashboard-tiles .team-block .player-name-text { font-size: 15dp; }
+    .dashboard-tiles .team-block .chip-mmr { font-size: 20dp; flex-basis: 2.7em; }
 }
 
 @media (max-width: 850dp) {

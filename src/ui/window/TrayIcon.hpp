@@ -13,7 +13,6 @@
 #define WM_OPEN_HISTORY (WM_APP + 5)
 #define WM_OPEN_ACCOUNTS (WM_APP + 6)
 #define WM_OPEN_SETTINGS (WM_APP + 7)
-#define WM_RECOVER_DASHBOARD (WM_APP + 8)
 #define WM_CANCEL_UPDATE (WM_APP + 9)
 
 // Free function shared by TrayIcon and Overlay (main window icon)
@@ -24,6 +23,7 @@ class TrayIcon {
     TrayIcon(HWND mainHwnd);
     ~TrayIcon();
 
+    static HMENU CreateMenu(bool dashboard, bool updatePending);
     bool Initialize();
     void Shutdown();
     void SetUpdatePending(bool pending);

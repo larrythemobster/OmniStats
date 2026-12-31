@@ -77,22 +77,5 @@ RmlLiveModel::LobbyRanksViewModel RmlLiveModel::BuildLobbyRanks(const RmlRenderS
             }
         }
     }
-
-    // Columns stay put while ranks load, then playlists nobody has a rating in drop out.
-    if (std::ranges::all_of(players, [](const PlayerData* p) { return p->fetched; })) {
-        const auto rated = [&](size_t index) {
-            return std::ranges::any_of(view.rows, [&](const auto& row) { return !row.cells[index].rating.empty(); });
-        };
-        std::vector<size_t> empty;
-        for (size_t index = columnCount; index-- > 0;)
-            if (!rated(index)) empty.push_back(index);
-        if (empty.size() < columnCount) {
-            for (const size_t index : empty) {
-                view.columns.erase(view.columns.begin() + index);
-                for (auto& row : view.rows)
-                    row.cells.erase(row.cells.begin() + index);
-            }
-        }
-    }
     return view;
 }

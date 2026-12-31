@@ -17,6 +17,7 @@
 #include <thread>
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
 
@@ -745,9 +746,16 @@ static void SaveDoublesCatchup(DatabaseManager& db, const LiveMatchSnapshot& liv
     ASSERT_TRUE(db.ApplyRatingSpan(span));
 }
 
-static void CaptureHistory(bool native, bool captureCards = false, bool captureOverlay = false, ReviewCapture review = ReviewCapture::Off) {
+enum class CardCapture { None,
+                         Dashboard,
+                         Overlay,
+                         Preview };
+
+static void CaptureHistory(bool native, CardCapture cardCapture = CardCapture::None, ReviewCapture review = ReviewCapture::Off) {
+    const bool captureCards = cardCapture != CardCapture::None;
+    const bool captureOverlay = cardCapture == CardCapture::Overlay;
     WarpCaptureDevice warp;
-    if (!warp.Create(1920, 1080)) GTEST_SKIP() << "WARP not available.";
+    if (!warp.Create(1920, cardCapture == CardCapture::Preview ? 1568 : 1080)) GTEST_SKIP() << "WARP not available.";
 
     const char* envDir = std::getenv("OMNISTATS_CAPTURE_DIR");
     const auto outDir = envDir && *envDir ? std::filesystem::path(envDir)
@@ -765,6 +773,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
     Config::Update([&](ConfigData& c) {
         c = ConfigData{};
         c.second_monitor_mode = !captureOverlay;
+        c.compact_dashboard = cardCapture == CardCapture::Dashboard;
         if (captureOverlay) c.show_running_indicator = false;
         if (captureCards) {
             c.enable_mmr_tracking = true;
@@ -777,7 +786,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         c.account_link_prompt_shown = true;
     },
                    true);
-    const auto config = Config::Read();
+    auto config = Config::Read();
 
     auto state = std::make_shared<UiState>();
     std::optional<TempDirectory> replayDir;
@@ -793,6 +802,7 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         SeedCaptureFixtureState(*state);
     else
         LiveMatchStoreTestAccess::Update(*state->liveMatch, SeedMatch);
+    if (cardCapture == CardCapture::Preview) state->status->statsApiConnection = StatsApiConfig::Connection::Receiving;
     const auto live = state->liveMatch->GetSnapshot();
     auto db = std::make_shared<DatabaseManager>();
     ASSERT_TRUE(db->Initialize(":memory:"));
@@ -1093,6 +1103,119 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
         assertLoss(0, "~1213 (-9)", "1213 MMR (~-9)");
         assertLoss(1, "1203 (~-10)", "1203 MMR (~-10)");
         assertLoss(2, "1194 (-9)", "1194 MMR (-9)");
+        if (cardCapture == CardCapture::Preview) {
+            const auto preview = [&](int width, int height, const char* name, bool expectFit = true) {
+                SCOPED_TRACE(name);
+                controller.Resize(width, height, 1.0f);
+                controller.Update(config, true);
+                capture(name);
+                auto* body = find(".dashboard-content");
+                ASSERT_NE(body, nullptr);
+                EXPECT_LE(body->GetScrollWidth(), body->GetClientWidth() + 1);
+                if (expectFit) {
+                    EXPECT_LE(body->GetScrollHeight(), body->GetClientHeight() + 1);
+                    auto* rank = body->QuerySelector(".dashboard-widget[data-widget='rank-progress']");
+                    ASSERT_NE(rank, nullptr);
+                    EXPECT_NEAR(rank->GetOffsetWidth(), rank->GetParentNode()->GetClientWidth(), 1.f);
+                    Rml::ElementList widgets;
+                    body->QuerySelectorAll(widgets, ".dashboard-widget");
+                    for (auto* card : widgets) {
+                        SCOPED_TRACE(card->GetAttribute<Rml::String>("data-widget", ""));
+                        EXPECT_NE(card->QuerySelector(".live-widget"), nullptr);
+                        EXPECT_GT(card->GetOffsetHeight(), 0.f);
+                        EXPECT_LE(card->GetAbsoluteTop() + card->GetOffsetHeight(), body->GetAbsoluteTop() + body->GetClientHeight() + 1);
+                    }
+                }
+                Rml::ElementList rows;
+                body->QuerySelectorAll(rows, ".glance-metrics .metric-row, .metric-pair .mini-metric");
+                ASSERT_FALSE(rows.empty());
+                for (auto* row : rows) {
+                    if (!row->IsVisible(true)) continue;
+                    auto* label = row->QuerySelector(".metric-label, .label");
+                    auto* value = row->QuerySelector(".metric-value, .value");
+                    ASSERT_NE(label, nullptr);
+                    ASSERT_NE(value, nullptr);
+                    EXPECT_LE(label->GetAbsoluteTop() + label->GetOffsetHeight(), value->GetAbsoluteTop() + 1);
+                    for (auto* line : {label, value}) {
+                        EXPECT_NEAR(line->GetAbsoluteLeft() + line->GetOffsetWidth() / 2, row->GetAbsoluteLeft() + row->GetOffsetWidth() / 2, 1);
+                        EXPECT_EQ(line->GetComputedValues().text_align(), Rml::Style::TextAlign::Center);
+                    }
+                    EXPECT_LE(value->GetAbsoluteLeft() + value->GetOffsetWidth(), row->GetAbsoluteLeft() + row->GetOffsetWidth() + 1);
+                    EXPECT_LE(value->GetAbsoluteTop() + value->GetOffsetHeight(), row->GetAbsoluteTop() + row->GetOffsetHeight() + 1);
+                }
+            };
+            preview(1135, 1568, "dashboard-portrait.png");
+            preview(1920, 1080, "dashboard-desktop.png");
+            config.raised_cards = false;
+            preview(1920, 1080, "dashboard-flat.png");
+            config.raised_cards = true;
+            preview(1366, 768, "dashboard-768.png");
+            preview(1280, 720, "dashboard-720.png");
+            preview(800, 600, "dashboard-narrow.png", false);
+            using Id = DashboardLayout::WidgetId;
+            for (const auto id : {Id::SessionStats, Id::StreaksStats, Id::DemoTracker})
+                config.card_text_percent[static_cast<size_t>(id)] = ConfigData::CardTextPercentOptions.back();
+            preview(1135, 1568, "dashboard-large-text.png", false);
+            config.card_text_percent.fill(100);
+            config.dashboard_layout.widgets = {
+                {Id::LiveRoster, DashboardLayout::Zone::Left, 0},
+                {Id::LiveMatchStats, DashboardLayout::Zone::Left, 1},
+                {Id::PreviousGames, DashboardLayout::Zone::Left, 2},
+                {Id::DemoTracker, DashboardLayout::Zone::Right, 0},
+                {Id::MmrGraph, DashboardLayout::Zone::Right, 1, 203.f},
+                {Id::StreaksStats, DashboardLayout::Zone::Right, 2},
+                {Id::RankProgress, DashboardLayout::Zone::Right, 3},
+                {Id::SessionStats, DashboardLayout::Zone::Right, 4},
+                {Id::LobbyRanks, DashboardLayout::Zone::Right, 5},
+                {Id::GamemodeBreakdown, DashboardLayout::Zone::Hidden, 0}};
+            preview(1280, 720, "dashboard-reordered-720.png");
+            preview(1568, 874, "dashboard-reordered.png");
+            preview(1920, 1080, "dashboard-reordered-desktop.png");
+            const auto order = [&](Id id, int position) {
+                for (auto& card : config.dashboard_layout.widgets)
+                    if (card.id == id) card.order = position;
+            };
+            order(Id::SessionStats, 0);
+            order(Id::StreaksStats, 1);
+            order(Id::DemoTracker, 2);
+            order(Id::MmrGraph, 3);
+            order(Id::RankProgress, 4);
+            preview(984, 1061, "dashboard-doubles-narrow.png");
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+                auto& blue = match.roster["Steam|mate_02"];
+                blue = match.roster.at("Epic|mate_01");
+                blue.primaryId = "Steam|mate_02";
+                blue.name = "Vector";
+                auto& orange = match.roster["Epic|opp_03"];
+                orange = match.roster.at("XboxOne|opp_02");
+                orange.primaryId = "Epic|opp_03";
+                orange.name = "Comet";
+                for (auto& [_, player] : match.roster) {
+                    for (const auto* key : {"1v1", "3v3", "casual", "t"}) {
+                        player.playlists[key] = player.mmr;
+                        player.playlistMatches[key] = 123;
+                    }
+                }
+            });
+            preview(974, 1052, "dashboard-full-lobby.png");
+            auto* fullLobby = find(".dashboard-content .lobby-rank-table");
+            ASSERT_NE(fullLobby, nullptr);
+            Rml::ElementList players;
+            fullLobby->QuerySelectorAll(players, ".lobby-rank-row .player-name > .value");
+            EXPECT_EQ(players.size(), 6u);
+            EXPECT_LE(fullLobby->GetScrollWidth(), fullLobby->GetClientWidth() + 1);
+            LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+                std::erase_if(match.roster, [&](const auto& entry) { return entry.first != match.myPrimaryId; });
+                auto& player = match.roster.at(match.myPrimaryId);
+                player.playlists.erase("3v3");
+                player.playlists.erase("t");
+                player.playlists["1v1"] = 723;
+                player.playlists["casual"] = 1225;
+            });
+            preview(983, 1065, "dashboard-solo-narrow.png");
+            preview(1568, 886, "dashboard-partial-ranks.png");
+            return;
+        }
         const auto checkFit = [&](const char* name) {
             controller.Update(config, false);
             controller.Render();
@@ -1275,16 +1398,16 @@ static void CaptureHistory(bool native, bool captureCards = false, bool captureO
 
 TEST(UiCapture, HistoryMatchReviewWithReplay) {
     if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
-    CaptureHistory(false, false, false, ReviewCapture::Active);
+    CaptureHistory(false, CardCapture::None, ReviewCapture::Active);
 }
 
 TEST(UiCapture, HistoryMatchReviewPreview) {
-    CaptureHistory(false, false, false, ReviewCapture::Preview);
+    CaptureHistory(false, CardCapture::None, ReviewCapture::Preview);
 }
 
 TEST(UiCapture, HistoryMatchReviewWithoutAnalytics) {
     if (!ProEngine::Available()) GTEST_SKIP() << "Built without the Pro engine.";
-    CaptureHistory(false, false, false, ReviewCapture::Empty);
+    CaptureHistory(false, CardCapture::None, ReviewCapture::Empty);
 }
 
 TEST(UiCapture, EmitHistoryAndDetailScreenshots) {
@@ -1296,11 +1419,16 @@ TEST(UiCapture, EmitNativeHistoryScreenshot) {
 }
 
 TEST(UiCapture, EmitPreviousGamesAndLifetimeGraphScreenshots) {
-    CaptureHistory(true, true);
+    CaptureHistory(true, CardCapture::Dashboard);
+}
+
+TEST(UiCapture, EmitDashboardPreview) {
+    if (!std::getenv("OMNISTATS_CAPTURE_DIR")) GTEST_SKIP() << "Set OMNISTATS_CAPTURE_DIR to preview the dashboard.";
+    CaptureHistory(true, CardCapture::Preview);
 }
 
 TEST(UiCapture, EmitPopulatedOverlayScreenshot) {
-    CaptureHistory(true, true, true);
+    CaptureHistory(true, CardCapture::Overlay);
 }
 
 // Uses the version in the notes, so the window can be checked before the version bump.

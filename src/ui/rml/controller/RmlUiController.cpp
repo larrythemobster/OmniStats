@@ -710,7 +710,7 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
         // while all geometry was computed for the new one.
         scaleChanged = SanitizedUiScale(config.ui_scale) != m_appliedUiScale;
         themeChanged = !Themes::Equal(Themes::Read(config), Themes::Read(m_config)) || m_fontService.FontsDifferFromApplied(config) ||
-                       config.raised_cards != m_config.raised_cards || m_scaledCardFonts != std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
+                       m_scaledCardFonts != std::ranges::any_of(config.card_text_percent, [](int scale) { return scale != 100; });
         if (config.ballchasing_token != m_config.ballchasing_token) {
             m_pendingBallchasingToken.clear();
             m_showBallchasingToken = false;
@@ -758,7 +758,8 @@ void RmlUiController::Update(const ConfigData& config, bool configChanged, uint6
     CheckWhatsNew();
     ShowStartupNotices();
     WatchUnsavedMatches();
-    if (themeChanged) {
+    // A local checkbox click has already copied the new value into m_config.
+    if (themeChanged || m_config.raised_cards != m_appliedRaisedCards) {
         UpdateThemeProperties();
         m_themeEditor.RefreshThemeEditorControls();
     }
@@ -1156,6 +1157,7 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     HashAppend(settingsHash, static_cast<uint64_t>(m_onboarding.model.FirstMatchSaved()));
     HashAppend(settingsHash, m_settingsSearch);
     HashAppend(settingsHash, static_cast<uint64_t>(m_config.motion_level));
+    HashAppend(settingsHash, static_cast<uint64_t>(m_config.compact_dashboard));
     HashAppend(settingsHash, static_cast<uint64_t>(m_config.raised_cards));
     HashAppend(settingsHash, static_cast<uint64_t>(m_inputCaptureService.ActiveTarget()));
     HashAppend(settingsHash, static_cast<uint64_t>(m_showBallchasingToken));
@@ -1279,8 +1281,15 @@ uint64_t RmlUiController::SettingsHash(bool refreshRoster) {
     return settingsHash;
 }
 
+float RmlUiController::DashboardGraphScale() const {
+    if (!m_config.second_monitor_mode || m_config.compact_dashboard) return 1.f;
+    const float heightDp = m_height / (m_dpiScale * m_appliedUiScale);
+    // Half height at 720dp, full height at 920dp. Saved graph sizes stay in full-height units.
+    return std::clamp(0.5f + (heightDp - 720.f) / 400.f, 0.5f, 1.f);
+}
+
 void RmlUiController::RefreshMmrGraph() {
-    if (m_state && m_liveModel.RefreshMmrGraph(m_snap, m_config, m_state->ui.graphMmrCategory, m_state->ui.graphOffset)) {
+    if (m_state && m_liveModel.RefreshMmrGraph(m_snap, m_config, m_state->ui.graphMmrCategory, m_state->ui.graphOffset, DashboardGraphScale())) {
         m_renderDirty = true;
         m_pointerReplayPending = true;
     }

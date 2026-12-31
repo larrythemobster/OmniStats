@@ -279,7 +279,7 @@ void RmlUiController::LayoutDrag::Cancel() {
     }
     if (kind == DragKind::DashboardWidget) ClearDashboardFeedback();
     if (kind == DragKind::DashboardGraphResize && m_drag.element)
-        m_drag.element->SetProperty(Rml::PropertyId::Height, {m_drag.startH, Rml::Unit::DP});
+        m_drag.element->SetProperty(Rml::PropertyId::Height, {m_drag.startH * m_owner.DashboardGraphScale(), Rml::Unit::DP});
     m_drag = {};
     m_owner.m_pointerPressed = false;
     m_owner.m_systemInterface.UnlockCursor();
@@ -381,7 +381,7 @@ void RmlUiController::LayoutDrag::HandleMouseDown(Rml::Element* target, Rml::Eve
         m_drag.kind = DragKind::DashboardGraphResize;
         m_drag.element = graph;
         m_drag.startMouseY = event.GetParameter<float>("mouse_y", 0.0f);
-        m_drag.startH = DashboardLayout::GraphHeight(graph->GetOffsetHeight() / scale);
+        m_drag.startH = DashboardLayout::GraphHeight(graph->GetOffsetHeight() / (scale * m_owner.DashboardGraphScale()));
         m_drag.geometry.h = m_drag.startH;
         m_owner.m_systemInterface.LockCursor("resize-vertical");
     } else if (action == "dashboard-drag") {
@@ -479,8 +479,9 @@ void RmlUiController::LayoutDrag::HandleMouseMove(Rml::Event& event) {
     if (m_drag.kind == DragKind::DashboardGraphResize) {
         const float scale = SanitizedScale(m_owner.m_dpiScale) * SanitizedUiScale(m_owner.m_config.ui_scale);
         const float dy = event.GetParameter<float>("mouse_y", 0.0f) - m_drag.startMouseY;
-        m_drag.geometry.h = DashboardLayout::GraphHeight(std::max(1.0f, m_drag.startH + dy / scale));
-        m_drag.element->SetProperty("height", std::to_string(static_cast<int>(std::lround(m_drag.geometry.h))) + "dp");
+        const float graphScale = m_owner.DashboardGraphScale();
+        m_drag.geometry.h = DashboardLayout::GraphHeight(std::max(1.0f, m_drag.startH + dy / (scale * graphScale)));
+        m_drag.element->SetProperty(Rml::PropertyId::Height, {m_drag.geometry.h * graphScale, Rml::Unit::DP});
         m_owner.RequestRender();
         return;
     }
