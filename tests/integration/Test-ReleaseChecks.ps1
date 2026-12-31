@@ -23,6 +23,17 @@ try {
     Assert-Rejected { Get-ReleaseVersion $work } 'must start with 2.10.0'
     [IO.File]::WriteAllText("$work/resources/whats-new.txt", "2.10.0`nfix: Example | New release.")
     $version = Get-ReleaseVersion $work
+    $lock = Enter-ReleaseBuildLock $work
+    try {
+        try {
+            $second = Enter-ReleaseBuildLock $work
+            $second.Dispose()
+            throw 'A second process could change the build during packaging.'
+        } catch [IO.IOException] {}
+    } finally {
+        $lock.Dispose()
+    }
+    (Enter-ReleaseBuildLock $work).Dispose()
     $exact = "abc`tchore(release): bump version to $version"
     $later = "def`tchore(release): bump version to ${version}1"
     Assert-Rejected { Select-ReleaseBump $version @() } 'No unique release source'

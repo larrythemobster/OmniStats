@@ -140,7 +140,18 @@ function Assert-ReleaseSuites([string[]]$Registered, [switch]$Public) {
     }
 }
 
-function Invoke-ReleaseBuild([string]$Client, [string]$Build, [switch]$Public) {
+function Get-ReleaseBuildRoot([string]$Client) {
+    return Join-Path $Client 'out/official/windows-release'
+}
+
+function Enter-ReleaseBuildLock([string]$Client) {
+    $directory = Split-Path (Get-ReleaseBuildRoot $Client)
+    [void][IO.Directory]::CreateDirectory($directory)
+    return [IO.File]::Open((Join-Path $directory 'build.lock'), [IO.FileMode]::OpenOrCreate,
+                           [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+}
+
+function Invoke-ReleaseBuild([string]$Client, [string]$Build, [switch]$Public, [switch]$BuildOnly) {
     $enabled = if ($Public) { 'OFF' } else { 'ON' }
     $oldFilter = $env:GTEST_FILTER
     Push-Location -LiteralPath $Client
@@ -155,16 +166,35 @@ function Invoke-ReleaseBuild([string]$Client, [string]$Build, [switch]$Public) {
         if ($LASTEXITCODE -ne 0) { throw 'Could not list CTest suites.' }
         $registered = ($plan -join "`n" | ConvertFrom-Json).tests
         Assert-ReleaseSuites @($registered | ForEach-Object Name) -Public:$Public
-        $env:GTEST_FILTER = '-CurlRealNetworkTest.*'
-        ctest --test-dir $Build -C Release --no-tests=error --output-on-failure
-        if ($LASTEXITCODE -ne 0) { throw 'CTest failed.' }
+        if (!$BuildOnly) {
+            $env:GTEST_FILTER = '-CurlRealNetworkTest.*'
+            ctest --test-dir $Build -C Release --no-tests=error --output-on-failure
+            if ($LASTEXITCODE -ne 0) { throw 'CTest failed.' }
+        }
         if (!$Public) {
             Set-Location -LiteralPath replay-analysis
-            cargo test --release --locked --target-dir (Join-Path $Build 'replay-analysis')
-            if ($LASTEXITCODE -ne 0) { throw 'Rust replay tests failed.' }
+            $cargoArgs = @('test', '--release', '--locked', '--target-dir', (Join-Path $Build 'replay-analysis'))
+            if ($BuildOnly) { $cargoArgs += '--no-run' }
+            cargo @cargoArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Rust replay tests failed to build or run.' }
         }
     } finally {
         $env:GTEST_FILTER = $oldFilter
         Pop-Location
+    }
+}
+
+function Invoke-ClientReleaseBuilds([string]$Client, [string]$Version, [switch]$BuildOnly) {
+    if (!$env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
+    $build = Get-ReleaseBuildRoot $Client
+    Invoke-ReleaseBuild $Client "$build-public" -Public -BuildOnly:$BuildOnly
+    Invoke-ReleaseBuild $Client $build -BuildOnly:$BuildOnly
+    $bin = Join-Path $build 'Release'
+    Assert-ReleaseNotices $bin
+    foreach ($exe in 'OmniStats.exe','OmniStatsUpdater.exe') {
+        $info = (Get-Item -LiteralPath (Join-Path $bin $exe)).VersionInfo
+        if ($info.FileVersion -ne "$Version.0" -or $info.ProductVersion -ne "$Version.0") {
+            throw "$exe does not contain version $Version.0."
+        }
     }
 }
