@@ -472,18 +472,17 @@ void RmlUiController::UpdateThemeProperties() {
         if (!raised) top = bottom = MixThemeColor(top, bottom, 0.5f);
         return "vertical-gradient(" + CssColor(top) + " " + CssColor(bottom) + ")";
     };
-    const std::string bevelTop = CssColor(light ? ColorRGBA{0.0f, 0.0f, 0.0f, 0.07f} : ColorRGBA{1.0f, 1.0f, 1.0f, 0.16f});
-    const std::string bevelSide = CssColor(light ? ColorRGBA{0.0f, 0.0f, 0.0f, 0.10f} : ColorRGBA{1.0f, 1.0f, 1.0f, 0.06f});
-    const std::string bevelBottom = CssColor({0.0f, 0.0f, 0.0f, light ? 0.24f : 0.70f});
-    const auto bevel = [&](std::string_view selectors) {
-        rule(selectors, "border-top-color", bevelTop);
-        rule(selectors, "border-left-color", bevelSide);
-        rule(selectors, "border-right-color", bevelSide);
-        rule(selectors, "border-bottom-color", bevelBottom);
+    const auto ink = [light](float alpha) { return light ? ColorRGBA{0, 0, 0, alpha} : ColorRGBA{1, 1, 1, alpha}; };
+    const auto bevel = [&](std::string_view selectors, float strength) {
+        const auto side = CssColor(ink((light ? 0.10f : 0.06f) * strength));
+        rule(selectors, "border-top-color", CssColor(ink((light ? 0.07f : 0.16f) * strength)));
+        rule(selectors, "border-left-color", side);
+        rule(selectors, "border-right-color", side);
+        rule(selectors, "border-bottom-color", CssColor({0, 0, 0, (light ? 0.24f : 0.70f) * strength}));
     };
     const std::string raisedCards = ".dashboard-widget, .overlay-card, .whats-new-card, .whats-new-tile, .appearance-preview";
     if (raised) {
-        bevel(raisedCards + ", .team-block .player-row");
+        bevel(raisedCards + ", .team-block .player-row", 1.f);
         rule(raisedCards, "decorator", gradient({1.0f, 1.0f, 1.0f, light ? 0.45f : 0.07f}, {1.0f, 1.0f, 1.0f, light ? 0.10f : 0.03f}));
     } else {
         rule(raisedCards, "border-color", line);
@@ -531,13 +530,12 @@ void RmlUiController::UpdateThemeProperties() {
         for (const auto& swatch : kPlatformPalette)
             rule(team.block + "." + swatch.className, "color", CssColor(AccentOn(SwatchColor(swatch.color), team.row)));
     }
-    const auto ink = [light](float alpha) { return light ? ColorRGBA{0, 0, 0, alpha} : ColorRGBA{1, 1, 1, alpha}; };
     constexpr std::string_view tiles = ".dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .mini-metric";
     rule(".dashboard-tiles .dashboard-widget", "decorator",
          light ? gradient(ink(0.02f), ink(0.08f)) : gradient(ink(0.08f), ink(0.02f)));
-    rule(tiles, "decorator", light ? gradient(ink(0.025f), ink(0.13f)) : gradient(ink(0.13f), ink(0.025f)));
+    rule(tiles, "decorator", light ? gradient(ink(0.035f), ink(0.12f)) : gradient(ink(0.12f), ink(0.035f)));
     if (raised) {
-        bevel(tiles);
+        bevel(tiles, 0.8f);
     } else {
         rule(tiles, "border-color", "transparent");
         rule(".dashboard-tiles .dashboard-widget", "border-color", "transparent");
