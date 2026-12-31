@@ -66,7 +66,7 @@ RmlLiveModel::LobbyRanksViewModel RmlLiveModel::BuildLobbyRanks(const RmlRenderS
             }
             cell.rating = std::to_string(mmr);
             const bool ranked = !tier.empty() && tier != "Unranked";
-            if (!casual && ranked) cell.rank = SanitizeRmlText(Format::AbbreviateRank(tier));
+            if (!casual && ranked) cell.rank = SanitizeRmlText(Format::AbbreviateRank(tier, config.use_roman_numerals));
             cell.tooltip = casual ? "Casual" : ranked ? SanitizeRmlText(Format::RankTier(tier, config.use_roman_numerals))
                                                       : "Unranked";
             cell.tooltip += " · MMR " + cell.rating;

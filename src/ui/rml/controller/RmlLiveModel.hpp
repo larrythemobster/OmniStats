@@ -274,6 +274,8 @@ class RmlLiveModel {
         std::string rank_label, rank_color, rank_tip, rank_icon, rank_source;
         std::array<std::string, 4> divisions;
         std::string match_count, wins;
+        std::string streak_label;
+        int streak = 0;
         ScoutAction scout;
         std::vector<DisplayLabel> tags;
         std::string with_record, with_tip, against_record, against_tip;
@@ -289,7 +291,7 @@ class RmlLiveModel {
     };
 
     struct RosterViewModel {
-        std::string category, category_label, playlist_icon;
+        std::string category, category_label, playlist_icon, streak_playlist;
         std::array<RosterTeam, 2> teams;
         bool HasPlayers() {
             return !teams[0].players.empty() || !teams[1].players.empty();
@@ -341,6 +343,7 @@ class RmlLiveModel {
 
     struct RankWidgetsInput {
         uint64_t roster_version, notes_version;
+        int streak_playlist_id;
         MmrCategory roster_category, progress_category;
         decltype(ConfigData::lobby_rank_columns) columns;
         bool extra_playlists, rank_icons, roman_numerals, account_wins;
@@ -413,7 +416,7 @@ class RmlLiveModel {
     static MmrGraphView BuildMmrGraph(const RmlRenderSnapshot& snapshot, const MmrGraphInput& input);
 
     static RosterViewModel BuildRoster(const RmlRenderSnapshot& snapshot, const ConfigData& config,
-                                       MmrCategory category, bool ranksOn);
+                                       MmrCategory category, bool ranksOn, int streakPlaylistId);
     static LobbyRanksViewModel BuildLobbyRanks(const RmlRenderSnapshot& snapshot, const ConfigData& config, bool ranksOn);
     RankProgressViewModel BuildRankProgress(const RmlRenderSnapshot& snapshot, const ConfigData& config, MmrCategory category);
     static std::string RankPosition(float percent);

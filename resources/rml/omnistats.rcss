@@ -176,6 +176,7 @@ div.value { display: block; }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.player-streak { flex-shrink: 0; font-size: 12dp; font-weight: 700; white-space: nowrap; }
 .player-link { cursor: pointer; }
 .chip {
     display: inline-block;
@@ -1597,14 +1598,14 @@ body.toast-document { z-index: 100; pointer-events: none; }
 .dashboard-tiles .widget-controls { gap: 7dp; }
 .dashboard-tiles .dashboard-widget-title .label { font-size: 12.5dp; margin-right: 5dp; }
 
-.dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 8dp; flex-wrap: wrap; align-items: stretch; }
+.dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 6dp; flex-wrap: wrap; align-items: stretch; }
 .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric {
-    min-height: 51dp;
+    min-height: 45dp;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 1dp;
-    padding: 3dp 7dp;
+    padding: 2dp 6dp;
     border: 1dp transparent;
     border-radius: 8dp;
 }
@@ -1620,7 +1621,7 @@ body.toast-document { z-index: 100; pointer-events: none; }
     overflow-wrap: break-word;
 }
 .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 12.5dp; line-height: 1.2; }
-.dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 22dp; font-weight: 700; line-height: 1.15; }
+.dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 19dp; font-weight: 700; line-height: 1.1; }
 
 .dashboard-tiles .glance-columns { column-gap: 14dp; row-gap: 12dp; }
 .dashboard-tiles .glance-columns > .team-block { flex: 1 1 22em; max-width: none; margin-top: 0; }
@@ -1709,9 +1710,8 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-tiles [data-widget="gamemodes"] .widget-controls .label { margin-right: 0; }
     .dashboard-tiles [data-widget="gamemodes"] .compact-select { min-width: 126dp; width: 126dp; }
     .dashboard-tiles .dashboard-widget-title { margin-bottom: 6dp; }
-    .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 6dp; }
-    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 46dp; padding: 2dp 6dp; }
-    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 20dp; }
+    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 41dp; padding: 1dp 5dp; }
+    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 18dp; }
     .dashboard-tiles .dashboard-widget .graph-header { margin-bottom: 3dp; }
     .dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 1dp 4dp; }
     .dashboard-tiles .gamemode-breakdown .row { min-height: 22dp; }
@@ -1726,9 +1726,9 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-tiles .dashboard-widget-title { margin-bottom: 4dp; }
     .dashboard-tiles .dashboard-widget-title .name { font-size: 16dp; }
     .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 5dp; }
-    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 40dp; padding: 1dp 4dp; }
+    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 36dp; padding: 1dp 4dp; gap: 0; }
     .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 12dp; }
-    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 18dp; line-height: 1.1; }
+    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 16dp; }
     .dashboard-tiles .match-stats { column-gap: 16dp; }
     .dashboard-tiles .glance-columns > .match-group { flex-basis: 13em; }
     .dashboard-tiles .glance-columns > .match-group.highlights { flex-basis: 20em; }
@@ -1755,9 +1755,9 @@ body.toast-document { z-index: 100; pointer-events: none; }
     .dashboard-tiles .dashboard-widget-title { margin-bottom: 2dp; }
     .dashboard-tiles .dashboard-widget-title .name { font-size: 15dp; }
     .dashboard-tiles .glance-metrics, .dashboard-tiles .metric-pair { gap: 4dp; }
-    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 38dp; padding: 1dp 3dp; gap: 0; }
+    .dashboard-tiles .glance-metrics > .metric-row, .dashboard-tiles .metric-pair .mini-metric { min-height: 34dp; padding: 1dp 3dp; }
     .dashboard-tiles .glance-metrics .metric-label, .dashboard-tiles .mini-metric .label { font-size: 11dp; }
-    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 16dp; }
+    .dashboard-tiles .glance-metrics .metric-value, .dashboard-tiles .mini-metric .value { font-size: 15dp; }
     .dashboard-tiles .dashboard-widget .match-row { min-height: 19dp; padding-top: 0; padding-bottom: 0; }
     .dashboard-tiles .dashboard-widget .match-data.match-pending { padding-bottom: 18dp; }
     .dashboard-tiles .lobby-rank-table .lobby-rank-row { padding: 0 3dp; }

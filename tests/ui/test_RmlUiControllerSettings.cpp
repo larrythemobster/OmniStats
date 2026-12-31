@@ -1019,7 +1019,7 @@ TEST_F(RmlUiControllerStateTest, SearchOpensCollapsedStatisticsAtMatchingTabWith
     const auto revision = Config::Revision();
     ASSERT_EQ(root->QuerySelector(".settings-nav [data-page='7']"), nullptr);
     for (const auto& [query, setting] : std::vector<std::pair<std::string, std::string>>{
-             {"previous games", "previous_games_limit"}, {"rank icons", "use_rank_icons"}, {"session goals", "show_session_goals"}}) {
+             {"previous games", "previous_games_limit"}, {"rank icons", "use_rank_icons"}, {"player streaks", "show_player_streaks"}, {"session goals", "show_session_goals"}}) {
         auto* search = root->QuerySelector("[data-setting='settings_search']");
         ASSERT_NE(search, nullptr);
         ASSERT_TRUE(search->Focus());

@@ -1770,11 +1770,11 @@ TEST_F(MmrServiceTest, CustomApiMultipleSkillsParsesAllAndSetsBest) {
             "platform": "Epic",
             "account_id": "test_epic_id",
             "skills": [
-                { "playlist": 10, "mmr": 850.0, "tier": 8, "division": 1, "matches_played": 15 },
-                { "playlist": 11, "mmr": 1250.0, "tier": 14, "division": 2, "matches_played": 45 },
+                { "playlist": 10, "mmr": 850.0, "tier": 8, "division": 1, "matches_played": 15, "win_streak": -3 },
+                { "playlist": 11, "mmr": 1250.0, "tier": 14, "division": 2, "matches_played": 45, "win_streak": 5 },
                 { "playlist": 13, "mmr": 1100.0, "tier": 12, "division": 3, "matches_played": 20 },
-                { "playlist": 0, "mmr": 1400.0, "tier": 0, "division": 0, "matches_played": 100 },
-                { "playlist": 34, "mmr": 1300.0, "tier": 0, "division": 0, "matches_played": 10 }
+                { "playlist": 0, "mmr": 1400.0, "tier": 0, "division": 0, "matches_played": 100, "win_streak": 0 },
+                { "playlist": 34, "mmr": 1300.0, "tier": 0, "division": 0, "matches_played": 10, "win_streak": null }
             ]
         }]
     })";
@@ -1796,6 +1796,7 @@ TEST_F(MmrServiceTest, CustomApiMultipleSkillsParsesAllAndSetsBest) {
     EXPECT_EQ(player.playlists.at("casual"), 1400);
     EXPECT_EQ(player.playlists.at("t"), 1300);
     EXPECT_EQ(player.playlists.at("best"), 1250);
+    EXPECT_EQ(player.playlistStreaks, (std::map<std::string, int>{{"1v1", -3}, {"2v2", 5}}));
     EXPECT_EQ(player.mmr, 1250);
     EXPECT_EQ(player.rankTier, "Diamond II Div III");
     EXPECT_EQ(player.playlistTiers.at("best"), "Diamond II Div III");
@@ -2515,6 +2516,32 @@ TEST(MmrServiceBatchTest, ResponseParsingMapsEachPlayerIncludingMissingAndErrore
     EXPECT_EQ(results[2].request.primaryId, "Xbox|2535421607154237|0");
     EXPECT_EQ(results[2].status, BatchPlayerStatus::NotFound);
     EXPECT_EQ(results[2].errorCode, "not_found");
+}
+
+TEST(MmrServiceBatchTest, SharedPlaylistStreakFollowsTheDisplayedSkill) {
+    auto player = nlohmann::json::parse(R"({"skills":[
+        {"playlist":43,"mmr":1100,"win_streak":4},
+        {"playlist":63,"mmr":1200,"win_streak":-2}
+    ]})");
+    NormalizedProfileResult profile;
+    ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
+    EXPECT_EQ(profile.playlistStreaks.at("heatseeker"), -2);
+
+    auto& skills = player["skills"];
+    skills[0]["mmr"] = 1300;
+    ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
+    EXPECT_EQ(profile.playlistStreaks.at("heatseeker"), 4);
+
+    skills[1]["mmr"] = 1400;
+    skills[1].erase("win_streak");
+    ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
+    EXPECT_TRUE(profile.playlistStreaks.empty());
+    for (const auto& invalid : nlohmann::json::array({0, "3", 1.5, -2147483648LL, 4294967295ULL})) {
+        skills[1]["win_streak"] = invalid;
+        ASSERT_TRUE(TryParseCustomApiPlayerProfile(player, profile));
+        EXPECT_EQ(profile.playlistMMRs.at("heatseeker"), 1400);
+        EXPECT_TRUE(profile.playlistStreaks.empty());
+    }
 }
 
 TEST(MmrServiceBatchTest, OnlyAnOmittedObservationCanUseTheCountReceipt) {

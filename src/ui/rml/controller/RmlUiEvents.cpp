@@ -397,6 +397,7 @@ void RmlUiController::HandleClick(Rml::Element* target) {
                     c.show_session_mmr_change = defaults.show_session_mmr_change;
                     c.use_rank_icons = defaults.use_rank_icons;
                     c.show_account_wins_overlay = defaults.show_account_wins_overlay;
+                    c.show_player_streaks = defaults.show_player_streaks;
                     for (const auto& mode : PlaylistMetadata::kRatingModes) {
                         if (*mode.lobbySetting) c.LobbyRankColumn(mode.category) = defaults.LobbyRankColumn(mode.category);
                     }

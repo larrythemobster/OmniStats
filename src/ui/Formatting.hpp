@@ -17,7 +17,7 @@ namespace Format {
 
     std::string RankTier(const std::string& tier, bool useRomanNumerals);
 
-    std::string AbbreviateRank(const std::string& tier);
+    std::string AbbreviateRank(const std::string& tier, bool useRomanDivisions = false);
 
     std::string FriendlyVoidReason(const std::string& reason);
 

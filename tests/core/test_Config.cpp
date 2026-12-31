@@ -997,6 +997,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
         {"show_lobby_rank_snowday", false},
         {"show_lobby_rank_heatseeker", false},
         {"show_account_wins_overlay", true},
+        {"show_player_streaks", false},
         {"show_demo_tracker_overlay", false},
         {"show_rank_progress", true},
         {"show_previous_games_summary", true},
@@ -1187,6 +1188,7 @@ TEST_F(ConfigTest, FullRealShapedConfigRoundTrip) {
     EXPECT_EQ(reloaded.port, 49123);
     EXPECT_EQ(reloaded.key_overlay, 9);
     EXPECT_EQ(reloaded.tournament_region, "EU");
+    EXPECT_FALSE(reloaded.show_player_streaks);
     EXPECT_FALSE(reloaded.show_season_countdown);
     EXPECT_EQ(reloaded.season_reminder_days, 14);
     EXPECT_FALSE(reloaded.season_reward_reminders);

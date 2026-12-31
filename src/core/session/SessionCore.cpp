@@ -292,7 +292,7 @@ namespace {
     size_t ProfileBytes(const NormalizedProfileResult& profile) {
         return profile.bestTier.capacity() + profile.bestPlaylistName.capacity() + profile.rankVerificationSource.capacity() +
                profile.displayName.capacity() + MapBytes(profile.playlistMMRs) + MapBytes(profile.playlistMatches) +
-               MapBytes(profile.playlistTiers);
+               MapBytes(profile.playlistStreaks) + MapBytes(profile.playlistTiers);
     }
 
     template <class Event>

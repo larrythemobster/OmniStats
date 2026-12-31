@@ -94,6 +94,7 @@ namespace {
         game.myPrimaryId = "Steam|capture_self";
         game.myTeam = 0;
         game.inMatch = true;
+        game.playlistId = 11;
         game.currentMatch.kickoffFirstTouchSecondsSelf = 1.87f;
         game.currentMatch.kickoffFirstTouchSecondsOthers = 1.95f;
 
@@ -101,6 +102,7 @@ namespace {
         self.primaryId = "Steam|capture_self";
         self.name = "Northstar";
         self.playlistMatches["2v2"] = 186;
+        self.playlistStreaks["2v2"] = 3;
         self.totalWins = 102;
         self.team = 0;
         self.mmr = 1250;
@@ -114,6 +116,7 @@ namespace {
         mate.primaryId = "Epic|mate_01";
         mate.name = "Kestrel";
         mate.playlistMatches["2v2"] = 324;
+        mate.playlistStreaks["2v2"] = -2;
         mate.totalWins = 178;
         mate.team = 0;
         mate.mmr = 1230;
@@ -127,6 +130,7 @@ namespace {
         opp1.primaryId = "PS4|opp_01";
         opp1.name = "Orbit";
         opp1.playlistMatches["2v2"] = 143;
+        opp1.playlistStreaks["2v2"] = 1;
         opp1.totalWins = 76;
         opp1.team = 1;
         opp1.mmr = 1260;

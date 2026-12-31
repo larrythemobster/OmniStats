@@ -120,7 +120,7 @@ namespace Format {
         return res;
     }
 
-    std::string AbbreviateRank(const std::string& tier) {
+    std::string AbbreviateRank(const std::string& tier, bool useRomanDivisions) {
         if (tier.empty() || tier == "Unranked" || tier == "-") {
             return DisplayText::kNoValue;
         }
@@ -152,17 +152,12 @@ namespace Format {
             prefix = "B";
             prefixLen = 6;
         } else {
-            return tier; // Fallback
+            return tier;
         }
 
-        std::string tierNum = "";
-        std::string rest = tier.substr(prefixLen);
-
-        std::string tierPart = rest;
-        size_t divPos = tierPart.find("Div");
-        if (divPos != std::string::npos) {
-            tierPart = tierPart.substr(0, divPos);
-        }
+        std::string_view tierNum;
+        const std::string_view rest = std::string_view(tier).substr(prefixLen);
+        const auto tierPart = rest.substr(0, rest.find("Div"));
 
         if (tierPart.find(" III") != std::string::npos || tierPart.find(" 3") != std::string::npos) {
             tierNum = "3";
@@ -172,18 +167,18 @@ namespace Format {
             tierNum = "1";
         }
 
-        std::string divSuffix = "";
-        if (tier.find("Div IV") != std::string::npos || tier.find("Div 4") != std::string::npos) {
-            divSuffix = ".D4";
-        } else if (tier.find("Div III") != std::string::npos || tier.find("Div 3") != std::string::npos) {
-            divSuffix = ".D3";
-        } else if (tier.find("Div II") != std::string::npos || tier.find("Div 2") != std::string::npos) {
-            divSuffix = ".D2";
-        } else if (tier.find("Div I") != std::string::npos || tier.find("Div 1") != std::string::npos) {
-            divSuffix = ".D1";
+        prefix += tierNum;
+        if (rest.find("Div IV") != std::string_view::npos || rest.find("Div 4") != std::string_view::npos) {
+            prefix += useRomanDivisions ? ".IV" : ".D4";
+        } else if (rest.find("Div III") != std::string_view::npos || rest.find("Div 3") != std::string_view::npos) {
+            prefix += useRomanDivisions ? ".III" : ".D3";
+        } else if (rest.find("Div II") != std::string_view::npos || rest.find("Div 2") != std::string_view::npos) {
+            prefix += useRomanDivisions ? ".II" : ".D2";
+        } else if (rest.find("Div I") != std::string_view::npos || rest.find("Div 1") != std::string_view::npos) {
+            prefix += useRomanDivisions ? ".I" : ".D1";
         }
 
-        return prefix + tierNum + divSuffix;
+        return prefix;
     }
 
     std::string FriendlyVoidReason(const std::string& reason) {

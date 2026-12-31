@@ -21,6 +21,7 @@ TEST(StreamingSnapshotTest, RetainsLastMatchAndFiltersPrivateData) {
     EXPECT_EQ(lobby["theme"]["accent"], "#0080ffff");
     ASSERT_EQ(lobby["lobby"].size(), 1);
     EXPECT_EQ(lobby["lobby"][0]["name"], "You");
+    EXPECT_EQ(lobby["lobby"][0]["tier"], "GC2.III");
     EXPECT_EQ(lobby["lobby"][0]["tierIcon"], 20);
     EXPECT_EQ(lobby["lobby"][0]["division"], 3);
     EXPECT_FALSE(lobby.contains("rank"));
@@ -116,6 +117,22 @@ TEST(StreamingSnapshotTest, LobbyEstimateAccountsForTeamSizeAndWrappingAtLargeFo
     EXPECT_LT(vertical.width, standard.width);
     c.show_account_wins_overlay = false;
     EXPECT_LT(Streaming::SuggestedSourceSize(c, false).height, vertical.height);
+}
+
+TEST(StreamingSnapshotTest, RosterStreakUsesLivePlaylistAndRespectsVisibility) {
+    ConfigData config;
+    config.show_player_streaks = true;
+    auto live = std::make_shared<LiveMatchSnapshot>();
+    live->inMatch = true;
+    live->playlistId = 11;
+    auto& player = live->roster["Epic|player"];
+    player.team = 0;
+    player.playlistStreaks = {{"2v2", -3}, {"3v3", 4}};
+    Streaming::SnapshotBuilder builder;
+    builder.Observe(live, config);
+    EXPECT_EQ(builder.Build(config, {}, "lobby", "3v3", false)["lobby"][0]["streak"], -3);
+    config.show_player_streaks = false;
+    EXPECT_FALSE(builder.Build(config, {}, "lobby", "3v3", false)["lobby"][0].contains("streak"));
 }
 
 TEST(StreamingSnapshotTest, SessionStreakUsesOnlyCurrentSession) {
@@ -225,6 +242,7 @@ TEST(StreamingSnapshotTest, FlatFirstMatchIncludesGraphBaselineAndRankFormatting
     builder.Observe(live, config);
     EXPECT_EQ(builder.Build(config, {}, "graph", "follow", false)["graph"]["points"], nlohmann::json::array({1672, 1672}));
     EXPECT_EQ(builder.Build(config, {}, "rank", "follow", false)["rank"]["division"], "Division 3");
+    EXPECT_EQ(builder.Build(config, {}, "lobby", "follow", false)["lobby"][0]["tier"], "GC2.D3");
     EXPECT_EQ(builder.Build(config, {}, "mmr", "follow", false)["session"]["startMmr"], 1672);
 }
 

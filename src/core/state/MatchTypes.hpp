@@ -28,7 +28,8 @@ struct PlayerData {
     bool rankUsesReceiptTime = false;
     std::map<std::string, int> playlists;             // MMR for each playlist: "1v1", "2v2", "3v3", extra modes, "best"
     std::map<std::string, std::string> playlistTiers; // Rank text for each playlist
-    std::map<std::string, int> playlistMatches;       // Matches played for each playlist from Tracker.gg
+    std::map<std::string, int> playlistMatches;
+    std::map<std::string, int> playlistStreaks; // Positive for wins, negative for losses. No "best" entry.
     std::map<std::string, int> rankCounterBuckets;
 
     // Per-match stats for this player (reset when roster is cleared on match start)
@@ -44,6 +45,11 @@ struct PlayerData {
     int score = -1; // Scoreboard points from UpdateState; -1 until observed.
     std::optional<int> touches;
     std::optional<int> carTouches;
+
+    int StreakFor(const std::string& key) const {
+        const auto it = playlistStreaks.find(key);
+        return it == playlistStreaks.end() ? 0 : it->second;
+    }
 };
 
 // Real-time telemetry for the active match

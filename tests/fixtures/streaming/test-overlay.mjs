@@ -61,6 +61,11 @@ test('a titleless live clock becomes explicitly final in overtime',()=>{
     const idle=render('match',{match:{active:false}},{title:'0'});
     assert.equal(descendants(idle,n=>n.className==='phase').length,0);
 });
+test('roster shows signed streaks and leaves unknown streaks blank',()=>{
+    const lobby=[3,-2,0,undefined].map(streak=>({team:0,streak}));
+    const labels=descendants(render('lobby',{lobby}),n=>n.className.includes('roster-streak'));
+    assert.deepEqual(labels.map(n=>[n.textContent,n.className]),[['W3','roster-streak win'],['L2','roster-streak loss']]);
+});
 test('anonymous render never inserts a supplied platform or name',()=>{
     const widget=render('lobby',{lobby:[{team:1,name:'FixturePlayer',platform:'EPIC'}]},{hideNames:'1'});
     assert.equal(descendants(widget,n=>n.className==='roster-name')[0].textContent,'Player 1');

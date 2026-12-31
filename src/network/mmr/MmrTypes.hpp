@@ -75,6 +75,7 @@ struct NormalizedProfileResult {
     std::map<std::string, int> playlistMMRs;
     std::map<std::string, std::string> playlistTiers;
     std::map<std::string, int> playlistMatches;
+    std::map<std::string, int> playlistStreaks;
     int totalWins = -1;
     std::string rankVerificationSource = "Tracker";
     std::string displayName;

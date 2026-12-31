@@ -170,6 +170,8 @@ std::string RmlUiController::RenderWidget(DashboardLayout::WidgetId id, bool das
         html << kRosterTeamsRml;
         if (dashboard) html << "<div class='label' data-if='team.players.size != 0'>MMR</div>";
         html << kRosterPlayerRml
+             << R"(<span class='player-streak tooltip-host' data-if='player.streak != 0' data-class-win='player.streak > 0' data-class-loss='player.streak < 0'>{{player.streak_label}})"
+                R"(<span class='tooltip-bubble'>{{player.streak > 0 ? 'Win streak' : 'Loss streak'}} in {{roster.streak_playlist}}</span></span>)"
              << R"(<div class='player-flags' data-if='player.self || player.first_encounter'><span class='badge accent' data-if='player.self'>YOU</span>)"
                 R"(<span class='badge' data-if='player.first_encounter'>NEW</span></div></div>)"
                 R"(<div class='player-meta'><span class='label roster-tier' data-if="player.rank_icon == '' && player.rank_tip != '' && roster.category != 'casual'" data-attr-data-rank-color='player.rank_color'>{{player.rank_tip}}</span>)"

@@ -1,6 +1,6 @@
 2.6.6
+new: Player streaks | Live Match & Roster shows each player's win or loss streak for the current playlist when available, with a switch in Settings > Statistics > Live roster.
 new: Connection status | The top of Settings now shows whether OmniStats is connected to Rocket League.
-new: Your last session | Insights > Recap now opens on your last session when you haven't played yet.
 new: Cleaner overlay | Hold the default overlay open and press F7 to swap between the roster and match details.
 new: Controller shortcuts | Each controller now keeps its own shortcuts in Settings > Controls.
 new: Names stay hidden | Match cards, recaps and season links leave out player names unless you turn off Hide names.
@@ -12,8 +12,9 @@ fix: Settings that didn't save | Settings now tells you when a change didn't sav
 more: Accounts | Sign in to OmniStats, then open Accounts > Add account and enter an Epic display name, Xbox gamertag or PlayStation online ID.
 more: Dashboard | Team names and player cards use team colors, and smaller stat tiles and match rows leave more room for Lobby Ranks.
 more: Lobby Ranks | Settings > Statistics now separates Live roster from Lobby ranks, and selected columns stay visible even when ratings are missing.
+more: Ranks | Lobby Ranks divisions now use Roman numerals when you turn them on in Settings > Formatting.
 more: Appearance | Switching 3D card edges on or off in Settings > Appearance now changes the shading right away.
-more: Insights | Your free weekly Coach report can now come from any playlist you played in a session.
+more: Insights | Recap now opens on your last session when you haven't played yet, and your free weekly Coach report can come from any playlist you played in a session.
 more: Replays | Match details now tell you when boost pads weren't measured.
 more: Streaming | Settings > Streaming now suggests a size for your OBS browser source.
 more: Match history | Open a pending match to see if OmniStats is still checking the result.

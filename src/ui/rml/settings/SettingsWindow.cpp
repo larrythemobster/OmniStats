@@ -337,7 +337,7 @@ void RmlUiController::RebuildSettings(std::optional<uint64_t> settingsHash) {
         {SettingsPage::Ranks, Main, "mmr ranks graph lifetime session playlist category rank progress follow extra playlists hoops rumble dropshot snow day heatseeker"},
         {SettingsPage::Statistics, More, "session stats record goals saves demos assists boost participation recap reset mmr change"},
         {SettingsPage::Statistics, More, "stats lobby ranks columns playlists 1v1 2v2 3v3 casual tournament tourney", Group::Ranks},
-        {SettingsPage::Statistics, More, "stats live match roster rank icons playlist account wins", Group::Roster},
+        {SettingsPage::Statistics, More, "stats live match roster rank icons playlist account wins player streaks losses", Group::Roster},
         {SettingsPage::Statistics, More, "stats other cards details previous games longest loss streaks gamemode breakdown scope 1v1 2v2 3v3", Group::Details},
         {SettingsPage::Formatting, More, "units formatting speed mph kph kilometers miles crossbar force roman numerals"},
         {SettingsPage::Reminders, More, "season tournament reminders reward countdown region schedule sound"},

@@ -87,6 +87,51 @@ TEST_F(RmlUiControllerStateTest, HeadlessUpdateHandlesEmptyAndMalformedRoster) {
     EXPECT_NO_THROW(controller.Update(config));
 }
 
+TEST_F(RmlUiControllerStateTest, RosterStreaksFollowTheMatchInsteadOfTheDisplayedRank) {
+    WarpDevice warp;
+    ASSERT_TRUE(warp.Create(1280, 900));
+    auto state = std::make_shared<UiState>();
+    SeedRankPlayer(*state);
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.inMatch = true;
+        match.playlistId = 13;
+        match.roster.at(kSelfId).playlistStreaks = {{"2v2", -2}, {"3v3", 3}};
+        auto& other = match.roster["Epic|other"];
+        other.primaryId = "Epic|other";
+        other.name = "Opponent";
+        other.team = 1;
+        other.playlistStreaks["3v3"] = -4;
+    });
+    auto config = RankWidgetsConfig();
+    config.show_player_streaks = true;
+    RmlUiController controller(state, nullptr);
+    ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1280, 900, 1.0f));
+    const auto refresh = [&] {
+        controller.Update(config);
+        controller.Render();
+    };
+    const auto streak = [&](const char* name) {
+        auto* row = RosterRow(DashboardRoot(controller), name);
+        auto* label = row ? row->QuerySelector(".player-streak") : nullptr;
+        return label && label->IsVisible(true) ? DirectText(label) : std::string{};
+    };
+    refresh();
+    EXPECT_EQ(streak("Ranked Player"), "W3");
+    EXPECT_EQ(streak("Opponent"), "L4");
+    config.show_player_streaks = false;
+    refresh();
+    EXPECT_TRUE(streak("Ranked Player").empty());
+    EXPECT_TRUE(streak("Opponent").empty());
+    config.show_player_streaks = true;
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.playlistId = 11; });
+    refresh();
+    EXPECT_EQ(streak("Ranked Player"), "L2");
+    EXPECT_TRUE(streak("Opponent").empty());
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) { match.playlistId = -1; });
+    refresh();
+    EXPECT_TRUE(streak("Ranked Player").empty());
+}
+
 TEST_F(RmlUiControllerStateTest, RosterWaitsOnceUntilBothTeamsHavePlayers) {
     WarpDevice warp;
     if (!warp.Create(1200, 900)) GTEST_SKIP() << "WARP not available.";
@@ -518,6 +563,9 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksKeepsSelectedColumnsWhenOnlyThreeRati
     ASSERT_NO_FATAL_FAILURE(openTab(SettingsPages::StatGroup::Roster));
     EXPECT_EQ(settings->QuerySelector("[data-setting='show_lobby_rank_3v3']"), nullptr);
     CaptureKickoffView(warp, controller, "settings-live-roster.png");
+    const bool streaks = Config::Read().show_player_streaks;
+    ASSERT_NO_FATAL_FAILURE(toggle("show_player_streaks"));
+    EXPECT_EQ(Config::Read().show_player_streaks, !streaks);
     ASSERT_NO_FATAL_FAILURE(toggle("use_rank_icons"));
     ASSERT_NE(dashboard->QuerySelector(".player-crest"), nullptr);
     EXPECT_FALSE(dashboard->QuerySelector(".player-crest")->IsVisible(true));
@@ -816,27 +864,29 @@ TEST_F(RmlUiControllerStateTest, LobbyRanksCalculatesRanksPerPlaylistForUnranked
     config.LobbyRankColumn(MmrCategory::Tourny) = true;
     RmlUiController controller(state, nullptr);
     ASSERT_TRUE(controller.Initialize(nullptr, warp.device.Get(), warp.context.Get(), 1200, 900, 1.0f));
-    controller.Update(config);
-    RmlContext(controller)->Update();
-    auto* dashboard = DashboardRoot(controller);
-    const auto cells = Elements(dashboard, ".lobby-rank-value");
-    ASSERT_EQ(cells.size(), 5u);
-    const auto check = [&](const char* mmr, const char* tier) {
-        for (auto* cell : cells) {
-            if (DirectText(cell->QuerySelector("span.mono")) != mmr) continue;
-            auto* rank = cell->QuerySelector("div.mono");
-            ASSERT_NE(rank, nullptr);
-            EXPECT_EQ(DirectText(rank), tier);
-            EXPECT_EQ(rank->IsVisible(), *tier != '\0');
-            return;
-        }
-        ADD_FAILURE() << "Missing lobby rating " << mmr;
-    };
-    check("1114", "C1.D2");
-    check("1122", "C1.D2");
-    check("586", "G3.D2");
-    check("699", "P1.D4");
-    check("698", "");
+    for (bool roman : {true, false}) {
+        config.use_roman_numerals = roman;
+        controller.Update(config);
+        RmlContext(controller)->Update();
+        const auto cells = Elements(DashboardRoot(controller), ".lobby-rank-value");
+        ASSERT_EQ(cells.size(), 5u);
+        const auto check = [&](const char* mmr, const char* tier) {
+            for (auto* cell : cells) {
+                if (DirectText(cell->QuerySelector("span.mono")) != mmr) continue;
+                auto* rank = cell->QuerySelector("div.mono");
+                ASSERT_NE(rank, nullptr);
+                EXPECT_EQ(DirectText(rank), tier);
+                EXPECT_EQ(rank->IsVisible(), *tier != '\0');
+                return;
+            }
+            ADD_FAILURE() << "Missing lobby rating " << mmr;
+        };
+        check("1114", roman ? "C1.II" : "C1.D2");
+        check("1122", roman ? "C1.II" : "C1.D2");
+        check("586", roman ? "G3.II" : "G3.D2");
+        check("699", roman ? "P1.IV" : "P1.D4");
+        check("698", "");
+    }
 }
 
 TEST_F(RmlUiControllerStateTest, IdentitySelectorExcludesUnknownLobbyIdsButKeepsSavedIdentity) {

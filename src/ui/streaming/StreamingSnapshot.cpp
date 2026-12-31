@@ -60,10 +60,10 @@ namespace Streaming {
 
         Json RatingJson(const Rating& r, const std::string& key, const ConfigData& c, bool lobby) {
             const int tier = TierResourceIndex(r.tier), div = DivisionLevel(r.tier);
-            const std::string label = RankTiers::RankTierName(tier, -1);
+            const std::string label = RankTiers::RankTierName(tier, lobby ? div - 1 : -1);
             static constexpr const char* divisions[]{"", "Division I", "Division II", "Division III", "Division IV"};
             return {{"mmr", r.mmr > 0 ? Json(r.mmr) : Json(nullptr)},
-                    {"tier", r.mmr > 0 ? (lobby ? Format::AbbreviateRank(label) : Format::RankTier(label, c.use_roman_numerals)) : ""},
+                    {"tier", r.mmr > 0 ? (lobby ? Format::AbbreviateRank(label, c.use_roman_numerals) : Format::RankTier(label, c.use_roman_numerals)) : ""},
                     {"tierIcon", tier},
                     {"division", lobby ? Json(div) : Json(div && !c.use_roman_numerals ? "Division " + std::to_string(div) : divisions[div])},
                     {"playlist", MmrLabel(StringToMmrCategory(key))},
@@ -218,6 +218,7 @@ namespace Streaming {
                     return am != bm ? am > bm : a->name < b->name;
                 });
                 int anonymousIndex = 0;
+                const auto streakKey = c.show_player_streaks ? PlaylistMetadata::MmrKey(live.playlistId) : std::string{};
                 for (const auto* p : roster) {
                     const bool self = p->primaryId == m_account;
                     auto player = RatingJson(PlayerRating(*p, key), key, c, true);
@@ -234,6 +235,9 @@ namespace Streaming {
                         }
                     }
                     if (c.show_account_wins_overlay && p->totalWins >= 0) player["wins"] = p->totalWins;
+                    if (!streakKey.empty()) {
+                        if (const int streak = p->StreakFor(streakKey)) player["streak"] = streak;
+                    }
                     players.push_back(std::move(player));
                 }
             }

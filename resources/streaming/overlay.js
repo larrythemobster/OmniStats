@@ -52,6 +52,7 @@ function lobbyRoster(players,options){
    }
    const name=options.hideNames==="1"?(p.self?"You":"Player "+(++anonymousIndex)):p.name||"Player";
    const headline=append(node("div","roster-headline"),node("strong","roster-name",name));
+   if(p.streak)headline.append(node("strong","roster-streak "+resultClass(p.streak),(p.streak>0?"W":"L")+Math.abs(p.streak)));
    if(p.platform&&options.hideNames!=="1")headline.append(node("span","roster-badge",p.platform));
    const chips=append(node("div","roster-chips"),node("span","roster-chip mono",[(p.playlist||""),p.mmr==null?"–":p.mmr].filter(Boolean).join(" ")));
    if(p.matches>0)chips.append(node("span","roster-chip",p.matches+" matches"));

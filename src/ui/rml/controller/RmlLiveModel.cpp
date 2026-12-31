@@ -494,6 +494,8 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
         !player.RegisterMember("divisions", &RosterPlayer::divisions) ||
         !player.RegisterMember("match_count", &RosterPlayer::match_count) ||
         !player.RegisterMember("wins", &RosterPlayer::wins) ||
+        !player.RegisterMember("streak", &RosterPlayer::streak) ||
+        !player.RegisterMember("streak_label", &RosterPlayer::streak_label) ||
         !player.RegisterMember("scout", &RosterPlayer::scout) ||
         !player.RegisterMember("tags", &RosterPlayer::tags) ||
         !player.RegisterMember("with_record", &RosterPlayer::with_record) ||
@@ -516,6 +518,7 @@ bool RmlLiveModel::BindRankWidgets(Rml::DataModelConstructor& constructor) {
         !roster.RegisterMember("category", &RosterViewModel::category) ||
         !roster.RegisterMember("category_label", &RosterViewModel::category_label) ||
         !roster.RegisterMember("playlist_icon", &RosterViewModel::playlist_icon) ||
+        !roster.RegisterMember("streak_playlist", &RosterViewModel::streak_playlist) ||
         !roster.RegisterMember("has_players", &RosterViewModel::HasPlayers) ||
         !roster.RegisterMember("teams", &RosterViewModel::teams)) return false;
 
@@ -582,6 +585,7 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
     const RankWidgetsInput input{
         snapshot.live->rosterMetadataVersion,
         snapshot.notesVersion,
+        config.show_player_streaks && snapshot.live->inMatch && !snapshot.live->nonLiveReplayActive ? snapshot.live->playlistId : -1,
         rosterCategory,
         progressCategory,
         config.lobby_rank_columns,
@@ -616,7 +620,7 @@ bool RmlLiveModel::RefreshRankWidgets(const RmlRenderSnapshot& snapshot, const C
         Dirty(name);
         changed = true;
     };
-    update("roster", m_roster, BuildRoster(snapshot, config, rosterCategory, ranksOn));
+    update("roster", m_roster, BuildRoster(snapshot, config, rosterCategory, ranksOn, input.streak_playlist_id));
     update("rank_source_hint", m_rankSourceHint, std::move(hint));
     update("lobby_ranks", m_lobbyRanks, BuildLobbyRanks(snapshot, config, ranksOn));
     auto progress = BuildRankProgress(snapshot, config, progressCategory);

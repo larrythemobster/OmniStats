@@ -1,5 +1,6 @@
 #include "ui/rml/RmlUiPch.hpp"
 #include "utils/DisplayText.hpp"
+#include "core/game/PlaylistMetadata.hpp"
 #include "core/game/RankProgress.hpp"
 #include "core/game/RankTiers.hpp"
 #include "ui/Formatting.hpp"
@@ -74,8 +75,10 @@ std::string RmlUiController::BestRankTier(const PlayerData& p) const {
 }
 
 RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot& snap, const ConfigData& config,
-                                                        MmrCategory selectedCategory, bool ranksOn) {
+                                                        MmrCategory selectedCategory, bool ranksOn, int streakPlaylistId) {
     RosterViewModel view;
+    const auto streakKey = PlaylistMetadata::MmrKey(streakPlaylistId);
+    if (!streakKey.empty()) view.streak_playlist = MmrLabel(PlaylistMetadata::Category(streakPlaylistId));
     view.category = MmrCategoryToString(selectedCategory);
     view.category_label = "MMR · " + MmrLabel(selectedCategory);
     if (config.use_rank_icons) view.playlist_icon = PlaylistImageForName(view.category);
@@ -118,6 +121,11 @@ RmlLiveModel::RosterViewModel RmlLiveModel::BuildRoster(const RmlRenderSnapshot&
             auto& row = team.players.emplace_back();
             row.name = SanitizeRmlText(p->name);
             row.self = !snap.myPrimaryId.empty() && p->primaryId == snap.myPrimaryId;
+            if (!streakKey.empty()) {
+                row.streak = p->StreakFor(streakKey);
+                if (row.streak != 0)
+                    row.streak_label = (row.streak > 0 ? "W" : "L") + std::to_string(std::abs(static_cast<int64_t>(row.streak)));
+            }
             const bool settled = p->fetched || !ranksOn;
             const int mmr = entry.mmr;
             const std::string& rankSource = showsBest ? entry.best.playlist : category;

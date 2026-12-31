@@ -425,6 +425,7 @@ std::string SettingsPages::RenderStatistics(const ConfigData& config, StatGroup 
         out << SectionStart("Live Match & Roster")
             << ToggleControl("use_rank_icons", "Show rank and playlist icons", "Show rank icons instead of rank names beside each player.", config.use_rank_icons)
             << ToggleControl("show_account_wins_overlay", "Show account wins", "Show each player's total wins beside their match count.", config.show_account_wins_overlay)
+            << ToggleControl("show_player_streaks", "Show player streaks", "Show consecutive wins (W3) or losses (L2) in the current playlist when OmniStats ranks are available.", config.show_player_streaks)
             << SectionEnd();
         return out.str();
     }

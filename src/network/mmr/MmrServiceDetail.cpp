@@ -264,6 +264,14 @@ namespace MmrServiceDetail {
         return reqBody;
     }
 
+    static int ReadWinStreak(const nlohmann::json& skill) {
+        const auto streak = skill.find("win_streak");
+        if (streak == skill.end() || !streak->is_number_integer()) return 0;
+        if (streak->is_number_unsigned() && streak->get<uint64_t>() > INT_MAX) return 0;
+        const auto value = streak->get<int64_t>();
+        return value >= -INT_MAX && value <= INT_MAX ? static_cast<int>(value) : 0;
+    }
+
     bool TryParseCustomApiPlayerProfile(
         const nlohmann::json& playerJson,
         NormalizedProfileResult& outProfile) {
@@ -292,6 +300,7 @@ namespace MmrServiceDetail {
         std::map<std::string, int> playlistMMRs;
         std::map<std::string, std::string> playlistTiers;
         std::map<std::string, int> playlistMatches;
+        std::map<std::string, int> playlistStreaks;
         std::map<std::string, int> counterBuckets;
 
         for (const auto& skill : playerJson["skills"]) {
@@ -328,6 +337,11 @@ namespace MmrServiceDetail {
             if (ShouldReplacePlaylistBucket(playlistMMRs, plName, mmrInt)) {
                 playlistMMRs[plName] = mmrInt;
                 playlistTiers[plName] = tierName;
+                // Shared keys use the streak of the displayed rank, never a sum across skills.
+                if (const int streak = ReadWinStreak(skill))
+                    playlistStreaks[plName] = streak;
+                else if (!inserted)
+                    playlistStreaks.erase(plName);
             }
 
             if (plName != "casual" && plName != "t" && mmrInt > bestMmr) {
@@ -353,6 +367,7 @@ namespace MmrServiceDetail {
         outProfile.playlistMMRs = std::move(playlistMMRs);
         outProfile.playlistTiers = std::move(playlistTiers);
         outProfile.playlistMatches = std::move(playlistMatches);
+        outProfile.playlistStreaks = std::move(playlistStreaks);
         outProfile.counterBuckets = std::move(counterBuckets);
         int totalWins = -1;
         if (playerJson.contains("wins") && playerJson["wins"].is_number_integer()) {

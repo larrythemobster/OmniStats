@@ -844,6 +844,26 @@ TEST_F(SessionMmrLifecycleTest, UntrackedMatchesInvalidateTheReconstructedBaseli
     EXPECT_EQ(TotalChange(), 0);
 }
 
+TEST_F(SessionMmrLifecycleTest, CachedRosterRestoresStreaksUntilAFreshProfileReplacesThem) {
+    MMRRequest request{.primaryId = kMe, .sessionGeneration = state->liveMatch->GetSnapshot()->sessionGeneration};
+    auto profile = ServerRank(1200, 50, kRankBase);
+    profile.playlistStreaks["2v2"] = -3;
+    core->Process({ProfileResult{request, std::move(profile)}, AtMs(1'000)});
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(kMe).playlistStreaks.at("2v2"), -3);
+
+    LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& match) {
+        match.roster[kMe] = PlayerData{.primaryId = kMe};
+    });
+    const auto fetch = core->PrepareEffects(SideEffects{.fetchMmrQueue = {{kMe, "Player"}}});
+    EXPECT_TRUE(fetch.fetchMmrQueue.empty());
+    EXPECT_EQ(state->liveMatch->GetSnapshot()->roster.at(kMe).StreakFor("2v2"), -3);
+
+    PublishRoster({{"2v2", {1210, 51}}});
+    const auto snapshot = state->liveMatch->GetSnapshot();
+    EXPECT_EQ(snapshot->roster.at(kMe).rankVerificationSource, "Tracker");
+    EXPECT_EQ(snapshot->roster.at(kMe).StreakFor("2v2"), 0);
+}
+
 TEST_F(SessionMmrLifecycleTest, NewSessionFetchesAFreshProfileInsteadOfTheCachedOne) {
     LiveMatchStoreTestAccess::Update(*state->liveMatch, [](MatchState& ms) {
         ms.roster[kMe] = PlayerData{.primaryId = kMe, .name = "Player"};
